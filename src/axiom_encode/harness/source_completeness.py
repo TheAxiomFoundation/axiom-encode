@@ -9364,6 +9364,9 @@ def _analyze_rulespec_payload(
                 extract_numeric_occurrences=extract_numeric_grounding_occurrences,
                 numeric_value_is_grounded=numeric_value_is_grounded,
                 formula_environment=formula_environment,
+                imported_input_reads=_resolved_imported_input_reads(
+                    principal_rules, imported_export_bindings
+                ),
                 source_bound_constant_occurrences=(
                     _source_bound_constant_numeric_occurrences(
                         payload,
@@ -29024,6 +29027,7 @@ def _companion_test_issues(
     formula_environment: dict[str, Any],
     source_bound_constant_occurrences: dict[str, tuple[NumericOccurrenceLike, ...]],
     declared_input_names: set[str],
+    imported_input_reads: _ImportedInputReads | None = None,
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
     represented_measurement_spans: set[tuple[int, int]] | None = None,
@@ -29058,6 +29062,11 @@ def _companion_test_issues(
     referral_context: Any = None,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
+
+    local_module = None
+    with contextlib.suppress(ValueError):
+        path = citation_rulespec_path(corpus_citation_path).with_suffix("")
+        local_module = f"{path.parts[0]}:{path.relative_to(path.parts[0]).as_posix()}"
 
     student_loan = _student_loan_context(
         source_text,
@@ -29475,6 +29484,8 @@ def _companion_test_issues(
             asserted_by_rule=asserted_by_rule,
             numeric_value_is_grounded=numeric_value_is_grounded,
             formula_environment=formula_environment,
+            imported_input_reads=imported_input_reads,
+            local_module=local_module,
             source_bound_constant_occurrences=source_bound_constant_occurrences,
             extract_numeric_occurrences=extract_numeric_occurrences,
             source_interval_and_polarity=conjoined_sources.get(
@@ -29728,6 +29739,17 @@ def _companion_test_issues(
             asserted_by_rule=asserted_by_rule,
             formula_environment=formula_environment,
             calendar_date_declarations=calendar_date_declarations,
+            local_module=local_module,
+            imported_input_reads=imported_input_reads,
+            # An extra edge in a shared allocation can displace an existing
+            # match. Bare outlines can split even one branch across outputs.
+            allow_judgment_bridges=(
+                len(paired_exception_branches) == 1
+                and _has_imported_judgment(principal_rules)
+                and not bare_outline(
+                    source_text, corpus_citation_path=corpus_citation_path
+                )
+            ),
         )
         row_allocation = (
             _RowExceptionAllocation(
@@ -30373,6 +30395,8 @@ def _companion_test_issues(
                     asserted_by_rule=asserted_by_rule,
                     direction=direction,
                     formula_environment=formula_environment,
+                    imported_input_reads=imported_input_reads,
+                    local_module=local_module,
                     source_formula_branches=source_formula_branches,
                     rounding_refers_to_result=(
                         _rounding_text_refers_to_result(branch.text)
@@ -36115,12 +36139,26 @@ def _rule_has_branching_formula(rule: dict[str, Any]) -> bool:
 _UNRESOLVED_CONDITION_VALUE = object()
 
 
+class _FormulaReadEnvironment(dict[str, Any]):
+    """Record identifier lookups during formula execution."""
+
+    def __init__(self, values: dict[str, Any], read_names: set[str]) -> None:
+        super().__init__(values)
+        self.untracked = values
+        self._read_names = read_names
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self._read_names.add(key)
+        return super().get(key, default)
+
+
 def _case_formula_execution(
     rule: dict[str, Any],
     case: dict[str, Any],
     *,
     formula_environment: dict[str, Any] | None = None,
     dependency_environment: dict[str, Any] | None = None,
+    read_names: set[str] | None = None,
 ) -> _FormulaExecution | None:
     """Resolve the reachable RuleSpec formula for one asserted test case."""
 
@@ -36152,6 +36190,8 @@ def _case_formula_execution(
     formula_text = _rule_formula_text_for_case(rule, case)
     if formula_text is None:
         return None
+    if read_names is not None:
+        environment = _FormulaReadEnvironment(environment, read_names)
     execution = _execute_formula_text(
         formula_text,
         environment=environment,
@@ -36186,21 +36226,41 @@ def _case_input_formula_environment(
     return input_environment
 
 
+@dataclass(frozen=True)
+class _BridgedJudgment:
+    """A judgment a case asserts for a rule that reads another module's output."""
+
+    value: bool
+    reads: dict[str, Any]
+    trace: tuple[_FormulaTraceStep, ...]
+    leaf: str
+
+
+_ImportedInputReads = Mapping[tuple[str, str, str], frozenset[str]]
+
+
 def _case_asserted_dependency_environment(
     principal_rules: dict[str, dict[str, Any]],
     case: dict[str, Any],
     *,
     formula_environment: dict[str, Any],
     allow_bound_row_assertions: bool = False,
+    bridged_judgments: dict[str, _BridgedJudgment] | None = None,
+    local_module: str | None = None,
 ) -> dict[str, Any]:
     """Resolve only derived values corroborated by this case's assertions."""
 
+    if bridged_judgments is not None and not _case_outputs_belong_to_local_module(
+        case, principal_rules, local_module
+    ):
+        bridged_judgments = None
     return _case_dependency_environment(
         principal_rules,
         case,
         formula_environment=formula_environment,
         require_asserted_value=True,
         allow_bound_row_assertions=allow_bound_row_assertions,
+        bridged_judgments=bridged_judgments,
     )
 
 
@@ -36212,8 +36272,20 @@ def _case_dependency_environment(
     require_asserted_value: bool,
     allowed_names: set[str] | None = None,
     allow_bound_row_assertions: bool = False,
+    bridged_judgments: dict[str, _BridgedJudgment] | None = None,
+    held_judgments: Mapping[str, _BridgedJudgment] | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+    changed_input_names: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate an acyclic reached subset of local principal outputs."""
+    """Evaluate an acyclic reached subset of local principal outputs.
+
+    Passing ``bridged_judgments`` enables and records Judgment assertion bridges
+    once their local reads have values. Otherwise use the original import fallback.
+    ``held_judgments`` gives those judgments to a replay of the same case with a
+    changed input. The replay keeps one only while every name the rule's formula
+    reads, reached or not, has the same value. An unresolved import also needs
+    provider evidence that it cannot read the changed input.
+    """
 
     constants = _formula_environment_for_case(formula_environment, case)
     inputs = _case_input_formula_environment(case)
@@ -36236,8 +36308,12 @@ def _case_dependency_environment(
         environment[name] = value
 
     resolved: dict[str, Any] = {}
-    for _ in range(len(candidates) + 1):
+    # Resolve Judgment bridges before admitting legacy Judgment assertions, so
+    # a fallback cannot supply a resolved local read for another bridge.
+    settle_legacy_judgments = bridged_judgments is None
+    for _ in range(2 * len(candidates) + 2):
         changed = False
+        waiting = False
         for name, rule in candidates.items():
             if name in resolved or name in environment:
                 continue
@@ -36252,8 +36328,22 @@ def _case_dependency_environment(
             execution = _apply_currency_output_rounding(rule, execution)
             if execution is None:
                 continue
+            judgment = None
             value = _formula_execution_runtime_value(execution)
             if value is _UNRESOLVED_CONDITION_VALUE:
+                held = (held_judgments or {}).get(name)
+                if held is not None and _bridged_judgment_holds(
+                    rule,
+                    held,
+                    _bridged_judgment(
+                        rule, execution, held.value, environment=environment
+                    ),
+                    imported_input_reads=imported_input_reads,
+                    changed_input_names=changed_input_names,
+                ):
+                    resolved[name] = environment[name] = held.value
+                    changed = True
+                    continue
                 if not require_asserted_value:
                     continue
                 asserted = _test_case_asserted_output_value(
@@ -36263,16 +36353,42 @@ def _case_dependency_environment(
                     if allow_bound_row_assertions
                     else None,
                 )
-                if (
-                    asserted is _UNRESOLVED_CONDITION_VALUE
-                    or not _formula_execution_is_blocked_only_by_external_imports(
+                if asserted is _UNRESOLVED_CONDITION_VALUE:
+                    continue
+                bridge_judgment = (
+                    not settle_legacy_judgments and rule.get("dtype") == "Judgment"
+                )
+                judgment = (
+                    _bridged_judgment(
                         rule,
                         execution,
+                        _boolean_value(asserted),
                         environment=environment,
+                    )
+                    if bridge_judgment
+                    and _formula_execution_is_blocked_only_by_external_imports(
+                        rule, execution, environment=environment, ignore_literals=True
+                    )
+                    else None
+                )
+                if judgment is not None and _bridged_judgment_unresolved_local_names(
+                    rule, judgment
+                ):
+                    judgment = None
+                if judgment is None and bridge_judgment:
+                    waiting = True
+                    continue
+                if judgment is None and not (
+                    _formula_execution_is_blocked_only_by_external_imports(
+                        rule, execution, environment=environment
                     )
                 ):
                     continue
                 value = asserted
+                if judgment is not None:
+                    # An asserted judgment is the string ``holds`` or
+                    # ``not_holds``, which formula operators do not evaluate.
+                    value = judgment.value
             if require_asserted_value:
                 asserted = _test_case_asserted_output_value(
                     case,
@@ -36290,10 +36406,15 @@ def _case_dependency_environment(
                     )
                 ):
                     continue
+            if judgment is not None and bridged_judgments is not None:
+                bridged_judgments[name] = judgment
             resolved[name] = value
             environment[name] = value
             changed = True
         if not changed:
+            if waiting:
+                settle_legacy_judgments = True
+                continue
             break
     return resolved
 
@@ -36303,8 +36424,28 @@ def _formula_execution_is_blocked_only_by_external_imports(
     execution: _FormulaExecution,
     *,
     environment: dict[str, Any],
+    ignore_literals: bool = False,
 ) -> bool:
     """Allow engine-checked assertions to bridge opaque imported outputs."""
+
+    unresolved_names = (
+        _formula_execution_reached_names(execution, environment=environment)
+        - environment.keys()
+    )
+    if ignore_literals:
+        # Python's AST represents the lowercase RuleSpec literals as names.
+        unresolved_names -= {"true", "false"}
+    if not unresolved_names:
+        return False
+    return unresolved_names <= _rule_external_import_output_names(rule)
+
+
+def _formula_execution_reached_names(
+    execution: _FormulaExecution,
+    *,
+    environment: dict[str, Any],
+) -> set[str]:
+    """Return the names an execution's leaf and reached selectors read."""
 
     reached_names = _reached_formula_expression_identifier_names(
         execution.leaf,
@@ -36319,33 +36460,217 @@ def _formula_execution_is_blocked_only_by_external_imports(
             environment=environment,
         )
     )
-    unresolved_names = reached_names - environment.keys()
-    if not unresolved_names:
+    return reached_names
+
+
+def _formula_execution_read_names(execution: _FormulaExecution) -> set[str]:
+    """Return every name an execution's leaf and selectors read.
+
+    Unlike ``_formula_execution_reached_names`` this keeps the operands an
+    ``and`` or ``or`` never reached: a replay can change one of them while the
+    operand before it stays unresolved.
+    """
+
+    return _formula_read_names(execution.leaf).union(
+        *(
+            _formula_read_names(selector)
+            for step in execution.trace
+            for selector in step.selectors
+        )
+    )
+
+
+def _formula_read_names(text: str) -> set[str]:
+    tokens = _rulespec_formula_tokens(text)
+    if tokens is None:
+        return set(_FORMULA_IDENTIFIER.findall(text))
+    return {
+        token[1]
+        for token, following in zip(tokens, tokens[1:])
+        if token[0] in {"IDENT", "PATH"} and following[0] != "LPAREN"
+    }
+
+
+def _bridged_judgment(
+    rule: dict[str, Any],
+    execution: _FormulaExecution,
+    value: bool | None,
+    *,
+    environment: dict[str, Any],
+) -> _BridgedJudgment | None:
+    """Pair a judgment's value with every name its blocked formula reads."""
+
+    if value is None or rule.get("dtype") != "Judgment":
+        return None
+    return _BridgedJudgment(
+        value,
+        {
+            name: environment.get(name, _UNRESOLVED_CONDITION_VALUE)
+            for name in _formula_execution_read_names(execution)
+        },
+        execution.trace,
+        execution.leaf,
+    )
+
+
+def _bridged_judgment_unresolved_local_names(
+    rule: dict[str, Any],
+    judgment: _BridgedJudgment,
+) -> set[str]:
+    """Return the names a judgment reads without a value, other than its imports."""
+
+    return {
+        name
+        for name, value in judgment.reads.items()
+        if value is _UNRESOLVED_CONDITION_VALUE
+    } - _rule_external_import_output_names(rule)
+
+
+def _bridged_judgment_holds(
+    rule: dict[str, Any],
+    held: _BridgedJudgment,
+    replayed: _BridgedJudgment | None,
+    *,
+    imported_input_reads: _ImportedInputReads | None,
+    changed_input_names: set[str] | None,
+) -> bool:
+    """Whether a replay may keep a judgment the case bridged.
+
+    Only a proof-declared import with a known, unchanged input set may stay
+    unresolved. A missing local value could conceal another dependency.
+    """
+
+    if (
+        replayed is None
+        or (held.trace, held.leaf) != (replayed.trace, replayed.leaf)
+        or held.reads.keys() != replayed.reads.keys()
+        or not all(
+            _same_formula_value(value, replayed.reads[name])
+            for name, value in held.reads.items()
+        )
+        or _bridged_judgment_unresolved_local_names(rule, replayed)
+    ):
         return False
-    return unresolved_names <= _rule_external_import_output_names(rule)
+    return _formula_imports_ignore_changed_inputs(
+        rule,
+        replayed.reads,
+        imported_input_reads=imported_input_reads,
+        changed_input_names=changed_input_names,
+    )
+
+
+def _formula_imports_ignore_changed_inputs(
+    rule: dict[str, Any],
+    reads: Iterable[str],
+    *,
+    imported_input_reads: _ImportedInputReads | None,
+    changed_input_names: set[str] | None,
+) -> bool:
+    """Check that every imported output read has proved unchanged inputs."""
+
+    imports = _rule_external_imports(rule)
+    for name in imports.keys() & reads:
+        bindings = imports[name]
+        if len(bindings) != 1 or changed_input_names is None:
+            return False
+        provider_reads = (imported_input_reads or {}).get(next(iter(bindings)))
+        if provider_reads is None or provider_reads & changed_input_names:
+            return False
+    return True
+
+
+def _has_imported_judgment(principal_rules: Mapping[str, dict[str, Any]]) -> bool:
+    return any(
+        rule.get("dtype") == "Judgment" and _rule_external_import_output_names(rule)
+        for rule in principal_rules.values()
+    )
+
+
+def _case_asserted_replay_environments(
+    principal_rules: dict[str, dict[str, Any]],
+    case: dict[str, Any],
+    *,
+    formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool,
+    local_module: str | None = None,
+) -> Iterator[tuple[dict[str, Any], dict[str, _BridgedJudgment]]]:
+    # Evaluate the established witness path even when a judgment can bridge.
+    yield (
+        _case_asserted_dependency_environment(
+            principal_rules, case, formula_environment=formula_environment
+        ),
+        {},
+    )
+    if allow_judgment_bridges:
+        bridged: dict[str, _BridgedJudgment] = {}
+        augmented = _case_asserted_dependency_environment(
+            principal_rules,
+            case,
+            formula_environment=formula_environment,
+            bridged_judgments=bridged,
+            local_module=local_module,
+        )
+        if bridged:
+            yield augmented, bridged
+
+
+def _bridged_judgment_values(
+    judgments: Mapping[str, _BridgedJudgment],
+) -> dict[str, bool]:
+    return {name: judgment.value for name, judgment in judgments.items()}
+
+
+def _case_outputs_belong_to_local_module(
+    case: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+    local_module: str | None,
+) -> bool:
+    """Whether relevant assertions are all local and use one reference form.
+
+    Legacy consumers match by fragment. Added bridge evidence also requires
+    any qualified assertion to identify the canonical owner.
+    """
+
+    outputs = case.get("output")
+    if not isinstance(outputs, dict):
+        return False
+    prefixes = {
+        prefix
+        for prefix, _, name in (str(key).rpartition("#") for key in outputs)
+        if name in principal_rules
+    }
+    return prefixes <= {""} or (local_module is not None and prefixes == {local_module})
 
 
 def _rule_external_import_output_names(rule: dict[str, Any]) -> set[str]:
     """Return proof-declared non-local outputs used by one rule formula."""
 
+    return set(_rule_external_imports(rule))
+
+
+def _rule_external_imports(
+    rule: dict[str, Any],
+) -> dict[str, set[tuple[str, str, str]]]:
     metadata = rule.get("metadata")
     proof = metadata.get("proof") if isinstance(metadata, dict) else None
     if not isinstance(proof, dict):
         proof = rule.get("proof")
     atoms = proof.get("atoms") if isinstance(proof, dict) else None
     if not isinstance(atoms, list):
-        return set()
-    names: set[str] = set()
+        return {}
+    bindings: dict[str, set[tuple[str, str, str]]] = {}
     for atom in atoms:
         imported = atom.get("import") if isinstance(atom, dict) else None
         if not isinstance(imported, dict):
             continue
-        if str(imported.get("hash") or "").strip() == "sha256:local":
+        digest = str(imported.get("hash") or "").strip()
+        if digest == "sha256:local":
             continue
         output = str(imported.get("output") or "").strip()
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", output):
-            names.add(output)
-    return names
+            target = str(imported.get("target") or "").strip()
+            bindings.setdefault(output, set()).add((target, output, digest))
+    return bindings
 
 
 def _formula_runtime_values_equal(left: Any, right: Any) -> bool:
@@ -36421,7 +36746,12 @@ def _execute_formula_text(
                 )
                 or _formula_expression_is_definitely_zero(
                     leaf,
-                    environment=environment,
+                    # Algebraic zero detection is separate from execution.
+                    environment=(
+                        environment.untracked
+                        if isinstance(environment, _FormulaReadEnvironment)
+                        else environment
+                    ),
                 )
             )
             return _FormulaExecution(
@@ -37477,46 +37807,47 @@ def _evaluate_rulespec_formula(
     def parse_expression() -> Any:
         return parse_or()
 
+    def skip_unused_operand(*operators: str) -> None:
+        # Syntax is already checked. Skip to the next operator at this
+        # precedence or the enclosing expression's delimiter.
+        nonlocal position
+        boundaries = {*operators, "RPAREN", "RBRACKET", "COMMA"}
+        depth = 0
+        while (kind := peek()) != "EOF":
+            if depth == 0 and kind in boundaries:
+                return
+            if kind in {"LPAREN", "LBRACKET"}:
+                depth += 1
+            elif kind in {"RPAREN", "RBRACKET"}:
+                depth -= 1
+            position += 1
+
     def parse_or() -> Any:
         value = parse_and()
         while peek() == "OR":
             consume("OR")
-            right = parse_and()
             left_value = resolve(value)
-            right_value = resolve(right)
-            if left_value is _UNRESOLVED_CONDITION_VALUE:
-                value = left_value
-            elif not isinstance(left_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
-            elif left_value:
-                value = True
-            elif right_value is _UNRESOLVED_CONDITION_VALUE:
-                value = right_value
-            elif not isinstance(right_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
+            if left_value is False:
+                value = resolve(parse_and())
             else:
-                value = right_value
+                skip_unused_operand("OR")
+                value = left_value
+            if not isinstance(value, bool):
+                value = _UNRESOLVED_CONDITION_VALUE
         return value
 
     def parse_and() -> Any:
         value = parse_comparison()
         while peek() == "AND":
             consume("AND")
-            right = parse_comparison()
             left_value = resolve(value)
-            right_value = resolve(right)
-            if left_value is _UNRESOLVED_CONDITION_VALUE:
-                value = left_value
-            elif not isinstance(left_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
-            elif not left_value:
-                value = False
-            elif right_value is _UNRESOLVED_CONDITION_VALUE:
-                value = right_value
-            elif not isinstance(right_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
+            if left_value is True:
+                value = resolve(parse_comparison())
             else:
-                value = right_value
+                skip_unused_operand("AND", "OR")
+                value = left_value
+            if not isinstance(value, bool):
+                value = _UNRESOLVED_CONDITION_VALUE
         return value
 
     def parse_comparison() -> Any:
@@ -38497,6 +38828,8 @@ def _branch_boundary_test_witnesses(
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     numeric_value_is_grounded: NumericGroundingPredicate,
     formula_environment: dict[str, Any] | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+    local_module: str | None = None,
     source_bound_constant_occurrences: dict[str, tuple[NumericOccurrenceLike, ...]]
     | None = None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None = None,
@@ -38515,14 +38848,24 @@ def _branch_boundary_test_witnesses(
             if extract_numeric_occurrences is not None
             else (None, 0)
         )
+    allow_judgment_bridges = _has_imported_judgment(principal_rules)
     for rule_name in _rules_covering_branch(branch, principal_rule_paths):
         rule = principal_rules[rule_name]
-        for case in asserted_by_rule.get(rule_name, ()):
-            dependency_environment = _case_asserted_dependency_environment(
+        cases = (
+            (case, dependencies, judgments)
+            for case in asserted_by_rule.get(rule_name, ())
+            for dependencies, judgments in _case_asserted_replay_environments(
                 principal_rules,
                 case,
                 formula_environment=formula_environment or {},
+                allow_judgment_bridges=allow_judgment_bridges,
+                local_module=local_module,
             )
+        )
+        for case, dependency_environment, held_judgments in cases:
+            witness = (rule_name, f"case:{id(case)}")
+            if witness in witnesses:
+                continue
             execution = _case_formula_execution(
                 rule,
                 case,
@@ -38530,6 +38873,12 @@ def _branch_boundary_test_witnesses(
                 dependency_environment=dependency_environment,
             )
             if execution is None:
+                continue
+            if held_judgments and not _asserted_formula_runtime_values_equal(
+                rule,
+                _formula_execution_runtime_value(execution),
+                _test_case_asserted_output_value(case, rule_name),
+            ):
                 continue
             execution_environment = _case_formula_identifier_environment(
                 case,
@@ -38550,28 +38899,22 @@ def _branch_boundary_test_witnesses(
                 formula_environment=formula_environment or {},
             ):
                 selector_names = _rule_numeric_selector_names(controller_rule)
-                if selector_names and any(
-                    numeric_value_is_grounded(value, (boundary,))
-                    and _formula_execution_references_names(
-                        controller_execution,
-                        input_names,
-                    )
-                    and _formula_execution_binds_boundary(
-                        controller_execution,
-                        boundary,
-                        source_text=authoritative_numeric_recall_text(branch.text),
-                        input_names=input_names,
-                        formula_environment=(controller_execution.constant_environment),
-                        evaluation_environment=execution_environment,
-                        source_bound_constant_occurrences=(
-                            source_bound_constant_occurrences or {}
-                        ),
-                        source_interval=source_interval,
-                        source_boolean_polarity=source_boolean_polarity,
-                        extract_numeric_occurrences=(extract_numeric_occurrences),
-                        numeric_value_is_grounded=(numeric_value_is_grounded),
-                    )
-                    and _boundary_case_changes_formula_effect(
+
+                def witnesses_boundary(
+                    input_key: object,
+                    input_names: set[str],
+                    value: float,
+                    *,
+                    replay_interval: _NumericInterval | None = source_interval,
+                    replay_polarity: int = source_boolean_polarity,
+                    leaf_only: bool = False,
+                ) -> bool:
+                    if not _formula_execution_references_names(
+                        controller_execution, input_names
+                    ):
+                        return False
+                    replay_changes_effect = functools.partial(
+                        _boundary_case_changes_formula_effect,
                         controller_rule,
                         case,
                         input_key=input_key,
@@ -38580,12 +38923,42 @@ def _branch_boundary_test_witnesses(
                         execution=controller_execution,
                         principal_rules=principal_rules,
                         dependency_names=set(dependency_environment),
+                        dependency_environment=dependency_environment,
                         formula_environment=formula_environment or {},
-                        source_interval=source_interval,
-                        source_boolean_polarity=source_boolean_polarity,
+                        imported_input_reads=imported_input_reads,
+                        held_judgments=held_judgments,
+                        source_interval=replay_interval,
+                        source_boolean_polarity=replay_polarity,
                         root_rule=rule,
                         root_execution=execution,
                     )
+                    return _formula_execution_binds_boundary(
+                        controller_execution,
+                        boundary,
+                        source_text=authoritative_numeric_recall_text(branch.text),
+                        input_names=input_names,
+                        formula_environment=controller_execution.constant_environment,
+                        evaluation_environment=execution_environment,
+                        source_bound_constant_occurrences=(
+                            source_bound_constant_occurrences or {}
+                        ),
+                        source_interval=source_interval,
+                        source_boolean_polarity=source_boolean_polarity,
+                        extract_numeric_occurrences=extract_numeric_occurrences,
+                        numeric_value_is_grounded=numeric_value_is_grounded,
+                        leaf_only=leaf_only,
+                        comparison_replay=(
+                            lambda comparison: replay_changes_effect(
+                                matched_comparison=comparison
+                            )
+                        )
+                        if held_judgments
+                        else None,
+                    ) and (bool(held_judgments) or replay_changes_effect())
+
+                if selector_names and any(
+                    numeric_value_is_grounded(value, (boundary,))
+                    and witnesses_boundary(input_key, input_names, value)
                     for input_key, input_names, value in (
                         _case_numeric_selector_evidence(
                             case,
@@ -38594,7 +38967,7 @@ def _branch_boundary_test_witnesses(
                         )
                     )
                 ):
-                    witnesses.add((rule_name, f"case:{id(case)}"))
+                    witnesses.add(witness)
                     break
                 # Only a principal predicate whose reached leaf itself
                 # compares the scaled amount may use this fallback. A control
@@ -38604,43 +38977,15 @@ def _branch_boundary_test_witnesses(
                     controller_rule is rule
                     and boundary.has_rate_context
                     and any(
-                        _formula_execution_references_names(
-                            controller_execution, input_names
-                        )
-                        and _formula_execution_binds_boundary(
-                            controller_execution,
-                            boundary,
-                            source_text=authoritative_numeric_recall_text(branch.text),
-                            input_names=input_names,
-                            formula_environment=(
-                                controller_execution.constant_environment
-                            ),
-                            evaluation_environment=execution_environment,
-                            source_bound_constant_occurrences=(
-                                source_bound_constant_occurrences or {}
-                            ),
-                            source_interval=source_interval,
-                            source_boolean_polarity=source_boolean_polarity,
-                            extract_numeric_occurrences=extract_numeric_occurrences,
-                            numeric_value_is_grounded=numeric_value_is_grounded,
-                            leaf_only=True,
-                        )
-                        and _formula_execution_boolean_value(controller_execution)
+                        _formula_execution_boolean_value(controller_execution)
                         is comparison_boolean_at_boundary
-                        and _boundary_case_changes_formula_effect(
-                            controller_rule,
-                            case,
-                            input_key=input_key,
-                            selector_names=input_names,
-                            boundary_value=scaled_value,
-                            execution=controller_execution,
-                            principal_rules=principal_rules,
-                            dependency_names=set(dependency_environment),
-                            formula_environment=formula_environment or {},
-                            source_interval=scaled_source_interval,
-                            source_boolean_polarity=scaled_effect_polarity,
-                            root_rule=rule,
-                            root_execution=execution,
+                        and witnesses_boundary(
+                            input_key,
+                            input_names,
+                            scaled_value,
+                            replay_interval=scaled_source_interval,
+                            replay_polarity=scaled_effect_polarity,
+                            leaf_only=True,
                         )
                         for (
                             input_key,
@@ -38665,7 +39010,7 @@ def _branch_boundary_test_witnesses(
                         )
                     )
                 ):
-                    witnesses.add((rule_name, f"case:{id(case)}"))
+                    witnesses.add(witness)
                     break
     return witnesses
 
@@ -38923,6 +39268,7 @@ def _formula_execution_binds_boundary(
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
     numeric_value_is_grounded: NumericGroundingPredicate,
     leaf_only: bool = False,
+    comparison_replay: Callable[[ast.Compare], bool] | None = None,
 ) -> bool:
     boundary_names = {
         name
@@ -38966,6 +39312,7 @@ def _formula_execution_binds_boundary(
             source_interval=source_interval,
             extract_numeric_occurrences=extract_numeric_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
+            comparison_replay=comparison_replay,
         )
         for text, allow_complement_relation in checks
     )
@@ -38987,10 +39334,14 @@ def _formula_text_has_boundary_comparison(
     source_bound_constant_occurrences: (
         dict[str, tuple[NumericOccurrenceLike, ...]] | None
     ) = None,
+    comparison_replay: Callable[[ast.Compare], bool] | None = None,
 ) -> bool:
     expression = _parse_formula_expression(text)
     if expression is not None:
         for comparison, negated in _formula_comparisons_with_polarity(expression):
+            if comparison_replay is not None and len(comparison.ops) != 1:
+                # Flipping a whole chain cannot prove which bound changed.
+                continue
             operands = (comparison.left, *comparison.comparators)
             for operator, left, right in zip(
                 comparison.ops,
@@ -39020,32 +39371,42 @@ def _formula_text_has_boundary_comparison(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
                 )
-                if boundary_value is not None and (
-                    source_interval is None
-                    or _comparison_matches_source_interval(
-                        operator,
-                        input_on_left=left_is_input,
-                        compared_boundary_value=boundary_value,
-                        boundary_names=boundary_names,
-                        boundary=boundary,
-                        numeric_value_is_grounded=numeric_value_is_grounded,
-                        source_interval=source_interval,
-                        allow_complement_relation=allow_complement_relation,
-                        negated=negated,
+                if (
+                    boundary_value is not None
+                    and (
+                        source_interval is None
+                        or _comparison_matches_source_interval(
+                            operator,
+                            input_on_left=left_is_input,
+                            compared_boundary_value=boundary_value,
+                            boundary_names=boundary_names,
+                            boundary=boundary,
+                            numeric_value_is_grounded=numeric_value_is_grounded,
+                            source_interval=source_interval,
+                            allow_complement_relation=allow_complement_relation,
+                            negated=negated,
+                        )
                     )
+                    and (comparison_replay is None or comparison_replay(comparison))
                 ):
                     return True
-        if source_interval is not None and _formula_expression_has_boundary_clamp(
-            expression,
-            input_names=input_names,
-            boundary_names=boundary_names,
-            boundary=boundary,
-            formula_environment=formula_environment,
-            source_bound_boundary_names=source_bound_boundary_names or set(),
-            source_bound_constant_occurrences=(source_bound_constant_occurrences or {}),
-            source_interval=source_interval,
-            extract_numeric_occurrences=extract_numeric_occurrences,
-            numeric_value_is_grounded=numeric_value_is_grounded,
+        if (
+            comparison_replay is None
+            and source_interval is not None
+            and _formula_expression_has_boundary_clamp(
+                expression,
+                input_names=input_names,
+                boundary_names=boundary_names,
+                boundary=boundary,
+                formula_environment=formula_environment,
+                source_bound_boundary_names=source_bound_boundary_names or set(),
+                source_bound_constant_occurrences=(
+                    source_bound_constant_occurrences or {}
+                ),
+                source_interval=source_interval,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                numeric_value_is_grounded=numeric_value_is_grounded,
+            )
         ):
             return True
     return False
@@ -39783,6 +40144,10 @@ def _boundary_case_changes_formula_effect(
     source_boolean_polarity: int,
     root_rule: dict[str, Any] | None = None,
     root_execution: _FormulaExecution | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+    held_judgments: Mapping[str, _BridgedJudgment] | None = None,
+    dependency_environment: dict[str, Any] | None = None,
+    matched_comparison: ast.Compare | None = None,
 ) -> bool:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -39812,6 +40177,27 @@ def _boundary_case_changes_formula_effect(
         )
     ):
         return False
+    comparison_text = None
+    comparison_value = None
+    if matched_comparison is not None:
+        comparison_text = _formula_expression_source(matched_comparison)
+        comparison_value = _causal_boundary_comparison_value(
+            comparison_text,
+            rule,
+            case,
+            execution=execution,
+            root_rule=effect_rule,
+            root_execution=effect_execution,
+            principal_rules=principal_rules,
+            dependency_names=dependency_names,
+            dependency_environment=dependency_environment or {},
+            formula_environment=formula_environment,
+            held_judgments=held_judgments,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=set(),
+        )
+        if comparison_value is None:
+            return False
     for raw_key, raw_value in inputs.items():
         if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
             continue
@@ -39832,6 +40218,7 @@ def _boundary_case_changes_formula_effect(
             base_value - raw_step,
             base_value + raw_step,
         ):
+            changed_input_names = _input_key_names(raw_key)
             candidate_inputs = dict(inputs)
             candidate_inputs[raw_key] = candidate_value
             candidate_case = dict(case)
@@ -39842,6 +40229,9 @@ def _boundary_case_changes_formula_effect(
                 formula_environment=formula_environment,
                 require_asserted_value=False,
                 allowed_names=dependency_names,
+                held_judgments=held_judgments,
+                imported_input_reads=imported_input_reads,
+                changed_input_names=changed_input_names,
             )
             candidate_selector_values = tuple(
                 value
@@ -39878,6 +40268,19 @@ def _boundary_case_changes_formula_effect(
                 candidate_execution is not None
                 and candidate_root_execution is not None
                 and (
+                    not held_judgments
+                    or (
+                        _exception_effect_changes(
+                            _formula_execution_runtime_value(execution),
+                            _formula_execution_runtime_value(candidate_execution),
+                        )
+                        and _exception_effect_changes(
+                            _formula_execution_runtime_value(effect_execution),
+                            _formula_execution_runtime_value(candidate_root_execution),
+                        )
+                    )
+                )
+                and (
                     candidate_boolean is None
                     or source_interval is None
                     or not source_boolean_polarity
@@ -39899,8 +40302,143 @@ def _boundary_case_changes_formula_effect(
                 and _formula_execution_effect_signature(candidate_root_execution)
                 != root_signature
             ):
+                if comparison_text is not None:
+                    candidate_comparison_value = _causal_boundary_comparison_value(
+                        comparison_text,
+                        rule,
+                        candidate_case,
+                        execution=candidate_execution,
+                        root_rule=effect_rule,
+                        root_execution=candidate_root_execution,
+                        principal_rules=principal_rules,
+                        dependency_names=dependency_names,
+                        dependency_environment=candidate_dependencies,
+                        formula_environment=formula_environment,
+                        held_judgments=held_judgments,
+                        imported_input_reads=imported_input_reads,
+                        changed_input_names=changed_input_names,
+                    )
+                    if (
+                        candidate_comparison_value is None
+                        or candidate_comparison_value == comparison_value
+                    ):
+                        continue
                 return True
     return False
+
+
+def _causal_boundary_comparison_value(
+    comparison: str,
+    rule: dict[str, Any],
+    case: dict[str, Any],
+    *,
+    execution: _FormulaExecution,
+    root_rule: dict[str, Any],
+    root_execution: _FormulaExecution,
+    principal_rules: dict[str, dict[str, Any]],
+    dependency_names: set[str],
+    dependency_environment: dict[str, Any],
+    formula_environment: dict[str, Any],
+    held_judgments: Mapping[str, _BridgedJudgment] | None,
+    imported_input_reads: _ImportedInputReads | None,
+    changed_input_names: set[str],
+) -> bool | None:
+    """Isolate the matched comparison from other reads of the boundary input."""
+
+    environment = _case_formula_identifier_environment(
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=dependency_environment,
+    )
+    formula = _rule_formula_text_for_case(rule, case)
+    if environment is None or formula is None:
+        return None
+    value = _evaluate_formula_selector(comparison, environment)
+    if not isinstance(value, bool):
+        return None
+    changed_formula = _replace_unique_formula_comparison(
+        formula, comparison, replacement="false" if value else "true"
+    )
+    if changed_formula is None:
+        return None
+    changed_rule = copy.copy(rule)
+    changed_rule["versions"] = [{"formula": changed_formula}]
+    changed_controller = _case_formula_execution(
+        changed_rule,
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=dependency_environment,
+    )
+    if changed_controller is None or not _exception_effect_changes(
+        _formula_execution_runtime_value(execution),
+        _formula_execution_runtime_value(changed_controller),
+    ):
+        return None
+    if root_rule is rule:
+        return value
+    name = rule.get("name")
+    if principal_rules.get(name) is not rule:
+        return None
+
+    def replay_root(rules: dict[str, dict[str, Any]]) -> Any:
+        dependencies = _case_dependency_environment(
+            rules,
+            case,
+            formula_environment=formula_environment,
+            require_asserted_value=False,
+            # Forcing the comparison may restore a held judgment that the
+            # adjacent input alone made ineligible.
+            allowed_names=dependency_names,
+            held_judgments=held_judgments,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=changed_input_names,
+        )
+        replay = _case_formula_execution(
+            root_rule,
+            case,
+            formula_environment=formula_environment,
+            dependency_environment=dependencies,
+        )
+        return (
+            _formula_execution_runtime_value(replay)
+            if replay is not None
+            else _UNRESOLVED_CONDITION_VALUE
+        )
+
+    root_value = _formula_execution_runtime_value(root_execution)
+    if _formula_runtime_values_equal(
+        root_value, replay_root(principal_rules)
+    ) and _exception_effect_changes(
+        root_value, replay_root({**principal_rules, name: changed_rule})
+    ):
+        return value
+    return None
+
+
+def _replace_unique_formula_comparison(
+    formula: str, comparison: str, *, replacement: str
+) -> str | None:
+    """Map the reached comparison back to one authored token span."""
+
+    formula_tokens = _rulespec_formula_tokens(formula)
+    comparison_tokens = _rulespec_formula_tokens(comparison)
+    if formula_tokens is None or comparison_tokens is None:
+        return None
+    needle = tuple(token[:2] for token in comparison_tokens[:-1])
+    if not needle:
+        return None
+    haystack = tuple(token[:2] for token in formula_tokens[:-1])
+    matches = [
+        index
+        for index in range(len(haystack) - len(needle) + 1)
+        if haystack[index : index + len(needle)] == needle
+    ]
+    if len(matches) != 1:
+        return None
+    index = matches[0]
+    start = formula_tokens[index][2]
+    end = formula_tokens[index + len(needle) - 1][3]
+    return f"{formula[:start]}{replacement}{formula[end:]}"
 
 
 def _formula_execution_boolean_value(
@@ -47374,43 +47912,104 @@ def _toggled_formula_boolean_selectors(
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     formula_environment: dict[str, Any],
     calendar_date_declarations: Mapping[str, bool] | None = None,
+    allow_judgment_bridges: bool = True,
+    local_module: str | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
 ) -> set[_ExceptionWitness]:
     asserted_by_rule = _asserted_cases_with_bound_formula_inputs(
         principal_rules, asserted_by_rule
     )
+    toggled = _boolean_selector_pair_witnesses(
+        principal_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment,
+        allow_judgment_bridges=False,
+    )
+    numeric_witnesses = _toggled_formula_numeric_selectors(
+        principal_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment,
+        allow_judgment_bridges=False,
+    )
+    toggled.update(_composed_numeric_dependency_witnesses(toggled, numeric_witnesses))
+    toggled.update(numeric_witnesses)
+    if allow_judgment_bridges and _has_imported_judgment(principal_rules):
+        toggled.update(
+            _boolean_selector_pair_witnesses(
+                principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                formula_environment=formula_environment,
+                allow_judgment_bridges=True,
+                local_module=local_module,
+                imported_input_reads=imported_input_reads,
+            )
+        )
+        toggled.update(
+            _numeric_selector_pair_witnesses(
+                principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                formula_environment=formula_environment,
+                allow_judgment_bridges=True,
+                local_module=local_module,
+            )
+        )
+    toggled.update(
+        _toggled_formula_calendar_age_selectors(
+            principal_rules,
+            asserted_by_rule=asserted_by_rule,
+            formula_environment=formula_environment,
+            calendar_date_declarations=calendar_date_declarations,
+        )
+    )
+    return toggled
+
+
+def _boolean_selector_pair_witnesses(
+    principal_rules: dict[str, dict[str, Any]],
+    *,
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool,
+    local_module: str | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+) -> set[_ExceptionWitness]:
     toggled: set[_ExceptionWitness] = set()
     for rule_name, rule in principal_rules.items():
         selector_names = _rule_exception_selector_names(rule)
         if not selector_names:
             continue
-        records = [
-            (
-                case,
-                (
-                    dependency_environment := _case_asserted_dependency_environment(
-                        principal_rules,
-                        case,
-                        formula_environment=formula_environment,
-                        allow_bound_row_assertions=True,
-                    )
-                ),
-                _case_boolean_selector_environment(
-                    case,
-                    selector_names,
-                    dependency_environment=dependency_environment,
-                ),
+        records = []
+        for case in asserted_by_rule.get(rule_name, ()):
+            if allow_judgment_bridges and not _case_outputs_belong_to_local_module(
+                case, principal_rules, local_module
+            ):
+                continue
+            bridged: dict[str, _BridgedJudgment] | None = (
+                {} if allow_judgment_bridges else None
             )
-            for case in asserted_by_rule.get(rule_name, ())
-        ]
+            dependencies = _case_asserted_dependency_environment(
+                principal_rules,
+                case,
+                formula_environment=formula_environment,
+                allow_bound_row_assertions=True,
+                bridged_judgments=bridged,
+                local_module=local_module,
+            )
+            selectors = _case_boolean_selector_environment(
+                case, selector_names, dependency_environment=dependencies
+            )
+            records.append((case, dependencies, selectors, bool(bridged)))
         for left_index, (
             left_case,
             left_dependencies,
             left_selectors,
+            left_bridged,
         ) in enumerate(records):
             for (
                 right_case,
                 right_dependencies,
                 right_selectors,
+                right_bridged,
             ) in records[left_index + 1 :]:
                 if _normalized_case_period(left_case) != _normalized_case_period(
                     right_case
@@ -47418,6 +48017,8 @@ def _toggled_formula_boolean_selectors(
                     left_case,
                     right_case,
                 ):
+                    continue
+                if allow_judgment_bridges and not (left_bridged or right_bridged):
                     continue
                 if set(left_selectors) != set(right_selectors):
                     continue
@@ -47440,26 +48041,15 @@ def _toggled_formula_boolean_selectors(
                         left_selector_value=left_selectors[selector_name],
                         right_case=right_case,
                         right_dependencies=right_dependencies,
+                        # With assertion-supplied dependencies, intervene in
+                        # the ordinary case without borrowing the other closure.
+                        same_bridged_judgments=not (left_bridged or right_bridged),
                         formula_environment=formula_environment,
                         principal_rules=principal_rules,
+                        imported_input_reads=imported_input_reads,
                     )
                     if witness is not None:
                         toggled.add(witness)
-    numeric_witnesses = _toggled_formula_numeric_selectors(
-        principal_rules,
-        asserted_by_rule=asserted_by_rule,
-        formula_environment=formula_environment,
-    )
-    toggled.update(_composed_numeric_dependency_witnesses(toggled, numeric_witnesses))
-    toggled.update(numeric_witnesses)
-    toggled.update(
-        _toggled_formula_calendar_age_selectors(
-            principal_rules,
-            asserted_by_rule=asserted_by_rule,
-            formula_environment=formula_environment,
-            calendar_date_declarations=calendar_date_declarations,
-        )
-    )
     return toggled
 
 
@@ -47797,10 +48387,39 @@ def _toggled_formula_numeric_selectors(
     *,
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool = True,
+    local_module: str | None = None,
 ) -> set[_ExceptionWitness]:
     asserted_by_rule = _asserted_cases_with_bound_formula_inputs(
         principal_rules, asserted_by_rule
     )
+    witnesses = _numeric_selector_pair_witnesses(
+        principal_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment,
+        allow_judgment_bridges=False,
+    )
+    if allow_judgment_bridges and _has_imported_judgment(principal_rules):
+        witnesses.update(
+            _numeric_selector_pair_witnesses(
+                principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                formula_environment=formula_environment,
+                allow_judgment_bridges=True,
+                local_module=local_module,
+            )
+        )
+    return witnesses
+
+
+def _numeric_selector_pair_witnesses(
+    principal_rules: dict[str, dict[str, Any]],
+    *,
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool,
+    local_module: str | None = None,
+) -> set[_ExceptionWitness]:
     witnesses: set[_ExceptionWitness] = set()
     for rule_name, rule in principal_rules.items():
         selector_names = _rule_numeric_selector_names(rule)
@@ -47843,23 +48462,55 @@ def _toggled_formula_numeric_selectors(
                 derived_names = selector_names & set(principal_rules) - {rule_name}
                 if not direct_names and not derived_names:
                     continue
+                left_judgments: dict[str, _BridgedJudgment] | None = (
+                    {} if allow_judgment_bridges else None
+                )
+                right_judgments: dict[str, _BridgedJudgment] | None = (
+                    {} if allow_judgment_bridges else None
+                )
                 left_dependencies = _case_asserted_dependency_environment(
                     principal_rules,
                     left_case,
                     formula_environment=formula_environment,
                     allow_bound_row_assertions=True,
+                    bridged_judgments=left_judgments,
+                    local_module=local_module,
                 )
                 right_dependencies = _case_asserted_dependency_environment(
                     principal_rules,
                     right_case,
                     formula_environment=formula_environment,
                     allow_bound_row_assertions=True,
+                    bridged_judgments=right_judgments,
+                    local_module=local_module,
                 )
+                if allow_judgment_bridges:
+                    # A bridge can add credit for a direct input change with
+                    # all other dependencies fixed across the two cases.
+                    names = (left_dependencies.keys() | right_dependencies.keys()) - {
+                        rule_name
+                    }
+                    if (
+                        not direct_names
+                        or not left_judgments
+                        or not right_judgments
+                        or _bridged_judgment_values(left_judgments)
+                        != _bridged_judgment_values(right_judgments)
+                        or not all(
+                            name in left_dependencies
+                            and name in right_dependencies
+                            and _same_formula_value(
+                                left_dependencies[name], right_dependencies[name]
+                            )
+                            for name in names
+                        )
+                    ):
+                        continue
                 selector_values = {
                     name: (float(left_value), float(right_value))
                     for name in direct_names
                 }
-                if derived_names:
+                if derived_names and not allow_judgment_bridges:
                     # An asserted value alone is not execution evidence. Replay
                     # locally without opaque-import assertion fallbacks as well
                     # as requiring the entire reached chain to be asserted.
@@ -48504,7 +49155,9 @@ def _exception_witness_for_case_pair(
     left_selector_value: bool,
     right_case: dict[str, Any],
     right_dependencies: dict[str, Any],
+    same_bridged_judgments: bool,
     formula_environment: dict[str, Any],
+    imported_input_reads: _ImportedInputReads | None = None,
 ) -> _ExceptionWitness | None:
     if left_selector_value == active_value:
         exception_case = left_case
@@ -48529,7 +49182,9 @@ def _exception_witness_for_case_pair(
         dependency_environment=exception_dependencies,
     )
     counterfactual_dependencies = ordinary_dependencies
-    if _direct_boolean_intervention_matches_case(
+    # An assertion-backed Judgment is specific to its case. Only the legacy
+    # pair can reuse the exception case's dependency values.
+    if same_bridged_judgments and _direct_boolean_intervention_matches_case(
         ordinary_case,
         exception_case,
         selector_name=selector_name,
@@ -48545,6 +49200,8 @@ def _exception_witness_for_case_pair(
         selector_value=active_value,
         formula_environment=formula_environment,
         dependency_environment=counterfactual_dependencies,
+        frozen_dependency_rules=principal_rules if not same_bridged_judgments else None,
+        imported_input_reads=imported_input_reads,
     )
     if (
         ordinary_execution is None
@@ -48715,9 +49372,14 @@ def _case_formula_execution_with_boolean_selector(
     selector_value: bool,
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
+    frozen_dependency_rules: Mapping[str, dict[str, Any]] | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
 ) -> _FormulaExecution | None:
+    """Apply an intervention and reject stale values in a frozen closure."""
+
     dependencies = dict(dependency_environment)
     candidate_case = case
+    changed_input_names: set[str] = set()
     if selector_name in dependencies:
         dependencies[selector_name] = selector_value
     else:
@@ -48733,12 +49395,43 @@ def _case_formula_execution_with_boolean_selector(
         candidate_inputs[matching_keys[0]] = selector_value
         candidate_case = dict(case)
         candidate_case["input"] = candidate_inputs
-    return _case_formula_execution(
+        changed_input_names = _input_key_names(matching_keys[0])
+    pending: set[str] = set()
+    execution = _case_formula_execution(
         rule,
         candidate_case,
         formula_environment=formula_environment,
         dependency_environment=dependencies,
+        # A separate trace walk can miss RuleSpec coercions and match patterns.
+        read_names=pending if frozen_dependency_rules is not None else None,
     )
+    if execution is None or frozen_dependency_rules is None:
+        return execution
+    pending.intersection_update(dependencies, frozen_dependency_rules)
+    pending.discard(selector_name)
+    visited: set[str] = set()
+    changed_names = changed_input_names or {selector_name}
+    while pending:
+        name = pending.pop()
+        visited.add(name)
+        dependency_rule = frozen_dependency_rules[name]
+        formula = _rule_formula_text_for_case(dependency_rule, candidate_case)
+        if formula is None:
+            return None
+        # Look through the whole dependency formula. An opaque import may
+        # have stopped evaluation before it read the intervened input.
+        reads = _formula_read_names(formula)
+        if changed_names & reads:
+            return None
+        if changed_input_names and not _formula_imports_ignore_changed_inputs(
+            dependency_rule,
+            reads,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=changed_input_names,
+        ):
+            return None
+        pending.update(reads & frozen_dependency_rules.keys() - visited)
+    return execution
 
 
 def _formula_execution_runtime_value(execution: _FormulaExecution) -> Any:
@@ -49375,6 +50068,8 @@ def _fractional_rounding_case_witnesses(
     require_clause_binding: bool,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     numeric_value_is_grounded: NumericGroundingPredicate,
+    imported_input_reads: _ImportedInputReads | None = None,
+    local_module: str | None = None,
 ) -> set[tuple[str, str, str]]:
     evidence: set[tuple[str, str, str]] = set()
     functions = {
@@ -49382,19 +50077,34 @@ def _fractional_rounding_case_witnesses(
         if direction == "nearest"
         else ("ceil" if direction == "upward" else "floor")
     }
-    for case in asserted_by_rule.get(rule_name, ()):
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        parameter_environment = _closed_rounding_arithmetic_environment(
-            parameter_rules, case
-        )
-        case_formula_environment = {**formula_environment, **parameter_environment}
-        dependency_environment = _case_asserted_dependency_environment(
-            principal_rules,
-            case,
-            formula_environment=case_formula_environment,
-        )
+    # Distinct rounding clauses share an allocation. Keep its established
+    # witness choices when adding an edge could displace another clause.
+    allow_judgment_bridges = not require_clause_binding and _has_imported_judgment(
+        principal_rules
+    )
+
+    def case_environments():
+        for case in asserted_by_rule.get(rule_name, ()):
+            if not isinstance(case.get("input"), dict):
+                continue
+            parameters = _closed_rounding_arithmetic_environment(parameter_rules, case)
+            constants = {**formula_environment, **parameters}
+            for dependencies, judgments in _case_asserted_replay_environments(
+                principal_rules,
+                case,
+                formula_environment=constants,
+                allow_judgment_bridges=allow_judgment_bridges,
+                local_module=local_module,
+            ):
+                yield case, parameters, constants, dependencies, judgments
+
+    for (
+        case,
+        parameter_environment,
+        case_formula_environment,
+        dependency_environment,
+        held_judgments,
+    ) in case_environments():
         execution = _case_formula_execution(
             rule,
             case,
@@ -49410,7 +50120,9 @@ def _fractional_rounding_case_witnesses(
         metadata_rounding = _currency_rounding_matches_direction(
             execution.currency_rounding, direction
         )
-        if metadata_rounding and not _asserted_formula_runtime_values_equal(
+        if (
+            metadata_rounding or held_judgments
+        ) and not _asserted_formula_runtime_values_equal(
             rule,
             _formula_execution_runtime_value(execution),
             _test_case_asserted_output_value(case, rule_name),
@@ -49451,7 +50163,9 @@ def _fractional_rounding_case_witnesses(
             else _rounding_call_operands(
                 operative_leaf,
                 functions=functions,
-                root_only=rounding_refers_to_result,
+                # An unchanged leaf does not establish which nested calls its
+                # short-circuiting operators actually executed.
+                root_only=rounding_refers_to_result or bool(held_judgments),
                 environment=parameter_environment,
             )
         )
@@ -49502,6 +50216,8 @@ def _fractional_rounding_case_witnesses(
                         principal_rules=principal_rules,
                         formula_environment=case_formula_environment,
                         dependency_names=set(dependency_environment),
+                        imported_input_reads=imported_input_reads,
+                        held_judgments=held_judgments,
                     )
                 )
             ):
@@ -49705,6 +50421,8 @@ def _fractional_input_materially_affects_operand(
     principal_rules: dict[str, dict[str, Any]],
     formula_environment: dict[str, Any],
     dependency_names: set[str],
+    imported_input_reads: _ImportedInputReads | None = None,
+    held_judgments: Mapping[str, _BridgedJudgment] | None = None,
 ) -> bool:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -49730,6 +50448,9 @@ def _fractional_input_materially_affects_operand(
             formula_environment=formula_environment,
             require_asserted_value=False,
             allowed_names=dependency_names,
+            held_judgments=held_judgments,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=_input_key_names(key),
         )
         changed_environment = _formula_environment_for_case(
             formula_environment,
@@ -49748,7 +50469,23 @@ def _fractional_input_materially_affects_operand(
             if _rulespec_runtime_decimal(
                 changed_value
             ) is not None and not math.isclose(float(changed_value), operand_value):
-                return True
+                if not held_judgments:
+                    return True
+                changed_execution = _case_formula_execution(
+                    rule,
+                    candidate_case,
+                    formula_environment=formula_environment,
+                    dependency_environment=candidate_dependencies,
+                )
+                if (
+                    changed_execution is not None
+                    and changed_execution.trace == execution.trace
+                    and changed_execution.leaf == execution.leaf
+                ):
+                    return True
+        # An augmented replay must still reach the changed numeric operand.
+        if held_judgments:
+            continue
         changed_execution = _case_formula_execution(
             rule,
             candidate_case,
@@ -50763,6 +51500,140 @@ def _imported_evidence_mapping(loader, node, deep=False):
 _ImportedEvidenceLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _imported_evidence_mapping
 )
+
+
+def _resolved_imported_input_reads(
+    principal_rules: Mapping[str, dict[str, Any]],
+    bindings: Sequence[ResolvedImportedExport],
+) -> dict[tuple[str, str, str], frozenset[str]]:
+    """Bind replay provenance to the same export and bytes named by its proof."""
+
+    wanted = {
+        identity
+        for rule in principal_rules.values()
+        if rule.get("dtype") == "Judgment"
+        for imports in _rule_external_imports(rule).values()
+        for identity in imports
+    }
+    reads: dict[tuple[str, str, str], frozenset[str]] = {}
+    for binding in bindings:
+        name = binding.export_name
+        digest = f"sha256:{binding.content_sha256}"
+        identities = {
+            (target, name, digest)
+            for target in (binding.import_uri, binding.canonical_target)
+            if target
+        } & wanted
+        if (
+            not identities
+            or hashlib.sha256(binding.content.encode()).hexdigest()
+            != binding.content_sha256
+            or sum(
+                item.rpartition("#")[2].strip() == name
+                for item in binding.consumer_imports
+            )
+            != 1
+        ):
+            continue
+        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
+            provider = yaml.load(binding.content, Loader=_ImportedEvidenceLoader)
+            provider_reads = _closed_provider_input_reads(provider, name)
+            if provider_reads is not None:
+                reads.update(dict.fromkeys(identities, provider_reads))
+    return reads
+
+
+def _closed_provider_input_reads(
+    provider: Any, export_name: str
+) -> frozenset[str] | None:
+    """Collect explicit input reads through all versions of a scalar export.
+
+    Imported, relational and other opaque calculations have no proved read
+    set. Inspect every formula arm because the intervention can change which
+    arm the provider selects.
+    """
+
+    if (
+        not isinstance(provider, dict)
+        or provider.get("format") != "rulespec/v1"
+        or provider.get("imports", []) != []
+    ):
+        return None
+    module = provider.get("module", {})
+    if not isinstance(module, dict) or module.get("kind") == "composition":
+        return None
+    rules: dict[str, dict[str, Any]] = {}
+    inputs: set[str] = set()
+    for field in ("inputs", "rules"):
+        declarations = provider.get(field, [])
+        if not isinstance(declarations, list):
+            return None
+        for item in declarations:
+            name = item.get("name") if isinstance(item, dict) else None
+            if (
+                not isinstance(name, str)
+                or not _FORMULA_IDENTIFIER.fullmatch(name)
+                or name in rules
+                or name in inputs
+            ):
+                return None
+            if field == "inputs":
+                inputs.add(name)
+            else:
+                rules[name] = item
+
+    resolved: dict[str, frozenset[str]] = {}
+
+    def collect(name: str, visiting: set[str]) -> frozenset[str] | None:
+        if name in inputs:
+            return frozenset({name})
+        if name in resolved:
+            return resolved[name]
+        if name in visiting or len(visiting) >= _TEMPORAL_WITNESS_NAME_LIMIT:
+            return None
+        rule = rules.get(name)
+        if rule is None or rule.get("kind") not in {"derived", "parameter"}:
+            return None
+        versions = rule.get("versions")
+        if (
+            not isinstance(versions, list)
+            or not 0 < len(versions) <= _TEMPORAL_WITNESS_VERSION_LIMIT
+        ):
+            return None
+        names: set[str] = set()
+        for version in versions:
+            formula = version.get("formula") if isinstance(version, dict) else None
+            if not isinstance(formula, (str, bool, int, float)):
+                return None
+            formula = str(formula)
+            tokens = _rulespec_formula_tokens(formula)
+            if (
+                tokens is None
+                or any(token[0] in {"DOT", "LBRACKET", "PATH"} for token in tokens)
+                or any(
+                    token[0] in {"IDENT", "RPAREN"} and following[0] == "LPAREN"
+                    for token, following in zip(tokens, tokens[1:])
+                )
+                or not _formula_text_has_executable_branch_tree(formula)
+            ):
+                return None
+            names.update(token[1] for token in tokens if token[0] == "IDENT")
+        result: set[str] = set()
+        for dependency in names:
+            if (
+                dependency == "period_start"
+                and dependency not in inputs
+                and dependency not in rules
+            ):
+                continue
+            dependency_reads = collect(dependency, visiting | {name})
+            if dependency_reads is None:
+                return None
+            result.update(dependency_reads)
+        resolved[name] = frozenset(result)
+        return resolved[name]
+
+    return collect(export_name, set()) if export_name in rules else None
 
 
 def _closed_imported_table_export(provider, export):
