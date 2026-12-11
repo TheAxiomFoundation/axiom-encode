@@ -128,12 +128,13 @@ def _module(source: str | list[str], rules: str = "") -> dict:
     return payload
 
 
-def _ancestor(candidate_imports, source, modules, module="m"):
+def _ancestor(candidate_imports, source, modules, module="m", source_is_target=True):
     return guard.ancestor_import_issues(
         {"imports": candidate_imports},
         source_citation_path=source,
         module=module,
         imported=modules.get,
+        source_is_target=source_is_target,
     )
 
 
@@ -171,7 +172,12 @@ def test_known_bad_parent_import_is_refused_with_the_rule_shape():
     assert issue.check == "compile:import/ancestor-module"
     assert issue.found == "us:regulations/7-cfr/273/7"
     assert "`exempt` (entity Person, dtype Judgment, period Month)" in issue
-    assert "input whose name equals the imported name" in issue
+    assert "as an input, not a rule, and read it in a rule" in issue
+    assert json.loads(issue.expected) == {
+        "fill": "exempt",
+        "from": "us:regulations/7-cfr/273/7",
+        "shapes": [{"dtype": "Judgment", "entity": "Person", "period": "Month"}],
+    }
 
 
 def test_indiana_dotted_section_is_not_a_parent():
@@ -201,8 +207,20 @@ def test_arizona_dotted_section_is_not_a_parent():
     )
 
 
-def test_equal_citation_refuses_only_a_path_parent():
-    # 26 USC 163(h)(4)(C)(ii)(I) cites the section, as its parent (h)(4)(C) does.
+def test_equal_citation_from_the_target_is_always_refused():
+    # 26 USC 68 encoded as a unit: 68(b) citing section 68 states the same unit.
+    modules = {"us:statutes/26/68/b": _module("us/statute/26/68", "y")}
+    refused = _ancestor(
+        ["us:statutes/26/68/b#y"],
+        "us/statute/26/68",
+        modules,
+        module="us:statutes/26/68",
+    )
+    assert [issue.found for issue in refused] == ["us:statutes/26/68/b"]
+
+
+def test_equal_own_module_citation_refuses_only_a_path_parent():
+    # Fallback: the candidate's own (section-level) citation, no target citation.
     modules = {
         "us:statutes/26/163/h/4/C": _module("us/statute/26/163", "x"),
         "us:statutes/26/3132/c": _module("us/statute/26/3132", "y"),
@@ -212,18 +230,43 @@ def test_equal_citation_refuses_only_a_path_parent():
         "us/statute/26/163",
         modules,
         module="us:statutes/26/163/h/4/C/ii/I",
+        source_is_target=False,
     )
     assert [issue.found for issue in refused] == ["us:statutes/26/163/h/4/C"]
-    # A sibling that cites the same section is not a parent.
     assert (
         _ancestor(
             ["us:statutes/26/3132/c#y"],
             "us/statute/26/3132",
             modules,
             module="us:statutes/26/3132/f",
+            source_is_target=False,
         )
         == []
     )
+
+
+def test_each_refused_name_is_one_issue_with_all_its_shapes():
+    target = {
+        "module": {
+            "source_verification": {"corpus_citation_path": "us/regulation/1/1"}
+        },
+        "rules": [
+            {"name": "limit", "kind": "parameter", "dtype": "Count"},
+            {"name": "limit", "kind": "parameter", "dtype": "Decimal"},
+            {"name": "other", "kind": "parameter", "dtype": "Money"},
+        ],
+    }
+    issues = _ancestor(
+        ["us:p#limit", "us:p#other"], "us/regulation/1/1/a", {"us:p": target}
+    )
+    specs = [json.loads(issue.expected) for issue in issues]
+    assert [spec["fill"] for spec in specs] == ["limit", "other"]
+    assert specs[0]["shapes"] == [{"dtype": "Count"}, {"dtype": "Decimal"}]
+    many = [
+        {"dtype": f"D{index:03d}", "entity": "Person", "period": "Month"}
+        for index in range(40)
+    ]
+    assert len(guard.fill_requirement("us:p", "x", many)) <= 400
 
 
 def test_no_source_path_or_unresolved_import_refuses_nothing():
@@ -601,20 +644,29 @@ def _refusal(module="us:p/a", base="us:p", name="exempt"):
     )
 
 
-def test_retry_must_declare_each_refused_name_with_its_shape():
+def _reads(name):
+    return {
+        "name": "uses_it",
+        "kind": "derived",
+        "entity": "Person",
+        "dtype": "Judgment",
+        "period": "Month",
+        "versions": [{"effective_from": "2025-01-01", "formula": f"not {name}"}],
+    }
+
+
+def test_retry_must_declare_each_refused_name_as_a_read_input_of_its_shape():
     refusal = _refusal()
     required = guard.required_name_fills(refusal)
     assert required == {
         "exempt": {
-            "entity": "Person",
-            "dtype": "Judgment",
-            "period": "Month",
             "from": "us:p",
+            "shapes": [{"entity": "Person", "dtype": "Judgment", "period": "Month"}],
         }
     }
 
-    def candidate(inputs):
-        return {"inputs": inputs, "rules": []}
+    def candidate(inputs, reads="exempt"):
+        return {"inputs": inputs, "rules": [_reads(reads)]}
 
     good = {
         "name": "exempt",
@@ -630,26 +682,57 @@ def test_retry_must_declare_each_refused_name_with_its_shape():
         {
             "name": "exempt",
             "fills": "us:p#exempt",
+            "shape_index": 0,
             "entity": "Person",
             "dtype": "Judgment",
             "period": "Month",
         }
     ]
 
-    typo = dict(good, name="exmpt")
-    issues, records = guard.name_fill_issues(
-        candidate([typo]), required, module="us:p/a"
+    def problem(payload):
+        issues, records = guard.name_fill_issues(payload, required, module="us:p/a")
+        assert [issue.check for issue in issues] == [
+            "compile:import/name-fill-mismatch"
+        ]
+        assert records == []
+        # The fill refusal carries the requirement on to the next attempt.
+        assert guard.required_name_fills(issues) == required
+        return issues[0].found
+
+    assert problem(candidate([dict(good, name="exmpt")])) == "it is not declared"
+    assert "period Year" in problem(candidate([dict(good, period="Year")]))
+    assert (
+        problem(candidate([good], reads="other")) == "no rule of this module reads it"
     )
-    assert [issue.check for issue in issues] == ["compile:import/name-fill-mismatch"]
-    assert "it is not declared" in issues[0] and records == []
+    stated = {
+        "inputs": [],
+        "rules": [
+            dict(good, kind="derived", versions=[{"formula": "true"}]),
+            _reads("exempt"),
+        ],
+    }
+    assert "declared as a rule" in problem(stated)
 
-    wrong = dict(good, period="Year")
-    issues, _ = guard.name_fill_issues(candidate([wrong]), required, module="us:p/a")
-    assert "period Year" in issues[0]
 
-    # A rule the source states, with the same shape, is accepted and not a fill.
-    stated = {"inputs": [], "rules": [dict(good, kind="derived")]}
-    assert guard.name_fill_issues(stated, required, module="us:p/a") == ([], [])
+def test_any_of_several_shapes_is_accepted_and_recorded():
+    required = {
+        "limit": {"from": "us:p", "shapes": [{"dtype": "Count"}, {"dtype": "Decimal"}]}
+    }
+    payload = {
+        "inputs": [{"name": "limit", "dtype": "Decimal"}],
+        "rules": [_reads("limit")],
+    }
+    issues, records = guard.name_fill_issues(payload, required, module="m")
+    assert issues == [] and records[0]["shape_index"] == 1
+
+
+def test_requirement_survives_a_stored_issue_document():
+    from axiom_encode.checks import issues_from_document, typed_issue_document
+
+    refusal = _refusal()
+    document = typed_issue_document([("compile", refusal)])
+    restored = issues_from_document([str(issue) for issue in refusal], document)
+    assert guard.required_name_fills(restored) == guard.required_name_fills(refusal)
 
 
 def test_retry_feedback_without_a_refusal_requires_nothing():
@@ -773,3 +856,44 @@ def test_single_eval_requires_the_refused_names_on_the_retry(monkeypatch):
     assert evals._run_single_eval(validation_retry_feedback=()) == "result"
     assert list(seen[0]) == ["exempt"] and seen[1] == {}
     assert evals._REQUIRED_NAME_FILLS.get() == {}
+
+
+def test_composition_without_composer_has_no_verdict(tmp_path):
+    module = tmp_path / "composition.yaml"
+    module.write_text("format: rulespec/v1\nmodule:\n  kind: composition\n")
+
+    class Pipeline:
+        axiom_compose_path = None
+        policy_repo_path = tmp_path
+
+        def _rulespec_compile_roots(self):
+            return (tmp_path,)
+
+        def _compile_rulespec_to_artifact(self, *_args):
+            raise AssertionError("never compiled without a composer")
+
+    probe = evals._pipeline_module_load_probe(Pipeline())
+    with pytest.raises(guard.ProbeUnavailable):
+        probe(module)
+    assert guard._PROBE_CACHE == {}
+
+
+def test_eval_guard_uses_the_fallback_rule_only_without_a_target_citation(tmp_path):
+    root = tmp_path / "rulespec-us" / "us"
+    section = root / "statutes" / "26" / "68"
+    section.mkdir(parents=True)
+    (section / "b.yaml").write_text(
+        PARENT.replace("us/regulation/1/1/1", "us/statute/26/68")
+    )
+    sibling = section / "c.yaml"
+    sibling.write_text(
+        _child("us:statutes/26/68/b#base_amount", "base_amount", "us/statute/26/68")
+    )
+    pipeline = _FakePipeline(root)
+    # Own section-level citation: a sibling citing the same section is kept.
+    assert evals._eval_import_guard_issues(sibling, pipeline, compile_passed=True) == []
+    # The encode target's own citation: an equal citation is refused.
+    refused = evals._eval_import_guard_issues(
+        sibling, pipeline, compile_passed=True, source_citation_path="us/statute/26/68"
+    )
+    assert [issue.found for issue in refused] == ["us:statutes/26/68/b"]

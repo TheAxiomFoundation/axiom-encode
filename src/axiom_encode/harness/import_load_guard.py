@@ -43,7 +43,7 @@ from typing import Any
 
 import yaml
 
-from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.checks import Check, IssueSubject, ValidationIssue, declare_check
 
 _SITE = "axiom_encode/harness/import_load_guard.py"
 
@@ -210,29 +210,43 @@ def contains_unit_module(
     *,
     container_module: str,
     unit_module: str,
+    unit_path_is_target: bool = True,
 ) -> bool:
     """Whether the module citing ``container_path`` contains the unit.
 
-    A strict segment ancestor contains it. An equal citation contains it only
-    when the container module's path is a path ancestor of the unit module's
-    path (a dotted section such as 12-15-32-6.5 never has an equal or
-    ancestor citation in 12-15-32-6, so it is never contained).
+    A strict segment ancestor contains it. An equal citation contains it when
+    ``unit_path`` is the encode target's own source citation: the module then
+    states the same unit, a duplicate. When ``unit_path`` only comes from the
+    candidate's own module citation (a fallback that is often section-level),
+    an equal citation contains it only when the container module is a path
+    parent of the unit module. A dotted section such as 12-15-32-6.5 never
+    has an equal or ancestor citation in 12-15-32-6.
     """
 
     if not corpus_unit_contains(container_path, unit_path):
         return False
     if container_path.strip().rstrip("/") != unit_path.strip().rstrip("/"):
         return True
+    if unit_path_is_target:
+        return True
     return unit_module.startswith(container_module.rstrip("/") + "/")
 
 
-def rule_shapes(payload: Any) -> dict[str, dict[str, str]]:
-    """Each rule and input name with its entity, dtype and period (when set)."""
+Shape = dict[str, str]
 
-    shapes: dict[str, dict[str, str]] = {}
+
+def rule_shapes(
+    payload: Any, *, sections: Sequence[str] = ("rules", "inputs")
+) -> dict[str, list[Shape]]:
+    """Each name with the shapes (entity, dtype, period) of its declarations.
+
+    A name declared more than once keeps every shape, in order.
+    """
+
+    shapes: dict[str, list[Shape]] = {}
     if not isinstance(payload, dict):
         return shapes
-    for section in ("rules", "inputs"):
+    for section in sections:
         items = payload.get(section)
         if not isinstance(items, list):
             continue
@@ -240,15 +254,20 @@ def rule_shapes(payload: Any) -> dict[str, dict[str, str]]:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name") or "").strip()
-            if not name or name in shapes:
+            if not name:
                 continue
-            shapes[name] = {
+            shape = {
                 field: str(item[field]).strip()
                 for field in _SHAPE_FIELDS
                 if isinstance(item.get(field), (str, int)) and str(item[field]).strip()
             }
-            shapes[name]["declared_as"] = "rule" if section == "rules" else "input"
+            shape["declared_as"] = "rule" if section == "rules" else "input"
+            shapes.setdefault(name, []).append(shape)
     return shapes
+
+
+def _bare(shape: Mapping[str, str]) -> Shape:
+    return {field: shape[field] for field in _SHAPE_FIELDS if shape.get(field)}
 
 
 def shape_text(shape: Mapping[str, str]) -> str:
@@ -256,52 +275,81 @@ def shape_text(shape: Mapping[str, str]) -> str:
     return ", ".join(parts) if parts else "no entity, dtype or period"
 
 
-def _names_text(names: Sequence[str], shapes: Mapping[str, Mapping[str, str]]) -> str:
-    if not names:
-        return "the names it imports"
-    shown = ", ".join(
-        f"`{name}` ({shape_text(shapes[name])})" if name in shapes else f"`{name}`"
-        for name in names[:MAX_LISTED_NAMES]
-    )
-    more = len(names) - MAX_LISTED_NAMES
-    return shown + (f" and {more} more" if more > 0 else "")
+def shapes_text(shapes: Sequence[Mapping[str, str]]) -> str:
+    return " or ".join(shape_text(shape) for shape in shapes) or shape_text({})
 
 
-def named_input_hint(
-    names: Sequence[str], shapes: Mapping[str, Mapping[str, str]] | None = None
-) -> str:
-    """The shared instruction: replace the import by same-name inputs."""
+def named_input_hint(name: str | None, shapes: Sequence[Mapping[str, str]]) -> str:
+    """The instruction for one refused name: a same-name input that a rule reads."""
 
+    if not name:
+        return (
+            "Remove the import and its proof `import` atoms. Declare each needed "
+            "quantity as an input whose name equals the rule name in that module, "
+            "with that rule's entity, dtype and period, and read it in a rule."
+        )
     return (
-        "Remove the import and its proof `import` atoms. A value that this "
-        "source states, encode here with a proof excerpt from this source. "
-        f"Declare each other needed quantity ({_names_text(names, shapes or {})}) "
-        "as an input whose name equals the imported name, with that entity, "
-        "dtype and period, so that the module that states it fills it by name. "
-        "The next attempt is checked for each of these names."
+        "Remove the import and its proof `import` atoms. Declare "
+        f"`{name}` ({shapes_text(shapes)}) as an input, not a rule, and read it "
+        "in a rule of this module, so that the module that states it fills it "
+        "by name. A value that this source states, encode as a rule under its "
+        "own name. The next attempt is checked for this input."
     )
 
 
-#: Process registry of refused names: (candidate module, refused base) ->
-#: name -> shape of the refused rule. The retry check reads it through the
-#: typed fields of the refusal (subject module, found base).
-_REFUSED_FILLS: dict[tuple[str, str], dict[str, dict[str, str]]] = {}
+#: Bound of a typed field (``checks.MAX_RECORDED_FIELD_CHARS``).
+_FIELD_LIMIT = 400
 
 
-def _record_refusal(
+def fill_requirement(
+    base: str, name: str | None, shapes: Sequence[Mapping[str, str]]
+) -> str:
+    """The compact requirement carried in the issue's ``expected`` field.
+
+    It survives retry feedback, stored issue documents and new processes. When
+    the shapes do not fit the field, the last ones are dropped.
+    """
+
+    kept = [_bare(shape) for shape in shapes]
+    while True:
+        text = json.dumps(
+            {"fill": name, "from": base, "shapes": kept},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if len(text) <= _FIELD_LIMIT or not kept:
+            return text
+        kept = kept[:-1]
+
+
+def _refusal_issues(
+    *,
+    check: Check,
     module: str,
     base: str,
     names: Sequence[str],
-    shapes: Mapping[str, Mapping[str, str]],
-) -> None:
-    _REFUSED_FILLS[(module, base)] = {
-        name: {
-            field: value
-            for field, value in shapes.get(name, {}).items()
-            if field in _SHAPE_FIELDS
-        }
-        for name in names
-    }
+    target: Any,
+    reason: str,
+    evidence: str | None = None,
+) -> list[str]:
+    """One typed issue per refused name, each carrying its requirement."""
+
+    shapes = rule_shapes(target, sections=("rules",))
+    issues: list[str] = []
+    for name in names or [None]:
+        reference = f"{base}#{name}" if name else base
+        issues.append(
+            ValidationIssue(
+                f"[compile:import] `{module}` imports `{reference}`, {reason} "
+                + named_input_hint(name, shapes.get(name or "", [])),
+                check=check,
+                subject=IssueSubject(module=module),
+                expected=fill_requirement(base, name, shapes.get(name or "", [])),
+                found=base,
+                evidence=evidence,
+            )
+        )
+    return issues
 
 
 def ancestor_import_issues(
@@ -310,16 +358,15 @@ def ancestor_import_issues(
     source_citation_path: str | None,
     module: str,
     imported: Callable[[str], Any],
+    source_is_target: bool = True,
 ) -> list[str]:
     """Typed issues for each import of a module that contains this unit.
 
     ``imported`` maps an import base to the parsed imported module, or
-    ``None``. An imported module contains this unit when one of its
-    module-level corpus citation paths is a segment ancestor of the
-    candidate's source citation path, or is equal to it while the imported
-    module's path is a path ancestor of the candidate's. Equal citations alone
-    do not decide: sibling modules often cite the same section. Without a
-    source citation path nothing is refused.
+    ``None``. See `contains_unit_module`: with ``source_is_target`` (the
+    encode target's own citation) an equal citation is refused; with the
+    candidate's own module citation as a fallback, only from a path parent.
+    Without a source citation path nothing is refused.
     """
 
     if not source_citation_path:
@@ -338,59 +385,99 @@ def ancestor_import_issues(
                     source_citation_path,
                     container_module=base,
                     unit_module=module,
+                    unit_path_is_target=source_is_target,
                 )
             ),
             None,
         )
         if container is None:
             continue
-        shapes = rule_shapes(target)
-        _record_refusal(module, base, names, shapes)
-        issues.append(
-            ValidationIssue(
-                f"[compile:import] `{module}` imports `{base}`, whose source "
-                f"`{container}` contains this unit's source "
-                f"`{source_citation_path}`. The modules of its sub-units replace "
-                "that module, so a sub-unit must not read from it. "
-                + named_input_hint(names, shapes),
+        issues.extend(
+            _refusal_issues(
                 check=CHECK_IMPORT_ANCESTOR_MODULE,
-                subject=IssueSubject(module=module),
-                expected="no import of a module whose source contains this unit",
-                found=base,
+                module=module,
+                base=base,
+                names=names,
+                target=target,
+                reason=(
+                    f"whose source `{container}` contains this unit's source "
+                    f"`{source_citation_path}`. The modules of its sub-units "
+                    "replace that module, so a sub-unit must not read from it."
+                ),
             )
         )
     return issues
 
 
+_FILL_CHECKS = frozenset(
+    {
+        "compile:import/ancestor-module",
+        "compile:import/target-does-not-load",
+        "compile:import/name-fill-mismatch",
+    }
+)
+
+
 def required_name_fills(feedback: Iterable[Any]) -> dict[str, dict[str, Any]]:
-    """The names a retry must declare, from the typed refusals it was given."""
+    """The names a retry must declare, read from the typed refusals' fields.
+
+    Each refusal (and each fill refusal, so a later attempt stays checked)
+    carries ``{"fill", "from", "shapes"}`` in ``expected``.
+    """
 
     required: dict[str, dict[str, Any]] = {}
     for issue in feedback:
-        if getattr(issue, "check", None) not in {
-            CHECK_IMPORT_ANCESTOR_MODULE.id,
-            CHECK_IMPORT_TARGET_DOES_NOT_LOAD.id,
-        }:
+        if getattr(issue, "check", None) not in _FILL_CHECKS:
             continue
-        subject = getattr(issue, "subject", None)
-        key = (str(getattr(subject, "module", "") or ""), str(issue.found or ""))
-        for name, shape in _REFUSED_FILLS.get(key, {}).items():
-            required.setdefault(name, {**shape, "from": key[1]})
+        try:
+            spec = json.loads(getattr(issue, "expected", None) or "")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(spec, dict):
+            continue
+        name, base, shapes = spec.get("fill"), spec.get("from"), spec.get("shapes")
+        if not isinstance(name, str) or not name or not isinstance(base, str):
+            continue
+        shapes = [
+            {field: str(shape[field]) for field in _SHAPE_FIELDS if shape.get(field)}
+            for shape in (shapes if isinstance(shapes, list) else [])
+            if isinstance(shape, dict)
+        ]
+        required.setdefault(name, {"from": base, "shapes": shapes})
     return required
+
+
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _names_read_by_rules(payload: Any) -> set[str]:
+    read: set[str] = set()
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    for rule in rules if isinstance(rules, list) else []:
+        versions = rule.get("versions") if isinstance(rule, dict) else None
+        for version in versions if isinstance(versions, list) else []:
+            formula = version.get("formula") if isinstance(version, dict) else None
+            if isinstance(formula, str):
+                read.update(_IDENTIFIER_RE.findall(formula))
+    return read
 
 
 def name_fill_issues(
     payload: Any, required: Mapping[str, Mapping[str, Any]], *, module: str
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """Typed issues for refused names not declared with the refused shape.
+    """Typed issues for refused names not declared as a read input of their shape.
 
-    Returns the issues and the fills-by-name records (each declared input
-    that stands for a refused rule) for composition to verify.
+    Each refused name must be an input (a same-name rule is refused) whose
+    entity, dtype and period match one shape of the refused rule, and a rule
+    of the module must read it. Returns the issues and the fills-by-name
+    records (with the index of the matched shape) for composition to verify.
     """
 
     if not required:
         return [], []
-    local = rule_shapes(payload)
+    inputs = rule_shapes(payload, sections=("inputs",))
+    rules = rule_shapes(payload, sections=("rules",))
+    read = _names_read_by_rules(payload)
     still_imported = {
         (base, name)
         for base, names in imported_names_by_base(import_items(payload)).items()
@@ -399,37 +486,51 @@ def name_fill_issues(
     issues: list[str] = []
     records: list[dict[str, Any]] = []
     for name, spec in sorted(required.items()):
-        if (spec.get("from"), name) in still_imported:
+        base = str(spec.get("from") or "")
+        shapes = [dict(shape) for shape in spec.get("shapes") or []]
+        if (base, name) in still_imported:
             continue
-        declared = local.get(name)
-        expected = {field: spec[field] for field in _SHAPE_FIELDS if spec.get(field)}
-        found = (
-            None
-            if declared is None
-            else {field: declared.get(field) for field in expected}
-        )
-        if declared is not None and found == expected:
-            if declared.get("declared_as") == "input":
-                records.append(
-                    {"name": name, "fills": f"{spec.get('from')}#{name}", **expected}
-                )
+        problem = None
+        match = None
+        if name in rules:
+            problem = "it is declared as a rule; declare it as an input"
+        elif name not in inputs:
+            problem = "it is not declared"
+        else:
+            declared = inputs[name][0]
+            match = next(
+                (
+                    index
+                    for index, shape in enumerate(shapes)
+                    if all(
+                        declared.get(field) == value for field, value in shape.items()
+                    )
+                ),
+                None if shapes else 0,
+            )
+            if match is None:
+                problem = f"it is declared with {shape_text(declared)}"
+            elif name not in read:
+                problem = "no rule of this module reads it"
+        if problem is None:
+            records.append(
+                {
+                    "name": name,
+                    "fills": f"{base}#{name}",
+                    "shape_index": match,
+                    **_bare(inputs[name][0]),
+                }
+            )
             continue
         issues.append(
             ValidationIssue(
                 f"[compile:import] `{module}` must declare `{name}` "
-                f"({shape_text(expected)}) in place of the refused import "
-                f"`{spec.get('from')}#{name}`; "
-                + (
-                    "it is not declared."
-                    if declared is None
-                    else f"it is declared with {shape_text(declared)}."
-                ),
+                f"({shapes_text(shapes)}) as an input that a rule reads, in place "
+                f"of the refused import `{base}#{name}`; {problem}.",
                 check=CHECK_IMPORT_NAME_FILL,
                 subject=IssueSubject(module=module),
-                expected=json.dumps({"name": name, **expected}, sort_keys=True),
-                found=json.dumps(found, sort_keys=True)
-                if found is not None
-                else "missing",
+                expected=fill_requirement(base, name, shapes),
+                found=problem,
             )
         )
     return issues, records
@@ -453,7 +554,6 @@ _PROBE_CACHE: dict[tuple[str, tuple[str, ...], str], LoadProbe] = {}
 
 def clear_probe_cache() -> None:
     _PROBE_CACHE.clear()
-    _REFUSED_FILLS.clear()
 
 
 def closure_digest(
@@ -548,22 +648,21 @@ def unloadable_import_issues(
         if verdict.loads:
             continue
         try:
-            shapes = rule_shapes(parse_module(Path(module_file).read_text()))
+            target = parse_module(Path(module_file).read_text())
         except OSError:
-            shapes = {}
-        _record_refusal(module, base, names, shapes)
-        issues.append(
-            ValidationIssue(
-                f"[compile:import] `{module}` imports `{base}`, which does not "
-                "load on the pinned rules engine, so no module that imports it "
-                "can compile. "
-                + quoted_engine_output(verdict.detail or "load failed")
-                + " "
-                + named_input_hint(names, shapes),
+            target = None
+        issues.extend(
+            _refusal_issues(
                 check=CHECK_IMPORT_TARGET_DOES_NOT_LOAD,
-                subject=IssueSubject(module=module),
-                expected="an imported module that loads",
-                found=base,
+                module=module,
+                base=base,
+                names=names,
+                target=target,
+                reason=(
+                    "which does not load on the pinned rules engine, so no "
+                    "module that imports it can compile. "
+                    + quoted_engine_output(verdict.detail or "load failed")
+                ),
                 evidence=verdict.detail or None,
             )
         )
@@ -609,7 +708,7 @@ def exported_rule_descriptions(payload: Any) -> list[str]:
 
     shapes = rule_shapes(payload)
     return [
-        f"{name} ({shape_text(shapes[name])})" for name in exported_rule_names(payload)
+        f"{name} ({shapes_text(shapes[name])})" for name in exported_rule_names(payload)
     ]
 
 
