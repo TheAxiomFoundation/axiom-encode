@@ -40,6 +40,19 @@ release objects' signatures, and from them:
    context (documents and request) is absent in both or identical in both, and
    every amendment document resolves identically; and no row of an unchanged
    closed-pair artifact names a scope that B adds (a dormant row).
+5. Successor file (rule 4 required): when the attested unit file is not in B,
+   the unit is re-resolved in B by its requested citation. It carries only
+   when the file it resolves to is a successor proven by the two signed
+   releases (same jurisdiction and document class, a file A did not hold,
+   the attested file absent from B), the two unit rows sit at
+   self-consistent locations in their own files and cite byte-identical
+   source document artifacts, no other provisions file of the pair in B
+   holds the row's citation and the successor holds it once, every digest
+   the same-file carry compares is equal (citation, text, source, the signed
+   generation input, the whole unit object), with only the row's location in
+   its own file masked, and every row of either file in a reference's lineage
+   has an identical twin in the other. Each failed condition is refused with
+   a ``SuccessorRefusal`` code. Components must still be byte-identical.
 
 Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
 (the guard accepts nothing else). Without both corpora the classifier checks
@@ -155,6 +168,9 @@ class ResolvedUnitEvidence:
     # Digest of the whole resolved unit object the encoder receives (body,
     # metadata, rows, amendments, request) with the release identity masked.
     unit_digest: str | None = None
+    # The same digest with the row's location in its own provisions file also
+    # masked (``relocated_unit_object_digest``); None when unknown.
+    relocated_unit_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +195,8 @@ class CorpusView:
     row_citations: Callable[[str], frozenset[str]] | None = None
     # local_corpus_row_is_repealed at any path; None when unknown.
     repealed: Callable[[str], bool] | None = None
+    # Every row object of one provisions file, in file order; None when unknown.
+    row_records: Callable[[str], tuple[Mapping[str, Any], ...]] | None = None
 
 
 class UnverifiableReference(ValueError):
@@ -206,6 +224,31 @@ class CarryVerdict:
     reasons: tuple[str, ...] = ()
     resolution_checked: bool = False
     pair_gained_scopes: tuple[str, ...] = ()
+    # The new release's provisions file when the unit carried from a
+    # successor file (rule 5); None for a same-file carry or a refusal.
+    successor_file: str | None = None
+
+
+class SuccessorRefusal(str, Enum):
+    """Why a unit whose attested provisions file left B does not carry (rule 5).
+
+    Every refusal reason of rule 5 starts with one of these codes.
+    """
+
+    NEEDS_BOTH_CORPORA = "successor-needs-both-corpora"
+    NOT_IN_LINEAGE = "successor-not-in-lineage"
+    LOCATION_INCONSISTENT = "successor-location-inconsistent"
+    SOURCE_DOCUMENT_DIFFERS = "successor-source-document-differs"
+    AMBIGUOUS = "successor-ambiguous"
+    CITATION_DIFFERS = "successor-citation-differs"
+    TEXT_DIFFERS = "successor-text-differs"
+    INPUT_DIGEST_DIFFERS = "successor-input-digest-differs"
+    UNIT_OBJECT_DIFFERS = "successor-unit-object-differs"
+    LINEAGE_ROWS_DIFFER = "successor-lineage-rows-differ"
+
+
+def _successor_reason(code: SuccessorRefusal, detail: str) -> str:
+    return f"{code.value}: {detail}"
 
 
 def _scope_pair(provision_file: object) -> tuple[str, str] | None:
@@ -370,6 +413,108 @@ def unit_object_digest(resolved: Any) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+# Where a resolved unit records the location of its row in its own provisions
+# file. Rule 5 masks these values, and only when they are self-consistent:
+# the file is the unit's own file, the version is that file's scope version,
+# and the source path lies under that version's source root.
+_LOCATION_FILE_PATHS = (
+    ("resolved_source",),
+    ("resolved_source", "row"),
+    ("resolved_source", "selected_record", "row"),
+    ("source_attestation",),
+    ("source_attestation", "row"),
+)
+_LOCATION_ROW_PATHS = (
+    ("resolved_source", "row"),
+    ("resolved_source", "selected_record", "row"),
+    ("source_attestation", "row"),
+)
+_RELOCATED = "<location in its own provisions file>"
+
+
+def _file_version(provision_file: str) -> str | None:
+    """The scope version of a canonical provisions path, else None."""
+
+    if _scope_pair(provision_file) is None:
+        return None
+    return provision_file[: -len(_PROVISIONS_SUFFIX)].rsplit("/", 1)[1]
+
+
+def _source_root(provision_file: str) -> str | None:
+    """``sources/<jurisdiction>/<class>/<version>/`` of a provisions path."""
+
+    pair = _scope_pair(provision_file)
+    version = _file_version(provision_file)
+    if pair is None or version is None:
+        return None
+    return f"sources/{pair[0]}/{pair[1]}/{version}/"
+
+
+def _relocate_row(row: dict[str, Any], provision_file: str, sha256: str) -> None:
+    """Mask one row's self-consistent location in ``provision_file``, in place.
+
+    A value that is not self-consistent is kept, so it makes the two sides
+    differ. ``line_number``, ``record_id`` and ``id`` are positions and
+    identifiers inside one file and are always masked; ``parent_id`` only
+    when ``parent_citation_path`` names the parent (and is compared).
+    """
+
+    if row.get("provision_file") == provision_file:
+        row["provision_file"] = _RELOCATED
+    if row.get("provision_file_sha256") == sha256:
+        row["provision_file_sha256"] = _RELOCATED
+    if row.get("version") == _file_version(provision_file):
+        row["version"] = _RELOCATED
+    root = _source_root(provision_file)
+    source_path = row.get("source_path")
+    if root and isinstance(source_path, str) and source_path.startswith(root):
+        row["source_path"] = _RELOCATED + "/" + source_path[len(root) :]
+    for key in ("line_number", "record_id", "id"):
+        if key in row:
+            row[key] = _RELOCATED
+    # A parent identifier is masked only when the row also names its parent
+    # by citation path, which stays compared; otherwise it is compared.
+    if "parent_id" in row and isinstance(row.get("parent_citation_path"), str):
+        row["parent_id"] = _RELOCATED
+
+
+def relocated_unit_object_digest(
+    resolved: Any, provision_file: str, sha256: str
+) -> str:
+    """``unit_object_digest`` with the row's location in its own file masked.
+
+    Two units with equal relocated digests differ at most in the release
+    identity and in where their row sits in their own provisions file; body,
+    metadata, citation, dates, amendments and request are compared whole.
+    """
+
+    plain = _plain(resolved)
+    if isinstance(plain, dict):
+        for path, keys in _UNIT_IDENTITY_KEYS.items():
+            node: object = plain
+            for step in path:
+                node = node.get(step) if isinstance(node, dict) else None
+            if isinstance(node, dict):
+                for key in keys:
+                    if key in node:
+                        node[key] = "<release identity>"
+        for path in _LOCATION_FILE_PATHS:
+            node = plain
+            for step in path:
+                node = node.get(step) if isinstance(node, dict) else None
+            if not isinstance(node, dict):
+                continue
+            if path in _LOCATION_ROW_PATHS:
+                _relocate_row(node, provision_file, sha256)
+            else:
+                if node.get("provision_file") == provision_file:
+                    node["provision_file"] = _RELOCATED
+                if node.get("provision_file_sha256") == sha256:
+                    node["provision_file_sha256"] = _RELOCATED
+    text = json.dumps(plain, sort_keys=True, default=repr)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def adapter_fixed_paths() -> tuple[str, ...]:
     """Corpus paths the execution tier's adapters read for any module.
 
@@ -495,11 +640,22 @@ def classify_attestation_carry(
 
     new_files = _provisions_by_path(target)
     unit_path, unit_digest = files[0]
-    if unit_path not in new_files:
+    # Rule 5: a unit file that left B may be followed to its successor, but
+    # only by resolution in materialized corpora of both releases.
+    unit_left = unit_path not in new_files
+    if unit_left and (view_a is None or view_b is None):
         return CarryVerdict(
-            CarryStatus.UNIT_MISSING, (f"{unit_path} is not in the new release",)
+            CarryStatus.UNIT_MISSING,
+            (
+                f"{unit_path} is not in the new release",
+                _successor_reason(
+                    SuccessorRefusal.NEEDS_BOTH_CORPORA,
+                    "a successor file is followed only by resolution in "
+                    "materialized corpora of both releases",
+                ),
+            ),
         )
-    if new_files[unit_path] != unit_digest:
+    if not unit_left and new_files[unit_path] != unit_digest:
         return CarryVerdict(
             CarryStatus.UNIT_CHANGED,
             (f"{unit_path} has other bytes in the new release",),
@@ -597,24 +753,45 @@ def classify_attestation_carry(
             CarryStatus.UNIT_MISSING,
             f"requested citation does not resolve in the new release: {exc}",
         )
-    expected = _without_identity(unit_a.attestation)
-    actual = _without_identity(unit_b.attestation)
-    changed = sorted(
-        key
-        for key in set(expected) | set(actual)
-        if expected.get(key) != actual.get(key)
-    )
-    if unit_a.generation_input_sha256 != unit_b.generation_input_sha256:
-        changed.append("generation_input_sha256")
-    if unit_a.repealed != unit_b.repealed:
-        changed.append("repealed status")
-    if unit_a.unit_digest != unit_b.unit_digest:
-        changed.append("unit object")
-    if changed:
-        return checked(
-            CarryStatus.UNIT_CHANGED,
-            *(f"re-resolved {key} differs" for key in changed),
+    successor: _SuccessorPair | None = None
+    if unit_left:
+        found = _successor_pair(
+            unit_a,
+            unit_b,
+            attested=attested,
+            target=target,
+            old_files=old_files,
+            new_files=new_files,
+            view_b=view_b,
+            unit_file=(unit_path, unit_digest),
         )
+        if isinstance(found, tuple):
+            return checked(*found)
+        successor = found
+        changed_reasons = _successor_unit_changes(
+            attestation, unit_a, unit_b, successor
+        )
+        if changed_reasons:
+            return checked(CarryStatus.UNIT_CHANGED, *changed_reasons)
+    else:
+        expected = _without_identity(unit_a.attestation)
+        actual = _without_identity(unit_b.attestation)
+        changed = sorted(
+            key
+            for key in set(expected) | set(actual)
+            if expected.get(key) != actual.get(key)
+        )
+        if unit_a.generation_input_sha256 != unit_b.generation_input_sha256:
+            changed.append("generation_input_sha256")
+        if unit_a.repealed != unit_b.repealed:
+            changed.append("repealed status")
+        if unit_a.unit_digest != unit_b.unit_digest:
+            changed.append("unit object")
+        if changed:
+            return checked(
+                CarryStatus.UNIT_CHANGED,
+                *(f"re-resolved {key} differs" for key in changed),
+            )
     amendment_citations: tuple[str, ...] = ()
     if unit_a.has_amendment_context or unit_b.has_amendment_context:
         # Admitted only when the encoder would read the same amendment context
@@ -655,17 +832,53 @@ def classify_attestation_carry(
         ):
             reasons.append(f"{reference} does not resolve in both releases")
             continue
-        if result_a != result_b:
+        if not _same_reading(result_a, result_b, successor):
             reasons.append(f"{reference} resolves differently in the two releases")
             continue
         if not result_b.files:
             reasons.append(f"{reference} resolved to no provisions file")
         for path, digest in result_b.files:
+            if successor is not None and (path, digest) == successor.b_file:
+                # Proven row by row against the attested file (rule 5).
+                continue
             if old_files.get(path) != digest or new_files.get(path) != digest:
                 reasons.append(
                     f"{reference} resolves to {path}, "
                     "which is not byte-identical in both releases"
                 )
+    lineage_references = (
+        requested,
+        *(
+            value
+            for value in (attestation.get("resolved_corpus_citation_path"),)
+            if isinstance(value, str)
+        ),
+        *(
+            row.get("citation_path")
+            for row in attestation.get("component_rows") or []
+            if isinstance(row, Mapping) and isinstance(row.get("citation_path"), str)
+        ),
+        *cited_paths,
+        *dependency_paths,
+        *amendment_citations,
+    )
+    if successor is not None:
+        # The attested file and its successor are compared row by row on
+        # every row in a reference's lineage; every other replaced file keeps
+        # the rule that none of its rows may be in that lineage.
+        reasons.extend(
+            _successor_lineage_reasons(
+                successor,
+                view_a=view_a,
+                view_b=view_b,
+                references=lineage_references,
+            )
+        )
+        replaced = [
+            path
+            for path in replaced
+            if path not in {successor.a_file[0], successor.b_file[0]}
+        ]
     if replaced:
         reasons.extend(
             _replaced_file_reasons(
@@ -674,30 +887,18 @@ def classify_attestation_carry(
                 new_files=new_files,
                 view_a=view_a,
                 view_b=view_b,
-                references=(
-                    requested,
-                    *(
-                        value
-                        for value in (attestation.get("resolved_corpus_citation_path"),)
-                        if isinstance(value, str)
-                    ),
-                    *(
-                        row.get("citation_path")
-                        for row in attestation.get("component_rows") or []
-                        if isinstance(row, Mapping)
-                        and isinstance(row.get("citation_path"), str)
-                    ),
-                    *cited_paths,
-                    *dependency_paths,
-                    *amendment_citations,
-                ),
+                references=lineage_references,
             )
         )
     # Paths a validator read can reach without citing them: the requested row
     # derived from a bound file's scope, and the execution adapters' fixed
     # rows. Every outcome (text, absence, refusal, status) must be equal.
     for probe in sorted(set(probe_paths) | set(adapter_fixed_paths())):
-        if _probe(view_a, probe) != _probe(view_b, probe):
+        probe_a, probe_b = _probe(view_a, probe), _probe(view_b, probe)
+        if probe_a != probe_b and not (
+            probe_a[1:] == probe_b[1:]
+            and _same_reading(probe_a[0], probe_b[0], successor)
+        ):
             reasons.append(f"{probe} reads differently in the two releases")
     gained_set = set(gained)
     for path, _digest in closed_files:
@@ -713,7 +914,378 @@ def classify_attestation_carry(
         return checked(CarryStatus.CONTEXT_CHANGED, *reasons)
     if unverifiable:
         return checked(CarryStatus.NOT_VERIFIABLE, *unverifiable)
+    if successor is not None:
+        return CarryVerdict(
+            CarryStatus.CARRIED,
+            resolution_checked=True,
+            pair_gained_scopes=gained,
+            successor_file=successor.b_file[0],
+        )
     return checked(CarryStatus.CARRIED)
+
+
+@dataclass(frozen=True)
+class _SuccessorPair:
+    """The attested unit file in A and the file the unit resolves to in B."""
+
+    a_file: tuple[str, str]
+    b_file: tuple[str, str]
+
+
+def _artifact_sha256(release: Any, path: str) -> str | None:
+    return next(
+        (artifact.sha256 for artifact in release.artifacts if artifact.path == path),
+        None,
+    )
+
+
+def _successor_pair(
+    unit_a: ResolvedUnitEvidence,
+    unit_b: ResolvedUnitEvidence,
+    *,
+    attested: Any,
+    target: Any,
+    old_files: Mapping[str, str],
+    new_files: Mapping[str, str],
+    view_b: CorpusView,
+    unit_file: tuple[str, str],
+) -> _SuccessorPair | tuple[CarryStatus, ...] | tuple[Any, ...]:
+    """Rule 5, part 1: prove from the two release objects that B's file is
+    the successor of the attested unit file, and that it is the only one.
+
+    Returns the pair, or ``(status, reason)`` for a refusal. Proof comes from
+    the signed releases and B's own resolution, never from file names: A's
+    unit file and its scope left B; the unit resolves in B to a provisions
+    file of the same (jurisdiction, document class) that A did not hold, in a
+    scope that B adds; both rows sit at self-consistent locations; their
+    source documents are byte-identical artifacts of the two releases; and no
+    other provisions file of the pair in B holds the row's citation.
+    """
+
+    def refuse(status: CarryStatus, code: SuccessorRefusal, detail: str):
+        return (status, _successor_reason(code, detail))
+
+    missing = CarryStatus.UNIT_MISSING
+    a_file, a_sha = unit_file
+    own_b = unit_b.attestation
+    b_file = own_b.get("provision_file")
+    b_sha = own_b.get("provision_file_sha256")
+    if not isinstance(b_file, str) or not isinstance(b_sha, str):
+        return refuse(
+            missing,
+            SuccessorRefusal.LOCATION_INCONSISTENT,
+            "the re-resolved unit names no provisions file",
+        )
+    pair = _scope_pair(a_file)
+    a_version, b_version = _file_version(a_file), _file_version(b_file)
+    if pair is None or a_version is None or b_version is None:
+        return refuse(
+            missing,
+            SuccessorRefusal.NOT_IN_LINEAGE,
+            "a provisions path is not canonical",
+        )
+    if _scope_pair(b_file) != pair:
+        return refuse(
+            missing,
+            SuccessorRefusal.NOT_IN_LINEAGE,
+            f"{b_file} is in another (jurisdiction, document class) pair",
+        )
+    if new_files.get(b_file) != b_sha:
+        return refuse(
+            missing,
+            SuccessorRefusal.NOT_IN_LINEAGE,
+            f"the new release does not hold {b_file} at the resolved sha256",
+        )
+    if b_file in old_files:
+        return refuse(
+            missing,
+            SuccessorRefusal.NOT_IN_LINEAGE,
+            f"{b_file} is already in the attested release, not a successor",
+        )
+    rows: list[Mapping[str, Any]] = []
+    for label, own, file, version in (
+        ("A", unit_a.attestation, a_file, a_version),
+        ("B", own_b, b_file, b_version),
+    ):
+        row = own.get("row")
+        root = _source_root(file)
+        if (
+            not isinstance(row, Mapping)
+            or row.get("provision_file") != file
+            or own.get("provision_file") != file
+            or row.get("version") != version
+            or not isinstance(row.get("source_path"), str)
+            or root is None
+            or not row["source_path"].startswith(root)
+        ):
+            return refuse(
+                missing,
+                SuccessorRefusal.LOCATION_INCONSISTENT,
+                f"the unit row in {label} is not located in its own file",
+            )
+        rows.append(row)
+    a_rest = rows[0]["source_path"][len(_source_root(a_file) or "") :]
+    b_rest = rows[1]["source_path"][len(_source_root(b_file) or "") :]
+    a_source = _artifact_sha256(attested, "data/corpus/" + rows[0]["source_path"])
+    b_source = _artifact_sha256(target, "data/corpus/" + rows[1]["source_path"])
+    if a_rest != b_rest or a_source is None or a_source != b_source:
+        return refuse(
+            missing,
+            SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS,
+            "the unit rows' source documents are not the same artifact bytes",
+        )
+
+    citation = rows[1].get("citation_path")
+    if (
+        not isinstance(citation, str)
+        or view_b.row_citations is None
+        or view_b.row_records is None
+    ):
+        return refuse(
+            missing,
+            SuccessorRefusal.AMBIGUOUS,
+            "the new release's rows cannot be read",
+        )
+    try:
+        holders = sorted(
+            path
+            for path in new_files
+            if _scope_pair(path) == pair and citation in view_b.row_citations(path)
+        )
+        exact = [
+            row
+            for row in view_b.row_records(b_file)
+            if row.get("citation_path") == citation
+        ]
+    except (OSError, ValueError) as exc:
+        return refuse(
+            missing,
+            SuccessorRefusal.AMBIGUOUS,
+            f"the new release's rows cannot be read: {exc}",
+        )
+    if holders != [b_file] or len(exact) != 1:
+        return refuse(
+            CarryStatus.CONTEXT_CHANGED,
+            SuccessorRefusal.AMBIGUOUS,
+            f"{citation} has {sum(1 for _ in holders)} candidate file(s) and "
+            f"{len(exact)} row(s) in {b_file}; exactly one of each is required",
+        )
+    return _SuccessorPair((a_file, a_sha), (b_file, b_sha))
+
+
+def _relocated_attestation(
+    attestation: Mapping[str, Any], provision_file: tuple[str, str]
+) -> dict[str, Any]:
+    """An attestation without its release identity and its own file location."""
+
+    path, sha256 = provision_file
+    plain = json.loads(json.dumps(_without_identity(attestation), default=repr))
+    if plain.get("provision_file") == path:
+        plain["provision_file"] = _RELOCATED
+    if plain.get("provision_file_sha256") == sha256:
+        plain["provision_file_sha256"] = _RELOCATED
+    if isinstance(plain.get("row"), dict):
+        _relocate_row(plain["row"], path, sha256)
+    return plain
+
+
+def _successor_unit_changes(
+    attestation: Mapping[str, Any],
+    unit_a: ResolvedUnitEvidence,
+    unit_b: ResolvedUnitEvidence,
+    pair: _SuccessorPair,
+) -> list[str]:
+    """Rule 5, part 2: every digest the same-file carry compares, compared.
+
+    Only the row's location in its own file may differ (see
+    ``relocated_unit_object_digest``); each failed condition has its code.
+    """
+
+    own_a, own_b = unit_a.attestation, unit_b.attestation
+    row_a = own_a.get("row") if isinstance(own_a.get("row"), Mapping) else {}
+    row_b = own_b.get("row") if isinstance(own_b.get("row"), Mapping) else {}
+    reasons: list[str] = []
+    citation = [
+        key
+        for key in ("requested_corpus_citation_path", "resolved_corpus_citation_path")
+        if own_a.get(key) != own_b.get(key) or own_b.get(key) != attestation.get(key)
+    ] + [
+        f"row.{key}"
+        for key in ("citation_path", "jurisdiction", "document_class")
+        if row_a.get(key) != row_b.get(key)
+    ]
+    if citation:
+        reasons.append(
+            _successor_reason(
+                SuccessorRefusal.CITATION_DIFFERS, ", ".join(citation) + " differ"
+            )
+        )
+    text = [
+        key
+        for key in ("resolved_text_sha256", "source_sha256")
+        if own_a.get(key) != own_b.get(key) or own_b.get(key) != attestation.get(key)
+    ] + (
+        ["row.body_sha256"]
+        if row_a.get("body_sha256") != row_b.get("body_sha256")
+        else []
+    )
+    if text:
+        reasons.append(
+            _successor_reason(
+                SuccessorRefusal.TEXT_DIFFERS, ", ".join(text) + " differ"
+            )
+        )
+    if not (
+        attestation.get("generation_input_sha256")
+        == unit_a.generation_input_sha256
+        == unit_b.generation_input_sha256
+    ):
+        reasons.append(
+            _successor_reason(
+                SuccessorRefusal.INPUT_DIGEST_DIFFERS,
+                "the re-resolved generation input is not the signed one",
+            )
+        )
+    whole = []
+    if _relocated_attestation(own_a, pair.a_file) != _relocated_attestation(
+        own_b, pair.b_file
+    ):
+        whole.append("the re-resolved attestation")
+    if unit_a.repealed != unit_b.repealed:
+        whole.append("the repealed status")
+    if (
+        unit_a.relocated_unit_digest is None
+        or unit_a.relocated_unit_digest != unit_b.relocated_unit_digest
+    ):
+        whole.append("the unit object")
+    if whole:
+        reasons.append(
+            _successor_reason(
+                SuccessorRefusal.UNIT_OBJECT_DIFFERS,
+                ", ".join(whole) + " differ(s) beyond the row's location",
+            )
+        )
+    return reasons
+
+
+def _relocated_route(route_row: str, provision_file: tuple[str, str]) -> str | None:
+    try:
+        value = json.loads(route_row)
+    except ValueError:
+        return None
+    path, sha256 = provision_file
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            if "provision_file" in item or "citation_path" in item:
+                _relocate_row(item, path, sha256)
+        if isinstance(item, (list, dict)):
+            stack.extend(item.values() if isinstance(item, dict) else item)
+    return json.dumps(value, sort_keys=True)
+
+
+def _same_reading(
+    result_a: object, result_b: object, pair: _SuccessorPair | None
+) -> bool:
+    """Whether one reference reads the same in A and B.
+
+    Exact equality, except that with a proven successor pair a reading from
+    the attested file may come from its successor at the same relative place:
+    route, text, status and every other file are still compared exactly.
+    """
+
+    if result_a == result_b:
+        return True
+    if pair is None:
+        return False
+    if not isinstance(result_a, ResolvedCitationEvidence) or not isinstance(
+        result_b, ResolvedCitationEvidence
+    ):
+        return False
+    mapped = tuple(
+        sorted(pair.b_file if item == pair.a_file else item for item in result_a.files)
+    )
+    if mapped != tuple(sorted(result_b.files)):
+        return False
+    if (result_a.text_sha256, result_a.repealed) != (
+        result_b.text_sha256,
+        result_b.repealed,
+    ):
+        return False
+    if len(result_a.route) != 3 or len(result_b.route) != 3:
+        return False
+    if (result_a.route[0], result_a.route[2]) != (result_b.route[0], result_b.route[2]):
+        return False
+    relocated_a = _relocated_route(result_a.route[1], pair.a_file)
+    return relocated_a is not None and relocated_a == _relocated_route(
+        result_b.route[1], pair.b_file
+    )
+
+
+def _successor_lineage_reasons(
+    pair: _SuccessorPair,
+    *,
+    view_a: CorpusView,
+    view_b: CorpusView,
+    references: Sequence[str],
+) -> list[str]:
+    """Rule 5, part 3: the lineage rule for the attested file and its successor.
+
+    Every row of either file that is a reference, an ancestor of one or a
+    descendant of one must have its twin in the other file, equal in every
+    field except its location in its own file. A row added, dropped or
+    changed near a reference refuses, as it would for any replaced file.
+    """
+
+    refs = {ref for ref in references if isinstance(ref, str) and ref}
+    near: list[list[str]] = []
+    for label, view, (path, sha256) in (
+        ("A", view_a, pair.a_file),
+        ("B", view_b, pair.b_file),
+    ):
+        if view.row_records is None:
+            return [
+                _successor_reason(
+                    SuccessorRefusal.LINEAGE_ROWS_DIFFER,
+                    f"{path}: its rows in {label} cannot be read",
+                )
+            ]
+        try:
+            records = view.row_records(path)
+        except (OSError, ValueError) as exc:
+            return [
+                _successor_reason(
+                    SuccessorRefusal.LINEAGE_ROWS_DIFFER,
+                    f"{path}: its rows in {label} cannot be read: {exc}",
+                )
+            ]
+        side: list[str] = []
+        for record in records:
+            row = record.get("citation_path")
+            if not isinstance(row, str):
+                return [
+                    _successor_reason(
+                        SuccessorRefusal.LINEAGE_ROWS_DIFFER,
+                        f"{path} has a row without a citation path in {label}",
+                    )
+                ]
+            if row in refs or any(
+                ref.startswith(row + "/") or row.startswith(ref + "/") for ref in refs
+            ):
+                relocated = json.loads(json.dumps(dict(record), default=repr))
+                _relocate_row(relocated, path, sha256)
+                side.append(json.dumps(relocated, sort_keys=True))
+        near.append(sorted(side))
+    if near[0] != near[1]:
+        return [
+            _successor_reason(
+                SuccessorRefusal.LINEAGE_ROWS_DIFFER,
+                f"rows near a reference differ between {pair.a_file[0]} "
+                f"({len(near[0])}) and {pair.b_file[0]} ({len(near[1])})",
+            )
+        ]
+    return []
 
 
 def _replaced_file_reasons(
@@ -1300,7 +1872,16 @@ def _view_of(local: Any) -> CorpusView:
             ),
             repealed=_repealed(requested),
             unit_digest=unit_object_digest(resolved),
+            relocated_unit_digest=_relocated_digest(resolved),
         )
+
+    def _relocated_digest(resolved: Any) -> str | None:
+        own = resolved.source_attestation
+        path = own.get("provision_file") if isinstance(own, Mapping) else None
+        digest = own.get("provision_file_sha256") if isinstance(own, Mapping) else None
+        if not isinstance(path, str) or not isinstance(digest, str):
+            return None
+        return relocated_unit_object_digest(resolved, path, digest)
 
     def citation(citation_path: str) -> ResolvedCitationEvidence:
         try:
@@ -1349,6 +1930,9 @@ def _view_of(local: Any) -> CorpusView:
                 if isinstance(row, dict):
                     yield row
 
+    def row_records(provision_file: str) -> tuple[Mapping[str, Any], ...]:
+        return tuple(_rows(provision_file))
+
     def row_citations(provision_file: str) -> frozenset[str]:
         found: set[str] = set()
         for row in _rows(provision_file):
@@ -1385,6 +1969,7 @@ def _view_of(local: Any) -> CorpusView:
         row_scopes=row_scopes,
         row_citations=row_citations,
         repealed=_repealed,
+        row_records=row_records,
     )
 
 
@@ -1530,6 +2115,7 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 "status": verdict.status.value,
                 "resolution_checked": verdict.resolution_checked,
                 "pair_gained_scopes": list(verdict.pair_gained_scopes),
+                "successor_file": verdict.successor_file,
                 "cited_paths": len(entry.cited_paths),
                 "dependency_paths": len(entry.dependency_paths),
                 "reasons": list(verdict.reasons),
@@ -1555,7 +2141,13 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
             print(
                 f"{row['status']}\t{row['manifest']}\t"
                 f"resolution_checked: {checked}\t"
-                f"pair_gained_scopes: {len(row['pair_gained_scopes'])}{reason}"
+                f"pair_gained_scopes: {len(row['pair_gained_scopes'])}"
+                + (
+                    f"\tsuccessor_file: {row['successor_file']}"
+                    if row["successor_file"]
+                    else ""
+                )
+                + reason
             )
         summary = ", ".join(f"{key} {value}" for key, value in sorted(counts.items()))
         print(f"{target.name}: {len(rows)} manifest entries: {summary}")
@@ -1989,6 +2581,10 @@ def guard_carry_accepts(
     if accepted:
         if manifest_label not in carry.report["carried"]:
             carry.report["carried"].append(manifest_label)
+        if verdict.successor_file is not None:
+            carry.report.setdefault("carried_from_successor_file", {})[
+                manifest_label
+            ] = verdict.successor_file
     else:
         carry.report["refused"][manifest_label] = verdict.status.value
     return accepted
