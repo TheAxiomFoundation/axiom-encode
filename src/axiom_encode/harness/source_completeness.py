@@ -44,6 +44,7 @@ import yaml
 from axiom_encode.bare_structure import (
     bare_definition_headers,
     bare_outline,
+    is_complete_section_path,
     mask_bare_labels,
     nz_example_prefix_label_spans,
     nz_example_spans,
@@ -82,6 +83,10 @@ from axiom_encode.harness.measurement_role_evidence import (
     ExecutedMeasurementWitness,
     MeasurementSourceEvidence,
     bind_measurement_roles,
+)
+from axiom_encode.harness.non_computational import (
+    NonComputationalProof,
+    non_computational_unit_issues,
 )
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
@@ -274,6 +279,11 @@ class CompleteSourceUnitAnalysis:
     # Values of the source occurrences numeric recall demanded, in source
     # order (the source view, before represented spans are credited).
     source_numeric_occurrence_values: tuple[float, ...] = ()
+    # The structural proof of an empty claim (a module with no rules and no
+    # deferred outputs) that the unit states nothing to compute. ``None`` for
+    # every other module; an empty claim without a proof is refused instead
+    # (`complete-source-unit:non-computational/unproven`).
+    non_computational: NonComputationalProof | None = None
 
 
 @dataclass(frozen=True)
@@ -709,6 +719,21 @@ _TYPOGRAPHY_MASK = "\x00"
 _US_MANUAL_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_MANUAL_PROSE_SCOPE", default=False
 )
+# The same prose reading, plus the document typography below, for the other
+# US administrative document kinds: agency guidance and policy documents (state
+# plans). US regulations and statutes are not in this scope. Set together with
+# `_US_MANUAL_PROSE_SCOPE` by `_us_manual_prose_scope`.
+_US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_US_ADMINISTRATIVE_PROSE_SCOPE", default=False
+)
+# The manual reading of word slashes and spaced word dashes, outside manuals:
+# only in a complete-source analysis of a unit whose whole text states no
+# money and no percent (`per member/per month rate $4,423,918` keeps its
+# slash). The decision is the unit's, so a clause and a proof excerpt of the
+# same unit read alike.
+_US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_US_ADMINISTRATIVE_WORD_PROSE", default=False
+)
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
 # path of the text the condition-cue reader sees. An empty path names no corpus.
@@ -736,6 +761,56 @@ _MANUAL_REFERENCE_TITLE_DASH = re.compile(
     r"(?P<dash>[ \t]+[-–][ \t]+)"
     r"(?=[A-Z][A-Za-z]+(?![\w$]))"
     r"(?![A-Za-z]+[ \t]+(?:[$A-Za-z]?\d|[A-Za-z]\b))"
+)
+# US administrative document typography (`_US_ADMINISTRATIVE_PROSE_SCOPE`).
+# Each shape names a place or a document, never an amount:
+#  * a designator, then a spaced dash, then a title or a second designator:
+#    a manual reference (`SI 00502.400 - SI 00502.500`, `MS 01302.002 -
+#    Processing Center Menu`), a form (`SSA-4169 - Burial Resource Statement`,
+#    `DCO-74 - DCO-103`). The reference number has a dotted part of three
+#    digits; a form is capitals, a hyphen and digits. `Line 5 - Deductions`,
+#    `Column B2 - Column A` and `5 - 2` stay subtraction.
+#  * a field label range in parentheses (`(R1 - R5)`): the same one to three
+#    capitals on each side and a higher number after the dash; `(B2 - C3)`,
+#    `(R5 - R1)` and `Column B2 - C3` stay subtraction.
+#  * the page label of a CMS state-plan footer between two dashes
+#    (`Deleted Information - 6F -`).
+_US_PROSE_REFERENCE_DESIGNATOR = (
+    r"(?:[A-Z]{2}[ \t]+\d{5}\.\d{3}(?:[A-Z](?:\.\d{1,2}){0,3}\.?)?"
+    r"|[A-Z]{2,5}-\d{2,5}[A-Z]?)"
+)
+_US_PROSE_DESIGNATOR_TITLE_DASH = re.compile(
+    r"(?<![\w$.,/-])" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=(?:" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?![\w.-])"
+    r"|[A-Z][a-z]+(?![\w$])))"
+)
+_US_PROSE_FIELD_LABEL_RANGE = re.compile(
+    r"\((?P<label>[A-Z]{1,3})(?P<low>\d{1,3})(?P<dash>[ \t]+[-\u2013][ \t]+)"
+    r"(?P=label)(?P<high>\d{1,3})\)"
+)
+_US_PROSE_AMOUNT = re.compile(r"\$[ \t]?\d|%|\bper[ \t]?cent", re.IGNORECASE)
+_US_PROSE_STATE_PLAN_FOOTER_DASHES = re.compile(
+    r"\bDeleted[ \t]+Information(?P<first>[ \t]+[-–])[ \t]+"
+    r"\d{1,3}[A-Z]?(?P<second>[ \t]+[-–])(?=[ \t]*$)",
+    re.MULTILINE,
+)
+# A revision date `Jan-95` before a list bullet in a forms table: the bullet
+# opens the next cell's list (`Jan-95 • Used to document`).
+_US_PROSE_REVISION_DATE_BEFORE = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|June|Jul|July|Aug|Sep|Sept|Oct|Nov|Dec)"
+    r"-\d{2}\Z"
+)
+# A form or reference title that holds the word `Computation`: after a
+# designator and a comma, up to four capitalized title words, then the
+# capitalized word (`Schedule SE, Computation of Social Security`, `SI
+# 00501.154 , Determining When Couple Computation Rules Apply`). A sentence
+# that says to compute (`Computation: multiply`, `the computation is`) keeps
+# its reading.
+_US_PROSE_TITLE_COMPUTATION_WORD = re.compile(
+    r"(?:\b[A-Z]{2}[ \t]+\d{5}\.\d{3}[A-Z0-9.]*|\bSchedule[ \t]+[A-Z]{1,3}"
+    r"|\bForm[ \t]+\d{3,5}[A-Z]?)"
+    r"[ \t]*,[ \t]*(?:[A-Z][a-z]+[ \t]+){0,4}(?P<word>Computation)"
+    r"(?=[ \t]+(?:of|Rules)[ \t]+[A-Z])"
 )
 # An ordinal range ("the 10th - 14th of each month") names a span of days or
 # positions. Both sides carry an ordinal suffix; `10 - 14` and `10th - 4` stay
@@ -3167,7 +3242,7 @@ def complete_source_numeric_recall_occurrences(
     The view is positional. It is the inventory of the source text itself,
     minus each occurrence whose characters the numeric-recall reading removes
     in place: a mask or deletion of `authoritative_numeric_recall_text`, or
-    the US locator or temporal-preface filter of `analyze_complete_source_unit`
+    the locator or temporal-preface filter of `analyze_complete_source_unit`
     applied to the occurrence at that place. The masked text is never read
     again for this view, so a number whose characters survive the masks stays
     demanded even when the masked text happens to tokenize differently.
@@ -3191,6 +3266,9 @@ def complete_source_numeric_recall_occurrences(
         for position in range(start, end)
     }
     structural = _us_structural_locator_positions(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    nz_discharges = _nz_numeric_recall_discharge_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
     exempt |= structural
@@ -3259,7 +3337,9 @@ def complete_source_numeric_recall_occurrences(
     added = []
     for occurrence in demanded:
         span = source_map.source_span(occurrence.start, occurrence.end)
-        if _structural_locator_occurrence(source_text, span, structural):
+        if span in nz_discharges or _structural_locator_occurrence(
+            source_text, span, structural
+        ):
             continue
         if span is not None and (
             all(position in exempt for position in range(*span))
@@ -3272,6 +3352,14 @@ def complete_source_numeric_recall_occurrences(
         ):
             continue
         added.append(occurrence)
+    if nz_discharges:
+        # Use the original kept inventory above when deciding whether an
+        # overlapping recall occurrence would have been added.
+        kept = tuple(
+            occurrence
+            for occurrence in kept
+            if (occurrence.start, occurrence.end) not in nz_discharges
+        )
     return kept + tuple(added)
 
 
@@ -3353,6 +3441,50 @@ _NZ_SUBDIVISION_PARENTS = {
     "subsection": {"section"},
     "subparagraph": {"paragraph"},
 }
+_NZ_RECALL_ORDINAL = r"[1-9][0-9]*+"
+_NZ_RECALL_SUBDIVISION = r"(?:sub-?)?clause|sub-?part|subsection|sub-?paragraph"
+_NZ_RECALL_LOCATOR_LEAD = re.compile(
+    rf"\b(?a:(?P<kind>{_NZ_RECALL_SUBDIVISION})(?P<plural>s)?)"
+    rf"[ \t]+(?P<ordinal>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_LOCATOR_HEADING = re.compile(
+    rf"{_ENGLISH_TITLE_GAP}(?!(?-i:\([a-z]{{1,3}}\))){_ENGLISH_REFERENCE_TITLE}",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARENT_LINK = re.compile(
+    rf"[ \t]+of[ \t]+(?P<parent>{_NZ_RECALL_SUBDIVISION}|Schedule|Part|section|paragraph)"
+    rf"[ \t]+"
+    rf"{_NZ_RECALL_ORDINAL}(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARENTS = {**_NZ_SUBDIVISION_PARENTS, "part": {"schedule"}}
+_NZ_RECALL_LIST_MEMBER = re.compile(
+    r"(?:[ \t]*,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
+    rf"(?:(?P<kind>{_NZ_RECALL_SUBDIVISION}|Part|section|paragraph)[ \t]+)?"
+    rf"(?P<ordinal>{_NZ_RECALL_ORDINAL})(?P<letter>(?-i:[A-Z])?)(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARAGRAPH_ID = re.compile(r"\([a-z]{1,3}\)")
+_NZ_RECALL_TITLE_WORD = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
+# Limit the title to 12 words, including Programme, to bound work at each "the".
+_NZ_RECALL_PROGRAMME_YEAR = re.compile(
+    rf"\b(?i:the){_SAME_LINE_SPACE}+"
+    rf"(?:{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+){{1,11}}Programme "
+    r"(?P<year>(?:19|20)[0-9]{2})"
+    rf"(?=[.;:!?](?=\s|\Z)|{_SAME_LINE_SPACE}*(?:[{_LINE_BREAK_CHARS}]|\Z))"
+)
+_NZ_RECALL_SECTION_ALTERNATIVE = re.compile(
+    # Use Unicode for token boundaries and title words, with ASCII citation keywords.
+    rf"(?u:\b)(?i:sections?){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}{_SAME_LINE_SPACE}+"
+    rf"(?i:or){_SAME_LINE_SPACE}+(?P<second>{_NZ_RECALL_ORDINAL})"
+    rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+"
+    rf"(?:(?i:the|this){_SAME_LINE_SPACE}+Act(?u:(?![\w'’-]))|"
+    rf"(?:(?i:the){_SAME_LINE_SPACE}+)?(?u:{_NZ_RECALL_TITLE_WORD}){_SAME_LINE_SPACE}+"
+    rf"(?:(?:(?u:{_NZ_RECALL_TITLE_WORD})|and|of|the|for){_SAME_LINE_SPACE}+)*"
+    rf"Act{_SAME_LINE_SPACE}+[1-9][0-9]{{3}}(?u:(?![\w/-]|[.,]\d)))",
+    flags=re.ASCII,
+)
 _NZ_SUBDIVISION_REFERENCE_INTRO = re.compile(
     r"\b(?:under|see|in|of|to|by|with|or|and)[ \t]+\Z", flags=re.IGNORECASE
 )
@@ -7683,6 +7815,16 @@ def _is_informational_url_referral(source_text: str) -> bool:
     )
 
 
+def _without_us_prose_title_computation_words(text: str) -> str:
+    """Blank `Computation` inside a form or reference title, keeping offsets."""
+
+    masked = list(text)
+    for match in _US_PROSE_TITLE_COMPUTATION_WORD.finditer(text):
+        start, end = match.span("word")
+        masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
+    return "".join(masked)
+
+
 def source_states_explicit_computation(
     source_text: str, *, corpus_citation_path: str = ""
 ) -> bool:
@@ -7709,6 +7851,8 @@ def source_states_explicit_computation(
             )
         )
     )
+    if _US_ADMINISTRATIVE_PROSE_SCOPE.get():
+        computation_text = _without_us_prose_title_computation_words(computation_text)
     return bool(
         _has_substantive_arithmetic_expression(computation_text)
         or _source_imperative_arithmetic_operations(computation_text)
@@ -7737,6 +7881,8 @@ def _source_states_nonrounding_computation(
             )
         )
     )
+    if _US_ADMINISTRATIVE_PROSE_SCOPE.get():
+        computation_text = _without_us_prose_title_computation_words(computation_text)
     return bool(
         _has_substantive_arithmetic_expression(computation_text)
         or _source_imperative_arithmetic_operations(computation_text)
@@ -8015,7 +8161,31 @@ def _without_manual_typography_operators(source_text: str) -> str:
             masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
                 match.end("dash") - match.start("dash")
             )
-    if _US_MANUAL_PROSE_SCOPE.get() and not states_formula:
+    if _US_ADMINISTRATIVE_PROSE_SCOPE.get() and not states_formula:
+        for match in (
+            *_US_PROSE_DESIGNATOR_TITLE_DASH.finditer(source_text),
+            *(
+                label_range
+                for label_range in _US_PROSE_FIELD_LABEL_RANGE.finditer(source_text)
+                if int(label_range.group("high")) > int(label_range.group("low"))
+            ),
+        ):
+            masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
+                match.end("dash") - match.start("dash")
+            )
+        for match in _US_PROSE_STATE_PLAN_FOOTER_DASHES.finditer(source_text):
+            for group in ("first", "second"):
+                masked[match.start(group) : match.end(group)] = _TYPOGRAPHY_MASK * (
+                    match.end(group) - match.start(group)
+                )
+        for start, end in other_bullets:
+            if _US_PROSE_REVISION_DATE_BEFORE.search(
+                source_text[max(0, start - 16) : start].rstrip(" \t")
+            ) and re.match(r"[ \t]*[A-Za-z]{2,}", source_text[end : end + 64]):
+                masked[start] = _TYPOGRAPHY_MASK
+    if (
+        _US_MANUAL_PROSE_SCOPE.get() or _US_ADMINISTRATIVE_WORD_PROSE.get()
+    ) and not states_formula:
         for pattern in (_MANUAL_WORD_SLASH, _MANUAL_SPACED_WORD_DASH):
             for match in pattern.finditer(source_text):
                 masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
@@ -8298,6 +8468,7 @@ def analyze_complete_source_unit(
     local_relation_context: object | None = None,
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
+    unit_heading: str | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8305,10 +8476,16 @@ def analyze_complete_source_unit(
     A caller that resolves the unit from the corpus passes it, also when the
     corpus dates are missing; ``None`` means the caller holds no corpus
     metadata channel at all, and the check does not run.
+
+    ``unit_heading`` is the unit's heading in the bound corpus release; the
+    structural proof of an empty module's claim reads it
+    (`harness/non_computational.py`). ``None`` proves only a blank page.
     """
 
     with (
-        _us_manual_prose_scope(corpus_citation_path),
+        _us_manual_prose_scope(
+            corpus_citation_path, unit_source_text=authoritative_source_text
+        ),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
@@ -8359,6 +8536,18 @@ def analyze_complete_source_unit(
                 resolved_dependency_outputs=resolved_dependency_outputs,
                 source_context=source_context,
             )
+            empty_claim_issues, non_computational = non_computational_unit_issues(
+                payload,
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+                unit_heading=unit_heading,
+            )
+            if empty_claim_issues or non_computational is not None:
+                analysis = replace(
+                    analysis,
+                    issues=(*analysis.issues, *empty_claim_issues),
+                    non_computational=non_computational,
+                )
             if start_date_evidence is None:
                 return analysis
             start_issues = date_silent_start_issues(
@@ -9445,6 +9634,9 @@ def _analyze_rulespec_payload(
         )
     )
     covered_source_values = len(source_occurrences) - len(unrepresented_occurrences)
+    nz_discharges = _nz_numeric_recall_discharge_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     missing_source_values: list[float] = []
     missing_occurrences: list[NumericOccurrenceLike] = []
     for occurrence in unrepresented_occurrences:
@@ -9460,8 +9652,9 @@ def _analyze_rulespec_payload(
             covered_source_values += 1
             continue
         raw_span = recall_map.source_span(occurrence.start, occurrence.end)
-        if _structural_locator_occurrence(source_text, raw_span, structural_locators):
-            # A structural locator (see `_us_structural_locator_spans`).
+        if raw_span in nz_discharges or _structural_locator_occurrence(
+            source_text, raw_span, structural_locators
+        ):
             covered_source_values += 1
             continue
         if local_relation_context is not None:
@@ -12044,6 +12237,21 @@ def _source_clause_links_dependency(
 
     before = clause[:reference_start]
     after = clause[reference_end:]
+    # A clause that only points to the provision states nothing of its own:
+    # `(1) For exclusion of ... , see section 106.` The pointer is the whole
+    # clause, from its (optional) label to the citation's end.
+    if re.fullmatch(
+        r"\s*(?:\([0-9A-Za-z]{1,4}\)\s*)?For\s+[^.;:,]{1,200},\s*see\s+",
+        before,
+    ) and re.fullmatch(r"\s*[.;]?\s*", after):
+        return True
+    # The provision's own rules apply: `the special rules of section 7873
+    # (relating to ...) shall apply`. Nothing but a parenthesized title may
+    # stand between the citation and `shall apply`.
+    if re.search(r"\b(?:the\s+)?(?:special\s+)?rules\s+of\s+$", before) and re.match(
+        r"\s*(?:\([^()]{1,160}\)\s*)?shall\s+apply\s*[.;]?\s*$", after
+    ):
+        return True
     dependency_link = re.search(
         r"\b(?:"
         r"nach|gemäß|laut|entsprechend|under|according\s+to|pursuant\s+to|"
@@ -19139,16 +19347,46 @@ def manual_outcome_exception_advice(
 
 
 @contextlib.contextmanager
-def _us_manual_prose_scope(corpus_citation_path: str) -> Iterator[None]:
-    """Read word slashes and spaced word dashes as prose in a US manual."""
+def _us_manual_prose_scope(
+    corpus_citation_path: str, *, unit_source_text: str | None = None
+) -> Iterator[None]:
+    """Read word slashes and spaced word dashes as prose in a US manual.
+
+    Also set the US administrative typography scope; with the unit's text,
+    the word reading extends to a non-manual unit that states no money.
+    """
 
     scope = _US_MANUAL_PROSE_SCOPE.set(
         _is_us_manual_citation_path(corpus_citation_path)
     )
+    is_administrative = _is_us_administrative_prose_citation_path(corpus_citation_path)
+    administrative = _US_ADMINISTRATIVE_PROSE_SCOPE.set(is_administrative)
+    word_prose = _US_ADMINISTRATIVE_WORD_PROSE.set(
+        is_administrative
+        and unit_source_text is not None
+        and _US_PROSE_AMOUNT.search(unit_source_text) is None
+    )
     try:
         yield
     finally:
+        _US_ADMINISTRATIVE_WORD_PROSE.reset(word_prose)
+        _US_ADMINISTRATIVE_PROSE_SCOPE.reset(administrative)
         _US_MANUAL_PROSE_SCOPE.reset(scope)
+
+
+def _is_us_administrative_prose_citation_path(corpus_citation_path: str) -> bool:
+    """A US manual, guidance or policy document.
+
+    Regulations and statutes keep the generic reading (#1834's scope decision,
+    `test_word_slash_and_word_dash_stay_scoped_to_manuals`).
+    """
+
+    parts = corpus_citation_path.strip("/").split("/")
+    return bool(
+        _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
+        and len(parts) > 1
+        and parts[1] in {"manual", "guidance", "policy"}
+    )
 
 
 @contextlib.contextmanager
@@ -20956,6 +21194,111 @@ class _NumericRecallSourceMap:
         ):
             return None
         return origin, origin + end - start
+
+
+def _nz_recall_parent_tail(text: str, start: int, kinds: set[str]) -> tuple[int, int]:
+    """Return the consumed end and the number of links if the tail closes."""
+
+    end = start
+    links = 0
+    compatible = True
+    while link := _NZ_RECALL_PARENT_LINK.match(text, end):
+        parent = link["parent"].lower().replace("-", "")
+        compatible &= all(parent in _NZ_RECALL_PARENTS.get(kind, ()) for kind in kinds)
+        links += 1
+        closes = _NZ_SUBDIVISION_STATUTORY_PARENT.match(text, end) is not None
+        end = link.end()
+        if closes:
+            return end, links if compatible else 0
+        kinds = {parent}
+    return end, 0
+
+
+def _nz_recall_plural_list(
+    text: str, lead: re.Match[str], kind: str
+) -> tuple[int, tuple[tuple[int, int], ...]]:
+    """Resolve one shared parent for all members before releasing any digits."""
+
+    end = lead.end()
+    kinds = {kind}
+    plain_members = 1
+    spans = [lead.span("ordinal")]
+    valid = True
+    while member := _NZ_RECALL_LIST_MEMBER.match(text, end):
+        end = member.end()
+        member_kind = (
+            member["kind"].lower().replace("-", "") if member["kind"] else kind
+        )
+        kinds.add(member_kind)
+        if not member["letter"]:
+            spans.append(member.span("ordinal"))
+            plain_members += member_kind == kind
+        elif member["kind"] is None:
+            valid = False
+    end, links = _nz_recall_parent_tail(text, end, kinds)
+    return end, tuple(spans) if valid and plain_members >= 2 and links else ()
+
+
+def _nz_recall_locator_spans(
+    text: str, heading_positions: set[int]
+) -> Iterable[tuple[int, int]]:
+    end = 0
+    for lead in _NZ_RECALL_LOCATOR_LEAD.finditer(text):
+        if lead.start() < end:
+            # Parent labels belong to the same reference.
+            continue
+        kind = lead["kind"].lower().replace("-", "")
+        if lead["plural"]:
+            end, spans = _nz_recall_plural_list(text, lead, kind)
+            yield from spans
+            continue
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
+        suffix = _NZ_RECALL_PARAGRAPH_ID.match(text, lead.end())
+        detail = heading or suffix
+        tail_start = detail.end() if detail else lead.end()
+        end, links = _nz_recall_parent_tail(text, tail_start, {kind})
+        if links >= 2 or (detail and links):
+            if heading:
+                heading_positions.update(range(*heading.span()))
+            yield lead.span("ordinal")
+
+
+def _nz_numeric_recall_discharge_spans(
+    source_text: str, *, corpus_citation_path: str
+) -> frozenset[tuple[int, int]]:
+    """Identify digit spans in the source before recall text is rewritten.
+
+    The callers use the original coordinates of whole extracted occurrences.
+    Keeping the round-one tokenization prevents an erased label from changing
+    the interpretation of nearby text.
+    """
+
+    if not corpus_citation_path.startswith("nz/"):
+        return frozenset()
+    text = source_text.translate(_NUMERIC_RECALL_IDENTIFIER_TRANSLATION)
+    heading_positions: set[int] = set()
+    locator_spans = frozenset(_nz_recall_locator_spans(text, heading_positions))
+    # Shield numbers inside a heading only when a legal parent closes the reference.
+    return locator_spans.union(
+        (
+            match.span("year")
+            for match in _NZ_RECALL_PROGRAMME_YEAR.finditer(text)
+            if match.start("year") not in heading_positions
+            # The typography translation can turn a nonbreaking space into a space.
+            and source_text[match.start("year") - 1] == " "
+        ),
+        (
+            match.span("second")
+            for match in _NZ_RECALL_SECTION_ALTERNATIVE.finditer(text)
+            if match.start("second") not in heading_positions
+            # Unicode title words admit numerics such as fractions and Roman
+            # numerals; a citation's own numbers are ASCII digits.
+            and not any(
+                character.isnumeric() and not character.isascii()
+                for character in match.group(0)
+            )
+        ),
+    )
 
 
 def _english_subdivision_numeric_recall_spans(
@@ -29107,7 +29450,15 @@ def _companion_test_issues(
         (id(branch), boundary.start, boundary.end): (interval, polarity)
         for branch, boundary, interval, polarity in conjoined_thresholds
     }
+    row_asserted_by_rule, row_case_originals = _sole_row_witness_views(
+        principal_rules, asserted_by_rule
+    )
+    row_cases_by_rule = {
+        name: [case for case in rule_cases if id(case) in row_case_originals]
+        for name, rule_cases in row_asserted_by_rule.items()
+    }
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
+    first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
     for branch, boundary in (
         *boundary_obligations,
@@ -29167,6 +29518,23 @@ def _companion_test_issues(
                     else (None, branch.path)
                 )
             continue
+        if first_missing_boundary is None:
+            first_missing_boundary = branch, boundary
+        if row_case_originals and _branch_boundary_test_witnesses(
+            branch,
+            boundary,
+            principal_rules=principal_rules,
+            principal_rule_paths=principal_rule_paths,
+            asserted_by_rule=row_cases_by_rule,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment=formula_environment,
+            source_bound_constant_occurrences=source_bound_constant_occurrences,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            source_interval_and_polarity=conjoined_sources.get(
+                (id(branch), boundary.start, boundary.end)
+            ),
+        ):
+            continue
         missing_boundaries.append((branch, boundary))
         covering_rule_names = tuple(
             sorted(_rules_covering_branch(branch, principal_rule_paths))
@@ -29199,6 +29567,8 @@ def _companion_test_issues(
                 )
             )
     if missing_boundaries:
+        assert first_missing_boundary is not None
+        subject_branch, subject_boundary = first_missing_boundary
         rendered = ", ".join(
             f"{branch.label}={_boundary_value_text(occurrence.value)}"
             for branch, occurrence in missing_boundaries
@@ -29216,13 +29586,12 @@ def _companion_test_issues(
                     corpus_citation_path=corpus_citation_path,
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
-                subject=_branch_subject(corpus_citation_path, missing_boundaries[0][0]),
+                subject=_branch_subject(corpus_citation_path, subject_branch),
                 # Name only the subject's own boundary: the fingerprint must not
                 # change when a different boundary is repaired.
                 expected=(
                     "case at "
-                    f"{missing_boundaries[0][0].label}="
-                    f"{_boundary_value_text(missing_boundaries[0][1].value)}"
+                    f"{subject_branch.label}={_boundary_value_text(subject_boundary.value)}"
                 ),
                 found=f"no case at {rendered}",
             )
@@ -29360,6 +29729,27 @@ def _companion_test_issues(
             formula_environment=formula_environment,
             calendar_date_declarations=calendar_date_declarations,
         )
+        row_allocation = (
+            _RowExceptionAllocation(
+                row_asserted_by_rule,
+                row_case_originals,
+                {
+                    witness
+                    for witness in _toggled_formula_boolean_selectors(
+                        principal_rules,
+                        asserted_by_rule=row_asserted_by_rule,
+                        formula_environment=formula_environment,
+                        calendar_date_declarations=calendar_date_declarations,
+                    )
+                    if any(
+                        identity in row_case_originals
+                        for identity in witness.case_pair_identity
+                    )
+                },
+            )
+            if row_case_originals
+            else None
+        )
         student_exception_branches = tuple(
             branch
             for branch in paired_exception_branches
@@ -29445,6 +29835,7 @@ def _companion_test_issues(
             asserted_by_rule=asserted_by_rule,
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
+            row_allocation=row_allocation,
         )
         if (
             missing_exception_branches
@@ -29794,6 +30185,28 @@ def _companion_test_issues(
                 *retirement_transfer.unmatched(retirement_exception_branches),
             )
         if missing_exception_branches:
+            # The first condition supplies the aggregate finding's source key.
+            # Keep that key if later conditions still require pairs.
+            exception_subject = _branch_subject(
+                corpus_citation_path, missing_exception_branches[0]
+            )
+            missing_exception_branches = tuple(
+                branch
+                for branch in missing_exception_branches
+                if not _nz_external_reference_reservation(
+                    branch.text, corpus_citation_path=corpus_citation_path
+                )
+                and not _nz_cited_counterfactual(
+                    branch,
+                    source_text=source_text,
+                    corpus_citation_path=corpus_citation_path,
+                )
+            )
+            if row_allocation is not None:
+                missing_exception_branches = row_allocation.unmatched(
+                    missing_exception_branches
+                )
+        if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
                 f"({len(value)} rows)"
@@ -29849,16 +30262,15 @@ def _companion_test_issues(
                     f"missing: {missing_conditions}.{recognized_pair_feedback}"
                     f"{row_output_feedback}",
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
-                    subject=_branch_subject(
-                        corpus_citation_path, missing_exception_branches[0]
-                    ),
+                    subject=exception_subject,
                     expected="same-period positive/blocking case pair",
                     found=f"{len(missing_exception_branches)} condition(s) unpaired",
                     evidence=missing_exception_branches[0].text,
                 )
             )
-        missing_unconditional_branches = _unmatched_evidence_obligations(
-            {
+
+        def nonapplicability_cases(*, use_rows: bool = False):
+            return {
                 branch: _unconditional_nonapplicability_witnesses(
                     branch,
                     corpus_citation_path=corpus_citation_path,
@@ -29866,10 +30278,34 @@ def _companion_test_issues(
                     principal_rule_paths=principal_rule_paths,
                     asserted_by_rule=asserted_by_rule,
                     formula_environment=formula_environment,
+                    row_views=(row_cases_by_rule, row_case_originals)
+                    if use_rows
+                    else None,
                 )
                 for branch in unconditional_nonapplicability_branches
             }
+
+        nonapplicability = nonapplicability_cases()
+        missing_unconditional_branches = _unmatched_evidence_obligations(
+            nonapplicability
         )
+        if missing_unconditional_branches:
+            unconditional_subject = _branch_subject(
+                corpus_citation_path, missing_unconditional_branches[0]
+            )
+            if row_case_originals:
+                row_cases = nonapplicability_cases(use_rows=True)
+                still_missing = set(
+                    _unmatched_evidence_obligations(
+                        row_cases,
+                        previously_missing=missing_unconditional_branches,
+                    )
+                )
+                missing_unconditional_branches = tuple(
+                    branch
+                    for branch in missing_unconditional_branches
+                    if branch in still_missing
+                )
         if missing_unconditional_branches:
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)}: `"
@@ -29883,9 +30319,7 @@ def _companion_test_issues(
                     "output whose formula executes to false and is asserted false "
                     f"by a companion case; missing: {missing_conditions}.",
                     check=CHECK_TESTS_NONAPPLICABILITY_UNWITNESSED,
-                    subject=_branch_subject(
-                        corpus_citation_path, missing_unconditional_branches[0]
-                    ),
+                    subject=unconditional_subject,
                     expected="principal Judgment asserted false",
                     found="no such output or assertion",
                     evidence=missing_unconditional_branches[0].text,
@@ -31473,6 +31907,8 @@ def _unwitnessed_formula_branches(
 
 def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
+    *,
+    previously_missing: Sequence[Any] = (),
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
@@ -31489,10 +31925,13 @@ def _unmatched_evidence_obligations(
                 return True
         return False
 
+    # In an augmented graph, keep every obligation the original graph matched.
+    # The augmenting paths may still move its witness to free a candidate.
+    formerly_missing = set(previously_missing)
     missing: list[Any] = []
     for obligation in sorted(
         candidate_witnesses,
-        key=lambda item: len(candidate_witnesses[item]),
+        key=lambda item: (item in formerly_missing, len(candidate_witnesses[item])),
     ):
         if not assign(obligation, set()):
             missing.append(obligation)
@@ -40751,6 +41190,11 @@ def _source_exception_or_applicability_matches(
         and not _is_coordinated_parenthetical_if_any_cue(
             source_text, match, raw_source_text=raw_source_text
         )
+        # Preserve cue counts and branch spans for the NZ-specific exemptions.
+        and (
+            _CONDITION_CUE_CITATION_PATH.get().startswith("nz/")
+            or not _subject_to_describes_excepted_item(source_text, match)
+        )
     )
     return tuple(
         {
@@ -40879,6 +41323,1055 @@ def _is_concessive_condition_cue(
     )
 
 
+# How far, in characters, the check looks around a "subject to" cue: back
+# from the cue for its "other than", back from that "other than" for the mark
+# right before it, for the start of its clause and for a quotation or square
+# bracket still open at it, and forward from the cue for the end of its
+# phrase. Each bound keeps the scan linear in the length of the text.
+_EXCEPTED_ITEM_WINDOW = 400
+# The most words the phrase of an unenclosed excepted-item "subject to" may
+# hold. A short phrase names the state of the item, as "subject to the
+# lease" does; a longer one more often runs on into the main clause.
+_EXCEPTED_ITEM_PHRASE_WORDS = 4
+# The most letters a word before a period may hold and still end a sentence;
+# see _EXCEPTED_ITEM_SENTENCE_WORD. The bound keeps each look back short.
+_EXCEPTED_ITEM_WORD_LETTERS = 24
+
+
+def _excepted_item_words(words: Iterable[str]) -> str:
+    """A pattern that matches any of ``words`` as a whole word, in any case."""
+
+    return r"\b(?i:" + "|".join(words) + r")\b"
+
+
+def _excepted_item_is_capital(character: str) -> bool:
+    """Whether ``character`` is a capital: a cased character in upper or title case.
+
+    Any script counts, so "É", "Ł", "Ω", "Ж" and "ǅ" are capitals, as "A" is.
+    """
+
+    return character.isupper() or character.istitle()
+
+
+_EXCEPTED_ITEM_OTHER_THAN = re.compile(r"\bother\s+than\b")
+# Marks right before an "other than" that leave its complement's end unknown:
+# a comma, or a hyphen set off as a dash. After these the complement may run
+# to a comma, as in "The Secretary may, other than as provided in subsection
+# (b), make grants". After a mark that may end a clause, the clause before the
+# "other than" holds no predicate (_excepted_item_clause_has_predicate), so
+# the cue stays then too.
+_EXCEPTED_ITEM_FRONTING_MARKS = frozenset({",", "-"})
+# The word right before the cue. The lookbehind starts each try at the start
+# of a word, so the search stays linear in the window. A word that a digit or
+# underscore runs into, as "k" does in "401k", isn't one.
+_EXCEPTED_ITEM_PREVIOUS_WORD = re.compile(
+    r"(?<![\w'’-])['’-]*([A-Za-z][A-Za-z'’-]*)\s+\Z"
+)
+# Words that can't head the noun an excepted-item "subject to" describes:
+# articles, most determiners, personal, reflexive and some indefinite
+# pronouns, prepositions, conjunctions, modals, the finite forms of "be", and
+# the listed adverbs, participles and linking verbs. Any word ending in "-ly"
+# can't either, nor can a word ending in "-ed" outside
+# _EXCEPTED_ITEM_ED_NOUNS; see _excepted_item_can_head_noun. Pronouns that can
+# stand for the excepted item, such as "one" and "another", count as nouns, as
+# in "any vessel other than one subject to review".
+_EXCEPTED_ITEM_NON_NOUNS = frozenset(
+    {
+        "a",
+        "about",
+        "above",
+        "after",
+        "against",
+        "all",
+        "also",
+        "am",
+        "among",
+        "an",
+        "and",
+        "any",
+        "anybody",
+        "anyone",
+        "anything",
+        "appear",
+        "appearing",
+        "appears",
+        "are",
+        "as",
+        "at",
+        "be",
+        "became",
+        "become",
+        "becomes",
+        "becoming",
+        "been",
+        "before",
+        "being",
+        "below",
+        "between",
+        "beyond",
+        "both",
+        "but",
+        "by",
+        "can",
+        "continue",
+        "continues",
+        "continuing",
+        "could",
+        "during",
+        "each",
+        "either",
+        "every",
+        "everybody",
+        "everyone",
+        "everything",
+        "except",
+        "fall",
+        "falling",
+        "falls",
+        "for",
+        "from",
+        "grow",
+        "growing",
+        "grows",
+        "having",
+        "he",
+        "held",
+        "her",
+        "hers",
+        "herself",
+        "him",
+        "himself",
+        "his",
+        "if",
+        "in",
+        "including",
+        "into",
+        "is",
+        "it",
+        "its",
+        "itself",
+        "lie",
+        "lies",
+        "lying",
+        "made",
+        "may",
+        "me",
+        "mine",
+        "must",
+        "myself",
+        "neither",
+        "nobody",
+        "none",
+        "nor",
+        "not",
+        "nothing",
+        "of",
+        "on",
+        "oneself",
+        "onto",
+        "or",
+        "other",
+        "otherwise",
+        "our",
+        "ours",
+        "ourselves",
+        "over",
+        "per",
+        "prove",
+        "proves",
+        "proving",
+        "remain",
+        "remaining",
+        "remains",
+        "rest",
+        "resting",
+        "rests",
+        "seem",
+        "seeming",
+        "seems",
+        "shall",
+        "she",
+        "should",
+        "sit",
+        "sits",
+        "sitting",
+        "somebody",
+        "someone",
+        "something",
+        "stand",
+        "standing",
+        "stands",
+        "stay",
+        "staying",
+        "stays",
+        "such",
+        "than",
+        "that",
+        "the",
+        "their",
+        "theirs",
+        "them",
+        "themself",
+        "themselves",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "to",
+        "toward",
+        "turn",
+        "turning",
+        "turns",
+        "under",
+        "unless",
+        "upon",
+        "us",
+        "via",
+        "was",
+        "we",
+        "were",
+        "whatever",
+        "when",
+        "where",
+        "which",
+        "whichever",
+        "who",
+        "whoever",
+        "whom",
+        "whomever",
+        "whose",
+        "will",
+        "with",
+        "within",
+        "without",
+        "would",
+        "you",
+        "your",
+        "yours",
+        "yourself",
+        "yourselves",
+    }
+)
+# Nouns that end in "-ed". Any other such word reads as a verb or participle,
+# which may begin the main clause's predicate.
+_EXCEPTED_ITEM_ED_NOUNS = frozenset(
+    {
+        "bed",
+        "breed",
+        "creed",
+        "deed",
+        "feed",
+        "greed",
+        "hundred",
+        "red",
+        "reed",
+        "seed",
+        "shed",
+        "speed",
+        "steed",
+        "weed",
+    }
+)
+# Modals and finite forms of "be", "have" and "do", whole or joined to "not"
+# ("cannot", "isn't", "won't"). One between "other than" and the cue shows
+# that a predicate has begun, so the cue no longer sits in the excepted list.
+# One in the cue's phrase shows that the phrase runs into a predicate, as in
+# "A lender other than a bank subject to paragraph (b) shall file", where the
+# phrase may describe "lender" rather than "bank". And one must come before an
+# unenclosed "other than" in its clause; see
+# _excepted_item_clause_has_predicate.
+_EXCEPTED_ITEM_PREDICATE_WORDS = (
+    "am",
+    "are",
+    "can",
+    "cannot",
+    "could",
+    "dare",
+    "did",
+    "do",
+    "does",
+    "had",
+    "has",
+    "have",
+    "is",
+    "may",
+    "might",
+    "must",
+    "need",
+    "ought",
+    "shall",
+    "should",
+    "was",
+    "were",
+    "will",
+    "would",
+)
+_EXCEPTED_ITEM_PREDICATE = re.compile(
+    _excepted_item_words(_EXCEPTED_ITEM_PREDICATE_WORDS) + r"|\b[A-Za-z]+n['’]t\b"
+)
+# A parenthesis or a predicate word, for the scan of the clause before an
+# "other than".
+_EXCEPTED_ITEM_CLAUSE_TOKEN = re.compile(r"[()]|" + _EXCEPTED_ITEM_PREDICATE.pattern)
+# Words that open a clause. One in the "other than" complement may begin a
+# relative or adverbial clause, as in "copies that the agency holds subject
+# to", so the word before the cue may be that clause's verb.
+_EXCEPTED_ITEM_CLAUSE_WORDS = (
+    "although",
+    "because",
+    "if",
+    "since",
+    "that",
+    "though",
+    "unless",
+    "until",
+    "when",
+    "whenever",
+    "where",
+    "whereas",
+    "whereby",
+    "wherein",
+    "wherever",
+    "whether",
+    "which",
+    "while",
+    "who",
+    "whom",
+    "whose",
+)
+_EXCEPTED_ITEM_CLAUSE_WORD = re.compile(
+    _excepted_item_words(_EXCEPTED_ITEM_CLAUSE_WORDS)
+)
+# A comma followed by one of these words, alone or after "and", "or" or
+# "nor", starts a phrase that attaches outside the excepted list, as
+# "including a search fee" does in "any fee other than copies, including a
+# search fee, or a fee subject to review".
+_EXCEPTED_ITEM_PHRASE_LEADS = (
+    "after",
+    "as",
+    "at",
+    "before",
+    "beginning",
+    "by",
+    "during",
+    "except",
+    "for",
+    "from",
+    "if",
+    "in",
+    "including",
+    "of",
+    "on",
+    "provided",
+    "such",
+    "that",
+    "to",
+    "under",
+    "unless",
+    "until",
+    "upon",
+    "when",
+    "where",
+    "whether",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "with",
+    "within",
+    "without",
+)
+_EXCEPTED_ITEM_PHRASE_LEAD = re.compile(
+    r"(?:(?i:and|or|nor)\s+)?" + _excepted_item_words(_EXCEPTED_ITEM_PHRASE_LEADS)
+)
+# A quantifier after "and", "or" or "nor" in the complement may open a second
+# object of the main clause rather than another excepted item, as "or any
+# charge" does in "impose any fee other than a copy fee or any charge subject
+# to review".
+_EXCEPTED_ITEM_QUANTIFIERS = (
+    "all",
+    "another",
+    "any",
+    "each",
+    "either",
+    "every",
+    "neither",
+    "no",
+    "some",
+    "such",
+)
+_EXCEPTED_ITEM_SIBLING = re.compile(
+    r"\b(?i:and|or|nor)\s+" + _excepted_item_words(_EXCEPTED_ITEM_QUANTIFIERS)
+)
+_EXCEPTED_ITEM_PARENTHESIS = re.compile(r"[()]")
+# Quotation marks and square brackets. An "other than" inside a quotation or
+# a square-bracket insertion may be text the rule quotes, prints or inserts
+# rather than an exception, as in "We may print “other than loans” on forms
+# subject to review.", so a cue whose excepted item starts inside one, or
+# crosses into or out of one, stays; see
+# _excepted_item_exception_crosses_quotation.
+_EXCEPTED_ITEM_QUOTATION_MARK = re.compile(r"[\"'“”‘’«»\[\]]")
+# A line break starts a new heading, paragraph or list item unless a
+# lowercase word that is no label carries the sentence on: it does when a
+# capital, digit, parenthesis, section sign, bullet or other mark, a short
+# lowercase label ("a." or "iv)"), or a blank line follows it.
+_EXCEPTED_ITEM_LINE_BREAK = re.compile(r"\n\s*(?:[^a-z\s]|[a-z]{1,5}[.)])|\n[^\S\n]*\n")
+# Marks that may end a clause: a semicolon, colon, period, question or
+# exclamation mark, dash (an em dash, an en dash or two hyphens), or a line
+# break that starts a new heading, paragraph or list item. Every period
+# counts, including one in an abbreviation or a number, since the check can't
+# always tell those from a sentence end.
+_EXCEPTED_ITEM_BREAK = re.compile(r"[;:.!?—–]|--|" + _EXCEPTED_ITEM_LINE_BREAK.pattern)
+# The marks the phrase scan stops at to decide where the phrase ends.
+_EXCEPTED_ITEM_PHRASE_MARK = re.compile(r"[(),;:.!?—–\n-]")
+# A period, question or exclamation mark, and any closing quotation marks
+# (", ', ” or ’) or closing square brackets after it, before the end of a
+# line or of the text, or before whitespace and an opening parenthesis, an
+# opening double quote or another character. That other character, which the
+# group captures, must be a capital (_excepted_item_is_capital) in any
+# script. The phrase of an unenclosed "subject to" must end at such a mark,
+# and at a period only when _EXCEPTED_ITEM_SENTENCE_WORD comes right before
+# it; see _excepted_item_sentence_ends_at.
+_EXCEPTED_ITEM_SENTENCE_END = re.compile(
+    r"[.!?][\"'”’\]]*(?=[^\S\n]*(?:\n|\Z)|\s+[(“\"]|\s+(\S))",
+)
+# The word before a period that ends a sentence: a word of at least two
+# lowercase ASCII letters that no letter of any script and no apostrophe runs
+# into, as "lease" is in "subject to the lease." A capitalized or
+# one-letter word ("U.S.", "Cal.", "LLC.", "Ébc."), a word after an apostrophe
+# ("Dep't."), a word with a letter outside ASCII ("naïve."), a word longer
+# than _EXCEPTED_ITEM_WORD_LETTERS letters and the listed abbreviations ("et
+# seq.") end none.
+_EXCEPTED_ITEM_SENTENCE_WORD = re.compile(r"(?<![^\W\d_])(?<!['’])[a-z]{2,}\Z")
+# Lowercase abbreviations whose period may end no sentence, as in "et seq.",
+# "etc." or "50 lbs.".
+_EXCEPTED_ITEM_ABBREVIATIONS = frozenset(
+    {
+        "al",
+        "amdt",
+        "ann",
+        "app",
+        "approx",
+        "art",
+        "arts",
+        "assn",
+        "ave",
+        "bros",
+        "cf",
+        "ch",
+        "chap",
+        "chs",
+        "cir",
+        "cl",
+        "cmt",
+        "co",
+        "comm",
+        "cong",
+        "corp",
+        "ct",
+        "dept",
+        "div",
+        "doc",
+        "dr",
+        "ed",
+        "eds",
+        "est",
+        "etc",
+        "fed",
+        "fig",
+        "figs",
+        "ft",
+        "gov",
+        "govt",
+        "hr",
+        "hrs",
+        "ibid",
+        "id",
+        "inc",
+        "jr",
+        "lb",
+        "lbs",
+        "ltd",
+        "max",
+        "min",
+        "mo",
+        "mos",
+        "mr",
+        "mrs",
+        "ms",
+        "no",
+        "nos",
+        "op",
+        "oz",
+        "par",
+        "para",
+        "paras",
+        "pp",
+        "proc",
+        "prop",
+        "pt",
+        "pts",
+        "pub",
+        "reg",
+        "regs",
+        "rep",
+        "rept",
+        "res",
+        "rev",
+        "rul",
+        "sched",
+        "sec",
+        "secs",
+        "seq",
+        "sess",
+        "sq",
+        "sr",
+        "st",
+        "stat",
+        "subch",
+        "subd",
+        "subpar",
+        "subpt",
+        "subsec",
+        "supp",
+        "temp",
+        "tit",
+        "tr",
+        "treas",
+        "viz",
+        "vol",
+        "vols",
+        "vs",
+        "yr",
+        "yrs",
+    }
+)
+# Words that make the phrase of an unenclosed "subject to" read as a condition
+# on the rule: a cross-reference, a pointer, a word for a rule, requirement or
+# limit, for funding, or for an approval, a procedure or the authority that
+# gives it. Such a phrase, like one with "of" or "by" before a capitalized
+# name (_excepted_item_phrase_has_condition), may attach to the main clause,
+# as in "make grants to States other than Alaska subject to the availability
+# of appropriations", so the cue keeps its condition.
+_EXCEPTED_ITEM_CONDITION_TERMS = (
+    # A cross-reference.
+    "secs?",
+    "sections?",
+    "subsections?",
+    "paragraphs?",
+    "subparagraphs?",
+    "clauses?",
+    "subclauses?",
+    "items?",
+    "chapters?",
+    "subchapters?",
+    "titles?",
+    "parts?",
+    "subparts?",
+    "articles?",
+    "divisions?",
+    "subdivisions?",
+    "schedules?",
+    "appendix",
+    "appendices",
+    "exhibits?",
+    "annex",
+    "headings?",
+    "subheadings?",
+    "notes?",
+    # A pointer.
+    "this",
+    "these",
+    "those",
+    "such",
+    "said",
+    "applicable",
+    "any",
+    "all",
+    "each",
+    "every",
+    # A rule, requirement or limit.
+    "provisions?",
+    "requirements?",
+    "limitations?",
+    "limits?",
+    "conditions?",
+    "terms?",
+    "restrictions?",
+    "rules?",
+    "regulations?",
+    "laws?",
+    "statutes?",
+    "acts?",
+    "codes?",
+    "orders?",
+    "standards?",
+    "procedures?",
+    "guidelines?",
+    "polic(?:y|ies)",
+    "criteria",
+    "criterion",
+    "qualifications?",
+    "exceptions?",
+    "exemptions?",
+    "waivers?",
+    "maximums?",
+    "minimums?",
+    "caps?",
+    "ceilings?",
+    "thresholds?",
+    "reductions?",
+    "adjustments?",
+    "deductions?",
+    "offsets?",
+    "withholding",
+    "tax(?:es|ation)?",
+    "penalt(?:y|ies)",
+    "sanctions?",
+    "forfeitures?",
+    "recapture",
+    "repayments?",
+    "matching",
+    "contributions?",
+    # Funding.
+    "appropriations?",
+    "appropriated",
+    "availability",
+    "available",
+    "funds?",
+    "funding",
+    "budgets?",
+    "allotments?",
+    "allocations?",
+    # An approval, a procedure or the authority that gives it.
+    "approvals?",
+    "consent",
+    "concurrence",
+    "authorizations?",
+    "permission",
+    "discretion",
+    "direction",
+    "determinations?",
+    "certifications?",
+    "verifications?",
+    "audits?",
+    "inspections?",
+    "oversight",
+    "supervision",
+    "control",
+    "jurisdiction",
+    "authority",
+    "enforcement",
+    "agreements?",
+    "notices?",
+    "hearings?",
+    "appeals?",
+    "secretary",
+    "administrator",
+    "director",
+    "commissioner",
+    "board",
+    "commission",
+    "court",
+    "agency",
+    "department",
+    "governor",
+    "president",
+    "congress",
+    "legislature",
+    "comptroller",
+    "bureau",
+    "attorney",
+    "officer",
+    "official",
+    "tribunal",
+    "judge",
+)
+_EXCEPTED_ITEM_CONDITION_WORDS = re.compile(
+    r"§|" + _excepted_item_words(_EXCEPTED_ITEM_CONDITION_TERMS)
+)
+# An "of" or "by", with the word after it and the first character of the
+# word after that, for the capitalized name that may follow, alone or after
+# "the"; see _excepted_item_phrase_has_condition. The lookahead consumes
+# neither word, so an "of" or "by" among them is read too.
+_EXCEPTED_ITEM_OF_OR_BY = re.compile(r"\b(?i:of|by)\s+(?=(\w+)(?:\s+(\w))?)")
+
+
+def _excepted_item_can_head_noun(word: str) -> bool:
+    """Whether ``word`` can head the noun an excepted-item ``subject to`` describes."""
+
+    lowered = word.lower()
+    if lowered in _EXCEPTED_ITEM_NON_NOUNS or lowered.endswith("ly"):
+        return False
+    return not lowered.endswith("ed") or lowered in _EXCEPTED_ITEM_ED_NOUNS
+
+
+def _excepted_item_phrase_has_condition(phrase: str) -> bool:
+    """Whether ``phrase`` holds a condition word or names an authority.
+
+    A condition word is "§" or one of _EXCEPTED_ITEM_CONDITION_TERMS. A name
+    is a word that starts with a capital (_excepted_item_is_capital) right
+    after "of" or "by", or right after "the" that follows one, as in "review
+    by the Secretary" or "review by Ørsted".
+    """
+
+    if _EXCEPTED_ITEM_CONDITION_WORDS.search(phrase) is not None:
+        return True
+    for lead in _EXCEPTED_ITEM_OF_OR_BY.finditer(phrase):
+        word, following = lead.group(1), lead.group(2)
+        if _excepted_item_is_capital(word[0]) or (
+            word.lower() == "the"
+            and following is not None
+            and _excepted_item_is_capital(following)
+        ):
+            return True
+    return False
+
+
+def _excepted_item_mark_before(source_text: str, index: int) -> str:
+    """The last character before ``index`` that isn't whitespace.
+
+    Returns "" when only whitespace, or nothing, lies within the window
+    before ``index``.
+    """
+
+    stop = max(0, index - _EXCEPTED_ITEM_WINDOW)
+    while index > stop and source_text[index - 1].isspace():
+        index -= 1
+    return source_text[index - 1] if index > stop else ""
+
+
+def _excepted_item_sentence_ends_at(source_text: str, index: int) -> bool:
+    """Whether the mark at ``index`` in ``source_text`` surely ends a sentence.
+
+    A period after a word that may be an abbreviation ends none, even at the
+    end of the text, because a clause can end there while its sentence runs
+    on: the clause splitter cuts "review by the U.S. Court of Appeals" after
+    "U.S.". Erring toward no end only keeps the cue.
+    """
+
+    if source_text[index] not in ".!?":
+        return False
+    end = _EXCEPTED_ITEM_SENTENCE_END.match(source_text, index)
+    if end is None:
+        return False
+    following = end.group(1)
+    if following is not None and not _excepted_item_is_capital(following):
+        return False
+    if source_text[index] != ".":
+        return True
+    word = _EXCEPTED_ITEM_SENTENCE_WORD.search(
+        source_text, max(0, index - _EXCEPTED_ITEM_WORD_LETTERS), index
+    )
+    return word is not None and word.group(0) not in _EXCEPTED_ITEM_ABBREVIATIONS
+
+
+def _excepted_item_parentheses_balance(span: str) -> bool:
+    """Whether every parenthesis ``span`` opens, it also closes, and no other."""
+
+    depth = 0
+    for parenthesis in _EXCEPTED_ITEM_PARENTHESIS.findall(span):
+        if parenthesis == "(":
+            depth += 1
+        else:
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _excepted_item_quotation_mark_role(source_text: str, index: int) -> str:
+    """Whether the quotation mark or square bracket at ``index`` opens or closes.
+
+    Returns "open", "close", or "" for an apostrophe inside a word, which
+    has a letter on each side, as in "applicant's", "Dep’t" or "won’t". "“",
+    "‘", "«" and "[" open; "”", "’", "»" and "]" close. A straight quote
+    opens when the start of the text, whitespace or an opening mark comes
+    before it and a character other than whitespace follows it, and closes
+    otherwise.
+    """
+
+    character = source_text[index]
+    before = source_text[index - 1] if index > 0 else ""
+    after = source_text[index + 1 : index + 2]
+    if character in "'‘’" and before.isalpha() and after.isalpha():
+        return ""
+    if character in "“‘«[":
+        return "open"
+    if character in "”’»]":
+        return "close"
+    if (not before or before.isspace() or before in "([{“‘«—–-/") and (
+        after and not after.isspace()
+    ):
+        return "open"
+    return "close"
+
+
+def _excepted_item_open_quotations(
+    source_text: str, start: int, end: int, *, strict: bool
+) -> list[str] | None:
+    """The kinds of the quotations and square brackets still open at ``end``.
+
+    Reads the marks from ``start`` to ``end``. Each closing mark closes the
+    last mark of its kind that the span opened: a double quote, a single
+    quote or a square bracket. A closing mark with none of its kind open
+    closes nothing, unless ``strict``: then it closes a quotation opened
+    before ``start``, and the function returns None. A single closing quote
+    right after a letter or digit is exempt, since it may be a possessive
+    apostrophe, as in "the applicants’ permits", or a prime.
+    """
+
+    opened: list[str] = []
+    for mark in _EXCEPTED_ITEM_QUOTATION_MARK.finditer(source_text, start, end):
+        index = mark.start()
+        role = _excepted_item_quotation_mark_role(source_text, index)
+        if not role:
+            continue
+        character = mark.group(0)
+        kind = '"' if character in '"“”«»' else "'" if character in "'‘’" else "["
+        if role == "open":
+            opened.append(kind)
+        elif kind in opened:
+            del opened[len(opened) - 1 - opened[::-1].index(kind) :]
+        elif strict and not (kind == "'" and source_text[index - 1 : index].isalnum()):
+            return None
+    return opened
+
+
+def _excepted_item_exception_crosses_quotation(
+    source_text: str, start: int, cue: int, end: int
+) -> bool:
+    """Whether the excepted item from ``start`` to ``end`` meets a quotation's edge.
+
+    ``start`` is where the ``other than`` begins, ``cue`` where the cue
+    does, and ``end`` where the cue's phrase ends, after any closing
+    quotation marks or square brackets that follow its sentence end. The
+    item meets an edge when a quotation or square bracket opened within the
+    window before ``start`` is still open there, when the complement, up to
+    ``cue``, leaves one it opened still open, or when the item closes one it
+    didn't open or leaves one it opened still open at ``end``
+    (_excepted_item_open_quotations). So a cue stays when its "other than"
+    sits in a quotation, as in "We may print “other than loans” on forms
+    subject to review.", when the complement opens a quotation that holds
+    the cue, and when a text cut that starts inside a quotation keeps the
+    quotation's closing mark within the item, unless that mark is a single
+    closing quote right after a letter or digit, which reads as an
+    apostrophe. In such a cut, or one whose closing mark lies past the item,
+    the check reads the item as unquoted. A quotation that opens and closes
+    inside the complement, as in "the “processing fee” and copies", or a
+    possessive apostrophe leaves the item as it is.
+    """
+
+    if _excepted_item_open_quotations(
+        source_text, max(0, start - _EXCEPTED_ITEM_WINDOW), start, strict=False
+    ):
+        return True
+    return any(
+        _excepted_item_open_quotations(source_text, start, stop, strict=True) != []
+        for stop in (cue, end)
+    )
+
+
+def _excepted_item_commas_separate_items(span: str) -> bool:
+    """Whether the commas in an ``other than`` complement may separate items.
+
+    No comma may come right before a word of _EXCEPTED_ITEM_PHRASE_LEAD,
+    which starts a phrase that attaches elsewhere, as "including" does, and
+    an "and", "or" or "nor" must open the item after the last comma, as in "a
+    deed, a plat, or a lease".
+    """
+
+    commas = [comma.end() for comma in re.finditer(",", span)]
+    if not commas:
+        return True
+    if any(_EXCEPTED_ITEM_PHRASE_LEAD.match(span[end:].lstrip()) for end in commas):
+        return False
+    return (
+        re.match(r"\s*(?:and|or|nor)\b", span[commas[-1] :], flags=re.IGNORECASE)
+        is not None
+    )
+
+
+def _excepted_item_complement_is_clean(source_text: str, start: int, end: int) -> bool:
+    """Whether ``source_text[start:end]`` reads as one ``other than`` complement.
+
+    It holds no capital (_excepted_item_is_capital), which may start a
+    sentence, heading or paragraph whose marks the text has lost, as in
+    "copies Each grant"; no mark that may end a clause (_EXCEPTED_ITEM_BREAK),
+    no modal or finite form of "be", "have" or "do", no clause word, and no
+    quantifier after "and", "or" or "nor"; its parentheses balance; and its
+    commas pass _excepted_item_commas_separate_items.
+    """
+
+    span = source_text[start:end]
+    return not (
+        any(map(_excepted_item_is_capital, span))
+        or _EXCEPTED_ITEM_BREAK.search(span)
+        or _EXCEPTED_ITEM_PREDICATE.search(span)
+        or _EXCEPTED_ITEM_CLAUSE_WORD.search(span)
+        or _EXCEPTED_ITEM_SIBLING.search(span)
+        or not _excepted_item_parentheses_balance(span)
+        or not _excepted_item_commas_separate_items(span)
+    )
+
+
+def _excepted_item_phrase_end(
+    source_text: str,
+    start: int,
+    *,
+    enclosed: bool,
+) -> int | None:
+    """Where the phrase after an excepted-item ``subject to`` ends.
+
+    The phrase in an enclosed complement must end at the parenthesis that
+    encloses it. Any other phrase must end at its first period, question or
+    exclamation mark, outside nested parentheses, and that mark must surely
+    end the sentence (_excepted_item_sentence_ends_at). Returns None when the
+    phrase ends otherwise: at a comma outside nested parentheses, a semicolon,
+    colon, dash, new heading, paragraph or list item, the wrong one of those
+    two ends, any other period, question or exclamation mark, the window's
+    end, or the end of the text without a sentence end. Each of those leaves
+    room for the phrase to attach to the main clause.
+    """
+
+    depth = 0
+    limit = min(len(source_text), start + _EXCEPTED_ITEM_WINDOW)
+    for mark in _EXCEPTED_ITEM_PHRASE_MARK.finditer(source_text, start, limit):
+        index = mark.start()
+        character = mark.group(0)
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth < 0:
+                return index if enclosed else None
+        elif character == ",":
+            if depth == 0:
+                return None
+        elif character in ".!?":
+            if (
+                enclosed
+                or depth > 0
+                or not _excepted_item_sentence_ends_at(source_text, index)
+            ):
+                return None
+            return index
+        elif _EXCEPTED_ITEM_BREAK.match(source_text, index):
+            return None
+    return None
+
+
+def _excepted_item_clause_has_predicate(source_text: str, end: int) -> bool:
+    """Whether a modal or finite "be", "have" or "do" precedes ``end`` in its clause.
+
+    The clause runs back to the last mark within the window that may end a
+    clause (_EXCEPTED_ITEM_BREAK). One inside a parenthesis that closes
+    before ``end`` doesn't count, and neither does one before a parenthesis
+    still open at ``end``. A lexical verb doesn't count either, so a clause
+    whose only verb is one, as "charges" is in "The agency charges for any
+    service other than a copy subject to review", keeps its cue.
+    """
+
+    start = max(0, end - _EXCEPTED_ITEM_WINDOW)
+    for mark in _EXCEPTED_ITEM_BREAK.finditer(source_text, start, end):
+        start = mark.end()
+    depth = 0
+    for token in reversed(_EXCEPTED_ITEM_CLAUSE_TOKEN.findall(source_text, start, end)):
+        if token == ")":
+            depth += 1
+        elif token == "(":
+            if depth == 0:
+                return False
+            depth -= 1
+        elif depth == 0:
+            return True
+    return False
+
+
+def _subject_to_describes_excepted_item(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Exclude a ``subject to`` that describes an item an ``other than`` excepts.
+
+    In "Each registrar shall file every record other than the owner's deed
+    and the parcel map subject to the lease.", the phrase names the map the
+    list excepts and states no condition on the rule, just as the "other
+    than" that excepts it asks for no pair.
+
+    The cue must be in lower case and directly follow a word that can head a
+    noun, and sit in the complement of the nearest lowercase "other than"
+    before it, within the window. When that "other than" follows one of
+    _EXCEPTED_ITEM_FRONTING_MARKS, the complement's end is unknown, so the cue
+    stays. The complement must read as one list
+    (_excepted_item_complement_is_clean), which a capitalized "Other than" in
+    it fails. The cue's phrase must then end as an excepted item's phrase does
+    (_excepted_item_phrase_end) and hold no modal or finite form of "be",
+    "have" or "do". The excepted item, from the "other than" to the phrase's
+    end, must neither start inside a quotation or square bracket nor cross
+    into or out of one (_excepted_item_exception_crosses_quotation), since
+    quoted, printed or inserted text may hold an "other than" that excepts
+    nothing, as in "We may print “other than loans” on forms subject to
+    review."
+
+    An opening parenthesis right before the "other than" encloses the
+    exception and everything in it, so that is enough. Otherwise the phrase
+    may still attach to the main clause, as in "make grants to States other
+    than Alaska subject to the availability of appropriations", or hold the
+    main clause's verb, as in "A lender other than a bank subject to review
+    files reports". So the phrase must also run at most
+    _EXCEPTED_ITEM_PHRASE_WORDS words, hold no condition word and name no
+    authority (_excepted_item_phrase_has_condition), and a modal or finite
+    form of "be", "have" or "do" must come before the "other than" in its
+    clause (_excepted_item_clause_has_predicate).
+    """
+
+    if re.fullmatch(r"subject\s+to", match.group(0)) is None:
+        return False
+    window_start = max(0, match.start() - _EXCEPTED_ITEM_WINDOW)
+    previous = _EXCEPTED_ITEM_PREVIOUS_WORD.search(
+        source_text, window_start, match.start()
+    )
+    if previous is None or not _excepted_item_can_head_noun(previous.group(1)):
+        return False
+    other_than = None
+    for other_than in _EXCEPTED_ITEM_OTHER_THAN.finditer(
+        source_text, window_start, match.start()
+    ):
+        pass
+    if other_than is None:
+        return False
+    mark = _excepted_item_mark_before(source_text, other_than.start())
+    if mark in _EXCEPTED_ITEM_FRONTING_MARKS:
+        return False
+    if not _excepted_item_complement_is_clean(
+        source_text, other_than.end(), match.start()
+    ):
+        return False
+    enclosed = mark == "("
+    phrase_end = _excepted_item_phrase_end(source_text, match.end(), enclosed=enclosed)
+    if phrase_end is None:
+        return False
+    sentence_end = (
+        None if enclosed else _EXCEPTED_ITEM_SENTENCE_END.match(source_text, phrase_end)
+    )
+    if _excepted_item_exception_crosses_quotation(
+        source_text,
+        other_than.start(),
+        match.start(),
+        phrase_end if sentence_end is None else sentence_end.end(),
+    ):
+        return False
+    phrase = source_text[match.end() : phrase_end]
+    if _EXCEPTED_ITEM_PREDICATE.search(phrase):
+        return False
+    return enclosed or (
+        len(phrase.split()) <= _EXCEPTED_ITEM_PHRASE_WORDS
+        and not _excepted_item_phrase_has_condition(phrase)
+        and _excepted_item_clause_has_predicate(source_text, other_than.start())
+    )
+
+
 def _exception_cues_have_distinct_conditions(between: str) -> bool:
     return (
         re.search(
@@ -40988,6 +42481,129 @@ def _source_exception_requires_paired_witness(
     ) and _source_reference_reservation_is_only_references(collapsed):
         return False
     return True
+
+
+_NZ_RESERVATION_SEPARATOR = re.compile(r"(?ai:, *(?:(?:and|or) )?| (?:and|or) )")
+
+
+def _nz_external_reference_reservation(text: str, *, corpus_citation_path: str) -> bool:
+    """Prove a reservation cites only provisions outside the current unit."""
+
+    if not corpus_citation_path.startswith("nz/"):
+        return False
+    # A Schedule clause or a separately numbered section is outside a whole
+    # section or regulation. A unit inside a Schedule could cite itself.
+    whole_section = is_complete_section_path(corpus_citation_path)
+    whole_regulation = re.fullmatch(
+        r"nz/regulation/regulation/[^/]+/[0-9]+/[0-9]+/regulation/[^/]+",
+        corpus_citation_path,
+    )
+    if not (whole_section or whole_regulation):
+        return False
+    unit_number = corpus_citation_path.rsplit("/", 1)[-1]
+    plain_unit_number = re.fullmatch(r"[1-9][0-9]*", unit_number)
+    # The producer can retain an isolated number line even when the outline
+    # is unproven. Prove the following sentence without classifying the number.
+    line, newline, rest = text.lstrip().partition("\n")
+    if newline and re.fullmatch(r"[1-9][0-9]*", line.strip()):
+        text = rest
+    if len(_source_exception_or_applicability_matches(text)) != 1:
+        return False
+    clause = (
+        _strip_source_clause_marker(_collapse_text(text)).removesuffix(".").rstrip()
+    )
+    marker = re.search(r"\b(?ai:subject to) ", clause)
+    if marker is None:
+        return False
+    prefix = clause[: marker.start()].rstrip()
+    if prefix and not (
+        re.fullmatch(
+            r"(?ai:(?:this|the) (?:section|regulation|subsection|subclause|clause|provision) is)",
+            prefix,
+        )
+        or _source_is_simple_main_proposition(prefix)
+    ):
+        return False
+    start = marker.end()
+    while lead := _NZ_RECALL_LOCATOR_LEAD.match(clause, start):
+        if lead["plural"]:
+            return False
+        kind = lead["kind"].lower().replace("-", "")
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(clause, lead.end())
+        end = heading.end() if heading else lead.end()
+        parent_number = None
+        while link := _NZ_RECALL_PARENT_LINK.match(clause, end):
+            parent = link["parent"].lower().replace("-", "")
+            if parent not in _NZ_RECALL_PARENTS.get(kind, ()):
+                return False
+            kind = parent
+            parent_number = link[0].split()[-1]
+            end = link.end()
+        if kind != "schedule" and not (
+            kind == "section"
+            and (whole_regulation or plain_unit_number and parent_number != unit_number)
+        ):
+            return False
+        if end == len(clause):
+            return True
+        separator = _NZ_RESERVATION_SEPARATOR.match(clause, end)
+        if separator is None:
+            return False
+        start = separator.end()
+    return False
+
+
+_NZ_COUNTERFACTUAL_GOVERNOR = re.compile(
+    r"\b(?ai:would)\s+(?:(?ai:apply)|(?ai:be)\s+(?ai:applicable))\s+\Z"
+)
+_NZ_COUNTERFACTUAL_PROVISION = re.compile(
+    r"\s+(?ai:section|subsection|regulation|clause|subclause|paragraph)\s+"
+    r"[1-9][0-9]*[A-Z]*(?:\([A-Za-z0-9]+\))*"
+    r"(?:\s+(?ai:of)\s+(?ai:the|this)\s+(?ai:Act))?"
+    r"\s+(?ai:did)\s+(?ai:not)\s+(?P<verb>(?ai:apply|prohibit|prevent))\b"
+)
+_NZ_COUNTERFACTUAL_NOUN = r"[^\W\d_]+(?:[-’'][^\W\d_]+)*"
+_NZ_COUNTERFACTUAL_OBJECT = re.compile(
+    rf"(?ai:an?|the) {_NZ_COUNTERFACTUAL_NOUN}"
+    rf"(?: (?ai:(?:from )?receiving (?:an?|the)) {_NZ_COUNTERFACTUAL_NOUN})?"
+)
+
+
+def _nz_cited_counterfactual(
+    branch: SourceStructureBranch, *, source_text: str, corpus_citation_path: str
+) -> bool:
+    """Recognize a counterfactual about a cited provision's legal operation."""
+
+    if not corpus_citation_path.startswith("nz/"):
+        return False
+    text = branch.text
+    cues = _source_exception_or_applicability_matches(text)
+    if len(cues) != 1 or cues[0][0].lower() != "if":
+        return False
+    cue = cues[0]
+    prefix = text[: cue.start()]
+    if not prefix:
+        # The producer starts a separately grouped condition at its cue.
+        # Both its offset and this prefix belong to the same source view.
+        if source_text[branch.start : branch.end] != text:
+            return False
+        line_start = source_text.rfind("\n", 0, branch.start) + 1
+        prefix = re.split(
+            rf"[{_LINE_BREAK_CHARS}]", source_text[line_start : branch.start]
+        )[-1]
+    if not _NZ_COUNTERFACTUAL_GOVERNOR.search(prefix):
+        return False
+    subject = _NZ_COUNTERFACTUAL_PROVISION.match(text, cue.end())
+    if subject is None:
+        return False
+    tail = _collapse_text(
+        re.sub(r"(?:;[ \t]*(?ai:and|or)|[.;])\s*\Z", "", text[subject.end() :])
+    )
+    if subject["verb"].lower() == "apply":
+        return not tail
+    # A plain object or a receiving phrase completes the negative predicate.
+    # Additional prose can state a local fact and keeps the demand.
+    return _NZ_COUNTERFACTUAL_OBJECT.fullmatch(tail) is not None
 
 
 def _source_collective_reference_condition_is_nonlocal(text: str) -> bool:
@@ -41602,6 +43218,34 @@ def _rounding_source_formula_branches(
     return (max(preceding, key=lambda branch: branch.end),)
 
 
+@dataclass
+class _RowExceptionAllocation:
+    assertions: dict[str, list[dict[str, Any]]]
+    originals: Mapping[int, int]
+    witnesses: set[_ExceptionWitness]
+    candidates: dict[SourceStructureBranch, set[tuple[int, Any]]] = dataclass_field(
+        default_factory=dict
+    )
+    missing: tuple[SourceStructureBranch, ...] = ()
+
+    def unmatched(
+        self, remaining: tuple[SourceStructureBranch, ...]
+    ) -> tuple[SourceStructureBranch, ...]:
+        """Extend the original match after independent evidence has been applied."""
+        pending = set(remaining)
+        missing = set(self.missing)
+        # Independently discharged branches still compete for witnesses, as
+        # they do when the equivalent flat cases are matched before discharge.
+        still_missing = set(
+            _unmatched_evidence_obligations(
+                self.candidates,
+                previously_missing=self.missing,
+            )
+        )
+        credited = (missing & pending) - still_missing
+        return tuple(branch for branch in remaining if branch not in credited)
+
+
 def _unwitnessed_exception_branches(
     exception_branches: Sequence[SourceStructureBranch],
     *,
@@ -41621,6 +43265,7 @@ def _unwitnessed_exception_branches(
     certified_transfers: Any = None,
     certified_paths: Any = None,
     certified_operations: Any = None,
+    row_allocation: _RowExceptionAllocation | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     bare_branches = (
         recognize_source_structure(
@@ -41713,6 +43358,33 @@ def _unwitnessed_exception_branches(
         missing = _unmatched_evidence_obligations(normalized)
     elif certified_replacement is not None:
         missing = _unmatched_evidence_obligations(augmented_witnesses)
+    if row_allocation is not None and row_allocation.witnesses and missing:
+        if certified_composition is None:
+            normalized = {
+                branch: {(0, witness) for witness in witnesses}
+                for branch, witnesses in augmented_witnesses.items()
+            }
+        for branch, resources in normalized.items():
+            witnesses = _exception_witnesses_for_branch(
+                branch,
+                source_text=source_text,
+                input_declarations=input_declarations,
+                formula_environment=formula_environment,
+                parameter_rules=parameter_rules,
+                corpus_citation_path=corpus_citation_path,
+                principal_rules=principal_rules,
+                principal_rule_paths=principal_rule_paths,
+                asserted_by_rule=row_allocation.assertions,
+                toggled_exception_selectors=row_allocation.witnesses,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
+            resources.update(
+                (0, _original_row_pair(witness, row_allocation.originals))
+                for witness in witnesses
+                if branch.required_principal_output in (None, witness.rule_name)
+            )
+        row_allocation.candidates = normalized
+        row_allocation.missing = missing
     # New operation evidence cannot retroactively authorize annual evidence
     # from an otherwise unmatched legacy witness. Annual activation is separate.
     if certified_paths is not None:
@@ -41835,10 +43507,11 @@ def _unconditional_nonapplicability_witnesses(
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     formula_environment: dict[str, Any],
+    row_views: tuple[dict[str, list[dict[str, Any]]], Mapping[int, int]] | None = None,
 ) -> set[tuple[str, int]]:
     """Return unique executable-false evidence for an unconditional rule."""
 
-    asserted_by_rule = _asserted_cases_with_bound_formula_inputs(
+    bound_assertions = _asserted_cases_with_bound_formula_inputs(
         principal_rules, asserted_by_rule
     )
     branch_text = _collapse_text(branch.text).lower()
@@ -41857,7 +43530,19 @@ def _unconditional_nonapplicability_witnesses(
             for citation_path, excerpt in _rule_source_excerpts(rule)
         ):
             continue
-        for case_index, case in enumerate(asserted_by_rule.get(rule_name, ())):
+        cases = bound_assertions.get(rule_name, ())
+        if row_views is not None:
+            row_cases, originals = row_views
+            bound_ids = {id(case) for case in cases}
+            cases = [
+                *cases,
+                *(
+                    case
+                    for case in row_cases.get(rule_name, ())
+                    if originals[id(case)] not in bound_ids
+                ),
+            ]
+        for case_index, case in enumerate(cases):
             asserted = _test_case_asserted_output_value(
                 case,
                 rule_name,
@@ -45548,6 +47233,79 @@ def _sole_table_row_scalar_case(
             for key, value in candidate["output"].items()
         },
     }
+
+
+def _sole_row_witness_case(
+    case: dict[str, Any],
+    rule: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Build a flat replay view of the encoder's one-row assertion shape."""
+
+    tables = case.get("tables")
+    outputs = case.get("output")
+    if (
+        case.get("input", {}) != {}
+        or not isinstance(tables, dict)
+        or len(tables) != 1
+        or not isinstance(outputs, dict)
+        or not any(isinstance(value, list) for value in outputs.values())
+    ):
+        return None
+    # The runner uses row-ordered results for every derived assertion as soon as
+    # one output is listed. A scalar parameter can still accompany the row.
+    if any(
+        not isinstance(value, list)
+        and (owner := principal_rules.get(str(key).rsplit("#", 1)[-1])) is not None
+        and owner.get("kind") != "parameter"
+        for key, value in outputs.items()
+    ):
+        return None
+
+    replay = _sole_table_row_scalar_case(case, rule, principal_rules=principal_rules)
+    if replay is None or _case_input_principal_output_collisions(
+        replay, set(principal_rules)
+    ):
+        return None
+    return replay
+
+
+def _sole_row_witness_views(
+    principal_rules: Mapping[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+) -> tuple[dict[str, list[dict[str, Any]]], dict[int, int]]:
+    """Share one flat view across rules and record each original case's identity."""
+
+    views: dict[int, dict[str, Any] | None] = {}
+    for name, cases in asserted_by_rule.items():
+        for case in cases:
+            if id(case) not in views:
+                views[id(case)] = _sole_row_witness_case(
+                    case, principal_rules[name], principal_rules
+                )
+    originals = {
+        id(view): identity for identity, view in views.items() if view is not None
+    }
+    if not originals:
+        return asserted_by_rule, originals
+    return {
+        name: [case if views[id(case)] is None else views[id(case)] for case in cases]
+        for name, cases in asserted_by_rule.items()
+    }, originals
+
+
+def _original_row_pair(
+    witness: _ExceptionWitness, originals: Mapping[int, int]
+) -> _ExceptionWitness:
+    return replace(
+        witness,
+        case_pair_identity=tuple(
+            sorted(
+                originals.get(identity, identity)
+                for identity in witness.case_pair_identity
+            )
+        ),
+    )
 
 
 def _asserted_cases_with_bound_formula_inputs(
