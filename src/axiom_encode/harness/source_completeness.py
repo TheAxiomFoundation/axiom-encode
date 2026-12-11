@@ -41184,7 +41184,11 @@ def _source_exception_or_applicability_matches(
         and not _is_coordinated_parenthetical_if_any_cue(
             source_text, match, raw_source_text=raw_source_text
         )
-        and not _subject_to_describes_excepted_item(source_text, match)
+        # Preserve cue counts and branch spans for the NZ-specific exemptions.
+        and (
+            _CONDITION_CUE_CITATION_PATH.get().startswith("nz/")
+            or not _subject_to_describes_excepted_item(source_text, match)
+        )
     )
     return tuple(
         {

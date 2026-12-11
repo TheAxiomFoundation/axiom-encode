@@ -25,6 +25,83 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.test_nz_counterfactual_pair_obligations import _pair_findings
+
+# Delta-review probes. The expected findings (unpaired count and exact evidence)
+# were obtained by running _pair_findings against archived src/ from main
+# d50b0016 for NZ and the reviewed PR 5cf0f912 for US.
+_PROBE_A = (
+    "The comparison rate (other than the amount subject to the lease) is the "
+    "rate that would be applicable if section 19(1) of the Act did not prohibit "
+    "an award."
+)
+_PROBE_B = (
+    "This section is subject to clause 7 (Permit records (other than the parcel "
+    "map subject to the lease)) of Schedule 4."
+)
+_PROBE_C = (
+    "The licence is valid for applicants (other than a tenant subject to section "
+    "10) and subject to clause 7 (Whānau permit review) of Schedule 4."
+)
+_PROBE_D = (
+    "The licence is valid for applicants (other than a tenant subject to the "
+    "lease) and subject to clause 7 (Whānau permit review) of Schedule 4."
+)
+_PROBE_E = (
+    "The comparison rate (other than the amount subject to the lease) is the "
+    "rate that would be applicable if the claimant is resident."
+)
+_PROBE_F = (
+    "The comparison rate is the rate that would be applicable if section 19(1) "
+    "of the Act did not prohibit an award."
+)
+_PROBE_G = "This section is subject to clause 7 (Permit records) of Schedule 4."
+_PROBE_H = (
+    "Each registrar shall file every record other than the owner's deed and the "
+    "parcel map subject to the lease."
+)
+_ONE_UNPAIRED = "1 condition(s) unpaired"
+
+
+@pytest.mark.parametrize(
+    ("source", "nz_expected", "us_expected"),
+    [
+        pytest.param(
+            _PROBE_A, ((_ONE_UNPAIRED, _PROBE_A),), ((_ONE_UNPAIRED, _PROBE_A),), id="A"
+        ),
+        pytest.param(
+            _PROBE_B, ((_ONE_UNPAIRED, _PROBE_B),), ((_ONE_UNPAIRED, _PROBE_B),), id="B"
+        ),
+        pytest.param(_PROBE_C, (), ((_ONE_UNPAIRED, _PROBE_C),), id="C"),
+        pytest.param(
+            _PROBE_D,
+            ((_ONE_UNPAIRED, "subject to the lease) and"),),
+            ((_ONE_UNPAIRED, _PROBE_D),),
+            id="D",
+        ),
+        pytest.param(
+            _PROBE_E, ((_ONE_UNPAIRED, _PROBE_E),), ((_ONE_UNPAIRED, _PROBE_E),), id="E"
+        ),
+        pytest.param(_PROBE_F, (), ((_ONE_UNPAIRED, _PROBE_F),), id="F"),
+        pytest.param(_PROBE_G, (), ((_ONE_UNPAIRED, _PROBE_G),), id="G"),
+        pytest.param(_PROBE_H, ((_ONE_UNPAIRED, _PROBE_H),), (), id="H"),
+    ],
+)
+@pytest.mark.parametrize(
+    "citation",
+    [
+        pytest.param("nz/statute/act/public/2025/0101/section/17", id="nz"),
+        pytest.param("us/regulation/26/1/17", id="us"),
+    ],
+)
+def test_excepted_item_parent_parity(source, nz_expected, us_expected, citation):
+    expected = nz_expected if citation.startswith("nz/") else us_expected
+    actual = tuple(
+        (finding.found, finding.evidence)
+        for finding in _pair_findings(source, citation)
+    )
+    assert actual == expected
+
 
 # Constructed citations.
 CITATION = "us/regulation/99/9999/6"
