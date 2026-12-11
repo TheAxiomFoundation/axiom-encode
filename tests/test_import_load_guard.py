@@ -947,3 +947,23 @@ def test_requirements_of_every_prior_attempt_reach_a_third_attempt():
     assert str(feedback[0]) == str(refusal[0])
     # Without an import refusal the feedback is unchanged.
     assert guard.required_name_fills(_encode_validation_retry_feedback([second])) == {}
+
+
+def test_prior_issue_scan_is_bounded():
+    from axiom_encode import cli as cli_module
+
+    class Counting(list):
+        inspected = 0
+
+        def __getitem__(self, index):
+            items = list.__getitem__(self, index)
+            if isinstance(index, slice):
+                Counting.inspected = len(items)
+            return items
+
+    flood = Counting(f"[ci] issue {index}" for index in range(5000))
+    attempt = cli_module._FailedEncodeAttempt(
+        result=None, error="failed", full_validation_issues=flood
+    )
+    cli_module._encode_validation_retry_feedback([attempt])
+    assert Counting.inspected == cli_module._FAILED_ENCODE_CANDIDATE_MAX_ISSUES < 5000

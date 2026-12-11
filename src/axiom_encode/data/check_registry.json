@@ -42,7 +42,7 @@
       "fix": "Declare the listed name exactly, with the listed entity, dtype and period.",
       "gate": "compile",
       "id": "compile:import/name-fill-mismatch",
-      "requires": "After an import refusal, each refused name is declared in the module (an input, or a rule the source states) with the entity, dtype and period of the refused rule.",
+      "requires": "After an import refusal, each refused name is declared in the module as an input (never as a rule of the same name) with the entity, dtype and period of one same-name rule of the refused module, and a rule of the module reads it.",
       "severity": "important",
       "site": "axiom_encode/harness/import_load_guard.py:name_fill_issues",
       "title": "A refused import name is not declared with the refused rule's shape",

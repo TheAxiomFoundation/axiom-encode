@@ -40912,14 +40912,12 @@ def _encode_validation_retry_feedback(
     # The import-guard requirements of every prior attempt come first, ahead of
     # the cap: an attempt that met them and failed elsewhere must not free the
     # next one from them (`import_load_guard.required_name_fills`).
+    # Only the materialized full issue lists are read, each to the same bound
+    # as a preserved failed candidate.
     for prior in prior_attempts:
-        prior_issues = getattr(prior, "full_validation_issues", None) or getattr(
-            prior, "validation_issues", None
-        )
-        if isinstance(prior_issues, Sequence) and not isinstance(
-            prior_issues, (str, bytes)
-        ):
-            for issue in prior_issues:
+        prior_issues = getattr(prior, "full_validation_issues", None)
+        if isinstance(prior_issues, (list, tuple)):
+            for issue in prior_issues[:_FAILED_ENCODE_CANDIDATE_MAX_ISSUES]:
                 if getattr(issue, "check", None) in _import_load_guard.FILL_CHECKS:
                     add(issue)
     failed_attempt = _best_validation_retry_attempt(prior_attempts)
