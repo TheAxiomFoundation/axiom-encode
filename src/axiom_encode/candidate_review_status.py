@@ -198,7 +198,11 @@ def _ledger_step(ledger: dict, record: dict) -> dict | None:
         for item in ledger["entries"]
         if item["module_path"] == entry["module_path"]
     }
-    if len(reviewed_bytes) >= MAX_REVIEWS_PER_MODULE:
+    these_bytes = (entry["module_sha256"], entry["companion_sha256"])
+    if (
+        these_bytes not in reviewed_bytes
+        and len(reviewed_bytes) >= MAX_REVIEWS_PER_MODULE
+    ):
         raise PublishRefused(
             f"{entry['module_path']}: {MAX_REVIEWS_PER_MODULE} versions of this "
             "module were already reviewed; a further review needs a person"

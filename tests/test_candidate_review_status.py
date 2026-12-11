@@ -332,13 +332,23 @@ def test_each_bad_plan_refuses(
         plan(**built)
 
 
-def test_one_failed_unit_of_two_publishes_failure(enrolled: None) -> None:
-    second = record(gate_cases.SECOND_CITATION, gate_cases.SECOND, output=records.FAIL)
-    for both in ([record(), second], [second, record()]):
-        publication = plan(
-            units=[committed(), committed(second)], records=both, body_records=both
-        )
-        assert publication.payload["state"] == "failure"
+@pytest.mark.parametrize("failed_first", [True, False])
+def test_one_failed_unit_of_two_publishes_failure(
+    enrolled: None, failed_first: bool
+) -> None:
+    """Whichever module path the failed unit has."""
+
+    first = record(output=records.FAIL if failed_first else records.PASS)
+    second = record(
+        gate_cases.SECOND_CITATION,
+        gate_cases.SECOND,
+        output=records.PASS if failed_first else records.FAIL,
+    )
+    both = [first, second]
+    publication = plan(
+        units=[committed(first), committed(second)], records=both, body_records=both
+    )
+    assert publication.payload["state"] == "failure"
 
 
 def test_the_plan_does_not_change_the_ledger_it_was_given(enrolled: None) -> None:
@@ -414,6 +424,30 @@ def test_a_change_of_the_companion_alone_counts_as_a_version(enrolled: None) -> 
         ledger["entries"].append(stored)
     with pytest.raises(crs.PublishRefused, match="needs a person"):
         plan(ledger=ledger)
+
+
+def _below_floor(index: int, **changes: str) -> dict:
+    stored = crs._ledger_entry(record(output=records.FAIL))
+    stored["encoder_version"] = "0.2.1"
+    stored["module_sha256"] = f"{index}" * 64
+    stored.update(changes)
+    return stored
+
+
+def test_reviews_from_before_the_floor_count_toward_the_cap(enrolled: None) -> None:
+    ledger = crs.empty_ledger()
+    ledger["entries"] = [_below_floor(i) for i in range(crs.MAX_REVIEWS_PER_MODULE)]
+    with pytest.raises(crs.PublishRefused, match="needs a person"):
+        plan(ledger=ledger)
+
+
+def test_a_new_review_of_known_bytes_after_the_floor_moved_is_not_a_new_version(
+    enrolled: None,
+) -> None:
+    ledger = crs.empty_ledger()
+    ledger["entries"] = [_below_floor(i) for i in range(crs.MAX_REVIEWS_PER_MODULE)]
+    ledger["entries"][0]["module_sha256"] = gate_cases.MODULE_SHA
+    assert plan(ledger=ledger).payload["state"] == "success"
 
 
 BAD_LEDGERS = [
@@ -628,6 +662,83 @@ def test_a_missing_ledger_is_not_silently_an_empty_one(
     script.publish(api=scripted_api(head), new_ledger=True, **arguments)
     with pytest.raises(crs.PublishRefused, match="exists already"):
         script.publish(api=scripted_api(head), new_ledger=True, **arguments)
+
+
+def test_two_first_runs_at_once_do_not_both_publish(
+    enrolled: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed and a passed review of the same bytes, started together."""
+
+    import threading
+
+    repo, head = checkout(tmp_path)
+    failed = record(output=records.FAIL)
+    files = {}
+    for name, rec in (("failed", failed), ("passed", record())):
+        files[name] = tmp_path / f"{name}.json"
+        files[name].write_text(json.dumps(rec), encoding="utf-8")
+    barrier = threading.Barrier(2, timeout=10)
+    real_flock = script.fcntl.flock
+
+    def flock(handle: object, operation: int) -> None:
+        # Both runs reach the lock before either takes it.
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            pass
+        real_flock(handle, operation)
+
+    monkeypatch.setattr(script.fcntl, "flock", flock)
+    posts: list[str] = []
+    errors: list[Exception] = []
+
+    def one(name: str, rec: dict) -> None:
+        api = scripted_api(head, body=crr.render_blocks([rec]))
+        try:
+            payload = script.publish(
+                repository=REPOSITORY,
+                pull_request=3556,
+                head=head,
+                repo=repo,
+                record_files=[files[name]],
+                ledger_path=tmp_path / "ledger.json",
+                api=api,
+                new_ledger=True,
+            )
+            posts.append(payload["state"])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=one, args=("failed", failed)),
+        threading.Thread(target=one, args=("passed", record())),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert len(posts) == 1
+    assert len(errors) == 1
+    assert "exists already" in str(errors[0])
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1
+
+
+def test_the_command_line_passes_the_new_ledger_flag(
+    enrolled: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, head = checkout(tmp_path)
+    record_file = tmp_path / "record.json"
+    record_file.write_text(json.dumps(record()), encoding="utf-8")
+    monkeypatch.setattr(script, "gh_api", scripted_api(head))
+    arguments = [
+        "--repository", REPOSITORY, "--pull-request", "3556", "--head", head,
+        "--repo", str(repo), "--ledger", str(tmp_path / "ledger.json"),
+        "--record", str(record_file),
+    ]  # fmt: skip
+    assert script.main(arguments) == 1
+    assert script.main([*arguments, "--new-ledger"]) == 0
+    assert (tmp_path / "ledger.json").exists()
 
 
 def test_the_script_refuses_another_head_and_writes_nothing(

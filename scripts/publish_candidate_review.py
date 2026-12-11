@@ -145,17 +145,20 @@ def publish(
                 ).hexdigest(),
             )
         )
-    if new_ledger is ledger_path.exists():
-        raise crs.PublishRefused(
-            "the ledger exists already"
-            if new_ledger
-            else "the ledger file does not exist; create it with --new-ledger"
-        )
-    # One publisher at a time, from the read of the ledger to the status:
-    # two runs must not both plan from the same earlier ledger.
+    # A symlink and its target must share one lock and one file.
+    ledger_path = ledger_path.resolve()
+    # One publisher at a time, from the existence check and the read of the
+    # ledger to the status: two runs must not both plan from the same
+    # earlier ledger, and two first runs must not both start an empty one.
     lock_path = ledger_path.with_name(ledger_path.name + ".lock")
     with open(lock_path, "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if new_ledger is ledger_path.exists():
+            raise crs.PublishRefused(
+                "the ledger exists already"
+                if new_ledger
+                else "the ledger file does not exist; create it with --new-ledger"
+            )
         ledger = (
             crs.empty_ledger()
             if new_ledger
