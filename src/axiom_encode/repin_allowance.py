@@ -4,9 +4,9 @@ A corpus re-pin can change the text of a unit that a landed module encodes.
 Its signed manifest then fails the guard on the new release, and only a
 reviewed replacement signed on that release can fix it. That replacement
 cannot land before the re-pin, and the re-pin pull request admits only its
-three configuration files. A staged allowance lets the re-pin land with
-exactly those issues, once, and keeps them visible as a debt until the
-replacement clears it.
+three configuration files. A staged allowance lets that one re-pin land with
+the listed issues of that one manifest, and keeps them visible as a debt
+until the replacement lands.
 
 The record lives in the protected base of the RuleSpec repository, in
 ``.axiom/repin-manifest-allowances.yaml``, and is added by its own pull
@@ -16,12 +16,19 @@ request before the re-pin (as pending waiver records are)::
     allowances:
       - module: us/regulations/7-cfr/273/4.yaml
         manifest: .axiom/encoding-manifests/us/regulations/7-cfr/273/4.json
+        manifest_sha256: <64 hex: the stale manifest's bytes>
         from_release: {name: <release A>, content_sha256: <64 hex>}
         to_release: {name: <release B>, content_sha256: <64 hex>}
         issue_fingerprints: ["sha256:<64 hex>", ...]
         owner: "@<GitHub login>"
         reason: <why the replacement cannot land before the re-pin>
         expires: "YYYY-MM-DD"
+
+A fingerprint hashes one guard issue text, which names the manifest and the
+mismatching field; it does not hash the values. What makes an admission
+narrow is the rest: only the three re-pin files may change, both releases are
+pinned by name and content digest, the manifest must still be the exact stale
+bytes the record binds, and only issues that name that manifest can match.
 
 Rules (each one is enforced here; the shared validator calls these commands):
 
@@ -30,23 +37,36 @@ Rules (each one is enforced here; the shared validator calls these commands):
 * ``admit`` (manifest audit ratchet of a re-pin): an added guard issue is
   admitted only when the record is in the protected base, the pull request
   leaves the record file byte-identical, the change is exactly the three
-  re-pin files, the base pins ``from_release`` and the head pins
-  ``to_release`` (name and content digest), the record has not expired, the
-  issue names the record's manifest, and its fingerprint is listed.
-* Single use: after the re-pin merges, the base pins ``to_release``, so no
-  later pull request can be admitted by the same record.
-* ``check-change`` (every pull request and push that runs the guard):
-  records are immutable; a new record must be staged (the head pins its
-  ``from_release``) and expire within ``MAX_DAYS`` days; a spent record (the
-  head pins ``to_release``) is an outstanding debt, reported as a warning,
-  and may be removed only by a change that also changes its manifest (the
-  reviewed replacement, which the guard then checks); an expired record, or
-  one whose releases the head pins neither, fails the check.
+  re-pin files (so the merge queue must build the re-pin as a group of one),
+  the base pins ``from_release`` and the head pins ``to_release``, the head's
+  manifest has the bound digest, the record has not expired, the issue names
+  the record's manifest, and its fingerprint is listed.
+* ``check-change`` (every guarded pull request and push):
+
+  - a new record must be staged while its ``from_release`` is pinned, bind the
+    current manifest digest, and expire within ``MAX_DAYS`` days;
+  - records are immutable, except one guarded renewal: while spent and still
+    stale, a record may be replaced by an identical one with a later expiry
+    within ``MAX_DAYS`` days of today;
+  - a spent record (the head pins ``to_release``) whose manifest is still the
+    stale bytes is an outstanding debt (warning) and may not be removed; once
+    the manifest differs (the replacement landed), it may be removed, and it
+    is reported for removal;
+  - the pin may not move from ``to_release`` back to ``from_release`` while
+    the record exists (that would make a second use possible);
+  - an expired record whose manifest is still stale, or a record whose
+    releases the head pins neither, fails the check.
+
+``owner`` is checked for its form only (one ``@login``), as the waiver ledger
+checks its owners: the protected base holds no list of allowed owners. Who
+may stage a record is decided by the repository's review rules for this path
+(CODEOWNERS), not by this module.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as _dt
 import hashlib
 import json
@@ -72,11 +92,13 @@ REPIN_PATHS = frozenset(
 MANIFEST_ROOT = ".axiom/encoding-manifests/"
 MAX_DAYS = 30
 MAX_BYTES = 256 * 1024
+MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 _FINGERPRINT_DOMAIN = b"axiom-encode/guard-issue-fingerprint/v1\n"
 _RECORD_KEYS = frozenset(
     {
         "module",
         "manifest",
+        "manifest_sha256",
         "from_release",
         "to_release",
         "issue_fingerprints",
@@ -118,6 +140,7 @@ class Release:
 class Allowance:
     module: str
     manifest: str
+    manifest_sha256: str
     from_release: Release
     to_release: Release
     issue_fingerprints: frozenset[str]
@@ -128,6 +151,21 @@ class Allowance:
     @property
     def key(self) -> tuple[str, Release]:
         return (self.manifest, self.to_release)
+
+    def binds(self, manifest: bytes | None) -> bool:
+        """Whether ``manifest`` is the exact stale manifest the record binds."""
+
+        return (
+            manifest is not None
+            and hashlib.sha256(manifest).hexdigest() == self.manifest_sha256
+        )
+
+    def renews(self, earlier: Allowance) -> bool:
+        """Identical to ``earlier`` except a later expiry."""
+
+        return self.expires > earlier.expires and (
+            dataclasses.replace(self, expires=earlier.expires) == earlier
+        )
 
     def names_issue(self, issue: str) -> bool:
         return issue.startswith(self.manifest + " ") and (
@@ -190,6 +228,11 @@ def _record(value: object) -> Allowance:
     expected = MANIFEST_ROOT + module[: -len(".yaml")] + ".json"
     if manifest != expected:
         raise AllowanceError(f"manifest must be the module's own manifest {expected}")
+    manifest_sha256 = value["manifest_sha256"]
+    if not isinstance(manifest_sha256, str) or not _SHA256_RE.fullmatch(
+        manifest_sha256
+    ):
+        raise AllowanceError("manifest_sha256 must be 64 lowercase hex")
     from_release = _release(value["from_release"], "from_release")
     to_release = _release(value["to_release"], "to_release")
     if from_release == to_release or (
@@ -227,6 +270,7 @@ def _record(value: object) -> Allowance:
     return Allowance(
         module,
         manifest,
+        manifest_sha256,
         from_release,
         to_release,
         frozenset(fingerprints),
@@ -295,6 +339,7 @@ def admit(
     changed_files: Iterable[str],
     added_issues: Sequence[str],
     today: _dt.date,
+    head_manifests: Mapping[str, bytes | None] | None = None,
 ) -> Admission:
     """Which added guard issues of one change a staged record admits."""
 
@@ -312,7 +357,10 @@ def admit(
     except AllowanceError as exc:
         return none(f"the protected base allowance file is invalid: {exc}")
     if set(changed_files) != REPIN_PATHS:
-        return none("the change is not exactly the three corpus re-pin files")
+        return none(
+            "the change is not exactly the three corpus re-pin files (a re-pin "
+            "with a staged allowance must be a merge group of one)"
+        )
     base_pin, head_pin = pinned_release(base_toolchain), pinned_release(head_toolchain)
     if base_pin is None or head_pin is None:
         return none("a toolchain does not name a corpus release")
@@ -324,6 +372,11 @@ def admit(
             continue
         if today > record.expires:
             reasons.append(f"{record.manifest}: the record expired {record.expires}")
+            continue
+        if not record.binds((head_manifests or {}).get(record.manifest)):
+            reasons.append(
+                f"{record.manifest}: not the stale manifest the record binds"
+            )
             continue
         admitted.extend(issue for issue in added if record.names_issue(issue))
     admitted_set = set(admitted)
@@ -345,11 +398,16 @@ def check_change(
     *,
     base_allowances: bytes | None,
     head_allowances: bytes | None,
+    base_toolchain: bytes | None,
     head_toolchain: bytes | None,
-    changed_files: Iterable[str],
+    head_manifests: Mapping[str, bytes | None],
     today: _dt.date,
 ) -> ChangeCheck:
-    """Lifecycle of the record file in one change, and the open debt."""
+    """Lifecycle of the record file in one change, and the open debt.
+
+    ``head_manifests`` maps each manifest a record names to its bytes in the
+    head (None when absent).
+    """
 
     errors: list[str] = []
     try:
@@ -361,18 +419,44 @@ def check_change(
         head = {record.key: record for record in parse_allowances(head_allowances)}
     except AllowanceError as exc:
         return ChangeCheck((*errors, f"the allowance file is invalid: {exc}"), (), ())
-    pin = pinned_release(head_toolchain)
-    changed = set(changed_files)
+    base_pin, pin = pinned_release(base_toolchain), pinned_release(head_toolchain)
+    window = today + _dt.timedelta(days=MAX_DAYS)
     debts: list[str] = []
     staged: list[str] = []
+
+    def stale(record: Allowance) -> bool:
+        return record.binds(head_manifests.get(record.manifest))
+
     for key, record in base.items():
-        if key in head:
-            if head[key] != record:
-                errors.append(f"{record.manifest}: an allowance record is immutable")
-        elif pin == record.to_release and record.manifest not in changed:
+        if base_pin == record.to_release and pin == record.from_release:
             errors.append(
-                f"{record.manifest}: a spent allowance is cleared only by the "
-                "change that replaces its manifest"
+                f"{record.manifest}: the corpus pin may not move back to the "
+                "record's from_release while the record exists"
+            )
+        if key in head:
+            renewal = head[key]
+            if renewal == record:
+                continue
+            if not (
+                renewal.renews(record)
+                and pin == record.to_release
+                and stale(record)
+                and renewal.expires <= window
+            ):
+                errors.append(
+                    f"{record.manifest}: an allowance record is immutable (only a "
+                    "spent, still stale record may be renewed, identical except a "
+                    f"later expiry within {MAX_DAYS} days)"
+                )
+            else:
+                staged.append(
+                    f"{record.manifest}: renewed until {renewal.expires} "
+                    f"(was {record.expires})"
+                )
+        elif pin == record.to_release and stale(record):
+            errors.append(
+                f"{record.manifest}: a spent allowance may be removed only after "
+                "the reviewed replacement has changed its manifest"
             )
     for key, record in head.items():
         if key not in base:
@@ -381,12 +465,22 @@ def check_change(
                     f"{record.manifest}: a new allowance must be staged while "
                     "the corpus pin is its from_release"
                 )
-            if not today <= record.expires <= today + _dt.timedelta(days=MAX_DAYS):
+            if not today <= record.expires <= window:
                 errors.append(
                     f"{record.manifest}: a new allowance must expire within "
                     f"{MAX_DAYS} days"
                 )
-        if today > record.expires:
+            if not stale(record):
+                errors.append(
+                    f"{record.manifest}: manifest_sha256 must be the digest of "
+                    "the manifest the record names"
+                )
+        if pin == record.to_release and not stale(record):
+            debts.append(
+                f"{record.manifest}: the manifest was replaced; remove this "
+                "re-pin allowance record"
+            )
+        elif today > record.expires:
             errors.append(
                 f"{record.manifest}: the re-pin allowance expired {record.expires}; "
                 "land the reviewed replacement and remove the record"
@@ -435,6 +529,23 @@ def _changed(path: str) -> list[str]:
     return payload
 
 
+def _manifests(root: str | None, records: Iterable[Allowance]) -> dict:
+    """Head bytes of each manifest a record names, from a directory tree."""
+
+    found: dict[str, bytes | None] = {}
+    for record in records:
+        found[record.manifest] = None
+        if root is None:
+            continue
+        file = Path(root) / record.manifest
+        if file.is_symlink() or not file.exists():
+            continue
+        if not file.is_file() or file.stat().st_size > MAX_MANIFEST_BYTES:
+            raise AllowanceError(f"{record.manifest} is not a regular manifest file")
+        found[record.manifest] = file.read_bytes()
+    return found
+
+
 def run_repin_allowance(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="axiom-encode repin-allowance",
@@ -451,6 +562,10 @@ def run_repin_allowance(argv: Sequence[str]) -> int:
         "--base-guard-json", help="guard-generated --json of the base (new issues only)"
     )
     fingerprint.add_argument("--manifest", required=True)
+    listing = sub.add_parser(
+        "manifests", help="print the exact manifest paths that record files name"
+    )
+    listing.add_argument("--allowances", action="append", default=[])
     admission = sub.add_parser(
         "admit", help="added guard issues a staged record admits"
     )
@@ -464,10 +579,14 @@ def run_repin_allowance(argv: Sequence[str]) -> int:
         item.add_argument(
             "--head-allowances", help="record file of the head (absent: none)"
         )
+        item.add_argument("--base-toolchain", required=True)
         item.add_argument("--head-toolchain", required=True)
-        item.add_argument("--changed-files-json", required=True)
+        item.add_argument(
+            "--head-manifest-root",
+            help="directory holding the head's bytes of each named manifest",
+        )
         item.add_argument("--today", help="UTC date (default: now)")
-    admission.add_argument("--base-toolchain", required=True)
+    admission.add_argument("--changed-files-json", required=True)
     admission.add_argument("--added-issues-json", required=True)
     args = parser.parse_args(list(argv))
     try:
@@ -496,14 +615,27 @@ def run_repin_allowance(argv: Sequence[str]) -> int:
                 )
             )
             return 0
-        today = _today(args.today)
-        changed = _changed(args.changed_files_json)
+        if args.command == "manifests":
+            names = sorted(
+                {
+                    record.manifest
+                    for path in args.allowances
+                    for record in parse_allowances(_read_optional(path))
+                }
+            )
+            for name in names:
+                print(name)
+            return 0
+        base_raw = _read_optional(args.base_allowances)
+        head_raw = _read_optional(args.head_allowances)
+        records = (*parse_allowances(base_raw), *parse_allowances(head_raw))
         common = {
-            "base_allowances": _read_optional(args.base_allowances),
-            "head_allowances": _read_optional(args.head_allowances),
+            "base_allowances": base_raw,
+            "head_allowances": head_raw,
+            "base_toolchain": _read_optional(args.base_toolchain),
             "head_toolchain": _read_optional(args.head_toolchain),
-            "changed_files": changed,
-            "today": today,
+            "head_manifests": _manifests(args.head_manifest_root, records),
+            "today": _today(args.today),
         }
         if args.command == "admit":
             added = json.loads(Path(args.added_issues_json).read_bytes())
@@ -512,7 +644,7 @@ def run_repin_allowance(argv: Sequence[str]) -> int:
             ):
                 raise AllowanceError("added issues must be a JSON list of strings")
             result = admit(
-                base_toolchain=_read_optional(args.base_toolchain),
+                changed_files=_changed(args.changed_files_json),
                 added_issues=added,
                 **common,
             )

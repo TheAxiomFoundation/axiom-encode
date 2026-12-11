@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 
 import pytest
@@ -28,6 +29,11 @@ ISSUE = f"{MANIFEST} source_attestation.row does not match the signed local corp
 OTHER_ISSUE = f"{MANIFEST} source_attestation.source_sha256 does not match the signed local corpus release resolver"
 
 
+STALE = b'{"stale": "manifest"}\n'
+REPLACED = b'{"replacement": "manifest"}\n'
+STALE_SHA = hashlib.sha256(STALE).hexdigest()
+
+
 def toolchain(release) -> bytes:
     return (
         "[toolchain]\n"
@@ -40,6 +46,7 @@ def record(**overrides) -> dict:
     value = {
         "module": MODULE,
         "manifest": MANIFEST,
+        "manifest_sha256": STALE_SHA,
         "from_release": {"name": A[0], "content_sha256": A[1]},
         "to_release": {"name": B[0], "content_sha256": B[1]},
         "issue_fingerprints": [guard_issue_fingerprint(ISSUE)],
@@ -71,6 +78,7 @@ def run_admit(**overrides):
         "changed_files": sorted(REPIN_PATHS),
         "added_issues": [ISSUE],
         "today": TODAY,
+        "head_manifests": {MANIFEST: STALE},
     }
     arguments.update(overrides)
     return admit(**arguments)
@@ -235,6 +243,8 @@ def test_an_unquoted_date_is_refused():
         + MODULE.encode()
         + b"\n  manifest: "
         + MANIFEST.encode()
+        + b"\n  manifest_sha256: "
+        + STALE_SHA.encode()
         + b"\n  from_release: {name: release-a, content_sha256: "
         + A[1].encode()
         + b"}\n  to_release: {name: release-b, content_sha256: "
@@ -249,8 +259,6 @@ def test_an_unquoted_date_is_refused():
 
 
 def test_fingerprints_are_domain_separated_and_exact():
-    import hashlib
-
     expected = hashlib.sha256(
         b"axiom-encode/guard-issue-fingerprint/v1\n" + ISSUE.encode()
     ).hexdigest()
@@ -266,12 +274,20 @@ def run_check(**overrides):
     arguments = {
         "base_allowances": None,
         "head_allowances": STAGED,
+        "base_toolchain": toolchain(A),
         "head_toolchain": toolchain(A),
-        "changed_files": [".axiom/repin-manifest-allowances.yaml"],
+        "head_manifests": {MANIFEST: STALE},
         "today": TODAY,
     }
     arguments.update(overrides)
     return check_change(**arguments)
+
+
+SPENT = {
+    "base_allowances": STAGED,
+    "base_toolchain": toolchain(B),
+    "head_toolchain": toolchain(B),
+}
 
 
 def test_staging_a_record_passes_and_is_reported_staged():
@@ -284,12 +300,18 @@ def test_staging_requires_the_from_release_pinned():
     assert run_check(head_toolchain=toolchain(B)).errors
 
 
+def test_staging_requires_the_current_manifest_digest():
+    result = run_check(head_manifests={MANIFEST: REPLACED})
+    assert any("manifest_sha256" in error for error in result.errors)
+    assert run_check(head_manifests={MANIFEST: None}).errors
+
+
 def test_staging_an_expiry_beyond_thirty_days_is_refused():
     assert run_check(today=dt.date(2026, 12, 10)).errors
     assert not run_check(today=dt.date(2026, 12, 11)).errors
 
 
-def test_records_are_immutable():
+def test_records_are_immutable_before_the_re_pin():
     extended = file(record(expires="2027-01-11"))
     result = run_check(
         base_allowances=STAGED, head_allowances=extended, today=dt.date(2027, 1, 1)
@@ -298,35 +320,68 @@ def test_records_are_immutable():
 
 
 def test_after_the_re_pin_the_record_is_a_visible_debt():
-    result = run_check(base_allowances=STAGED, head_toolchain=toolchain(B))
+    result = run_check(**SPENT)
     assert result.errors == ()
     assert result.debts and "outstanding" in result.debts[0]
 
 
 def test_an_expired_debt_fails_every_change():
-    result = run_check(
-        base_allowances=STAGED,
-        head_toolchain=toolchain(B),
-        today=dt.date(2027, 1, 11),
-    )
+    result = run_check(**SPENT, today=dt.date(2027, 1, 11))
     assert any("expired" in error for error in result.errors)
 
 
-def test_only_the_replacement_clears_the_debt():
-    removed = run_check(
-        base_allowances=STAGED,
-        head_allowances=None,
-        head_toolchain=toolchain(B),
-        changed_files=[".axiom/repin-manifest-allowances.yaml"],
+def test_removal_is_refused_while_the_stale_manifest_is_in_place():
+    result = run_check(**SPENT, head_allowances=None)
+    assert any("may be removed only after" in error for error in result.errors)
+
+
+def test_removal_is_allowed_after_the_replacement_landed():
+    result = run_check(
+        **SPENT, head_allowances=None, head_manifests={MANIFEST: REPLACED}
     )
-    assert removed.errors
-    replaced = run_check(
-        base_allowances=STAGED,
-        head_allowances=None,
-        head_toolchain=toolchain(B),
-        changed_files=[".axiom/repin-manifest-allowances.yaml", MANIFEST, MODULE],
+    assert result.errors == ()
+
+
+def test_a_replaced_manifest_never_fails_on_expiry_and_asks_for_removal():
+    result = run_check(
+        **SPENT, head_manifests={MANIFEST: REPLACED}, today=dt.date(2027, 2, 1)
     )
-    assert replaced.errors == ()
+    assert result.errors == ()
+    assert "remove this" in result.debts[0]
+
+
+def test_a_spent_stale_record_may_be_renewed_once_per_window():
+    renewed = file(record(expires="2027-02-05"))
+    result = run_check(**SPENT, head_allowances=renewed, today=dt.date(2027, 1, 8))
+    assert result.errors == (), result.errors
+    assert any("renewed" in line for line in result.staged)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "renewal"),
+    [
+        ({}, record(expires="2027-02-20")),  # beyond 30 days of today
+        ({}, record(expires="2027-01-09")),  # earlier expiry
+        ({}, record(expires="2027-02-05", owner="@someone")),  # other field
+        ({"head_manifests": {MANIFEST: REPLACED}}, record(expires="2027-02-05")),
+        ({"head_toolchain": toolchain(A), "base_toolchain": toolchain(A)},
+         record(expires="2027-02-05")),  # not spent
+    ],
+)  # fmt: skip
+def test_any_other_change_of_a_record_is_refused(overrides, renewal):
+    arguments = {
+        **SPENT,
+        "head_allowances": file(renewal),
+        "today": dt.date(2027, 1, 8),
+    }
+    arguments.update(overrides)
+    result = run_check(**arguments)
+    assert any("immutable" in error for error in result.errors)
+
+
+def test_the_pin_may_not_return_to_the_from_release_while_the_record_exists():
+    result = run_check(**{**SPENT, "head_toolchain": toolchain(A)})
+    assert any("move back" in error for error in result.errors)
 
 
 def test_an_unused_staged_record_may_be_withdrawn():
@@ -342,38 +397,97 @@ def test_an_invalid_head_file_fails():
     assert run_check(head_allowances=b"schema: [").errors
 
 
+def test_admission_requires_the_bound_stale_manifest():
+    assert run_admit(head_manifests={MANIFEST: REPLACED}).admitted == ()
+    assert run_admit(head_manifests={}).admitted == ()
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [record(), record(to_release={"name": C[0], "content_sha256": C[1]})],
+        [record(issue_fingerprints=[guard_issue_fingerprint(ISSUE)] * 2)],
+        [record(to_release={"name": "other-name", "content_sha256": A[1]})],
+        [record(manifest_sha256="X" * 64)],
+    ],
+)
+def test_parse_rules_one_manifest_distinct_fingerprints_and_digests(records):
+    with pytest.raises(AllowanceError):
+        parse_allowances(file(*records))
+
+
 # --- command line -----------------------------------------------------------------
 
 
-def test_cli_admit_and_check_change(tmp_path, monkeypatch, capsys):
-    (tmp_path / "base.yaml").write_bytes(STAGED)
+def _cli_files(tmp_path, *, base_record=STAGED, head_record=STAGED, manifest=STALE):
+    (tmp_path / "base.yaml").write_bytes(base_record)
+    (tmp_path / "head.yaml").write_bytes(head_record)
     (tmp_path / "a.toml").write_bytes(toolchain(A))
     (tmp_path / "b.toml").write_bytes(toolchain(B))
     (tmp_path / "changed.json").write_text(json.dumps(sorted(REPIN_PATHS)))
     (tmp_path / "added.json").write_text(json.dumps([ISSUE, OTHER_ISSUE]))
-    common = [
+    root = tmp_path / "manifests"
+    (root / MANIFEST).parent.mkdir(parents=True)
+    (root / MANIFEST).write_bytes(manifest)
+    return [
         "--base-allowances", str(tmp_path / "base.yaml"),
-        "--head-allowances", str(tmp_path / "base.yaml"),
-        "--changed-files-json", str(tmp_path / "changed.json"),
+        "--head-allowances", str(tmp_path / "head.yaml"),
+        "--head-manifest-root", str(root),
         "--today", "2026-12-11",
     ]  # fmt: skip
-    monkeypatch.setattr(
-        "sys.argv",
-        ["axiom-encode", "repin-allowance", "admit", *common,
-         "--base-toolchain", str(tmp_path / "a.toml"),
-         "--head-toolchain", str(tmp_path / "b.toml"),
-         "--added-issues-json", str(tmp_path / "added.json")],
+
+
+def _cli(monkeypatch, *argv):
+    monkeypatch.setattr("sys.argv", ["axiom-encode", "repin-allowance", *argv])
+    return entrypoint.main()
+
+
+def test_cli_admit(tmp_path, monkeypatch, capsys):
+    common = _cli_files(tmp_path)
+    status = _cli(
+        monkeypatch, "admit", *common,
+        "--base-toolchain", str(tmp_path / "a.toml"),
+        "--head-toolchain", str(tmp_path / "b.toml"),
+        "--changed-files-json", str(tmp_path / "changed.json"),
+        "--added-issues-json", str(tmp_path / "added.json"),
     )  # fmt: skip
-    assert entrypoint.main() == 0
+    assert status == 0
     out = json.loads(capsys.readouterr().out)
     assert out["admitted"] == [ISSUE] and out["refused"] == [OTHER_ISSUE]
-    monkeypatch.setattr(
-        "sys.argv",
-        ["axiom-encode", "repin-allowance", "check-change", *common,
-         "--head-toolchain", str(tmp_path / "b.toml")],
+
+
+def test_cli_admit_exits_2_on_malformed_input(tmp_path, monkeypatch, capsys):
+    common = _cli_files(tmp_path)
+    (tmp_path / "added.json").write_text('{"not": "a list"}')
+    status = _cli(
+        monkeypatch, "admit", *common,
+        "--base-toolchain", str(tmp_path / "a.toml"),
+        "--head-toolchain", str(tmp_path / "b.toml"),
+        "--changed-files-json", str(tmp_path / "changed.json"),
+        "--added-issues-json", str(tmp_path / "added.json"),
     )  # fmt: skip
-    assert entrypoint.main() == 0
+    assert status == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_cli_check_change_exit_codes(tmp_path, monkeypatch, capsys):
+    common = _cli_files(tmp_path)
+    args = ["check-change", *common, "--base-toolchain", str(tmp_path / "b.toml"),
+            "--head-toolchain", str(tmp_path / "b.toml")]  # fmt: skip
+    assert _cli(monkeypatch, *args) == 0
     assert "::warning::Re-pin allowance" in capsys.readouterr().out
+    expired = [item if item != "2026-12-11" else "2027-01-11" for item in args]
+    assert _cli(monkeypatch, *expired) == 1
+    assert "::error::Re-pin allowance" in capsys.readouterr().err
+    (tmp_path / "head.yaml").write_bytes(b"schema: [")
+    assert _cli(monkeypatch, *args) == 2
+
+
+def test_cli_lists_the_named_manifests(tmp_path, monkeypatch, capsys):
+    (tmp_path / "a.yaml").write_bytes(STAGED)
+    assert _cli(monkeypatch, "manifests", "--allowances", str(tmp_path / "a.yaml"),
+                "--allowances", str(tmp_path / "missing.yaml")) == 0  # fmt: skip
+    assert capsys.readouterr().out == MANIFEST + "\n"
 
 
 def test_cli_fingerprint_lists_new_issues_of_one_manifest(
