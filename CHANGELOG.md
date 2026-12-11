@@ -1,3 +1,11 @@
+## 0.2.2436
+
+- Deferral-only modules do not land: refuse on apply, promotion lanes and review records (#2521)
+- Retire local encode --apply as a landing path; refuse instead of overwriting expected values (#2520)
+- Keep the model's assertions and formulas in staging (#2511)
+- Stop adding pipeline-written test cases in the eval repair phase (#2508)
+- Keep failing tests from printing whole environments (#2013)
+
 ## 0.2.2435
 
 - Drop the pair demand for a "subject to" inside an "other than" list (#2145)
