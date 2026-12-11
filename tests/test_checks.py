@@ -54,8 +54,9 @@ WORKFLOW = REPO / ".github" / "workflows" / "targeted-signed-reencode.yml"
 #: number when you convert sites to declared checks; never raise it. A new
 #: validator issue is a ``ValidationIssue`` from a ``declare_check`` check.
 #: (680 = 648 at this check's start plus 32 sites #1835, #1989 and #1969 added
-#: to main before it merged.)
-UNTYPED_ISSUE_APPEND_BASELINE = 680
+#: to main before it merged; 675 after the three convention nonnegative-floor
+#: findings became declared checks.)
+UNTYPED_ISSUE_APPEND_BASELINE = 673
 
 #: ``echo ... >&2`` + ``exit 1`` refusals in the targeted re-encode workflow
 #: that record no infra issue (the hardened steps after the signing supervisor
@@ -71,6 +72,13 @@ TYPED_ISSUE_FACTORIES = frozenset(
         "_rules_engine_compile_failed_issue",
         "_rules_engine_compile_crashed_issue",
         "_out_of_scope_issue",
+        "_source_binding_issue",
+        "_nonnegative_floor_issue",
+        # reviewed_replacement_pin_cascade: each wraps ValidationIssue with
+        # one of the module's declared pin cascade checks.
+        "_cascade_issue",
+        "_pin_semantic_issue",
+        "_refresh_issue",
     }
 )
 
@@ -105,6 +113,124 @@ def _issue_append_sites() -> tuple[int, int]:
             ):
                 typed += 1
     return total, typed
+
+
+#: ``issues.extend(<generator or list of bare strings>)`` and
+#: ``<name>issues = [<bare string> for ...]`` sites: they add untyped messages
+#: as ``append`` does, and a prefixing comprehension turns typed issues back
+#: into plain strings (review round 1 of #2424, finding 10).
+UNTYPED_ISSUE_COLLECTION_BASELINE = 15
+
+
+def _untyped_issue_collections() -> int:
+    def untyped(element: ast.expr) -> bool:
+        return isinstance(element, (ast.JoinedStr, ast.Constant, ast.BinOp))
+
+    count = 0
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "extend"
+            ):
+                target = node.func.value
+                name = (
+                    target.id
+                    if isinstance(target, ast.Name)
+                    else target.attr
+                    if isinstance(target, ast.Attribute)
+                    else ""
+                )
+                if (
+                    name.endswith("issues")
+                    and node.args
+                    and isinstance(node.args[0], (ast.GeneratorExp, ast.ListComp))
+                    and untyped(node.args[0].elt)
+                ):
+                    count += 1
+            if (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id.endswith("issues")
+                    for target in node.targets
+                )
+                and isinstance(node.value, ast.ListComp)
+                and untyped(node.value.elt)
+            ):
+                count += 1
+    return count
+
+
+#: ``return [<bare string>, ...]`` and ``return [<bare string> for ...]`` in a
+#: function whose name ends in ``issues``: the issue loses its check id the
+#: same way as an untyped ``append`` (review round 2 of #2424, finding 5).
+UNTYPED_ISSUE_RETURN_BASELINE = 110
+#: Modules where no untyped issue return may exist at all.
+TYPED_ISSUE_RETURN_MODULES = (
+    "reviewed_replacement_pin_cascade.py",
+    "reviewed_replacement_receipt.py",
+    "reviewed_replacement_universe.py",
+    "reviewed_replacement_admission.py",
+)
+
+
+def _untyped_issue_return_sites() -> list[str]:
+    def untyped(element: ast.expr) -> bool:
+        return isinstance(element, (ast.JoinedStr, ast.Constant, ast.BinOp))
+
+    sites = []
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if not (
+                isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and function.name.endswith("issues")
+            ):
+                continue
+            for node in ast.walk(function):
+                if not isinstance(node, ast.Return):
+                    continue
+                value = node.value
+                elements = (
+                    value.elts
+                    if isinstance(value, ast.List)
+                    else [value.elt]
+                    if isinstance(value, ast.ListComp)
+                    else []
+                )
+                if any(untyped(element) for element in elements):
+                    sites.append(f"{path.name}:{function.name}:{node.lineno}")
+    return sites
+
+
+def test_untyped_issue_returns_do_not_grow():
+    sites = _untyped_issue_return_sites()
+    assert not [
+        site for site in sites if site.split(":", 1)[0] in TYPED_ISSUE_RETURN_MODULES
+    ], sites
+    assert len(sites) <= UNTYPED_ISSUE_RETURN_BASELINE, (
+        f"{len(sites)} untyped issue returns (baseline "
+        f"{UNTYPED_ISSUE_RETURN_BASELINE}). Return "
+        "`ValidationIssue(..., check=<declared check>)` instead of a bare string."
+    )
+    assert len(sites) == UNTYPED_ISSUE_RETURN_BASELINE, (
+        f"Only {len(sites)} remain: lower UNTYPED_ISSUE_RETURN_BASELINE."
+    )
+
+
+def test_untyped_issue_collections_do_not_grow():
+    count = _untyped_issue_collections()
+    assert count <= UNTYPED_ISSUE_COLLECTION_BASELINE, (
+        f"{count} untyped issue extend/comprehension sites (baseline "
+        f"{UNTYPED_ISSUE_COLLECTION_BASELINE}). Wrap each message in "
+        "`ValidationIssue(..., check=<declared check>)`, also when prefixing "
+        "typed issues."
+    )
+    assert count == UNTYPED_ISSUE_COLLECTION_BASELINE, (
+        f"Only {count} remain: lower UNTYPED_ISSUE_COLLECTION_BASELINE."
+    )
 
 
 def test_untyped_issue_append_sites_do_not_grow():
@@ -191,13 +317,128 @@ def test_check_modules_list_every_declaring_module():
     assert declaring <= set(checks.CHECK_MODULES)
 
 
+REGENERATE_REGISTRY = (
+    "Regenerate src/axiom_encode/data/check_registry.json: "
+    "uv run python -c 'from axiom_encode.checks import committed_registry_text;"
+    ' print(committed_registry_text(), end="")\' '
+    "> src/axiom_encode/data/check_registry.json"
+)
+
+
 def test_committed_registry_matches_the_code():
     committed = (SRC / checks.COMMITTED_REGISTRY_PATH).read_text(encoding="utf-8")
-    assert committed == checks.committed_registry_text(), (
-        "Regenerate src/axiom_encode/data/check_registry.json: "
-        "uv run python -c 'from axiom_encode.checks import committed_registry_text;"
-        ' print(committed_registry_text(), end="")\' '
-        "> src/axiom_encode/data/check_registry.json"
+    assert committed == checks.committed_registry_text(), REGENERATE_REGISTRY
+    document = json.loads(committed)
+    # No digest line: every check PR would rewrite it, so any two would conflict.
+    assert set(document) == {"schema", "checks"}
+    # The digest is derived from the committed entries; it equals the code's.
+    assert checks.registry_digest(document["checks"]) == checks.registry_digest()
+
+
+TAMPERED_CHECK_ID = "compile:rules-engine/failed"
+
+
+def test_a_tampered_committed_registry_entry_is_detected():
+    committed = (SRC / checks.COMMITTED_REGISTRY_PATH).read_text(encoding="utf-8")
+    document = json.loads(committed)
+    entry = next(c for c in document["checks"] if c["id"] == TAMPERED_CHECK_ID)
+    tampered_fix = entry["fix"] + " Or delete the rule."
+    tampered = committed.replace(
+        json.dumps(entry["fix"], ensure_ascii=False),
+        json.dumps(tampered_fix, ensure_ascii=False),
+        1,
+    )
+    assert tampered != committed
+    assert json.loads(tampered)["checks"] != document["checks"]
+    # The sync check refuses it, and so does the derived digest.
+    assert tampered != checks.committed_registry_text()
+    assert (
+        checks.registry_digest(json.loads(tampered)["checks"])
+        != checks.registry_digest()
+    )
+    # A dropped entry and a reordered pair are refused too.
+    dropped = [c for c in document["checks"] if c["id"] != TAMPERED_CHECK_ID]
+    assert checks.committed_registry_text(dropped) != checks.committed_registry_text()
+    swapped = list(document["checks"])
+    swapped[0], swapped[1] = swapped[1], swapped[0]
+    reordered = json.dumps(
+        {"checks": swapped, "schema": document["schema"]},
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+    )
+    assert reordered + "\n" != checks.committed_registry_text()
+
+
+def _new_check_entry(check_id: str) -> dict:
+    return checks.Check(
+        id=check_id,
+        title="Synthetic check for the merge test",
+        requires="Nothing; the entry exists only in this test.",
+        why="It shows that two PRs that each add a check merge cleanly.",
+        fix="Nothing to fix.",
+        cause="validator",
+        gate="ci",
+        site="tests/test_checks.py:_new_check_entry",
+    ).to_dict()
+
+
+def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        env={
+            # Drop every inherited GIT_* variable: GIT_DIR, GIT_WORK_TREE or
+            # GIT_INDEX_FILE (set by a git hook or a wrapper) would override
+            # `-C` and aim these commands at the real repository.
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "positions",
+    [(0, -1), (3, 4), (10, 60)],
+    ids=["start-and-end", "neighbour-gaps", "far-apart"],
+)
+def test_two_branches_that_each_add_a_check_merge_cleanly(tmp_path, positions):
+    base = [check.to_dict() for check in load_checks().values()]
+    ids = [check["id"] for check in base]
+    # Ids that sort into the gaps after the chosen existing ids (the last
+    # position sorts after every id).
+    new_ids = [
+        "zz-merge-test/added" if index == -1 else f"{ids[index]}-merge-test"
+        for index in positions
+    ]
+    assert len(set(new_ids) | set(ids)) == len(ids) + 2
+    path = tmp_path / "check_registry.json"
+    assert _git(tmp_path, "init", "-q", "-b", "main").returncode == 0
+    path.write_text(checks.committed_registry_text(base), encoding="utf-8")
+    assert _git(tmp_path, "add", ".").returncode == 0
+    assert _git(tmp_path, "commit", "-qm", "base").returncode == 0
+    for branch, new_id in zip(("a", "b"), new_ids):
+        assert _git(tmp_path, "checkout", "-qb", branch, "main").returncode == 0
+        added = base + [_new_check_entry(new_id)]
+        path.write_text(checks.committed_registry_text(added), encoding="utf-8")
+        assert _git(tmp_path, "commit", "-qam", branch).returncode == 0
+    assert _git(tmp_path, "checkout", "-q", "a").returncode == 0
+    merged = _git(tmp_path, "merge", "-q", "--no-edit", "b")
+    assert merged.returncode == 0, merged.stdout + merged.stderr
+    # The merged file is exactly what the generator writes for both additions,
+    # so the sync test passes on the merge without a regeneration push.
+    both = base + [_new_check_entry(new_id) for new_id in new_ids]
+    text = path.read_text(encoding="utf-8")
+    assert text == checks.committed_registry_text(both)
+    assert [c["id"] for c in json.loads(text)["checks"]] == sorted(ids + new_ids)
+    assert checks.registry_digest(json.loads(text)["checks"]) == checks.registry_digest(
+        sorted(both, key=lambda c: c["id"])
     )
 
 
@@ -599,18 +840,28 @@ def test_complete_source_unit_emits_typed_issues():
 
 def test_workflow_refusals_use_declared_infra_checks():
     text = WORKFLOW.read_text(encoding="utf-8")
-    used = set(re.findall(r"infra_issue\.py record (infra:[a-z0-9-]+) ", text))
+    used = set(
+        re.findall(
+            r"(?:infra_issue\.py|axiom_encode\.infra_checks) record (infra:[a-z0-9-]+) ",
+            text,
+        )
+    )
     assert used, "the workflow emits no infra issues"
     assert used <= set(load_checks())
     lines = text.splitlines()
     # A record call sits between the refusal's own echo and exit; the refusal
     # never depends on the helper.
     record_re = re.compile(
-        r"^(\s*)python axiom-encode/scripts/infra_issue\.py record infra:[a-z0-9-]+ "
+        r"^(\s*)(?:python axiom-encode/scripts/infra_issue\.py|/opt/axiom-verification/python/bin/python -I -m axiom_encode\.infra_checks) record infra:[a-z0-9-]+ "
         r'(".*") \|\| true$'
     )
     for index, line in enumerate(lines):
         match = record_re.match(line)
+        if "axiom_encode.infra_checks record " in line:
+            assert match is not None, (
+                "protected reporter must use exact isolated runtime",
+                index + 1,
+            )
         if match is None:
             continue
         indent, message = match.groups()
@@ -625,7 +876,10 @@ def test_workflow_refusals_use_declared_infra_checks():
     for line in lines:
         if line.startswith("      - name: "):
             step = line.removeprefix("      - name: ")
-        for check_id in re.findall(r"infra_issue\.py record (infra:[a-z0-9-]+) ", line):
+        for check_id in re.findall(
+            r"(?:infra_issue\.py|axiom_encode\.infra_checks) record (infra:[a-z0-9-]+) ",
+            line,
+        ):
             assert load_checks()[check_id].site.endswith(f":{step}"), line
     bare = sum(
         1
@@ -684,11 +938,11 @@ def test_infra_issue_script_emits_the_envelope(tmp_path):
 
 
 #: Steps of the ``attempt_budget`` and ``encode`` jobs with no step check. The
-#: encode step and its signature slots report typed encoder issues of their
-#: own; the others cannot refuse a run or only run after it failed.
+#: signature slots report typed encoder issues of their own; the others cannot
+#: refuse a run or only run after it failed. The encode step now has a registered
+#: producer-guidance routing check and is included in the coverage assertion.
 STEP_CHECK_EXEMPT_STEPS = frozenset(
     {
-        "Encode, review, validate, and apply",
         "Complete signed encode checkpoints",
         "Record model-free signing transaction",
         "Record completed model-capable generation",
@@ -925,3 +1179,27 @@ def test_boundary_fingerprint_survives_repair_of_another_boundary(tmp_path):
     # Branch (a)'s boundary is still unresolved: the same identity.
     assert second_repaired.subject == both_missing.subject
     assert second_repaired.fingerprint == both_missing.fingerprint
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "python -I -m axiom_encode.infra_checks",
+        "/opt/axiom-verification/python/bin/python -m axiom_encode.infra_checks",
+    ],
+)
+def test_protected_workflow_reporter_rejects_untrusted_invocation(
+    tmp_path, monkeypatch, replacement
+):
+    original = (
+        "/opt/axiom-verification/python/bin/python -I -m axiom_encode.infra_checks"
+    )
+    text = WORKFLOW.read_text()
+    assert original in text
+    mutant = tmp_path / "workflow.yml"
+    mutant.write_text(text.replace(original, replacement, 1))
+    monkeypatch.setattr(__import__(__name__, fromlist=["WORKFLOW"]), "WORKFLOW", mutant)
+    with pytest.raises(
+        AssertionError, match="protected reporter must use exact isolated runtime"
+    ):
+        test_workflow_refusals_use_declared_infra_checks()

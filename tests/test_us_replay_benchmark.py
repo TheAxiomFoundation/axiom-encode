@@ -19,11 +19,14 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
+import shlex
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
+import yaml
 
 from scripts.replay_us_failure_bundles import (
     DEFAULT_FIXTURE_ROOT,
@@ -38,9 +41,12 @@ from scripts.replay_us_failure_bundles import (
     ReplayCase,
     UnsafeBundlePath,
     _context_key,
+    _git_blob_sha1,
     _read_inside,
     analyzer_module_paths,
+    build_parser,
     build_report,
+    case_is_control,
     compare_reports,
     discover_bundle_modules,
     extract_fixture,
@@ -50,18 +56,21 @@ from scripts.replay_us_failure_bundles import (
     gate_markdown,
     guard_violations,
     import_symbol_contents,
+    issue_rule,
     load_bundle_cases,
     load_fixture,
     load_split_map,
     main,
     read_snapshot_at,
     recorded_issue_rule,
+    replay_case,
     replay_is_needed,
     run_gate,
     snapshot_drift,
     snapshot_from_report,
     unneeded_allowances,
 )
+from tests.real_engine import binding_receipt
 
 FIXTURES = DEFAULT_FIXTURE_ROOT
 SNAPSHOT = FIXTURES / SNAPSHOT_FILE
@@ -79,7 +88,38 @@ RECORDED_FAILURE_CLASSES = COMPLETENESS_RULES | {
     "proof:excerpt-not-found",
     "tests:wrong-expected-value",
 }
-MAX_FIXTURE_BYTES = 5 * 1024 * 1024
+BASE_MAX_FIXTURE_BYTES = 5 * 1024 * 1024
+# Preserve the public raw-merge regression's named 64 KiB allowance.
+# Its retained case measures 61,524 bytes.
+RAW_MERGE_FIXTURE = "local-date-silent-merge-41088317595"
+RAW_MERGE_FIXTURE_ALLOWANCE = 64 * 1024
+# The proof-alias diagnostic measures 38,278 bytes and has its own allowance.
+# The shared fixture budget remains 5 MiB; named cases have separate caps.
+PROOF_ALIAS_FIXTURE = "local-date-proof-alias-41648809989"
+PROOF_ALIAS_FIXTURE_ALLOWANCE = 64 * 1024
+# Keep the T1170 printed-table regression's separate twelve-block allowance.
+PRINTED_TABLE_FIXTURE = "local-t1170-printed-tables-20261115"
+PRINTED_TABLE_FIXTURE_ALLOWANCE = 12 * 64 * 1024
+# The retained Schedule N diagnostic needs its own four-block allowance after
+# main adds its public fixtures; the remaining fixtures keep the 5 MiB cap.
+SCHEDULE_N_FIXTURE = "local-schedule-n-20261113"
+SCHEDULE_N_FIXTURE_ALLOWANCE = 4 * 64 * 1024
+# The signed 42 CFR 435.554 diagnostic for the flat direct Roman list gate
+# measures 161,766 bytes and has its own three-block allowance.
+FLAT_ROMAN_FIXTURE = "local-435-554-flat-roman-20261127"
+FLAT_ROMAN_FIXTURE_ALLOWANCE = 3 * 64 * 1024
+# The retained 1396a(xx) diagnostic has its own two-block allowance.
+USC_1396A_XX_FIXTURE = "local-usc-42-1396a-xx-outline-67eb657c"
+USC_1396A_XX_FIXTURE_ALLOWANCE = 2 * 64 * 1024
+MAX_FIXTURE_BYTES = (
+    BASE_MAX_FIXTURE_BYTES
+    + RAW_MERGE_FIXTURE_ALLOWANCE
+    + PROOF_ALIAS_FIXTURE_ALLOWANCE
+    + PRINTED_TABLE_FIXTURE_ALLOWANCE
+    + SCHEDULE_N_FIXTURE_ALLOWANCE
+    + FLAT_ROMAN_FIXTURE_ALLOWANCE
+    + USC_1396A_XX_FIXTURE_ALLOWANCE
+)
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
 PRIVATE_CITATION_PREFIXES = ("us/regulation/12/1005", "us/regulation/12/1006")
@@ -131,6 +171,13 @@ def test_snapshot_totals_match_cases():
 def test_fixture_set_covers_failing_rule_classes_and_controls():
     snapshot = json.loads(SNAPSHOT.read_text())
     replayed = {rule for case in snapshot["cases"].values() for rule in case["rules"]}
+    # A rule class whose findings are advisory (docs/validator-checks.md) is
+    # still replayed; its findings are pinned under `advisory_findings`.
+    replayed |= {
+        issue_rule(finding)
+        for case in snapshot["cases"].values()
+        for finding in case.get("advisory_findings", [])
+    }
     recorded = {
         rule
         for directory in fixture_directories(FIXTURES)
@@ -188,7 +235,27 @@ def _assert_local_diagnostic_provenance(directory, case):
         "source.txt",
     }
     repository = Path(__file__).resolve().parents[1]
+    rulespec_repository = provenance.get("rulespec_repository")
+    if rulespec_repository is not None:
+        assert rulespec_repository == "TheAxiomFoundation/rulespec-us"
+        assert re.fullmatch(r"[0-9a-f]{40}", provenance["rulespec_ref"])
+        module = Path(provenance["module_path"])
+        assert module.parts[0] == "us"
+        assert ".." not in module.parts
+        assert provenance["input_origins"]["candidate.yaml"] == module.as_posix()
+        assert (
+            provenance["input_origins"]["candidate.test.yaml"]
+            == module.with_suffix(".test.yaml").as_posix()
+        )
+        assert set(provenance["input_git_blob_sha1"]) == set(
+            provenance["input_origins"]
+        )
     for name, relative in provenance["input_origins"].items():
+        if rulespec_repository is not None and name != "source.txt":
+            assert provenance["input_git_blob_sha1"][name] == _git_blob_sha1(
+                (directory / name).read_bytes()
+            )
+            continue
         source = repository / relative
         assert source.resolve().is_relative_to(repository / "tests/fixtures")
         assert not source.is_symlink()
@@ -246,6 +313,307 @@ def test_fixtures_carry_provenance_and_stay_small():
         )
 
     assert total <= MAX_FIXTURE_BYTES
+    raw_merge_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / RAW_MERGE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < raw_merge_bytes <= RAW_MERGE_FIXTURE_ALLOWANCE
+    proof_alias_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / PROOF_ALIAS_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < proof_alias_bytes <= PROOF_ALIAS_FIXTURE_ALLOWANCE
+    assert PROOF_ALIAS_FIXTURE_ALLOWANCE == (
+        (proof_alias_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    printed_table_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / PRINTED_TABLE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < printed_table_bytes <= PRINTED_TABLE_FIXTURE_ALLOWANCE
+    schedule_n_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / SCHEDULE_N_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < schedule_n_bytes <= SCHEDULE_N_FIXTURE_ALLOWANCE
+    assert SCHEDULE_N_FIXTURE_ALLOWANCE == (
+        (schedule_n_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    flat_roman_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / FLAT_ROMAN_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < flat_roman_bytes <= FLAT_ROMAN_FIXTURE_ALLOWANCE
+    assert FLAT_ROMAN_FIXTURE_ALLOWANCE == (
+        (flat_roman_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    usc_1396a_xx_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / USC_1396A_XX_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < usc_1396a_xx_bytes <= USC_1396A_XX_FIXTURE_ALLOWANCE
+    assert USC_1396A_XX_FIXTURE_ALLOWANCE == (
+        (usc_1396a_xx_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    assert (
+        total
+        - raw_merge_bytes
+        - proof_alias_bytes
+        - printed_table_bytes
+        - schedule_n_bytes
+        - flat_roman_bytes
+        - usc_1396a_xx_bytes
+        <= BASE_MAX_FIXTURE_BYTES
+    )
+
+
+def test_usc_1396a_xx_fixture_pins_rulespec_provenance():
+    directory = FIXTURES / USC_1396A_XX_FIXTURE
+    provenance = load_fixture(directory).provenance
+    assert provenance["rulespec_repository"] == "TheAxiomFoundation/rulespec-us"
+    assert provenance["rulespec_ref"] == "475bff3308d583be03062c924f75e1f0bae01281"
+    assert provenance["module_path"] == "us/statutes/42/1396a/xx.yaml"
+    assert provenance["candidate_apply_manifest"] == (
+        ".axiom/encoding-manifests/us/statutes/42/1396a/xx.json"
+    )
+    assert provenance["candidate_apply_manifest_git_blob_sha1"] == (
+        "88eded10f90008c5dc43678f04fe2b979e8c97a5"
+    )
+    provider = "providers/us/statutes/26/3304.yaml"
+    assert provenance["context_imports"] == {"us:statutes/26/3304": provider}
+
+    # Git blobs and raw SHA-256s from the pinned rulespec-us revision.
+    expected = {
+        "candidate.yaml": (
+            "ed0bf80a83de2a7f4d2a832223c63ba2f14e06e2",
+            "b387ca2b62e96b93cb4e7c2f6277a2c83b2dc311327c318e10142d281c4ea047",
+        ),
+        "candidate.test.yaml": (
+            "859fef70bfad3007f939c795472bd839de9c93ea",
+            "15d9056fb28e894ce391d0fb5bd101ef8bceb476acd5288bdc7e49d7a2115f89",
+        ),
+        provider: (
+            "42738de963f9ba4dd2f3e07f3de824f2d3095c1a",
+            "86fc1e04b86968a3fea7737fce53a8297bc20be9c7896e4527512caed95bff86",
+        ),
+    }
+    declared_blobs = (
+        provenance["input_git_blob_sha1"] | provenance["provider_git_blob_sha1"]
+    )
+    for relative, (blob, sha256) in expected.items():
+        data = _read_inside(directory, relative)
+        assert _git_blob_sha1(data) == blob == declared_blobs[relative], relative
+        assert hashlib.sha256(data).hexdigest() == sha256, relative
+        assert provenance["files"][relative] == sha256, relative
+
+
+def test_usc_1396a_xx_diagnostic_command_uses_relative_paths():
+    provenance = load_fixture(FIXTURES / USC_1396A_XX_FIXTURE).provenance
+    command = shlex.split(provenance["diagnostic_command"])
+    assert command[:3] == ["python", "scripts/replay_us_failure_bundles.py", "replay"]
+    args = build_parser().parse_args(command[2:])
+    assert args.bundles is None
+    for path in (args.fixtures, args.out):
+        assert path and not PureWindowsPath(path).anchor and not path.startswith("~")
+
+
+def test_printed_table_fixture_keeps_its_derived_runtime_input_origin():
+    import yaml
+
+    from axiom_encode.harness.bound_capital_gift_operands import bind_capital_gift
+    from tests.t1170_contract_projection import (
+        REMOVED_RULES,
+        historical,
+        projected_static,
+    )
+    from tests.test_capital_gift_real_engine import _cases
+
+    directory = FIXTURES / PRINTED_TABLE_FIXTURE
+    case = load_fixture(directory)
+    metadata = case.provenance
+    static = projected_static()
+    assert metadata["derivation"]["not_historical_encoder_output"] is True
+    repository = Path(__file__).resolve().parents[1]
+    for origin in metadata["derivation"]["base_inputs"].values():
+        raw = (repository / origin["path"]).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == origin["sha256"]
+        assert (
+            hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+            == origin["git_blob_sha1"]
+        )
+    assert case.candidate == static["policy_yaml"]
+    assert case.tests == yaml.safe_dump(_cases(True), sort_keys=False)
+    assert len(yaml.safe_load(case.tests)) == 124
+    guide = (directory / "public-source-context/p113.txt").read_text()
+    assert guide == historical("t1170-static.json")["p113_body"]
+    assert (
+        metadata["supplemental_public_sources"]["public-source-context/p113.txt"][
+            "offline_replay_input"
+        ]
+        is False
+    )
+    binding = bind_capital_gift(case.candidate, case.source, guide)
+    assert binding is not None and len(binding.rules) == 64
+    assert REMOVED_RULES.isdisjoint(rule.name for rule in binding.rules)
+    # The capture test executes these same bytes; an offline replay does not
+    # acquire that test's private observations or become an accepted control.
+    assert case_is_control(case) is False
+    report = json.loads((directory / "issues.json").read_text())
+    assert any("t1170-evidence" in issue for issue in report["issues"])
+
+
+def test_public_proof_alias_diagnostic_preserves_its_public_inputs():
+    directory = FIXTURES / PROOF_ALIAS_FIXTURE
+    case = load_fixture(directory)
+    mutation = case.provenance["mutation"]
+    parent = FIXTURES / mutation["base_fixture"]
+    original = (parent / "candidate.yaml").read_text()
+    transformed = original
+    for replacement in mutation["replacements"]:
+        assert transformed.count(replacement["old"]) == 1
+        transformed = transformed.replace(replacement["old"], replacement["new"], 1)
+    assert transformed == case.candidate
+    assert mutation["not_historical_encoder_output"] is True
+    assert case.context == {}
+    for name, digest in mutation["original_hashes"].items():
+        assert hashlib.sha256((parent / name).read_bytes()).hexdigest() == digest
+        blob = hashlib.sha1(
+            f"blob {(parent / name).stat().st_size}\0".encode()
+            + (parent / name).read_bytes()
+        ).hexdigest()
+        assert blob == mutation["original_git_blobs"][name]
+        if name != "candidate.yaml":
+            assert (directory / name).read_bytes() == (parent / name).read_bytes()
+    assert (
+        hashlib.sha256(case.candidate.encode()).hexdigest()
+        == (mutation["mutated_candidate_sha256"])
+    )
+    # Reversing only the two proof aliases recovers every parsed value and type.
+    payload = yaml.safe_load(case.candidate)
+    rule = payload["rules"][0]
+    assert "metadata" not in rule
+    rule["metadata"] = {"proof": rule.pop("proof")}
+    [period] = [
+        atom
+        for atom in rule["metadata"]["proof"]["atoms"]
+        if atom["kind"] == "effective_period"
+    ]
+    source = period["source"]
+    assert "excerpt" not in source
+    source["excerpt"] = source.pop("quote")
+    assert payload == yaml.safe_load(original)
+
+
+def test_public_proof_alias_diagnostic_replays_without_the_old_false_positive():
+    case = load_fixture(FIXTURES / PROOF_ALIAS_FIXTURE)
+    original = load_fixture(FIXTURES / case.provenance["mutation"]["base_fixture"])
+    recorded = json.loads((FIXTURES / PROOF_ALIAS_FIXTURE / "issues.json").read_text())
+    assert recorded["control"] is False
+    assert len(recorded["issues"]) == 1
+    assert "`2026-03-01`" in recorded["issues"][0]
+    assert recorded["rules"] == {"complete-source-unit:effective-date": 1}
+    for candidate in (original, case):
+        replayed = replay_case(candidate)
+        assert replayed["error"] is None
+        assert replayed["issues"] == []
+    # Removing the date-bearing atom must restore the refusal; aliases do not
+    # disable examination of the unit or make an arbitrary date supported.
+    payload = yaml.safe_load(case.candidate)
+    atoms = payload["rules"][0]["proof"]["atoms"]
+    atoms[:] = [atom for atom in atoms if atom["kind"] != "effective_period"]
+    unsupported = replay_case(
+        dataclasses.replace(case, candidate=yaml.safe_dump(payload, sort_keys=False))
+    )
+    assert unsupported["error"] is None
+    assert len(unsupported["issues"]) == 1
+    assert "`2026-03-01`" in unsupported["issues"][0]
+
+
+def test_public_proof_alias_diagnostic_keeps_proof_results_and_authentication_limit():
+    from axiom_encode.harness.proof_validator import validate_rulespec_proofs
+
+    case = load_fixture(FIXTURES / PROOF_ALIAS_FIXTURE)
+    original = load_fixture(FIXTURES / case.provenance["mutation"]["base_fixture"])
+    structural = [
+        validate_rulespec_proofs(candidate.candidate) for candidate in (original, case)
+    ]
+    assert structural[0] == structural[1]
+    assert structural[0].passed and structural[0].atoms_checked == 20
+    available_text = [
+        validate_rulespec_proofs(
+            candidate.candidate, source_texts={candidate.citation: candidate.source}
+        )
+        for candidate in (original, case)
+    ]
+    assert available_text[0] == available_text[1]
+    assert not available_text[0].passed
+    assert available_text[0].atoms_checked == 20
+    assert len(available_text[0].issues) == 4
+    assert all(
+        "Proof source unresolved:" in issue
+        and "us-az/manual/des/archived-policy/2026-03-23-whats-changed" in issue
+        for issue in available_text[0].issues
+    )
+
+
+def test_real_engine_public_proof_alias_preserves_program_and_companion(
+    real_engine, tmp_path
+):
+    from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+    from axiom_encode.rules_engine_compat import run_rulespec_compile
+
+    case = load_fixture(FIXTURES / PROOF_ALIAS_FIXTURE)
+    original = load_fixture(FIXTURES / case.provenance["mutation"]["base_fixture"])
+    assert case.context == {}
+    checkout = tmp_path / "rulespec-us"
+    country = checkout / case.policy_prefix
+    program = country / case.module_path
+    program.parent.mkdir(parents=True)
+    receipt = binding_receipt(real_engine)
+    config = checkout / ".axiom/toolchain.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(
+        f'[toolchain]\naxiom_rules_engine_ref = "{receipt["engine_commit"]}"\n'
+    )
+    program.with_name(program.stem + ".test.yaml").write_text(case.tests)
+    payloads = []
+    for index, content in enumerate((original.candidate, case.candidate)):
+        program.write_text(content)
+        output = tmp_path / f"compiled-{index}.json"
+        compiled = run_rulespec_compile(
+            binary=real_engine.binary,
+            program=program,
+            rulespec_roots=[checkout],
+            output=output,
+            cwd=real_engine.root,
+            env=os.environ.copy(),
+        )
+        assert compiled.returncode == 0, compiled.stderr or compiled.stdout
+        payloads.append(output.read_bytes())
+        pipeline = ValidatorPipeline(
+            policy_repo_path=country,
+            axiom_rules_path=real_engine.root,
+            local_corpus_release=None,
+            enable_oracles=False,
+            max_workers=1,
+            axiom_rules_engine_ref=receipt["engine_commit"],
+        )
+        assert (
+            pipeline._run_rulespec_test_cases(
+                rules_file=program,
+                compiled_path=output,
+                compiled_payload=json.loads(output.read_text()),
+                cases=yaml.safe_load(case.tests),
+            )
+            == []
+        )
+    assert payloads[0] == payloads[1]
 
 
 @pytest.mark.parametrize(
@@ -974,6 +1342,99 @@ def test_imports_resolve_from_context_and_can_be_disabled(tmp_path):
     assert any(
         RECALL_15_PERCENT in issue for issue in without_context["cases"][0]["issues"]
     )
+
+
+def _withhold_provider(bundle: Path, action: str, *, keep_bytes: bool = True) -> None:
+    """Move the imported provider out of the visible context, as the budget does."""
+
+    slug = bundle / "generated/target/_eval_workspaces/runner-a/us-statute-26-2"
+    workspace = slug / "workspace"
+    visible = workspace / "context/statutes/26/1.yaml"
+    withheld = slug / "withheld-context/context/statutes/26/1.yaml"
+    if keep_bytes:
+        withheld.parent.mkdir(parents=True)
+        withheld.write_bytes(visible.read_bytes())
+    visible.unlink()
+    manifest_path = workspace / "context-manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["context_files"] = [
+        item
+        for item in manifest["context_files"]
+        if item["workspace_path"] != "context/statutes/26/1.yaml"
+    ]
+    record = {
+        "import_path": "us:statutes/26/1",
+        "workspace_path": "context/statutes/26/1.yaml",
+        "action": action,
+    }
+    if action == "interface":
+        view = "context/statutes/26/1.interface.txt"
+        (workspace / view).write_text("interface view, not the module\n")
+        manifest["context_files"].append(
+            {"import_path": "us:statutes/26/1", "workspace_path": view}
+        )
+        record["interface_path"] = view
+    manifest["context_budget"] = {"withheld": [record]}
+    manifest_path.write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize("action", ["interface", "dropped"])
+def test_withheld_providers_resolve_from_the_bundle_copy(tmp_path, action):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, action)
+    (module,) = discover_bundle_modules(bundle.parent)
+
+    case = load_fixture(extract_fixture(module, tmp_path / "fixtures"))
+    report = build_report([case])
+
+    assert case.context == {"us:statutes/26/1": CONTEXT_MODULE}
+    assert report["cases"][0]["imports_resolved"] == 1
+    assert not any(RECALL_15_PERCENT in issue for issue in report["cases"][0]["issues"])
+
+
+def test_a_bundle_without_the_withheld_bytes_is_refused(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, "dropped", keep_bytes=False)
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert len(errors) == 1
+    assert "lacks the real bytes" in str(errors[0])
+
+
+def test_a_symlinked_withheld_copy_is_refused(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, "dropped", keep_bytes=False)
+    slug = bundle / "generated/target/_eval_workspaces/runner-a/us-statute-26-2"
+    target = slug / "withheld-context/context/statutes/26/1.yaml"
+    target.parent.mkdir(parents=True)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(CONTEXT_MODULE)
+    target.symlink_to(outside)
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert "lacks the real bytes" in str(errors[0])
+
+
+@pytest.mark.parametrize("withheld", [{"a": 1}, ["not-an-object"]])
+def test_a_malformed_withheld_list_is_refused(tmp_path, withheld):
+    bundle = _synthetic_bundle(tmp_path)
+    manifest_path = (
+        bundle
+        / "generated/target/_eval_workspaces/runner-a/us-statute-26-2/workspace"
+        / "context-manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text())
+    manifest["context_budget"] = {"withheld": withheld}
+    manifest_path.write_text(json.dumps(manifest))
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert "context_budget.withheld" in str(errors[0])
 
 
 def test_imported_value_must_match_to_satisfy_recall(tmp_path):

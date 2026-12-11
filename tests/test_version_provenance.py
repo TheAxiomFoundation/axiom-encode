@@ -1,6 +1,7 @@
 import importlib.util
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -424,6 +425,20 @@ def test_rewrite_of_an_unversioned_commit_that_edits_a_version_file(
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
 
+def test_a_replace_graft_does_not_make_the_guard_take_a_commit_as_its_bump(
+    repo: Path,
+):
+    # Rule 2 refuses this head in every copy anyway, so read the guard's bump
+    # lookup directly: grafted to a root, the unversioned commit has no parent
+    # and would read as a bump.
+    bump = _git(repo, "rev-parse", "HEAD")
+    unversioned = _encoder_and_dependency_change(repo)
+    _git(repo, "replace", "--graft", unversioned)
+    assert _git(repo, "rev-list", "--parents", "-n", "1", unversioned) == unversioned
+    assert _latest_axiom_encode_version_commit(repo) == bump
+    assert version_provenance.latest_version_commit(repo) == bump
+
+
 def test_ambient_git_dir_does_not_change_the_apply_guard(
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
@@ -564,6 +579,35 @@ def test_a_hand_bump_is_refused_once_the_bump_workflow_is_on_main(repo: Path):
     assert _reason(repo, base, head, version_provenance.BUMP_APP_LOGIN) is None
 
 
+@pytest.mark.parametrize(
+    ("path", "old", "new"),
+    [
+        ("src/axiom_encode/__init__.py", '"0.2.10"', '"0.2.11"'),
+        ("uv.lock", 'version = "0.2.10"', 'version = "0.2.11"'),
+        ("pyproject.toml", 'version = "0.2.10"', 'version = "0.2.11"'),
+    ],
+)
+def test_a_hand_bump_of_any_one_version_file_is_refused(
+    repo: Path, path: str, old: str, new: str
+):
+    base = _bump_workflow_on(repo)
+    _git(repo, "checkout", "-qb", "one-file", base)
+    target = repo / path
+    target.write_text(target.read_text().replace(old, new, 1))
+    head = _commit(repo, f"hand bump of {path} alone")
+    assert "assigned after merge" in _reason(repo, base, head, "someone")
+
+
+def test_the_apps_login_as_github_reports_it_is_the_app(repo: Path):
+    # A pull request's user.login for a GitHub App is "<slug>[bot]"; gh prints
+    # "app/<slug>" and GraphQL the bare slug, and neither is the event's login.
+    base = _bump_workflow_on(repo)
+    head = _hand_bump(repo, base, "0.2.11")
+    assert _reason(repo, base, head, "axiom-encoder-version-bump[bot]") is None
+    for other in ("app/axiom-encoder-version-bump", "axiom-encoder-version-bump"):
+        assert _reason(repo, base, head, other)
+
+
 def test_a_pull_request_that_keeps_the_version_passes(repo: Path):
     base = _bump_workflow_on(repo)
     _git(repo, "checkout", "-qb", "feature", base)
@@ -611,6 +655,79 @@ def test_ci_runs_the_pull_request_check_in_a_required_job():
     assert "version_provenance.py pull-request" in step["run"]
     assert "--base HEAD^1" in step["run"]
     assert step["env"]["PR_AUTHOR"] == "${{ github.event.pull_request.user.login }}"
+
+
+def _lint_step_checkout(repo: Path) -> Path:
+    """A pull_request checkout: HEAD merges a hand bump into a base whose main
+    has the bump workflow, with the step's ``.venv/bin/python`` in place."""
+    base = _bump_workflow_on(repo)
+    branch = _hand_bump(repo, base, "0.2.11")
+    _git(repo, "checkout", "-q", "--detach", base)
+    _git(repo, "merge", "-q", "--no-ff", branch, "-m", f"Merge {branch} into {base}")
+    (repo / "src/axiom_encode/version_provenance.py").write_text(SCRIPT.read_text())
+    venv = repo / ".venv/bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(sys.executable)
+    return repo
+
+
+def _github_expression(value: str, context: dict) -> str:
+    """The value of an env entry that is one ``${{ a.b.c }}`` property lookup."""
+    match = re.fullmatch(r"\$\{\{\s*([A-Za-z_][\w.]*)\s*\}\}", value)
+    assert match, f"not a plain property lookup: {value}"
+    for part in match.group(1).split("."):
+        context = context[part]
+    return context
+
+
+@pytest.mark.parametrize(
+    ("author", "head_repository", "refused"),
+    [
+        ("someone", "o/r", True),
+        ("axiom-encoder-version-bump[bot]", "o/r", False),
+        # A fork's pull request whose author reads as the App's login.
+        ("axiom-encoder-version-bump[bot]", "mallory/r", True),
+    ],
+)
+def test_the_lint_step_refuses_a_hand_bump_as_github_runs_it(
+    repo: Path, author: str, head_repository: str, refused: bool
+):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    step = next(
+        s
+        for s in workflow["jobs"]["lint"]["steps"]
+        if s.get("name") == "Refuse a hand-picked encoder version"
+    )
+    lint = workflow["jobs"]["lint"]
+    assert "shell" not in step and "defaults" not in lint
+    assert "defaults" not in workflow
+    # A failing step that may fail would let the required job pass.
+    assert "continue-on-error" not in step and "continue-on-error" not in lint
+    checkout = _lint_step_checkout(repo)
+    context = {
+        "github": {
+            "repository": "o/r",
+            "event": {
+                "pull_request": {
+                    "user": {"login": author},
+                    "head": {"repo": {"full_name": head_repository}},
+                    "base": {"repo": {"full_name": "o/r"}},
+                }
+            },
+        }
+    }
+    env = {name: _github_expression(v, context) for name, v in step["env"].items()}
+    # With no `shell`, GitHub runs a step on Linux as `bash -e {0}`.
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=checkout,
+        env={"PATH": os.environ["PATH"], "GITHUB_REPOSITORY": "o/r", **env},
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode != 0) is refused, result.stderr
+    if refused:
+        assert "encoder version provenance" in result.stderr
 
 
 def test_history_rewrites_are_off_in_every_copy_of_the_rule():
@@ -699,3 +816,866 @@ def test_cat_file_output_after_a_non_blob_is_still_read(repo: Path):
         "0.2.10",
         None,
     ]
+
+
+def test_a_tree_named_pyproject_toml_declares_no_version_in_either_copy(
+    repo: Path, tmp_path: Path
+):
+    # A tree's raw entries hold its names. One name carries a version line, so
+    # reading the tree as text would find "99.0"; both copies must skip it.
+    (repo / "pyproject.toml").unlink()
+    (repo / "pyproject.toml").mkdir()
+    (repo / "pyproject.toml" / 'x\nversion = "99.0"\n').write_text("x\n")
+    odd = _commit(repo, "pyproject.toml as a directory with a version-line name")
+    shutil.rmtree(repo / "pyproject.toml")
+    _write_version(repo, "0.2.10")
+    head = _commit(repo, "pyproject.toml back as a file")
+    raw = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "tree", f"{odd}:pyproject.toml"],
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8", "replace")
+    assert version_provenance._first(version_provenance._PYPROJECT_VERSION, raw)
+    expected = [(head, "0.2.10"), (odd, None)]
+    assert version_provenance.first_parent_versions(repo, head)[:2] == expected
+    history = provisioner._first_parent_pyproject_versions(
+        Path(shutil.which("git")), repo / ".git", tmp_path / "home", head
+    )
+    assert history[:2] == expected
+
+
+# --- axiom-encode#2051 approving review: the follow-up findings --------------
+
+
+def test_a_non_numeric_head_gets_one_verdict(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _write_version(repo, "0.2.11rc1")
+    _commit(repo, "bump to a pre-release")
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_version_main_left_and_declared_again_needs_a_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    (repo / "src/axiom_encode/x.py").write_text("X = 1\n")
+    _commit(repo, "encoder change")
+    _write_version(repo, "0.2.9")
+    _commit(repo, "lower the version")
+    _write_version(repo, "0.2.10")
+    _commit(repo, "hand bump back to 0.2.10")
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_merge_that_restores_an_older_bumps_files_gets_one_verdict(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # Main: A (0.2.10), B bumps to 0.2.11, D adds a dependency. A side branch
+    # from A bumps by hand to 0.2.12 with a later date, so `git log` lists it
+    # before B. The merge keeps 0.2.11 and drops D's dependency: every copy
+    # takes B, the bump to the head's version, and sees no change.
+    a = _git(repo, "rev-parse", "HEAD")
+
+    def dated(day: int) -> None:
+        stamp = f"2030-01-0{day}T00:00:00+00:00"
+        monkeypatch.setenv("GIT_AUTHOR_DATE", stamp)
+        monkeypatch.setenv("GIT_COMMITTER_DATE", stamp)
+
+    dated(1)
+    _write_version(repo, "0.2.11")
+    b = _commit(repo, "B: bump to 0.2.11")
+    dated(2)
+    with (repo / "uv.lock").open("a") as lock:
+        lock.write('\n[[package]]\nname = "requests"\nversion = "2.32.5"\n')
+    _commit(repo, "D: add a dependency")
+    dated(3)
+    _git(repo, "checkout", "-qb", "side", a)
+    _write_version(repo, "0.2.12")
+    side = _commit(repo, "side: hand bump to 0.2.12")
+    _git(repo, "checkout", "-q", "main")
+    dated(4)
+    _git(repo, "merge", "-q", "--no-ff", "--no-commit", "-s", "ours", "side")
+    _git(repo, "checkout", b, "--", "uv.lock")
+    _commit(repo, "merge side, keep 0.2.11, drop D's dependency")
+    listed = _git(
+        repo, "log", "--format=%H", "--", *version_provenance.VERSION_FILES
+    ).split()
+    assert listed.index(side) < listed.index(b)
+    assert version_provenance.latest_version_commit(repo) == b
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+def test_a_version_file_edit_that_keeps_the_version_is_not_the_latest_bump(
+    repo: Path,
+):
+    bump = _git(repo, "rev-parse", "HEAD")
+    _encoder_and_dependency_change(repo)
+    assert version_provenance.latest_version_commit(repo) == bump
+
+
+@pytest.mark.parametrize("base", ["HEAD^3", "f" * 40, "--all"])
+def test_a_base_that_does_not_resolve_is_refused(repo: Path, base: str):
+    _bump_workflow_on(repo)
+    head = _hand_bump(repo, _git(repo, "rev-parse", "HEAD"), "0.2.11")
+    with pytest.raises(ValueError, match="does not name a commit"):
+        _reason(repo, base, head, "someone")
+    result = _run_script(
+        "pull-request",
+        "--repo",
+        str(repo),
+        f"--base={base}",
+        "--ref",
+        head,
+        "--author",
+        "someone",
+        "--head-repository",
+        "o/r",
+        "--repository",
+        "o/r",
+    )
+    assert result.returncode == 1
+    assert "does not name a commit" in result.stderr
+
+
+@pytest.mark.parametrize("ref", ["HEAD^3", "f" * 40, "--all"])
+def test_a_ref_that_does_not_resolve_is_refused(repo: Path, ref: str):
+    # Before the bump workflow is on the base, and for the App's own pull
+    # request, the check reads no version at all, so only resolving the ref
+    # keeps a head that names no commit from passing.
+    before = _git(repo, "rev-parse", "HEAD")
+    after = _bump_workflow_on(repo)
+    for base, author in (
+        (before, "someone"),
+        (after, version_provenance.BUMP_APP_LOGIN),
+        (after, "someone"),
+    ):
+        with pytest.raises(ValueError, match="does not name a commit"):
+            _reason(repo, base, ref, author)
+    result = _run_script(
+        "pull-request",
+        "--repo",
+        str(repo),
+        "--base",
+        before,
+        f"--ref={ref}",
+        "--author",
+        "someone",
+        "--head-repository",
+        "o/r",
+        "--repository",
+        "o/r",
+    )
+    assert result.returncode == 1
+    assert "does not name a commit" in result.stderr
+
+
+def test_the_apply_guard_reads_main_history_in_its_own_environment(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(cli, "__version__", "0.2.10")
+    monkeypatch.setenv("CANARY_SECRET", "x")
+    seen: list[dict[str, str] | None] = []
+    real = version_provenance.main_history_changes
+
+    def spy(*args, environment=None, **kwargs):
+        seen.append(environment)
+        return real(*args, environment=environment, **kwargs)
+
+    monkeypatch.setattr(version_provenance, "main_history_changes", spy)
+    cli._require_axiom_encode_version_provenance(repo)
+    assert seen and seen[0] is not None
+    assert seen[0] == cli._read_only_git_environment()
+
+
+def test_every_history_read_runs_under_the_callers_environment(
+    repo: Path, tmp_path: Path
+):
+    # The guard passes its own scrubbed environment. Point that environment's
+    # GIT_DIR at a clone with more history: each read must see the clone, so
+    # every git call took the environment it was given.
+    first = _git(repo, "rev-parse", "HEAD")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(repo), str(clone))
+    for key, value in (
+        ("user.email", "test@example.com"),
+        ("user.name", "Test"),
+        ("commit.gpgsign", "false"),
+    ):
+        _git(clone, "config", key, value)
+    _write_version(clone, "0.2.11")
+    bump = _commit(clone, "bump to 0.2.11")
+    _change_encoder(clone, 1)
+    environment = {**cli._read_only_git_environment(), "GIT_DIR": str(clone / ".git")}
+
+    assert version_provenance.first_parent_versions(repo, "HEAD", environment) == [
+        (bump, "0.2.11"),
+        (first, "0.2.10"),
+    ]
+    assert set(version_provenance._changed_since(repo, bump, "HEAD", environment)) == {
+        "src/axiom_encode/cli.py"
+    }
+    # Main reached 0.2.11 at `bump`, not at `first`: rule 2 reads the clone.
+    assert version_provenance.main_history_changes(
+        repo, "HEAD", first, "0.2.11", environment=environment
+    ) == {"src/axiom_encode/cli.py"}
+    assert (
+        version_provenance.main_history_changes(repo, "HEAD", first, "0.2.10") == set()
+    )
+
+
+def test_a_first_parent_commit_that_deletes_pyproject_toml_declares_no_version(
+    repo: Path, tmp_path: Path
+):
+    # `git log -- pyproject.toml` lists the deletion, and cat-file reports the
+    # file missing there. Both history readers must read that as no version.
+    first = _git(repo, "rev-parse", "HEAD")
+    (repo / "pyproject.toml").unlink()
+    deleted = _commit(repo, "delete pyproject.toml")
+    _write_version(repo, "0.2.10")
+    restored = _commit(repo, "restore pyproject.toml")
+    expected = [(restored, "0.2.10"), (deleted, None), (first, "0.2.10")]
+    assert version_provenance.first_parent_versions(repo, restored) == expected
+    history = provisioner._first_parent_pyproject_versions(
+        Path(shutil.which("git")), repo / ".git", tmp_path / "home", restored
+    )
+    assert history == expected
+
+
+def test_signatures_stay_off_in_every_copy_of_the_rule():
+    for environment in (
+        version_provenance._git_environment(),
+        cli._read_only_git_environment(),
+    ):
+        keys = {
+            environment[f"GIT_CONFIG_KEY_{i}"]: environment[f"GIT_CONFIG_VALUE_{i}"]
+            for i in range(int(environment["GIT_CONFIG_COUNT"]))
+        }
+        assert keys["log.showSignature"] == "false"
+    assert "log.showSignature=false" in provisioner._HARDENED_GIT_FLAGS
+
+
+def test_a_git_failure_in_main_history_is_the_guards_refusal(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(cli, "__version__", "0.2.10")
+
+    def fail(*args, **kwargs):
+        raise subprocess.CalledProcessError(128, ["git", "log"])
+
+    monkeypatch.setattr(version_provenance, "main_history_changes", fail)
+    with pytest.raises(RuntimeError, match="first-parent encoder version history"):
+        cli._require_axiom_encode_version_provenance(repo)
+
+
+# --- Signing from the newest versioned main commit ---------------------------
+# A merge that no bump covers yet need not close signing: a run at main head H
+# may execute the newest versioned commit C of H's first-parent history, when
+# only versioned and inert files differ, every commit from C to H is a merge,
+# and the bump is not stalled. version_provenance picks C in the workflow; the
+# provisioner proves the choice again from root-owned history.
+
+WORKFLOW = version_provenance.SIGNING_WORKFLOW
+
+
+def _merge(repo: Path, branch: str, write) -> str:
+    """Merge a one-commit feature branch with --no-ff, as the merge queue does."""
+    _git(repo, "checkout", "-qb", branch)
+    write()
+    _commit(repo, f"{branch} change")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", branch, "-m", f"Merge {branch}")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _write(repo: Path, path: str, text: str):
+    def write():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+
+    return write
+
+
+def _encoder_merge(repo: Path, branch: str) -> str:
+    return _merge(
+        repo, branch, _write(repo, "src/axiom_encode/cli.py", f"MARKER = '{branch}'\n")
+    )
+
+
+def _signing_repo(repo: Path) -> str:
+    """The fixture plus the signing workflow, then a bump merged as main is."""
+    (repo / WORKFLOW).parent.mkdir(parents=True)
+    (repo / WORKFLOW).write_text("name: signing\n")
+    _commit(repo, "add the signing workflow")
+    return _merge(repo, "bump", lambda: _write_version(repo, "0.2.11"))
+
+
+def _opened_at(repo: Path, encoder: str, head: str) -> int:
+    """Commit time of the first first-parent commit after ``encoder``."""
+    chain = _git(repo, "rev-list", "--first-parent", head).split()
+    return int(
+        _git(repo, "show", "-s", "--format=%ct", chain[chain.index(encoder) - 1])
+    )
+
+
+def _provisioner_accepts(
+    repo: Path, home: Path, workflow: str, encoder: str, now: float | None = None
+) -> bool:
+    home.mkdir(parents=True, exist_ok=True)
+    try:
+        provisioner._require_newest_versioned_commit(
+            Path(shutil.which("git")), repo / ".git", home, workflow, encoder, now
+        )
+    except SystemExit:
+        return False
+    return True
+
+
+def test_signing_constants_match_the_provisioner():
+    assert provisioner._SIGNING_WORKFLOW == version_provenance.SIGNING_WORKFLOW
+    assert provisioner._SIGNING_MAX_BEHIND == version_provenance.SIGNING_MAX_BEHIND == 5
+    assert (
+        provisioner._SIGNING_MAX_AGE_SECONDS
+        == version_provenance.SIGNING_MAX_AGE_SECONDS
+        == 4 * 3600
+    )
+    assert (
+        provisioner._SIGNING_INERT_PREFIXES
+        == version_provenance.SIGNING_INERT_PREFIXES
+        == ("tests/", "docs/", "changelog.d/")
+    )
+    assert (
+        provisioner._SIGNING_INERT_FILES
+        == version_provenance.SIGNING_INERT_FILES
+        == {"CHANGELOG.md", "README.md", "PROGRESS.md"}
+    )
+    assert (
+        provisioner._SIGNING_LANE_PREFIXES
+        == version_provenance.SIGNING_LANE_PREFIXES
+        == ("src/axiom_encode/notary/",)
+    )
+    assert (
+        provisioner._SIGNING_LANE_FILES
+        == version_provenance.SIGNING_LANE_FILES
+        == {
+            "src/axiom_encode/version_provenance.py",
+            "src/axiom_encode/reviewed_pr_admission.py",
+            "src/axiom_encode/prepare_signed_backfill.py",
+            "src/axiom_encode/signing_broker.py",
+            "src/axiom_encode/_trusted_signing_bootstrap.py",
+        }
+    )
+    # Every lane path is a versioned path that exists in this repository.
+    for path in version_provenance.SIGNING_LANE_FILES:
+        assert version_provenance.is_versioned_path(path)
+        assert (ROOT / path).is_file(), path
+    for prefix in version_provenance.SIGNING_LANE_PREFIXES:
+        assert version_provenance.is_versioned_path(prefix + "x.py")
+        assert (ROOT / prefix).is_dir(), prefix
+    assert (ROOT / version_provenance.SIGNING_WORKFLOW).is_file()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/axiom_encode/version_provenance.py",
+        "src/axiom_encode/reviewed_pr_admission.py",
+        "src/axiom_encode/prepare_signed_backfill.py",
+        "src/axiom_encode/signing_broker.py",
+        "src/axiom_encode/_trusted_signing_bootstrap.py",
+        "src/axiom_encode/notary/signer.py",
+        "src/axiom_encode/notary/new_module.py",
+    ],
+)
+def test_a_pending_signing_lane_change_waits_for_the_bump(
+    repo: Path, tmp_path: Path, path: str
+):
+    # The run would execute the older commit's copy of the lane. A pending
+    # change there may be a fix to the lane, so nothing signs until its bump.
+    bump = _signing_repo(repo)
+    head = _merge(repo, "lane", _write(repo, path, "CHANGED = 1\n"))
+    assert version_provenance.unversioned_changes(repo, head) == [path]
+
+    with pytest.raises(ValueError, match="signing-lane files changed after it"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, bump)
+    # A later merge of other encoder source does not reopen signing.
+    later = _encoder_merge(repo, "encoder")
+    with pytest.raises(ValueError, match=re.escape(path)):
+        version_provenance.signing_commit(repo, later)
+    assert not _provisioner_accepts(repo, tmp_path / "home2", later, bump)
+
+
+def test_a_deleted_signing_lane_file_waits_for_the_bump(repo: Path, tmp_path: Path):
+    lane = "src/axiom_encode/notary/signer.py"
+    _write(repo, lane, "SIGNER = 1\n")()
+    _commit(repo, "a lane module")
+    bump = _signing_repo(repo)
+    head = _merge(repo, "drop-lane", lambda: (repo / lane).unlink())
+
+    with pytest.raises(ValueError, match="signing-lane files changed after it"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+
+def test_the_bump_of_a_signing_lane_change_reopens_signing(repo: Path, tmp_path: Path):
+    _signing_repo(repo)
+    _merge(
+        repo,
+        "lane",
+        _write(repo, "src/axiom_encode/reviewed_pr_admission.py", "FIXED = 1\n"),
+    )
+    bump = _merge(repo, "bump-2", lambda: _write_version(repo, "0.2.12"))
+    assert version_provenance.signing_commit(repo, bump) == bump
+    head = _encoder_merge(repo, "encoder")
+
+    assert version_provenance.signing_commit(repo, head) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+
+def test_a_versioned_head_signs_from_itself(repo: Path, tmp_path: Path):
+    head = _signing_repo(repo)
+
+    assert version_provenance.signing_commit(repo) == head
+    assert version_provenance.signing_commit(repo, head_only=True) == head
+    assert _provisioner_accepts(repo, tmp_path / "home", head, head)
+
+
+def test_an_unversioned_head_signs_from_the_latest_bump(repo: Path, tmp_path: Path):
+    bump = _signing_repo(repo)
+    head = _encoder_merge(repo, "encoder")
+    assert version_provenance.unversioned_changes(repo, head)
+
+    assert version_provenance.signing_commit(repo, head) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump)
+    # The provisioner refuses the unversioned head itself.
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, head)
+
+    completed = _run_script("signing-commit", "--repo", str(repo), "--ref", head)
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == bump
+
+
+def test_head_only_refuses_an_unversioned_head(repo: Path):
+    _signing_repo(repo)
+    head = _encoder_merge(repo, "encoder")
+
+    with pytest.raises(ValueError, match="signs only from the dispatched head"):
+        version_provenance.signing_commit(repo, head, head_only=True)
+    refused = _run_script(
+        "signing-commit", "--repo", str(repo), "--ref", head, "--head-only"
+    )
+    assert refused.returncode == 1
+    assert refused.stdout == ""
+    assert "signs only from the dispatched head" in refused.stderr
+
+
+def test_the_newest_versioned_commit_wins_over_the_bump(repo: Path, tmp_path: Path):
+    bump = _signing_repo(repo)
+    docs = _merge(repo, "docs", _write(repo, "docs/guide.md", "guide\n"))
+    head = _encoder_merge(repo, "encoder")
+
+    assert version_provenance.signing_commit(repo, head) == docs
+    assert _provisioner_accepts(repo, tmp_path / "home", head, docs)
+    # An older versioned commit is never accepted.
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, bump)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/test_new.py",
+        "docs/new.md",
+        "changelog.d/1.added.md",
+        "CHANGELOG.md",
+        "README.md",
+        "PROGRESS.md",
+        "pyproject.toml",
+        "src/axiom_encode/new_module.py",
+    ],
+)
+def test_versioned_and_inert_changes_keep_signing_open(
+    repo: Path, tmp_path: Path, path: str
+):
+    bump = _signing_repo(repo)
+    _encoder_merge(repo, "encoder")
+    if path == "pyproject.toml":
+        writer = _write(
+            repo,
+            path,
+            (repo / path).read_text() + "[tool.example]\nkey = 1\n",
+        )
+    else:
+        writer = _write(repo, path, "changed\n")
+    head = _merge(repo, "other", writer)
+
+    assert version_provenance.signing_commit(repo, head) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/provision.py",
+        "cmd/axiom-encode-apply-signer/main.go",
+        "go.mod",
+        "go.sum",
+        "data/reviewed-rulespec-refs/us/record.json",
+        "review-guidance/guide.md",
+        "reviewed-repair-patches/patch.json",
+        ".github/workflows/ci.yml",
+        WORKFLOW,
+        "AGENTS.md",
+        "CLAUDE.md",
+        "benchmarks/suite.yaml",
+        "deploy/run.sh",
+        "migrations/001.sql",
+        "unknown-top-level-file",
+        "testsuite/not-tests.py",
+        "docsite/not-docs.md",
+    ],
+)
+def test_any_other_change_waits_for_the_bump(repo: Path, tmp_path: Path, path: str):
+    bump = _signing_repo(repo)
+    _encoder_merge(repo, "encoder")
+    head = _merge(repo, "other", _write(repo, path, "changed\n"))
+
+    with pytest.raises(ValueError, match="cannot sign"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+
+def test_a_deleted_script_waits_for_the_bump(repo: Path, tmp_path: Path):
+    _write(repo, "scripts/old.py", "OLD = 1\n")()
+    _commit(repo, "a script")
+    bump = _signing_repo(repo)
+    _encoder_merge(repo, "encoder")
+    head = _merge(repo, "drop", lambda: (repo / "scripts/old.py").unlink())
+
+    with pytest.raises(ValueError, match="scripts/old.py"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+
+def test_a_rebase_merged_intermediate_commit_never_signs(repo: Path, tmp_path: Path):
+    # A rebase merge puts a pull request's own commits on main's first-parent
+    # history. The first one is versioned here, but it never was a main head
+    # that the queue tested.
+    _signing_repo(repo)
+    _write(repo, "docs/step.md", "step one\n")()
+    intermediate = _commit(repo, "rebased commit 1")
+    (repo / "src/axiom_encode/cli.py").write_text("MARKER = 'rebased'\n")
+    head = _commit(repo, "rebased commit 2")
+    assert not version_provenance.unversioned_changes(repo, intermediate)
+
+    with pytest.raises(ValueError, match="not a two-parent merge"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, intermediate)
+
+
+def test_a_fast_forwarded_feature_history_never_signs(repo: Path, tmp_path: Path):
+    # "Merge main into the feature, then fast-forward main": the feature's own
+    # commits land on main's first-parent history below a two-parent head.
+    bump = _signing_repo(repo)
+    _git(repo, "checkout", "-qb", "feature")
+    _write(repo, "docs/feature.md", "feature\n")()
+    feature_commit = _commit(repo, "feature docs")
+    (repo / "src/axiom_encode/cli.py").write_text("MARKER = 'feature'\n")
+    _commit(repo, "feature encoder change")
+    _git(repo, "checkout", "-q", "main")
+    _merge(repo, "meanwhile", _write(repo, "docs/main.md", "main\n"))
+    _git(repo, "checkout", "-q", "feature")
+    _git(repo, "merge", "-q", "--no-ff", "main", "-m", "Merge main into feature")
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--ff-only", "feature")
+    chain = _git(repo, "rev-list", "--first-parent", head).split()
+    assert feature_commit in chain and bump in chain
+
+    with pytest.raises(ValueError, match="not a two-parent merge"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, feature_commit)
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, bump)
+
+
+def test_at_most_five_merges_may_wait_for_a_bump(repo: Path, tmp_path: Path):
+    bump = _signing_repo(repo)
+    for number in range(1, 6):
+        head = _encoder_merge(repo, f"encoder-{number}")
+    assert version_provenance.signing_commit(repo, head) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+    head = _encoder_merge(repo, "encoder-6")
+    with pytest.raises(ValueError, match="at most 5 merges"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, bump)
+
+
+def test_a_stalled_bump_closes_signing(repo: Path, tmp_path: Path):
+    bump = _signing_repo(repo)
+    _encoder_merge(repo, "encoder-1")
+    head = _encoder_merge(repo, "encoder-2")
+    opened = _opened_at(repo, bump, head)
+    limit = version_provenance.SIGNING_MAX_AGE_SECONDS
+
+    assert version_provenance.signing_commit(repo, head, now=opened + limit) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump, opened + limit)
+    with pytest.raises(ValueError, match="looks stalled"):
+        version_provenance.signing_commit(repo, head, now=opened + limit + 1)
+    assert not _provisioner_accepts(
+        repo, tmp_path / "home2", head, bump, opened + limit + 1
+    )
+
+
+def test_a_newer_commit_with_inconsistent_versions_is_unversioned(
+    repo: Path, tmp_path: Path
+):
+    # pyproject.toml moves to a new number without the package and the lock:
+    # that commit names no single version, so it never signs.
+    bump = _signing_repo(repo)
+    head = _merge(
+        repo,
+        "lopsided",
+        _write(
+            repo,
+            "pyproject.toml",
+            '[project]\nname = "axiom-encode"\nversion = "0.2.99"\n',
+        ),
+    )
+    with pytest.raises(ValueError):
+        version_provenance.unversioned_changes(repo, head)
+
+    assert version_provenance.signing_commit(repo, head) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump)
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, head)
+
+
+def test_the_provisioner_refuses_a_commit_off_the_first_parent_chain(
+    repo: Path, tmp_path: Path
+):
+    _signing_repo(repo)
+    _git(repo, "checkout", "-qb", "side")
+    _write(repo, "docs/side.md", "side\n")()
+    side = _commit(repo, "side commit")
+    _git(repo, "checkout", "-q", "main")
+    head = _encoder_merge(repo, "encoder")
+    _git(repo, "merge", "-q", "--no-ff", "side", "-m", "Merge side")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    assert version_provenance.signing_commit(repo, head) != side
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, side)
+
+
+def test_the_provisioner_refuses_a_malformed_or_unknown_workflow_commit(
+    repo: Path, tmp_path: Path
+):
+    head = _signing_repo(repo)
+
+    assert not _provisioner_accepts(repo, tmp_path / "home", "HEAD", head)
+    assert not _provisioner_accepts(repo, tmp_path / "home2", "0" * 40, head)
+
+
+def test_a_missing_signing_workflow_refuses(repo: Path):
+    with pytest.raises(ValueError, match="is absent"):
+        version_provenance.signing_commit(repo)
+
+
+def test_signing_commit_refuses_a_shallow_clone(repo: Path, tmp_path: Path):
+    _signing_repo(repo)
+    _encoder_merge(repo, "encoder")
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow)],
+        check=True,
+    )
+
+    with pytest.raises(ValueError, match="shallow"):
+        version_provenance.signing_commit(shallow)
+
+
+def test_signing_commit_ignores_history_rewrites(repo: Path):
+    # A replace ref that makes the unversioned head look like the bump must not
+    # turn the head itself into the signing commit.
+    bump = _signing_repo(repo)
+    head = _encoder_merge(repo, "encoder")
+    _git(repo, "replace", head, bump)
+
+    assert version_provenance.signing_commit(repo, head) == bump
+    with pytest.raises(ValueError):
+        version_provenance.signing_commit(repo, head, head_only=True)
+
+
+def test_a_versioned_commit_that_is_not_a_merge_never_signs(repo: Path, tmp_path: Path):
+    # C itself must have been a queue merge, not only the commits after it.
+    (repo / WORKFLOW).parent.mkdir(parents=True)
+    (repo / WORKFLOW).write_text("name: signing\n")
+    _commit(repo, "add the signing workflow")
+    _write_version(repo, "0.2.11")
+    direct = _commit(repo, "Bump encoder version to 0.2.11 without a merge")
+    head = _encoder_merge(repo, "encoder")
+
+    with pytest.raises(ValueError, match="not a two-parent merge"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, direct)
+
+
+def test_a_script_moved_into_tests_waits_for_the_bump(repo: Path, tmp_path: Path):
+    # Rename detection would report only tests/moved.py; the old path counts.
+    _write(repo, "scripts/moved.py", "MOVED = 1\n")()
+    _commit(repo, "a script")
+    bump = _signing_repo(repo)
+    _encoder_merge(repo, "encoder")
+
+    def move():
+        (repo / "tests").mkdir(exist_ok=True)
+        (repo / "scripts/moved.py").rename(repo / "tests/moved.py")
+
+    head = _merge(repo, "move", move)
+
+    with pytest.raises(ValueError, match="scripts/moved.py"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+
+def test_a_hidden_submodule_change_waits_for_the_bump(repo: Path, tmp_path: Path):
+    # A gitlink outside the inert list, with the repository told to ignore
+    # submodules in diffs.
+    bump = _signing_repo(repo)
+    _encoder_merge(repo, "encoder")
+    _git(repo, "checkout", "-qb", "vendor")
+    _git(
+        repo,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"160000,{bump},vendor/tool",
+    )
+    _git(repo, "commit", "-qm", "vendor a tool")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "vendor", "-m", "Merge vendor")
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "config", "diff.ignoreSubmodules", "all")
+    _git(repo, "config", "diff.relative", "true")
+
+    with pytest.raises(ValueError, match="vendor/tool"):
+        version_provenance.signing_commit(repo, head)
+    assert not _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+
+def test_a_merge_dated_in_the_future_refuses(repo: Path, tmp_path: Path):
+    bump = _signing_repo(repo)
+    head = _encoder_merge(repo, "encoder")
+    opened = _opened_at(repo, bump, head)
+
+    assert version_provenance.signing_commit(repo, head, now=opened) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump, opened)
+    with pytest.raises(ValueError, match="dated in the future"):
+        version_provenance.signing_commit(repo, head, now=opened - 1)
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, bump, opened - 1)
+
+
+def _git_failing_for(tmp_path: Path, argument: str) -> Path:
+    """A git that fails, as on an I/O error, for one object and is git otherwise."""
+    wrapper = tmp_path / "failing-git"
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        f'for a in "$@"; do if [ "$a" = "{argument}" ]; then '
+        'echo "fatal: simulated I/O error" >&2; exit 128; fi; done\n'
+        f'exec {shutil.which("git")} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+def _newer_versioned_history(repo: Path) -> tuple[str, str, str]:
+    """(bump, a newer versioned docs merge, an unversioned head)."""
+    bump = _signing_repo(repo)
+    newer = _merge(repo, "docs", _write(repo, "docs/x.md", "x\n"))
+    head = _encoder_merge(repo, "encoder")
+    return bump, newer, head
+
+
+@pytest.mark.parametrize(
+    "unreadable", ["pyproject.toml", "src/axiom_encode/__init__.py", "uv.lock"]
+)
+def test_an_unreadable_version_file_never_lets_an_older_commit_sign(
+    repo: Path, tmp_path: Path, monkeypatch, unreadable: str
+):
+    # git cannot read one version file of the newest versioned commit. That
+    # is not "the file is absent": the commit must not look unversioned, so
+    # neither the selector nor the provisioner falls back to the older bump.
+    bump, newer, head = _newer_versioned_history(repo)
+    assert version_provenance.signing_commit(repo, head) == newer
+    git = _git_failing_for(tmp_path, f"{newer}:{unreadable}")
+    for number, encoder in enumerate((bump, newer)):
+        home = tmp_path / f"home-{number}"
+        home.mkdir()
+        with pytest.raises(provisioner._HardenedGitFailure, match="simulated I/O"):
+            provisioner._require_newest_versioned_commit(
+                git, repo / ".git", home, head, encoder
+            )
+
+    monkeypatch.setattr(version_provenance, "_git_binary", lambda: str(git))
+    with pytest.raises(subprocess.CalledProcessError):
+        version_provenance.signing_commit(repo, head)
+    assert version_provenance.main(["signing-commit", "--repo", str(repo)]) == 1
+
+
+def test_an_unreadable_tree_never_lets_an_older_commit_sign(
+    repo: Path, tmp_path: Path, monkeypatch
+):
+    # The same when git cannot list the commit's tree at all.
+    bump, newer, head = _newer_versioned_history(repo)
+
+    wrapper = tmp_path / "failing-git"
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        f'case " $* " in *" ls-tree "*" {newer} "*) '
+        'echo "fatal: simulated I/O error" >&2; exit 128;; esac\n'
+        f'exec {shutil.which("git")} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    (tmp_path / "home").mkdir()
+    with pytest.raises(provisioner._HardenedGitFailure, match="simulated I/O"):
+        provisioner._require_newest_versioned_commit(
+            wrapper, repo / ".git", tmp_path / "home", head, bump
+        )
+    monkeypatch.setattr(version_provenance, "_git_binary", lambda: str(wrapper))
+    with pytest.raises(subprocess.CalledProcessError):
+        version_provenance.signing_commit(repo, head)
+
+
+def test_an_absent_version_file_is_still_a_normal_answer(repo: Path, tmp_path: Path):
+    bump = _signing_repo(repo)
+    head = _merge(repo, "no-lock", lambda: (repo / "uv.lock").unlink())
+    assert version_provenance.versions_at(repo, head)["lock"] is None
+    assert version_provenance.show_file(repo, head, "uv.lock") is None
+    assert version_provenance.show_file(repo, "0" * 40, "uv.lock") is None
+
+    assert version_provenance.signing_commit(repo, head) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump)
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, head)
+
+
+def test_a_different_workflow_file_refuses_on_its_own(
+    repo: Path, tmp_path: Path, monkeypatch
+):
+    # The scope rule already refuses any .github/ change. The separate blob
+    # comparison must refuse too: prove it with a workflow path that the
+    # scope rule lets through.
+    inert = "docs/signing-workflow.yml"
+    _write(repo, inert, "name: signing\n")()
+    _commit(repo, "a workflow at an inert path")
+    bump = _signing_repo(repo)
+    _encoder_merge(repo, "encoder")
+    head = _merge(repo, "workflow", _write(repo, inert, "name: changed\n"))
+    assert version_provenance.signing_commit(repo, head) == bump
+    assert _provisioner_accepts(repo, tmp_path / "home", head, bump)
+
+    with pytest.raises(ValueError, match=f"{inert} differs"):
+        version_provenance.signing_commit(repo, head, workflow=inert)
+    monkeypatch.setattr(provisioner, "_SIGNING_WORKFLOW", inert)
+    (tmp_path / "home2").mkdir()
+    with pytest.raises(SystemExit, match=f"{inert} differs"):
+        provisioner._require_newest_versioned_commit(
+            Path(shutil.which("git")), repo / ".git", tmp_path / "home2", head, bump
+        )

@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from collections import Counter
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -25,6 +26,7 @@ from axiom_encode.corpus_resolver import (
     resolve_scoped_local_corpus_source,
 )
 from axiom_encode.harness import evals as evals_module
+from axiom_encode.harness import source_completeness as source_completeness_module
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
 from axiom_encode.harness.encoding_db import TokenUsage
@@ -73,7 +75,6 @@ from axiom_encode.harness.evals import (
     _imported_named_scalar_occurrences,
     _is_single_amount_table_slice,
     _materialize_eval_artifact,
-    _normalize_nonannual_test_period_value,
     _normalize_test_case_value,
     _normalize_test_periods_to_effective_dates,
     _numeric_occurrence_source_text,
@@ -94,6 +95,7 @@ from axiom_encode.harness.evals import (
     _slugify,
     _source_identifier_to_relative_rulespec_path,
     _source_metadata_citation_path,
+    _strict_imported_named_scalar_occurrences,
     _target_rel_for_eval_identifier,
     _target_source_scope_for_heuristics,
     _validate_eval_result_artifacts,
@@ -150,6 +152,30 @@ _TEST_POLICYENGINE_RUNTIME_IDENTITY_SHA256 = hashlib.sha256(
         separators=(",", ":"),
     ).encode()
 ).hexdigest()
+
+
+class _EveryBody:
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+@pytest.fixture
+def old_walk_for_unread_bodies(monkeypatch):
+    """Route section bodies the block walk cannot read to the bare old walk.
+
+    These tests pin the old walk's own disambiguation on synthetic section
+    fragments (for example a body that starts at "(d)"). Outside tests such a
+    body is refused unless its digest is on the confirmed list, and every
+    old-walk span must then pass ``check_old_walk_slice``; both gates are
+    lifted here so the old walk is tested by itself.
+    """
+
+    monkeypatch.setattr(
+        corpus_resolver, "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256", _EveryBody()
+    )
+    monkeypatch.setattr(
+        corpus_resolver, "check_old_walk_slice", lambda text, sliced: None
+    )
 
 
 def _test_policyengine_runtime(country: str = "us") -> PolicyEngineRuntime:
@@ -1509,7 +1535,13 @@ def test_repair_candidate_overlay_normalizes_destination_root_deferrals(tmp_path
 
 
 def test_run_model_eval_appends_repair_parameters_after_existing_public_parameters():
-    parameters = list(inspect.signature(run_model_eval).parameters)
+    signature = inspect.signature(run_model_eval)
+    parameters = list(signature.parameters)
+    # Appended last, and off unless a non-apply encode asks for it.
+    assert parameters.pop() == "bind_source_verification"
+    assert signature.parameters["bind_source_verification"].default is False
+    assert parameters.pop() == "producer_review_guidance"
+    assert signature.parameters["producer_review_guidance"].default is None
 
     assert parameters[-8:-1] == [
         "required_import_targets",
@@ -3257,6 +3289,515 @@ def test_model_eval_uses_output_override_for_prompt_and_artifact_path(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    ("fixture_name", "expected_quotes"),
+    (
+        ("az_faa5_medical_block13_run2b708c06_rejected.yaml", ["excerpt:102"]),
+        (None, []),
+    ),
+)
+def test_model_eval_records_encoder_quoted_source_scalars(
+    fixture_name, expected_quotes, tmp_path
+):
+    corpus_release, _source_unit = _write_test_source_unit(
+        tmp_path,
+        "Authoritative source.",
+        citation_path="us-nc/statute/105/105-153.7",
+    )
+    policy_root = _canonical_rulespec_content_root(tmp_path, "us-nc")
+    target_relative = Path("policies/des/block-13.yaml")
+    original = (
+        (
+            Path(__file__).parent / "fixtures" / "generated_yaml_scanner" / fixture_name
+        ).read_text()
+        if fixture_name
+        else "format: rulespec/v1\nrules: []\n"
+    )
+
+    def generate(**kwargs):
+        output_file = kwargs["output_file"]
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(original)
+        return (
+            EvalPromptResponse(text="generated", duration_ms=1),
+            True,
+            0,
+            frozenset({output_file}),
+        )
+
+    def evaluate(**kwargs):
+        rulespec_file = kwargs["rulespec_file"]
+        try:
+            yaml.safe_load(rulespec_file.read_text())
+        except yaml.YAMLError as exc:
+            issues = [f"{rulespec_file.name} YAML parse failed: {exc}"]
+        else:
+            issues = []
+        return EvalArtifactMetrics(
+            compile_pass=not issues,
+            compile_issues=list(issues),
+            ci_pass=not issues,
+            ci_issues=list(issues),
+            embedded_source_present=False,
+            grounded_numeric_count=0,
+            ungrounded_numeric_count=0,
+            grounding=[],
+        )
+
+    with (
+        patch(
+            "axiom_encode.harness.evals._run_prompt_eval_with_empty_artifact_retry",
+            side_effect=generate,
+        ),
+        patch("axiom_encode.harness.evals.evaluate_artifact", side_effect=evaluate),
+    ):
+        result = run_model_eval(
+            citations=["us-nc/statute/105/105-153.7"],
+            runner_specs=["openai:model-a"],
+            output_root=tmp_path / "out",
+            policy_path=policy_root,
+            runtime_axiom_rules_path=tmp_path / "engine",
+            corpus_release=corpus_release,
+            mode="repo-augmented",
+            target_relative_output=target_relative,
+        )[0]
+
+    assert result.success is True
+    assert result.auto_repaired_unquoted_source_scalars == expected_quotes
+    assert result.generated_output_repaired_by_encoder is bool(expected_quotes)
+    written = Path(result.output_file).read_bytes()
+    # The digest is of the bytes on disk, which the encoder changed.
+    assert result.generated_output_sha256 == hashlib.sha256(written).hexdigest()
+    assert (written != original.encode()) is bool(expected_quotes)
+    payload = result.to_dict()
+    restored = _eval_result_from_payload(payload)
+    assert restored.auto_repaired_unquoted_source_scalars == expected_quotes
+    assert restored.generated_output_repaired_by_encoder is bool(expected_quotes)
+    if expected_quotes:
+        assert payload["auto_repaired_unquoted_source_scalars"] == expected_quotes
+        assert payload["generated_output_repaired_by_encoder"] is True
+    else:
+        # Results without a repair keep their former payload and digest.
+        assert "auto_repaired_unquoted_source_scalars" not in payload
+        assert "generated_output_repaired_by_encoder" not in payload
+
+
+_QUOTE_REPAIR_SUITE_FIXTURE = (
+    Path(__file__).parent
+    / "fixtures"
+    / "generated_yaml_scanner"
+    / "az_faa5_medical_block13_run2b708c06_rejected.yaml"
+)
+# The `generation` section of signed verdict evidence before the quote-repair
+# record existed. A result without the record must sign exactly these keys.
+_VERDICT_GENERATION_KEYS_BEFORE_QUOTE_REPAIR_RECORD = {
+    "duration_ms",
+    "generation_prompt_sha256",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_creation_tokens",
+    "reasoning_output_tokens",
+    "estimated_cost_usd",
+    "actual_cost_usd",
+    "retry_count",
+    "retrieved_files",
+    "unexpected_accesses",
+}
+
+
+def _yaml_parse_only_metrics(**kwargs) -> EvalArtifactMetrics:
+    """Score one artifact on its YAML parse alone, as the preflight words it."""
+
+    rulespec_file = kwargs["rulespec_file"]
+    try:
+        yaml.safe_load(rulespec_file.read_text())
+    except yaml.YAMLError as exc:
+        issues = [f"{rulespec_file.name} YAML parse failed: {exc}"]
+    else:
+        issues = []
+    return EvalArtifactMetrics(
+        compile_pass=not issues,
+        compile_issues=list(issues),
+        ci_pass=not issues,
+        ci_issues=list(issues),
+        embedded_source_present=False,
+        grounded_numeric_count=0,
+        ungrounded_numeric_count=0,
+        grounding=[],
+    )
+
+
+def _quote_repair_eval_suite(tmp_path: Path, *, needs_repair: bool = True):
+    """Persist one signed suite result through the real eval-time repair.
+
+    Returns the result, the suite output root and a callable that resumes the
+    suite through normal admission without a new generation.
+    """
+
+    generated = (
+        _QUOTE_REPAIR_SUITE_FIXTURE.read_text()
+        if needs_repair
+        else "format: rulespec/v1\nrules: []\n"
+    )
+    output_root = tmp_path / "out"
+    run_kwargs = {
+        "manifest": EvalSuiteManifest(
+            name="Quote repair suite",
+            path=tmp_path / "suite.yaml",
+            runners=["openai:gpt-5.4"],
+            mode="cold",
+            allow_context=[],
+            gates=EvalReadinessGates(),
+            cases=[
+                EvalSuiteCase(
+                    kind="citation",
+                    name="quote-repair",
+                    mode="cold",
+                    citation="us/statute/7/2017",
+                )
+            ],
+        ),
+        "output_root": output_root,
+        "axiom_rules_path": tmp_path / "axiom-rules-engine",
+        "policy_repo_path": _canonical_rulespec_content_root(tmp_path, "us").parent,
+        "corpus_release": _write_test_corpus_provision(tmp_path),
+    }
+
+    def generate(**kwargs):
+        output_file = kwargs["output_file"]
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(generated)
+        return (
+            EvalPromptResponse(text="generated", duration_ms=1),
+            True,
+            0,
+            frozenset({output_file}),
+        )
+
+    def run(*, resume: bool) -> list[EvalResult]:
+        with (
+            patch(
+                "axiom_encode.harness.evals._run_prompt_eval_with_empty_artifact_retry",
+                side_effect=(
+                    AssertionError("resume must keep the completed generation")
+                    if resume
+                    else generate
+                ),
+            ),
+            patch(
+                "axiom_encode.harness.evals.evaluate_artifact",
+                side_effect=_yaml_parse_only_metrics,
+            ),
+        ):
+            return run_eval_suite(**run_kwargs, resume_existing=resume)
+
+    [result] = run(resume=False)
+    return result, output_root, lambda: run(resume=True)
+
+
+def test_quote_repair_record_covers_one_invocation_not_the_retained_file(tmp_path):
+    """A retry that keeps the repaired main file starts with an empty record.
+
+    The record names this invocation's edits. It is not the file's history:
+    the kept file still holds the quotes that the first attempt added.
+    """
+
+    corpus_release, _source_unit = _write_test_source_unit(
+        tmp_path,
+        "Authoritative source.",
+        citation_path="us-nc/statute/105/105-153.7",
+    )
+    run_kwargs = {
+        "citations": ["us-nc/statute/105/105-153.7"],
+        "runner_specs": ["openai:model-a"],
+        "policy_path": _canonical_rulespec_content_root(tmp_path, "us-nc"),
+        "runtime_axiom_rules_path": tmp_path / "engine",
+        "corpus_release": corpus_release,
+        "mode": "repo-augmented",
+        "target_relative_output": Path("policies/des/block-13.yaml"),
+    }
+
+    def generate(**kwargs):
+        output_file = kwargs["output_file"]
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(_QUOTE_REPAIR_SUITE_FIXTURE.read_text())
+        return (
+            EvalPromptResponse(text="generated", duration_ms=1),
+            True,
+            0,
+            frozenset({output_file}),
+        )
+
+    with (
+        patch(
+            "axiom_encode.harness.evals._run_prompt_eval_with_empty_artifact_retry",
+            side_effect=generate,
+        ),
+        patch(
+            "axiom_encode.harness.evals.evaluate_artifact",
+            side_effect=_yaml_parse_only_metrics,
+        ),
+    ):
+        [first] = run_model_eval(output_root=tmp_path / "first", **run_kwargs)
+    repaired = Path(first.output_file).read_bytes()
+    assert first.auto_repaired_unquoted_source_scalars == ["excerpt:102"]
+    assert first.generated_output_repaired_by_encoder is True
+
+    with (
+        patch(
+            "axiom_encode.harness.evals._run_prompt_eval_with_empty_artifact_retry",
+            side_effect=AssertionError("an accepted candidate needs no generation"),
+        ),
+        patch(
+            "axiom_encode.harness.evals.evaluate_artifact",
+            side_effect=_yaml_parse_only_metrics,
+        ),
+    ):
+        [retry] = run_model_eval(
+            output_root=tmp_path / "retry",
+            validation_retry_candidate=ValidationRetryCandidate(
+                rulespec=repaired.decode("utf-8"),
+                tests="[]\n",
+            ),
+            accept_valid_retry_candidate=True,
+            **run_kwargs,
+        )
+
+    assert retry.success is True
+    assert Path(retry.output_file).read_bytes() == repaired
+    assert retry.generated_output_sha256 == first.generated_output_sha256
+    assert retry.auto_repaired_unquoted_source_scalars == []
+    assert retry.generated_output_repaired_by_encoder is False
+    payload = retry.to_dict()
+    assert "auto_repaired_unquoted_source_scalars" not in payload
+    assert "generated_output_repaired_by_encoder" not in payload
+
+
+def _rehash_quote_repair_suite_row(output_root: Path, mutate) -> None:
+    """Edit the persisted result and recompute its public `result_sha256`."""
+
+    ledger_path = output_root / "suite-results.jsonl"
+    row = json.loads(ledger_path.read_text())
+    mutate(row["result"])
+    row["result"] = _bind_eval_result_payload(row["result"])
+    ledger_path.write_text(json.dumps(row, sort_keys=True) + "\n")
+
+
+def test_eval_suite_signs_the_encoder_quote_repair_record(tmp_path):
+    result, output_root, resume = _quote_repair_eval_suite(tmp_path)
+
+    assert result.success is True
+    assert result.auto_repaired_unquoted_source_scalars == ["excerpt:102"]
+    assert result.generated_output_repaired_by_encoder is True
+    ledger = json.loads((output_root / "suite-results.jsonl").read_text())
+    assert ledger["result"]["auto_repaired_unquoted_source_scalars"] == ["excerpt:102"]
+    assert ledger["result"]["generated_output_repaired_by_encoder"] is True
+    signed = json.loads(Path(result.verdict_file).read_text())
+    assert signed["schema"] == "axiom-encode/eval-result-verdict/v6"
+    assert signed["generation"]["auto_repaired_unquoted_source_scalars"] == [
+        "excerpt:102"
+    ]
+    assert signed["generation"]["generated_output_repaired_by_encoder"] is True
+    assert set(signed["generation"]) == (
+        _VERDICT_GENERATION_KEYS_BEFORE_QUOTE_REPAIR_RECORD
+        | {
+            "auto_repaired_unquoted_source_scalars",
+            "generated_output_repaired_by_encoder",
+        }
+    )
+
+    [resumed] = resume()
+
+    assert resumed.to_dict() == result.to_dict()
+
+
+def test_eval_suite_result_without_a_quote_repair_keeps_its_signed_shape(tmp_path):
+    result, output_root, resume = _quote_repair_eval_suite(tmp_path, needs_repair=False)
+
+    assert result.success is True
+    ledger = json.loads((output_root / "suite-results.jsonl").read_text())
+    assert "auto_repaired_unquoted_source_scalars" not in ledger["result"]
+    assert "generated_output_repaired_by_encoder" not in ledger["result"]
+    signed = json.loads(Path(result.verdict_file).read_text())
+    assert signed["schema"] == "axiom-encode/eval-result-verdict/v6"
+    # Evidence signed before the record existed has exactly these keys, so a
+    # former signature still verifies against the payload rebuilt today.
+    assert set(signed["generation"]) == (
+        _VERDICT_GENERATION_KEYS_BEFORE_QUOTE_REPAIR_RECORD
+    )
+
+    [resumed] = resume()
+
+    assert resumed.to_dict() == result.to_dict()
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_error"),
+    (
+        # Each edit also recomputes the public `result_sha256`.
+        (
+            lambda payload: (
+                payload.pop("auto_repaired_unquoted_source_scalars"),
+                payload.pop("generated_output_repaired_by_encoder"),
+            ),
+            "authenticated generation",
+        ),
+        (
+            lambda payload: payload.update(
+                auto_repaired_unquoted_source_scalars=["excerpt:103"]
+            ),
+            "authenticated generation",
+        ),
+        (
+            lambda payload: payload.update(
+                auto_repaired_unquoted_source_scalars=["excerpt:102", "excerpt:106"]
+            ),
+            "authenticated generation",
+        ),
+        (
+            lambda payload: payload.pop("auto_repaired_unquoted_source_scalars"),
+            "inconsistent encoder quote-repair record",
+        ),
+        (
+            lambda payload: payload.pop("generated_output_repaired_by_encoder"),
+            "inconsistent encoder quote-repair record",
+        ),
+        (
+            lambda payload: payload.update(generated_output_repaired_by_encoder=False),
+            "inconsistent encoder quote-repair record",
+        ),
+        (
+            lambda payload: payload.update(auto_repaired_unquoted_source_scalars=[]),
+            "inconsistent encoder quote-repair record",
+        ),
+    ),
+    ids=(
+        "delete-both",
+        "change-line",
+        "add-line",
+        "delete-lines",
+        "delete-flag",
+        "flag-false",
+        "lines-empty",
+    ),
+)
+def test_eval_suite_resume_rejects_a_rehashed_quote_repair_record(
+    mutation, expected_error, tmp_path
+):
+    _result, output_root, resume = _quote_repair_eval_suite(tmp_path)
+    _rehash_quote_repair_suite_row(output_root, mutation)
+
+    with pytest.raises(ValueError, match=expected_error):
+        resume()
+
+
+def test_eval_suite_resume_rejects_a_quote_repair_record_added_after_signing(
+    tmp_path,
+):
+    _result, output_root, resume = _quote_repair_eval_suite(
+        tmp_path, needs_repair=False
+    )
+    _rehash_quote_repair_suite_row(
+        output_root,
+        lambda payload: payload.update(
+            auto_repaired_unquoted_source_scalars=["excerpt:102"],
+            generated_output_repaired_by_encoder=True,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="authenticated generation"):
+        resume()
+
+
+@pytest.mark.parametrize(
+    "record",
+    (
+        {"auto_repaired_unquoted_source_scalars": ["excerpt:102"]},
+        {"generated_output_repaired_by_encoder": True},
+        {
+            "auto_repaired_unquoted_source_scalars": [],
+            "generated_output_repaired_by_encoder": True,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": ["excerpt:102"],
+            "generated_output_repaired_by_encoder": False,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": ["excerpt:102"],
+            "generated_output_repaired_by_encoder": "true",
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": ["excerpt:102"],
+            "generated_output_repaired_by_encoder": 1,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": "excerpt:102",
+            "generated_output_repaired_by_encoder": True,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": [102],
+            "generated_output_repaired_by_encoder": True,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": ["header:3"],
+            "generated_output_repaired_by_encoder": True,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": ["excerpt:0"],
+            "generated_output_repaired_by_encoder": True,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": ["excerpt:102\n"],
+            "generated_output_repaired_by_encoder": True,
+        },
+        {
+            "auto_repaired_unquoted_source_scalars": None,
+            "generated_output_repaired_by_encoder": None,
+        },
+    ),
+)
+def test_persisted_eval_result_rejects_a_malformed_quote_repair_record(record):
+    payload = _fake_eval_result("runner", "citation").to_dict()
+    payload.pop("result_sha256")
+    payload.update(record)
+
+    with pytest.raises(ValueError, match="inconsistent encoder quote-repair record"):
+        _eval_result_from_payload(_bind_eval_result_payload(payload))
+
+
+def test_persisted_quote_repair_record_requires_a_generated_rulespec():
+    payload = _fake_eval_result("runner", "citation").to_dict()
+    payload.pop("result_sha256")
+    payload.update(
+        success=False,
+        error="No RuleSpec content returned",
+        failure_kind="error",
+        metrics=None,
+        output_file="",
+        generated_output_sha256=None,
+        auto_repaired_unquoted_source_scalars=["excerpt:102"],
+        generated_output_repaired_by_encoder=True,
+    )
+
+    with pytest.raises(ValueError, match="inconsistent encoder quote-repair record"):
+        _eval_result_from_payload(_bind_eval_result_payload(payload))
+
+
+@pytest.mark.parametrize(
+    ("lines", "flag"),
+    ((["excerpt:102"], False), ([], True), (["header:3"], True)),
+)
+def test_verdict_evidence_refuses_an_inconsistent_quote_repair_record(lines, flag):
+    result = _fake_eval_result("runner", "citation")
+    result.admission = {"schema": "test-admission"}
+    result.auto_repaired_unquoted_source_scalars = lines
+    result.generated_output_repaired_by_encoder = flag
+
+    with pytest.raises(ValueError, match="inconsistent encoder quote-repair record"):
+        evals_module._eval_result_verdict_evidence_payload(result, result.admission)
+
+
 def test_model_eval_marks_each_encode_try_phase_in_order(tmp_path):
     """Inside an encode try, one generation walks prepare -> model call ->
     staging -> validation -> result recording, each a timeline phase."""
@@ -4033,6 +4574,7 @@ def test_resolve_corpus_source_unit_parses_bare_cfr_citation(tmp_path):
     )
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_resolve_corpus_source_unit_ignores_cfr_through_references(tmp_path):
     citation = "us/regulation/42/435/601"
     corpus_release = _write_test_corpus_release(
@@ -4718,6 +5260,7 @@ class TestCorpusSourceResolution:
         assert source.citation_path == "us/statute/7/2015"
         assert source.body == "(C) Student exemption states 20 hours."
 
+    @pytest.mark.usefixtures("old_walk_for_unread_bodies")
     def test_resolves_nested_cfr_child_path_to_sliced_section_provision(self, tmp_path):
         corpus_release = _write_test_corpus_release(
             tmp_path,
@@ -8532,6 +9075,28 @@ def test_codex_prompt_timeouts_use_long_limits_for_large_source(tmp_path):
     assert _codex_prompt_timeouts(workspace) == (1800, 900)
 
 
+@pytest.mark.parametrize(
+    ("source_chars", "expected"),
+    [(3_999, (600, 300)), (4_000, (1800, 900)), (13_770, (1800, 900))],
+)
+def test_codex_prompt_timeouts_switch_to_long_limits_at_4000_chars(
+    tmp_path, source_chars, expected
+):
+    # 7 CFR 273.1 (13,770 characters) was stopped twice by the 300 s idle
+    # limit while the model wrote its answer: it now gets the long limits.
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=parse_runner_spec("codex:gpt-5.4"),
+        output_root=tmp_path / "out",
+        source_text="x" * source_chars,
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+    )
+
+    assert _codex_prompt_timeouts(workspace) == expected
+
+
 def test_codex_prompt_timeouts_use_long_env_for_large_source(tmp_path, monkeypatch):
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_LONG_TIMEOUT_SECONDS", "240")
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_LONG_IDLE_TIMEOUT_SECONDS", "60")
@@ -8594,6 +9159,149 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
     assert response.timeout_seconds == 300
     assert response.trace["timeout_reason"] == "idle"
     assert response.trace["timeout_seconds"] == 300
+
+
+def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
+    runner = parse_runner_spec("codex:gpt-5.4")
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=runner,
+        output_root=tmp_path / "out",
+        source_text="short source",
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+    )
+    events = [
+        {"type": "thread.started", "thread_id": "t"},
+        {"type": "turn.started"},
+        {
+            "type": "item.completed",
+            "item": {"type": "command_execution", "command": "cat a", "id": "1"},
+        },
+    ]
+
+    class FakePopen:
+        def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
+            self.args = cmd
+            self.returncode = None
+            stdout.write("".join(json.dumps(event) + "\n" for event in events))
+            stdout.flush()
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    timeout = subprocess.TimeoutExpired(cmd=["codex", "exec"], timeout=300)
+    timeout.timeout_reason = "idle"
+    timeout.last_activity_age_seconds = 300.4
+    with (
+        patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
+        patch(
+            "axiom_encode.harness.evals._wait_for_codex_process",
+            side_effect=timeout,
+        ),
+    ):
+        response = _run_codex_prompt_eval(runner, workspace, "prompt")
+
+    assert response.error == (
+        "Codex eval timed out: idle limit 300 s; last event `item.completed` "
+        "(command_execution); last output activity 300 s before the stop; "
+        "3 events, 1 completed commands, no final answer"
+    )
+    assert response.timed_out is True
+    assert "timed out" in response.error.lower()
+
+
+def test_codex_timeout_error_without_events():
+    assert evals_module._codex_timeout_error(
+        timeout_reason="wall",
+        timeout_seconds=600.0,
+        last_activity_age_seconds=None,
+        events=[],
+    ) == (
+        "Codex eval timed out: wall limit 600 s; no event; 0 events, "
+        "0 completed commands, no final answer"
+    )
+
+
+def test_wait_for_codex_process_reports_activity_age_at_wall_timeout(tmp_path):
+    class NeverEnds:
+        args = ["codex"]
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        evals_module._wait_for_codex_process(
+            NeverEnds(),
+            last_message_file=tmp_path / "last.txt",
+            timeout=0.3,
+            heartbeat_paths=[tmp_path / "stdout"],
+            max_idle_seconds=30,
+            poll_interval=0.01,
+        )
+    assert caught.value.timeout_reason == "wall"
+    assert caught.value.last_activity_age_seconds >= 0.2
+
+
+def test_codex_timeout_error_counts_only_completed_commands():
+    started = {"type": "item.started", "item": {"type": "command_execution"}}
+    completed = {"type": "item.completed", "item": {"type": "command_execution"}}
+    message = {"type": "item.completed", "item": {"type": "agent_message"}}
+    assert evals_module._codex_timeout_error(
+        timeout_reason="idle",
+        timeout_seconds=300.0,
+        last_activity_age_seconds=301.0,
+        events=[started, completed, started, message],
+    ) == (
+        "Codex eval timed out: idle limit 300 s; last event `item.completed` "
+        "(agent_message); last output activity 301 s before the stop; "
+        "4 events, 1 completed commands, no final answer"
+    )
+
+
+def test_wait_for_codex_process_reports_age_of_last_activity(tmp_path):
+    class NeverEnds:
+        args = ["codex"]
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        evals_module._wait_for_codex_process(
+            NeverEnds(),
+            last_message_file=tmp_path / "last.txt",
+            timeout=30,
+            heartbeat_paths=[tmp_path / "stdout"],
+            max_idle_seconds=0.2,
+            poll_interval=0.01,
+        )
+    assert caught.value.timeout_reason == "idle"
+    assert caught.value.last_activity_age_seconds >= 0.2
 
 
 def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
@@ -8702,6 +9410,8 @@ def test_wait_for_codex_process_rejects_completion_after_wall_timeout(
 
     assert exc_info.value.timeout == 5
     assert exc_info.value.timeout_reason == "wall"
+    # Activity was last seen at the start (t=100); the wall stop is at t=106.
+    assert exc_info.value.last_activity_age_seconds == 6
 
 
 def test_run_source_eval_does_not_retry_when_first_response_writes_rulespec(tmp_path):
@@ -9900,6 +10610,130 @@ rules: []
             for call in mock_repair.call_args_list
         )
 
+    # Run 2b708c06 (encoder 0.2.2371) recorded this issue for its candidate.
+    _TRAILING_COLON_PARSE_ISSUE = (
+        "block-13.yaml YAML parse failed: mapping values are not allowed here\n"
+        '  in "<unicode string>", line 102, column 128:\n'
+        "     ... ll of the following requirements:\n"
+        "                                         ^"
+    )
+    _TRAILING_COLON_FIXTURE = (
+        Path(__file__).parent
+        / "fixtures"
+        / "generated_yaml_scanner"
+        / "az_faa5_medical_block13_run2b708c06_rejected.yaml"
+    )
+
+    def test_generated_eval_repairs_quote_a_trailing_colon_excerpt(self, tmp_path):
+        rulespec_file = tmp_path / "block-13.yaml"
+        original = self._TRAILING_COLON_FIXTURE.read_text()
+        rulespec_file.write_text(original)
+
+        repairs = evals_module._apply_generated_eval_repairs(
+            rulespec_file=rulespec_file,
+            policy_repo_root=tmp_path / "rulespec-us",
+            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            issues=[self._TRAILING_COLON_PARSE_ISSUE],
+            local_corpus_release=object(),
+        )
+
+        assert repairs == ["source_scalar_quote:excerpt:102"]
+        repaired = rulespec_file.read_text()
+        assert repaired == original.replace(
+            "excerpt: Discuss and document the case file(g) whether the service "
+            "animal meets all of the following requirements:\n",
+            "excerpt: 'Discuss and document the case file(g) whether the service "
+            "animal meets all of the following requirements:'\n",
+        )
+        assert yaml.safe_load(repaired)["format"] == "rulespec/v1"
+
+    @pytest.mark.parametrize(
+        "issue",
+        (
+            # The parse issue of another file, here the companion tests.
+            _TRAILING_COLON_PARSE_ISSUE.replace("block-13.yaml", "block-13.test.yaml"),
+            # Another parse problem.
+            "block-13.yaml YAML parse failed: found duplicate key 'rules'",
+        ),
+    )
+    def test_generated_eval_repairs_quote_only_for_the_rulespec_colon_issue(
+        self, issue, tmp_path
+    ):
+        rulespec_file = tmp_path / "block-13.yaml"
+        original = self._TRAILING_COLON_FIXTURE.read_text()
+        rulespec_file.write_text(original)
+
+        repairs = evals_module._apply_generated_eval_repairs(
+            rulespec_file=rulespec_file,
+            policy_repo_root=tmp_path / "rulespec-us",
+            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            issues=[issue],
+            local_corpus_release=object(),
+        )
+
+        assert repairs == []
+        assert rulespec_file.read_text() == original
+
+    def test_generated_eval_repairs_leave_a_refused_colon_line_unchanged(
+        self, tmp_path
+    ):
+        rulespec_file = tmp_path / "block-13.yaml"
+        original = "format: rulespec/v1\nrules:\n  - header: The tax is:\n"
+        rulespec_file.write_text(original)
+
+        repairs = evals_module._apply_generated_eval_repairs(
+            rulespec_file=rulespec_file,
+            policy_repo_root=tmp_path / "rulespec-us",
+            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            issues=[
+                "block-13.yaml YAML parse failed: mapping values are not "
+                'allowed here\n  in "<unicode string>", line 3, column 25:'
+            ],
+            local_corpus_release=object(),
+        )
+
+        assert repairs == []
+        assert rulespec_file.read_text() == original
+
+    def test_generated_eval_rescores_after_quoting_a_trailing_colon_excerpt(
+        self, tmp_path
+    ):
+        rulespec_file = tmp_path / "block-13.yaml"
+        rulespec_file.write_text(self._TRAILING_COLON_FIXTURE.read_text())
+        rejected = SimpleNamespace(
+            compile_pass=False,
+            compile_issues=[self._TRAILING_COLON_PARSE_ISSUE],
+            ci_pass=False,
+            ci_issues=[self._TRAILING_COLON_PARSE_ISSUE],
+        )
+        parsed = SimpleNamespace(
+            compile_pass=True, compile_issues=[], ci_pass=True, ci_issues=[]
+        )
+        seen_parseable = []
+
+        def evaluate(**kwargs):
+            try:
+                yaml.safe_load(kwargs["rulespec_file"].read_text())
+            except yaml.YAMLError:
+                seen_parseable.append(False)
+                return rejected
+            seen_parseable.append(True)
+            return parsed
+
+        with patch(
+            "axiom_encode.harness.evals.evaluate_artifact", side_effect=evaluate
+        ):
+            result = _evaluate_generated_artifact_with_repairs(
+                rulespec_file=rulespec_file,
+                policy_repo_root=tmp_path / "rulespec-us",
+                axiom_rules_path=tmp_path / "axiom-rules-engine",
+                source_text="Source body",
+                local_corpus_release=object(),
+            )
+
+        assert result is parsed
+        assert seen_parseable == [False, True]
+
     def test_generated_eval_repair_rounds_are_bounded(self, tmp_path):
         rulespec_file = tmp_path / "artifact.yaml"
         rulespec_file.write_text("initial\n")
@@ -10533,84 +11367,11 @@ rules:
             for case in repaired_tests
         )
 
-    def test_generated_eval_repairs_scalar_relation_rows(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-imports:
-  - us:statutes/7/2012/j#relation.member_of_household
-rules:
-  - name: household_has_elderly_or_disabled_member
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-10-01'
-        formula: count_where(member_of_household, member_of_household.snap_member_is_elderly_or_disabled) > 0
-"""
-        )
-        rulespec_file.with_name("example.test.yaml").write_text(
-            """- name: elderly_case
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - true
-  output:
-    us-co:regulations/example#household_has_elderly_or_disabled_member: holds
-"""
-        )
-        relation_issue = (
-            "Test case `elderly_case` input invalid: relation "
-            "`us:statutes/7/2012/j#relation.member_of_household` item #1 "
-            "must be a mapping"
-        )
-        with (
-            patch.object(
-                ValidatorPipeline,
-                "_run_compile_check",
-                return_value=ValidationResult("compile", passed=True),
-            ),
-            patch.object(
-                ValidatorPipeline,
-                "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
-        ):
-            metrics = _evaluate_generated_artifact_with_repairs(
-                local_corpus_release=_write_test_corpus_provision(
-                    tmp_path / "bound-release"
-                ),
-                rulespec_file=rulespec_file,
-                policy_repo_root=repo,
-                axiom_rules_path=Path("/tmp/axiom-rules-engine"),
-                source_text="An elderly or disabled member qualifies the household.",
-                skip_reviewers=True,
-            )
-
-        repaired_tests = yaml.safe_load(
-            rulespec_file.with_name("example.test.yaml").read_text()
-        )
-        rows = repaired_tests[0]["input"][
-            "us:statutes/7/2012/j#relation.member_of_household"
-        ]
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert rows == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_generated_eval_repairs_local_scalar_relation_from_formula(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
+    @pytest.mark.parametrize(
+        ("rules", "relation_ref"),
+        [
+            (
+                """format: rulespec/v1
 rules:
   - name: household_members
     kind: data_relation
@@ -10624,23 +11385,36 @@ rules:
     versions:
       - effective_from: '2025-10-01'
         formula: count_where(household_members, member_is_eligible) > 0
-"""
-        )
+""",
+                "us-co:regulations/example#relation.household_members",
+            ),
+        ],
+    )
+    def test_generated_eval_keeps_a_bare_relation_row_refused(
+        self, tmp_path, rules, relation_ref
+    ):
+        # The eval no longer attaches a bare row to an inferred input name
+        # (formerly `snap_member_is_elderly_or_disabled` / `member_is_eligible`,
+        # names the model did not write); the row stays and the refusal stands.
+        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
+        rulespec_file = repo / "regulations" / "example.yaml"
+        rulespec_file.parent.mkdir(parents=True)
+        rulespec_file.write_text(rules)
         test_file = rulespec_file.with_name("example.test.yaml")
         test_file.write_text(
-            """- name: eligible_case
+            f"""- name: bare_row_case
   period: 2026-01
   input:
-    us-co:regulations/example#relation.household_members:
+    {relation_ref}:
       - true
   output:
     us-co:regulations/example#household_has_eligible_member: holds
 """
         )
+        original = test_file.read_text()
         relation_issue = (
-            "Test case `eligible_case` input invalid: relation "
-            "`us-co:regulations/example#relation.household_members` item #1 "
-            "must be a mapping"
+            "Test case `bare_row_case` input invalid: relation "
+            f"`{relation_ref}` item #1 must be a mapping"
         )
         with (
             patch.object(
@@ -10651,11 +11425,10 @@ rules:
             patch.object(
                 ValidatorPipeline,
                 "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
+                return_value=ValidationResult(
+                    "ci", passed=False, issues=[relation_issue]
+                ),
+            ),
         ):
             metrics = _evaluate_generated_artifact_with_repairs(
                 local_corpus_release=_write_test_corpus_provision(
@@ -10668,12 +11441,8 @@ rules:
                 skip_reviewers=True,
             )
 
-        [case] = yaml.safe_load(test_file.read_text())
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert case["input"][
-            "us-co:regulations/example#relation.household_members"
-        ] == [{"us-co:regulations/example#input.member_is_eligible": True}]
+        assert not metrics.ci_pass
+        assert test_file.read_text() == original
 
     def test_generated_eval_repairs_zero_branch_companions(self, tmp_path):
         repo = _canonical_rulespec_content_root(tmp_path, "us-co")
@@ -10983,6 +11752,783 @@ rules:
         assert metrics.numeric_occurrence_issues == [
             "Source numeric value 1 appears 1 time(s), but only 0 named scalar "
             "definition(s) with that value were found."
+        ]
+
+    @pytest.mark.parametrize(
+        ("candidate_overrides", "provider_rules", "expected_missing_values"),
+        [
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#expense_disregard"},
+                (("expense_disregard", 35),),
+                (),
+                id="imported-symbol-with-source-value",
+            ),
+            pytest.param(
+                {"imports": "policies/example/provider#expense_disregard"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="unprefixed-import-the-engine-cannot-load",
+            ),
+            pytest.param(
+                {
+                    "module_sibling": """x-base: &base
+  imports:
+    - us-az:policies/example/provider#expense_disregard
+<<: *base
+""",
+                    "rules": """  - name: expense_after_disregard
+    kind: derived
+    entity: Household
+    dtype: Money
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: max(0, claimed_expense - expense_disregard)
+""",
+                    "loaded_imports": True,
+                },
+                (("expense_disregard", 35),),
+                (35,),
+                id="imports-supplied-only-by-a-yaml-merge-key",
+            ),
+            pytest.param(
+                {
+                    "imports": "us-az:policies/example/provider#expense_disregard",
+                    "rules": """  - name: expense_after_disregard
+    kind: derived
+    entity: Household
+    dtype: Money
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: max(0, claimed_expense - expense_disregard)
+""",
+                },
+                (("expense_disregard", 35),),
+                (),
+                id="imported-symbol-used-in-a-formula",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#expense_disregard"},
+                (("expense_disregard", 36),),
+                (35,),
+                id="imported-symbol-with-different-value",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#expense_disregard"},
+                (("expense_disregard", 36), ("unimported_amount", 35)),
+                (35,),
+                id="value-only-on-unimported-sibling",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#expense_disregard_limit"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="imported-symbol-longer-than-parameter-name",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#expense"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="imported-symbol-is-a-prefix-of-parameter-name",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#Expense_Disregard"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="imported-symbol-differs-in-case",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="file-level-import-without-symbol",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider #expense_disregard"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="yaml-comment-after-file-level-import",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider # expense_disregard"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="yaml-spaced-comment-after-file-level-import",
+            ),
+            pytest.param(
+                {"imports": '"us-az:policies/example/provider # expense_disregard"'},
+                (("expense_disregard", 35),),
+                (35,),
+                id="quoted-item-with-whitespace-beside-hash",
+            ),
+            pytest.param(
+                {"imports": '"us-az:policies/example/provider#expense_disregard "'},
+                (("expense_disregard", 35),),
+                (35,),
+                id="quoted-item-with-trailing-whitespace",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#junk#expense_disregard"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="more-than-one-hash",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/provider#expense-disregard"},
+                (("expense-disregard", 35),),
+                (35,),
+                id="symbol-is-not-an-identifier",
+            ),
+            pytest.param(
+                {"imports": "us-az:policies/example/absent#expense_disregard"},
+                (("expense_disregard", 35),),
+                (35,),
+                id="unresolved-import-target",
+            ),
+            pytest.param(
+                {},
+                (("expense_disregard", 35),),
+                (35,),
+                id="no-import-and-no-parameter",
+            ),
+            pytest.param(
+                {
+                    "module": """  summary: |
+    imports:
+      - us-az:policies/example/provider#expense_disregard
+"""
+                },
+                (("expense_disregard", 35),),
+                (35,),
+                id="imports-text-inside-summary-block-scalar",
+            ),
+            pytest.param(
+                {
+                    "module": """  imports:
+    - us-az:policies/example/provider#expense_disregard
+"""
+                },
+                (("expense_disregard", 35),),
+                (35,),
+                id="imports-key-nested-under-module",
+            ),
+            pytest.param(
+                {
+                    "rules": """    description: |
+      imports:
+        - us-az:policies/example/provider#expense_disregard
+"""
+                },
+                (("expense_disregard", 35),),
+                (35,),
+                id="imports-text-inside-rule-description",
+            ),
+        ],
+    )
+    def test_complete_mode_occurrences_credit_only_exact_imported_scalars(
+        self,
+        tmp_path,
+        candidate_overrides,
+        provider_rules,
+        expected_missing_values,
+    ):
+        citation_path = "us-az/manual/example/block-1"
+        source_text = "A $35 disregard applies to the combined expenses."
+        corpus_release = _write_test_corpus_provision(
+            tmp_path,
+            citation_path=citation_path,
+            body=source_text,
+        )
+        policy_repo_root = _canonical_rulespec_content_root(tmp_path, "us-az")
+        provider = policy_repo_root / "policies/example/provider.yaml"
+        provider.parent.mkdir(parents=True)
+        provider.write_text(
+            "format: rulespec/v1\nrules:\n"
+            + "".join(
+                f"""  - name: {name}
+    kind: parameter
+    dtype: Money
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: {value}
+"""
+                for name, value in provider_rules
+            ),
+            encoding="utf-8",
+        )
+        import_item = candidate_overrides.get("imports")
+        imports_block = f"imports:\n  - {import_item}\n" if import_item else ""
+        rulespec_file = policy_repo_root / "policies/example/block-1.yaml"
+        candidate = f"""format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: {citation_path}
+{candidate_overrides.get("module", "")}{candidate_overrides.get("module_sibling", "")}{imports_block}rules:
+  - name: claimed_expense
+    kind: input
+    entity: Household
+    dtype: Money
+    unit: USD
+{candidate_overrides.get("rules", "")}"""
+        rulespec_file.write_text(candidate, encoding="utf-8")
+        payload = yaml.safe_load(candidate)
+        assert isinstance(payload["rules"], list)
+        if candidate_overrides.get("loaded_imports"):
+            # PyYAML applies the merge key; the rules engine does not.
+            assert payload["imports"] == [
+                "us-az:policies/example/provider#expense_disregard"
+            ]
+        elif import_item is None:
+            # The fake-block cases carry the import text but no real import.
+            assert "imports" not in payload
+
+        with (
+            patch.object(
+                ValidatorPipeline,
+                "_run_compile_check",
+                return_value=ValidationResult("compile", passed=True),
+            ),
+            patch.object(
+                ValidatorPipeline,
+                "_run_ci",
+                return_value=ValidationResult("ci", passed=True),
+            ),
+        ):
+            metrics = evaluate_artifact(
+                rulespec_file=rulespec_file,
+                policy_repo_root=policy_repo_root,
+                axiom_rules_path=tmp_path / "axiom-rules-engine",
+                source_text=source_text,
+                local_corpus_release=corpus_release,
+                source_citation_path=citation_path,
+                require_complete_source_unit=True,
+                skip_reviewers=True,
+            )
+
+        assert metrics.source_numeric_occurrence_count == 1
+        assert metrics.numeric_occurrence_issues == [
+            f"Source numeric value {value} appears 1 time(s), but only 0 named "
+            "scalar definition(s) with that value were found."
+            for value in expected_missing_values
+        ]
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  - us-az:policies/example/provider#expense_disregard\n"
+                "rules: [unterminated\n",
+                id="unparsable-yaml",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  item: us-az:policies/example/provider#expense_disregard\n"
+                "rules: []\n",
+                id="imports-is-a-mapping",
+            ),
+            pytest.param(
+                "format: rulespec/v1\n"
+                "imports: us-az:policies/example/provider#expense_disregard\n"
+                "rules: []\n",
+                id="imports-is-a-string",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  - [us-az:policies/example/provider#expense_disregard]\n"
+                "rules: []\n",
+                id="import-item-is-a-list",
+            ),
+            pytest.param(
+                "- imports:\n    - us-az:policies/example/provider#expense_disregard\n",
+                id="document-is-not-a-mapping",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  - policies/example/../example/provider#expense_disregard\n"
+                "rules: []\n",
+                id="unsafe-parent-directory-target",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  - us-az:/policies/example/provider#expense_disregard\n"
+                "rules: []\n",
+                id="prefixed-target-rejected-by-target-parser",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  - policies/example/provider#junk#expense_disregard\n"
+                "rules: []\n",
+                id="unprefixed-target-with-more-than-one-hash",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                '  - "policies/example/provider #expense_disregard"\n'
+                "rules: []\n",
+                id="unprefixed-quoted-target-with-whitespace-before-hash",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                '  - " policies/example/provider#expense_disregard"\n'
+                "rules: []\n",
+                id="unprefixed-quoted-target-with-leading-whitespace",
+            ),
+            pytest.param(
+                'format: rulespec/v1\nimports:\n  - "#expense_disregard"\nrules: []\n',
+                id="symbol-without-target",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nx-base: &base\n  imports:\n    - us-az:policies/example/provider#expense_disregard\n<<: *base\nrules: []\n",
+                id="merge-key-supplies-imports",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nx-base: &base\n  module: {}\n<<: *base\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="merge-key-beside-direct-imports",
+            ),
+            pytest.param(
+                "format: rulespec/v1\n<<:\n  module: {}\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="merge-key-without-alias-beside-direct-imports",
+            ),
+            pytest.param(
+                'format: rulespec/v1\n"<<":\n  module: {}\nimports:\n'
+                "  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="quoted-merge-key-beside-direct-imports",
+            ),
+            pytest.param(
+                "format: rulespec/v1\n? [a, b]\n: 1\n<<:\n  module: {}\nimports:\n"
+                "  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="merge-key-after-a-non-scalar-key",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="duplicate-imports-key",
+            ),
+            pytest.param(
+                'format: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\n"imports": []\nrules: []\n',
+                id="duplicate-imports-key-with-quoted-spelling",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nx-list: &list\n  - us-az:policies/example/provider#expense_disregard\nimports: *list\nrules: []\n",
+                id="imports-value-is-an-alias",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports: &list\n  - us-az:policies/example/provider#expense_disregard\nx-list: *list\nrules: []\n",
+                id="imports-list-is-aliased-elsewhere",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nx-item: &item us-az:policies/example/provider#expense_disregard\nimports:\n  - *item\nrules: []\n",
+                id="import-item-is-an-alias",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nx-a: &a 1\nx-b: *a\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="alias-anywhere-in-the-file",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n---\nformat: rulespec/v1\nrules: []\n",
+                id="multi-document-file",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nrules: []\n---\nformat: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="multi-document-file-with-imports-in-the-second",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - !!str us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="tagged-import-item",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports: !!seq\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="tagged-imports-sequence",
+            ),
+            pytest.param(
+                "format: rulespec/v1\n!!str imports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="tagged-imports-key",
+            ),
+            pytest.param(
+                "!!map\nformat: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="tagged-document-root",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nx-note: !custom note\nimports:\n  - us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="explicit-tag-anywhere-in-the-file",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\n  - 5\nrules: []\n",
+                id="non-string-item-beside-a-valid-item",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\n  - null\nrules: []\n",
+                id="null-item-beside-a-valid-item",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider#expense_disregard\n  - [us-az:policies/example/provider#expense_disregard]\nrules: []\n",
+                id="nested-list-item-beside-a-valid-item",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - policies/example/provider#expense_disregard\nrules: []\n",
+                id="unprefixed-target",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - policies/example/provider.yaml#expense_disregard\nrules: []\n",
+                id="unprefixed-target-with-yaml-suffix",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - \"'policies/example/provider'#expense_disregard\"\nrules: []\n",
+                id="unprefixed-target-in-inner-quotes",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - \"'us-az:policies/example/provider'#expense_disregard\"\nrules: []\n",
+                id="prefixed-target-in-inner-quotes",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider.yaml#expense_disregard\nrules: []\n",
+                id="prefixed-target-with-yaml-suffix",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider.YAML#expense_disregard\nrules: []\n",
+                id="prefixed-target-with-uppercase-yaml-suffix",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider.yml#expense_disregard\nrules: []\n",
+                id="prefixed-target-with-yml-suffix",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/provider.test#expense_disregard\nrules: []\n",
+                id="prefixed-target-with-test-suffix",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/./example/provider#expense_disregard\nrules: []\n",
+                id="prefixed-target-with-current-directory-segment",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/extra/../provider#expense_disregard\nrules: []\n",
+                id="prefixed-target-with-parent-directory-segment",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies/example/prov+ider#expense_disregard\nrules: []\n",
+                id="prefixed-target-with-refused-character",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  - us-az:policies/ex\u00e4mple/provider#expense_disregard\n"
+                "rules: []\n",
+                id="prefixed-target-with-non-ascii-letter",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:us-az:policies/example/provider#expense_disregard\nrules: []\n",
+                id="target-with-two-prefixes",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - US-AZ:policies/example/provider#expense_disregard\nrules: []\n",
+                id="uppercase-prefix",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - usa:policies/example/provider#expense_disregard\nrules: []\n",
+                id="three-letter-country-prefix",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:policies#expense_disregard\nrules: []\n",
+                id="target-with-one-path-segment",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n  - us-az:tests/example/provider#expense_disregard\nrules: []\n",
+                id="target-outside-the-atomic-roots",
+            ),
+        ],
+    )
+    def test_strict_imported_scalar_occurrences_refuse_malformed_imports(
+        self, tmp_path, content
+    ):
+        policy_repo_root = _canonical_rulespec_content_root(tmp_path, "us-az")
+        provider = policy_repo_root / "policies/example/provider.yaml"
+        provider.parent.mkdir(parents=True)
+        provider.write_text(
+            """format: rulespec/v1
+rules:
+  - name: expense_disregard
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2020-01-01'
+        formula: 35
+""",
+            encoding="utf-8",
+        )
+        for sibling in (
+            "../ex\u00e4mple/provider.yaml",
+            "provider.test.yaml",
+            "provider.yml.yaml",
+            "prov+ider.yaml",
+            "extra/placeholder.yaml",
+        ):
+            sibling_path = provider.parent / sibling
+            sibling_path.parent.mkdir(parents=True, exist_ok=True)
+            sibling_path.write_text(provider.read_text(), encoding="utf-8")
+        tests_root_copy = policy_repo_root / "tests/example/provider.yaml"
+        tests_root_copy.parent.mkdir(parents=True)
+        tests_root_copy.write_text(provider.read_text(), encoding="utf-8")
+        valid = (
+            "format: rulespec/v1\nimports:\n"
+            "  - us-az:policies/example/provider#expense_disregard\n"
+            "rules: []\n"
+        )
+
+        assert _strict_imported_named_scalar_occurrences(
+            valid, policy_repo_root
+        ) == Counter({35.0: 1})
+        assert (
+            _strict_imported_named_scalar_occurrences(content, policy_repo_root)
+            == Counter()
+        )
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(
+                "format: rulespec/v1\n"
+                "imports: [us-az:policies/example/provider#expense_disregard]\n"
+                "rules: []\n",
+                id="flow-sequence",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "- us-az:policies/example/provider#expense_disregard\n"
+                "rules: []\n",
+                id="block-sequence-at-key-indent",
+            ),
+            pytest.param(
+                'format: rulespec/v1\n"imports":\n'
+                "  - us-az:policies/example/provider#expense_disregard\n"
+                "rules: []\n",
+                id="quoted-imports-key",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                '  - "us-az:policies/example/provider#expense_disregard"\n'
+                "rules: []\n",
+                id="quoted-item",
+            ),
+            pytest.param(
+                "format: rulespec/v1\nimports:\n"
+                "  - us-az:policies/example/provider#expense_disregard\n"
+                "  - us-az:policies/example/provider\n"
+                "  - us-az:policies/example/absent#other\n"
+                "rules: []\n",
+                id="valid-item-beside-uncredited-string-items",
+            ),
+        ],
+    )
+    def test_strict_imported_scalar_occurrences_accept_in_place_import_lists(
+        self, tmp_path, content
+    ):
+        policy_repo_root = _canonical_rulespec_content_root(tmp_path, "us-az")
+        provider = policy_repo_root / "policies/example/provider.yaml"
+        provider.parent.mkdir(parents=True)
+        provider.write_text(
+            """format: rulespec/v1
+rules:
+  - name: expense_disregard
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2020-01-01'
+        formula: 35
+""",
+            encoding="utf-8",
+        )
+
+        assert _strict_imported_named_scalar_occurrences(
+            content, policy_repo_root
+        ) == Counter({35.0: 1})
+
+    @pytest.mark.parametrize(
+        ("import_target", "expected"),
+        [
+            ("us-az:policies/example/provider", True),
+            ("us:statutes/7/2014", True),
+            ("uk:legislation/ukpga-2012-5/s.1~a_b", True),
+            ("us-az-x1:regulations/a/b", True),
+            ("policies/example/provider", False),
+            ("us-az:us-az:policies/example/provider", False),
+            ("us-az:policies/example:provider", False),
+            (":policies/example/provider", False),
+            ("u:policies/example/provider", False),
+            ("usa:policies/example/provider", False),
+            ("US-AZ:policies/example/provider", False),
+            ("us-AZ:policies/example/provider", False),
+            ("us_az:policies/example/provider", False),
+            ("us-:policies/example/provider", False),
+            ("us-az:policies", False),
+            ("us-az:tests/example/provider", False),
+            ("us-az:programs/example/provider", False),
+            ("us-az:/policies/example/provider", False),
+            ("us-az:policies//example/provider", False),
+            ("us-az:policies/example/provider/", False),
+            ("us-az:policies/./example/provider", False),
+            ("us-az:policies/../policies/example/provider", False),
+            ("us-az:policies/example/prov+ider", False),
+            ("us-az:policies/ex\u00e4mple/provider", False),
+            ("us-az:policies/example/provider\u0661", False),
+            ("us-az:policies/example/prov ider", False),
+            ("us-az:policies/example/provider#junk", False),
+            ("us-az:policies/example/'provider'", False),
+            ("us-az:policies/example/provider\n", False),
+            ("us-az:policies/example/provider.yaml", False),
+            ("us-az:policies/example/provider.YAML", False),
+            ("us-az:policies/example/provider.yml", False),
+            ("us-az:policies/example/provider.Yml", False),
+            ("us-az:policies/example/provider.test", False),
+            ("us-az:policies/example/provider.TEST", False),
+            ("us-az:policies/example.yaml/provider", True),
+        ],
+    )
+    def test_strict_import_target_mirrors_the_engine_module_target_rule(
+        self, import_target, expected
+    ):
+        assert (
+            evals_module._strict_import_target_is_engine_loadable(import_target)
+            is expected
+        )
+
+    def test_strict_imported_scalar_occurrences_give_no_credit_for_unsafe_root(
+        self, tmp_path
+    ):
+        policy_repo_root = _canonical_rulespec_content_root(tmp_path, "us-az")
+        provider = policy_repo_root / "policies/example/provider.yaml"
+        provider.parent.mkdir(parents=True)
+        provider.write_text(
+            """format: rulespec/v1
+rules:
+  - name: expense_disregard
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2020-01-01'
+        formula: 35
+""",
+            encoding="utf-8",
+        )
+        content = (
+            "format: rulespec/v1\nimports:\n"
+            "  - us-az:policies/example/provider#expense_disregard\n"
+            "rules: []\n"
+        )
+        checkout_root = policy_repo_root.parent
+        assert _strict_imported_named_scalar_occurrences(
+            content, policy_repo_root
+        ) == Counter({35.0: 1})
+
+        # The same provider also exists at the flat path under the unsafe root,
+        # so only the refusal of the root keeps the value uncredited.
+        flat_provider = checkout_root / "policies/example/provider.yaml"
+        flat_provider.parent.mkdir(parents=True)
+        flat_provider.write_text(provider.read_text(), encoding="utf-8")
+        with pytest.raises(UnsafeRulespecContextPath):
+            _candidate_import_rule_files(
+                "us-az:policies/example/provider", checkout_root
+            )
+
+        assert (
+            _strict_imported_named_scalar_occurrences(content, checkout_root)
+            == Counter()
+        )
+
+    def test_strict_imported_scalar_occurrences_require_a_parsed_prefixed_target(
+        self, tmp_path
+    ):
+        # Outside a canonical checkout the file resolver falls back to a plain
+        # path join, which would accept a prefixed target the parser rejects.
+        policy_repo_root = tmp_path / "plain-policy-root"
+        provider = policy_repo_root / "policies/example/provider.yaml"
+        provider.parent.mkdir(parents=True)
+        provider.write_text(
+            """format: rulespec/v1
+rules:
+  - name: expense_disregard
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2020-01-01'
+        formula: 35
+""",
+            encoding="utf-8",
+        )
+        malformed_target = "us-az:policies//example/provider"
+        assert _candidate_import_rule_files(malformed_target, policy_repo_root) == [
+            provider.resolve()
+        ]
+
+        assert (
+            _strict_imported_named_scalar_occurrences(
+                "format: rulespec/v1\nimports:\n"
+                f"  - {malformed_target}#expense_disregard\n"
+                "rules: []\n",
+                policy_repo_root,
+            )
+            == Counter()
+        )
+
+    def test_strict_imported_scalar_occurrences_match_typed_recall_for_tables(
+        self, tmp_path
+    ):
+        policy_repo_root = _canonical_rulespec_content_root(tmp_path, "us-az")
+        provider = policy_repo_root / "policies/example/provider.yaml"
+        provider.parent.mkdir(parents=True)
+        provider_content = """format: rulespec/v1
+rules:
+  - name: allowance_by_size
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2020-01-01'
+        values:
+          1: 35
+          2: 60
+  - name: allowance_by_size_cap
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2020-01-01'
+        formula: 99
+"""
+        provider.write_text(provider_content, encoding="utf-8")
+        content = (
+            "format: rulespec/v1\nimports:\n"
+            "  - us-az:policies/example/provider#allowance_by_size\n"
+            "  - us-az:policies/example/provider#allowance_by_size\n"
+            "rules: []\n"
+        )
+
+        occurrences = _strict_imported_named_scalar_occurrences(
+            content, policy_repo_root
+        )
+
+        assert occurrences == Counter({1.0: 1, 35.0: 1, 2.0: 1, 60.0: 1})
+        assert occurrences == Counter(
+            value
+            for _name, value in source_completeness_module.collect_artifact_numeric_bindings(
+                "format: rulespec/v1\nrules: []\n",
+                extract_named_scalars=(
+                    validator_pipeline.extract_named_scalar_occurrences
+                ),
+                imported_symbol_contents=(("allowance_by_size", provider_content),),
+            )
+        )
+
+    def test_extract_import_targets_strips_symbols_from_regex_import_lines(self):
+        content = (
+            "format: rulespec/v1\nimports:\n"
+            "  - us-az:policies/example/provider#expense_disregard\n"
+            "  - 'policies/example/other#amount'\n"
+            "  - us:statutes/7/2014\n"
+            "rules: []\n"
+        )
+
+        assert evals_module._extract_import_targets(content) == [
+            "us-az:policies/example/provider",
+            "policies/example/other",
+            "us:statutes/7/2014",
         ]
 
     def test_complete_mode_numeric_recall_is_summary_invariant(self, tmp_path):
@@ -13831,7 +15377,9 @@ class TestGeneratedBundleCleaning:
         assert output_file.read_text().startswith("format: rulespec/v1\n")
         test_text = output_file.with_suffix(".test.yaml").read_text()
         assert "child_benefit_enhanced_rate: 26.05" in test_text
-        assert "period: '2025-04-07'" in test_text
+        # A missing test period is not filled in: staging keeps the model's
+        # period, and the validator refuses a case without one.
+        assert "period" not in yaml.safe_load(test_text)[0]
 
     def test_materialize_eval_artifact_salvages_rulespec_workspace_files_when_response_is_summary(
         self, tmp_path
@@ -14000,7 +15548,9 @@ rules:
         }
         assert "end" not in cases[0]
 
-    def test_normalize_test_periods_rewrites_iso_week_shorthand(self):
+    def test_normalize_test_periods_keeps_iso_week_shorthand(self):
+        # Staging no longer rewrites test periods: the model's ISO week stays,
+        # and the validator refuses it (a benefit week needs an explicit mapping).
         rulespec_text = """format: rulespec/v1
 module:
   summary: Weekly child benefit rate.
@@ -14026,11 +15576,11 @@ rules:
 
         cases = yaml.safe_load(test_text)
 
-        assert cases[0]["period"] == {
-            "period_kind": "benefit_week",
-            "start": "2024-12-30",
-            "end": "2025-01-05",
-        }
+        assert cases[0]["period"] == "2025-W01"
+        with pytest.raises(ValueError, match="unsupported period shorthand"):
+            object.__new__(ValidatorPipeline)._coerce_rulespec_period(
+                cases[0]["period"]
+            )
 
     def test_materialize_eval_artifact_normalizes_mapping_style_tests_to_list(
         self, tmp_path
@@ -14676,6 +16226,160 @@ class TestEvalPrompt:
         assert "Do not use Python inline ternaries" in prompt
         assert "`x if cond else y`" in prompt
 
+    def test_build_eval_prompt_rulespec_puts_a_gated_cap_in_its_own_rule(
+        self, tmp_path
+    ):
+        from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL, _TESTS_PROTOCOL
+
+        def bullet(block: str, start: str) -> str:
+            begin = block.index(start)
+            end = block.find("\n- ", begin)
+            return " ".join(block[begin : end if end != -1 else None].split())
+
+        workspace = prepare_eval_workspace(
+            citation="us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-8",
+            runner=parse_runner_spec("codex:gpt-5.4"),
+            output_root=tmp_path / "out",
+            source_text=(
+                "Up to $40 per day for lodging is allowed when the participant "
+                "must travel over 50 miles to obtain medical treatments or services."
+            ),
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us-az"),
+            mode="cold",
+            extra_context_paths=[],
+        )
+
+        prompt = " ".join(
+            _build_eval_prompt(
+                "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-8",
+                "cold",
+                workspace,
+                [],
+                target_file_name="block-8.yaml",
+                include_tests=True,
+            ).split()
+        )
+
+        # The eval prompt carries the same two rules as the encoder prompt.
+        formula_rule = bullet(_FORMULA_PROTOCOL, '- When a source limit ("up to"')
+        tests_rule = bullet(
+            _TESTS_PROTOCOL, "- When a cap is encoded in its own derived rule"
+        )
+        assert "with no comparison" in formula_rule
+        assert (
+            "Do not put a comparison gate and the cap `min(...)` in one formula."
+            in formula_rule
+        )
+        assert "so the clamp is applied to one name" in formula_rule
+        assert "Use one clamp rule per source cap value" in formula_rule
+        assert "carries its own proof atom quoting the cap sentence" in formula_rule
+        assert "in every companion case that sets the capped amount" in tests_rule
+        assert "any derived rule that computes the capped amount" in tests_rule
+        assert "exactly at the limit" in tests_rule
+        assert formula_rule in prompt
+        assert tests_rule in prompt
+
+    def test_build_eval_prompt_rulespec_does_not_ask_for_an_unstated_floor(
+        self, tmp_path
+    ):
+        from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL
+
+        start = "- A `max(0, ...)` floor, any other `min`/`max` bound, and a"
+        begin = _FORMULA_PROTOCOL.index(start)
+        end = _FORMULA_PROTOCOL.index("\n- ", begin)
+        rule = " ".join(_FORMULA_PROTOCOL[begin:end].split())
+
+        workspace = prepare_eval_workspace(
+            citation="us/guidance/example/fee",
+            runner=parse_runner_spec("codex:gpt-5.4"),
+            output_root=tmp_path / "out",
+            source_text="Mandatory association fees are an allowable expense.",
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+            mode="cold",
+            extra_context_paths=[],
+        )
+
+        prompt = " ".join(
+            _build_eval_prompt(
+                "us/guidance/example/fee",
+                "cold",
+                workspace,
+                [],
+                target_file_name="fee.yaml",
+                include_tests=True,
+            ).split()
+        )
+
+        # The eval prompt carries the same single floor rule as the encoder
+        # prompt, and no bullet asks for a floor from a rule's name.
+        assert "write one only when a sentence of the source states it" in rule
+        assert "A rule's name never calls for a floor" in rule
+        assert "an income base inside `min(...)`" in rule
+        assert rule in prompt
+        assert prompt.count("A rule's name never calls for a floor") == 1
+        for removed in (
+            "must never emit negative money",
+            "Wrap the final selected branch at zero",
+            "every branch must be floored",
+            "This takes precedence over the floor bullets",
+            "min(max(0, amount), cap)",
+        ):
+            assert removed not in prompt, removed
+
+    def test_build_eval_prompt_carries_block_scalar_and_below_zero_clamp_rules(
+        self, tmp_path
+    ):
+        from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL, _TESTS_PROTOCOL
+
+        def bullet(block: str, start: str) -> str:
+            begin = block.index(start)
+            end = block.find("\n- ", begin)
+            return " ".join(block[begin : end if end != -1 else None].split())
+
+        workspace = prepare_eval_workspace(
+            citation="us/guidance/example/fee",
+            runner=parse_runner_spec("codex:gpt-5.4"),
+            output_root=tmp_path / "out",
+            source_text="Mandatory association fees are an allowable expense.",
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+            mode="cold",
+            extra_context_paths=[],
+        )
+
+        def prompt(include_tests: bool) -> str:
+            return " ".join(
+                _build_eval_prompt(
+                    "us/guidance/example/fee",
+                    "cold",
+                    workspace,
+                    [],
+                    target_file_name="fee.yaml",
+                    include_tests=include_tests,
+                ).split()
+            )
+
+        # The eval prompt carries the same two rules as the encoder prompt.
+        formula_rule = bullet(_FORMULA_PROTOCOL, "- A formula that holds `: `")
+        tests_rule = bullet(_TESTS_PROTOCOL, "- For every `max(0, <local input>)`")
+        assert "must be a `formula: |-` block scalar" in formula_rule
+        assert "read as a nested YAML mapping" in formula_rule
+        assert formula_rule.endswith("and the file does not parse.")
+        assert "sets that input below zero" in tests_rule
+        assert "zero does not exercise the floor" in tests_rule
+        assert "Keep these cases when a retry rewrites the tests." in tests_rule
+        assert "If guards in the formula prevent every below-zero input" in tests_rule
+        assert tests_rule.endswith(
+            "restate the formula or remove the redundant clamp instead of adding a "
+            "case."
+        )
+        with_tests = prompt(True)
+        assert formula_rule in with_tests
+        assert tests_rule in with_tests
+        assert with_tests.index("and `formula: |-`.") < with_tests.index(formula_rule)
+        without_tests = prompt(False)
+        assert formula_rule in without_tests
+        assert tests_rule not in without_tests
+
     def test_build_eval_prompt_requires_rulespec_conditional_expression_syntax(
         self, tmp_path
     ):
@@ -14730,7 +16434,11 @@ class TestEvalPrompt:
             in prompt
         )
         assert "never as arithmetic like `25 / 100`" in prompt
-        assert "source.corpus_citation_path` is sufficient" in prompt
+        assert "source.corpus_citation_path` is sufficient" not in prompt
+        assert "the sentence of that unit that states the" in prompt
+        assert "A citation path alone, or an `import` atom alone" in prompt
+        assert "write no floor or clamp" in prompt
+        assert "do not write the conditional" in prompt
         assert (
             "Do not respond with summaries, markdown prose, or file-write confirmations"
             in prompt
@@ -15865,9 +17573,10 @@ rules:
         assert "round the" in prompt
         assert "increase before adding it to the base amount" in prompt
         assert "17300, not 17325" in prompt
-        assert "Outputs named `taxable_income`" in prompt
-        assert "if condition: max(0, branch_a) else: max(0, branch_b)" in prompt
-        assert "rate * min(max(0, earned_income), cap)" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
+        assert "if condition: max(0, branch_a) else: max(0, branch_b)" not in prompt
+        assert "rate * min(max(0, earned_income), cap)" not in prompt
+        assert "A rule's name never calls for a floor" in prompt
         assert "says a value is determined `in accordance with section X`" in prompt
         assert "do not invent `import` statements or `imports:` blocks" in prompt
         assert "Importing a child rate or threshold is not enough" in prompt
@@ -16399,7 +18108,7 @@ rules:
 
         assert "Target-specific schema limit" not in prompt
         assert "Taxpayer elections such as electing to itemize deductions" in prompt
-        assert "Outputs named `taxable_income`" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
 
     def test_build_eval_prompt_scopes_partial_extent_to_target_paragraph(
         self, tmp_path
@@ -19989,7 +21698,7 @@ cases:
                     "wall_seconds": 2345,
                     "idle_seconds": 678,
                 },
-                "long_source_char_threshold": 40_000,
+                "long_source_char_threshold": 4_000,
             },
             "openai": {
                 "request_connect_seconds": 30,
@@ -24372,66 +26081,6 @@ rules: []
                 "£20 is disregarded if the claimant is in receipt of Scottish adult disability living allowance."
             )
             is False
-        )
-
-    def test_normalize_nonannual_test_period_value_converts_iso_week_to_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2025-W13", date(2025, 3, 21))
-            == "2025-03-21"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_explicit_day_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2026-04-01", date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_yaml_date_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(date(2026, 4, 1), date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_uses_month_period_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-10-01",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-10"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_day_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09-30",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
         )
 
     def test_allows_relative_workspace_reads(self, tmp_path):

@@ -1,19 +1,22 @@
 # Proposal: approve a promoted RuleSpec PR after validation, not before
 
-Status: **direction decided, not implemented.** A maintainer chose Option A
-with conditions on 2026-11-12 (see "Maintainer decisions"). Tracking issue:
-#2172. This document changes no behavior, and the new order is not active.
+Status: **Max accepted Option A's sign-first order on 2026-11-15 and left its
+proposed policy, implementation and rollout details open**
+([maintainer acceptance](#maintainer-acceptance-2026-11-15)). Tracking issue:
+#2172.
+This document changes no behavior, and the new order is not active.
 `docs/reviewed-pr-promotion.md` remains the description of the live lane.
 
 ## The problem in one paragraph
 
-The promotion lane admits a candidate on one fact: a signing owner approved its
-exact head. At that moment the candidate PR has no signed manifest, so its
-required check is red and it shows no validation result. `Reject unmanifested
-RuleSpec content` fails in the `shards` job of `validate-rulespec.yml`; the
-matrix `validate` job needs `shards` and is skipped, so RuleSpec validation,
-companion tests, proof checks and the waiver ratchet do not run. The owner
-approves from a reading of the YAML alone.
+Before #2301 the promotion lane admitted a candidate on one fact: a signing
+owner approved its exact head. At that moment the candidate PR had no signed
+manifest, so its required check failed and it showed no validation result.
+`Reject unmanifested RuleSpec content` fails in the `shards` job of
+`validate-rulespec.yml`; the matrix `validate` job needs `shards`, so GitHub
+skips it, and RuleSpec validation, companion tests, proof checks and the
+waiver ratchet do not run. The owner approved from a reading of the YAML
+alone.
 
 Observed on rulespec-us#2045 (head `cf1e5124`, two added files):
 `validate / shards` fails at the guard, the matrix job is skipped, and the
@@ -21,7 +24,9 @@ required `validate / validate` context is red. The side checks that do run
 (`engine-root-load`, rollback proof, toolchain, build) are green; none of them
 executes the companion tests or the proofs.
 
-## Current order
+<a name="current-order"></a>
+
+## Order before #2301
 
 | # | Step | Who | What a reviewer can see |
 |---|------|-----|-------------------------|
@@ -33,30 +38,35 @@ executes the companion tests or the proofs.
 | 6 | Candidate PR, now with the manifest, runs full CI | CI | green candidate PR |
 | 7 | Merge the candidate PR | a person | — |
 
-Facts about this order:
+Facts about this order, as they were when this proposal was written. Since
+#2301 step 2 is no longer required: admission rests on an enrolled owner's
+dispatch (`docs/reviewed-pr-promotion.md`, "Admission basis"), and the lane has
+no enforced control that needs a second account.
 
-- Step 2 is the only human control that is **enforced**. The lane document
-  asks for an independent review of the final head, but RuleSpec main requires
-  0 approving reviews and no code-owner review.
-- Step 2 is also the control with the least evidence.
-- The approval is bound to the candidate head and to the head of RuleSpec
-  main. `revalidate_admission` rechecks both before validation, before
-  signing and before publication. Each merge to main, and each push to the
-  candidate, voids the approval. Landing is serial (strict protection, CI of
-  about 3–5 hours), so most pending approvals are voided.
-- Admission runs inside the job that holds the `production-signing`
-  environment. A dispatch with no valid approval consumes a signing-gate
-  approval first and fails after.
-- The author cannot approve and the approver cannot dispatch. For a candidate
-  that one enrolled owner authored, the other enrolled owner is the only
-  possible approver.
+- The lane **enforced** no human review of the content other than step 2.
+  The lane document asked for an independent review of the final head, but
+  RuleSpec main requires 0 approving reviews and no code-owner review.
+- Step 2 also rested on the least evidence.
+- Admission bound the approval to the candidate head and to the head of
+  RuleSpec main, and `revalidate_admission` rechecked both before validation,
+  before signing and before publication. Each push to the candidate voided
+  the approval. A merge to RuleSpec main invalidated an admission bound to the
+  previous base, so a pending promotion could require a fresh approval.
+- Admission ran inside the job that held the `production-signing`
+  environment. A dispatch with no valid approval consumed a signing-gate
+  approval first and failed after.
+- The author could not approve and the approver could not dispatch. For a
+  candidate that one enrolled owner authored, only the other enrolled owner
+  could approve.
 
-## Option A (chosen): sign first, approve the green candidate PR
+<a name="option-a-chosen-sign-first-approve-the-green-candidate-pr"></a>
+
+## Option A: sign first, then approve the signed PR
 
 | # | Step | Who | What a reviewer can see |
 |---|------|-----|-------------------------|
 | 1 | Local encode; open candidate PR | contributor | — |
-| 2 | Dispatch promotion | enrolled identity at first; may be the candidate author (decision 3) | — |
+| 2 | Dispatch promotion | enrolled identity at first; may be the candidate author (proposed answer 3) | — |
 | 3 | Scope preflight, `production-signing` gate, validate, sign | workflow | — |
 | 4 | Signed commit reaches the candidate branch; full CI on the candidate PR | workflow, CI | — |
 | 5 | Approve the candidate PR; merge | enrolled signing owner, neither the author nor the dispatcher | green required check, validation and CI results, the manifest |
@@ -83,12 +93,13 @@ What changes:
 3. **Manifest**: a new field in a versioned signed manifest records what the
    signature attests, for example `review: none`, `origin: local-candidate`.
    The signature means "encoder main validated these exact bytes", not "an
-   owner reviewed them". Verifiers must distinguish the two (decision 1).
+   owner reviewed them". Verifiers must distinguish the two (proposed answer 1).
 4. **A new merge gate** in the RuleSpec repository: a manifest with
    `review: none` lands only with an approval from an enrolled signing owner
    who is neither the candidate author nor the authenticated dispatcher. This
-   gate does not exist today. Decision 2 sets its form: a trusted
-   content-bound guard that branch protection requires. It binds to the
+   gate does not exist today. Proposed answer 2 suggests details that
+   maintainers have not settled: a trusted guard that branch protection
+   requires. It binds to the
    approved content hashes over the complete final PR delta (primary,
    companion, manifest and any permitted reverse index), not to the head
    SHA, because "update branch" under strict protection creates a new
@@ -103,12 +114,14 @@ complete-source validation in the promotion run, attempt accounting, final
 CI on the candidate PR, no automatic merge.
 
 Risk that this option accepts: the signing key signs bytes that no owner
-reviewed, and the single enforced human control moves from before signing to
-the merge gate of change 4. Option A must not ship without that gate: the
-gate is deployed and enforced before the pre-sign approval is removed. In
-return, the one enforced review is made with validation and CI results
-visible, and a base-only update does not void it while the approved content
-and the permitted scope are unchanged.
+reviewed, and the single enforced human review of the content happens at the
+merge gate of change 4. Option A must not ship without that gate, and
+maintainers activate the sign-first order only once the gate enforces the rule
+they settle for change 4.
+Proposed answer 2 has branch protection require the gate; maintainers have
+not settled that mechanism. In return, the approving owner sees validation
+and CI results. Under proposed answer 2, a base-only update does not void the
+approval while the approved content and the permitted scope stay unchanged.
 
 ## Option B (fallback): keep the order, make validation visible
 
@@ -132,11 +145,16 @@ goes no further.
 
 ## Questions for a maintainer decision
 
-All three are answered; see "Maintainer decisions" below. The questions stay
-here as the record of what was asked.
+On 2026-11-15 Max accepted Option A's sign-first order over Option B
+([maintainer acceptance](#maintainer-acceptance-2026-11-15)). He left the
+proposed policy, implementation and rollout details open, including the points
+that section lists. The agent-proposed answers below describe one approach.
 
 1. Is a signature over validated but unreviewed bytes acceptable when the
-   manifest says so and the merge needs an owner approval? If no, Option B.
+   manifest says so? Max accepted signing validated bytes before an
+   independent, content-bound approval of the signed PR. Maintainers have yet
+   to settle what the manifest records and which reviewer qualifications the
+   guard enforces.
 2. Where does the merge gate live: branch protection on RuleSpec main
    (required code-owner review; today `required_approving_review_count` is 0),
    or a guard step that reads the reviews the way admission does today? Only
@@ -145,11 +163,15 @@ here as the record of what was asked.
    enrolled identities? This sets the load on signing compute and on the
    `production-signing` gate.
 
-## Maintainer decisions (2026-11-12)
+<a name="maintainer-decisions-2026-11-12"></a>
 
-Recorded from the review by @MaxGhenis on #2173
-(`pullrequestreview-5877972088`): Option A for promotions after the current
-canary.
+## Agent-proposed answers (2026-11-12)
+
+An agent posted [these answers](https://github.com/TheAxiomFoundation/axiom-encode/pull/2173#pullrequestreview-5877972088)
+under @MaxGhenis's account on #2173. They propose Option A for promotions after
+the first production canary. On 2026-11-15 Max accepted Option A's sign-first
+order. He left open the answers themselves and the proposed policy,
+implementation and rollout details (next section).
 
 1. **Signature scope (question 1): yes.** The signing service may sign
    validated, unreviewed candidate bytes when a versioned signed manifest
@@ -172,12 +194,41 @@ canary.
    approval. Broader dispatch is revisited after the pilot, with explicit
    limits on compute and on approval load.
 
-These decisions guide the implementation. They do not activate the new order.
+These proposed constraints guide implementation. Beyond the direction in the
+next section, they await maintainer acceptance, and they do not authorize
+activation.
+
+<a name="maintainer-acceptance-2026-11-15"></a>
+
+## Maintainer acceptance (2026-11-15)
+
+On 2026-11-15 Max accepted the sign-first order: the signing service signs
+validated candidate bytes first, one independent, content-bound approval of the
+signed PR follows, and activation waits for the enforcing guard and key
+protections.
+
+His acceptance covers the direction. These points stay open:
+
+- question 3, who may dispatch a promotion;
+- the key mechanism and its complement;
+- the detailed guard constraints in proposed answer 2;
+- activation of any switch or key, and approval of any specific pull request;
+- any signing run and any approval in the `production-signing` environment,
+  each of which needs its own authorization.
 
 ## Sequence
 
-1. The first production canary (rulespec-us#2045) runs on the current order,
-   so that the live lane is proven end to end before it changes.
-2. The merge gate of decision 2 is built and passes adversarial tests.
-3. The new order is activated only after that gate is enforced and holds the
-   conditions above. Until then every promotion uses the current order.
+1. The first production canary (rulespec-us#2045) ran to completion on the
+   order before #2301; it merged on 2026-11-13.
+2. Build the merge gate that maintainers agree on, pass its adversarial tests,
+   and enforce it before activation.
+3. Activate the sign-first order only when all three of these hold:
+   - maintainers have made the merge gate's check required on RuleSpec main,
+     and the gate enforces the independent, content-bound approval requirement
+     and the guard details that maintainers agree on;
+   - Max has chosen the key mechanism and its complement, maintainers have
+     implemented them, and a fresh independent review has verified the whole
+     key-exposure set (`docs/merge-guard-key-protection.md`);
+   - a maintainer has approved activation as a separate step.
+
+   Until then, follow `docs/reviewed-pr-promotion.md`.

@@ -738,6 +738,9 @@ def test_command_preserves_validation_and_transaction_boundaries(
             name=source["release_name"], content_sha256=source["release_sha256"]
         ),
     )
+    amendment_document = SimpleNamespace(
+        citation_path="ca/statute/amending-act", body="The amount is amended."
+    )
     monkeypatch.setattr(
         c,
         "resolve_corpus_source_unit",
@@ -746,6 +749,7 @@ def test_command_preserves_validation_and_transaction_boundaries(
             requested=value["citation"],
             citation_path=value["citation"],
             source_attestation=attestation,
+            amendment_documents=(amendment_document,),
         ),
     )
 
@@ -764,8 +768,14 @@ def test_command_preserves_validation_and_transaction_boundaries(
 
     def validate(result, **kwargs):
         calls.append("full-validation")
+        assert kwargs["axiom_rules_engine_ref"] == value["engine_ref"]
         assert kwargs["require_complete_source_unit"] is True
         assert kwargs["deferred_output_review_contract"].citation == value["citation"]
+        # The unit's amendment context reaches complete-source validation.
+        assert kwargs["amendment_documents"] == (amendment_document,)
+        assert kwargs["amendment_source_texts"] == {
+            "ca/statute/amending-act": "The amount is amended."
+        }
         setattr(
             result,
             c._APPLY_VALIDATION_SNAPSHOT_ATTR,
@@ -905,6 +915,26 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
     release = _bind_test_corpus_release(
         repo, corpus, citation_path=value["citation"], body="Reviewed source fixture.\n"
     )
+    subprocess.run(["git", "-C", str(corpus), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(corpus), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(corpus),
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-qm",
+            "Corpus fixture",
+        ],
+        check=True,
+    )
+    value["source"]["corpus_ref"] = subprocess.check_output(
+        ["git", "-C", str(corpus), "rev-parse", "HEAD"], text=True
+    ).strip()
     source = c.resolve_corpus_source_unit(value["citation"], release)
     source_hash = patch.sha256(source.body.encode())
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
@@ -1006,6 +1036,11 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
     class ControlledPipeline:
         def __init__(self, **kwargs):
             assert kwargs["require_policy_proofs"] is True
+            assert kwargs["axiom_rules_engine_ref"] == value["engine_ref"]
+            assert kwargs["execution_overlay_origin"] is not None
+            assert kwargs["execution_overlay_origin"].fresh(
+                kwargs["policy_repo_path"].parent
+            )
             assert kwargs["require_complete_source_unit"] is True
             assert kwargs["source_metadata"]["source_attestation"] == attestation
 
@@ -1018,6 +1053,17 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
 
     with monkeypatch.context() as scoped:
         scoped.setattr(c, "ValidatorPipeline", ControlledPipeline)
+        # This transport fixture does not execute or claim a verified engine.
+        # Real engine binding/capture is exercised by the separate runtime replay.
+        scoped.setattr(
+            c,
+            "_pinned_apply_engine_binding",
+            lambda *a: {
+                "ref": value["engine_ref"],
+                "binary": "fixture-only",
+                "sha256": "a" * 64,
+            },
+        )
         scoped.setattr(
             c,
             "_record_successful_apply_validation",
@@ -1028,6 +1074,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             output_root=output_root,
             policy_repo_path=repo / "ca",
             axiom_rules_path=tmp_path / "engine",
+            axiom_rules_engine_ref=value["engine_ref"],
             local_corpus_release=release,
             validate_dependents=False,
             require_complete_source_unit=True,
@@ -1036,6 +1083,63 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
         assert len(reached) == 2 and reached[-1] == "snapshot"
         assert generated.read_bytes() == post[0]
         assert generated.with_suffix(".test.yaml").read_bytes() == post[1]
+        helper_args = dict(
+            policy_content_root=repo / "ca",
+            relative_output=c.Path(target.split("/", 1)[1]),
+            output_file=generated,
+            output_test=generated.with_suffix(".test.yaml"),
+            generated_root=output_root / "reviewed-repair",
+            local_corpus_release=release,
+            expected_engine_binding={"ref": value["engine_ref"]},
+        )
+        assert c._verified_registered_repair_overlay_origin(
+            result, **helper_args
+        ).fresh()
+        # Labels cannot grant the registered capability.
+        assert (
+            c._verified_registered_repair_overlay_origin(
+                SimpleNamespace(**vars(result)), **helper_args
+            )
+            is None
+        )
+        for altered in (
+            replace(result, citation="ca/policy/other"),
+            replace(result, review_binding={}),
+            replace(
+                result, source_attestation={**attestation, "source_sha256": "0" * 64}
+            ),
+            replace(
+                result,
+                source_attestation={**attestation, "generation_input_sha256": "0" * 64},
+            ),
+        ):
+            with pytest.raises(ValueError):
+                c._verified_registered_repair_overlay_origin(altered, **helper_args)
+        for altered_args in (
+            {"expected_engine_binding": None},
+            {"expected_engine_binding": {"ref": "0" * 40}},
+            {"relative_output": c.Path("policies/other.yaml")},
+            {"generated_root": tmp_path / "unrelated-output"},
+        ):
+            with pytest.raises((ValueError, OSError)):
+                c._verified_registered_repair_overlay_origin(
+                    result, **{**helper_args, **altered_args}
+                )
+        for artifact in (generated, generated.with_suffix(".test.yaml")):
+            original = artifact.read_bytes()
+            artifact.write_bytes(original + b"\n")
+            try:
+                with pytest.raises(ValueError, match="exact postimage"):
+                    c._verified_registered_repair_overlay_origin(result, **helper_args)
+            finally:
+                artifact.write_bytes(original)
+        original_base = (repo / target).read_bytes()
+        (repo / target).write_bytes(original_base + b"\n")
+        try:
+            with pytest.raises(ValueError, match="strictly clean"):
+                c._verified_registered_repair_overlay_origin(result, **helper_args)
+        finally:
+            (repo / target).write_bytes(original_base)
         # Explicit context mismatch must refuse before reaching the pipeline.
         context.write_text(
             json.dumps(
@@ -1050,6 +1154,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             output_root=output_root,
             policy_repo_path=repo / "ca",
             axiom_rules_path=tmp_path / "engine",
+            axiom_rules_engine_ref=value["engine_ref"],
             local_corpus_release=release,
             validate_dependents=False,
             require_complete_source_unit=True,
@@ -1361,12 +1466,21 @@ def test_official_origin_does_not_normalize_foreign_identity(origin):
     assert not patch._official_origin(origin, "rulespec-us")
 
 
-def _archive_fixture(tmp_path, *, metadata_change=None, duplicate=None, shell=False):
+def _archive_fixture(
+    tmp_path,
+    *,
+    metadata_change=None,
+    duplicate=None,
+    shell=False,
+    seed_change=None,
+):
     import io
     import tarfile
     from types import SimpleNamespace
 
     value = manifest()
+    if seed_change:
+        seed_change(value["seed"])
     prefix = "generated/target/final-rejected-candidate/"
     target = value["rulespec_path"].split("/", 1)[1]
     metadata = {
@@ -1545,3 +1659,49 @@ def test_invalid_repair_binding_emits_declared_issue_without_losing_refusal():
         issue_record(refused[0], gate="manifest")["check"]
         == "manifest:reviewed-repair/binding"
     )
+
+
+def test_manifest_accepts_an_executed_encoder_commit():
+    value = manifest()
+    value["seed"]["executed_encoder_commit"] = "e" * 40
+    assert patch.validate_manifest(patch.canonical_json(value), "fixture") == value
+    for bad in ("E" * 40, "e" * 39, None):
+        value["seed"]["executed_encoder_commit"] = bad
+        with pytest.raises(ValueError):
+            patch.validate_manifest(patch.canonical_json(value), "fixture")
+
+
+@pytest.mark.parametrize(
+    "seed_executed,metadata_executed,accepted",
+    [
+        # A run that signed from an older versioned commit records both.
+        ("e" * 40, "e" * 40, True),
+        # Older records name only the run head, which then is the encoder.
+        (None, None, True),
+        (None, "e" * 40, False),
+        ("e" * 40, None, False),
+        ("e" * 40, "f" * 40, False),
+    ],
+)
+def test_archive_binds_the_executed_encoder_commit(
+    tmp_path, seed_executed, metadata_executed, accepted
+):
+    def seed_change(seed):
+        if seed_executed is not None:
+            seed["executed_encoder_commit"] = seed_executed
+
+    def metadata_change(metadata):
+        if metadata_executed is not None:
+            metadata["executed_encoder_commit"] = metadata_executed
+
+    raw, package, _ = _archive_fixture(
+        tmp_path, seed_change=seed_change, metadata_change=metadata_change
+    )
+    if accepted:
+        assert (
+            patch.verify_archive_seed(raw, package, rulespec=b"rules", tests=b"tests")
+            == package.manifest["seed"]
+        )
+    else:
+        with pytest.raises(ValueError, match="metadata identity"):
+            patch.verify_archive_seed(raw, package, rulespec=b"rules", tests=b"tests")

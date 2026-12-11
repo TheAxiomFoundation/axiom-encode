@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -53,6 +54,8 @@ import pytest
 from axiom_encode.engine_binding import (
     EngineBindingError,
     EnginePin,
+    engine_binding_receipt_path,
+    read_engine_binding_receipt,
     resolve_pinned_engine_binary,
 )
 from tests.process_limits import HANG_TIMEOUT_SECONDS
@@ -259,6 +262,37 @@ def require() -> RealEngine:
     pytest.skip(reason)
 
 
+def binding_receipt(engine: RealEngine) -> dict:
+    """The engine-binding receipt of ``engine``, for a test that pins its commit.
+
+    With ``AXIOM_RULES_ENGINE_REF`` set, ``locate`` has already verified this
+    receipt for the pin (``_usable``), so it is read with no fallback and any
+    problem fails the test. Without the ref, an engine needs no receipt to
+    resolve. A test that needs one then skips when the binary carries no
+    receipt for its exact bytes, and fails under ``AXIOM_REQUIRE_REAL_ENGINE=1``,
+    as ``require`` does.
+    """
+    if os.environ.get(REF_ENV):
+        return json.loads(engine_binding_receipt_path(engine.binary).read_text())
+    receipt = read_engine_binding_receipt(engine.binary)
+    commit = receipt.get("engine_commit") if receipt is not None else None
+    if (
+        receipt is None
+        or not isinstance(commit, str)
+        or not _FULL_SHA.fullmatch(commit)
+        or receipt.get("binary_sha256") != engine.sha256
+    ):
+        reason = (
+            f"{UNAVAILABLE}: {engine.binary} carries no engine-binding receipt "
+            f"for its bytes and {REF_ENV} is unset; bind it with "
+            "`axiom-encode engine-bind`"
+        )
+        if required():
+            pytest.fail(f"{reason} ({REQUIRE_ENV}=1)", pytrace=False)
+        pytest.skip(reason)
+    return receipt
+
+
 def describe() -> str:
     """One line for the pytest header: which engine this run executes."""
     engine, why = locate()
@@ -357,3 +391,113 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
         report.outcome = "failed"
         report.longrepr = f"{item.nodeid} {problem}: {reason}"
     return report
+
+
+# The program tools: the engine at the RuleSpec pin
+# ``axiom_artifact_rules_engine_ref``, which compiles the composed programs
+# that rulespec-us publishes, and the pinned axiom-compose. CI's real-engine
+# job provisions both; the same rules hold as for the engine above (skip
+# without them, fail under AXIOM_REQUIRE_REAL_ENGINE=1, a set variable that
+# does not resolve is an error).
+
+PROGRAM_ENGINE_ROOT_ENV = "AXIOM_PROGRAM_RULES_ENGINE_ROOT"
+PROGRAM_ENGINE_REF_ENV = "AXIOM_PROGRAM_RULES_ENGINE_REF"
+COMPOSE_EXECUTABLE_ENV = "AXIOM_COMPOSE_EXECUTABLE"
+COMPOSE_CHECKOUT_ENV = "AXIOM_COMPOSE_CHECKOUT"
+COMPOSE_REF_ENV = "AXIOM_COMPOSE_REF"
+
+
+@dataclass(frozen=True)
+class RealProgramTools:
+    """The program engine binary and the composer executable."""
+
+    program_engine: Path
+    program_engine_commit: str
+    composer: Path
+
+
+def _program_engine() -> tuple[Path | None, str, str]:
+    raw = os.environ.get(PROGRAM_ENGINE_ROOT_ENV)
+    if not raw:
+        return (
+            None,
+            "",
+            f"set {PROGRAM_ENGINE_ROOT_ENV} to a bound program engine checkout",
+        )
+    root = Path(raw).expanduser().absolute()
+    binary = root / "target" / "release" / BINARY_NAME
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return (
+            None,
+            "",
+            f"{PROGRAM_ENGINE_ROOT_ENV}={raw}: no built {BINARY_NAME} binary",
+        )
+    pin = os.environ.get(PROGRAM_ENGINE_REF_ENV, "")
+    if pin:
+        if not _FULL_SHA.fullmatch(pin):
+            return None, "", f"{PROGRAM_ENGINE_REF_ENV}={pin} is not a full commit SHA"
+        if _git(root, "rev-parse", "HEAD") != pin:
+            return (
+                None,
+                "",
+                f"{PROGRAM_ENGINE_ROOT_ENV} is not at {PROGRAM_ENGINE_REF_ENV}={pin}",
+            )
+    receipt = read_engine_binding_receipt(binary)
+    commit = receipt.get("engine_commit") if receipt is not None else None
+    if (
+        receipt is None
+        or not isinstance(commit, str)
+        or not _FULL_SHA.fullmatch(commit)
+        or receipt.get("binary_sha256")
+        != hashlib.sha256(binary.read_bytes()).hexdigest()
+        or (pin and commit != pin)
+    ):
+        return (
+            None,
+            "",
+            (
+                f"{PROGRAM_ENGINE_ROOT_ENV}={raw}: {BINARY_NAME} binary carries no "
+                "engine-binding receipt for its bytes; bind it with `axiom-encode engine-bind`"
+            ),
+        )
+    return binary.resolve(), commit, ""
+
+
+def _composer() -> tuple[Path | None, str]:
+    raw = os.environ.get(COMPOSE_EXECUTABLE_ENV)
+    if not raw:
+        return None, f"set {COMPOSE_EXECUTABLE_ENV} to an axiom-compose executable"
+    executable = Path(raw).expanduser().absolute()
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        return None, f"{COMPOSE_EXECUTABLE_ENV}={raw} is not an executable file"
+    pin = os.environ.get(COMPOSE_REF_ENV, "")
+    if pin:
+        checkout = os.environ.get(COMPOSE_CHECKOUT_ENV, "")
+        if not _FULL_SHA.fullmatch(pin) or not checkout:
+            return (
+                None,
+                f"{COMPOSE_REF_ENV} needs a full SHA and {COMPOSE_CHECKOUT_ENV}",
+            )
+        if _git(Path(checkout), "rev-parse", "HEAD") != pin:
+            return None, f"{COMPOSE_CHECKOUT_ENV} is not at {COMPOSE_REF_ENV}={pin}"
+    return executable, ""
+
+
+def require_program_tools() -> RealProgramTools:
+    """The program engine and composer; skip without them, or fail under the CI flag."""
+    binary, commit, why = _program_engine()
+    composer, composer_why = _composer()
+    if binary is not None and composer is not None:
+        return RealProgramTools(binary, commit, composer)
+    reason = f"{UNAVAILABLE}: program tools: " + "; ".join(
+        item for item in (why, composer_why) if item
+    )
+    if required():
+        pytest.fail(f"{reason} ({REQUIRE_ENV}=1)", pytrace=False)
+    pytest.skip(reason)
+
+
+@pytest.fixture(scope="session")
+def real_program_tools(real_engine: RealEngine) -> RealProgramTools:
+    """Requests ``real_engine`` too, so the test carries the real_engine marker."""
+    return require_program_tools()

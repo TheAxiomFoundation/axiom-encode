@@ -145,7 +145,7 @@ SIGNED_ENCODE_ADVANCE_CONSUMERS = frozenset(
     }
 )
 SIGNED_ENCODE_STATE_VARIABLES = tuple(
-    """REPAIR_MODE PYTHONUNBUFFERED ATOMIC_SOURCE_JSON
+    """REPAIR_MODE PRESERVE_REPAIR_COMPANION PYTHONUNBUFFERED ATOMIC_SOURCE_JSON
     CITATION CORPUS_REF COUNTRY REVIEW_FINDING
     REPAIR_CANDIDATE_PATH REPAIR_CANDIDATE_ROOT
     REPAIR_CANDIDATE_RULESPEC_SHA256 REPAIR_CANDIDATE_TESTS_SHA256
@@ -1478,6 +1478,9 @@ def _tr_converts_case(words: tuple[str, ...]) -> bool:
 # Steps that may write $GITHUB_ENV, which sets variables for every later step,
 # and the only names each writes. A new writer needs a reviewed entry here.
 GITHUB_ENV_WRITERS = {
+    ("targeted-signed-reencode.yml", "encode", "Select the versioned encoder commit"): {
+        "AXIOM_ENCODER_COMMIT",
+    },
     ("targeted-signed-reencode.yml", "encode", "Validate dependent cascade"): {
         "DEPENDENT_CASCADE_MODE",
         "DEPENDENT_RULESPEC_PATHS_JSON",

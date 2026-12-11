@@ -16,7 +16,7 @@ import re
 import stat
 import subprocess
 import tokenize
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -1261,6 +1261,54 @@ def citation_rulespec_path(citation: str) -> PurePosixPath:
     return PurePosixPath(jurisdiction) / relative
 
 
+def promotion_validation_record(citations: Sequence[str]) -> dict[str, object]:
+    """The validation plan of a multi-unit promotion, from its citations.
+
+    This is a plan, not evidence: it is computed from the unit citations
+    alone (citation, primary, companion, hidden paths, planned passes),
+    before and independent of any validation. It does not show that a pass
+    ran or what it found; the signing run's success and the signed
+    manifests are the evidence.
+
+    ``passes`` names the validation passes of every unit: ``isolated`` (the
+    candidate head without the unit's ``hidden_paths``) and ``batch`` (the
+    whole candidate head); a batch of one unit has the second only.
+    ``units`` has one entry per unit in path order: its citation, primary and companion,
+    and ``hidden_paths``, the primaries and companions of every other unit.
+    The isolated validation pass of a unit reads the candidate head without
+    its ``hidden_paths`` (docs/reviewed-pr-promotion.md, "Each unit is
+    validated twice"); with the candidate head and this record that tree can
+    be rebuilt. The promotion command derives the same paths from the same
+    units; a test holds the two together.
+    """
+
+    pairs = {}
+    for citation in citations:
+        primary = citation_rulespec_path(citation).as_posix()
+        pairs[citation] = (primary, primary.removesuffix(".yaml") + ".test.yaml")
+    if len(set(pairs.values())) != len(list(citations)):
+        raise ValueError("promotion units must name distinct modules")
+    units = [
+        {
+            "citation": citation,
+            "rulespec_path": pairs[citation][0],
+            "companion_path": pairs[citation][1],
+            "hidden_paths": sorted(
+                path
+                for other, pair in pairs.items()
+                if other != citation
+                for path in pair
+            ),
+        }
+        for citation in sorted(pairs, key=lambda key: pairs[key][0])
+    ]
+    return {
+        "schema": "axiom-encode/promotion-batch-validation/v1",
+        "passes": ["isolated", "batch"] if len(units) > 1 else ["batch"],
+        "units": units,
+    }
+
+
 def split_atomic_source_input(atomic_source_json: str) -> dict[str, object]:
     """Split the bounded dispatch input into exactly one atomic source mode."""
 
@@ -1294,11 +1342,74 @@ def split_atomic_source_input(atomic_source_json: str) -> dict[str, object]:
             raise ValueError("reviewed repair requires full_artifact mode")
         return {**normalized, "reviewed_repair_patch_id": patch_id}
     if isinstance(payload, dict) and payload.get("schema") == (
+        "axiom-encode/atomic-source-transaction/v7"
+    ):
+        if set(payload) != {"schema", "transaction", "preserve_repair_companion"}:
+            raise ValueError(
+                "v7 requires exactly transaction and preserve_repair_companion"
+            )
+        if (
+            payload["preserve_repair_companion"] is not True
+            or payload["transaction"] != []
+        ):
+            raise ValueError(
+                "v7 requires exact true preservation and an empty source transaction"
+            )
+        return {
+            **split_atomic_source_input("[]"),
+            "preserve_repair_companion": True,
+        }
+    if isinstance(payload, dict) and payload.get("schema") == (
         "axiom-encode/reviewed-pr-promotion/v1"
     ):
-        if set(payload) != {"schema", "transaction", "rulespec_pr"}:
+        # ``units`` is optional: the citations of every unit of a multi-unit
+        # candidate (docs/reviewed-pr-promotion.md, "Several units in one
+        # candidate"). This is the shape only; the admission decides whether
+        # a batch is in force and whether the list equals the candidate.
+        # The key exists only while the multi-unit switch is on: with it off
+        # the wrapper is read exactly as before the key existed.
+        try:
+            from axiom_encode import reviewed_pr_admission
+
+            batch_on = reviewed_pr_admission.MULTI_UNIT_PROMOTION_ENABLED is True
+        except ImportError:  # run outside the package: the key stays unknown
+            batch_on = False
+        batch_keys = {"units"} if batch_on else set()
+        # ``require_review_record`` is optional and may only be exactly
+        # ``true``: the signing run then refuses a unit without a passed
+        # review record, bound to its exact bytes, in the candidate pull
+        # request body (docs/reviewed-pr-promotion.md, "Review record").
+        # Without the key nothing is read and the result has no new key.
+        optional_keys = batch_keys | {"require_review_record"}
+        if set(payload) - optional_keys != {"schema", "transaction", "rulespec_pr"}:
             raise ValueError(
                 "reviewed PR promotion requires exactly transaction and rulespec_pr"
+            )
+        if (
+            "require_review_record" in payload
+            and payload["require_review_record"] is not True
+        ):
+            raise ValueError(
+                "reviewed PR promotion require_review_record must be exactly "
+                "true when present"
+            )
+        review_record = (
+            {"promotion_review_record_required": True}
+            if "require_review_record" in payload
+            else {}
+        )
+        units = payload.get("units")
+        if "units" in payload and (
+            not isinstance(units, list)
+            or not 1 <= len(units) <= 64
+            or any(
+                not isinstance(unit, str) or not unit or len(unit) > 512
+                for unit in units
+            )
+            or len(set(units)) != len(units)
+        ):
+            raise ValueError(
+                "reviewed PR promotion units must be a list of distinct citations"
             )
         number = payload["rulespec_pr"]
         inner = payload["transaction"]
@@ -1312,7 +1423,14 @@ def split_atomic_source_input(atomic_source_json: str) -> dict[str, object]:
         normalized = split_atomic_source_input(json.dumps(inner, allow_nan=False))
         if normalized.get("reviewed_candidate_promotion") is not True:
             raise ValueError("reviewed PR promotion requires promotion mode")
-        return {**normalized, "rulespec_pr": number}
+        if units is not None:
+            return {
+                **normalized,
+                "rulespec_pr": number,
+                "promotion_units": units,
+                **review_record,
+            }
+        return {**normalized, "rulespec_pr": number, **review_record}
     if isinstance(payload, dict) and payload.get("schema") == (
         "axiom-encode/corpus-artifact-transport/v1"
     ):
@@ -1549,6 +1667,7 @@ def immutable_atomic_source_contract(atomic_source_json: str) -> dict[str, objec
     normalized = split_atomic_source_input(atomic_source_json)
     if not {
         "repair_mode",
+        "preserve_repair_companion",
         "corpus_artifact_run_id",
         "provision_export_run_ids",
         "rulespec_pr",
@@ -1569,6 +1688,51 @@ def resolve_atomic_repair_mode(
 ) -> dict[str, object]:
     """Select execution mode; old envelopes retain historical inference."""
     normalized = split_atomic_source_input(atomic_source_json)
+    if normalized.get("preserve_repair_companion") is True:
+        run_id = dispatch.get("REPAIR_RUN_ID", "")
+        if (
+            re.fullmatch(r"[1-9][0-9]{0,19}", run_id) is None
+            or run_id == dispatch.get("GITHUB_RUN_ID")
+            or run_id == "35160240952"
+        ):
+            raise ValueError("v7 requires a distinct authenticated failed repair run")
+        if any(
+            dispatch.get(field, "")
+            for field in (
+                "QUEUE_ID",
+                "QUEUE_ITEM_ID",
+                "QUEUE_MANIFEST_SHA256",
+                "QUEUE_ITEM_GENERATION_SHA256",
+                "QUEUE_DISPATCHER_RUN_ID",
+                "DEPENDENT_CITATION",
+                "SECOND_DEPENDENT_CITATION",
+                "DEPENDENT_REVIEW_FINDING",
+                "SECOND_DEPENDENT_REVIEW_FINDING",
+                "REPLACE_LEGACY_RULESPEC_PATH",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH",
+            )
+        ):
+            raise ValueError("v7 supports only an ordinary single-target repair")
+        if (
+            _load_unambiguous_json(
+                dispatch.get("LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON") or "[]",
+                label="retained successors",
+            )
+            != []
+        ):
+            raise ValueError("v7 cannot include retained successors")
+        canonical = citation_rulespec_path(dispatch.get("CITATION", "")).as_posix()
+        target = dispatch.get("REPLACE_RULESPEC_PATH", "")
+        if target and target != canonical:
+            raise ValueError("v7 replacement must match its ordinary citation")
+        # Existing signed direct imports remain subject to their normal inventory
+        # and signature checks; this mode does not expand source scope.
+        return {
+            "mode": "full_artifact",
+            "tests_only": False,
+            "preserve_repair_companion": True,
+        }
     if "corpus_artifact_run_id" in normalized:
         repair_run_id = dispatch.get("REPAIR_RUN_ID", "")
         if repair_run_id and (
@@ -1706,13 +1870,19 @@ def repair_execution_metadata(
     repair_run_id: str,
     mode: str,
     tests_only: str,
+    preserve_repair_companion: str = "",
 ) -> dict[str, object] | None:
     """Bind recorded execution selection to the request; never infer execution."""
     if not repair_run_id:
-        if mode or tests_only:
+        if mode or tests_only or preserve_repair_companion:
             raise ValueError("repair execution selection without a repair run")
         return None
     normalized = split_atomic_source_input(atomic_source_json)
+    preserve = normalized.get("preserve_repair_companion") is True
+    if preserve_repair_companion not in (("true",) if preserve else ("", "false")):
+        raise ValueError(
+            "repair companion preservation differs from the selected request"
+        )
     requested = normalized.get("repair_mode")
     expected = requested or (
         "full_artifact"
@@ -1725,11 +1895,14 @@ def repair_execution_metadata(
         "true" if expected == "tests_only" else "false"
     ):
         raise ValueError("repair execution mode differs from the selected request")
-    return {
+    result = {
         "requested_mode": requested or "legacy_inference",
         "mode": mode,
         "tests_only": expected == "tests_only",
     }
+    if preserve:
+        result["preserve_repair_companion"] = True
+    return result
 
 
 def parse_source_bundle(
@@ -4640,7 +4813,9 @@ def authorized_changed_paths(
                 )
         is_reviewed_repair = tool == "axiom-encode apply-reviewed-repair"
         if is_reviewed_repair:
-            from .reviewed_repair_patch import verify_manifest_reconstruction
+            from axiom_encode.reviewed_repair_patch import (
+                verify_manifest_reconstruction,
+            )
 
             if backend is not None:
                 raise ValueError("reviewed repair cannot claim a model backend")
@@ -6254,6 +6429,7 @@ def main() -> None:
                     os.environ["REPAIR_RUN_ID"],
                     os.environ.get("REPAIR_MODE", ""),
                     os.environ.get("REPAIR_TESTS_ONLY", ""),
+                    os.environ.get("PRESERVE_REPAIR_COMPANION", ""),
                 )
             if os.environ.get("REPAIR_RUN_ID"):
                 resolved["execution"] = repair_execution_metadata(
@@ -6261,6 +6437,7 @@ def main() -> None:
                     os.environ["REPAIR_RUN_ID"],
                     str(resolved["mode"]),
                     "true" if resolved["tests_only"] else "false",
+                    "true" if resolved.get("preserve_repair_companion") else "false",
                 )
             print(json.dumps(resolved, separators=(",", ":"), sort_keys=True))
         elif args.command == "validate-source-add-targets":

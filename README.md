@@ -238,6 +238,17 @@ uv run axiom-encode encode us/statute/26/1 \
 
 The three values are the public keys in the repository's Actions variables of
 the same names; the encoder never reads them from the environment itself.
+
+An `encode` without `--apply` leaves a candidate that a reviewed-candidate
+promotion signs as it is. So the encoder binds it before validation and review:
+it sets `module.source_verification.corpus_citation_path` and `source_sha256`
+to the resolver's attested values by a minimal text edit (only those lines; no
+YAML re-dump) and prints `source_binding=bound`. A candidate it cannot bind (it
+names another source, or the block is in flow style or uses anchors) fails the
+try and ends with `outcome=source_unbound`; it is not a clean candidate. The
+prompt is unchanged: the model does not have to copy the digest. Bind an older
+candidate with `axiom-encode bind-source-verification --expect-source-sha256`
+([docs/reviewed-pr-promotion.md](docs/reviewed-pr-promotion.md)).
 This run conveys no signing capability. It refuses `--apply`, and it refuses
 to start when a signing broker is attached, `AXIOM_ENCODE_TRUSTED_RUNTIME=1` is
 set, or it runs in CI (`GITHUB_ACTIONS=true` or `CI` set). Without a broker and without these keys, `encode` stops with
@@ -331,6 +342,34 @@ action; live RuleSpec changes should come from a new encode run. When
 `--apply` validates and applies cleanly, the final outcome is successful even
 if standalone validation failed before the generated file was checked in the
 policy-repo overlay, and no repair manifest is written.
+
+When a generated `source:` or `excerpt:` value has an unquoted `:` that YAML
+rejects, the eval-time repair puts that one value in quotes and the eval result
+records it. `auto_repaired_unquoted_source_scalars` lists each quoted line (for
+example `excerpt:102`, the line number when the encoder quoted it) and
+`generated_output_repaired_by_encoder` is `true`. The two fields are set
+together, and both are absent when the repair did not run.
+`generated_output_sha256` is then the digest of the repaired file. The encode
+outcome (`encoding_runs.outcome_json` in the local database, `outcome` in the
+synced table) copies both fields. The `--apply` repair of
+the same class writes its own lines under the same outcome key, without the
+flag. Signed eval-suite verdict evidence includes both fields of the eval
+result, so a persisted result whose record was deleted or changed fails suite
+admission.
+
+The record covers the edits of one invocation only. It does not follow the
+file. A retry that keeps or overlays an earlier attempt's RuleSpec file (a
+tests-only repair, an accepted `--repair-candidate-root` candidate, a repair
+overlay) starts with no entries, although the file can hold quotes that the
+earlier attempt added. A repair-overlay retry parses the model's new output
+before this repair runs, so there the repair does not quote that output: an
+unquoted `:` fails the overlay and the retained candidate is restored. An eval suite never retains a candidate, so the record
+of a suite result covers every quote that this repair added to its file. Absent
+fields mean only that this repair did not run; other deterministic repairs do
+not set them. The result keeps no copy of the text before the repair. The
+`claude` and `openai` traces hold the model's response text and the `codex`
+trace holds its event stream. The `claude-api` trace is metadata only, so a
+`claude-api` run keeps no pre-repair text.
 
 ## Applying generated RuleSpec
 
@@ -522,7 +561,7 @@ new immutable release.
 
 RuleSpec modules ground to legal text through exactly one
 `module.source_verification.corpus_citation_path`. The block accepts only that
-singular path and an optional `source_sha256` pin — the SHA-256 hex
+singular path and a `source_sha256` pin (written by `encode`; a module without it cannot be promoted) — the SHA-256 hex
 digest of the full stored corpus provision body that supplied the encoding
 source — plus
 in-content `module.encoding_provenance` (`encoder`, `model`, `run_id`,
@@ -607,6 +646,76 @@ validation, proof checking, staleness, and oracle corpus inspection all use the
 same release-aware resolver. Metadata-only parent nodes are composed from their
 unambiguous active descendants; child requests resolved from a stored parent
 pin the complete parent body so any parent-body change flips staleness red.
+
+Modules without a `source_sha256` pin can be checked by their proof-atom
+excerpts instead. This is a report mode; it changes no gate:
+
+```bash
+axiom-encode check-source-staleness \
+  --rulespec-root ~/TheAxiomFoundation/rulespec-us \
+  --corpus-path ~/TheAxiomFoundation/axiom-corpus \
+  --excerpts --report-json staleness.json
+```
+
+Pinned modules still get the hash check. For every unpinned module, each
+rule proof-atom `excerpt`/`quote` is tested against the text the pinned
+release serves for its `corpus_citation_path`, with the resolver and excerpt
+test that proof validation uses:
+
+- `found`: the validator would accept the excerpt today.
+- `not_found`: it would not. The report adds `nearest_text` (the closest
+  stretch of current text, at most 40 words, searched around the excerpt's
+  rarest words, with a full scan when that finds nothing close) and these labels:
+  - `number_changed`: a piece of the excerpt (split at `;` and `...`)
+    aligns with the source on its words, and one of its amounts is absent,
+    at the same place, from every occurrence of the piece's words
+    (`number_changes` lists the excerpt and source amounts). An amount
+    printed elsewhere in the unit (another row, a history sentence, another
+    limit) does not count. Amounts are typed: money (`$132`; a bare number in a table
+    cell counts as money), percent (`185%` equals `185 percent`) and other
+    quantities. Dates, years, times, citations, section references
+    (`3211(a)`, `273.10`), list markers (`(1)`), codes and labels (`U-5`,
+    `Fee Level 6 (L6)`) and numbers after words such as "section" or
+    "heading" are never compared. Numbers between source words (PDF line
+    numbers, footnote marks) do not break the alignment, up to three leading
+    label words may be dropped, and at the edges of a piece amounts are read
+    in order from the words, so no value comes from the next column.
+  - `number_changed_low_confidence`: the same, for an excerpt with a `...`
+    gap.
+  - `loose_match`: the excerpt is present once case, quotation marks,
+    dashes, soft hyphens, line structure and `...` gaps are ignored, so the
+    finding is about quoting, not text that is gone.
+- `unresolved`: the citation path no longer resolves in the release.
+
+For `found` excerpts the report lists, under `found_annotations`, amounts
+printed elsewhere in the same record with the excerpt's words
+(`other_amounts`) and the amount that directly follows an excerpt that ends
+on a word (`following_number`).
+
+Not detected: a unit that keeps the old sentence and states the new limit in
+other words ("Effective March 1, 2026, the limit is 200 percent"); an excerpt
+that ends before a number that changed (the report shows that number as
+`following_number` but does not compare it with the rule's value); a change in
+a date, year or citation; and an old amount that another occurrence of the
+same words still prints at the same place.
+
+How to read a flag: `number_changed` means the quoted text and the corpus
+text disagree, not that the rule is wrong. Check the official source and
+place each flag in one class:
+
+- rule value wrong: the source changed or was always different; re-encode.
+- missing dated version: the old value was right until a date; add a dated
+  version.
+- corpus text wrong: the corpus serves an old or wrong document; fix the
+  corpus, keep the rule.
+- report mismatch: the texts agree; the report aligned the wrong place.
+
+A candidate file the scan refuses is listed under `scan_refusals` and the scan
+continues. The command exits `0` when the report was produced, `1` with
+`--strict` when there is any stale pin, excerpt finding or refused file, and
+`2` when no report could be produced. Without a signing broker, pass the
+verification-only release key with `--corpus-release-public-key` (and any
+`--corpus-release-retired-public-key`).
 
 `axiom_encode.source_hash` exposes release-bound building blocks for stamping
 at encode time:

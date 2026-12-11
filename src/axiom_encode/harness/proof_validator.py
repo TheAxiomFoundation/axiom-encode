@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import re
 import unicodedata
 from array import array
@@ -72,6 +73,9 @@ PROOF_ATOM_KINDS = frozenset(
     }
 )
 POLICY_RULE_KINDS = frozenset({"derived", "derived_relation", "parameter"})
+#: The ``source`` fields of a proof atom whose text is authenticated against
+#: the cited corpus provision.
+PROOF_SOURCE_EVIDENCE_FIELDS = ("excerpt", "quote")
 _MISSING_INTERPRETATION_ID = object()
 
 
@@ -751,6 +755,36 @@ def _module_requires_proofs(module: Any) -> bool:
     return False
 
 
+def proof_source_evidence_texts(source: object) -> tuple[tuple[str, str], ...]:
+    """``(field, text)`` for each evidence text of a proof atom ``source``.
+
+    The one reader of the evidence spellings: proof validation authenticates
+    exactly these texts, and a check that reads proof evidence reads the same.
+    """
+    if not isinstance(source, Mapping):
+        return ()
+    return tuple(
+        (field, text.strip())
+        for field in PROOF_SOURCE_EVIDENCE_FIELDS
+        if isinstance(text := source.get(field), str) and text.strip()
+    )
+
+
+def rule_proof_atoms(rule: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
+    """The rule-level proof atoms that proof validation authenticates.
+
+    ``rules[].metadata.proof.atoms``, or ``rules[].proof.atoms`` when the rule
+    has no ``metadata.proof`` mapping (the precedence of ``_rule_proof``).
+    """
+    proof = _rule_proof(rule) if isinstance(rule, dict) else None
+    atoms = proof.get("atoms") if proof is not None else None
+    return tuple(
+        atom
+        for atom in (atoms if isinstance(atoms, list) else ())
+        if isinstance(atom, dict)
+    )
+
+
 def _rule_proof(rule: dict[str, Any]) -> dict[str, Any] | None:
     metadata = rule.get("metadata")
     if isinstance(metadata, dict) and isinstance(metadata.get("proof"), dict):
@@ -971,11 +1005,7 @@ def _validate_source_proof_atom(
                 "corpus.provisions."
             )
         else:
-            for field in ("excerpt", "quote"):
-                evidence_text = source.get(field)
-                if not isinstance(evidence_text, str) or not evidence_text.strip():
-                    continue
-                evidence_text = evidence_text.strip()
+            for field, evidence_text in proof_source_evidence_texts(source):
                 # The excerpt must quote the source as printed. A spelling
                 # that only matches typographically is not accepted here;
                 # the generated-artifact repair rewrites it to the printed
@@ -1169,6 +1199,17 @@ def _source_contains_proof_evidence(
         ):
             return True
     return False
+
+
+def source_contains_proof_evidence(*, source_text: str, evidence_text: str) -> bool:
+    """Public name of the excerpt test proof validation applies.
+
+    Callers outside validation (the source-staleness report) use this so an
+    excerpt is judged exactly as ``proof:source-evidence/not-found`` judges it.
+    """
+    return _source_contains_proof_evidence(
+        source_text=source_text, evidence_text=evidence_text
+    )
 
 
 def _located_proof_evidence(*, source_text: str, evidence_text: str) -> tuple[str, ...]:
@@ -3013,7 +3054,7 @@ def _source_flattened_roman_coordinate_occurrences(
             roman_sequence_established = True
         record_offset += len(record) + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
     occurrences.extend(
-        _source_flattened_alpha_numeric_roman_coordinate_occurrences(source_text)
+        _source_flattened_roman_occurrences_with_direct_lists(source_text)
     )
     return list(dict.fromkeys(occurrences))
 
@@ -3219,6 +3260,511 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
                 next_alpha = ""
         record_offset += len(record) + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
     return occurrences
+
+
+def _source_flattened_roman_occurrences_with_direct_lists(
+    source_text: str,
+) -> list[tuple[tuple[str, ...], str, int]]:
+    """The flat federal pass, with a direct Roman list on listed records only.
+
+    Every source runs
+    :func:`_source_flattened_alpha_numeric_roman_coordinate_occurrences`,
+    unchanged, except the records listed in ``_FLAT_DIRECT_ROMAN_LIST_RECORDS``
+    inside an exact ``str``. A ``str`` subclass can override ``split`` and its
+    records' methods, so it goes to that function untouched, which calls the
+    same methods in the same order as it does without the list. An exact
+    ``str`` with no listed record goes there whole. One with a listed record
+    is split here: each listed record runs
+    :func:`_flat_direct_roman_list_record_occurrences` and every other record
+    runs the unchanged pass on its own. That pass resets its state at every
+    record, so each record's owners are the ones it gets in the whole source.
+    """
+    if type(source_text) is not str:
+        return _source_flattened_alpha_numeric_roman_coordinate_occurrences(source_text)
+    records = str.split(source_text, PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    listed = [_flat_direct_roman_list_record_is_listed(record) for record in records]
+    if not any(listed):
+        return _source_flattened_alpha_numeric_roman_coordinate_occurrences(source_text)
+    occurrences: list[tuple[tuple[str, ...], str, int]] = []
+    record_offset = 0
+    for record, record_is_listed in zip(records, listed, strict=True):
+        record_occurrences = (
+            _flat_direct_roman_list_record_occurrences(record)
+            if record_is_listed
+            else _source_flattened_alpha_numeric_roman_coordinate_occurrences(record)
+        )
+        occurrences.extend(
+            (chain, marker, record_offset + start)
+            for chain, marker, start in record_occurrences
+        )
+        record_offset += len(record) + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    return occurrences
+
+
+def _flat_direct_roman_list_record_occurrences(
+    record: str,
+) -> list[tuple[tuple[str, ...], str, int]]:
+    """Run the flat pass on one listed record, with its direct Roman list.
+
+    This is the pass in
+    :func:`_source_flattened_alpha_numeric_roman_coordinate_occurrences` for a
+    single record, plus a direct Roman list: Roman items printed directly
+    under an alpha paragraph, as 42 CFR 435.554(a) prints (i)-(iv) under (a).
+    Offsets are relative to the record. It runs only on a record listed in
+    ``_FLAT_DIRECT_ROMAN_LIST_RECORDS``.
+    """
+    if not _flat_direct_roman_list_record_is_listed(record):
+        raise ValueError("only a listed record can open a direct Roman list")
+    flat_coordinate_token = rf"(?:{_STRUCTURAL_COORDINATE_TOKEN}|[A-Z])"
+    header_pattern = re.compile(
+        r"(?m)^(?P<indent>[ \t]*)(?P<bundle>"
+        rf"(?:\({flat_coordinate_token}\)[ \t]*)+"
+        r")"
+    )
+    coordinate_pattern = re.compile(rf"\((?P<value>{flat_coordinate_token})\)")
+    occurrences: list[tuple[tuple[str, ...], str, int]] = []
+    headers = list(header_pattern.finditer(record))
+    baseline_indent = min(
+        (len(header.group("indent").expandtabs(2)) for header in headers),
+        default=None,
+    )
+    baseline_headers = [
+        header
+        for header in headers
+        if baseline_indent is not None
+        and len(header.group("indent").expandtabs(2)) == baseline_indent
+    ]
+    header_position = {header.start(): index for index, header in enumerate(headers)}
+    alpha_prefix_length = 0
+    # Only the bare, sequential alpha headers at the start of a
+    # record can introduce a direct Roman list.
+    for header in headers:
+        if (
+            alpha_prefix_length >= 26
+            or header.group("bundle").strip()
+            != f"({chr(ord('a') + alpha_prefix_length)})"
+            or len(header.group("indent").expandtabs(2)) != baseline_indent
+            or not _flat_header_starts_sentence(record, header.start("bundle"))
+        ):
+            break
+        alpha_prefix_length += 1
+    direct_list_record = (
+        alpha_prefix_length > 0
+        and _flat_direct_list_allows_record_prefix(record[: headers[0].start()])
+        and all(
+            _flat_header_has_sentence_text(record, header)
+            for header in baseline_headers
+        )
+    )
+    alpha_parent: str | None = None
+    alpha_header: re.Match[str] | None = None
+    next_alpha = "a"
+    current_chain: tuple[str, ...] | None = None
+    direct_list_start: int | None = None
+    direct_list_opened = False
+    next_roman_value = 1
+    roman_sequence_established = False
+    alpha_sequence_started = False
+    leading_numeric_owner_seen = False
+    suspended_chain: tuple[str, ...] | None = None
+    suspended_next_roman_value = 1
+    suspended_chain_tainted = False
+    for header_index, header in enumerate(baseline_headers):
+        tokens = [
+            match.group("value")
+            for match in coordinate_pattern.finditer(header.group("bundle"))
+        ]
+        token = tokens[0] if len(tokens) == 1 else ""
+        roman_value = (
+            _canonical_roman_value(token)
+            if re.fullmatch(r"[ivxlcdmIVXLCDM]+", token) is not None
+            else None
+        )
+        if direct_list_start is not None and (
+            header_position[header.start()]
+            != header_position[baseline_headers[header_index - 1].start()] + 1
+            or _FLAT_POSSIBLE_OUTLINE_HEADER.search(
+                record,
+                baseline_headers[header_index - 1].end("bundle"),
+                header.start(),
+            )
+            is not None
+            or not _flat_direct_list_accepts_header(
+                record, header, token, roman_value, next_alpha, next_roman_value
+            )
+        ):
+            # Discard tentative owners and prevent later alpha transitions.
+            # An unexpected header can mean the entire list was embedded.
+            del occurrences[direct_list_start:]
+            direct_list_start = None
+            alpha_parent = None
+            next_alpha = ""
+            current_chain = None
+            suspended_chain = None
+            suspended_chain_tainted = False
+            roman_sequence_established = False
+            continue
+        if not token:
+            if suspended_chain is not None:
+                suspended_chain_tainted = True
+            alpha_parent = None
+            current_chain = None
+            roman_sequence_established = False
+            continue
+        successor = (
+            baseline_headers[header_index + 1]
+            if header_index + 1 < len(baseline_headers)
+            else None
+        )
+        successor_tokens = (
+            [
+                match.group("value")
+                for match in coordinate_pattern.finditer(successor.group("bundle"))
+            ]
+            if successor is not None
+            else []
+        )
+        successor_roman_value = (
+            _canonical_roman_value(successor_tokens[0])
+            if len(successor_tokens) == 1
+            and re.fullmatch(r"[ivxlcdmIVXLCDM]+", successor_tokens[0]) is not None
+            else None
+        )
+        successor_is_numeric = (
+            len(successor_tokens) == 1 and successor_tokens[0].isdigit()
+        )
+        successor_is_expected_alpha = (
+            len(successor_tokens) == 1
+            and len(successor_tokens[0]) == 1
+            and successor_tokens[0] == next_alpha
+        )
+        ambiguous_single_letter = len(token) == 1 and token.islower()
+        successor_is_next_alpha_after_token = (
+            len(successor_tokens) == 1
+            and len(successor_tokens[0]) == 1
+            and ambiguous_single_letter
+            and successor_tokens[0] == chr(ord(token) + 1)
+        )
+        successor_is_upper_alpha = (
+            len(successor_tokens) == 1
+            and len(successor_tokens[0]) == 1
+            and successor_tokens[0].isupper()
+        )
+        uppercase_roman_transition = (
+            token.isupper()
+            and current_chain is not None
+            and roman_value == next_roman_value
+            and (
+                len(token) > 1
+                or successor_roman_value == roman_value + 1
+                or successor_is_numeric
+                or successor_is_expected_alpha
+                or successor_is_upper_alpha
+                or not successor_tokens
+            )
+        )
+        if token.isupper() and not uppercase_roman_transition:
+            if current_chain is not None and suspended_chain is None:
+                suspended_chain = current_chain
+                suspended_next_roman_value = next_roman_value
+                suspended_chain_tainted = False
+            current_chain = None
+            roman_sequence_established = False
+            continue
+        if suspended_chain is not None and token.isdigit():
+            suspended_chain_tainted = True
+            current_chain = None
+            roman_sequence_established = False
+            continue
+        if suspended_chain is not None and roman_value is not None:
+            if (
+                not suspended_chain_tainted
+                and roman_value == suspended_next_roman_value
+            ):
+                current_chain = suspended_chain
+                next_roman_value = suspended_next_roman_value
+            suspended_chain = None
+            suspended_chain_tainted = False
+        alpha_transition = (
+            ambiguous_single_letter
+            and token == next_alpha
+            and not (leading_numeric_owner_seen and not alpha_sequence_started)
+            and (
+                successor_is_numeric
+                or current_chain is None
+                or roman_value != next_roman_value
+                or successor_is_next_alpha_after_token
+            )
+        )
+        roman_transition = (
+            current_chain is not None
+            and roman_value == next_roman_value
+            and not alpha_transition
+            and (
+                token != next_alpha
+                or successor_roman_value == roman_value + 1
+                or successor_is_numeric
+                or successor_is_upper_alpha
+            )
+            and (
+                not ambiguous_single_letter
+                or roman_sequence_established
+                or successor_roman_value == roman_value + 1
+                or successor_is_numeric
+                or successor_is_expected_alpha
+                or successor_is_upper_alpha
+                or not successor_tokens
+            )
+        )
+        if alpha_transition:
+            alpha_parent = token
+            alpha_header = header
+            next_alpha = chr(ord(token) + 1)
+            if direct_list_opened and not _flat_direct_list_header_starts_sentence(
+                record, header
+            ):
+                # A wrapped reference can begin with uppercase text. A
+                # direct list must not make it reachable as an alpha owner.
+                alpha_parent = None
+                next_alpha = ""
+            direct_list_start = None
+            suspended_chain = None
+            suspended_chain_tainted = False
+            alpha_sequence_started = True
+            current_chain = None
+            next_roman_value = 1
+            roman_sequence_established = False
+            continue
+        if token.isdigit():
+            if alpha_parent is None and not alpha_sequence_started:
+                leading_numeric_owner_seen = True
+            current_chain = (alpha_parent, token) if alpha_parent is not None else None
+            next_roman_value = 1
+            roman_sequence_established = False
+            continue
+        if roman_transition:
+            occurrences.append(
+                (
+                    current_chain,
+                    _canonical_roman_marker(roman_value),
+                    header.start("bundle"),
+                )
+            )
+            next_roman_value = roman_value + 1
+            roman_sequence_established = True
+            continue
+        if (
+            direct_list_record
+            and alpha_parent is not None
+            and alpha_header is not None
+            and current_chain is None
+            and suspended_chain is None
+            and token == "i"
+            and successor is not None
+            and successor_tokens == ["ii"]
+            and header_position[successor.start()]
+            == header_position[header.start()] + 1
+            and _flat_direct_list_header_starts_sentence(record, successor)
+            and header_position[alpha_header.start()] < alpha_prefix_length
+            and header_position[header.start()]
+            == header_position[alpha_header.start()] + 1
+            and _flat_direct_list_has_introducer(
+                record, headers[0], alpha_header, header
+            )
+            and not _flat_text_has_marker_outside_alpha_prefix(
+                record, headers, header_position[header.start()]
+            )
+        ):
+            # 42 CFR 435.554(a) lists Roman items directly under (a).
+            # Keep their owners tentative until the list ends cleanly.
+            current_chain = (alpha_parent,)
+            direct_list_start = len(occurrences)
+            direct_list_opened = True
+            occurrences.append(
+                (
+                    current_chain,
+                    _canonical_roman_marker(roman_value),
+                    header.start("bundle"),
+                )
+            )
+            next_roman_value = roman_value + 1
+            roman_sequence_established = True
+            continue
+        alpha_parent = None
+        current_chain = None
+        suspended_chain = None
+        suspended_chain_tainted = False
+        roman_sequence_established = False
+        if ambiguous_single_letter:
+            next_alpha = ""
+    if direct_list_start is not None and _FLAT_POSSIBLE_OUTLINE_HEADER.search(
+        record, baseline_headers[-1].end("bundle")
+    ):
+        del occurrences[direct_list_start:]
+    return occurrences
+
+
+# Flat regulation records whose Roman items sit directly under an alpha
+# paragraph, as 42 CFR 435.554(a) lists (i)-(iv) under its "Caretaker
+# relative" definition. Each entry pairs the SHA-256 of the exact UTF-8 record
+# the validator receives with its length in characters. Only these records can
+# open a direct Roman list; a record with any other bytes, including one
+# character changed, gets the owners the pass assigns without it. A tuple of
+# string and integer pairs has no mutable part to reach, through
+# gc.get_referents or otherwise. tests/test_flat_direct_roman_list_gate.py
+# pins the listed record's owners to eCFR's paragraph hierarchy. If a second
+# source needs this path, revisit the design rather than lengthen this list
+# (axiom-encode#2365).
+_FLAT_DIRECT_ROMAN_LIST_RECORDS: tuple[tuple[str, int], ...] = (
+    # us/regulation/42/435/554 in axiom-corpus version
+    # 2026-06-29-cms-2454-ifc-42-cfr-435-community-engagement-corrected-
+    # r2026-07-24-self-contained-r2026-11-26-fr-page-markers, signed and
+    # locked in TheAxiomFoundation/axiom-corpus#1018.
+    ("1edf90a97135cdf21fb051c3cf55fbebff88b892480e70e0e601243e658e5751", 8649),
+)
+
+
+def _flat_direct_roman_list_record_is_listed(record: str) -> bool:
+    """Whether ``record`` is exactly one of the listed records.
+
+    Only an exact ``str`` qualifies. A subclass can override ``encode`` or
+    ``__len__``, so its hash need not cover the text the patterns read.
+    """
+    if type(record) is not str:
+        return False
+    length = str.__len__(record)
+    if all(length != listed for _digest, listed in _FLAT_DIRECT_ROMAN_LIST_RECORDS):
+        return False
+    # surrogatepass keeps the hash from raising on text main accepts.
+    digest = hashlib.sha256(str.encode(record, "utf-8", "surrogatepass")).hexdigest()
+    return (digest, length) in _FLAT_DIRECT_ROMAN_LIST_RECORDS
+
+
+# Any short parenthesized token: a structural marker or a citation to one.
+_FLAT_INLINE_MARKER = re.compile(r"\([ \t]*[^()\s]{1,8}[ \t]*\)")
+_FLAT_SENTENCE_END_CHARACTERS = ".:;-\u2013\u2014"
+_FLAT_CLOSING_QUOTE_CHARACTERS = "\"'\u2019\u201d"
+_FLAT_OPENING_QUOTE_CHARACTERS = "\"'\u2018\u201c"
+_FLAT_CURLY_DOUBLE_QUOTE = re.compile("[“”]")
+_FLAT_LIST_INTRODUCER_ENDINGS = (":", "—", "-")
+# Dotted and spaced coordinates can mark an intervening outline level even
+# though the flat parser cannot assign owners to them.
+_FLAT_POSSIBLE_OUTLINE_HEADER = re.compile(
+    rf"(?m)^[ \t]*(?:(?:{_STRUCTURAL_COORDINATE_TOKEN}|[A-Z])[.)](?=[ \t]|$)"
+    rf"|\([ \t]*(?:{_STRUCTURAL_COORDINATE_TOKEN}|[A-Z])[ \t]*\))"
+)
+
+
+def _flat_header_starts_sentence(
+    record: str, start: int, *, blank_line_starts_sentence: bool = True
+) -> bool:
+    """Whether a line-leading marker at ``start`` opens a new paragraph.
+
+    It does when it begins the record, follows a blank line, or follows
+    sentence-final punctuation (a closing quote may intervene). A marker
+    after any other text may be a wrapped cross-reference such as
+    "paragraph\n(b) of this section".
+    """
+    index = start - 1
+    newlines = 0
+    while index >= 0 and record[index].isspace():
+        newlines += record[index] == "\n"
+        index -= 1
+    if index < 0 or (blank_line_starts_sentence and newlines >= 2):
+        return True
+    while index >= 0 and record[index] in _FLAT_CLOSING_QUOTE_CHARACTERS:
+        index -= 1
+    return index >= 0 and record[index] in _FLAT_SENTENCE_END_CHARACTERS
+
+
+def _flat_header_has_sentence_text(record: str, header: re.Match[str]) -> bool:
+    first = record[header.end("bundle") : header.end("bundle") + 1]
+    return bool(first) and (
+        first.isupper() or first.isdigit() or first in _FLAT_OPENING_QUOTE_CHARACTERS
+    )
+
+
+def _flat_direct_list_allows_record_prefix(prefix: str) -> bool:
+    lines = prefix.strip().splitlines()
+    return not lines or (len(lines) == 1 and lines[0].startswith(("Sec.", "§")))
+
+
+def _flat_direct_list_has_introducer(
+    record: str, first_header: re.Match[str], alpha: re.Match[str], roman: re.Match[str]
+) -> bool:
+    if _FLAT_POSSIBLE_OUTLINE_HEADER.search(record, alpha.end("bundle"), roman.start()):
+        return False
+    lines = record[alpha.end("bundle") : roman.start()].splitlines()
+    if not lines:
+        return False
+    if any(not line.strip() for line in lines):
+        # The headed eCFR paragraph-per-block shape inserts a blank between
+        # every line in the record. Require each block of the introduction to
+        # lead into the next one, as the definitions in 435.554(a) do.
+        blocks = record.strip().splitlines()
+        if (
+            not record[: first_header.start()].strip()
+            or not all(line.strip() for line in blocks[::2])
+            or any(blocks[1::2])
+            or not all(
+                line.rstrip().endswith(_FLAT_LIST_INTRODUCER_ENDINGS)
+                for line in lines[::2]
+            )
+        ):
+            return False
+    elif not lines[-1].rstrip().endswith(_FLAT_LIST_INTRODUCER_ENDINGS):
+        return False
+    curly_depth = 0
+    for quote in _FLAT_CURLY_DOUBLE_QUOTE.finditer(record, 0, roman.start()):
+        curly_depth = curly_depth + 1 if quote[0] == "“" else max(0, curly_depth - 1)
+    return curly_depth == 0 and record.count('"', 0, roman.start()) % 2 == 0
+
+
+def _flat_direct_list_header_starts_sentence(
+    record: str, header: re.Match[str]
+) -> bool:
+    return _flat_header_has_sentence_text(
+        record, header
+    ) and _flat_header_starts_sentence(
+        record, header.start("bundle"), blank_line_starts_sentence=False
+    )
+
+
+def _flat_direct_list_accepts_header(
+    record: str,
+    header: re.Match[str],
+    token: str,
+    roman_value: int | None,
+    next_alpha: str,
+    next_roman: int,
+) -> bool:
+    if not token.islower() or not _flat_direct_list_header_starts_sentence(
+        record, header
+    ):
+        return False
+    # A marker that could be either the next Roman item or the next alpha
+    # sibling, such as (v) under (u), leaves both possibilities unresolved.
+    return (token == next_alpha) != (roman_value == next_roman)
+
+
+def _flat_text_has_marker_outside_alpha_prefix(
+    record: str, headers: list[re.Match[str]], roman_position: int
+) -> bool:
+    """Whether any marker precedes ``headers[roman_position]`` in its prose.
+
+    Only the line-leading bundles of the headers before it are exempt.
+    """
+    text_start = 0
+    for header in headers[:roman_position]:
+        if _FLAT_INLINE_MARKER.search(record, text_start, header.start("bundle")):
+            return True
+        text_start = header.end("bundle")
+    return (
+        _FLAT_INLINE_MARKER.search(
+            record, text_start, headers[roman_position].start("bundle")
+        )
+        is not None
+    )
 
 
 def _source_text_is_exact_evidence_scalar(

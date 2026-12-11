@@ -49,6 +49,12 @@ every path inside the bundle it came from.
 Only ``analyze_complete_source_unit`` runs. Compilation, companion-test
 execution, oracles, proof-excerpt checks, reviewers and signing are out of
 scope; see ``docs/us-replay-benchmark.md``.
+
+A finding of a check declared ``enforcement="advisory"`` (see
+``axiom_encode.checks``) does not refuse a candidate in the CI validator, so
+the replay keeps it apart: a row's ``issues`` are its blocking findings and
+decide clean or refused, and ``advisory`` lists the advisory ones. The snapshot
+pins both.
 """
 
 from __future__ import annotations
@@ -459,9 +465,13 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
     deferral providers and same-act aliases from the source metadata.
     """
 
+    from axiom_encode.checks import partition_by_enforcement
     from axiom_encode.harness.source_completeness import (
         analyze_complete_source_unit,
         collect_artifact_numeric_bindings,
+    )
+    from axiom_encode.harness.start_date_evidence import (
+        start_date_evidence_from_metadata,
     )
     from axiom_encode.harness.validator_pipeline import (
         _authenticated_same_act_aliases_from_metadata,
@@ -521,12 +531,26 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
             imported_symbol_contents=bindings,
             resolved_dependency_outputs=deferral_outputs,
             authenticated_same_act_aliases=aliases,
+            # A fixture records no amendment documents, so the replay reads
+            # the start-date check as a run without amendment context.
+            start_date_evidence=start_date_evidence_from_metadata(
+                dict(case.source_metadata) if case.source_metadata else None
+            ),
         )
     except Exception as exc:  # report, never hide
-        result.update(issues=[], rules={}, error=f"{type(exc).__name__}: {exc}"[:500])
+        result.update(
+            issues=[],
+            advisory=[],
+            rules={},
+            error=f"{type(exc).__name__}: {exc}"[:500],
+        )
         return result
-    issues = list(analysis.issues)
-    result.update(issues=issues, rules=rule_counts(issues), error=None)
+    # As in the CI validator: only what is positively advisory leaves the
+    # blocking list.
+    issues, advisory = partition_by_enforcement(analysis.issues)
+    result.update(
+        issues=issues, advisory=advisory, rules=rule_counts(issues), error=None
+    )
     return result
 
 
@@ -773,8 +797,18 @@ def discover_bundle_modules(path: Path) -> list[BundleModule]:
     return found
 
 
-def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | None]:
-    """Map ``prefix:path`` keys to workspace-relative context files."""
+def _bundle_context_map(
+    module: BundleModule,
+) -> tuple[dict[str, tuple[str, str]], str | None]:
+    """Map ``prefix:path`` keys to ``(bundle path, fixture path)`` pairs.
+
+    Visible context files come first. A file that the context budget withheld
+    from the prompt (replaced by an interface view, or dropped) is read from
+    the bundle's ``withheld-context`` copy, so replay sees the same providers
+    as production validation. A bundle that records a withheld file without
+    its real bytes is refused: a replay without the provider would report
+    findings that production validation does not have.
+    """
 
     root = module.bundle_root
     manifest_path = f"{module.workspace}/context-manifest.json"
@@ -789,7 +823,7 @@ def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | Non
     context_files = manifest.get("context_files", [])
     if not isinstance(context_files, list):
         raise ValueError("context-manifest.json context_files is not a list")
-    mapping: dict[str, str] = {}
+    mapping: dict[str, tuple[str, str]] = {}
     for item in context_files:
         if not isinstance(item, dict):
             continue
@@ -803,7 +837,47 @@ def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | Non
             continue
         key = _context_key(import_path, policy_prefix)
         if key is not None:
-            mapping.setdefault(key, f"{module.workspace}/{workspace_path}")
+            mapping.setdefault(
+                key, (f"{module.workspace}/{workspace_path}", workspace_path)
+            )
+    budget = manifest.get("context_budget")
+    if budget is None:
+        return mapping, policy_prefix
+    if not isinstance(budget, dict):
+        raise ValueError("context-manifest.json context_budget is not an object")
+    withheld = budget.get("withheld", [])
+    if not isinstance(withheld, list) or not all(
+        isinstance(record, dict) for record in withheld
+    ):
+        raise ValueError(
+            "context-manifest.json context_budget.withheld is not a list of objects"
+        )
+    withheld_root = PurePosixPath(module.workspace).parent / "withheld-context"
+    for record in withheld:
+        import_path = record.get("import_path")
+        workspace_path = record.get("workspace_path")
+        if not isinstance(import_path, str) or not isinstance(workspace_path, str):
+            continue
+        if not workspace_path.startswith("context/") or not workspace_path.endswith(
+            ".yaml"
+        ):
+            continue
+        key = _context_key(import_path, policy_prefix)
+        if key is None or key in mapping:
+            continue
+        relative = PurePosixPath(workspace_path)
+        bundle_path = withheld_root / relative
+        target = root.joinpath(*bundle_path.parts)
+        if (
+            any(part in {"", ".", ".."} for part in relative.parts)
+            or target.is_symlink()
+            or not target.is_file()
+        ):
+            raise ValueError(
+                "bundle lacks the real bytes of a withheld context file "
+                f"({workspace_path}); refusing a replay without its provider"
+            )
+        mapping[key] = (str(bundle_path), workspace_path)
     return mapping, policy_prefix
 
 
@@ -820,11 +894,12 @@ def _bundle_context_bytes(
     mapping, policy_prefix = _bundle_context_map(module)
     found: dict[str, tuple[str, bytes]] = {}
     for key in referenced_context_keys(candidate, policy_prefix):
-        relative = mapping.get(key)
-        if relative is not None:
+        entry = mapping.get(key)
+        if entry is not None:
+            bundle_path, fixture_path = entry
             found[key] = (
-                relative[len(module.workspace) + 1 :],
-                _read_inside(module.bundle_root, relative),
+                fixture_path,
+                _read_inside(module.bundle_root, bundle_path),
             )
             continue
         if rulespec_root is None:
@@ -1110,6 +1185,12 @@ def build_report(
         "clean": sum(1 for r in results if not r["issues"] and not r["error"]),
         "errors": sum(1 for r in results if r["error"]) + len(errors),
         "issues": sum(len(r["issues"]) for r in results),
+        "advisory": sum(len(r.get("advisory") or ()) for r in results),
+        "clean_with_advisory": sum(
+            1
+            for r in results
+            if not r["issues"] and not r["error"] and r.get("advisory")
+        ),
         "imports_resolved": sum(r["imports_resolved"] for r in results),
         "imports_unresolved": sum(len(r["imports_unresolved"]) for r in results),
         "deferral_providers_unresolved": sum(
@@ -1145,6 +1226,11 @@ def format_summary(report: Mapping[str, Any]) -> str:
         f"{summary['imports_unresolved']}; deferral providers unresolved "
         f"{summary['deferral_providers_unresolved']}",
     ]
+    if summary.get("advisory"):
+        lines.append(
+            f"advisory findings (not refusing): {summary['advisory']}; clean "
+            f"modules that carry one: {summary.get('clean_with_advisory', 0)}"
+        )
     for name, part in [
         *((split, summary.get("splits", {}).get(split)) for split in SPLITS),
         ("controls", summary.get("controls")),
@@ -1382,7 +1468,9 @@ def snapshot_from_report(
 ) -> dict[str, Any]:
     """The committed snapshot: every fixture's exact findings.
 
-    A replay error or a load error is never pinned; it fails the gate.
+    A replay error or a load error is never pinned; it fails the gate. A
+    fixture with advisory findings pins them under ``advisory_findings``; the
+    key (and the ``advisory`` total) is absent when there is none.
     """
 
     if report["context"] != CONTEXT_WORKSPACE:
@@ -1394,6 +1482,7 @@ def snapshot_from_report(
         )
     if any(r.get("split", VISIBLE) != VISIBLE for r in report["cases"]):
         raise ValueError("the committed snapshot pins visible fixtures only")
+    advisory_total = sum(len(r.get("advisory") or ()) for r in report["cases"])
     return {
         "schema": SNAPSHOT_SCHEMA,
         "context": report["context"],
@@ -1402,6 +1491,7 @@ def snapshot_from_report(
             "clean": report["summary"]["clean"],
             "issues": report["summary"]["issues"],
             "rules": report["summary"]["rules"],
+            **({"advisory": advisory_total} if advisory_total else {}),
         },
         "allowed_regressions": dict(sorted((allowed_regressions or {}).items())),
         "cases": {
@@ -1412,6 +1502,11 @@ def snapshot_from_report(
                 "rules": result["rules"],
                 "error": None,
                 "findings": sorted(result["issues"]),
+                **(
+                    {"advisory_findings": sorted(result["advisory"])}
+                    if result.get("advisory")
+                    else {}
+                ),
             }
             for result in sorted(report["cases"], key=lambda r: r["id"])
         },
@@ -1455,14 +1550,26 @@ def snapshot_drift(
         if result["error"]:
             lines.append(f"{case_id}: replay error {result['error']!r}")
             continue
-        old = collections.Counter(pinned[case_id].get("findings", []))
-        new = collections.Counter(result["issues"])
-        for sign, items in (("-", old - new), ("+", new - old)):
-            elements = sorted(items.elements())
-            for finding in elements[:limit]:
-                lines.append(f"{case_id} {sign} {finding}")
-            if len(elements) > limit:
-                lines.append(f"{case_id} {sign} ... {len(elements) - limit} more")
+        for label, old, new in (
+            (
+                "",
+                collections.Counter(pinned[case_id].get("findings", [])),
+                collections.Counter(result["issues"]),
+            ),
+            (
+                " advisory",
+                collections.Counter(pinned[case_id].get("advisory_findings", [])),
+                collections.Counter(result.get("advisory") or ()),
+            ),
+        ):
+            for sign, items in (("-", old - new), ("+", new - old)):
+                elements = sorted(items.elements())
+                for finding in elements[:limit]:
+                    lines.append(f"{case_id}{label} {sign} {finding}")
+                if len(elements) > limit:
+                    lines.append(
+                        f"{case_id}{label} {sign} ... {len(elements) - limit} more"
+                    )
         if bool(pinned[case_id].get("control")) != bool(result.get("control")):
             lines.append(f"{case_id}: control flag changed")
     return lines
@@ -1474,7 +1581,10 @@ def _guard_failures(
     """Guarded fixtures that this change refuses or removes, by case id.
 
     A guarded fixture is one that the base snapshot pins with no finding and
-    no error, or a control that the base snapshot does not pin.
+    no error, or a control that the base snapshot does not pin. A fixture
+    that is clean only because its findings are advisory is not guarded: the
+    replay did not accept it without a warning, so a later change may refuse
+    it again (the snapshot rewrite still shows that change).
     """
 
     base_cases = (
@@ -1484,7 +1594,10 @@ def _guard_failures(
     guarded = {
         case_id
         for case_id, row in base_cases.items()
-        if not row.get("issues") and not row.get("findings") and not row.get("error")
+        if not row.get("issues")
+        and not row.get("findings")
+        and not row.get("advisory_findings")
+        and not row.get("error")
     }
     guarded |= {
         case_id
