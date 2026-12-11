@@ -330,8 +330,9 @@ def lease(citation: str = "us-pa/statute/1") -> dict:
     [
         (None, "release", None),
         ("rate_limited", "release", None),
-        ("interrupted", "release", None),
-        ("infra_error", "release", None),
+        ("interrupted", "report", "blocked"),
+        ("infra_error", "report", "blocked"),
+        ("unrecorded", "report", "blocked"),
         ("clean_candidate", "report", "candidate"),
         ("refused", "report", "refused"),
         ("deferred_module", "report", "refused"),
@@ -548,9 +549,8 @@ class FakeRunner:
             result = self.results.get(citation, "clean_candidate")
             if result is None:
                 continue  # never started
-            (call.output_root / "units" / kit.slugify(citation) / "attempt-1").mkdir(
-                parents=True
-            )
+            folder = call.output_root / "workers" / "w1" / "units"
+            (folder / kit.slugify(citation) / "attempt-1").mkdir(parents=True)
             units.append(
                 {
                     "citation": citation,
@@ -561,6 +561,13 @@ class FakeRunner:
             )
         on_wait()
         (call.output_root / "summary.json").write_text(json.dumps({"units": units}))
+        rows = [
+            {"citation": u["citation"], "attempt": 1, "outcome": u["result"]}
+            for u in units
+        ]
+        (call.output_root / "results.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in rows)
+        )
         return 0
 
 
@@ -638,7 +645,15 @@ def test_a_lost_lease_is_not_reported(
     class Slow(FakeRunner):
         def __call__(self, call, on_wait, every):
             clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
-            # The first claim expired; another worker of the person takes it.
+            # The encode outlived its lease: the unit is blocked as attempted.
+            # The owner requeues it and another worker takes it.
+            [row] = [
+                r
+                for p in queue.status()["packages"]
+                for r in p["units"]
+                if r["state"] == "blocked"
+            ]
+            queue.report(row["citation"], "ready", person="owner")
             claim(queue, {"machine": "contrib-2", "person": "helper"}, count=1)
             return super().__call__(call, on_wait, every)
 
@@ -857,17 +872,18 @@ def test_the_real_runner_with_the_fake_encoder(tmp_path: Path, clock: Clock) -> 
 
 
 def test_a_pending_unit_is_an_attempt_only_when_it_reached_the_model() -> None:
-    limited = [
-        {"attempt": 1, "outcome": "rate_limited"},
-        {"attempt": 2, "outcome": "infra_error"},
-    ]
+    limited = [{"attempt": 1, "outcome": "rate_limited"}]
     assert kit.final_unit({"result": "pending"}, limited) is None
-    assert kit.final_unit(None, []) is None
-    reached = limited + [{"attempt": 3, "outcome": "timeout"}]
-    assert kit.final_unit({"result": "pending"}, reached)["result"] == "timeout"
+    assert kit.final_unit({"result": "rate_limited"}, limited) is None
+    assert kit.final_unit(None, [], started=False) is None
+    assert kit.final_unit(None, [])["result"] == "unrecorded"
+    later = limited + [{"attempt": 2, "outcome": "interrupted"}]
+    assert kit.final_unit({"result": "interrupted"}, later)["result"] == "interrupted"
+    infra = [{"attempt": 1, "outcome": "infra_error"}]
+    assert kit.final_unit({"result": "pending"}, infra)["result"] == "infra_error"
     assert kit.final_unit({"result": "refused"}, [])["result"] == "refused"
-    cited = [{"attempt": 0, "outcome": "already_cited_on_main"}]
-    assert kit.final_unit(None, cited) is None
+    cited = {"result": "already_cited_on_main"}
+    assert kit.final_unit(cited, [{"attempt": 0, "outcome": "x"}]) == cited
 
 
 def test_a_citation_the_runner_refuses_is_blocked_not_attempted(
@@ -891,3 +907,84 @@ def test_a_citation_the_runner_refuses_is_blocked_not_attempted(
     assert only == "us-la/statute/47-1"
     row = state_of(queue, "us-la/statute/47:6104")
     assert row["state"] == "blocked" and "plain citation" in row["unblock"]
+
+
+def test_the_kit_marks_every_unit_encoding_before_the_runner_starts(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    """A kit that dies mid-batch leaves attempts, never re-claimable units."""
+
+    class Dies(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            for unit in queue.status()["active"]:
+                assert unit["state"] == "encoding"
+            raise RuntimeError("the machine lost power")
+
+    with pytest.raises(RuntimeError):
+        kit.Kit(
+            make_cfg(tmp_path, batch_size=2),
+            queue,
+            runner=Dies({}),
+            stamp="20261211T150000Z",
+            out=lambda _: None,
+        ).run(max_batches=1)
+    clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
+    other = {"machine": "contrib-2", "person": "helper"}
+    claimed = {u["citation"] for u in claim(queue, other, count=40)}
+    assert not claimed & {cite("pa", 1), cite("pa", 2)}
+    assert state_of(queue, cite("pa", 1))["state"] == "blocked"
+
+
+def test_an_interrupt_blocks_started_units_and_releases_the_rest(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    class Interrupted(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            super().__call__(call, on_wait, every)
+            return kit.INTERRUPTED_EXIT
+
+    record = kit.Kit(
+        make_cfg(tmp_path, batch_size=2),
+        queue,
+        runner=Interrupted({cite("pa", 1): "interrupted", cite("pa", 2): None}),
+        stamp="20261211T150001Z",
+        out=lambda _: None,
+    ).run(max_batches=5)
+    assert len(record["batches"]) == 1 and "interrupted" in record["batches"][0]["stop"]
+    assert state_of(queue, cite("pa", 1))["state"] == "blocked"
+    assert state_of(queue, cite("pa", 2))["state"] == "ready"
+
+
+def test_the_kit_refuses_a_package_without_one_attempt(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    queue.set_package_policy("income_tax-us-ny", person="owner", one_attempt=False)
+    with pytest.raises(kit.KitError, match="one-attempt"):
+        kit.Kit(make_cfg(tmp_path), queue).packages()
+
+
+def test_a_build_cannot_erase_an_attempt_in_a_one_attempt_package(
+    queue: EncodeQueue,
+) -> None:
+    [unit] = claim(queue, HELPER)
+    queue.report(
+        unit["citation"], "refused", lease_id=unit["lease_id"], **HELPER, category="x"
+    )
+    # A higher-ranked package now lists the same unit: the move would drop
+    # the attempt from the ledger.
+    queue.add_package("eitc", "us-pa", person="owner", before="income_tax-us-pa")
+    with pytest.raises(QueueError, match="erase the attempt"):
+        seeded(queue, "eitc-us-pa", [unit["citation"]])
+
+
+def test_a_new_worklist_drops_a_released_unit_it_leaves_out(queue: EncodeQueue) -> None:
+    [unit] = claim(queue, HELPER)
+    queue.release(unit["citation"], unit["lease_id"], **HELPER)
+    seeded(queue, "income_tax-us-pa", [cite("pa", 9)])
+    members = {
+        row["citation"]
+        for p in queue.status()["packages"]
+        if p["id"] == "income_tax-us-pa"
+        for row in p["units"]
+    }
+    assert unit["citation"] not in members

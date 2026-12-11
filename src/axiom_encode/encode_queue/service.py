@@ -134,6 +134,21 @@ _OP_FIELDS = {
 }  # fmt: skip
 
 
+def _remembers(entry: dict[str, Any] | None, now: Any) -> bool:
+    """A ledger entry that a membership change must not erase."""
+
+    if entry is None:
+        return False
+    if entry["state"] in model.ACTIVE_LEASE_STATES and model.lease_is_live(entry, now):
+        return True
+    if entry["state"] == model.ENCODING:
+        return True  # an expired encode: maybe attempted
+    return entry["attempts"] > 0 or entry["state"] not in (
+        model.READY,
+        model.RESERVED,
+    )
+
+
 class EncodeQueue:
     def __init__(
         self,
@@ -398,6 +413,7 @@ class EncodeQueue:
 
         def decide(work: _Work) -> _Decision:
             known = [p["id"] for p in work.ranked()]
+            one_attempt = {p["id"]: bool(p.get("one_attempt")) for p in work.ranked()}
             unknown = sorted(set(built) - set(known))
             if unknown:
                 raise QueueError(f"build has packages that are not queued: {unknown}")
@@ -455,6 +471,16 @@ class EncodeQueue:
                             superseded.append(citation)
                             work.touch(model.ledger_doc(package))
                         continue
+                    if one_attempt.get(package) and (
+                        entry["attempts"] > 0
+                        or entry["state"] in (model.ENCODING, model.REFUSED)
+                    ):
+                        raise QueueError(
+                            f"the build would erase the attempt of {citation} in "
+                            f"the one-attempt package {package} (it left the "
+                            "package or another package lists it first); keep it "
+                            "in the list, or requeue or remove it by hand first"
+                        )
                     del ledger["units"][citation]
                     removed.append(citation)
                     work.touch(model.ledger_doc(package))
@@ -477,7 +503,8 @@ class EncodeQueue:
         listed = {u.get("citation") for u in document["units"]}
         rank = max((u.get("rank", 0) for u in document["units"]), default=0)
         for unit in sorted(previous["units"], key=lambda u: u["rank"]):
-            if unit["citation"] in listed or unit["citation"] not in ledger:
+            entry = ledger.get(unit["citation"])
+            if unit["citation"] in listed or not _remembers(entry, work.now):
                 continue
             rank += 1
             document["units"].append({**unit, "rank": rank})

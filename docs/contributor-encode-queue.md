@@ -12,8 +12,8 @@ merge trains stay with the queue owner.
   The queue refuses a claim on a package of another person.
 - Your packages have `one_attempt`: a refused unit, or a unit whose encode
   started and stopped, is blocked for every machine and every version. Only
-  the queue owner requeues it.
-- A unit on RuleSpec main or in an open pull request is never handed out.
+  the queue owner requeues it. A unit on RuleSpec main or in an open
+  pull request is never handed out.
 
 ## Install (once)
 
@@ -83,11 +83,11 @@ Results go to `results_root`; a summary prints at the end.
 
 - **Usage, rate or auth limit.** The unit was not attempted and is back in the
   queue. Wait for the limit to reset, then start `run` again.
-- **Many timeouts.** Lower `workers`, close other heavy programs, start again.
+- **Many timeouts.** Lower `workers`, close heavy programs, start again.
 - **One check refused most of a batch.** Stop. Report it (see below). More
   runs do not help until the encoder changes.
-- **You stopped it, or the machine slept.** Start `run` again. A unit that had
-  started is blocked; the queue owner decides about it.
+- **Ctrl-C:** started units are blocked, the others go back. **The kit died
+  or slept past the lease:** the whole batch is blocked; the owner decides.
 
 ## Publish candidates
 

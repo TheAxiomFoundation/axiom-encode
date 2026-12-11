@@ -17,15 +17,18 @@ Per batch it
    claim; another machine never gets the same unit);
 3. runs them with the local parallel runner
    (``scripts/local_encode_runner/runner_parallel.py``, the runner of the
-   live queue, unchanged): one attempt per unit, no retries, a worktree, a
+   live queue, unchanged): one attempt per unit, no feedback, review or
+   infrastructure retries, a worktree, a
    database, a TMPDIR and an auth outbox per worker, a clean child
    environment, no signing, no ``--apply``, no telemetry sync, no GitHub write;
-4. marks a unit ``encoding`` in the queue when the runner starts it, and
-   keeps the leases alive while the batch runs;
+4. marks every claimed unit ``encoding`` before the runner starts (fail
+   closed: if the kit dies, the units count as attempted), and keeps the
+   leases alive while the batch runs;
 5. reports every unit: ``candidate``, ``refused`` (first finding id),
-   ``blocked`` (attempted once with no usable result) or ``release`` (not an
-   attempt: a rate, usage or auth limit, an interrupt, a unit that never
-   started); and
+   ``blocked`` (attempted once with no usable result: timeout, interrupt,
+   infrastructure error after the start) or ``release`` (not an attempt: the
+   unit never started, or every attempt was a rate, usage or auth limit);
+   and
 6. stops on a usage, rate or auth limit, on many timeouts, or when one check
    refuses most of a batch, and prints a short summary.
 
@@ -98,7 +101,10 @@ CLEAN = "clean_candidate"
 REFUSED = "refused"
 DEFERRED = "deferred_module"
 CITED = "already_cited_on_main"
-NOT_AN_ATTEMPT = ("rate_limited", "interrupted", "infra_error")
+# The only outcome that cannot have reached the model: the provider refused
+# the call (rate, usage or auth limit, "at capacity"). An interrupt or an
+# infrastructure error can come after model calls, so it counts as an attempt.
+NOT_AN_ATTEMPT = ("rate_limited",)
 SLOW = ("timeout", "unknown", "infra_gave_up", "incomplete_output")
 _CATEGORY_CLEAN = re.compile(r"[^a-z0-9_.:/-]+")
 # The local runner refuses a whole worklist when one citation is not a plain
@@ -443,11 +449,10 @@ def queue_operation(
 ) -> dict[str, Any]:
     """The queue operation for one claimed unit after its batch.
 
-    ``unit`` is the runner's summary row for the citation, or ``None`` when
-    the runner never reached it. Only an attempt that cannot have reached the
-    model (a rate, usage or auth limit, an interrupt, an infrastructure error
-    before the call, a unit that never started) is released. Every other
-    result is reported, so the unit is not attempted again.
+    ``unit`` is the result of :func:`final_unit`: ``None`` when the runner
+    never started the unit, or when every attempt was refused by a rate,
+    usage or auth limit before the model call. Only those are released.
+    Every other result is reported, so the unit is not attempted again.
     """
 
     base = {"citation": lease["citation"], "lease_id": lease["lease_id"], **owner}
@@ -496,24 +501,30 @@ def queue_operation(
 
 
 def final_unit(
-    unit: dict[str, Any] | None, attempts: list[dict[str, Any]]
+    unit: dict[str, Any] | None,
+    attempts: list[dict[str, Any]],
+    *,
+    started: bool = True,
 ) -> dict[str, Any] | None:
-    """The unit as :func:`queue_operation` reads it.
+    """The unit as :func:`queue_operation` reads it (fail closed).
 
-    A unit the runner left ``pending`` (the run stopped before the unit had a
-    final result) is an attempt only when one of its attempt records has an
-    outcome that can have reached the model. Its last such outcome is then
-    its result. A pending unit whose attempts were all rate, usage or auth
-    limits, interrupts or infrastructure errors was not attempted.
+    - Not started (no attempt folder): ``None``, not an attempt.
+    - A final result that can have reached the model: the unit as it is.
+    - Otherwise (``pending``, rate limited, interrupted, infrastructure
+      error): ``None`` only when every attempt record is a rate, usage or
+      auth limit; else the last other outcome is the result. A started unit
+      with no record at all (the kit or the runner died) is ``unrecorded``.
     """
 
-    if unit is not None and unit.get("result") not in (None, "pending"):
+    if not started:
+        return None
+    result = (unit or {}).get("result")
+    if result not in (None, "pending", "rate_limited", "interrupted", "infra_error"):
         return unit
-    reached = [
-        row.get("outcome")
-        for row in attempts
-        if row.get("attempt", 0) > 0 and row.get("outcome") not in NOT_AN_ATTEMPT
-    ]
+    rows = [row for row in attempts if row.get("attempt", 0) > 0]
+    if not rows:
+        return {**(unit or {}), "result": "unrecorded"}
+    reached = [r.get("outcome") for r in rows if r.get("outcome") not in NOT_AN_ATTEMPT]
     if not reached:
         return None
     return {**(unit or {}), "result": reached[-1]}
@@ -529,7 +540,7 @@ def stop_reasons(summary: dict[str, Any], claimed: int) -> tuple[list[str], bool
     pauses = (summary.get("parallel") or {}).get("pauses") or []
     state = json.dumps(summary.get("run_state")).lower()
     bad = [p for p in pauses if p.get("kind") != "capacity"]
-    if bad or any(word in state for word in ("usage limit", "rate limit", "auth")):
+    if bad or re.search(r"usage limit|rate limit|\bauth\b|unauthori", state):
         hard = True
         reasons.append("usage, rate or auth limit: wait for the limit to reset")
     slow = sum(1 for u in units if u.get("result") in SLOW)
@@ -577,6 +588,7 @@ def runner_config(
         f"policy_repo_path = {q(cfg.rulespec_path)}",
         f"model = {q(cfg.model_name)}",
         "max_attempts = 1",
+        "max_infra_retries_per_unit = 0",
         f"timeout_min = {float(cfg.timeout_min)}",
         "feedback_retry = false",
         "review_retry = false",
@@ -627,11 +639,15 @@ def slugify(citation: str) -> str:
 def started_units(output_root: Path, citations: list[str]) -> set[str]:
     """Citations whose first attempt folder exists: the runner started them."""
 
-    return {
-        citation
-        for citation in citations
-        if any((output_root / "units" / slugify(citation)).glob("attempt-*"))
-    }
+    found = set()
+    for citation in citations:
+        slug = slugify(citation)
+        # The parallel runner writes workers/w<i>/units/<slug>/attempt-<n>.
+        if any(output_root.glob(f"workers/w*/units/{slug}/attempt-*")) or any(
+            output_root.glob(f"units/{slug}/attempt-*")
+        ):
+            found.add(citation)
+    return found
 
 
 @dataclass
@@ -642,8 +658,16 @@ class RunnerCall:
     dry_run: bool
 
 
+INTERRUPTED_EXIT = 130
+
+
 def run_runner(call: RunnerCall, on_wait: Callable[[], None], every: float) -> int:
-    """Start the runner and call ``on_wait`` every ``every`` seconds."""
+    """Start the runner and call ``on_wait`` every ``every`` seconds.
+
+    SIGINT and SIGTERM go on to the runner's process group; the answer is
+    then :data:`INTERRUPTED_EXIT`. When the kit leaves for any reason, a
+    runner that still runs is stopped, so no unit starts unseen.
+    """
 
     log = call.output_root.parent / f"{call.output_root.name}.stdout.log"
     with log.open("a") as out:
@@ -656,7 +680,10 @@ def run_runner(call: RunnerCall, on_wait: Callable[[], None], every: float) -> i
             start_new_session=True,
         )
 
+        interrupted = []
+
         def forward(signum: int, _frame: Any) -> None:
+            interrupted.append(signum)
             try:
                 os.killpg(process.pid, signum)
             except ProcessLookupError:
@@ -668,10 +695,17 @@ def run_runner(call: RunnerCall, on_wait: Callable[[], None], every: float) -> i
         try:
             while True:
                 try:
-                    return process.wait(timeout=every)
+                    code = process.wait(timeout=every)
+                    return INTERRUPTED_EXIT if interrupted else code
                 except subprocess.TimeoutExpired:
                     on_wait()
         finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    process.wait(timeout=60)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    os.killpg(process.pid, signal.SIGKILL)
             for s, handler in previous.items():
                 signal.signal(s, handler)
 
@@ -732,6 +766,16 @@ class Kit:
             )
         if not chosen:
             raise KitError(f"no package of the queue is assigned to {self.cfg.person}")
+        loose = [
+            p["id"]
+            for p in status["packages"]
+            if p["id"] in chosen and not p.get("one_attempt")
+        ]
+        if loose:
+            raise KitError(
+                f"packages {loose} do not have the one-attempt policy; ask the "
+                "queue owner to set it (queue policy --one-attempt)"
+            )
         return chosen
 
     def claim(self, batch: int, packages: list[str]) -> list[dict[str, Any]]:
@@ -860,12 +904,20 @@ class Kit:
                 self.out(f"kit: heartbeat not sent ({error}); the next one retries")
 
         call = RunnerCall(argv, child_environment(self.environ), root, dry_run)
+        if not dry_run:
+            # Fail closed: every unit is "encoding" before the runner can
+            # start it. If the kit dies, the leases expire as attempts; the
+            # units that never started are released below when it does not.
+            lost.update(self.heartbeat(leases, set(citations), flipped))
         self.out(f"kit: {name}: {len(leases)} units claimed; runner starts")
         try:
             code: int | None = self.runner(call, on_wait, self.cfg.heartbeat_seconds)
         except KeyboardInterrupt:
             code = None
+        if code == INTERRUPTED_EXIT:
+            code = None
         on_wait()
+        started = started_units(root, citations)
         summary = _read_json(root / "summary.json") or {}
         by_citation = {u.get("citation"): u for u in summary.get("units") or []}
         attempts: dict[str, list[dict[str, Any]]] = {}
@@ -880,6 +932,7 @@ class Kit:
                 else final_unit(
                     by_citation.get(lease["citation"]),
                     attempts.get(lease["citation"], []),
+                    started=lease["citation"] in started,
                 )
             )
             if lease["citation"] in lost:
@@ -913,7 +966,14 @@ class Kit:
         number = 0
         while not limit or number < limit:
             number += 1
-            result = self.batch(number, packages, dry_run)
+            try:
+                result = self.batch(number, packages, dry_run)
+            except KeyboardInterrupt:
+                self.out(
+                    "kit: interrupted between steps; held leases expire (a started "
+                    "unit counts as attempted)"
+                )
+                break
             if not result.claimed:
                 self.out("kit: nothing left to claim in your packages")
                 break
@@ -1130,6 +1190,26 @@ def prepare_candidate_branch(
     if worktree.exists():
         raise KitError(f"{worktree} exists; remove it or publish from it")
     run("worktree", "add", "--quiet", "-b", branch, str(worktree), base)
+    try:
+        return _fill_branch(candidate, worktree, branch, base, run)
+    except BaseException:
+        # Leave nothing behind, so the next publish can try again.
+        subprocess.run(
+            [git, "worktree", "remove", "--force", str(worktree)],
+            cwd=rulespec,
+            capture_output=True,
+        )
+        subprocess.run([git, "branch", "-D", branch], cwd=rulespec, capture_output=True)
+        raise
+
+
+def _fill_branch(
+    candidate: Candidate,
+    worktree: Path,
+    branch: str,
+    base: str,
+    run: Callable[..., str],
+) -> dict[str, Any]:
     target = worktree / candidate.target_path
     test_target = target.with_name(target.name[: -len(".yaml")] + ".test.yaml")
     for path in (target, test_target):
@@ -1309,53 +1389,66 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
     records.mkdir(exist_ok=True)
     env = child_environment(os.environ)
     stamp = args.run.name.removeprefix("run-")
+    failed = 0
     for candidate in candidates:
-        prepared = prepare_candidate_branch(cfg.rulespec_path, candidate, cfg.person)
-        create, render = review_record_commands(
-            cfg, prepared, records, f"local:{cfg.machine}-{stamp}"
+        try:
+            _publish_one(cfg, args, candidate, records, env, stamp)
+        except (KitError, subprocess.CalledProcessError, OSError) as error:
+            failed += 1
+            print(f"kit: {candidate.citation}: not published: {error}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def _publish_one(
+    cfg: KitConfig,
+    args: argparse.Namespace,
+    candidate: Candidate,
+    records: Path,
+    env: dict[str, str],
+    stamp: str,
+) -> None:
+    prepared = prepare_candidate_branch(cfg.rulespec_path, candidate, cfg.person)
+    create, render = review_record_commands(
+        cfg, prepared, records, f"local:{cfg.machine}-{stamp}"
+    )
+    if subprocess.run(create, env=env).returncode != 0:
+        raise KitError(
+            "the review record did not pass; the branch stays local and unpushed"
         )
-        if subprocess.run(create, env=env).returncode != 0:
-            print(
-                f"kit: {candidate.citation}: the review record did not pass; "
-                "the branch stays local and unpushed",
-                file=sys.stderr,
-            )
-            continue
-        rendered = subprocess.run(
-            render, env=env, capture_output=True, text=True, check=True
-        ).stdout
-        body = args.run / f"pr-body-{slugify(candidate.citation)}.md"
-        body.write_text(pr_body(prepared, rendered, stamp))
-        push = [
-            "git",
-            "-C",
-            prepared["worktree"],
-            "push",
-            "-u",
-            "origin",
-            prepared["branch"],
-        ]
-        create_pr = [
-            "gh",
-            "pr",
-            "create",
-            "--draft",
-            "--repo",
-            "TheAxiomFoundation/rulespec-us",
-            "--base",
-            "main",
-            "--head",
-            prepared["branch"],
-            "--title",
-            f"Encode {candidate.citation}",
-            "--body-file",
-            str(body),
-        ]
-        if args.push:
-            subprocess.run(push, check=True)
-            subprocess.run(create_pr, check=True)
-        else:
-            print(f"kit: {candidate.citation}: branch {prepared['branch']} is ready")
-            print("  " + " ".join(push))
-            print("  " + " ".join(create_pr))
-    return 0
+    rendered = subprocess.run(
+        render, env=env, capture_output=True, text=True, check=True
+    ).stdout
+    body = args.run / f"pr-body-{slugify(candidate.citation)}.md"
+    body.write_text(pr_body(prepared, rendered, stamp))
+    push = [
+        "git",
+        "-C",
+        prepared["worktree"],
+        "push",
+        "-u",
+        "origin",
+        prepared["branch"],
+    ]
+    create_pr = [
+        "gh",
+        "pr",
+        "create",
+        "--draft",
+        "--repo",
+        "TheAxiomFoundation/rulespec-us",
+        "--base",
+        "main",
+        "--head",
+        prepared["branch"],
+        "--title",
+        f"Encode {candidate.citation}",
+        "--body-file",
+        str(body),
+    ]
+    if args.push:
+        subprocess.run(push, check=True)
+        subprocess.run(create_pr, check=True)
+    else:
+        print(f"kit: {candidate.citation}: branch {prepared['branch']} is ready")
+        print("  " + " ".join(push))
+        print("  " + " ".join(create_pr))

@@ -332,8 +332,12 @@ An operation of `apply` is the command with its options as fields:
 - **One attempt.** `policy PACKAGE --one-attempt` blocks a unit, for every
   encoder version, once it was refused, or once a lease expired after the
   worker marked it `encoding` (a stop or crash may have reached the model).
-  A lease that expired while `reserved`, and a `release`, are not attempts.
-  A person requeues with `report --state ready`.
+  A lease that expired while `reserved` is not an attempt. A `release` is
+  the worker's statement that the unit did not reach the model (the kit
+  releases only units that never started or whose every attempt was refused
+  by a rate, usage or auth limit). A build or seed that would drop an
+  attempted unit from a one-attempt package is refused. A person requeues
+  with `report --state ready`.
 - **Seed.** `seed` sets the units of one package from a reviewed worklist
   (CSV with `citation_path`, in claim order) instead of a derived build. It
   drops rows on RuleSpec main, marks rows with an open pull request as
