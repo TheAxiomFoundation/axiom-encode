@@ -462,6 +462,7 @@ _ENTRY_OPTIONAL: dict[str, type | tuple[type, ...]] = {
     "train_pr": int,
     "note": str,
     "reported_by": str,
+    "requeues": list,
 }
 _LEASE_FIELDS = (
     "owner",
@@ -512,6 +513,27 @@ def validate_ledger(document: Any, package: str, now: datetime) -> dict[str, Any
             check_text(entry.get(key), f"{item}.{key}")
         if "reported_by" in entry:
             check_person(entry["reported_by"])
+        for number, audit in enumerate(entry.get("requeues", [])):
+            where = f"{item}.requeues[{number}]"
+            _keys(
+                audit,
+                where,
+                {
+                    "by": str,
+                    "at": str,
+                    "reason": str,
+                    "override": bool,
+                    "from_state": str,
+                },
+                {"from_category": str},
+            )
+            check_person(audit["by"])
+            parse_time(audit["at"])
+            check_text(audit["reason"], f"{where}.reason", required=True)
+            if audit["from_state"] not in STATES:
+                raise QueueError(f"{where}.from_state is unknown")
+            if "from_category" in audit:
+                check_category(audit["from_category"])
         for key in ("candidate_pr", "signing_run", "train_pr"):
             if key in entry:
                 _count(entry[key], f"{item}.{key}", minimum=1)

@@ -178,7 +178,15 @@ def test_a_crash_mid_unit_blocks_the_unit(queue: EncodeQueue, clock: Clock) -> N
     row = state_of(queue, unit["citation"])
     assert row["state"] == "blocked"
     assert "encode started" in row["unblock"]
-    queue.report(unit["citation"], "ready", person="owner")
+    with pytest.raises(QueueError, match="override-one-attempt"):
+        queue.report(unit["citation"], "ready", person="owner", reason="power loss")
+    queue.report(
+        unit["citation"],
+        "ready",
+        person="owner",
+        reason="power loss",
+        override_one_attempt=True,
+    )
     assert state_of(queue, unit["citation"])["state"] == "ready"
 
 
@@ -702,7 +710,13 @@ def test_a_lost_lease_is_not_reported(
                 for r in p["units"]
                 if r["state"] == "blocked"
             ]
-            queue.report(row["citation"], "ready", person="owner")
+            queue.report(
+                row["citation"],
+                "ready",
+                person="owner",
+                reason="test",
+                override_one_attempt=True,
+            )
             claim(queue, {"machine": "contrib-2", "person": "helper"}, count=1)
             return super().__call__(call, on_wait, every)
 
@@ -1101,13 +1115,13 @@ def test_the_gh_login_must_be_the_configured_person(tmp_path: Path) -> None:
 def test_a_limit_after_the_encode_started_is_an_attempt() -> None:
     mid = [{"attempt": 1, "outcome": "rate_limited", "run_id": "3923299b"}]
     unit = kit.final_unit({"result": "pending"}, mid)
-    assert unit["result"] == kit.LIMIT_MID_ATTEMPT
+    assert unit["result"] == kit.LIMIT_BEFORE_VERDICT
     op = kit.queue_operation(unit, lease(), HELPER)
     assert op["state"] == "blocked" and "limit mid-attempt" in op["unblock"]
     tokens = [{"attempt": 1, "outcome": "rate_limited", "input_tokens": 900}]
     assert (
         kit.final_unit({"result": "rate_limited"}, tokens)["result"]
-        == "limit_mid_attempt"
+        == "limit-before-verdict"
     )
     none = [
         {"attempt": 1, "outcome": "rate_limited", "run_id": None, "input_tokens": 0}
@@ -1272,3 +1286,141 @@ def test_assigned_citations_lists_every_member(
     assert run_queue(["--store-dir", str(store), "assigned-citations"]) == 0
     lines = capsys.readouterr().out.split()
     assert cite("pa", 1) in lines and cite("pa", 50) in lines and len(lines) == 13
+
+
+def test_a_limit_after_a_verdict_is_labelled_so() -> None:
+    row = {
+        "attempt": 1,
+        "outcome": "rate_limited",
+        "run_id": "r",
+        "compile": {"ok": True},
+    }
+    unit = kit.final_unit({"result": "pending"}, [row])
+    assert unit["result"] == kit.LIMIT_AFTER_VERDICT
+    op = kit.queue_operation(unit, lease(), HELPER)
+    assert op["state"] == "blocked" and op["category"] == "limit-after-verdict"
+    findings = {
+        "attempt": 1,
+        "outcome": "rate_limited",
+        "run_id": "r",
+        "finding_categories": ["ci:x"],
+    }
+    assert kit.final_unit(None, [findings])["result"] == kit.LIMIT_AFTER_VERDICT
+
+
+def block_with(queue: EncodeQueue, category: str) -> str:
+    [unit] = claim(queue, HELPER)
+    queue.report(
+        unit["citation"],
+        "blocked",
+        lease_id=unit["lease_id"],
+        **HELPER,
+        category=category,
+        unblock="limit",
+    )
+    return unit["citation"]
+
+
+def test_a_requeue_needs_a_reason_kept_in_the_ledger(queue: EncodeQueue) -> None:
+    citation = block_with(queue, "limit-before-verdict")
+    with pytest.raises(QueueError, match="reason is required"):
+        queue.report(citation, "ready", person="owner")
+    answer = queue.report(citation, "ready", person="owner", reason="limit reset")
+    assert answer["requeue"]["reason"] == "limit reset"
+    assert answer["requeue"]["override"] is False
+    package = model.ledger_doc("income_tax-us-pa")
+    entry = queue._store.snapshot().read(package)["units"][citation]  # noqa: SLF001
+    assert entry["requeues"][0]["from_category"] == "limit-before-verdict"
+    # The audit survives the next claim and a new worklist.
+    [again] = claim(queue, HELPER)
+    assert again["citation"] == citation
+    entry = queue._store.snapshot().read(package)["units"][citation]  # noqa: SLF001
+    assert entry["requeues"][0]["by"] == "owner"
+
+
+def test_the_assignee_never_requeues_its_own_unit(queue: EncodeQueue) -> None:
+    citation = block_with(queue, "limit-before-verdict")
+    with pytest.raises(QueueError, match="assignee"):
+        queue.report(citation, "ready", person="helper", reason="please")
+
+
+def test_a_unit_with_a_verdict_needs_an_override_and_is_recorded(
+    queue: EncodeQueue,
+) -> None:
+    citation = block_with(queue, "limit-after-verdict")
+    with pytest.raises(QueueError, match="override-one-attempt"):
+        queue.report(citation, "ready", person="owner", reason="retry")
+    answer = queue.report(
+        citation,
+        "ready",
+        person="owner",
+        reason="validator fix 2600",
+        override_one_attempt=True,
+    )
+    assert answer["requeue"]["override"] is True
+    [unit] = claim(queue, HELPER)
+    queue.report(
+        unit["citation"], "refused", lease_id=unit["lease_id"], **HELPER, category="x"
+    )
+    with pytest.raises(QueueError, match="override-one-attempt"):
+        queue.report(unit["citation"], "ready", person="owner", reason="again")
+
+
+def test_an_edited_requeue_record_is_refused(queue: EncodeQueue) -> None:
+    citation = block_with(queue, "limit-before-verdict")
+    queue.report(citation, "ready", person="owner", reason="ok")
+    package = model.ledger_doc("income_tax-us-pa")
+    document = json.loads(json.dumps(queue._store.snapshot().read(package)))  # noqa: SLF001
+    document["units"][citation]["requeues"][0]["override"] = "no"
+    with pytest.raises(QueueError):
+        model.validate_ledger(document, "income_tax-us-pa", START)
+
+
+def test_recover_takes_the_run_lock(queue: EncodeQueue, tmp_path: Path) -> None:
+    cfg = make_cfg(tmp_path)
+    lock = kit.RunLock(cfg.lock_path)
+    try:
+        with pytest.raises(kit.KitError, match="another kit run"):
+            kit.recover_run(tmp_path, cfg, queue)
+    finally:
+        lock.close()
+
+
+def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    git(seed, "init", "-q", "-b", "main")
+    (seed / "README.md").write_text("x\n")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-q", "-m", "base")
+    citation = "us-ks/statute/79-32-296"
+    target = seed / model.target_path(citation)
+    git(seed, "checkout", "-q", "-b", "cand")
+    target.parent.mkdir(parents=True)
+    target.write_text("format: rulespec/v1\n")
+    target.with_name(target.name[:-5] + ".test.yaml").write_text("- name: t\n")
+    (seed / "extra.txt").write_text("not part of the unit\n")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-q", "-m", "candidate")
+    git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
+    checkout = tmp_path / "rulespec"
+    git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    github = "https://github.com/TheAxiomFoundation/rulespec-us.git"
+    git(checkout, "remote", "set-url", "origin", github)
+    git(checkout, "config", f"url.{origin}.insteadOf", github)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    args = kit._parser().parse_args(  # noqa: SLF001
+        [
+            "record",
+            "--branch",
+            "cand",
+            "--citation",
+            citation,
+            "--out",
+            str(tmp_path / "r.md"),
+        ]
+    )
+    with pytest.raises(kit.KitError, match="extra.txt"):
+        kit._record(cfg, args)  # noqa: SLF001
+    assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()

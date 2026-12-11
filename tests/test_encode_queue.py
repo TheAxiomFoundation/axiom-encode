@@ -580,7 +580,7 @@ def test_a_blocked_unit_is_never_claimed_until_a_person_unblocks_it(store, clock
         "unblock": "engine: table lookup support",
     }
 
-    queue.report(A, "ready", person="bob")
+    queue.report(A, "ready", person="bob", reason="fixed upstream")
     assert [u["citation"] for u in claim(queue, "m2", count=5)] == [A]
 
 
@@ -631,7 +631,7 @@ def test_refused_unit_waits_for_a_new_encoder_version_then_blocks(store):
     assert claim(queue, encoder_version="0.2.9") == []
     row = queue.status()["packages"][0]["units"][0]
     assert "requeue" in row["unblock"]
-    queue.report(A, "ready", person="bob")
+    queue.report(A, "ready", person="bob", reason="fixed upstream")
     assert claim(queue, encoder_version="0.2.9")[0]["citation"] == A
 
 
@@ -1661,7 +1661,7 @@ def test_a_person_refusal_of_a_derived_candidate_is_remembered(store):
     assert claim(queue, encoder_version=V2) == []
     assert states(queue, encoder_version=V1) == {A: "refused"}
     # A person sets it ready: it starts again.
-    queue.report(A, "ready", person="bob")
+    queue.report(A, "ready", person="bob", reason="fixed upstream")
     assert [u["citation"] for u in claim(queue)] == [A]
 
 

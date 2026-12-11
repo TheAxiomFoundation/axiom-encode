@@ -130,6 +130,7 @@ _OP_FIELDS = {
     "report": {
         "machine", "person", "citation", "state", "lease_id", "category",
         "unblock", "candidate_pr", "signing_run", "train_pr", "note",
+        "reason", "override_one_attempt",
     },
 }  # fmt: skip
 
@@ -143,6 +144,8 @@ def _remembers(entry: dict[str, Any] | None, now: Any) -> bool:
         return True
     if entry["state"] == model.ENCODING:
         return True  # an expired encode: maybe attempted
+    if entry.get("requeues"):
+        return True  # the audit of a requeue is never erased
     return entry["attempts"] > 0 or entry["state"] not in (
         model.READY,
         model.RESERVED,
@@ -458,6 +461,7 @@ class EncodeQueue:
                             entry["state"] == model.READY
                             and entry["attempts"] == 0
                             and not entry.get("refused_versions")
+                            and not entry.get("requeues")
                         ):
                             # Nothing to remember about this ready unit. An
                             # expired lease stays: its owner may still
@@ -748,6 +752,8 @@ class EncodeQueue:
                 }
                 if (previous or {}).get("refused_versions"):
                     entry["refused_versions"] = previous["refused_versions"]
+                if (previous or {}).get("requeues"):
+                    entry["requeues"] = previous["requeues"]
                 ledger["units"][citation] = entry
                 leases[citation] = (package, entry)
                 work.touch(model.ledger_doc(package))
@@ -866,6 +872,57 @@ class EncodeQueue:
         return {"leases": results}
 
     @staticmethod
+    def _requeue(
+        work: _Work,
+        package: str,
+        ledger: dict[str, Any],
+        citation: str,
+        entry: dict[str, Any],
+        current: str,
+        op: dict[str, Any],
+    ) -> dict[str, Any]:
+        person = model.check_person(op.get("person"))
+        reason = model.check_text(op.get("reason"), "reason", required=True)
+        override = op.get("override_one_attempt") is True
+        policy = work.package(package)
+        if policy.get("assigned_to") == person:
+            raise QueueError(
+                f"{person} is the assignee of {package}; the assignee never "
+                "requeues its own units (ask the queue owner)"
+            )
+        free = (
+            entry.get("state") is None
+            or (entry.get("state") == model.READY and entry["attempts"] == 0)
+            or (
+                entry.get("state") == model.BLOCKED
+                and entry.get("category") == "limit-before-verdict"
+            )
+        )
+        if policy.get("one_attempt") and not free and not override:
+            raise QueueError(
+                f"{citation} got a gate verdict ({current}, category "
+                f"{entry.get('category')}); a requeue in the one-attempt package "
+                f"{package} needs --override-one-attempt"
+            )
+        audit = {
+            "by": person,
+            "at": model.format_time(work.now),
+            "reason": reason,
+            "override": bool(override and not free),
+            "from_state": current,
+        }
+        if entry.get("category"):
+            audit["from_category"] = entry["category"]
+        ledger["units"][citation] = {
+            "state": model.READY,
+            "attempts": 0,
+            "updated_at": model.format_time(work.now),
+            "reported_by": person,
+            "requeues": [*entry.get("requeues", []), audit],
+        }
+        return {"citation": citation, "state": model.READY, "requeue": audit}
+
+    @staticmethod
     def _closed(entry: dict[str, Any], lease_id: str, now: datetime) -> dict[str, Any]:
         """What stays of a lease entry after the lease ended."""
 
@@ -879,6 +936,8 @@ class EncodeQueue:
         }
         if entry.get("refused_versions"):
             closed["refused_versions"] = entry["refused_versions"]
+        if entry.get("requeues"):
+            closed["requeues"] = entry["requeues"]
         return closed
 
     @staticmethod
@@ -946,6 +1005,8 @@ class EncodeQueue:
         signing_run: int | None = None,
         train_pr: int | None = None,
         note: str = "",
+        reason: str | None = None,
+        override_one_attempt: bool = False,
     ) -> dict[str, Any]:
         """Record the outcome of an encode, or a later landing step.
 
@@ -954,6 +1015,12 @@ class EncodeQueue:
         or ``blocked`` (with what unblocks it). Landing steps (``signing``,
         ``in_train``, ``landed``, back to ``candidate``) and ``ready``
         (requeue, unblock) have no lease; they pass ``person``.
+
+        A requeue (``ready`` with no lease) needs a ``reason``, which stays
+        in the ledger entry (``requeues``). The assignee of the package
+        never requeues its own units. In a one-attempt package a unit that
+        got a gate verdict (anything but ``limit-before-verdict``) is
+        requeued only with ``override_one_attempt``, recorded as an override.
         """
 
         return self._one(
@@ -970,6 +1037,8 @@ class EncodeQueue:
                 "signing_run": signing_run,
                 "train_pr": train_pr,
                 "note": note or None,
+                "reason": reason,
+                "override_one_attempt": override_one_attempt or None,
             }
         )
 
@@ -1048,9 +1117,9 @@ class EncodeQueue:
         model.check_transition(current, state)
         work.touch(model.ledger_doc(package))
         if state == model.READY and lease_id is None:
-            # Requeue or unblock by a person: the unit starts again.
-            ledger["units"].pop(citation, None)
-            return {"citation": citation, "state": model.READY}
+            # Requeue or unblock by a person: the unit starts again, with an
+            # audit record.
+            return self._requeue(work, package, ledger, citation, entry, current, op)
         if state == model.READY:
             ledger["units"][citation] = self._closed(entry, lease_id, now)
             return {"citation": citation, "state": model.READY}
@@ -1066,6 +1135,7 @@ class EncodeQueue:
             "candidate_pr",
             "signing_run",
             "train_pr",
+            "requeues",
         ):
             if entry.get(key) is not None:
                 updated[key] = entry[key]

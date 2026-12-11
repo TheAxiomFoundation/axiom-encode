@@ -108,7 +108,23 @@ CITED = "already_cited_on_main"
 # attempt only when the encoder never started a run: no run id and no tokens
 # (:func:`true_non_start`). Every other limit is "limit mid-attempt".
 NOT_AN_ATTEMPT = ("rate_limited",)
-LIMIT_MID_ATTEMPT = "limit_mid_attempt"
+# A limit after the start: before any gate verdict (no finding ids, no
+# compile or CI result, no review), or after one. Both block the unit; only
+# the first may be requeued without an override (queue report --state ready).
+LIMIT_BEFORE_VERDICT = "limit-before-verdict"
+LIMIT_AFTER_VERDICT = "limit-after-verdict"
+
+
+def has_verdict(row: dict[str, Any]) -> bool:
+    """A gate verdict in an attempt record: findings, compile, CI or review."""
+
+    return bool(
+        row.get("finding_categories")
+        or row.get("failed_checks")
+        or row.get("compile") not in (None, "", {}, [])
+        or row.get("ci") not in (None, "", {}, [])
+        or row.get("generalist_review") not in (None, "")
+    )
 
 
 def true_non_start(row: dict[str, Any]) -> bool:
@@ -571,13 +587,14 @@ def queue_operation(
     result = (unit or {}).get("result")
     if result is None or result in NOT_AN_ATTEMPT:
         return {"op": "release", **base}
-    if result == LIMIT_MID_ATTEMPT:
+    if result in (LIMIT_BEFORE_VERDICT, LIMIT_AFTER_VERDICT):
+        when = "before" if result == LIMIT_BEFORE_VERDICT else "after"
         return {
             "op": "report",
             "state": model.BLOCKED,
-            "category": "limit-mid-attempt",
-            "unblock": "limit mid-attempt: a usage, rate or auth limit after the "
-            "encode started; a person requeues it",
+            "category": result,
+            "unblock": f"limit mid-attempt, {when} a gate verdict: a usage, rate "
+            "or auth limit after the encode started; a person requeues it",
             **base,
         }
     if result == CLEAN:
@@ -633,7 +650,8 @@ def final_unit(
     - A final result that can have reached the model: the unit as it is.
     - Otherwise (``pending``, rate limited, interrupted, infrastructure
       error): ``None`` only when every attempt record is a true non-start
-      (:func:`true_non_start`); a later limit is ``limit_mid_attempt``; else
+      (:func:`true_non_start`); a later limit is ``limit-before-verdict``
+      or ``limit-after-verdict`` (:func:`has_verdict`); else
       the last other outcome is the result. A started unit
       with no record at all (the kit or the runner died) is ``unrecorded``.
     """
@@ -649,7 +667,9 @@ def final_unit(
     if not rows:
         return {**(unit or {}), "result": "unrecorded"}
     reached = [
-        LIMIT_MID_ATTEMPT if r.get("outcome") in NOT_AN_ATTEMPT else r.get("outcome")
+        (LIMIT_AFTER_VERDICT if has_verdict(r) else LIMIT_BEFORE_VERDICT)
+        if r.get("outcome") in NOT_AN_ATTEMPT
+        else r.get("outcome")
         for r in rows
         if not true_non_start(r)
     ]
@@ -1774,6 +1794,14 @@ def recover_run(run_root: Path, cfg: KitConfig, queue: EncodeQueue) -> dict[str,
     again is left alone.
     """
 
+    lock = RunLock(cfg.lock_path)  # never beside a running kit
+    try:
+        return _recover(run_root, cfg, queue)
+    finally:
+        lock.close()
+
+
+def _recover(run_root: Path, cfg: KitConfig, queue: EncodeQueue) -> dict[str, int]:
     owner = {"machine": cfg.machine, "person": cfg.person}
     counts: Counter[str] = Counter()
     for entry in _read_jsonl(run_root / "claims.jsonl"):

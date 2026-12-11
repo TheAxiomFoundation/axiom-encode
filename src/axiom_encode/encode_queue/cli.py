@@ -218,7 +218,23 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("--signing-run", type=int)
     report.add_argument("--train-pr", type=int)
     report.add_argument("--note", default="")
+    report.add_argument(
+        "--reason", help="Why a unit is requeued (--state ready); kept in the ledger."
+    )
+    report.add_argument(
+        "--override-one-attempt",
+        action="store_true",
+        help="Requeue a unit that got a gate verdict in a one-attempt package; "
+        "recorded as an override.",
+    )
     return parser
+
+
+def _gh_login() -> str | None:
+    result = subprocess.run(
+        ["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True
+    )
+    return (result.stdout.strip() or None) if result.returncode == 0 else None
 
 
 def _store(args: argparse.Namespace) -> QueueStore:
@@ -690,6 +706,14 @@ def _run(args: argparse.Namespace) -> Any:
     if command == "apply":
         return {"results": queue.apply(_read_json(args.ops))}
     if command == "report":
+        if args.state == model.READY and not args.lease_id and args.repo:
+            # A requeue acts as the gh login, not as a typed label.
+            login = _gh_login()
+            if login != args.person:
+                raise QueueError(
+                    f"--person {args.person} is not the gh login {login!r}; a "
+                    "requeue acts as the gh login"
+                )
         return queue.report(
             args.citation,
             args.state,
@@ -702,6 +726,8 @@ def _run(args: argparse.Namespace) -> Any:
             signing_run=args.signing_run,
             train_pr=args.train_pr,
             note=args.note,
+            reason=args.reason,
+            override_one_attempt=args.override_one_attempt,
         )
     raise QueueError(f"unknown queue command {command!r}")
 
