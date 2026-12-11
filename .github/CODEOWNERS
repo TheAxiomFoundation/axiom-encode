@@ -68,6 +68,11 @@
 # The decision of automatic promotion (switched off, no caller) and its test.
 /src/axiom_encode/auto_promotion_gate.py @PavelMakarchuk @MaxGhenis
 /tests/test_auto_promotion_gate.py @PavelMakarchuk @MaxGhenis
+# The trusted review status: its reader, the publication plan, the publisher
+# script and their test.
+/src/axiom_encode/candidate_review_status.py @PavelMakarchuk @MaxGhenis
+/scripts/publish_candidate_review.py @PavelMakarchuk @MaxGhenis
+/tests/test_candidate_review_status.py @PavelMakarchuk @MaxGhenis
 /tests/test_content_merge_guard_infrastructure.py @PavelMakarchuk @MaxGhenis
 /data/reviewed-rulespec-refs/ @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/corpus_artifact_transport.py @PavelMakarchuk @MaxGhenis

@@ -1,0 +1,183 @@
+"""Publish the review result of one candidate head as a commit status.
+
+Run on the review machine, after ``axiom-encode review-record create`` wrote
+one record file for each unit and the candidate pull request body shows the
+rendered records. NOBODY IS ENROLLED: until an account is in
+``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS`` this script refuses before
+it writes anything.
+
+It creates exactly one status on the exact head commit (context
+``axiom/candidate-review``): ``success`` when every record passed, otherwise
+``failure``. The description names the digest of the records. It refuses
+when the head already has a trusted status, when a record is not for the
+bytes committed at the head, when the body shows other records, and when the
+ledger says that these bytes or this module were reviewed before
+(docs/automatic-promotion-signing.md, "The trusted review step").
+
+GitHub is reached only through the ``gh`` command of the logged-in account;
+the script reads no token and prints none. The ledger is the review machine's
+own file: keep it outside every repository checkout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+_SHA = re.compile(r"[0-9a-f]{40}")
+_REPOSITORY = re.compile(r"TheAxiomFoundation/rulespec-[a-z]{2}")
+
+Api = Callable[..., object]
+
+
+def gh_api(path: str, *, method: str = "GET", fields: dict | None = None) -> object:
+    """One GitHub API call through ``gh``; raises when it does not succeed."""
+
+    command = ["gh", "api", "--method", method, path.lstrip("/")]
+    for name, value in (fields or {}).items():
+        command += ["-f", f"{name}={value}"]
+    done = subprocess.run(command, check=True, capture_output=True, text=True)
+    return json.loads(done.stdout)
+
+
+def _committed(repo: Path, head: str, path: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "-C", str(repo), "show", f"{head}:{path}"],
+        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+    )
+
+
+def _write_ledger(path: Path, ledger: dict) -> None:
+    """Replace the ledger file in one step."""
+
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        json.dump(ledger, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    os.replace(name, path)
+
+
+def publish(
+    *,
+    repository: str,
+    pull_request: int,
+    head: str,
+    repo: Path,
+    record_files: list[Path],
+    ledger_path: Path,
+    api: Api,
+) -> dict:
+    """Publish the status and return the payload. Raises on every refusal."""
+
+    from axiom_encode import candidate_review_record as crr
+    from axiom_encode import candidate_review_status as crs
+
+    if _REPOSITORY.fullmatch(repository) is None:
+        raise crs.PublishRefused("the repository is not a RuleSpec repository")
+    if _SHA.fullmatch(head) is None:
+        raise crs.PublishRefused("the head is not a full commit SHA")
+    user = api("/user")
+    if type(user) is not dict:
+        raise crs.PublishRefused("the logged-in account could not be read")
+    publisher = crs.Publisher(user.get("id"), user.get("login"), user.get("type"))
+    # Checked first, and again inside the plan: with nobody enrolled the
+    # script stops here, before it reads the candidate.
+    if not crs._enrolled(publisher):
+        raise crs.PublishRefused(
+            "the logged-in account is not an enrolled review publisher"
+        )
+    pull = api(f"/repos/{repository}/pulls/{pull_request}")
+    if type(pull) is not dict or pull.get("number") != pull_request:
+        raise crs.PublishRefused("the candidate pull request could not be read")
+    pull_head = pull.get("head")
+    if type(pull_head) is not dict or pull_head.get("sha") != head:
+        raise crs.PublishRefused("the candidate pull request head is not this head")
+    body = pull.get("body")
+    try:
+        body_records = crr.extract_records("" if body is None else body)
+        records = [
+            crr.load_record_file_text(path.read_text(encoding="utf-8"))
+            for path in record_files
+        ]
+    except crr.ReviewRecordError as exc:
+        raise crs.PublishRefused(str(exc)) from exc
+    units = []
+    for record in records:
+        path = record.get("rulespec_path")
+        citation = record.get("citation")
+        if type(path) is not str or type(citation) is not str:
+            raise crs.PublishRefused("a record names no module path or citation")
+        if not path.endswith(".yaml") or path.endswith(".test.yaml"):
+            raise crs.PublishRefused("a record names a path that is not a module")
+        companion = path[: -len(".yaml")] + ".test.yaml"
+        units.append(
+            crs.CommittedUnit(
+                citation=citation,
+                module_path=path,
+                module_sha256=hashlib.sha256(_committed(repo, head, path)).hexdigest(),
+                companion_sha256=hashlib.sha256(
+                    _committed(repo, head, companion)
+                ).hexdigest(),
+            )
+        )
+    statuses, complete = crs.read_statuses(api, repository, head)
+    ledger = (
+        crs.load_ledger(ledger_path.read_text(encoding="utf-8"))
+        if ledger_path.exists()
+        else crs.empty_ledger()
+    )
+    plan = crs.plan_publication(
+        publisher=publisher,
+        units=units,
+        records=records,
+        body_records=body_records,
+        statuses=statuses,
+        statuses_complete=complete,
+        ledger=ledger,
+    )
+    # The ledger first: a status that was created but not recorded could be
+    # followed by a second review of the same bytes on another head.
+    _write_ledger(ledger_path, plan.ledger)
+    api(f"/repos/{repository}/statuses/{head}", method="POST", fields=plan.payload)
+    return plan.payload
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--pull-request", required=True, type=int)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--repo", required=True, type=Path)
+    parser.add_argument("--ledger", required=True, type=Path)
+    parser.add_argument("--record", required=True, type=Path, action="append")
+    args = parser.parse_args(argv)
+    try:
+        payload = publish(
+            repository=args.repository,
+            pull_request=args.pull_request,
+            head=args.head,
+            repo=args.repo,
+            record_files=args.record,
+            ledger_path=args.ledger,
+            api=gh_api,
+        )
+    except Exception as exc:  # noqa: BLE001 - every failure refuses
+        print(f"Review status not published: {exc}", file=sys.stderr)
+        return 1
+    print(f"Published {payload['state']}: {payload['description']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

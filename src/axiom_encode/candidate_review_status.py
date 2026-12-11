@@ -1,0 +1,341 @@
+"""The trusted review status of a candidate: read it, and plan to publish it.
+
+NOBODY IS ENROLLED, SO NOTHING IS PUBLISHED. The plan in
+docs/automatic-promotion-signing.md authenticates a review result by a commit
+status on the exact candidate head: GitHub records who created a status, and
+a status cannot be edited or deleted. This module holds the two halves that
+need no credential of their own:
+
+* ``read_statuses`` turns the LIST endpoint of commit statuses into the
+  ``CommitStatus`` facts of ``auto_promotion_gate``. It never says "complete"
+  for a list that it did not read to its end.
+* ``plan_publication`` decides whether the review machine may publish one
+  status for one head, and with which payload. It refuses unless the account
+  that would create the status is enrolled in
+  ``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS``, which is empty.
+
+Both are pure: the caller passes the function that reads GitHub and the data
+that was read. ``scripts/publish_candidate_review.py`` is the only caller.
+
+One review for one set of bytes, and a bounded number for one module:
+``Ledger`` is the review machine's own record. The same bytes are not
+reviewed twice, and a module path gets at most ``MAX_REVIEWS_PER_MODULE``
+different sets of bytes reviewed, so a contributor cannot repeat the review
+by changing a byte until it passes.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Callable, Final, Sequence
+
+from axiom_encode import auto_promotion_gate as gate
+from axiom_encode import candidate_review_record
+
+STATUSES_PER_PAGE: Final = 100
+# The reader stops here and reports the list as not completely read. Every
+# account with write access can add statuses; the bound keeps a flood from
+# costing more than this many requests.
+MAX_STATUS_PAGES: Final = 3
+# The most different sets of bytes of one module path that are reviewed.
+MAX_REVIEWS_PER_MODULE: Final = 3
+LEDGER_SCHEMA: Final = "axiom-encode/candidate-review-ledger/v1"
+_LEDGER_ENTRY_FIELDS: Final = frozenset(
+    {
+        "module_path",
+        "module_sha256",
+        "companion_sha256",
+        "encoder_version",
+        "record_sha256",
+        "status",
+    }
+)
+_STATES: Final = ("success", "failure")
+
+
+class PublishRefused(ValueError):
+    """The review status of this head is not published."""
+
+
+def _text(value: object) -> bool:
+    return type(value) is str
+
+
+def _status(entry: object) -> gate.CommitStatus | None:
+    """One list entry as a fact, or ``None`` when it has another shape."""
+
+    if type(entry) is not dict:
+        return None
+    creator = entry.get("creator")
+    # GitHub gives ``null`` for a creator whose account no longer exists.
+    # Such a status has no identity and can never be a trusted one.
+    if creator is None:
+        creator = {}
+    if type(creator) is not dict:
+        return None
+    description = entry.get("description")
+    if not (_text(entry.get("context")) and _text(entry.get("state"))):
+        return None
+    if description is not None and not _text(description):
+        return None
+    return gate.CommitStatus(
+        context=entry["context"],
+        state=entry["state"],
+        description=description,
+        creator_id=creator.get("id"),
+        creator_login=creator.get("login"),
+        creator_type=creator.get("type"),
+    )
+
+
+def read_statuses(
+    fetch: Callable[[str], object], repository: str, sha: str
+) -> tuple[tuple[gate.CommitStatus, ...], bool]:
+    """Return (statuses, complete) for one commit, from the list endpoint.
+
+    ``complete`` is ``True`` only when every page up to a page that is not
+    full was read and every entry had the expected shape. A read that fails,
+    a response that is not a list, an entry of another shape and a list
+    longer than ``MAX_STATUS_PAGES`` pages all give ``False``; the gate
+    refuses a list that is not complete.
+    """
+
+    statuses: list[gate.CommitStatus] = []
+    for page in range(1, MAX_STATUS_PAGES + 1):
+        path = (
+            f"/repos/{repository}/commits/{sha}/statuses"
+            f"?per_page={STATUSES_PER_PAGE}&page={page}"
+        )
+        try:
+            entries = fetch(path)
+        except Exception:  # noqa: BLE001 - a read that fails is not complete
+            return tuple(statuses), False
+        if type(entries) is not list or len(entries) > STATUSES_PER_PAGE:
+            return tuple(statuses), False
+        for entry in entries:
+            status = _status(entry)
+            if status is None:
+                return tuple(statuses), False
+            statuses.append(status)
+        if len(entries) < STATUSES_PER_PAGE:
+            return tuple(statuses), True
+    return tuple(statuses), False
+
+
+# --- The review machine's ledger ---------------------------------------------
+
+
+def empty_ledger() -> dict:
+    return {"schema": LEDGER_SCHEMA, "entries": []}
+
+
+def load_ledger(text: str) -> dict:
+    """Read a ledger file. A ledger of another shape refuses: never guess."""
+
+    try:
+        ledger = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise PublishRefused("the ledger is not JSON") from exc
+    if (
+        type(ledger) is not dict
+        or set(ledger) != {"schema", "entries"}
+        or ledger["schema"] != LEDGER_SCHEMA
+        or type(ledger["entries"]) is not list
+    ):
+        raise PublishRefused("the ledger has another schema")
+    for entry in ledger["entries"]:
+        if (
+            type(entry) is not dict
+            or set(entry) != _LEDGER_ENTRY_FIELDS
+            or not all(_text(value) for value in entry.values())
+        ):
+            raise PublishRefused("a ledger entry has another shape")
+    return ledger
+
+
+def _ledger_entry(record: dict) -> dict:
+    return {
+        "module_path": record["rulespec_path"],
+        "module_sha256": record["reviewed"]["rulespec_sha256"],
+        "companion_sha256": record["reviewed"]["companion_sha256"],
+        "encoder_version": record["encoder"]["version"],
+        "record_sha256": candidate_review_record.record_sha256(record),
+        "status": record["status"],
+    }
+
+
+def _same_bytes(entry: dict, other: dict) -> bool:
+    return (
+        entry["module_path"] == other["module_path"]
+        and entry["module_sha256"] == other["module_sha256"]
+        and entry["companion_sha256"] == other["companion_sha256"]
+    )
+
+
+def _ledger_step(ledger: dict, record: dict) -> dict | None:
+    """The entry to add for ``record``, ``None`` for a known one, or refuse."""
+
+    entry = _ledger_entry(record)
+    floor = gate._version(gate.REVIEW_MIN_ENCODER_VERSION)
+    assert floor is not None
+    earlier = [item for item in ledger["entries"] if _same_bytes(item, entry)]
+    # A review from before the floor no longer counts: the reviewer changed.
+    current = [
+        item
+        for item in earlier
+        if (gate._version(item["encoder_version"]) or (0, 0, 0)) >= floor
+    ]
+    if any(item["record_sha256"] == entry["record_sha256"] for item in current):
+        return None
+    if current:
+        raise PublishRefused(
+            f"{entry['module_path']}: these bytes were already reviewed; the "
+            "stored record is published again, not a second review"
+        )
+    reviewed_bytes = {
+        (item["module_sha256"], item["companion_sha256"])
+        for item in ledger["entries"]
+        if item["module_path"] == entry["module_path"]
+    }
+    if len(reviewed_bytes) >= MAX_REVIEWS_PER_MODULE:
+        raise PublishRefused(
+            f"{entry['module_path']}: {MAX_REVIEWS_PER_MODULE} versions of this "
+            "module were already reviewed; a further review needs a person"
+        )
+    return entry
+
+
+# --- The plan of one publication ---------------------------------------------
+
+
+@dataclass(frozen=True)
+class Publisher:
+    """The account that would create the status, as GitHub names it."""
+
+    id: object
+    login: object
+    type: object
+
+
+@dataclass(frozen=True)
+class CommittedUnit:
+    """One unit at the candidate head: its files and their digests."""
+
+    citation: str
+    module_path: str
+    module_sha256: str
+    companion_sha256: str
+
+
+@dataclass(frozen=True)
+class Publication:
+    """What to send, and the ledger after it was sent."""
+
+    payload: dict
+    ledger: dict
+
+
+def _enrolled(publisher: Publisher) -> bool:
+    probe = gate.CommitStatus(
+        context=gate.REVIEW_STATUS_CONTEXT,
+        state="success",
+        description=None,
+        creator_id=publisher.id,
+        creator_login=publisher.login,
+        creator_type=publisher.type,
+    )
+    return gate._enrolled_publisher(probe)
+
+
+def plan_publication(
+    *,
+    publisher: Publisher,
+    units: Sequence[CommittedUnit],
+    records: Sequence[object],
+    body_records: Sequence[object],
+    statuses: Sequence[gate.CommitStatus],
+    statuses_complete: object,
+    ledger: dict,
+) -> Publication:
+    """Return the one status to create for this head, or refuse.
+
+    ``units`` are the units at the candidate head with the digests of the
+    committed bytes; ``records`` are the review records to publish, one for
+    each unit; ``body_records`` are the records read from the candidate pull
+    request body; ``statuses`` are the statuses of the head.
+
+    The state is ``success`` only when every record has the status
+    ``passed``; a failed or errored review is published as ``failure``, so
+    that it is on the head and in the ledger and cannot be repeated.
+    """
+
+    if not _enrolled(publisher):
+        raise PublishRefused(
+            "the account that would create the status is not an enrolled "
+            "review publisher"
+        )
+    if not 1 <= len(units) <= gate.MAX_AUTO_UNITS:
+        raise PublishRefused(f"a head holds 1 to {gate.MAX_AUTO_UNITS} units")
+    if len({unit.module_path for unit in units}) != len(units):
+        raise PublishRefused("two units name the same module")
+    if statuses_complete is not True:
+        raise PublishRefused("the statuses of the head were not completely read")
+    if any(
+        status.context == gate.REVIEW_STATUS_CONTEXT
+        and gate._enrolled_publisher(status)
+        for status in statuses
+    ):
+        raise PublishRefused(
+            "the head already has a review status by an enrolled publisher"
+        )
+    plain = [gate._plain_record(record) for record in records]
+    if any(record is None for record in plain) or len(plain) != len(units):
+        raise PublishRefused("exactly one plain JSON review record for each unit")
+    by_path: dict[str, dict] = {}
+    for record in plain:
+        assert record is not None
+        try:
+            issues = candidate_review_record.record_issues(record)
+        except Exception as exc:  # noqa: BLE001 - a reader that fails refuses
+            raise PublishRefused("a review record was not judged") from exc
+        if issues:
+            raise PublishRefused("a review record is malformed: " + "; ".join(issues))
+        by_path[record["rulespec_path"]] = record
+    ordered: list[dict] = []
+    for unit in sorted(units, key=lambda item: item.module_path):
+        record = by_path.get(unit.module_path)
+        if record is None:
+            raise PublishRefused(f"{unit.module_path}: no review record")
+        reviewed = record["reviewed"]
+        if (
+            record["citation"] != unit.citation
+            or reviewed["rulespec_sha256"] != unit.module_sha256
+            or reviewed["companion_sha256"] != unit.companion_sha256
+        ):
+            raise PublishRefused(
+                f"{unit.module_path}: the review record is for another citation "
+                "or for other bytes than the head holds"
+            )
+        ordered.append(record)
+    # The signing run reads the records from the pull request body; the
+    # status must name exactly what the body shows.
+    shown = [gate._plain_record(record) for record in body_records]
+    if sorted(shown, key=json.dumps) != sorted(ordered, key=json.dumps):
+        raise PublishRefused(
+            "the candidate pull request body does not show exactly these records"
+        )
+    entries = list(ledger["entries"])
+    for record in ordered:
+        entry = _ledger_step({"schema": LEDGER_SCHEMA, "entries": entries}, record)
+        if entry is not None:
+            entries.append(entry)
+    passed = all(
+        record["status"] == candidate_review_record.STATUS_PASSED for record in ordered
+    )
+    payload = {
+        "context": gate.REVIEW_STATUS_CONTEXT,
+        "state": _STATES[0] if passed else _STATES[1],
+        "description": gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(ordered),
+    }
+    return Publication(payload, {"schema": LEDGER_SCHEMA, "entries": entries})
