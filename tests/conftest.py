@@ -137,6 +137,22 @@ def _pinned_test_encoder_execution_identity(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _apply_tests_run_as_the_kept_signing_lane(monkeypatch):
+    """Run `encode --apply` tests as the protected signing lane, which is kept.
+
+    `encode --apply` outside that runtime is retired as a landing path
+    (``encode_apply_checks.APPLY_LANDING_PATH_RETIRED``); the apply machinery
+    these tests cover is the hosted lane's. The retirement's own tests set this
+    back to False.
+    """
+
+    monkeypatch.setattr(
+        "axiom_encode.cli._encode_apply_in_protected_signing_runtime",
+        lambda: True,
+    )
+
+
 @pytest.fixture
 def temp_db_path():
     """Create a temporary database path."""
