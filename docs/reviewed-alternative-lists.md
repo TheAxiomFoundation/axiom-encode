@@ -88,7 +88,9 @@ The registry file holds the full sentences.
 - The check verifies nothing about an excepted clause (see above).
 - The owner gate reads the runner's environment, so a pull request that edits
   the CI workflow or the test configuration could defeat it; the binding
-  control is the code-owner approval of the registry file.
+  control is the code-owner approval of the registry file. That approval is
+  required only while `main` requires code-owner review (off since December
+  2026, see `.github/CODEOWNERS`).
 - `reviewer` is an unauthenticated string: a code owner who is also the author
   can sign their own entry and pass the gate. The same code-owner approval is
   the control.
@@ -99,7 +101,8 @@ An entry loosens a validator for one unit. The pull request that adds it must
 declare `Validation effect: loosen` and
 `Changed checks: complete-source-unit:source-explicit-conditions/gates-collapsed`.
 The registry file, its loader and its test have code owners
-(`.github/CODEOWNERS`), so the pull request needs a code-owner review.
+(`.github/CODEOWNERS`), so the pull request needs a code-owner review while
+`main` requires one (off since December 2026).
 
 The author records the reading with `reviewer` set to `"pending-owner-review"`
 and `reviewed_at` set to `null`, and writes `not_examined` and

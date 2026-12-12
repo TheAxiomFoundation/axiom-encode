@@ -2,10 +2,11 @@
 
 While branch protection on ``main`` has "Require review from Code Owners" on,
 a file that ``CODEOWNERS`` does not match needs no review at all. That setting
-is off since December 2026, so no review is enforced now; this test keeps the
-ownership complete for the time the setting is on again. A workflow file names its own environment,
-and an environment's branch rule limits the ref, not the workflow, so an
-unowned workflow file can select a key-bearing environment and read its key
+has been off since December 2026 (checked 2026-12-11), so no review is enforced
+now; this test keeps the ownership complete for the time the setting is on
+again. A workflow file names its own environment, and an environment's branch
+rule limits the ref, not the workflow, so an unowned workflow file can select
+a key-bearing environment and read its key
 (``docs/merge-guard-key-protection.md``, R3 "Present exposure" and section 4,
 "Complement").
 
@@ -16,10 +17,10 @@ true.
 
 It is a tripwire, not the control. The control is branch protection plus
 ``CODEOWNERS``; while the setting is on, a pull request can edit this test,
-but only together with a ``CODEOWNERS`` change that itself needs a code owner. It checks the file, not
-the repository settings: the code-owner requirement, "Require approval of the
-most recent reviewable push" and environment reviewers are admin steps
-(section 5 of the proposal).
+but only together with a ``CODEOWNERS`` change that itself needs a code owner.
+It checks the file, not the repository settings: the code-owner requirement,
+"Require approval of the most recent reviewable push" and environment
+reviewers are admin steps (section 5 of the proposal).
 
 The matcher reads only the pattern forms this ``CODEOWNERS`` uses: a path
 anchored at the repository root, with no wildcard, that names a file or (with
