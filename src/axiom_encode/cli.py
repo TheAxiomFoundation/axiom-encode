@@ -516,10 +516,15 @@ from .live_run_telemetry import (
     PHASE_APPLY,
     PHASE_RESOLVE,
     PHASE_REVIEW,
+    PROMOTION_STAGE_POST_INSTALL,
+    PROMOTION_STAGE_SIGNING,
+    PROMOTION_STAGE_VALIDATION,
     LiveRunTelemetry,
+    PromotionLiveRun,
     first_typed_check_id,
     github_run_identity,
     report_phase,
+    report_promotion_stage,
     telemetry_blocked_for_tests,
 )
 from .numeric_equality import rulespec_numeric_values_equal
@@ -11392,6 +11397,17 @@ def cmd_promote_reviewed_candidate(args):
     made before the first manifest is written.
     """
 
+    # Telemetry only: the live row never changes the result or the exit code.
+    with PromotionLiveRun(
+        citation=str(getattr(args, "citation", "") or ""),
+        encoder_version=__version__,
+    ):
+        return _promote_reviewed_candidate(args)
+
+
+def _promote_reviewed_candidate(args):
+    """The promotion itself; `cmd_promote_reviewed_candidate` adds telemetry."""
+
     if getattr(args, "replace", False) is True:
         # The reviewed replacement mode (switched off); the branch below is
         # the new-module promotion, unchanged.
@@ -11672,6 +11688,7 @@ def cmd_promote_reviewed_candidate(args):
                 repo_path,
                 corpus_path,
             )
+            report_promotion_stage(PROMOTION_STAGE_VALIDATION)
             # Every unit is validated before any payload is built or signed.
             for unit in units:
                 with unit_scope(unit["target"]):
@@ -11745,6 +11762,7 @@ def cmd_promote_reviewed_candidate(args):
                                 + (f" ({reason})" if reason else "")
                                 + ". Nothing was signed."
                             )
+            report_promotion_stage(PROMOTION_STAGE_SIGNING)
             axiom_encode_git = _require_clean_axiom_encode_git_provenance()
             for unit in units:
                 before = unit["before"]
@@ -11856,6 +11874,7 @@ def cmd_promote_reviewed_candidate(args):
                 pre_install_check=require_unchanged_reviewed_head,
                 post_install_check=verify_installed_manifest,
             )
+            report_promotion_stage(PROMOTION_STAGE_POST_INSTALL)
 
     changed_records = {
         record
