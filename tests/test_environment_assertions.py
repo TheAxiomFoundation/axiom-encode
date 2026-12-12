@@ -533,12 +533,14 @@ def _as_attributes(paths: Iterable[Path_]) -> set[Path_]:
     }
 
 
-def _hide(paths: Iterable[Path_]) -> set[Path_]:
+def _hide(paths: Iterable[Path_], *, may_be_exception: bool) -> set[Path_]:
     """The paths of an object printing as its class and address that holds
     what ``paths`` lead to: all but what it prints itself (``()``, from a
-    ``__repr__`` of its own) and what an exception prints."""
+    ``__repr__`` of its own) and, for a possible exception, what it prints."""
     return {
-        path if not path or path[0] in EXCEPTION_PRINTS else (HIDDEN, *path)
+        path
+        if not path or (may_be_exception and path[0] in EXCEPTION_PRINTS)
+        else (HIDDEN, *path)
         for path in paths
         if len(path) < MAX_DEPTH
     }
@@ -2296,7 +2298,7 @@ class _Check:
         }
         stored = _unhidden(stored)
         if not self._prints_attributes(owner):
-            stored = _hide(stored)
+            stored = _hide(stored, may_be_exception=not self._builds_itself(owner))
         return stored | printing
 
     def _prints_apart(self, method: ast.AST, scope: _Scope) -> set[Path_]:
@@ -2613,10 +2615,15 @@ class _Check:
             found = _under(key, found)
         head = keys[0] if keys else None
         if isinstance(head, str) and head.startswith("."):
-            # A mock prints as its name and address, whatever it returns, and
-            # so does any object printing so, but for what an exception prints.
+            # A mock hides what it returns. A name in both hidden and typed
+            # holds a plain instance (_hidden). For self, check subclasses too.
             if head == ".return_value" or (
-                name in scope.hidden and head not in EXCEPTION_PRINTS
+                name in scope.hidden
+                and (
+                    head not in EXCEPTION_PRINTS
+                    or name in self.typed
+                    or self._plain_receiver(self.enclosing.get(target), name)
+                )
             ):
                 found = _under(HIDDEN, found)
         return scope.bind(name, found)
@@ -2999,17 +3006,27 @@ class _Check:
             )
             names.update(code.co_varnames[:count])
         if self._prints_as_name(function):
-            # It prints as its name and address, but for what an exception
-            # prints.
             first = _parameters(function)[0]
             names.discard(first)
-            if _holds(
+            if not self._plain_receiver(function, first) and _holds(
                 path
                 for path in scope.get(first)
                 if path[:1] and path[0] in EXCEPTION_PRINTS
             ):
                 return True
         return any(_holds(scope.get(name)) for name in names)
+
+    def _plain_receiver(self, function: ast.AST | None, name: str) -> bool:
+        """Whether a receiver that prints as its name must be a nonexception.
+
+        Require a bound instance and object.__new__ throughout its possible
+        classes. An exception base, even an indirect one, rules this out.
+        """
+        receiver = self._receiver(function, name)
+        if receiver is None or receiver[1]:
+            return False
+        receivers = self._receivers(receiver[0])
+        return receivers is not None and all(map(self._builds_itself, receivers))
 
     def _prints_as_name(self, function: ast.AST) -> bool:
         """Whether ``function``'s first parameter prints as its name (and

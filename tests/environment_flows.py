@@ -752,7 +752,53 @@ FLOWS = [
     ("i_mock_attr", "", "value = unittest.mock.Mock()\nvalue.x = {S}", "value.x"),
     ("i_mock_call", "", "value = unittest.mock.Mock()\nvalue({S})", "value.call_args"),
     ("i_mock_return", "", "value = unittest.mock.Mock(return_value={S})", "value()"),
+    # Plain objects hide these fields, but reading a field exposes its value.
+    ("i_args", "class C:\n    pass", "c = C()\nc.args = ({S},)", "c"),
+    ("i_args_read", "class C:\n    pass", "c = C()\nc.args = ({S},)", "c.args"),
+    ("i_notes", "class C:\n    pass", "c = C()\nc.__notes__ = [{S}]", "c"),
+    (
+        "i_notes_read",
+        "class C:\n    pass",
+        "c = C()\nc.__notes__ = [{S}]",
+        "c.__notes__",
+    ),
+    (
+        "i_self_cause",
+        "class C:\n    def fill(self):\n        self.__cause__ = {S}\n        return self",
+        "",
+        "C().fill()",
+    ),
+    (
+        "i_self_cause_read",
+        "class C:\n    def fill(self):\n        self.__cause__ = {S}\n        return self",
+        "",
+        "C().fill().__cause__",
+    ),
+    (
+        "i_init_context",
+        "class C:\n    def __init__(self):\n        self.__context__ = {S}",
+        "",
+        "C()",
+    ),
+    (
+        "i_init_context_read",
+        "class C:\n    def __init__(self):\n        self.__context__ = {S}",
+        "",
+        "C().__context__",
+    ),
+    (
+        "i_repr_args",
+        "class C:\n    def __repr__(self):\n        return repr(self.args)",
+        "c = C()\nc.args = ({S},)",
+        "c",
+    ),
     # ---- exceptions as values
+    (
+        "e_inherited_args",
+        "class E(Exception):\n    pass\nclass Child(E):\n    pass",
+        "e = Child()\ne.args = ({S},)",
+        "e",
+    ),
     ("e_args", "class E(Exception):\n    pass", "", "E({S})"),
     ("e_args_read", "class E(Exception):\n    pass", "", "E({S}).args"),
     (
