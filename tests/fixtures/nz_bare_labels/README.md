@@ -107,6 +107,17 @@ replay used an uncommitted worktree, identified by its validator source SHA-256.
 No test replays this receipt because its source bodies are held outside the
 repository. Synthetic tests cover the corresponding evidence and refusal cases.
 
+## NZ list-introducing conditions round 3
+
+`nz_list_cue_round3_receipts.json` records the 20-unit complete-source-unit
+comparison for NZ list-introducing conditions. The replay found no changes, so
+the changed-units map is empty. Changed-unit entries carry corpus and candidate
+provenance, check counts, body hashes and whole-chapeau code-point offsets.
+The encoder head is `null` for the uncommitted replay and the validator source
+SHA-256 identifies the code tested. No test replays the receipt because its
+source bodies are held outside the repository. Synthetic tests cover the
+conditions under which child pairs can witness the chapeau.
+
 ## NZ sole-row companion witnesses
 
 `nz_sole_row_witness_round2_receipts.json` records the before and after

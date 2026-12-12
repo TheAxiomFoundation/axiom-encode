@@ -1,0 +1,12 @@
+{
+  "encoder_base_commit": "d50b0016797daa0d44ffe7dd751f9368967d995c",
+  "encoder_head_commit": null,
+  "encoder_head_source_sha256": {
+    "src/axiom_encode/harness/source_completeness.py": "cb2f018c10c8bd59cabf50ba328dafe4bb7f4b388c5b741cb1b1831dca48e3ce"
+  },
+  "replayed_unit_count": 20,
+  "unavailable_units": [
+    "u217"
+  ],
+  "units": {}
+}
