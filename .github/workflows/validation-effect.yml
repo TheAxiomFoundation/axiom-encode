@@ -4,12 +4,18 @@ name: Validation effect
 # (#2094): none, loosen or tighten. The RuleSpec drift run reads the
 # declaration of each merged pull request to choose its scope.
 #
-# pull_request_target runs this file and the checker from the base branch, so
-# a pull request can edit neither the job nor the script that judges it. The
-# job checks out no pull request code, holds a read-only token, and reads the
-# body only from the environment.
+# GitHub blocks pull_request_target on public repositories by default since
+# 2026-12-02, so this check runs under pull_request. The checker still comes
+# from the base branch (the checkout below takes its tip), so a pull request
+# cannot edit the script that judges it. The workflow file comes from the pull
+# request's merge commit, so a pull request that edits this file changes its
+# own check. CODEOWNERS names the owners of the file; a review of such a
+# change is enforced only while the code-owner rule is on. The job checks out
+# no pull request code, holds a read-only
+# token, and reads the body only from the environment. A conflicted pull
+# request gets no run until the conflict is resolved.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, edited, synchronize, reopened, ready_for_review]
 
@@ -27,9 +33,9 @@ jobs:
       # Run the base branch's checker (never pull request code).
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          # github.sha is the newest base-branch commit, the same commit
-          # as this workflow file; pull_request.base.sha can be older.
-          ref: ${{ github.sha }}
+          # The base branch's newest commit; github.sha is the merge
+          # commit and pull_request.base.sha can be older.
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
           persist-credentials: false
       - name: Check the declared validation effect
         # The body is untrusted text: pass it in the environment, never in

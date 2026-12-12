@@ -118,11 +118,17 @@ def test_workflow_runs_the_base_copy_without_pull_request_code():
         ).read_text()
     )
     triggers = workflow.get("on", workflow.get(True))
-    assert set(triggers) == {"pull_request_target"}
+    # GitHub blocks pull_request_target on public repositories by default.
+    assert set(triggers) == {"pull_request"}
+    assert triggers["pull_request"]["branches"] == ["main"]
     assert workflow["permissions"] == {"contents": "read"}
     steps = workflow["jobs"]["declared"]["steps"]
     checkout = steps[0]
-    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert (
+        checkout["with"]["ref"]
+        == "refs/heads/${{ github.event.pull_request.base.ref }}"
+    )
+    assert "github.sha" not in str(workflow)
     assert checkout["with"]["persist-credentials"] is False
     run_step = steps[1]
     assert "github.event" not in run_step["run"]
