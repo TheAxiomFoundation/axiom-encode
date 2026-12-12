@@ -1062,6 +1062,9 @@ class EvalArtifactMetrics:
     covered_source_numeric_occurrence_count: int = 0
     missing_source_numeric_occurrence_count: int = 0
     numeric_occurrence_issues: list[str] = field(default_factory=list)
+    # Structural label discharges and digit-joiner readings of the occurrence
+    # count (`numeric_recall_structural_labels`), for audit.
+    numeric_occurrence_discharges: list[dict[str, Any]] = field(default_factory=list)
     generalist_review_pass: bool | None = None
     generalist_review_score: float | None = None
     generalist_review_issues: list[str] = field(default_factory=list)
@@ -6722,6 +6725,9 @@ def _eval_result_from_payload(
             numeric_occurrence_issues=list(
                 metrics_payload.get("numeric_occurrence_issues") or []
             ),
+            numeric_occurrence_discharges=list(
+                metrics_payload.get("numeric_occurrence_discharges") or []
+            ),
             generalist_review_pass=metrics_payload.get("generalist_review_pass"),
             generalist_review_score=metrics_payload.get("generalist_review_score"),
             generalist_review_issues=list(
@@ -11181,6 +11187,7 @@ def _evaluate_artifact_in_scope(
             half_up_recall_source_text or "",
         ),
     )
+    numeric_occurrence_discharges: list[dict[str, Any]] = []
     if require_complete_source_unit:
         # Count the source numbers positionally (#1801): the source inventory
         # minus the occurrences that the numeric-recall reading removes in
@@ -11199,6 +11206,7 @@ def _evaluate_artifact_in_scope(
                     if half_up_helper_count
                     else ()
                 ),
+                discharge_records=numeric_occurrence_discharges,
             )
         )
     else:
@@ -11381,6 +11389,7 @@ def _evaluate_artifact_in_scope(
         covered_source_numeric_occurrence_count=covered_source_numeric_occurrence_count,
         missing_source_numeric_occurrence_count=missing_source_numeric_occurrence_count,
         numeric_occurrence_issues=numeric_occurrence_issues,
+        numeric_occurrence_discharges=numeric_occurrence_discharges,
         generalist_review_pass=generalist_review_result.passed,
         generalist_review_score=generalist_review_result.score,
         generalist_review_issues=generalist_review_result.issues,
