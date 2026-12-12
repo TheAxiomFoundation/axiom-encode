@@ -27,6 +27,7 @@ import hashlib
 import json
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
@@ -609,6 +610,52 @@ def test_the_repair_reads_the_provisions_the_validator_reads(spelling, tmp_path)
         read = cli._read_eval_source_text(str(manifest))
         assert read == _workspace_text(stored)
         assert _provisions(read) == _provisions(stored.strip())
+
+
+@pytest.mark.parametrize("spelling", sorted(_SPELLINGS))
+def test_deferred_output_repair_passes_the_citation_to_the_recognizer(
+    spelling, tmp_path, monkeypatch
+):
+    stored = _SPELLINGS[spelling](_signed_body())
+    source = tmp_path / "source.txt"
+    source.write_bytes(stored.encode("utf-8"))
+    manifest = tmp_path / "context.json"
+    manifest.write_text(json.dumps({"source_text_file": source.name}))
+
+    # Supply the metadata the repair reads without generating a rules file.
+    output = tmp_path / "output"
+    output.touch()
+    result = SimpleNamespace(output_file=output, context_manifest_file=manifest)
+    payload = {
+        "rules": [object()],
+        "module": {"source_verification": {"corpus_citation_path": _XX_CITATION}},
+    }
+    monkeypatch.setattr(cli.yaml, "safe_load", lambda _: payload)
+
+    class OutlineRead(Exception):
+        """Stop the repair before it proposes or writes any deferrals."""
+
+    def check_outline(source_text, *, corpus_citation_path=""):
+        assert corpus_citation_path == _XX_CITATION
+        assert source_text == _lf(stored)
+        branches = completeness_module.recognize_source_structure(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+        assert len(branches) == 111
+        assert ["/".join(branch.path) for branch in branches] == _olrc_paths()
+        raise OutlineRead
+
+    monkeypatch.setattr(cli, "recognize_source_structure", check_outline)
+    with pytest.raises(OutlineRead):
+        cli._try_repair_generated_mixed_missing_deferred_outputs_for_apply(
+            result,
+            output_root=tmp_path,
+            policy_repo_path=tmp_path,
+            issues=[
+                "Source sub-paragraph coverage missing: 42 USC 1396a(xx)(1) "
+                "('In general') has no rule citing it and no entry in module.deferred_outputs."
+            ],
+        )
 
 
 def test_the_coverage_index_reads_the_provisions_the_validator_reads():
