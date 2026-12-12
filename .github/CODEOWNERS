@@ -39,6 +39,8 @@
 /src/axiom_encode/reviewed_pr_admission.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/content_merge_guard.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/applied_manifest_v6.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/merge_guard_runner.py @PavelMakarchuk @MaxGhenis
+/.github/workflows/merge-guard-runner.yml @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/cli.py @PavelMakarchuk @MaxGhenis
 # The pin cascade of a reviewed replacement: what a signing run may rewrite
 # in modules other than the replaced one, and the guard's replay of it.
@@ -50,6 +52,7 @@
 /tests/test_reviewed_pr_admission.py @PavelMakarchuk @MaxGhenis
 /tests/test_content_merge_guard.py @PavelMakarchuk @MaxGhenis
 /tests/test_applied_manifest_v6.py @PavelMakarchuk @MaxGhenis
+/tests/test_merge_guard_runner.py @PavelMakarchuk @MaxGhenis
 /tests/test_prepare_reviewed_pr_promotion.py @PavelMakarchuk @MaxGhenis
 /tests/test_multi_unit_promotion_admission.py @PavelMakarchuk @MaxGhenis
 /tests/test_multi_unit_promotion_cli.py @PavelMakarchuk @MaxGhenis
