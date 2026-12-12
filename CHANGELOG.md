@@ -1,3 +1,10 @@
+## 0.2.2441
+
+- Use Receipt 0.7.0 for apply manifest checks (#2550)
+- Keep exception fields hidden on plain objects in the environment guard (#2549)
+- Test calibration with missing reviews and zero checklist items (#2548)
+- Test the citation deferred-output repair passes to the outline recognizer (#2547)
+
 ## 0.2.2440
 
 - Run PR linkage and Validation effect under pull_request (GitHub blocks pull_request_target) (#2449)
