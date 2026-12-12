@@ -1,5 +1,8 @@
-# Signing-critical code. Every change to these files needs a code-owner review;
-# branch protection enforces it with no administrator bypass.
+# Signing-critical code. This file names the code owners of these files.
+# It enforces nothing by itself: a code-owner review is required only while
+# branch protection on main has "Require review from Code Owners" on. That
+# setting is off since December 2026, so a review of these files is not
+# enforced now.
 #
 # This is the first layer, not the whole boundary. The signing job also runs the
 # rest of the encoder package, its dependency and build declarations, and any
