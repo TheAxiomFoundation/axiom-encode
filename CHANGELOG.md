@@ -1,3 +1,8 @@
+## 0.2.2439
+
+- Add a staged one-time re-pin allowance: fingerprint, admit and change check for one named manifest (#2531)
+- Stop Codex exec with SIGINT before falling back to SIGKILL (#2530)
+
 ## 0.2.2438
 
 - Show the compile error; refuse imports of a module that does not load or of the unit's own ancestor (#2519)
