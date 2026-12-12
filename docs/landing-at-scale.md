@@ -9,7 +9,7 @@ Times are America/New_York.
 The encoder produces candidates about four times faster than the landing path
 accepts them. Between 2026-11-25 and 2026-12-11 the local queue produced 1,705
 reviewer-approved candidates; eight merge trains landed 450 modules in the
-same period. The limit is not the model. It is six couplings, each of which
+same period. The limit is not the model. It is seven couplings, each of which
 makes one unit wait for something that has nothing to do with that unit.
 
 Build in this order:
@@ -17,6 +17,9 @@ Build in this order:
 1. **Stop self-imposed signing waits** (change 1, days). The signing workflow
    already signs from the last versioned encoder commit. The local dispatch
    driver does not use that. Fix the driver rule first; it costs nothing.
+   In the same track, give the signing run its own GitHub read budget
+   (change 7): a run that reads without a login failed on a rate limit on
+   2026-12-11.
 2. **Finish the re-pin stack in flight, then make RuleSpec validation
    incremental** (changes 3 and 2). Every landing pays about 4 h of pull
    request checks and about 4 h of merge-queue checks, whatever its size.
@@ -29,7 +32,7 @@ Build in this order:
 5. **Select and land by program** (change 6), in parallel. Without it, the
    faster path lands modules that no program reads.
 
-Changes 1, 4 and 5 start at once and do not depend on each other. Change 2
+Changes 1, 4, 5 and 7 start at once and do not depend on each other. Change 2
 depends on the re-pin stack (change 3, first half). The structural half of
 change 3 (a pin for each file) comes last: the carry already removes most of
 its cost, and it should be measured on the next re-pin before it is rebuilt.
@@ -39,7 +42,7 @@ its cost, and it should be measured on the next re-pin before it is rebuilt.
 | Hypothesis | What the code and data show |
 |---|---|
 | Each encoder merge blocks signing until the version-bump pull request merges. | **Mostly wrong since 2026-11-24.** `version_provenance.signing_commit` signs from the newest versioned commit when the head waits for its bump, within limits (at most 5 merges, at most 4 h, no change to signing-lane files, no change outside the versioned and inert paths). Of 71 non-bump merges to encoder `main` from 2026-11-27 to 2026-12-11, 58 (82%) changed only paths that leave hosted signing open (classified by path with the module's own functions). The waits on 2026-12-08/09 came from the local dispatch driver, which refuses when the head of encoder `main` is not a bump commit. 13 of the 15 merges that paused that batch were tolerated by the workflow's own rule. |
-| The pin-decoupling stack is still a draft. | **Wrong for three of four parts.** axiom-encode #2097 and #2101 and `.github` #154 merged on 2026-11-12/13. rulespec-us has not adopted them: its toolchain still pins encoder 0.2.2248, and rulespec-us #2059 is a draft. So the effect in rulespec-us is the same as if the stack were a draft, but the missing work is adoption (re-pin steps a and b), not review of the stack. |
+| The pin-decoupling stack is still a draft (the coordinator withdrew this on 2026-12-11). | **Wrong for three of four parts.** axiom-encode #2097 and #2101 and `.github` #154 merged on 2026-11-12/13. rulespec-us has not adopted them: its toolchain still pins encoder 0.2.2248, and rulespec-us #2059 is a draft. So the effect in rulespec-us is the same as if the stack were a draft, but the missing work is adoption (re-pin steps a and b), not review of the stack. |
 | A corpus release is a six-step serial event. | **True this time, not by design.** Steps a, d, b, c and c2 are a one-time migration (shared validator pin, pending waivers, verifier mode, carry switch, one allowance). After it, a re-pin is one configuration pull request, provided every attested unit carries. The structural defect is narrower: one unit whose text changed blocks the pin for every other unit. |
 | The replacement lane will absorb changed units. | **Not near term.** Five code constants hold it off, the hosted workflow slice and the replacement-mode review are not built, and no replacement has landed through a lane. Do not plan scale on it before it has landed one unit. |
 | Gate-loosening pull requests need a new benchmark. | **Mostly exists for one gate.** The replay benchmark pins 48 refused fixtures with 2,747 findings in a committed snapshot, and its required check already fails when a finding disappears. The EncodeBench verifier track has a seeded mutator (six defect kinds) and 171 real pre-fix defects. What is missing: *constructed* cases (the stored attempts did not contain the holes reviewers found), and any such set for the gates that are not the complete-source-unit analyzer. |
@@ -105,6 +108,15 @@ Three checks exist. Only one of them forced the waits that were observed.
    is older than the workflow's rule and was never relaxed. It caused the
    three pauses of 2026-12-08/09 (6.8 h of 15.6 h).
 
+The strict rule also exists inside the repository, on the dispatch side only:
+`version_provenance.py check --ref HEAD` refuses after any change under
+`src/axiom_encode/`, `pyproject.toml` or `uv.lock` that no bump covers. The
+queue dispatcher calls it (`scripts/snap_dispatch_queue.py`,
+`unversioned_encoder_refusal`) and so does its workflow
+(`dispatch-signed-snap-queue.yml`). The signing workflow itself calls
+`signing-commit`, not `check`. So the window closes at dispatch, by a rule
+that is stricter than the one the signing run applies.
+
 A second, real coupling sits beside the bump: candidates are validated on the
 installed runtime and signed by whatever `main` holds an hour later. A
 validator change that lands in between refuses candidates that passed (three
@@ -147,7 +159,11 @@ prefix, and a pending change to any workflow file must still close signing.
 
 Expected: the 6.8 h of bump waits in a 15.6 h batch go to near zero for the
 82% of merges that the rule tolerates (estimate from the 15-day
-classification). Measure: hours between first and last dispatch of a batch,
+classification). A first data point: on 2026-12-11, with encoder merges
+frozen, 22 units were signed in 2 h 20 min (6.4 min a unit; coordinator
+record), against 11.8 min a unit in the batch of 2026-12-08/09 (79 units in
+15.6 h). A merge freeze is not the fix; it shows the size of the wait.
+Measure: hours between first and last dispatch of a batch,
 divided by signed units; count of "waits for its version bump" notices against
 count of refusals in the run logs.
 
@@ -369,13 +385,13 @@ measurements here:
 | 4.1 | axiom-encode | Option B pull requests 2 to 5 as planned in `docs/automatic-promotion-signing.md` (the file is in draft #2539, not on `main` yet) | L in total | #2539 | environment, enrolment, code-owner rule on signing paths, canaries |
 | 4.2a | axiom-encode | Run the hosted multi-unit canary and close its open items (real engine run; the engine reads only the overlay; the derived index) | M | none | dispatch and approval of the canary runs (enrolled owner) |
 | 4.2b | driver, then 4.1's dispatcher | Build candidates as pull requests of up to 6 units that do not import each other, and dispatch them with `units` | M | 4.2a | none |
-| 4.3 | axiom-encode | Authenticated, budgeted GitHub reads in the signing run, so that agent traffic cannot fail a run and the batch bound of 6 can rise | M | none | a read-only token in the signing environment (owner) |
+| 4.3 | axiom-encode | Moved to change 7 (pull requests 7.2 and 7.3) | | | |
 
 Safety for 4.2: no rule changes; the batch form is used as its document
 defines it. A batch is all or nothing: one unit that fails stops the run
 before any signature, also for units that passed. Units that import each
 other are refused. A batch of k units validates 2k times and a batch of 6
-uses 58 to 59 of the run's 60 anonymous API reads, which is why 4.3 comes
+uses 58 to 59 of the run's 60 anonymous API reads, which is why change 7 comes
 before a larger bound. Known-bad cases are the canary's own (a unit that
 reaches another unit of the batch by a companion key, a proof import target,
 a formula reference or a relation target). The known-bad case for 4.1 is in
@@ -567,11 +583,79 @@ Measure only this: reachable rules per served program, and tier 1 coverage.
 Expected direction: from 0 of 416 to most landed modules reachable. No
 numeric estimate is honest before 6.1 has run on all programs.
 
+## Change 7: signing has its own GitHub read budget
+
+### Cost today
+
+Signing run 48913059438 (rulespec-us pull request #3620) failed on
+2026-12-11 at 8:36pm in the step "Provision protected signing supervisor"
+with `HTTP Error 403: rate limit exceeded`, before any signature. A second
+dispatch passed. Each such failure costs one dispatch, one approval and
+about 11 min.
+
+### Root cause, verified in the code
+
+The reviewed-candidate admission reads the GitHub API without a login.
+`reviewed_pr_admission.github_json` sends no `Authorization` header, and the
+module states the reason: the signing runtime holds no token. The root
+provisioner runs the admission again (`_verify_reviewed_pr_selector` in
+`scripts/provision_verification_supervisor.py`), which is the step that
+failed. The other GitHub steps of the workflow use a token; the provisioner's
+only other download is the pinned model CLI from the package registry.
+
+The anonymous budget is 60 reads an hour for one network address. By the
+module's own arithmetic one run of k units uses 34 + 4k reads (38 for one
+unit), and `MAX_PROMOTION_UNITS = 6` exists only because of this bound. The
+option B session measured about 51 + 8k reads for one run of its harness
+(its record; not checked again here). Either way, two runs from one address
+in one hour cannot both pass, and the project does not control which address
+a hosted runner gets or who else reads from it.
+
+A second pool exists: the workflow steps that use the repository token share
+the 5,000 reads an hour of that token's account with every agent that uses
+the same account. That exhaustion was seen earlier (recorded 2026-12-10).
+
+### What exists, what is missing
+
+- Exists: #2369 (retry one read on a short limit, log the limit headers) and
+  #2392 (wait once for the stated reset; contains #2369), both open. They
+  make a run slower instead of failed; they do not add budget.
+- Missing: a login for the admission reads; fewer reads for one run; a
+  budget for agents that signing does not share.
+
+### Pull requests
+
+| # | Repo | Title | Size | Depends on | Owner-only step |
+|---|---|---|---|---|---|
+| 7.1 | axiom-encode | Land #2392 (it contains #2369): wait once for the stated reset and log the limit headers of each admission read | S | none; signing-lane file, waits for its bump | none |
+| 7.2 | axiom-encode | Admission reads carry a short-lived, read-only installation token of a GitHub App made for this purpose, minted in the job and passed to the root provisioner by a file; the run refuses a token that can write | M | 7.1 | create and install the App with read-only permissions; store its key in the `production-signing` environment |
+| 7.3 | axiom-encode | Fewer reads: one GraphQL query for one admission, and revalidations compare a hash of the first response set | M | 7.2 | none |
+| 7.4 | axiom-encode | Raise `MAX_PROMOTION_UNITS` in a reviewed change once 7.2 and 7.3 show the measured reads of a batch | S | 7.2, 7.3, 4.2a | none |
+| 7.5 | workflows of the three repositories | Workflow steps and agents stop sharing one account's budget: signing and CI read with App tokens, agents keep the personal login | M | 7.2 | repository secrets (owner) |
+
+### Safety
+
+A login adds budget, not trust: the admission keeps every check on the
+responses (fixed API origin, no redirect, bounded size, hash-bound content).
+The token is read-only on public repositories, so it reads nothing an
+anonymous reader cannot. Known-bad cases: a token with a write permission
+(the run must refuse before the provisioner); a rate-limit or 5xx answer
+after the one wait (the run must still fail closed, as today); an admission
+answer that changes between preflight and revalidation (must refuse, also
+with the hash comparison of 7.3).
+
+### Gain and measurement
+
+Expected: no signing run fails on a rate limit; the batch bound of 6 can
+rise, which change 4a needs for larger batches. Measure: signing runs that
+end with a 403 against all signing runs; the lowest `x-ratelimit-remaining`
+value logged in each run (7.1 logs it).
+
 ## Order, and what runs in parallel
 
 | Track | Week 1 | Week 2 | Later |
 |---|---|---|---|
-| Signing (1, 4a) | 1.1, 1.2, 4.2a (canary) | option B pull request 2; 4.2b | option B 3 to 5, 4.3, 1.4 |
+| Signing (1, 4a, 7) | 1.1, 1.2, 4.2a (canary), 7.1 | option B pull request 2; 4.2b; 7.2 | option B 3 to 5, 7.3 to 7.5, 1.4 |
 | Validation (3 first half, 2) | 3.1 (steps a, d, b, c), 2.2, 2.6 | collect shadow records; 2.2b; 2.5; 3.2 | 2.3, 2.4, 2.7, then 2.3b and 2.8 |
 | Machines (4b, 4c) | 4.4 | 4.5; 4b option chosen in D2 | 4.6 |
 | Known-bad (5) | 5.1 | 5.3, 5.4, 5.2 | 5.5, 5.6 |
@@ -596,7 +680,8 @@ Week 1 (2026-12-14 to 2026-12-18):
 
 1. Driver: call `signing-commit` (1.1; no repository change). Run the hosted
    multi-unit canary (4.2a).
-2. axiom-encode: widen the signing-inert set with a read-set test (1.2).
+2. axiom-encode: widen the signing-inert set with a read-set test (1.2);
+   land #2392 (7.1).
 3. rulespec-us: steps a, d, b, c of the re-pin (3.1; #3617 is in the queue).
 4. axiom-encode: start 2.2 (the recorded trace test of #2325 with its
    recorder; engine child process and composition tracing follow).
@@ -608,7 +693,8 @@ Week 1 (2026-12-14 to 2026-12-18):
 
 Week 2 (from 2026-12-21):
 
-9. axiom-encode: option B pull request 2 (status reader and publisher).
+9. axiom-encode: option B pull request 2 (status reader and publisher);
+   authenticated admission reads (7.2), after the owner step of D9.
 10. axiom-encode, `.github`, rulespec-us: allowance and steps h, c2, e (3.2).
 11. `.github`: setup cache for each leg (2.5).
 12. axiom-encode: `known-bad` set and check for the other gates, the
@@ -632,6 +718,7 @@ Week 2 (from 2026-12-21):
 | D6 | Make `known-bad` (gates outside the analyzer) a required check on encoder `main`? The analyzer's cases need no decision: they join the existing replay check. | **Yes**, in week 2. |
 | D7 | The full waiver audit leaves the merge queue and runs only after merge (2.3b)? This goes beyond `docs/validation-waiver-audit-scope.md` and means `main` can be red for one cycle when the selection is wrong. | **Yes, but only after two weeks of the pull-request mode (2.3) with no miss.** Until then the queue keeps the full audit and a landing costs about 5 h, not 8 h. |
 | D8 | Option B owner steps (environment without reviewers, enrolment, code-owner rule on signing paths). | As in the option B plan; no change here. |
+| D9 | Create a read-only GitHub App for the signing run's reads (7.2), and later for CI reads (7.5)? | **Yes.** It is the only fix that adds budget. The retry of #2392 only turns a failure into a wait. |
 
 ## What this plan does not cover
 
