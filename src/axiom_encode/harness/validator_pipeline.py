@@ -15065,7 +15065,40 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
         tracked = tracked.sub(pattern, _blank_match)
-    return tracked
+    return _blank_orphaned_digit_joiners(tracked, text)
+
+
+# A dash that touches a digit on each side in the source (`888-1`, `1-99`)
+# joins two digit groups: a label or a range, never a minus sign.
+_DIGIT_JOINER_DASHES = frozenset("-\u2010\u2011\u2012\u2013\u2212")
+
+
+def _blank_orphaned_digit_joiners(tracked: _TrackedText, source: str) -> _TrackedText:
+    """Blank a digit joiner whose left digits a cleaning mask removed.
+
+    With its left digit group blanked (`FS 888-1` read as a reference), the
+    joiner would read as the sign of the digits after it (`-1`). The joiner
+    is not a sign, so it becomes a space; the digits after it keep their
+    reading. A joiner whose left digit survives is left alone.
+    """
+
+    characters = list(tracked.text)
+    changed = False
+    for index, character in enumerate(characters):
+        if character not in _DIGIT_JOINER_DASHES:
+            continue
+        origin = tracked.offsets[index]
+        if origin is None or not 0 < origin < len(source) - 1:
+            continue
+        if not ("0" <= source[origin - 1] <= "9" and "0" <= source[origin + 1] <= "9"):
+            continue
+        if index and "0" <= characters[index - 1] <= "9":
+            continue
+        characters[index] = " "
+        changed = True
+    if not changed:
+        return tracked
+    return _TrackedText("".join(characters), list(tracked.offsets))
 
 
 def _restate_schedule_size_cap_in_place(match: re.Match[str]) -> str:
@@ -39022,6 +39055,10 @@ class ValidatorPipeline:
         }
         if all(type(value) is int for value in recall.values()):
             self._complete_source_unit_recall = recall
+        discharges = getattr(completeness, "numeric_recall_discharges", ())
+        if isinstance(discharges, tuple) and discharges:
+            # Each number a structural label rule discharged, for audit.
+            self._complete_source_unit_discharges = [dict(item) for item in discharges]
         return list(completeness.issues)
 
     def _complete_source_unit_analysis(
@@ -39476,6 +39513,7 @@ class ValidatorPipeline:
         )
         ci_start = time.time()
         self._complete_source_unit_recall = None
+        self._complete_source_unit_discharges = None
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
@@ -39488,6 +39526,10 @@ class ValidatorPipeline:
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(
                 self._complete_source_unit_recall
+            )
+        if self._complete_source_unit_discharges:
+            results["ci"].details["numeric_recall_discharges"] = list(
+                self._complete_source_unit_discharges
             )
         ci_advisory_records = advisory_issue_records(
             getattr(results["ci"], "advisory_issues", None) or ()
