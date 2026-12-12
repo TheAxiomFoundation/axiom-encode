@@ -521,6 +521,7 @@ def scripted_api(
     statuses: object = (),
     number: int = 3556,
     on_post: object = None,
+    pull: dict | None = None,
 ):
     calls: list[tuple[str, str, dict | None]] = []
 
@@ -530,7 +531,13 @@ def scripted_api(
             return user or {"id": PUBLISHER_ID, "login": PUBLISHER, "type": "User"}
         if "/pulls/" in path:
             shown = crr.render_blocks([record()]) if body is None else body
-            return {"number": number, "head": {"sha": head}, "body": shown}
+            return {
+                "number": number,
+                "state": "open",
+                "head": {"sha": head, "repo": {"full_name": REPOSITORY}},
+                "base": {"repo": {"full_name": REPOSITORY}},
+                "body": shown,
+            } | (pull or {})
         if "/commits/" in path:
             if isinstance(statuses, Exception):
                 raise statuses
@@ -830,3 +837,173 @@ def test_no_workflow_runs_the_publisher() -> None:
         text = path.read_text(encoding="utf-8")
         assert "publish_candidate_review" not in text, path.name
         assert "candidate_review_status" not in text, path.name
+
+
+# --- Review round 3 -----------------------------------------------------------
+
+
+def test_a_body_record_equal_in_value_and_other_in_text_refuses(
+    enrolled: None,
+) -> None:
+    """``9`` equals ``9.0`` in Python; the gate digests the text."""
+
+    shown = json.loads(json.dumps(record()))
+    changed = 0
+    for group in ("calls", "reviewers"):
+        for item in shown.get(group, []):
+            if type(item.get("score")) is float and item["score"] == int(item["score"]):
+                item["score"] = int(item["score"])
+                changed += 1
+    assert changed, "the fixture record holds no whole-number float"
+    assert shown == record()
+    with pytest.raises(crs.PublishRefused, match="does not show exactly"):
+        plan(body_records=[shown])
+
+
+@pytest.mark.parametrize(
+    "creator",
+    [
+        {"id": PUBLISHER_ID},
+        {"id": PUBLISHER_ID, "login": PUBLISHER},
+        {"id": str(PUBLISHER_ID), "login": PUBLISHER, "type": "User"},
+        {"login": PUBLISHER, "type": "User"},
+        {"id": PUBLISHER_ID, "login": None, "type": "User"},
+        {},
+        [],
+        "text",
+    ],
+)
+def test_a_creator_whose_identity_cannot_be_read_makes_the_list_incomplete(
+    creator: object,
+) -> None:
+    statuses, complete = crs.read_statuses(
+        lambda path: [entry(creator=creator)], REPOSITORY, "b" * 40
+    )
+    assert complete is False and statuses == ()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"encoder_version": "garbage"},
+        {"record_sha256": "x"},
+        {"module_sha256": "A" * 64},
+        {"companion_sha256": ""},
+        {"status": "success"},
+    ],
+)
+def test_a_ledger_entry_with_a_value_of_another_form_refuses(
+    enrolled: None, change: dict
+) -> None:
+    ledger = plan().ledger
+    ledger["entries"][0].update(change)
+    with pytest.raises(crs.PublishRefused, match="another shape"):
+        crs.load_ledger(json.dumps(ledger))
+
+
+def test_a_ledger_with_one_entry_twice_refuses(enrolled: None) -> None:
+    ledger = plan().ledger
+    ledger["entries"].append(dict(ledger["entries"][0]))
+    with pytest.raises(crs.PublishRefused, match="one entry twice"):
+        crs.load_ledger(json.dumps(ledger))
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [
+        {"state": "closed"},
+        {"state": None},
+        {"base": {"repo": {"full_name": "TheAxiomFoundation/rulespec-uk"}}},
+        {"base": None},
+        {"head": "fork"},
+    ],
+)
+def test_the_script_refuses_a_closed_or_fork_candidate_and_spends_no_entry(
+    enrolled: None, tmp_path: Path, pull: dict
+) -> None:
+    repo, head = checkout(tmp_path)
+    if pull.get("head") == "fork":
+        pull = {"head": {"sha": head, "repo": {"full_name": "someone/rulespec-us"}}}
+    api = scripted_api(head, pull=pull)
+    with pytest.raises(crs.PublishRefused, match="not open with its head and base"):
+        run(tmp_path, api, head, repo)
+    assert not (tmp_path / "ledger.json").exists()
+    assert not [call for call in api.calls if call[0] == "POST"]
+
+
+def test_the_lock_file_is_never_opened_through_a_link(
+    enrolled: None, tmp_path: Path
+) -> None:
+    repo, head = checkout(tmp_path)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (tmp_path / "ledger.json.lock").symlink_to(victim)
+    with pytest.raises(OSError):
+        run(tmp_path, scripted_api(head), head, repo)
+    assert victim.read_text(encoding="utf-8") == "keep"
+
+
+def test_a_linked_ledger_path_writes_the_one_ledger_file(
+    enrolled: None, tmp_path: Path
+) -> None:
+    repo, head = checkout(tmp_path)
+    real = tmp_path / "real"
+    real.mkdir()
+    record_file = tmp_path / "record.json"
+    record_file.write_text(json.dumps(record()), encoding="utf-8")
+    link = tmp_path / "link.json"
+    link.symlink_to(real / "ledger.json")
+    script.publish(
+        new_ledger=True,
+        repository=REPOSITORY,
+        pull_request=3556,
+        head=head,
+        repo=repo,
+        record_files=[record_file],
+        ledger_path=link,
+        api=scripted_api(head),
+    )
+    assert link.is_symlink()
+    assert (real / "ledger.json.lock").exists()
+    assert len(crs.load_ledger(link.read_text(encoding="utf-8"))["entries"]) == 1
+
+
+def test_the_lock_is_held_while_the_status_is_posted(
+    enrolled: None, tmp_path: Path
+) -> None:
+    import fcntl
+
+    repo, head = checkout(tmp_path)
+    held: list[bool] = []
+
+    def on_post() -> None:
+        with open(tmp_path / "ledger.json.lock", "r+") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held.append(True)
+            else:
+                held.append(False)
+
+    run(tmp_path, scripted_api(head, on_post=on_post), head, repo)
+    assert held == [True]
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"rulespec_path": 7}, "names no module path"),
+        ({"citation": None}, "names no module path"),
+        ({"rulespec_path": MODULE[:-5] + ".test.yaml"}, "not a module"),
+        ({"rulespec_path": MODULE[:-5] + ".txt"}, "not a module"),
+    ],
+)
+def test_the_script_refuses_a_record_that_names_no_module(
+    enrolled: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change, reason
+) -> None:
+    repo, head = checkout(tmp_path)
+    monkeypatch.setattr(
+        crr, "load_record_file_text", lambda text: json.loads(text) | change
+    )
+    with pytest.raises(crs.PublishRefused, match=reason):
+        run(tmp_path, scripted_api(head), head, repo)

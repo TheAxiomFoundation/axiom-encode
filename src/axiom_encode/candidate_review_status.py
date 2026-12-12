@@ -52,6 +52,7 @@ _LEDGER_ENTRY_FIELDS: Final = frozenset(
     }
 )
 _STATES: Final = ("success", "failure")
+_LEDGER_STATUSES: Final = frozenset({"passed", "failed", "error"})
 
 
 class PublishRefused(ValueError):
@@ -72,7 +73,14 @@ def _status(entry: object) -> gate.CommitStatus | None:
     # Such a status has no identity and can never be a trusted one.
     if creator is None:
         creator = {}
-    if type(creator) is not dict:
+    elif (
+        type(creator) is not dict
+        or type(creator.get("id")) is not int
+        or not _text(creator.get("login"))
+        or not _text(creator.get("type"))
+    ):
+        # A creator whose identity cannot be read is not "nobody": the list
+        # is not completely read.
         return None
     description = entry.get("description")
     if not (_text(entry.get("context")) and _text(entry.get("state"))):
@@ -149,8 +157,17 @@ def load_ledger(text: str) -> dict:
             type(entry) is not dict
             or set(entry) != _LEDGER_ENTRY_FIELDS
             or not all(_text(value) for value in entry.values())
+            or not all(
+                gate._is_sha256(entry[name])
+                for name in ("module_sha256", "companion_sha256", "record_sha256")
+            )
+            or gate._version(entry["encoder_version"]) is None
+            or entry["status"] not in _LEDGER_STATUSES
         ):
             raise PublishRefused("a ledger entry has another shape")
+    keys = [json.dumps(entry, sort_keys=True) for entry in ledger["entries"]]
+    if len(set(keys)) != len(keys):
+        raise PublishRefused("the ledger holds one entry twice")
     return ledger
 
 
@@ -336,7 +353,11 @@ def plan_publication(
     # The signing run reads the records from the pull request body; the
     # status must name exactly what the body shows.
     shown = [gate._plain_record(record) for record in body_records]
-    if sorted(shown, key=json.dumps) != sorted(ordered, key=json.dumps):
+    # Compared as the text that the gate digests: ``9`` and ``9.0`` are equal
+    # values and different records.
+    if None in shown or sorted(
+        candidate_review_record.canonical_json(record) for record in shown
+    ) != sorted(candidate_review_record.canonical_json(record) for record in ordered):
         raise PublishRefused(
             "the candidate pull request body does not show exactly these records"
         )
