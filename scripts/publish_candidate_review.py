@@ -117,6 +117,19 @@ def publish(
     pull_head = pull.get("head")
     if type(pull_head) is not dict or pull_head.get("sha") != head:
         raise crs.PublishRefused("the candidate pull request head is not this head")
+    # A candidate that the gate always refuses gets no review status and
+    # spends no ledger entry: closed, or with a head or base in a fork.
+    names = []
+    for side in (pull_head, pull.get("base")):
+        repo_object = side.get("repo") if type(side) is dict else None
+        names.append(
+            repo_object.get("full_name") if type(repo_object) is dict else None
+        )
+    if pull.get("state") != "open" or names != [repository, repository]:
+        raise crs.PublishRefused(
+            "the candidate pull request is not open with its head and base in "
+            "this repository"
+        )
     body = pull.get("body")
     try:
         body_records = crr.extract_records("" if body is None else body)
@@ -151,7 +164,10 @@ def publish(
     # ledger to the status: two runs must not both plan from the same
     # earlier ledger, and two first runs must not both start an empty one.
     lock_path = ledger_path.with_name(ledger_path.name + ".lock")
-    with open(lock_path, "w", encoding="utf-8") as lock:
+    # Never through a link and never truncated: the lock file is only a lock.
+    with os.fdopen(
+        os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+"
+    ) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if new_ledger is ledger_path.exists():
             raise crs.PublishRefused(

@@ -98,9 +98,15 @@ The trusted review step (recommended form, "R2"):
    the encoder version floor; such a review still counts toward the three.
    These are rules of the publisher
    (`candidate_review_status.plan_publication`), not of the gate. They stop
-   a second trusted status, not the review itself: the machine must check
-   the ledger before it reviews, and must not show a record that it did not
-   publish.
+   a second trusted status, not the review itself. The publisher refuses
+   only after the record is in the body, because the status must name what
+   the body shows: after a refusal the machine removes that record block
+   from the body. A candidate that is closed, or whose head or base is in
+   another repository, gets no status and spends no ledger entry.
+   The readers of lists (statuses, files, reviews) ask for 100 entries a
+   page and take a shorter page as the last one, as the signing admission
+   does: completeness rests on GitHub serving the page size it was asked
+   for.
 
 The publisher, on the review machine, for one head:
 
@@ -237,7 +243,11 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   contains it; 1 to 6 units; each module path is
   `<jurisdiction>/<legislation|policies|regulations|statutes>/[…/]name.yaml`
   with no segment that starts with a dot; the changed files are exactly each
-  unit's module and companion, all new (a candidate that also changes the
+  unit's module and companion, all new, with no two paths that differ only by
+  letter case; the citation has the form that the signing selector takes and
+  starts with the repository's country (the file mode is not a fact of the
+  gate: the tree check of the signing admission refuses a link or an
+  executable file) (a candidate that also changes the
   index file is refused, which is stricter than the owner-dispatch
   admission); every module has an executable rule; a well-formed `passed`
   record, judged and digested as one plain JSON copy, for the unit's citation, path and exact digests, checked by the
@@ -258,7 +268,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A contributor with write access forges a `passed` record | The status must be created by an enrolled publisher; the record digest must equal the status. |
 | The same record for other bytes | File digests in the record; the status is on one commit and names one records digest. |
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
-| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different result for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module path. The cap is by module path: a renamed module starts a new count. |
+| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module path. The cap is by module path: a renamed module starts a new count. |
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
