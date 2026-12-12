@@ -290,7 +290,11 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   queue and two files for each unit); a harness revalidation reads 5 times.
   One run admits twice (preflight and root provisioner) and revalidates
   three times: `51 + 8k`. So the automatic lane holds one unit
-  (`HARNESS_MAX_UNITS = 1`, 59 reads; a test pins the count) until
+  (`HARNESS_MAX_UNITS = 1`, 59 reads; a test pins the count; the count holds
+  when the reviews and the statuses of the head each fit one page of 100,
+  and when the dispatch does not also set `require_review_record`, whose
+  reader adds one read: the harness admission reads the records itself)
+  until
   authenticated reads exist (#2369, #2392), or until the reader of the facts
   takes the responses that the admission already read. Every list reader
   stops at a fixed number of pages and refuses beyond it.
@@ -343,10 +347,21 @@ review-fix cycle.
    the merge guard. Wiring notes:
    - The root provisioner loads the admission alone, from the attested
      encoder, and the admission imports the gate by name. It refuses a gate
-     that is not in its own directory. So the provisioner must put the
-     attested package first on its import path; the import also runs the
-     package's `__init__` as root, which is a reason to move the four gate
-     modules out of the package's import chain first.
+     that is not in its own directory. This is a guard against another
+     version, not a boundary: it runs after the import, it checks only the
+     modules that it names (not the modules that they import), and it
+     follows links. So the provisioner must put the attested package first
+     on its import path, or load the four gate modules by path as it loads
+     the admission; the import also runs the package's `__init__` as root,
+     which is a reason to move the four gate modules out of the package's
+     import chain first.
+   - The gate modules decide an admission once the switch is on:
+     `auto_promotion_gate.py`, `auto_promotion_facts.py`,
+     `candidate_review_status.py` and `candidate_review_record.py`. Add them
+     to the signing-lane file lists (`version_provenance.SIGNING_LANE_FILES`
+     and the provisioner's list) in the wiring change, so that a change of
+     them, such as the removal of a publisher, closes signing until its
+     version bump.
    - `HarnessContext` must be the class of the loaded admission module, not
      the class of the package: another class is read as no context.
    - `signing_environment` takes the run attempt as an integer;
