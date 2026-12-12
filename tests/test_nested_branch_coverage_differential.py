@@ -1185,23 +1185,6 @@ def _us_sentence_marker_example():
     )
 
 
-def _noncoverage(module, complete_source_module, outline):
-    # JSON changes tuple containers to lists, as the baseline worker's reply does.
-    return json.loads(
-        json.dumps(
-            {
-                "segments": module._top_level_source_subparagraph_segments(
-                    outline.source
-                ),
-                "cross_references": _cross_references(module, outline.source),
-                "complete_source": _complete_source_obligations(
-                    module, complete_source_module, outline
-                ),
-            }
-        )
-    )
-
-
 def test_noncoverage_comparison_detects_the_us_sentence_branch(
     baseline_worker, historical_baseline_worker
 ):
@@ -1213,7 +1196,14 @@ def test_noncoverage_comparison_detects_the_us_sentence_branch(
     """
 
     outline = _us_sentence_marker_example()
-    head = _noncoverage(vp, sc, outline)
+    head = {
+        "segments": vp._top_level_source_subparagraph_segments(outline.source),
+        "cross_references": _cross_references(vp, outline.source),
+        "complete_source": _complete_source_obligations(vp, sc, outline),
+    }
+    # Head-only audit data, as in the generated test; nothing is discharged here.
+    assert not head["complete_source"].pop("numeric_recall_discharges")
+    head = json.loads(json.dumps(head))
     assert head == baseline_worker.request("noncoverage", outline)
     historical = historical_baseline_worker.request("noncoverage", outline)
     assert head != historical
