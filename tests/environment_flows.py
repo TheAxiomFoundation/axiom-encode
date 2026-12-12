@@ -18,8 +18,9 @@ A program combines:
   the body standing for the flow's expression.
 
 Trying every combination would run some 150,000 programs, so ``programs``
-crosses each flow with every sink on one source, and with every source on one
-sink.
+crosses each general flow with every sink on one source, and with every source
+on one sink. The exception attribute cases pair each display with an environment,
+a copy and a constant.
 """
 
 from __future__ import annotations
@@ -752,53 +753,7 @@ FLOWS = [
     ("i_mock_attr", "", "value = unittest.mock.Mock()\nvalue.x = {S}", "value.x"),
     ("i_mock_call", "", "value = unittest.mock.Mock()\nvalue({S})", "value.call_args"),
     ("i_mock_return", "", "value = unittest.mock.Mock(return_value={S})", "value()"),
-    # Plain objects hide these fields, but reading a field exposes its value.
-    ("i_args", "class C:\n    pass", "c = C()\nc.args = ({S},)", "c"),
-    ("i_args_read", "class C:\n    pass", "c = C()\nc.args = ({S},)", "c.args"),
-    ("i_notes", "class C:\n    pass", "c = C()\nc.__notes__ = [{S}]", "c"),
-    (
-        "i_notes_read",
-        "class C:\n    pass",
-        "c = C()\nc.__notes__ = [{S}]",
-        "c.__notes__",
-    ),
-    (
-        "i_self_cause",
-        "class C:\n    def fill(self):\n        self.__cause__ = {S}\n        return self",
-        "",
-        "C().fill()",
-    ),
-    (
-        "i_self_cause_read",
-        "class C:\n    def fill(self):\n        self.__cause__ = {S}\n        return self",
-        "",
-        "C().fill().__cause__",
-    ),
-    (
-        "i_init_context",
-        "class C:\n    def __init__(self):\n        self.__context__ = {S}",
-        "",
-        "C()",
-    ),
-    (
-        "i_init_context_read",
-        "class C:\n    def __init__(self):\n        self.__context__ = {S}",
-        "",
-        "C().__context__",
-    ),
-    (
-        "i_repr_args",
-        "class C:\n    def __repr__(self):\n        return repr(self.args)",
-        "c = C()\nc.args = ({S},)",
-        "c",
-    ),
     # ---- exceptions as values
-    (
-        "e_inherited_args",
-        "class E(Exception):\n    pass\nclass Child(E):\n    pass",
-        "e = Child()\ne.args = ({S},)",
-        "e",
-    ),
     ("e_args", "class E(Exception):\n    pass", "", "E({S})"),
     ("e_args_read", "class E(Exception):\n    pass", "", "E({S}).args"),
     (
@@ -1446,6 +1401,57 @@ FLOWS = [
     ),
 ]
 
+# Isolate what the object or field displays. Calls such as json.dumps and
+# copy.deepcopy can expose their arguments in a traceback before the store.
+EXCEPTION_ATTRIBUTE_FLOWS = [
+    # Plain objects hide these fields, but reading a field exposes its value.
+    ("i_args", "class C:\n    pass", "c = C()\nc.args = ({S},)", "c"),
+    ("i_args_read", "class C:\n    pass", "c = C()\nc.args = ({S},)", "c.args"),
+    ("i_notes", "class C:\n    pass", "c = C()\nc.__notes__ = [{S}]", "c"),
+    (
+        "i_notes_read",
+        "class C:\n    pass",
+        "c = C()\nc.__notes__ = [{S}]",
+        "c.__notes__",
+    ),
+    (
+        "i_self_cause",
+        "class C:\n    def fill(self):\n        self.__cause__ = {S}\n        return self",
+        "",
+        "C().fill()",
+    ),
+    (
+        "i_self_cause_read",
+        "class C:\n    def fill(self):\n        self.__cause__ = {S}\n        return self",
+        "",
+        "C().fill().__cause__",
+    ),
+    (
+        "i_init_context",
+        "class C:\n    def __init__(self):\n        self.__context__ = {S}",
+        "",
+        "C()",
+    ),
+    (
+        "i_init_context_read",
+        "class C:\n    def __init__(self):\n        self.__context__ = {S}",
+        "",
+        "C().__context__",
+    ),
+    (
+        "i_repr_args",
+        "class C:\n    def __repr__(self):\n        return repr(self.args)",
+        "c = C()\nc.args = ({S},)",
+        "c",
+    ),
+    (
+        "e_inherited_args",
+        "class E(Exception):\n    pass\nclass Child(E):\n    pass",
+        "e = Child()\ne.args = ({S},)",
+        "e",
+    ),
+]
+
 SINKS = {
     "is_none": ("", "assert {V} is None"),
     "eq": ("", "assert {V} == 1"),
@@ -1537,8 +1543,10 @@ def _program(
 
 
 def programs() -> list[Program]:
-    """Every flow with: each sink, given a copy of the environment; each other
-    source that holds an environment, then each safe one, failing the same way.
+    """The general matrix and the focused exception attribute cases.
+
+    Each general flow uses every sink with a copy of the environment and
+    one sink with each other source.
     A program's number is its position in the list."""
     held = "dict"
     combinations = [
@@ -1548,6 +1556,11 @@ def programs() -> list[Program]:
             for flow in FLOWS
             for source in [*SOURCES, *SAFE_SOURCES]
             if source != held
+        ),
+        *(
+            (flow, source, "is_none")
+            for flow in EXCEPTION_ATTRIBUTE_FLOWS
+            for source in ("environ", "dict", "constant")
         ),
     ]
     sources = SOURCES | SAFE_SOURCES
