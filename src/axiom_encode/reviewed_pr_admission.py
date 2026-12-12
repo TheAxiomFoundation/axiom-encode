@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -61,6 +62,10 @@ BASIS_HARNESS: Final = "harness"
 HARNESS_EVIDENCE_FIELD: Final = "harness"
 HARNESS_ACTOR_ID: Final = 41898282
 HARNESS_ACTOR_LOGIN: Final = "github-actions[bot]"
+# Anonymous reads of one harness run (GitHub allows 60 an hour for one
+# address): two admissions of ``18 + 4k`` reads (preflight and provisioner)
+# and three revalidations of 5, ``51 + 8k`` for ``k`` units. One unit is 59.
+HARNESS_MAX_UNITS: Final = 1
 # v2 added ``admission_basis`` and the per-basis evidence field.
 SCHEMA = "axiom-encode/live-reviewed-pr-admission/v2"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -833,10 +838,16 @@ def _harness_decision(
     Imported here and only here: with the switch off this module stays
     self-contained, as the root provisioner loads it.
     """
+    limit = HARNESS_MAX_UNITS
+    if type(limit) is not int or len(units) > limit:
+        raise AdmissionError(
+            f"automatic promotion refused: {len(units)} units; the limit is {limit}"
+        )
     try:
         from axiom_encode import auto_promotion_facts, auto_promotion_gate
     except Exception as exc:  # noqa: BLE001 - no gate, no admission
         raise AdmissionError("the automatic promotion gate cannot be loaded") from exc
+    _require_own_package(auto_promotion_facts, auto_promotion_gate)
     context = context if type(context) is HarnessContext else HarnessContext()
     facts = auto_promotion_facts.read_facts(
         fetch,
@@ -857,6 +868,22 @@ def _harness_decision(
     if len(trusted) != 1:
         raise AdmissionError("automatic promotion refused: no single trusted status")
     return {"review_status": trusted[0]}
+
+
+def _require_own_package(*modules: object) -> None:
+    """Refuse a gate that is not the one beside this file.
+
+    The root provisioner loads this file from the attested encoder. The gate
+    is imported by name, so it must come from the same directory: a gate of
+    another version would bring its own switch, publishers and rules.
+    """
+    own = os.path.dirname(os.path.realpath(__file__))
+    for module in modules:
+        path = getattr(module, "__file__", None)
+        if type(path) is not str or os.path.dirname(os.path.realpath(path)) != own:
+            raise AdmissionError(
+                "the automatic promotion gate is not the one of this encoder"
+            )
 
 
 def _trusted_review_statuses(gate: object, statuses: object) -> list[str]:
@@ -883,6 +910,7 @@ def _harness_status_unchanged(
         from axiom_encode import auto_promotion_gate, candidate_review_status
     except Exception as exc:  # noqa: BLE001 - no gate, no admission
         raise AdmissionError("the automatic promotion gate cannot be loaded") from exc
+    _require_own_package(auto_promotion_gate, candidate_review_status)
     if auto_promotion_gate.AUTO_PROMOTION_ENABLED is not True:
         return False
     statuses, complete = candidate_review_status.read_statuses(
@@ -991,13 +1019,16 @@ def revalidate_admission(
         raise AdmissionError("dispatching owner changed after provisioning")
     if basis == BASIS_HARNESS:
         harness = _object(payload[HARNESS_EVIDENCE_FIELD], "harness evidence")
-        if {
-            key: value for key, value in harness.items() if key != "review_status"
-        } != _harness_run(run) or set(harness) != {
-            "actor_id",
-            "run_attempt",
-            "review_status",
-        }:
+        # Compared as JSON text: ``1``, ``1.0`` and ``True`` are equal values.
+        if (
+            set(harness) != {"actor_id", "run_attempt", "review_status"}
+            or type(harness["review_status"]) is not str
+            or json.dumps(
+                {k: v for k, v in harness.items() if k != "review_status"},
+                sort_keys=True,
+            )
+            != json.dumps(_harness_run(run), sort_keys=True)
+        ):
             raise AdmissionError("harness run changed after provisioning")
     pr_path = f"{root}/pulls/{selector.pr}"
     pr = _object(fetch(pr_path), "PR")

@@ -1307,23 +1307,38 @@ def test_the_admission_module_stays_standard_library_only():
     package blocked).
     """
     import ast
+    import sys
 
     source = inspect.getsource(admission_module)
-    assert "import yaml" not in source and "from ." not in source
+    assert "__import__" not in source and "importlib" not in source
     tree = ast.parse(source)
-    allowed = {"_harness_decision", "_harness_status_unchanged"}
-    package_imports = set()
+    # The whole import set of the two harness functions, by name.
+    allowed = {
+        "_harness_decision": {
+            ("axiom_encode", "auto_promotion_facts"),
+            ("axiom_encode", "auto_promotion_gate"),
+        },
+        "_harness_status_unchanged": {
+            ("axiom_encode", "auto_promotion_gate"),
+            ("axiom_encode", "candidate_review_status"),
+        },
+    }
+    found: dict[str, set] = {}
     for node in tree.body:
+        owner = getattr(node, "name", "<module level>")
         for inner in ast.walk(node):
-            names = []
             if isinstance(inner, ast.Import):
-                names = [alias.name for alias in inner.names]
+                names = [(alias.name, None) for alias in inner.names]
             elif isinstance(inner, ast.ImportFrom):
-                names = [inner.module or ""]
                 assert inner.level == 0
-            if any(name.split(".")[0] in {"axiom_encode", "yaml"} for name in names):
-                package_imports.add(getattr(node, "name", "<module level>"))
-    assert package_imports == allowed
+                names = [(inner.module, alias.name) for alias in inner.names]
+            else:
+                continue
+            for module, name in names:
+                if module.split(".")[0] in sys.stdlib_module_names:
+                    continue
+                found.setdefault(owner, set()).add((module, name))
+    assert found == allowed
 
 
 # --- the reader agrees with a YAML parser or refuses (review round 1) ---

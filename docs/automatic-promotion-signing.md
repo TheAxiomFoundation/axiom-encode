@@ -228,8 +228,11 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   forged dispatch is refused inside the run.
 - **Admission.** A third basis, `harness`, beside `owner_approval` and
   `owner_dispatch`: the actor and triggering actor are both the Actions bot on
-  attempt 1, and the gate decides `dispatch` from live facts. A manual run by
-  an account that is not enrolled stays refused.
+  attempt 1, and the gate decides `dispatch` from live facts. The bot as
+  actor selects the basis and carries no trust (a write account can make the
+  bot dispatch): only the facts admit. A run that an account dispatched
+  itself stays on the owner basis, and an account that is not enrolled
+  stays refused.
 - **Environment.** The automatic lane signs in an environment that has no
   required reviewer, allows the branch `main` only and that no earlier
   revision of the workflow names. `apply-signing` meets this. A job before the
@@ -272,7 +275,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
-| A manual dispatch with chosen inputs | The `harness` basis requires the bot as actor; other accounts need the `owner_dispatch` basis. Inputs name a candidate; every fact is read live. |
+| A manual dispatch with chosen inputs | An account's own dispatch needs the `owner_dispatch` basis. A write account can make the bot dispatch (a branch workflow with the workflow token), so the bot as actor is no protection: inputs only name a candidate, and every fact is read live. Such a dispatch can spend the one automatic run of a head (denial only). |
 | A re-run of a run from before the change | The new environment is named by no earlier workflow revision. A re-run is attempt 2 and is refused. |
 | Secrets read by a branch workflow | The environment allows `main` only. RuleSpec repository secrets stay readable by branch workflows of write collaborators: revoke the unused ones (checklist). |
 | **A write account changes the signing code on encoder `main`** | **Open. Encoder `main` requires no approving review today.** With an environment that has no reviewer, whoever can merge a change of the workflow or of the code that the signing job runs controls what is signed. Checklist step 2 is a hard precondition. |
@@ -281,13 +284,16 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 ### Rate and cost
 
 - A signing run reads GitHub anonymously: `35 + 4k` of 60 requests an hour for
-  one address. A harness run adds the read of the facts (`7 + 2k`: the pull
-  request, `main`, the comparison, the files, the reviews, the statuses, the
-  merge queue and two files for each unit) and one status page for each of
-  the three revalidations: `45 + 6k`. So the automatic lane holds `k` at
-  most 2 until authenticated reads exist (#2369, #2392), or until the
-  reader of the facts takes the responses that the admission already read.
-  Every list reader stops at a fixed number of pages and refuses beyond it.
+  one address. A harness admission reads `18 + 4k` times (the owner
+  admission `11 + 2k`, and the read of the facts `7 + 2k`: the pull request,
+  `main`, the comparison, the files, the reviews, the statuses, the merge
+  queue and two files for each unit); a harness revalidation reads 5 times.
+  One run admits twice (preflight and root provisioner) and revalidates
+  three times: `51 + 8k`. So the automatic lane holds one unit
+  (`HARNESS_MAX_UNITS = 1`, 59 reads; a test pins the count) until
+  authenticated reads exist (#2369, #2392), or until the reader of the facts
+  takes the responses that the admission already read. Every list reader
+  stops at a fixed number of pages and refuses beyond it.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
   pass reads one list of pull requests and about six requests for each
@@ -334,8 +340,28 @@ review-fix cycle.
    `production-signing` today and change with that wiring: the test of the
    signing job's environment (`tests/test_signing_supervisor.py`), the
    identity that the notary design expects, and the key-environment check of
-   the merge guard. The root provisioner loads the admission alone; a harness
-   run needs the package importable there, or the gate refuses.
+   the merge guard. Wiring notes:
+   - The root provisioner loads the admission alone, from the attested
+     encoder, and the admission imports the gate by name. It refuses a gate
+     that is not in its own directory. So the provisioner must put the
+     attested package first on its import path; the import also runs the
+     package's `__init__` as root, which is a reason to move the four gate
+     modules out of the package's import chain first.
+   - `HarnessContext` must be the class of the loaded admission module, not
+     the class of the package: another class is read as no context.
+   - `signing_environment` takes the run attempt as an integer;
+     `github.run_attempt` is text in a workflow expression.
+   - The bot as actor carries no trust. Any account with write access can
+     push a branch workflow that dispatches the signing workflow on `main`
+     with the workflow token: a first-attempt bot run with chosen inputs.
+     Only the facts admit. Such a dispatch can spend the one automatic run
+     of a head (denial only), so the count of earlier runs must not be a
+     count that a branch workflow can raise without a refusal being
+     recorded.
+   - The merge queue fact is a proxy, read once at admission: GitHub makes a
+     queue branch only for an entry that it builds. An entry that lands
+     moves `main`, which every revalidation reads. An authenticated read of
+     the queue entries replaces the proxy when one exists.
 5. The merge guard, retargeted to harness evidence (on #2286).
 
 ## Activation checklist

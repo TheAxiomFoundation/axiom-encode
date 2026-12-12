@@ -228,9 +228,6 @@ def test_the_owner_lane_reads_and_answers_the_same_with_the_switch_on_or_off(
 
     monkeypatch.setattr(admission, "OWNER_APPROVAL_REQUIRED", owner_approval)
     api = owner_lane.api.__wrapped__()  # type: ignore[attr-defined]
-    if owner_approval:
-        # An independent approval needs a dispatcher other than the approver.
-        pass
     if change == "changes_requested":
         api[owner_lane.REVIEWS].append(
             {"id": 9, "state": "CHANGES_REQUESTED", "user": {"id": 5, "login": "x"}}
@@ -341,6 +338,18 @@ BAD = {
     "actor is absent": (
         lambda api, record: api[RUN].pop("actor"),
         "is not an object",
+    ),
+    "triggering actor has the bot's login and another id": (
+        lambda api, record: _run(api, triggering_actor={**BOT, "id": 7}),
+        "not started by the Actions bot",
+    ),
+    "triggering actor id is not an integer": (
+        lambda api, record: _run(api, triggering_actor={**BOT, "id": "41898282"}),
+        "not started by the Actions bot",
+    ),
+    "triggering actor is a user named as the bot": (
+        lambda api, record: _run(api, triggering_actor={**BOT, "type": "User"}),
+        "not started by the Actions bot",
     ),
     "a second attempt": (
         lambda api, record: _run(api, run_attempt=2),
@@ -565,6 +574,13 @@ REVALIDATION_BAD = {
         api,
         triggering_actor={"id": 110687043, "login": "PavelMakarchuk", "type": "User"},
     ),
+    "triggering actor with another id": lambda api, record: _run(
+        api, triggering_actor={**BOT, "id": 7}
+    ),
+    "triggering actor of another type": lambda api, record: _run(
+        api, triggering_actor={**BOT, "type": "User"}
+    ),
+    "actor with another id": lambda api, record: _run(api, actor={**BOT, "id": 7}),
     "changes requested": lambda api, record: api[REVIEWS].append(
         {"id": 3, "state": "CHANGES_REQUESTED", "user": {"id": 5, "login": "x"}}
     ),
@@ -578,8 +594,8 @@ REVALIDATION_BAD = {
 def test_revalidation_refuses_each_change(opened, api, record, name: str) -> None:
     payload = admit(api)
     REVALIDATION_BAD[name](api, record)
-    with pytest.raises((admission.AdmissionError, KeyError)):
-        admission.revalidate_admission(payload, fetch=api.__getitem__)
+    with pytest.raises(admission.AdmissionError):
+        admission.revalidate_admission(payload, fetch=api.get)
 
 
 def test_revalidation_refuses_when_the_gate_is_switched_off(
@@ -597,11 +613,18 @@ def test_revalidation_refuses_when_the_gate_is_switched_off(
         {"actor_id": 41898282, "run_attempt": 1},
         {"actor_id": 41898282, "run_attempt": 1, "review_status": "x", "more": 1},
         {"actor_id": 1, "run_attempt": 1, "review_status": "x"},
+        {"actor_id": 41898282.0, "run_attempt": 1, "review_status": "same"},
+        {"actor_id": 41898282, "run_attempt": True, "review_status": "same"},
+        {"actor_id": 41898282, "run_attempt": 1.0, "review_status": "same"},
+        {"actor_id": 41898282, "run_attempt": 1, "review_status": None},
         [],
     ],
 )
 def test_revalidation_refuses_other_evidence(opened, api, evidence) -> None:
-    payload = admit(api) | {"harness": evidence}
+    payload = admit(api)
+    if type(evidence) is dict and evidence.get("review_status") == "same":
+        evidence = evidence | {"review_status": payload["harness"]["review_status"]}
+    payload = payload | {"harness": evidence}
     with pytest.raises(admission.AdmissionError):
         admission.revalidate_admission(payload, fetch=api.__getitem__)
 
@@ -840,3 +863,105 @@ def test_the_signing_job_still_names_the_reviewed_environment_as_a_literal() -> 
     assert workflow.count("    environment: production-signing\n") == 1
     assert "apply-signing" not in workflow
     assert "signing_environment" not in workflow
+
+
+# --- Review round 1 -------------------------------------------------------------
+
+
+def _counted(api: dict) -> tuple[list[str], object]:
+    seen: list[str] = []
+
+    def fetch(path: str) -> object:
+        seen.append(path)
+        return api[path]
+
+    return seen, fetch
+
+
+def test_the_anonymous_reads_of_one_harness_run_fit_one_hour(opened, api) -> None:
+    """Two admissions and three revalidations, as one signing run makes them."""
+
+    seen, fetch = _counted(api)
+    payload = admission.verify_reviewed_pr(
+        selector(), fetch=fetch, harness_context=CONTEXT
+    )
+    admitted = len(seen)
+    admission.revalidate_admission(payload, fetch=fetch)
+    revalidated = len(seen) - admitted
+    units = 1
+    assert admitted == 18 + 4 * units
+    assert revalidated == 5
+    assert admission.HARNESS_MAX_UNITS == 1
+    assert (
+        2 * admitted + 3 * revalidated
+        == 51 + 8 * admission.HARNESS_MAX_UNITS
+        <= admission.ANONYMOUS_REQUESTS_PER_HOUR
+    )
+    assert 51 + 8 * (admission.HARNESS_MAX_UNITS + 1) > 60
+
+
+def test_a_batch_over_the_harness_unit_limit_refuses(opened, api, monkeypatch) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr(admission, "HARNESS_MAX_UNITS", 0)
+    monkeypatch.setattr(gate, "decide", lambda facts: calls.append(facts))
+    with pytest.raises(admission.AdmissionError, match="1 units; the limit is 0"):
+        admit(api)
+    assert calls == []
+
+
+@pytest.mark.parametrize("limit", [True, None, "1", 1.0])
+def test_a_unit_limit_that_is_not_a_number_refuses(
+    opened, api, monkeypatch, limit
+) -> None:
+    monkeypatch.setattr(admission, "HARNESS_MAX_UNITS", limit)
+    with pytest.raises(admission.AdmissionError, match="the limit is"):
+        admit(api)
+
+
+def test_a_gate_from_another_directory_refuses(
+    opened, api, monkeypatch, tmp_path
+) -> None:
+    """The provisioner loads the admission from the attested encoder."""
+
+    payload = admit(api)
+    monkeypatch.setattr(gate, "__file__", str(tmp_path / "auto_promotion_gate.py"))
+    with pytest.raises(admission.AdmissionError, match="not the one of this encoder"):
+        admit(api)
+    with pytest.raises(admission.AdmissionError, match="not the one of this encoder"):
+        admission.revalidate_admission(payload, fetch=api.__getitem__)
+
+
+@pytest.mark.parametrize("module", [facts_reader, None])
+def test_a_reader_from_another_directory_refuses(
+    opened, api, monkeypatch, tmp_path, module
+) -> None:
+    from axiom_encode import candidate_review_status
+
+    payload = admit(api)
+    if module is None:
+        monkeypatch.setattr(candidate_review_status, "__file__", str(tmp_path / "x.py"))
+        with pytest.raises(admission.AdmissionError, match="not the one of this"):
+            admission.revalidate_admission(payload, fetch=api.__getitem__)
+    else:
+        monkeypatch.setattr(module, "__file__", None)
+        with pytest.raises(admission.AdmissionError, match="not the one of this"):
+            admit(api)
+
+
+def test_the_reader_of_the_facts_imports_nothing_of_the_harness() -> None:
+    import ast
+
+    tree = ast.parse(Path(facts_reader.__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert "harness" not in (node.module or ""), ast.dump(node)
+            assert all("harness" not in alias.name for alias in node.names)
+        if isinstance(node, ast.Import):
+            assert all("harness" not in alias.name for alias in node.names)
+    # Every import is at module level, inside the admission's import guard.
+    assert all(
+        not isinstance(inner, (ast.Import, ast.ImportFrom))
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        for inner in ast.walk(node)
+    )

@@ -30,6 +30,8 @@ import urllib.parse
 from collections.abc import Callable, Sequence
 from typing import Final
 
+import yaml
+
 from . import auto_promotion_gate as gate
 from . import candidate_review_record, candidate_review_status
 
@@ -94,17 +96,13 @@ def rule_count(raw: bytes) -> int | None:
     """Executable rules in a module's bytes, or ``None`` when not readable.
 
     A rule is executable when its ``kind`` is one that the engine computes
-    (the validator's ``_is_executable_rulespec_rule``). A module that the
-    landing lanes refuse as empty or as deferral-only counts zero.
+    (the validator's ``_is_executable_rulespec_rule``). A module without a
+    rule, which the landing lanes refuse as empty or as deferral-only, counts
+    zero. Nothing of the encoder's harness is imported: the root provisioner
+    may run this.
     """
 
-    import yaml
-
-    from .harness.non_computational import zero_rule_admission_refusal
-
     try:
-        if zero_rule_admission_refusal(raw) is not None:
-            return 0
         payload = yaml.safe_load(raw.decode("utf-8"))
     except Exception:  # noqa: BLE001 - bytes that cannot be read are unread
         return None
@@ -219,8 +217,11 @@ def _changes_requested(reviews: Sequence[dict]) -> bool | None:
 def _merge_queue_entries(fetch: Fetch, repository: str) -> int | None:
     """Entries in the merge queue of ``main``, or ``None`` when not read.
 
-    One page of the queue's temporary branches. A full page is not a
-    complete read.
+    One read of the queue's temporary branches. A full page is not a
+    complete read. This is a proxy, read once: GitHub makes a branch only for
+    an entry that it is building, so an empty list is also seen just after an
+    enqueue. An entry that lands moves ``main``, and the admission refuses a
+    candidate whose base is not the ``main`` head at every revalidation.
     """
 
     refs = _read(
