@@ -340,7 +340,7 @@ BAD = {
     ),
     "actor is absent": (
         lambda api, record: api[RUN].pop("actor"),
-        "must be an object",
+        "is not an object",
     ),
     "a second attempt": (
         lambda api, record: _run(api, run_attempt=2),
@@ -420,9 +420,17 @@ BAD = {
                     "sha": "c" * 40,
                 }
             ),
+            api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"].append(
+                {
+                    "path": admission.INDEX_PATH,
+                    "type": "blob",
+                    "mode": "100644",
+                    "sha": "1" * 40,
+                }
+            ),
             _pull(api, changed_files=3),
         ),
-        "refused",
+        "not a unit's module or companion",
     ),
     "changes requested": (
         lambda api, record: api[REVIEWS].append(
@@ -518,9 +526,7 @@ def test_an_account_cannot_take_the_harness_basis(opened, api) -> None:
         owner, fetch=api.__getitem__, harness_context=CONTEXT
     )
     assert payload["admission_basis"] == "owner_dispatch"
-    forged = {
-        key: value for key, value in payload.items() if key != "dispatcher"
-    } | {
+    forged = {key: value for key, value in payload.items() if key != "dispatcher"} | {
         "admission_basis": "harness",
         "harness": {"actor_id": 41898282, "run_attempt": 1, "review_status": "x"},
     }
@@ -776,3 +782,61 @@ def test_a_unit_that_is_not_a_module_is_not_read(opened, api, unit) -> None:
 def test_two_records_for_one_unit_are_no_record(opened, api, record) -> None:
     api[PR]["body"] = crr.render_blocks([record, record])
     assert read(api).units[0].record is None
+
+
+# --- The environment of a signing run -------------------------------------------
+
+HARNESS_RUN = {
+    "actor": "github-actions[bot]",
+    "run_attempt": 1,
+    "queue_id": "",
+    "promotion": True,
+}
+
+
+def test_switched_off_every_run_signs_in_the_reviewed_environment() -> None:
+    assert admission.signing_environment(**HARNESS_RUN) == "production-signing"
+
+
+def test_a_harness_run_signs_in_the_automatic_environment(opened) -> None:
+    assert admission.signing_environment(**HARNESS_RUN) == "apply-signing"
+    assert (
+        admission.HARNESS_SIGNING_ENVIRONMENT != admission.REVIEWED_SIGNING_ENVIRONMENT
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"actor": "PavelMakarchuk"},
+        {"actor": "github-actions"},
+        {"actor": "GitHub-Actions[bot]"},
+        {"actor": None},
+        {"run_attempt": 2},
+        {"run_attempt": "1"},
+        {"run_attempt": True},
+        {"run_attempt": 1.0},
+        {"queue_id": "snap-ut"},
+        {"queue_id": None},
+        {"promotion": False},
+        {"promotion": 1},
+        {"promotion": "true"},
+        {"promotion": None},
+    ],
+)
+def test_every_other_run_signs_in_the_reviewed_environment(opened, change) -> None:
+    assert (
+        admission.signing_environment(**(HARNESS_RUN | change)) == "production-signing"
+    )
+
+
+def test_the_signing_job_still_names_the_reviewed_environment_as_a_literal() -> None:
+    workflow = (
+        Path(admission.__file__).parents[2]
+        / ".github"
+        / "workflows"
+        / "targeted-signed-reencode.yml"
+    ).read_text(encoding="utf-8")
+    assert workflow.count("    environment: production-signing\n") == 1
+    assert "apply-signing" not in workflow
+    assert "signing_environment" not in workflow

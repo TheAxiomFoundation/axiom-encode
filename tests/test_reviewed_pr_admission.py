@@ -1298,9 +1298,32 @@ def test_the_pin_check_reads_the_primary_and_not_the_companion(api, monkeypatch)
 
 
 def test_the_admission_module_stays_standard_library_only():
+    """The root provisioner loads this file alone, outside the package.
+
+    The one exception: the two functions of the ``harness`` basis import the
+    automatic promotion gate, inside the function. They run only when
+    ``HARNESS_ADMISSION_ENABLED`` is exactly ``True``
+    (``tests/test_harness_admission.py`` loads the file alone with the
+    package blocked).
+    """
+    import ast
+
     source = inspect.getsource(admission_module)
-    assert "import yaml" not in source
-    assert "from axiom_encode" not in source and "from ." not in source
+    assert "import yaml" not in source and "from ." not in source
+    tree = ast.parse(source)
+    allowed = {"_harness_decision", "_harness_status_unchanged"}
+    package_imports = set()
+    for node in tree.body:
+        for inner in ast.walk(node):
+            names = []
+            if isinstance(inner, ast.Import):
+                names = [alias.name for alias in inner.names]
+            elif isinstance(inner, ast.ImportFrom):
+                names = [inner.module or ""]
+                assert inner.level == 0
+            if any(name.split(".")[0] in {"axiom_encode", "yaml"} for name in names):
+                package_imports.add(getattr(node, "name", "<module level>"))
+    assert package_imports == allowed
 
 
 # --- the reader agrees with a YAML parser or refuses (review round 1) ---

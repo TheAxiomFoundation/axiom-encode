@@ -1,0 +1,1 @@
+Added the `harness` admission basis for automatic promotion signing, switched off: the reader of a candidate's facts (`auto_promotion_facts.py`), the basis in `reviewed_pr_admission.py` behind `HARNESS_ADMISSION_ENABLED = False`, and the rule that names a run's signing environment. With the switch off the admission is unchanged.

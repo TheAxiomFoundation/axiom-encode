@@ -733,6 +733,43 @@ def _admission_basis() -> str:
     )
 
 
+# The environment whose secrets a signing job may take. Every run signs in
+# the reviewed environment, except a harness run while the switch is on.
+REVIEWED_SIGNING_ENVIRONMENT: Final = "production-signing"
+# No required reviewer, branch ``main`` only, named by no earlier revision of
+# the workflow (docs/automatic-promotion-signing.md, activation checklist).
+HARNESS_SIGNING_ENVIRONMENT: Final = "apply-signing"
+
+
+def signing_environment(
+    *, actor: object, run_attempt: object, queue_id: object, promotion: object
+) -> str:
+    """The environment of one signing run: the reviewed one unless all hold.
+
+    The automatic environment is named only when the switch is exactly
+    ``True``, the run's actor is the Actions bot, this is attempt 1, the run
+    is not a queue dispatch (``queue_id`` is the empty text) and it is a
+    reviewed-candidate promotion (``promotion`` is exactly ``True``). Every
+    other value, of any type, gives the reviewed environment. Naming the
+    environment admits nothing: the admission still decides inside the run.
+
+    No workflow calls this yet; the signing job names the reviewed
+    environment as a literal.
+    """
+    if (
+        HARNESS_ADMISSION_ENABLED is True
+        and type(actor) is str
+        and actor == HARNESS_ACTOR_LOGIN
+        and type(run_attempt) is int
+        and run_attempt == 1
+        and type(queue_id) is str
+        and queue_id == ""
+        and promotion is True
+    ):
+        return HARNESS_SIGNING_ENVIRONMENT
+    return REVIEWED_SIGNING_ENVIRONMENT
+
+
 def _harness_selected(selector: PromotionSelector | BatchPromotionSelector) -> bool:
     """Whether this selector asks for the harness basis. Always False when off."""
     return HARNESS_ADMISSION_ENABLED is True and selector.actor == HARNESS_ACTOR_LOGIN

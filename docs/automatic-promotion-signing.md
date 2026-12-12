@@ -281,9 +281,13 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 ### Rate and cost
 
 - A signing run reads GitHub anonymously: `35 + 4k` of 60 requests an hour for
-  one address; the status read adds one page in the normal case. The reader
-  stops at a fixed number of pages and refuses beyond it. The automatic lane
-  keeps `k` at most 5 until authenticated reads exist (#2369, #2392).
+  one address. A harness run adds the read of the facts (`7 + 2k`: the pull
+  request, `main`, the comparison, the files, the reviews, the statuses, the
+  merge queue and two files for each unit) and one status page for each of
+  the three revalidations: `45 + 6k`. So the automatic lane holds `k` at
+  most 2 until authenticated reads exist (#2369, #2392), or until the
+  reader of the facts takes the responses that the admission already read.
+  Every list reader stops at a fixed number of pages and refuses beyond it.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
   pass reads one list of pull requests and about six requests for each
@@ -313,12 +317,25 @@ review-fix cycle.
 2. The trusted review status: the reader of the status list, the
    publication plan, the ledger and the publisher script
    (`candidate_review_status.py`, `scripts/publish_candidate_review.py`).
-3. The reader that turns live GitHub responses into `Facts`, the `harness`
-   admission basis in `reviewed_pr_admission.py` and the environment
-   selection in the workflow. The last two are signing-lane files: the
-   merge closes signing until the next version bump, so it is planned with
-   one.
-4. The dispatcher workflow and script.
+3. The reader that turns live GitHub responses into `Facts`
+   (`auto_promotion_facts.py`), the `harness` admission basis in
+   `reviewed_pr_admission.py` behind its own switch
+   (`HARNESS_ADMISSION_ENABLED`), and the rule that names the environment of
+   a run (`signing_environment`, a pure function with no caller). The
+   admission is a signing-lane file: the merge closes signing until the next
+   version bump, so it is planned with one. With the switch off the
+   admission gives the same results, the same refusals and the same reads as
+   before, and it still loads alone, as the root provisioner loads it.
+4. The dispatcher workflow and script, and the wiring of the signing
+   workflow: a job with no secret that calls `signing_environment` and gives
+   the name to the signing job; the callers of the admission supply the
+   `HarnessContext` (encoder head covered by a bump, signing version, earlier
+   automatic runs for the head). Three things pin the literal
+   `production-signing` today and change with that wiring: the test of the
+   signing job's environment (`tests/test_signing_supervisor.py`), the
+   identity that the notary design expects, and the key-environment check of
+   the merge guard. The root provisioner loads the admission alone; a harness
+   run needs the package importable there, or the gate refuses.
 5. The merge guard, retargeted to harness evidence (on #2286).
 
 ## Activation checklist
@@ -345,7 +362,9 @@ request does them.
    first a candidate with a forged status (must be refused before the
    supervisor is provisioned), then a candidate with a failed review, then one
    real unit.
-8. Turn the switch in a reviewed change. Watch the first ten runs.
+8. Turn the switches in one reviewed change: `AUTO_PROMOTION_ENABLED` in the
+   gate and `HARNESS_ADMISSION_ENABLED` in the admission (a signing-lane
+   file, so with a version bump). Watch the first ten runs.
 
 ## The trigger case: rulespec-us#3556
 

@@ -180,7 +180,7 @@ def test_switch_on_with_nobody_enrolled_refuses(
     )
 
 
-def test_only_the_review_status_module_imports_the_gate() -> None:
+def test_only_three_modules_import_the_gate() -> None:
     """No workflow refers to the gate, and one module imports it.
 
     That module publishes nothing while nobody is enrolled
@@ -201,7 +201,14 @@ def test_only_the_review_status_module_imports_the_gate() -> None:
                     names = [node.module or ""] + [a.name for a in node.names]
                 if any("auto_promotion_gate" in name for name in names):
                     importers.append(str(path.relative_to(ROOT)))
-    assert importers == ["src/axiom_encode/candidate_review_status.py"]
+    # The reader of the facts, the publisher of the review status, and the
+    # ``harness`` admission basis, which is switched off
+    # (``tests/test_harness_admission.py``).
+    assert sorted(set(importers)) == [
+        "src/axiom_encode/auto_promotion_facts.py",
+        "src/axiom_encode/candidate_review_status.py",
+        "src/axiom_encode/reviewed_pr_admission.py",
+    ]
     for path in (ROOT / ".github" / "workflows").glob("*.yml"):
         assert "auto_promotion" not in path.read_text(encoding="utf-8"), path.name
 
