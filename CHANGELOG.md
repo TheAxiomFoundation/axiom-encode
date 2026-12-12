@@ -1,3 +1,8 @@
+## 0.2.2440
+
+- Run PR linkage and Validation effect under pull_request (GitHub blocks pull_request_target) (#2449)
+- Numeric recall: discharge proven list ordinals, register notes and section labels; a dash between digits is not a minus sign (#2534)
+
 ## 0.2.2439
 
 - Add a staged one-time re-pin allowance: fingerprint, admit and change check for one named manifest (#2531)
