@@ -180,8 +180,12 @@ def test_switch_on_with_nobody_enrolled_refuses(
     )
 
 
-def test_no_code_imports_the_gate() -> None:
-    """Inert: no module, script or workflow refers to the gate."""
+def test_only_the_review_status_module_imports_the_gate() -> None:
+    """No workflow refers to the gate, and one module imports it.
+
+    That module publishes nothing while nobody is enrolled
+    (``tests/test_candidate_review_status.py``).
+    """
 
     importers = []
     for folder in ("src", "scripts"):
@@ -197,7 +201,7 @@ def test_no_code_imports_the_gate() -> None:
                     names = [node.module or ""] + [a.name for a in node.names]
                 if any("auto_promotion_gate" in name for name in names):
                     importers.append(str(path.relative_to(ROOT)))
-    assert importers == []
+    assert importers == ["src/axiom_encode/candidate_review_status.py"]
     for path in (ROOT / ".github" / "workflows").glob("*.yml"):
         assert "auto_promotion" not in path.read_text(encoding="utf-8"), path.name
 

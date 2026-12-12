@@ -1,0 +1,1 @@
+Add the trusted review status of automatic promotion: a reader of the commit status list, the publication plan with a one-review ledger, and the publisher script. Nobody is enrolled, so nothing is published.
