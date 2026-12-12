@@ -70,7 +70,10 @@ _COMPANION_SUFFIX: Final = ".test.yaml"
 # ``..``; a leading ``/`` gives an empty first segment and is refused.
 _JURISDICTION = re.compile(r"[a-z]{2}(-[a-z]{2})?")
 _SEGMENT = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,254}")
-_CITATION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/@+-]{0,511}")
+# A citation as the signing admission's selector takes it
+# (``reviewed_pr_admission.PromotionSelector``): the same characters, no
+# empty, ``.`` or ``..`` segment, and the repository's country first.
+_CITATION = re.compile(r"[A-Za-z0-9._/-]{1,512}")
 
 
 @dataclass(frozen=True)
@@ -208,6 +211,17 @@ def _is_module_path(path: object, country: str) -> bool:
     )
 
 
+def _is_citation(citation: object, country: str) -> bool:
+    if not _text(citation):
+        return False
+    assert isinstance(citation, str)
+    return (
+        _CITATION.fullmatch(citation) is not None
+        and not any(part in ("", ".", "..") for part in citation.split("/"))
+        and (citation.startswith(country + "/") or citation.startswith(country + "-"))
+    )
+
+
 def _plain_record(record: object) -> dict | None:
     """A copy of ``record`` made only of plain JSON values, or ``None``.
 
@@ -296,7 +310,9 @@ def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
         if not (_text(companion) and companion == _companion_of(module)):
             return ["a unit is not one module with its own companion test file"]
         expected.update((module, _companion_of(module)))
-    if len(expected) != 2 * len(units):
+    # Also by letter case: two such files are one file on a checkout that
+    # ignores case.
+    if len({path.lower() for path in expected}) != 2 * len(units):
         return ["two units name the same file"]
     files = facts.changed_files
     unread = ["the list of changed files was not completely read"]
@@ -333,6 +349,7 @@ def _unit_reasons(
     floor = _version(REVIEW_MIN_ENCODER_VERSION)
     if signing is None or floor is None:
         return ["the signing encoder version was not read"], []
+    country = str(facts.repository)[-2:]
     reasons: list[str] = []
     admitted: list[tuple[str, dict]] = []
     for unit in units:
@@ -343,7 +360,7 @@ def _unit_reasons(
         elif rules < 1:
             reasons.append(f"{name}: the module has no executable rule")
         citation = unit.citation
-        if not (_text(citation) and _CITATION.fullmatch(str(citation))):
+        if not _is_citation(citation, country):
             reasons.append(f"{name}: the citation was not read")
             continue
         if not (_is_sha256(unit.module_sha256) and _is_sha256(unit.companion_sha256)):
@@ -476,6 +493,13 @@ def decide(facts: Facts) -> Decision:
         return Decision(False, ("automatic promotion is switched off",))
     if type(facts) is not Facts:
         return Decision(False, ("the facts were not read",))
+    try:
+        return _decide(facts)
+    except Exception:  # noqa: BLE001 - facts that cannot be judged refuse
+        return Decision(False, ("the facts were not read",))
+
+
+def _decide(facts: Facts) -> Decision:
     reasons = _pull_request_reasons(facts)
     if not (_text(facts.repository) and _REPOSITORY.fullmatch(str(facts.repository))):
         return Decision(False, tuple(reasons))
