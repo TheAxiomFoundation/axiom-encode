@@ -892,3 +892,122 @@ def test_every_fact_has_a_bad_case() -> None:
     assert covered_status == {
         field.name for field in dataclasses.fields(gate.CommitStatus)
     }
+
+
+# --- Review round 4: the citation, letter case, hollow facts ------------------
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "uk/statute/x",  # another country
+        "usa/statute/x",  # the country is a prefix of another word
+        "us-ks/statute/a+b@c",  # characters the signing selector refuses
+        "us-ks/statute/../x",
+        "us-ks//x",
+        "us-ks/statute/x/",
+        "us-ks/statute/" + "a" * 512,
+    ],
+)
+def test_a_citation_that_the_signing_selector_refuses_is_refused(
+    opened: None, citation: str
+) -> None:
+    """Everything else agrees: the record and the status are for this citation."""
+
+    try:
+        named = unit(citation=citation, record=record(citation, MODULE))
+    except Exception:  # noqa: BLE001 - the record builder may refuse it first
+        named = unit(citation=citation)
+    decision = gate.decide(
+        facts(units=(named,), statuses=(status(description=description(named)),))
+    )
+    assert decision.dispatch is False
+    assert any("citation was not read" in reason for reason in decision.reasons)
+
+
+def test_the_gate_takes_every_citation_form_of_the_signing_selector() -> None:
+    from axiom_encode import reviewed_pr_admission as admission
+
+    for citation in (CITATION, "us/statute/26/21", "us-ks/regulation/a.b_c-d"):
+        assert gate._is_citation(citation, "us")
+        admission.PromotionSelector(
+            country="us",
+            pr=1,
+            head="a" * 40,
+            citation=citation,
+            rulespec_path=MODULE,
+            branch="b",
+            actor="a",
+            run_id="1",
+        )
+
+
+def test_two_units_that_differ_only_by_letter_case_refuse(opened: None) -> None:
+    upper = "us-ks/statutes/79-32-296A.yaml"
+    lower = "us-ks/statutes/79-32-296a.yaml"
+    first = unit(
+        module_path=upper,
+        companion_path=upper[:-5] + ".test.yaml",
+        record=record(CITATION, upper),
+    )
+    second = unit(
+        citation=SECOND_CITATION,
+        module_path=lower,
+        companion_path=lower[:-5] + ".test.yaml",
+        record=record(SECOND_CITATION, lower),
+    )
+    decision = gate.decide(
+        facts(
+            units=(first, second),
+            changed_files=files(
+                *(
+                    (path, "added")
+                    for item in (first, second)
+                    for path in (item.module_path, item.companion_path)
+                )
+            ),
+            statuses=(status(description=description(first, second)),),
+        )
+    )
+    assert decision.dispatch is False
+    assert decision.reasons == ("two units name the same file",) or (
+        "two units name the same file" in decision.reasons
+    )
+
+
+def test_a_module_path_over_the_length_limit_refuses(opened: None) -> None:
+    long = "us-ks/statutes/" + "/".join(["a" * 100] * 5) + ".yaml"
+    assert len(long) > 512
+    named = unit(module_path=long, companion_path=long[:-5] + ".test.yaml")
+    decision = gate.decide(
+        facts(
+            units=(named,),
+            changed_files=files((long, "added"), (long[:-5] + ".test.yaml", "added")),
+        )
+    )
+    assert decision.dispatch is False
+    assert any("not a RuleSpec module path" in reason for reason in decision.reasons)
+
+
+@pytest.mark.parametrize(
+    "kind", [gate.Facts, gate.Unit, gate.CommitStatus, gate.ChangedFile]
+)
+def test_a_fact_object_without_its_fields_refuses_and_does_not_raise(
+    opened: None, kind: type
+) -> None:
+    hollow = object.__new__(kind)
+    if kind is gate.Facts:
+        built = hollow
+    elif kind is gate.Unit:
+        built = facts(units=(hollow,))
+    elif kind is gate.CommitStatus:
+        built = facts(statuses=(hollow,))
+    else:
+        built = facts(changed_files=(hollow, hollow))
+    decision = gate.decide(built)
+    assert decision.dispatch is False
+    assert decision.reasons
+
+
+def test_the_version_floor_is_a_version() -> None:
+    assert gate._version(gate.REVIEW_MIN_ENCODER_VERSION) is not None
