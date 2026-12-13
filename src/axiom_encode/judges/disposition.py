@@ -173,11 +173,12 @@ def run(
         user_prompt=build_prompt(disposition, arithmetic),
         schema=_SCHEMA,
     )
-    if not call.ok:
+
+    def failure(error_type: str, message: str) -> JudgeEvent:
         ev = error_event(
             JudgeStage.DISPOSITION,
-            call.error.message if call.error else "unknown judge failure",
-            error_type=call.error.type if call.error else "unknown",
+            message,
+            error_type=error_type,
             model=call.model,
             generator_model=client.generator_model,
             tokens=call.tokens,
@@ -188,8 +189,19 @@ def run(
         ev.extra["arithmetic"] = arithmetic
         return ev
 
+    if not call.ok:
+        return failure(
+            call.error.type if call.error else "unknown",
+            call.error.message if call.error else "unknown judge failure",
+        )
+
     payload = call.payload or {}
-    claim_consistent = bool(payload.get("consistent"))
+    claim_consistent = payload.get("consistent")
+    if not isinstance(claim_consistent, bool):
+        return with_call_diagnostics(
+            failure("schema_error", "consistent must be a boolean"), call
+        )
+
     arithmetic_ok = bool(arithmetic["arithmetic_ok"])
     passed = arithmetic_ok and claim_consistent
 
