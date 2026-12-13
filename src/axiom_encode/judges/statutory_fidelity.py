@@ -108,14 +108,16 @@ def _clamp_kind(kind: str) -> str:
     return kind if kind in _KINDS else "untraceable_branch"
 
 
-def finding_objects(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the judge's findings, or raise ``ValueError`` if any is malformed.
+def finding_objects(
+    payload: dict[str, Any], key: str = "findings"
+) -> list[dict[str, Any]]:
+    """Return the list of objects under ``key``, or raise ``ValueError``.
 
     The benchmark's referee uses this too, so both read a response the same way.
     """
-    findings = payload.get("findings")
+    findings = payload.get(key)
     if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
-        raise ValueError("findings must be a list of objects")
+        raise ValueError(f"{key} must be a list of objects")
     return findings
 
 

@@ -358,8 +358,9 @@ same under different names, and any incomplete run without `--allow-partial`.
   `cases.jsonl` and `results.json` to `.bak` files rather than deleting them.
   `--limit` judges only the first N cases but never downgrades a finished
   run, and keeps error rows outside the first N (with their cost) rather
-  than dropping them unjudged. A run whose judge or suite changed can't reuse
-  the earlier results, so it keeps that `results.json` as a `.bak` file.
+  than dropping them unjudged. When the judge or the suite changed, the run
+  keeps the earlier `results.json` as a `.bak` file. It still reuses rows
+  whose case and judge are the same.
 - Cost and localization are recomputed at assembly from what the judge
   returned (tokens, findings) under the one price the payload names and the
   current matcher. A row whose usage the provider did not report is unpriced
