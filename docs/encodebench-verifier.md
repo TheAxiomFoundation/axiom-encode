@@ -136,6 +136,11 @@ defect kind:
   `statutory_fidelity.run` derives it (a raw pass that still lists findings
   is a flag, because the incumbent's contract says a faithful artifact gets
   an empty findings list; a test asserts the two agree payload for payload).
+  One case differs on purpose: a response whose confidence can't be read as a
+  number (`"0.8"` can, `"high"` can't) is an error here, because it can't be
+  scored, and production keeps its verdict. An unrecognized verdict and
+  malformed findings are errors in both. The first problem found is reported:
+  the verdict, then the findings, then the confidence.
   The verdict score is the self-reported confidence when the verdict is a
   flag and one minus it when it is a pass. A coerced verdict's confidence is
   ambiguous, so the row records the raw verdict and the board counts
@@ -353,7 +358,8 @@ same under different names, and any incomplete run without `--allow-partial`.
   `cases.jsonl` and `results.json` to `.bak` files rather than deleting them.
   `--limit` judges only the first N cases but never downgrades a finished
   run, and keeps error rows outside the first N (with their cost) rather
-  than dropping them unjudged.
+  than dropping them unjudged. A run whose judge or suite changed can't reuse
+  the earlier results, so it keeps that `results.json` as a `.bak` file.
 - Cost and localization are recomputed at assembly from what the judge
   returned (tokens, findings) under the one price the payload names and the
   current matcher. A row whose usage the provider did not report is unpriced
