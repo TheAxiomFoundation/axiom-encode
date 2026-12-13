@@ -108,6 +108,19 @@ def _clamp_kind(kind: str) -> str:
     return kind if kind in _KINDS else "untraceable_branch"
 
 
+def finding_objects(
+    payload: dict[str, Any], key: str = "findings"
+) -> list[dict[str, Any]]:
+    """Return the list of objects under ``key``, or raise ``ValueError``.
+
+    The benchmark's referee uses this too, so both read a response the same way.
+    """
+    findings = payload.get(key)
+    if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
+        raise ValueError(f"{key} must be a list of objects")
+    return findings
+
+
 def run(
     provision_text: str,
     generated_rule: str,
@@ -140,30 +153,12 @@ def run(
             subject_ref=subject,
         )
 
-    payload = call.payload or {}
-    findings = [
-        Finding(
-            clause_ref=str(f.get("clause_ref", "")),
-            rule_path=str(f.get("rule_path", rule_path or "")),
-            kind=_clamp_kind(str(f.get("kind", ""))),
-            explanation=str(f.get("explanation", "")),
-        )
-        for f in payload.get("findings", [])
-        if isinstance(f, dict)
-    ]
-    raw_verdict = str(payload.get("verdict", "")).lower()
-    if raw_verdict not in ("pass", "flag"):
-        # An unrecognized (or absent) verdict is not a usable answer. Fail closed
-        # — never let it default to PASS (the fail-open the module bans). Only
-        # reachable on the prompt-guided fallback path; the json_schema enum
-        # constrains the happy path.
-        # Keep the call diagnostics: this path is reached through the
-        # prompt-guided fallback, which is exactly the shape worth tracing.
+    def response_error(error_type: str, message: str) -> JudgeEvent:
         return with_call_diagnostics(
             error_event(
                 JudgeStage.STATUTORY_FIDELITY,
-                f"unrecognized verdict {raw_verdict!r} from judge",
-                error_type="unrecognized_verdict",
+                message,
+                error_type=error_type,
                 model=call.model,
                 generator_model=client.generator_model,
                 tokens=call.tokens,
@@ -173,6 +168,28 @@ def run(
             ),
             call,
         )
+
+    # The prompt-guided fallback checks required keys but not their values.
+    payload = call.payload or {}
+    raw_verdict = str(payload.get("verdict", "")).lower()
+    if raw_verdict not in ("pass", "flag"):
+        return response_error(
+            "unrecognized_verdict", f"unrecognized verdict {raw_verdict!r} from judge"
+        )
+    try:
+        raw_findings = finding_objects(payload)
+    except ValueError as exc:
+        return response_error("schema_error", f"{exc} (judge verdict {raw_verdict!r})")
+
+    findings = [
+        Finding(
+            clause_ref=str(f.get("clause_ref", "")),
+            rule_path=str(f.get("rule_path", rule_path or "")),
+            kind=_clamp_kind(str(f.get("kind", ""))),
+            explanation=str(f.get("explanation", "")),
+        )
+        for f in raw_findings
+    ]
     verdict = Verdict.FLAG if (raw_verdict == "flag" or findings) else Verdict.PASS
     event = JudgeEvent(
         stage=JudgeStage.STATUTORY_FIDELITY,

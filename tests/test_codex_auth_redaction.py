@@ -240,7 +240,9 @@ def test_generation_output_carries_no_auth_token(tmp_path, monkeypatch):
     monkeypatch.setattr(evals, "resolve_codex_cli", lambda: "/explicit/codex")
     monkeypatch.setattr(evals, "_codex_prompt_timeouts", lambda _: (20, 10))
     monkeypatch.setattr(evals.subprocess, "Popen", FakePopen)
-    monkeypatch.setattr(evals, "_wait_for_codex_process", lambda *a, **kw: False)
+    monkeypatch.setattr(
+        evals, "_wait_for_codex_process", lambda *a, **kw: evals._CodexWaitResult()
+    )
 
     response = evals._run_codex_prompt_eval(runner, workspace, "encode source")
 
@@ -286,7 +288,9 @@ def test_unreadable_last_message_file_is_still_deleted(tmp_path, monkeypatch):
     monkeypatch.setattr(evals, "resolve_codex_cli", lambda: "/explicit/codex")
     monkeypatch.setattr(evals, "_codex_prompt_timeouts", lambda _: (20, 10))
     monkeypatch.setattr(evals.subprocess, "Popen", FakePopen)
-    monkeypatch.setattr(evals, "_wait_for_codex_process", lambda *a, **kw: False)
+    monkeypatch.setattr(
+        evals, "_wait_for_codex_process", lambda *a, **kw: evals._CodexWaitResult()
+    )
 
     with pytest.raises(UnicodeDecodeError):
         evals._run_codex_prompt_eval(

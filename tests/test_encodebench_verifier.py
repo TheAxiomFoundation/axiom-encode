@@ -7,6 +7,7 @@ end-to-end CLI path through the replay runner.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 import re
@@ -2247,6 +2248,52 @@ def test_fresh_rotates_instead_of_deleting_and_limit_keeps_finished_rows(tmp_pat
     assert load_results(tmp_path / "f")["coverage"]["complete"] is False
 
 
+def test_another_judge_or_suite_keeps_the_finished_results(tmp_path):
+    suite = _suite_for_board()
+    out = tmp_path / "out"
+
+    def run(name, cases=suite, **kwargs):
+        runner = ReplayRunner(_replay_file(tmp_path, suite, name), name=name)
+        return run_suite(cases, runner, out, price=None, **kwargs)
+
+    def kept():
+        return [load_results(path) for path in sorted(out.glob("results.json.*.bak"))]
+
+    run("first")
+    first = run("first", limit=1)
+    assert first["coverage"]["complete"] is True
+    assert kept() == []
+
+    second = run("second", limit=1)
+    assert second["coverage"]["complete"] is False
+    assert kept() == [first]
+
+    smaller = dataclasses.replace(suite, cases=suite.cases[:2])
+    run("second", smaller)
+    assert [payload["runner"]["name"] for payload in kept()] == ["first", "second"]
+
+    (out / "results.json").write_text("{", encoding="utf-8")
+    run("second", smaller)
+    backups = [path.read_text() for path in out.glob("results.json.*.bak")]
+    assert len(backups) == 3 and "{" in backups
+    assert load_results(out)["runner"]["name"] == "second"
+
+
+def test_an_interrupted_run_keeps_another_judges_results(tmp_path):
+    suite = _suite_for_board()
+    out = tmp_path / "out"
+    first = ReplayRunner(_replay_file(tmp_path, suite, "first"), name="first")
+    finished = run_suite(suite, first, out, price=None)
+
+    replay = _replay_file(tmp_path, suite, "second")
+    second = _CountingReplay(replay, name="second", interrupt_at=2)
+    with pytest.raises(KeyboardInterrupt):
+        run_suite(suite, second, out, price=None, workers=1)
+    (backup,) = out.glob("results.json.*.bak")
+    assert load_results(backup) == finished
+    assert load_results(out)["runner"]["name"] == "second"
+
+
 def test_interrupt_cancels_queued_cases_and_keeps_finished_rows(tmp_path):
     suite = _suite_for_board()
     replay = _replay_file(tmp_path, suite, "i")
@@ -2333,6 +2380,10 @@ def test_referee_verdict_matches_production_run_for_every_payload_shape():
             ],
         },
         {"verdict": "maybe", "confidence": 0.5, "findings": []},
+        {"verdict": "maybe", "confidence": 0.5, "findings": None},
+        {"verdict": "pass", "confidence": 0.5, "findings": None},
+        {"verdict": "pass", "confidence": 0.5, "findings": [None]},
+        {"verdict": "flag", "confidence": 0.5, "findings": [{"kind": "typo"}, None]},
     ]
     for payload in payloads:
         fake = _FakeJudgeClient(payload)
@@ -2347,6 +2398,11 @@ def test_referee_verdict_matches_production_run_for_every_payload_shape():
         assert ours.verdict == expected, payload
         if ours.ok:
             assert len(ours.findings) == len(production.findings)
+        else:
+            assert ours.error["type"] == production.judge_error.type, payload
+            if ours.error["type"] == "schema_error":
+                assert ours.error["message"] == production.judge_error.message
+                assert repr(payload["verdict"]) in ours.error["message"]
     # The coerced pass-with-findings case is recorded, and scored on the
     # production verdict like the calibration harness does.
     fake = _FakeJudgeClient(payloads[2])
@@ -2381,6 +2437,40 @@ def test_referee_verdict_matches_production_run_for_every_payload_shape():
         _case()
     )
     assert response.verdict == "error" and response.error["type"] == "RuntimeError"
+
+
+def test_resume_rejudges_rows_that_dropped_malformed_findings(tmp_path):
+    class Earlier(RefereeRunner):
+        """The referee before malformed findings were an error."""
+
+        def identity(self):
+            identity = super().identity()
+            assert identity.pop("malformed_findings") == "schema_error"
+            return identity
+
+    suite = _suite_for_board()
+    malformed = {"verdict": "pass", "confidence": 0.9, "findings": [None]}
+
+    def run(runner_class, payload):
+        calls = []
+
+        class Client(_FakeJudgeClient):
+            def call(self, **kwargs):
+                calls.append(kwargs)
+                return super().call(**kwargs)
+
+        client = Client(payload)
+        runner = runner_class("claude-haiku-4-5", client_factory=lambda: client)
+        results = run_suite(suite, runner, tmp_path, price=None, workers=1)
+        return len(calls), [row["verdict"] for row in results["results"]]
+
+    cases = len(suite.cases)
+    assert run(Earlier, {**malformed, "findings": []}) == (cases, ["pass"] * cases)
+    assert run(RefereeRunner, malformed) == (cases, ["error"] * cases)
+    # Rows recorded under the same rule are still reused.
+    valid = {**malformed, "findings": []}
+    assert run(RefereeRunner, valid) == (cases, ["pass"] * cases)
+    assert run(RefereeRunner, malformed) == (0, ["pass"] * cases)
 
 
 def test_referee_records_generator_and_same_family_instead_of_refusing():

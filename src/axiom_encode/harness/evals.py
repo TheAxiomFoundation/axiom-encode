@@ -47,6 +47,7 @@ from axiom_encode.codex_cli import (
     codex_auth_secrets,
     redact_codex_auth_secrets,
     resolve_codex_cli,
+    stop_codex_process,
     validate_codex_reasoning_effort,
     with_codex_model_availability_hint,
 )
@@ -164,6 +165,7 @@ from axiom_encode.toolchain import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
+from . import import_load_guard as _import_load_guard
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
     CONTEXT_INTERFACE_KIND,
@@ -260,6 +262,7 @@ from .validator_pipeline import (
     _normalize_rulespec_dependency_roots,
     _numeric_profile_for_citation_path,
     _parse_rulespec_target,
+    _resolve_rulespec_import_file_static,
     _resolve_rulespec_target_file,
     _rulespec_rule_names_from_file,
     _source_text_looks_like_table,
@@ -1059,6 +1062,9 @@ class EvalArtifactMetrics:
     covered_source_numeric_occurrence_count: int = 0
     missing_source_numeric_occurrence_count: int = 0
     numeric_occurrence_issues: list[str] = field(default_factory=list)
+    # Structural label discharges and digit-joiner readings of the occurrence
+    # count (`numeric_recall_structural_labels`), for audit.
+    numeric_occurrence_discharges: list[dict[str, Any]] = field(default_factory=list)
     generalist_review_pass: bool | None = None
     generalist_review_score: float | None = None
     generalist_review_issues: list[str] = field(default_factory=list)
@@ -1097,6 +1103,12 @@ class EvalArtifactMetrics:
     deferred_only: bool = False
     # Findings left out of ``source_statement_report`` by its bounds, per check.
     source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
+    # Inputs that stand for a rule whose import was refused
+    # (`import_load_guard.name_fill_issues`): `{"name", "fills", "entity",
+    # "dtype", "period"}`. Composition binds and verifies them by name; the
+    # unit's own tests run against them as free inputs.
+    name_fill_inputs: list[dict[str, Any]] = field(default_factory=list)
+    generalist_review_codex_fallback_kill: bool = False
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -1303,6 +1315,21 @@ class EvalWorkspace:
     # from the existing target (`importer_interface.py`); None when the unit
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
+    # `excluded-import-modules.txt`: context modules left out as import
+    # targets (`import_load_guard.py`); None unless the default-off context
+    # import guard ran and left a module out.
+    excluded_import_text: str | None = None
+
+
+#: Default-off EncodeBench arm: leave ancestor-unit modules and modules that
+#: do not load out of the copied context, with a note naming them. It changes
+#: what the model reads, so it stays off until an EncodeBench run measures it.
+CONTEXT_IMPORT_GUARD_ENV = "AXIOM_ENCODE_CONTEXT_IMPORT_GUARD"
+EXCLUDED_IMPORT_FILE_NAME = "excluded-import-modules.txt"
+
+
+def context_import_guard_enabled() -> bool:
+    return os.environ.get(CONTEXT_IMPORT_GUARD_ENV, "").strip() == "1"
 
 
 @dataclass(frozen=True)
@@ -1461,6 +1488,10 @@ class EvalPromptResponse:
     timeout_reason: str | None = None
     timeout_seconds: float | None = None
     timeout_attempts: int = 0
+    codex_fallback_kill: bool = False
+    workspace_artifacts: Mapping[str, str | None] | None = field(
+        default=None, repr=False
+    )
 
 
 @dataclass
@@ -1562,6 +1593,9 @@ class EvalResult:
                 data["metrics"].pop("source_statement_report", None)
             if not self.metrics.source_statement_report_truncated:
                 data["metrics"].pop("source_statement_report_truncated", None)
+            if not self.metrics.generalist_review_codex_fallback_kill:
+                # Keep existing signed verdicts readable with the default.
+                data["metrics"].pop("generalist_review_codex_fallback_kill", None)
         return _bind_eval_result_payload(data)
 
 
@@ -3359,6 +3393,8 @@ def _combine_retry_response(
         timeout_reason=latest_timeout[2],
         timeout_seconds=latest_timeout[3],
         timeout_attempts=timeout_attempts,
+        codex_fallback_kill=initial.codex_fallback_kill or retry.codex_fallback_kill,
+        workspace_artifacts=retry.workspace_artifacts,
     )
 
 
@@ -3772,6 +3808,7 @@ def _run_eval_suite_with_signer(
                 _eval_suite_case_policy_repo_root(case, policy_repo_path)
             )
         policyengine_runtime.assert_unchanged()
+    _load_prompt_concept_registry()
     output_root = Path(output_root).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
     if not resume_existing:
@@ -3923,10 +3960,10 @@ def _run_eval_suite_with_signer(
                         tuple[int, str | None, str | None, float | None],
                     ] = {}
                     for attempt_index in range(attempts):
-                        # Only deterministic validation/review work is outside
-                        # the generation budget. Resume before every suite
-                        # attempt so source resolution, workspace/prompt setup,
-                        # and failures before provider invocation are charged.
+                        # Validation, review, and Codex shutdown after output
+                        # settles or reaches its wait cap pause the budget.
+                        # Charge source resolution and workspace/prompt setup
+                        # by resuming before every suite attempt.
                         _resume_eval_case_budget()
                         try:
                             if case.kind == "citation":
@@ -5692,6 +5729,7 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
     "generalist_review_score",
     "generalist_review_issues",
     "generalist_review_prompt_sha256",
+    "generalist_review_codex_fallback_kill",
 )
 
 # Optional repair advice never decides a verdict, and its parser fails open
@@ -6644,6 +6682,7 @@ def _eval_result_from_payload(
         metrics = EvalArtifactMetrics(
             compile_pass=bool(metrics_payload.get("compile_pass", False)),
             compile_issues=list(metrics_payload.get("compile_issues") or []),
+            name_fill_inputs=list(metrics_payload.get("name_fill_inputs") or []),
             ci_pass=bool(metrics_payload.get("ci_pass", False)),
             ci_issues=list(metrics_payload.get("ci_issues") or []),
             manual_outcome_exception_advice=list(
@@ -6687,6 +6726,9 @@ def _eval_result_from_payload(
             numeric_occurrence_issues=list(
                 metrics_payload.get("numeric_occurrence_issues") or []
             ),
+            numeric_occurrence_discharges=list(
+                metrics_payload.get("numeric_occurrence_discharges") or []
+            ),
             generalist_review_pass=metrics_payload.get("generalist_review_pass"),
             generalist_review_score=metrics_payload.get("generalist_review_score"),
             generalist_review_issues=list(
@@ -6694,6 +6736,9 @@ def _eval_result_from_payload(
             ),
             generalist_review_prompt_sha256=metrics_payload.get(
                 "generalist_review_prompt_sha256"
+            ),
+            generalist_review_codex_fallback_kill=(
+                metrics_payload.get("generalist_review_codex_fallback_kill") is True
             ),
             policyengine_pass=metrics_payload.get("policyengine_pass"),
             policyengine_score=metrics_payload.get("policyengine_score"),
@@ -7301,8 +7346,13 @@ def prepare_eval_workspace(
     target_relative_output: Path | None = None,
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
+    context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
 ) -> EvalWorkspace:
-    """Create an isolated workspace bundle for a single eval."""
+    """Create an isolated workspace bundle for a single eval.
+
+    ``context_import_probe`` turns on the context import guard (see
+    `_context_import_exclusions`); without it the workspace is unchanged.
+    """
     if producer_review_guidance is not None:
         if review_findings_paths:
             raise ValueError(
@@ -7528,6 +7578,7 @@ def prepare_eval_workspace(
             context_priorities.append((ContextPriority.TEST, len(context_files) - 2))
 
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    excluded_imports: dict[str, tuple[str, list[str]]] = {}
     if mode == "repo-augmented":
         sibling_module_rule_names = _same_directory_sibling_rule_names(
             target_rel, context_corpus_root
@@ -7606,6 +7657,16 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
+        if context_import_probe is not None:
+            expanded_context, excluded_imports = _context_import_exclusions(
+                expanded_context,
+                context_corpus_root,
+                target_rel,
+                probe=context_import_probe,
+                source_citation_path=(
+                    citation if _looks_like_corpus_citation_path(citation) else None
+                ),
+            )
 
         for source_path, kind in expanded_context:
             relative_target = _context_import_relative_target(
@@ -7640,6 +7701,12 @@ def prepare_eval_workspace(
     workspace_inputs.extend(
         (item.workspace_path, "required") for item in review_findings_files
     )
+    excluded_import_text = (
+        _import_load_guard.format_excluded_import_note(excluded_imports) or None
+    )
+    if excluded_import_text is not None:
+        (workspace_root / EXCLUDED_IMPORT_FILE_NAME).write_text(excluded_import_text)
+        workspace_inputs.append((EXCLUDED_IMPORT_FILE_NAME, "required"))
     importer_interface_text: str | None = None
     if target_rel is not None and any(
         item.kind == "existing_target" for item in context_files
@@ -7694,6 +7761,10 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if excluded_import_text is not None:
+            manifest_payload["excluded_import_modules"] = {
+                base: reason for base, (reason, _names) in excluded_imports.items()
+            }
         if rendered_context.dropped_amendment_documents:
             manifest_payload["dropped_amendment_documents"] = list(
                 rendered_context.dropped_amendment_documents
@@ -7745,6 +7816,7 @@ def prepare_eval_workspace(
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
         importer_interface_text=importer_interface_text,
+        excluded_import_text=excluded_import_text,
         amendment_documents=rendered_context.amendment_documents,
         dropped_amendment_documents=rendered_context.dropped_amendment_documents,
         context_files=context_files,
@@ -10664,6 +10736,215 @@ def _eval_validator_pipeline(
     )
 
 
+def _context_import_probe(
+    policy_path: Path,
+    runtime_axiom_rules_path: Path,
+    *,
+    local_corpus_release: _corpus_resolver.LocalCorpusRelease | None,
+    rulespec_dependency_roots: Sequence[Path] = (),
+    axiom_rules_engine_ref: str | None = None,
+) -> Callable[[Path], _import_load_guard.LoadProbe] | None:
+    """The context import guard's load probe, or None while the arm is off."""
+
+    if not context_import_guard_enabled():
+        return None
+    pipeline = ValidatorPipeline(
+        policy_path,
+        runtime_axiom_rules_path,
+        local_corpus_release=local_corpus_release,
+        enable_oracles=False,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+        **(
+            {"axiom_rules_engine_ref": axiom_rules_engine_ref}
+            if axiom_rules_engine_ref is not None
+            else {}
+        ),
+    )
+    return _pipeline_module_load_probe(pipeline)
+
+
+#: Engine binary sha256 by (path, stat signature): hashed once per binary.
+_ENGINE_BINARY_DIGESTS: dict[tuple[str, object], str] = {}
+
+
+def _engine_binary_digest(pipeline: ValidatorPipeline) -> str:
+    binary = pipeline._axiom_rules_binary()
+    key = (str(binary), pipeline._binary_stat_signature(binary))
+    digest = _ENGINE_BINARY_DIGESTS.get(key)
+    if digest is None:
+        digest = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
+        _ENGINE_BINARY_DIGESTS[key] = digest
+    return digest
+
+
+def _pipeline_module_load_probe(
+    pipeline: ValidatorPipeline,
+    *,
+    max_probes: int = _import_load_guard.MAX_PROBES,
+) -> Callable[[Path], _import_load_guard.LoadProbe]:
+    """Probe with the pipeline's own engine binding and compile roots.
+
+    A composition module needs the composer: without one the probe has no
+    verdict (it raises ``ProbeUnavailable``), so a missing composer never
+    caches a false "does not load". At most ``max_probes`` engine runs.
+    """
+
+    roots = tuple(pipeline._rulespec_compile_roots())
+    runs = 0
+
+    def compile_module(module_file: Path) -> tuple[int, str]:
+        nonlocal runs
+        if runs >= max_probes:
+            raise _import_load_guard.ProbeUnavailable("probe bound reached")
+        runs += 1
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result, _payload = pipeline._compile_rulespec_to_artifact(
+                module_file, Path(tmpdir) / "probe.json"
+            )
+        return result.returncode, (result.stderr or "") + (result.stdout or "")
+
+    def resolve_imports(module_file: Path) -> list[Path]:
+        try:
+            return pipeline._resolve_import_dependencies(
+                module_file, pipeline.policy_repo_path
+            )
+        except Exception:
+            return []
+
+    def probe(module_file: Path) -> _import_load_guard.LoadProbe:
+        payload = _import_load_guard.parse_module(Path(module_file).read_text())
+        module = payload.get("module") if isinstance(payload, dict) else None
+        if (
+            isinstance(module, dict)
+            and module.get("kind") == "composition"
+            and pipeline.axiom_compose_path is None
+        ):
+            raise _import_load_guard.ProbeUnavailable("composition without composer")
+        return _import_load_guard.probe_module_loads(
+            module_file,
+            engine_identity=_engine_binary_digest(pipeline),
+            roots=roots,
+            compile_module=compile_module,
+            content_digest=_import_load_guard.closure_digest(
+                module_file, resolve_imports
+            ),
+        )
+
+    return probe
+
+
+def _apply_import_guard_issues(
+    compile_result: ValidationResult, issues: Sequence[str]
+) -> None:
+    """Fail the compile with the typed refusals first.
+
+    The typed reason comes first: it is what the retry feedback, the run
+    record and a person read before the engine message.
+    """
+
+    if not issues:
+        return
+    compile_result.passed = False
+    compile_result.issues[:0] = list(issues)
+    compile_result.error = issues[0]
+
+
+#: The names a retry must declare after an import refusal (set by the eval
+#: loop from the typed retry feedback) and the fills-by-name record of the
+#: current evaluation.
+_REQUIRED_NAME_FILLS: ContextVar[Mapping[str, Mapping[str, Any]]] = ContextVar(
+    "axiom_encode_required_name_fills", default={}
+)
+_NAME_FILL_RECORDS: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "axiom_encode_name_fill_records", default=None
+)
+
+
+def _eval_import_guard_issues(
+    validation_file: Path,
+    pipeline: ValidatorPipeline,
+    *,
+    compile_passed: bool,
+    source_citation_path: str | None = None,
+) -> list[str]:
+    """Typed refusals for imports that a generated module cannot use.
+
+    An import of a module whose source contains this unit's source is refused
+    whether or not it compiles (no engine call). The imported modules are
+    probed on the engine only when the compile failed: a candidate that
+    compiles has imports that load, so its outcome never changes here. On a
+    retry after such a refusal, each refused name must be declared with the
+    refused rule's shape.
+    """
+
+    root = pipeline.policy_repo_path
+    try:
+        target_rel = validation_file.relative_to(root)
+    except ValueError:
+        return []
+    payload = _import_load_guard.parse_module(validation_file.read_text())
+    if payload is None:
+        return []
+    prefix = jurisdiction_prefix(root)
+    module = f"{prefix}:{target_rel.with_suffix('').as_posix()}"
+    if not source_citation_path:
+        own = _import_load_guard.module_corpus_citation_paths(payload)
+        source_citation_path = own[0] if len(own) == 1 else None
+
+    def resolve(base: str) -> Path | None:
+        try:
+            return _resolve_rulespec_import_file_static(
+                base,
+                rules_file=validation_file,
+                policy_repo_path=root,
+                rulespec_dependency_roots=pipeline.rulespec_dependency_roots,
+            )
+        except Exception:
+            return None
+
+    def imported(base: str) -> Any:
+        module_file = resolve(base)
+        if module_file is None:
+            return None
+        try:
+            return _import_load_guard.parse_module(module_file.read_text())
+        except OSError:
+            return None
+
+    issues = _import_load_guard.ancestor_import_issues(
+        payload,
+        source_citation_path=source_citation_path,
+        module=module,
+        imported=imported,
+    )
+    fill_issues, fill_records = _import_load_guard.name_fill_issues(
+        payload, _REQUIRED_NAME_FILLS.get(), module=module
+    )
+    issues.extend(fill_issues)
+    records = _NAME_FILL_RECORDS.get()
+    if records is not None:
+        records[:] = fill_records
+    if compile_passed:
+        return issues
+    refused = {issue.found for issue in issues if hasattr(issue, "found")}
+
+    try:
+        issues.extend(
+            _import_load_guard.unloadable_import_issues(
+                payload,
+                module=module,
+                resolve=resolve,
+                probe=_pipeline_module_load_probe(pipeline),
+                skip_bases=refused,
+            )
+        )
+    except Exception:
+        # A probe that cannot run is not a verdict: the engine's own compile
+        # failure stays the reason.
+        pass
+    return issues
+
+
 def _evaluate_artifact_in_scope(
     rulespec_file: Path,
     policy_repo_root: Path,
@@ -10741,6 +11022,18 @@ def _evaluate_artifact_in_scope(
         )
         report_phase(PHASE_VALIDATE)
         compile_result = pipeline._run_compile_check(validation_file)
+        name_fill_inputs: list[dict[str, Any]] = []
+        records_token = _NAME_FILL_RECORDS.set(name_fill_inputs)
+        try:
+            import_guard_issues = _eval_import_guard_issues(
+                validation_file,
+                pipeline,
+                compile_passed=compile_result.passed,
+                source_citation_path=source_citation_path,
+            )
+        finally:
+            _NAME_FILL_RECORDS.reset(records_token)
+        _apply_import_guard_issues(compile_result, import_guard_issues)
         timing_issues = amendment_timing_issues(
             validation_file.read_text(), amendment_documents
         )
@@ -10895,6 +11188,7 @@ def _evaluate_artifact_in_scope(
             half_up_recall_source_text or "",
         ),
     )
+    numeric_occurrence_discharges: list[dict[str, Any]] = []
     if require_complete_source_unit:
         # Count the source numbers positionally (#1801): the source inventory
         # minus the occurrences that the numeric-recall reading removes in
@@ -10913,6 +11207,7 @@ def _evaluate_artifact_in_scope(
                     if half_up_helper_count
                     else ()
                 ),
+                discharge_records=numeric_occurrence_discharges,
             )
         )
     else:
@@ -11069,6 +11364,7 @@ def _evaluate_artifact_in_scope(
     metrics = EvalArtifactMetrics(
         compile_pass=compile_result.passed,
         compile_issues=compile_result.issues,
+        name_fill_inputs=name_fill_inputs,
         ci_pass=ci_pass,
         ci_issues=ci_issues,
         manual_outcome_exception_advice=list(
@@ -11094,10 +11390,12 @@ def _evaluate_artifact_in_scope(
         covered_source_numeric_occurrence_count=covered_source_numeric_occurrence_count,
         missing_source_numeric_occurrence_count=missing_source_numeric_occurrence_count,
         numeric_occurrence_issues=numeric_occurrence_issues,
+        numeric_occurrence_discharges=numeric_occurrence_discharges,
         generalist_review_pass=generalist_review_result.passed,
         generalist_review_score=generalist_review_result.score,
         generalist_review_issues=generalist_review_result.issues,
         generalist_review_prompt_sha256=generalist_review_result.prompt_sha256,
+        generalist_review_codex_fallback_kill=generalist_review_result.codex_fallback_kill,
         policyengine_pass=(
             policyengine_result.passed if policyengine_result is not None else None
         ),
@@ -12262,7 +12560,10 @@ def _run_prompt_eval_with_empty_artifact_retry(
         ):
             raise RuntimeError("_EMPTY_ARTIFACT_MAX_ATTEMPTS must be positive")
         materialized_paths: set[Path] = set()
-        response = _run_prompt_eval(runner, workspace, prompt)
+        workspace_artifact = workspace.root / output_file.name
+        response = _run_prompt_eval(
+            runner, workspace, prompt, workspace_artifact=workspace_artifact
+        )
         timed_out_attempt = _discard_artifacts_after_timed_out_attempt(
             response,
             output_file=output_file,
@@ -12282,6 +12583,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                 materialized_paths=materialized_paths,
                 repair_candidate=repair_candidate,
                 required_test_case_contracts=required_test_case_contracts,
+                workspace_artifacts=response.workspace_artifacts,
             )
         if _discard_artifacts_after_case_budget(
             response,
@@ -12302,7 +12604,18 @@ def _run_prompt_eval_with_empty_artifact_retry(
         )
         retry_count = 0
         for _attempt in range(1, _EMPTY_ARTIFACT_MAX_ATTEMPTS):
-            retry_response = _run_prompt_eval(runner, workspace, retry_prompt)
+            if response.workspace_artifacts is not None:
+                # The retry may exit naturally and read live workspace files.
+                # Restore only the candidates captured before shutdown.
+                _clear_eval_target_artifacts(workspace_artifact, workspace.root)
+                for name, content in response.workspace_artifacts.items():
+                    if content is not None:
+                        _write_eval_artifact_text(
+                            workspace.root / name, content, workspace.root
+                        )
+            retry_response = _run_prompt_eval(
+                runner, workspace, retry_prompt, workspace_artifact=workspace_artifact
+            )
             retry_count += 1
             timed_out_attempt = _discard_artifacts_after_timed_out_attempt(
                 retry_response,
@@ -12324,6 +12637,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                     materialized_paths=materialized_paths,
                     repair_candidate=repair_candidate,
                     required_test_case_contracts=required_test_case_contracts,
+                    workspace_artifacts=retry_response.workspace_artifacts,
                 )
             if _discard_artifacts_after_case_budget(
                 response,
@@ -12446,7 +12760,27 @@ def _eval_review_contract_manifest_payload(
 
 
 @_records_pipeline_repairs
-def _run_single_eval(
+def _run_single_eval(*args: Any, **kwargs: Any) -> EvalResult:
+    """Run one eval; a retry after an import refusal must declare the names.
+
+    The typed refusals in ``validation_retry_feedback`` name the refused rules
+    (`import_load_guard.required_name_fills`); every evaluation in this eval
+    checks that the candidate declares them with the refused rules' shapes.
+    The pipeline repair record is collected here, once per eval, so
+    `_run_single_eval_once` must not carry `_records_pipeline_repairs`.
+    """
+
+    required = _import_load_guard.required_name_fills(
+        kwargs.get("validation_retry_feedback") or ()
+    )
+    token = _REQUIRED_NAME_FILLS.set(required)
+    try:
+        return _run_single_eval_once(*args, **kwargs)
+    finally:
+        _REQUIRED_NAME_FILLS.reset(token)
+
+
+def _run_single_eval_once(
     citation: str,
     runner: EvalRunnerSpec,
     output_root: Path,
@@ -12558,6 +12892,13 @@ def _run_single_eval(
         ),
         target_relative_output=target_relative_output,
         review_contract=review_contract,
+        context_import_probe=_context_import_probe(
+            policy_path,
+            runtime_axiom_rules_path,
+            local_corpus_release=corpus_release,
+            rulespec_dependency_roots=rulespec_dependency_roots,
+            axiom_rules_engine_ref=axiom_rules_engine_ref,
+        ),
     )
     target_ref_source = citation if is_corpus_path else source_unit.citation_path
     target_ref_prefix = _canonical_target_ref_prefix(
@@ -13142,6 +13483,12 @@ def _run_single_source_eval(
         amendment_documents=amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
+        context_import_probe=_context_import_probe(
+            policy_path,
+            runtime_axiom_rules_path,
+            local_corpus_release=local_corpus_release,
+            rulespec_dependency_roots=rulespec_dependency_roots,
+        ),
     )
 
     relative_output = _resolve_eval_output_path(source_identifier)
@@ -15024,7 +15371,7 @@ Primary legal authority:
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
 {inline_source}
-{source_metadata_section}{provision_metadata_section}{amendment_section}{context_section}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
+{source_metadata_section}{provision_metadata_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
 {INTERPRETATIONS_PROTOCOL}
@@ -16474,6 +16821,15 @@ def _canonical_concept_token_index(registry: ConceptRegistry) -> dict[str, Conce
     return index
 
 
+def _load_prompt_concept_registry() -> ConceptRegistry:
+    """Report registry errors before starting a suite or calling a model."""
+    try:
+        return load_concept_registry()
+    except (OSError, ValueError, yaml.YAMLError, AttributeError) as exc:
+        # The loader calls .get() on the YAML root, which may be a list.
+        raise ValueError(f"Could not read concept registry: {exc}") from exc
+
+
 def _format_canonical_concept_registry_guidance(
     source_text: str,
     workspace: EvalWorkspace,
@@ -16489,16 +16845,16 @@ def _format_canonical_concept_registry_guidance(
     block for the matched concepts only. Concepts that never appear in any
     text are omitted so the prompt does not pay tokens for irrelevant rules.
 
+    An empty registry adds no guidance. If no registry is supplied and the
+    packaged registry cannot be read, raise ValueError before the model call.
+
     ``target_anchor`` is the RuleSpec anchor of the module being encoded (the
     prompt's ``target_ref_prefix``). It only changes the line for a concept
     with several producer vintages: the line then says whether this module
     is one of those producers. Single-producer lines do not depend on it.
     """
     if registry is None:
-        try:
-            registry = load_concept_registry()
-        except (OSError, ValueError):
-            return ""
+        registry = _load_prompt_concept_registry()
     if not registry.concepts_by_id:
         return ""
 
@@ -16745,6 +17101,19 @@ def _existing_target_compatibility_line(importer_interface_text: str | None) -> 
         "interface when the source text states it; when the source text does "
         "not state one, leave it out and do not invent a rule for it."
     )
+
+
+def _format_excluded_import_guidance(text: str | None) -> str:
+    """The context import guard note; empty when the guard left nothing out."""
+
+    if not text:
+        return ""
+    return f"""
+Modules that are not import targets (`./{EXCLUDED_IMPORT_FILE_NAME}`):
+=== BEGIN {EXCLUDED_IMPORT_FILE_NAME} ===
+{text.rstrip()}
+=== END {EXCLUDED_IMPORT_FILE_NAME} ===
+"""
 
 
 def _format_importer_interface_guidance(text: str | None) -> str:
@@ -19152,6 +19521,96 @@ def _collect_scaffold_dates(
     return sorted(dates)
 
 
+_CONTEXT_IMPORT_GUARD_KINDS = frozenset(
+    {"implementation_precedent", "implementation_dependency", "implementation_external"}
+)
+
+
+def _context_import_exclusions(
+    expanded_context: list[tuple[Path, str]],
+    policy_root: Path,
+    target_rel: Path | None,
+    *,
+    probe: Callable[[Path], _import_load_guard.LoadProbe],
+    source_citation_path: str | None = None,
+) -> tuple[list[tuple[Path, str]], dict[str, tuple[str, list[str]]]]:
+    """Leave out context modules that the target must not import.
+
+    A module whose source contains this unit's source (corpus containment,
+    as in the eval refusal) and a module that does not load on the pinned
+    engine are left out with their companion tests. The exclusions map each
+    import base to the reason and its rules with entity, dtype and period, so
+    the model can declare same-name inputs. A probe that cannot decide or
+    fails keeps the module.
+    """
+
+    excluded: dict[str, tuple[str, list[str]]] = {}
+    excluded_modules: set[Path] = set()
+    for source_path, kind in expanded_context:
+        if kind not in _CONTEXT_IMPORT_GUARD_KINDS or source_path.name.endswith(
+            RULESPEC_TEST_FILE_SUFFIX
+        ):
+            continue
+        relative_target = _context_import_relative_target(source_path, policy_root)
+        base = _context_import_target(source_path, relative_target)
+        if not base:
+            continue
+        try:
+            payload = _import_load_guard.parse_module(source_path.read_text())
+        except OSError:
+            continue
+        target_module = (
+            f"{jurisdiction_prefix(policy_root)}:{target_rel.with_suffix('').as_posix()}"
+            if target_rel is not None
+            else ""
+        )
+        container = next(
+            (
+                path
+                for path in _import_load_guard.module_corpus_citation_paths(payload)
+                if source_citation_path
+                and _import_load_guard.contains_unit_module(
+                    path,
+                    source_citation_path,
+                    container_module=base,
+                    unit_module=target_module,
+                )
+            ),
+            None,
+        )
+        if container is not None:
+            reason = (
+                f"its source `{container}` contains this unit's source; the "
+                "modules of its sub-units replace it"
+            )
+        else:
+            try:
+                verdict = probe(source_path)
+            except Exception:
+                continue
+            if verdict.loads:
+                continue
+            reason = (
+                "does not load on the pinned rules engine ("
+                + (verdict.detail or "load failed")
+                + ")"
+            )
+        excluded[base] = (
+            reason,
+            _import_load_guard.exported_rule_descriptions(payload),
+        )
+        excluded_modules.add(source_path.resolve())
+    if not excluded_modules:
+        return expanded_context, excluded
+    excluded_tests = {_rulespec_test_path(path).resolve() for path in excluded_modules}
+    kept = [
+        (path, kind)
+        for path, kind in expanded_context
+        if path.resolve() not in excluded_modules | excluded_tests
+    ]
+    return kept, excluded
+
+
 def _expand_context_files(
     selected_paths: list[Path],
     policy_root: Path,
@@ -19391,6 +19850,8 @@ def _run_prompt_eval(
     runner: EvalRunnerSpec,
     workspace: EvalWorkspace,
     prompt: str,
+    *,
+    workspace_artifact: Path | None = None,
 ) -> EvalPromptResponse:
     """Run one prompt-only eval through the selected local CLI."""
     remaining = _remaining_eval_case_budget_seconds()
@@ -19423,7 +19884,9 @@ def _run_prompt_eval(
     if runner.backend == "claude-api":
         return _run_claude_api_prompt_eval(runner, workspace, prompt)
     if runner.backend == "codex":
-        return _run_codex_prompt_eval(runner, workspace, prompt)
+        return _run_codex_prompt_eval(
+            runner, workspace, prompt, workspace_artifact=workspace_artifact
+        )
     if runner.backend == "openai":
         return _run_openai_prompt_eval(runner, workspace, prompt)
     raise ValueError(f"Unsupported backend: {runner.backend}")
@@ -19570,6 +20033,8 @@ def _run_codex_prompt_eval(
     runner: EvalRunnerSpec,
     workspace: EvalWorkspace,
     prompt: str,
+    *,
+    workspace_artifact: Path | None = None,
 ) -> EvalPromptResponse:
     """Run prompt-only eval via Codex CLI."""
     reasoning_effort = validate_codex_reasoning_effort(runner.codex_reasoning_effort)
@@ -19609,7 +20074,8 @@ def _run_codex_prompt_eval(
     ]
 
     start = time.time()
-    terminated_after_output = False
+    wait_result = _CodexWaitResult()
+    codex_fallback_kill = False
     timed_out = False
     timeout_stage = None
     timeout_reason = None
@@ -19646,12 +20112,13 @@ def _run_codex_prompt_eval(
             env=codex_env,
         )
         try:
-            terminated_after_output = _wait_for_codex_process(
+            wait_result = _wait_for_codex_process(
                 process,
                 last_message_file=last_message_file,
                 timeout=codex_timeout_seconds,
                 heartbeat_paths=[stdout_path, stderr_path],
                 max_idle_seconds=codex_idle_timeout_seconds,
+                workspace_artifact=workspace_artifact,
             )
         except subprocess.TimeoutExpired as exc:
             timed_out = True
@@ -19672,9 +20139,11 @@ def _run_codex_prompt_eval(
             timeout_reason = "wall" if case_budget_triggered else backend_timeout_reason
             triggering_timeout_seconds = float(exc.timeout)
             last_activity_age_seconds = getattr(exc, "last_activity_age_seconds", None)
-            process.kill()
-            process.wait()
+            codex_fallback_kill = getattr(exc, "codex_fallback_kill", None)
+            if codex_fallback_kill is None:
+                codex_fallback_kill = stop_codex_process(process)
         else:
+            codex_fallback_kill = wait_result.codex_fallback_kill
             remaining = _remaining_eval_case_budget_seconds()
             if remaining is not None and remaining <= 0:
                 timed_out = True
@@ -19682,8 +20151,7 @@ def _run_codex_prompt_eval(
                 timeout_reason = "wall"
                 triggering_timeout_seconds = _EVAL_CASE_TIMEOUT_SECONDS.get()
                 if process.poll() is None:
-                    process.kill()
-                    process.wait()
+                    codex_fallback_kill = stop_codex_process(process)
 
         auth_secrets |= codex_auth_secrets(codex_home)
 
@@ -19754,7 +20222,12 @@ def _run_codex_prompt_eval(
         )
 
     final_text = "\n".join(assistant_messages).strip()
-    if last_message_file.exists():
+    if wait_result.output_text is not None:
+        last_message_file.unlink(missing_ok=True)
+        final_text = redact_codex_auth_secrets(
+            wait_result.output_text, auth_secrets
+        ).strip()
+    elif last_message_file.exists():
         # The raw file holds the child's unredacted text inside the workspace
         # under --output, which failure diagnostics upload. Nothing reads it
         # after this point, so remove it whether or not the read succeeds.
@@ -19785,7 +20258,7 @@ def _run_codex_prompt_eval(
     if (
         process.returncode != 0
         and not error
-        and not ((terminated_after_output and final_text) or (timed_out and final_text))
+        and not ((wait_result.terminated_after_output or timed_out) and final_text)
     ):
         error = (stdout_text + stderr_text).strip() or "Codex eval failed"
     error = with_codex_model_availability_hint(error)
@@ -19808,6 +20281,7 @@ def _run_codex_prompt_eval(
             ),
             "wall_timeout_seconds": codex_timeout_seconds,
             "idle_timeout_seconds": codex_idle_timeout_seconds,
+            "codex_fallback_kill": codex_fallback_kill,
             "events": events,
         },
         unexpected_accesses=unexpected_accesses,
@@ -19817,6 +20291,8 @@ def _run_codex_prompt_eval(
         timeout_reason=timeout_reason,
         timeout_seconds=triggering_timeout_seconds if timed_out else None,
         timeout_attempts=1 if timed_out else 0,
+        codex_fallback_kill=codex_fallback_kill,
+        workspace_artifacts=wait_result.workspace_artifacts,
     )
 
 
@@ -19974,14 +20450,16 @@ def _active_eval_case_budget(timeout_seconds: int) -> Iterator[None]:
         _EVAL_CASE_DEADLINE_MONOTONIC.reset(deadline_token)
 
 
-def _pause_eval_case_budget() -> None:
-    """Freeze the active generation deadline during deterministic evaluation."""
+def _pause_eval_case_budget() -> bool:
+    """Freeze the active generation deadline, returning whether it was running."""
 
     if (
         _EVAL_CASE_DEADLINE_MONOTONIC.get() is not None
         and _EVAL_CASE_BUDGET_PAUSED_AT_MONOTONIC.get() is None
     ):
         _EVAL_CASE_BUDGET_PAUSED_AT_MONOTONIC.set(time.monotonic())
+        return True
+    return False
 
 
 def _resume_eval_case_budget() -> None:
@@ -20027,18 +20505,51 @@ def _claude_encoder_timeout_seconds() -> int:
     )
 
 
+@dataclass(frozen=True)
+class _CodexWaitResult:
+    terminated_after_output: bool = False
+    codex_fallback_kill: bool = False
+    output_text: str | None = field(default=None, repr=False)
+    workspace_artifacts: Mapping[str, str | None] | None = field(
+        default=None, repr=False
+    )
+
+
+def _snapshot_eval_workspace_artifacts(main_path: Path) -> dict[str, str | None]:
+    """Capture both candidate files and distinguish missing from unreadable."""
+    artifacts: dict[str, str | None] = {}
+    for path in (main_path, _rulespec_test_path(main_path)):
+        try:
+            raw = _corpus_resolver.read_bounded_regular_file(
+                path.parent,
+                path,
+                label="eval workspace artifact",
+                max_bytes=32 * 1024 * 1024,
+            )
+            content = raw.decode("utf-8")
+        except _corpus_resolver.UnsafeCorpusPathError as exc:
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                artifacts[path.name] = None
+        except UnicodeDecodeError:
+            artifacts[path.name] = None
+        else:
+            artifacts[path.name] = content.replace("\r\n", "\n").replace("\r", "\n")
+    return artifacts
+
+
 def _wait_for_codex_process(
     process: subprocess.Popen[str],
     last_message_file: Path,
-    timeout: int,
+    timeout: int | float,
     *,
     heartbeat_paths: Sequence[Path] | None = None,
     settle_seconds: float = 5.0,
     max_output_wait_seconds: float = 30.0,
     max_idle_seconds: float = 120.0,
     poll_interval: float = 0.5,
-) -> bool:
-    """Wait for Codex CLI, terminating it once output is stable or persistent."""
+    workspace_artifact: Path | None = None,
+) -> _CodexWaitResult:
+    """Wait for Codex CLI, interrupting it once output is stable or persistent."""
     start = time.monotonic()
     last_snapshot: tuple[int, int] | None = None
     stable_since: float | None = None
@@ -20076,45 +20587,34 @@ def _wait_for_codex_process(
             error.last_activity_age_seconds = now - last_activity_at
             raise error
         if completed:
-            return False
+            return _CodexWaitResult()
 
         current_heartbeat_snapshot = _snapshot_activity()
         if current_heartbeat_snapshot != heartbeat_snapshot:
             heartbeat_snapshot = current_heartbeat_snapshot
             last_activity_at = now
         elif now - last_activity_at >= max_idle_seconds:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
             error = subprocess.TimeoutExpired(process.args, max_idle_seconds)
             error.timeout_reason = "idle"
             error.last_activity_age_seconds = now - last_activity_at
+            error.codex_fallback_kill = stop_codex_process(process)
             raise error
 
         if last_message_file.exists():
             try:
-                text = last_message_file.read_text().strip()
+                text = last_message_file.read_text()
                 stat = last_message_file.stat()
             except OSError:
                 text = ""
                 stat = None
 
-            if text and stat is not None:
+            if text.strip() and stat is not None:
                 output_seen_at = output_seen_at or now
                 snapshot = (stat.st_size, stat.st_mtime_ns)
                 if snapshot == last_snapshot:
                     stable_since = stable_since or now
                     if now - stable_since >= settle_seconds:
-                        process.terminate()
-                        try:
-                            process.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait()
-                        return True
+                        break
                 else:
                     last_snapshot = snapshot
                     stable_since = None
@@ -20122,15 +20622,36 @@ def _wait_for_codex_process(
                         output_seen_at is not None
                         and now - output_seen_at >= max_output_wait_seconds
                     ):
-                        process.terminate()
-                        try:
-                            process.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait()
-                        return True
+                        break
 
         time.sleep(poll_interval)
+
+    # Read the eligible workspace files while generation time still counts.
+    # The response and workspace files can change during SIGINT shutdown.
+    workspace_artifacts = (
+        _snapshot_eval_workspace_artifacts(workspace_artifact)
+        if workspace_artifact is not None
+        else None
+    )
+
+    now = time.monotonic()
+    if now - start >= timeout:
+        error = subprocess.TimeoutExpired(process.args, timeout)
+        error.timeout_reason = "wall"
+        error.last_activity_age_seconds = now - last_activity_at
+        raise error
+
+    paused_budget = _pause_eval_case_budget()
+    try:
+        return _CodexWaitResult(
+            terminated_after_output=True,
+            codex_fallback_kill=stop_codex_process(process),
+            output_text=text,
+            workspace_artifacts=workspace_artifacts,
+        )
+    finally:
+        if paused_budget:
+            _resume_eval_case_budget()
 
 
 def _extract_openai_response_text(payload: dict) -> str:
@@ -22262,6 +22783,7 @@ def _materialize_eval_artifact(
     materialized_paths: set[Path] | None = None,
     repair_candidate: ValidationRetryCandidate | None = None,
     required_test_case_contracts: Sequence[Mapping[str, object]] = (),
+    workspace_artifacts: Mapping[str, str | None] | None = None,
 ) -> bool:
     """Write an eval artifact and optional companion test file from model output."""
     records = _PIPELINE_REPAIRS.get()
@@ -22286,6 +22808,7 @@ def _materialize_eval_artifact(
             materialized_paths=materialized_paths,
             repair_candidate=repair_candidate,
             required_test_case_contracts=required_test_case_contracts,
+            workspace_artifacts=workspace_artifacts,
         )
 
     if workspace_root is not None:
@@ -22298,6 +22821,7 @@ def _materialize_eval_artifact(
             policyengine_rule_hint=policyengine_rule_hint,
             artifact_root=artifact_root,
             materialized_paths=materialized_paths,
+            workspace_artifacts=workspace_artifacts,
         )
         if wrote_from_workspace:
             return True
@@ -23204,13 +23728,18 @@ def _materialize_tests_only_repair_artifact(
     materialized_paths: set[Path] | None,
     repair_candidate: ValidationRetryCandidate,
     required_test_case_contracts: Sequence[Mapping[str, object]],
+    workspace_artifacts: Mapping[str, str | None] | None,
 ) -> bool:
     """Materialize only a non-weakening test expansion over an immutable RuleSpec."""
 
     if repair_candidate.tests is None:
         return False
     test_content: str | None = None
-    if workspace_root is not None:
+    if workspace_artifacts is not None:
+        if expected_path.name in workspace_artifacts:
+            return False
+        test_content = workspace_artifacts.get(expected_test_path.name)
+    elif workspace_root is not None:
         workspace_main = workspace_root / expected_path.name
         workspace_test = workspace_root / expected_test_path.name
         if workspace_main.exists():
@@ -23270,14 +23799,20 @@ def _materialize_workspace_artifacts(
     policyengine_rule_hint: str | None = None,
     artifact_root: Path | None = None,
     materialized_paths: set[Path] | None = None,
+    workspace_artifacts: Mapping[str, str | None] | None = None,
 ) -> bool:
     """Salvage eval artifacts that a model wrote directly into the workspace."""
     workspace_main = workspace_root / expected_path.name
     workspace_test = workspace_root / expected_test_path.name
-    if not workspace_main.exists():
+    if workspace_artifacts is not None:
+        raw_main_content = workspace_artifacts.get(workspace_main.name)
+    else:
+        raw_main_content = (
+            workspace_main.read_text() if workspace_main.exists() else None
+        )
+    if raw_main_content is None:
         return False
 
-    raw_main_content = workspace_main.read_text()
     try:
         main_content = _normalize_main_eval_content(
             raw_main_content,
@@ -23296,9 +23831,13 @@ def _materialize_workspace_artifacts(
     if materialized_paths is not None:
         materialized_paths.add(expected_path)
 
-    if workspace_test.exists():
+    if workspace_artifacts is not None:
+        test_content = workspace_artifacts.get(workspace_test.name)
+    else:
+        test_content = workspace_test.read_text() if workspace_test.exists() else None
+    if test_content is not None:
         test_content = _stage_companion_test_content(
-            workspace_test.read_text(),
+            test_content,
             test_path=expected_test_path,
             rulespec_path=expected_path,
             rulespec_content=main_content,
