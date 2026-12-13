@@ -867,28 +867,53 @@ keeps the older token, which the provider may already have rotated out. Under
 the supervisor, the encoder's file is the `auth.json` in the supervisor's
 scratch home. The reviewer runs in that home directly.
 
-At teardown the supervisor validates the scratch `auth.json` even if generation
-failed. It publishes the exact validated bytes to `--codex-auth-outbox`. The
-file must be valid JSON with a `tokens` object containing non-empty string values
-for `id_token`, `access_token`, and `refresh_token`. A validation error leaves
-the outbox as it was.
+After a launch, the supervisor validates the scratch `auth.json` once it has
+confirmed that the private generation group has stopped running. It publishes
+the exact validated bytes to `--codex-auth-outbox` even if generation failed.
+The file must be valid JSON with unique object keys and a `tokens` object
+containing non-empty strings for `id_token`, `access_token`, and
+`refresh_token`. Failed validation or publication leaves the prior outbox
+bytes in place.
 
-On SIGTERM, SIGINT, or SIGHUP, the supervisor stops the generation bootstrap and
-sends one SIGINT to each descendant running the pinned Codex executable. It
-scans again after one second and allows up to 95 more seconds for those Codex
-processes to exit. It then kills the bootstrap and any remaining Codex, waits
-for the bootstrap, validates and publishes auth, removes the scratch home, and
-stops the broker. A signal received before generation starts skips the command
-and still runs teardown.
+On SIGTERM, SIGINT, or SIGHUP, the supervisor stops the generation bootstrap.
+It checks the parent tree across groups, including children of reparented
+private group members, and tracks the identities it observes during generation.
+On Linux it also checks the private session for processes in a different group.
+An observed live process outside the private group makes shutdown unverified.
+The supervisor leaves that process alone and preserves the previous outbox.
+A process that creates a new session and is reparented before it can be observed
+may no longer be attributable to the generation.
 
-- Exit **3** means generation was interrupted, Codex shutdown needed no
-  escalation, and the supervisor published validated auth.
-- Exit **4** means the caller must treat the credential state as unknown. The
-  supervisor killed a Codex process or could not verify its clean shutdown.
-  A published file can pass structural validation while its credential state
-  remains unknown.
-- Exit **2** covers other supervisor failures, including validation or
-  publication failure after an otherwise clean interruption.
+On Linux the supervisor sends one SIGINT through a stable process handle to
+each verified private group member running the pinned Codex executable. It
+scans again after one second and allows up to 95 more seconds for successful
+deliveries to finish. This covers both of Codex's 45-second shutdown waits.
+It also attempts graceful shutdown for pinned group members left behind when
+the bootstrap exits on its own. If delivery cannot be confirmed, the supervisor
+skips the grace wait, cleans up the private group, and returns status 4 while
+preserving the previous outbox. Live pinned members on Darwin take this path
+because Darwin has no supported identity-bound SIGINT in the supervisor.
+Further signals are ignored during shutdown. Callers should allow about
+100 seconds before resorting to SIGKILL.
+
+The supervisor freezes and inspects the private group before sending SIGKILL
+to it. This stops surviving helpers and reparented group members, including if
+the bootstrap exited on its own. The supervisor holds the bootstrap PID until
+group teardown is complete, then reaps it, handles the outbox, removes the
+scratch home, and stops the broker. A pre-launch interruption skips generation
+and publication, including if broker initialization is waiting for a reply.
+
+| Exit | Before generation launch | After generation launch |
+| --- | --- | --- |
+| **2** | Startup failed. The source credential was unused by generation. | Generation failed. The supervisor validated and published auth. |
+| **3** | A signal stopped startup. The source credential was unused by generation. | Generation was interrupted, Codex shutdown was verified clean, and the supervisor validated and published auth. |
+| **4** | | Credential state is unknown. A pinned process required escalation, shutdown was unverified, or auth validation or publication failed. |
+
+Status 4 takes precedence over generation success or failure. The supervisor
+may publish structurally valid bytes after a confirmed SIGINT and group cleanup
+if a pinned process required escalation. It preserves the existing outbox when
+ownership, delivery, or group cleanup cannot be verified. The apply-signer
+launcher passes the supervisor's exit status through to callers.
 
 A supervisor runs the encoder package that was provisioned into its root-owned
 runtime. The reviewer's `CODEX_HOME` and the output redaction above therefore

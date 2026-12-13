@@ -228,13 +228,16 @@ def main():
         codex_home = Path(os.environ["CODEX_HOME"])
         codex_auth = codex_home / "auth.json"
         codex_auth_before_refresh = codex_auth.read_text()
-        codex_auth.write_text(
-            json.dumps({"tokens": {
-                "id_token": "test-id",
-                "access_token": "test-access",
-                "refresh_token": "new",
-            }}) + "\\n"
-        )
+        if "--fixture-malformed-refresh" in sys.argv:
+            codex_auth.write_text('{"tokens":')
+        else:
+            codex_auth.write_text(
+                json.dumps({"tokens": {
+                    "id_token": "test-id",
+                    "access_token": "test-access",
+                    "refresh_token": "new",
+                }}) + "\\n"
+            )
     result = {
         \"isolated\": sys.flags.isolated,
         \"no_site\": sys.flags.no_site,
@@ -298,6 +301,8 @@ def main():
         ).decode(\"ascii\")
     print(json.dumps(result, sort_keys=True))
     broker.close()
+    if os.environ.get("CODEX_HOME") and "--fixture-generation-failure" in sys.argv:
+        return 7
     return 0
 """
     )
@@ -949,10 +954,21 @@ def _codex_host_config(codex: Path) -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize(
+    ("fixture_args", "expected_status"),
+    [
+        ([], 0),
+        (["--fixture-generation-failure"], 2),
+        (["--fixture-malformed-refresh"], 4),
+        (["--fixture-generation-failure", "--fixture-malformed-refresh"], 4),
+    ],
+)
 def test_subscription_auth_is_isolated_refreshed_and_wiped(
     signing_supervisor: Path,
     trusted_python_runtime: tuple[Path, Path, Path],
     tmp_path: Path,
+    fixture_args: list[str],
+    expected_status: int,
 ) -> None:
     apply_public, _ = _keypair(b"\xab" * 32)
     eval_public, _ = _keypair(b"\xcd" * 32)
@@ -989,6 +1005,9 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     auth.write_text(json.dumps({"tokens": tokens}) + "\n")
     auth.chmod(0o600)
     outbox = tmp_path / "refreshed-auth.json"
+    prior_outbox = json.dumps({"tokens": {**tokens, "refresh_token": "prior"}}) + "\n"
+    outbox.write_text(prior_outbox)
+    outbox.chmod(0o600)
     operator_home_auth = tmp_path / "operator-home/.codex/auth.json"
     operator_home_auth.parent.mkdir(parents=True)
     operator_home_auth.write_text('{"must":"not-cross"}\n')
@@ -998,7 +1017,7 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
         trusted_python_runtime,
         launcher,
         trust_config,
-        [],
+        fixture_args,
         environment={"HOME": str(tmp_path / "operator-home")},
         supervisor_args=(
             "--codex-subscription-auth",
@@ -1010,7 +1029,7 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
         ),
     )
     legacy_scratch.chmod(0o700)
-    assert completed.returncode == 0, completed.stderr
+    assert completed.returncode == expected_status, completed.stderr
     result = _report(completed)
     codex_home = Path(result["environment"]["CODEX_HOME"])
     assert codex_home.name.startswith("axiom-codex-")
@@ -1027,9 +1046,13 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     assert result["environment"]["HOME"] != str(tmp_path / "operator-home")
     assert result["child"]["descriptor"] == "closed"
     assert json.loads(operator_home_auth.read_text()) == {"must": "not-cross"}
-    assert json.loads(outbox.read_text()) == {
-        "tokens": {**tokens, "refresh_token": "new"}
-    }
+    if expected_status == 4:
+        assert "Codex auth validation failed" in completed.stderr
+        assert outbox.read_bytes() == prior_outbox.encode()
+    else:
+        assert json.loads(outbox.read_text()) == {
+            "tokens": {**tokens, "refresh_token": "new"}
+        }
 
 
 def test_subscription_tampered_binary_hard_fails_before_child(

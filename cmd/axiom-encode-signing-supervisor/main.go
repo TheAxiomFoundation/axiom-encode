@@ -663,6 +663,9 @@ func supervise(arguments []string) error {
 		return err
 	}
 
+	if err := pendingCodexInterruption(codexSignals); err != nil {
+		return err
+	}
 	connection, brokerProcess, err := startBroker(parsed)
 	if err != nil {
 		return err
@@ -687,12 +690,19 @@ func supervise(arguments []string) error {
 	initialization.CorpusReleasePublicKeys = corpusReleasePublicKeys
 	initialization.RetiredApplyPublicKeys = retiredApplyPublicKeys
 	initialization.RetiredApplyInventory = retiredInventory
-	if err := sendFrame(connection, initialization); err != nil {
-		return fmt.Errorf("could not provision signing broker: %w", err)
-	}
 	var initialized receivedBrokerResponse
-	if err := receiveFrame(connection, &initialized); err != nil {
-		return fmt.Errorf("could not read signing broker initialization: %w", err)
+	if err := interruptibleBrokerInitialization(codexSignals, func() {
+		_ = unix.Shutdown(int(connection.Fd()), unix.SHUT_RDWR)
+	}, func() error {
+		if err := sendFrame(connection, initialization); err != nil {
+			return fmt.Errorf("could not provision signing broker: %w", err)
+		}
+		if err := receiveFrame(connection, &initialized); err != nil {
+			return fmt.Errorf("could not read signing broker initialization: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if initialized.Version != protocolVersion || initialized.ID != 0 {
 		return errors.New("signing broker initialization response is malformed")
@@ -752,6 +762,34 @@ func supervise(arguments []string) error {
 		return fmt.Errorf("could not execute trusted Python bootstrap: %w", err)
 	}
 	return nil
+}
+
+func interruptibleBrokerInitialization(signals <-chan os.Signal, interruptIO func(), initialize func() error) error {
+	if signals == nil {
+		return initialize()
+	}
+	if err := pendingCodexInterruption(signals); err != nil {
+		return err
+	}
+	finished := make(chan struct{})
+	watcher := make(chan error, 1)
+	go func() {
+		select {
+		case sig := <-signals:
+			// Shutdown wakes a blocked socket read or write without
+			// closing the descriptor while initialization is using it.
+			interruptIO()
+			watcher <- &codexInterruption{signal: sig}
+		case <-finished:
+			watcher <- pendingCodexInterruption(signals)
+		}
+	}()
+	err := initialize()
+	close(finished)
+	if interrupted := <-watcher; interrupted != nil {
+		return interrupted
+	}
+	return err
 }
 
 func loadTrustedCodexCLI(path string) (trustedCodexCLI, error) {
@@ -981,7 +1019,19 @@ func validateCodexAuth(raw []byte) error {
 	if !utf8.Valid(raw) || !json.Valid(raw) {
 		return errors.New("Codex auth validation failed: invalid JSON")
 	}
+	if err := rejectDuplicateJSONKeys(raw); err != nil {
+		// The scanner may include an input key in its error. Keep the
+		// credential diagnostic independent of the input contents.
+		return errors.New("Codex auth validation failed: duplicate JSON key or JSON structural limit exceeded")
+	}
 	var auth, tokens map[string]json.RawMessage
+	defer func() {
+		for _, fields := range []map[string]json.RawMessage{auth, tokens} {
+			for _, value := range fields {
+				zero(value)
+			}
+		}
+	}()
 	if json.Unmarshal(raw, &auth) != nil || json.Unmarshal(auth["tokens"], &tokens) != nil || tokens == nil {
 		return errors.New("Codex auth validation failed: tokens must be an object")
 	}
@@ -997,6 +1047,9 @@ func validateCodexAuth(raw []byte) error {
 }
 
 func superviseWithCodexSubscription(parsed options, connection *os.File, environment []string, capabilityFD int, signals <-chan os.Signal) error {
+	if err := pendingCodexInterruption(signals); err != nil {
+		return err
+	}
 	config, err := loadTrustedCodexCLI(parsed.codexCLIConfigPath)
 	if err != nil {
 		return err
@@ -1020,6 +1073,9 @@ func superviseWithCodexSubscription(parsed options, connection *os.File, environ
 }
 
 func superviseCodexGeneration(command *exec.Cmd, config trustedCodexCLI, signals <-chan os.Signal, grace time.Duration, credentialPath, outboxPath string) error {
+	if err := pendingCodexInterruption(signals); err != nil {
+		return err
+	}
 	home, err := os.MkdirTemp("", "axiom-codex-")
 	if err != nil {
 		return fmt.Errorf("could not create Codex scratch home: %w", err)
@@ -1054,16 +1110,22 @@ func superviseCodexGeneration(command *exec.Cmd, config trustedCodexCLI, signals
 		trustedCodexVersionEnv+"="+config.Version,
 		trustedCodexSHA256Env+"="+config.SHA256,
 	)
-	runErr := runCodexGeneration(command, config.Path, signals, grace)
-	if publishErr := publishCredential(authPath, outboxPath, authMetadata); publishErr != nil {
-		var interrupted *codexInterruption
-		if errors.As(runErr, &interrupted) {
-			if interrupted.unknown {
-				return errors.Join(runErr, publishErr)
-			}
-			return fmt.Errorf("%v: %w", runErr, publishErr)
+	started, runErr := runCodexGeneration(command, config.Path, signals, grace)
+	return publishGenerationCredential(started, runErr, func() error {
+		return publishCredential(authPath, outboxPath, authMetadata)
+	})
+}
+
+func publishGenerationCredential(started bool, runErr error, publish func() error) error {
+	var unknown *unknownCodexAuth
+	if !started || (errors.As(runErr, &unknown) && unknown.publicationUnsafe) {
+		return runErr
+	}
+	if err := publish(); err != nil {
+		if unknown != nil {
+			return errors.Join(runErr, err)
 		}
-		return publishErr
+		return &unknownCodexAuth{err: errors.Join(runErr, err)}
 	}
 	return runErr
 }

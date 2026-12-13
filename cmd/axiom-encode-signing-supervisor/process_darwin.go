@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"unsafe"
 
@@ -11,67 +12,110 @@ import (
 )
 
 const (
+	darwinStoppedState     = 4    // SSTOP, sys/proc.h
 	darwinZombieState      = 5    // SZOMB, sys/proc.h
 	procInfoCallListPIDs   = 1    // PROC_INFO_CALL_LISTPIDS
 	procInfoCallPIDInfo    = 2    // PROC_INFO_CALL_PIDINFO
+	procPgrpOnly           = 2    // PROC_PGRP_ONLY, sys/proc_info.h
 	procParentPIDOnly      = 6    // PROC_PPID_ONLY, sys/proc_info.h
 	procPIDPathInfo        = 11   // PROC_PIDPATHINFO, sys/proc_info.h
 	procPIDPathInfoMaxSize = 4096 // PROC_PIDPATHINFO_MAXSIZE, sys/proc_info.h
 )
 
-func listProcesses(rootPID int) ([]processInfo, error) {
-	// Walk the kernel's child lists and confirm each parent in kern.proc.pid.
-	// A restricted process can inspect its children even when kern.proc.all
-	// is unavailable.
-	parents := []int{rootPID}
-	seen := map[int]bool{rootPID: true}
-	var processes []processInfo
+func processExitedWithoutReaping(pid int) (bool, error) {
+	// kern.proc.pid reports the zombie state of our still-unreaped child.
+	process, err := readProcess(pid)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && process.parentPID != os.Getpid()) {
+		return false, unix.ECHILD
+	}
+	return process.exited, err
+}
+
+func listGenerationProcesses(leaderPID int) ([]processInfo, error) {
+	pids, scanErr := darwinProcessPIDs(procPgrpOnly, leaderPID)
+	processes := make(map[int]processInfo)
+	parents := []int{leaderPID}
+	seen := map[int]bool{leaderPID: true}
+	observe := func(process processInfo) {
+		if previous, ok := processes[process.pid]; ok && previous.identity() != process.identity() {
+			scanErr = errors.Join(scanErr, fmt.Errorf("generation process %d changed identity during census", process.pid))
+		}
+		processes[process.pid] = process
+		if !seen[process.pid] && !process.exited {
+			seen[process.pid] = true
+			parents = append(parents, process.pid)
+		}
+	}
+	for _, pid := range pids {
+		if pid <= 0 {
+			continue
+		}
+		process, err := readProcess(int(pid))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			scanErr = errors.Join(scanErr, err)
+			continue
+		}
+		if process.groupID == leaderPID {
+			observe(process)
+		} else if !process.exited {
+			scanErr = errors.Join(scanErr, fmt.Errorf("generation PID %d changed groups before verification", pid))
+		}
+	}
+	// Also walk the full parent tree, with both the leader and reparented
+	// group members as roots. A child may have entered a different group.
 	for len(parents) > 0 {
 		parent := parents[0]
 		parents = parents[1:]
-		children, err := darwinChildPIDs(parent)
+		children, err := darwinProcessPIDs(procParentPIDOnly, parent)
 		if err != nil {
-			return nil, err
+			scanErr = errors.Join(scanErr, fmt.Errorf("could not list children of generation process %d: %w", parent, err))
 		}
 		for _, pid := range children {
-			if pid <= 0 || seen[int(pid)] {
+			if pid <= 0 {
 				continue
 			}
 			process, err := readProcess(int(pid))
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if process.parentPID == parent {
-				seen[process.pid] = true
-				processes = append(processes, process)
-				if !process.exited {
-					parents = append(parents, process.pid)
-				}
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+			case err != nil:
+				scanErr = errors.Join(scanErr, fmt.Errorf("could not verify generation child %d: %w", pid, err))
+			case process.parentPID == parent || process.groupID == leaderPID:
+				observe(process)
+			case !process.exited:
+				scanErr = errors.Join(scanErr, fmt.Errorf("could not verify ownership of listed generation child %d", pid))
 			}
 		}
 	}
-	return processes, nil
+	result := make([]processInfo, 0, len(processes))
+	for _, process := range processes {
+		result = append(result, process)
+	}
+	return result, scanErr
 }
 
-func darwinChildPIDs(parent int) ([]int32, error) {
+func darwinProcessPIDs(filter, id int) ([]int32, error) {
 	// The kernel reports bytes and may fill the buffer if more PIDs exist.
 	const pidSize = unsafe.Sizeof(int32(0))
-	for capacity := 32; ; capacity *= 2 {
-		children := make([]int32, capacity)
-		size := uintptr(len(children)) * pidSize
+	for capacity := 32; capacity <= 1<<20; capacity *= 2 {
+		pids := make([]int32, capacity)
+		size := uintptr(len(pids)) * pidSize
 		n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO,
-			procInfoCallListPIDs, procParentPIDOnly, uintptr(parent), 0,
-			uintptr(unsafe.Pointer(&children[0])), size)
+			procInfoCallListPIDs, uintptr(filter), uintptr(id), 0,
+			uintptr(unsafe.Pointer(&pids[0])), size)
 		if errno != 0 {
 			return nil, errno
 		}
 		if n < size {
-			return children[:n/pidSize], nil
+			if n%pidSize != 0 {
+				return nil, errors.New("Darwin returned a partial generation PID")
+			}
+			return pids[:n/pidSize], nil
 		}
 	}
+	return nil, errors.New("Darwin generation PID list did not fit")
 }
 
 func readProcess(pid int) (processInfo, error) {
@@ -92,8 +136,10 @@ func readProcess(pid int) (processInfo, error) {
 	return processInfo{
 		pid:       pid,
 		parentPID: int(row.Eproc.Ppid),
+		groupID:   int(row.Eproc.Pgid),
 		startTime: uint64(row.Proc.P_starttime.Sec)*1_000_000 + uint64(row.Proc.P_starttime.Usec),
 		exited:    row.Proc.P_stat == darwinZombieState,
+		stopped:   row.Proc.P_stat == darwinStoppedState,
 	}, nil
 }
 
@@ -110,5 +156,16 @@ func processExecutable(pid int) (string, error) {
 	if errno != 0 {
 		return "", errno
 	}
-	return unix.ByteSliceToString(path[:]), nil
+	executable := unix.ByteSliceToString(path[:])
+	if executable == "" {
+		return "", errors.New("Darwin returned an empty executable path")
+	}
+	return executable, nil
+}
+
+func interruptGroupProcess(_ int, _ processInfo, _ string) error {
+	// Darwin's PID-based kill cannot bind a signal to the process identity
+	// read by sysctl. Fail closed and use the reserved private group for
+	// escalation until an identity-bound Darwin signal path is available.
+	return fmt.Errorf("%w: identity-bound Codex SIGINT is unavailable on Darwin", errCodexInterruptUnconfirmed)
 }
