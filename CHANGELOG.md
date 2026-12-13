@@ -1,3 +1,7 @@
+## 0.2.2442
+
+- Distinguish booleans from numbers in drift reports (#2552)
+
 ## 0.2.2441
 
 - Use Receipt 0.7.0 for apply manifest checks (#2550)
