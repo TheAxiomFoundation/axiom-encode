@@ -3808,6 +3808,7 @@ def _run_eval_suite_with_signer(
                 _eval_suite_case_policy_repo_root(case, policy_repo_path)
             )
         policyengine_runtime.assert_unchanged()
+    _load_prompt_concept_registry()
     output_root = Path(output_root).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
     if not resume_existing:
@@ -16820,6 +16821,15 @@ def _canonical_concept_token_index(registry: ConceptRegistry) -> dict[str, Conce
     return index
 
 
+def _load_prompt_concept_registry() -> ConceptRegistry:
+    """Report registry errors before starting a suite or calling a model."""
+    try:
+        return load_concept_registry()
+    except (OSError, ValueError, yaml.YAMLError, AttributeError) as exc:
+        # The loader calls .get() on the YAML root, which may be a list.
+        raise ValueError(f"Could not read concept registry: {exc}") from exc
+
+
 def _format_canonical_concept_registry_guidance(
     source_text: str,
     workspace: EvalWorkspace,
@@ -16835,16 +16845,16 @@ def _format_canonical_concept_registry_guidance(
     block for the matched concepts only. Concepts that never appear in any
     text are omitted so the prompt does not pay tokens for irrelevant rules.
 
+    An empty registry adds no guidance. If no registry is supplied and the
+    packaged registry cannot be read, raise ValueError before the model call.
+
     ``target_anchor`` is the RuleSpec anchor of the module being encoded (the
     prompt's ``target_ref_prefix``). It only changes the line for a concept
     with several producer vintages: the line then says whether this module
     is one of those producers. Single-producer lines do not depend on it.
     """
     if registry is None:
-        try:
-            registry = load_concept_registry()
-        except (OSError, ValueError):
-            return ""
+        registry = _load_prompt_concept_registry()
     if not registry.concepts_by_id:
         return ""
 
