@@ -71,9 +71,12 @@ def test_a_readable_name_is_written_as_is(select, name):
 
 def test_the_defaults_are_written_as_is(select):
     manifest = select()
+    suite = load_eval_suite_manifest(manifest)
 
     assert _written(manifest, "name") == "name: EncodeBench US v0"
     assert _written(manifest, "runners") == "  - sol=codex:gpt-6.1-sol"
+    assert suite.name == "EncodeBench US v0"
+    assert suite.runners == ["sol=codex:gpt-6.1-sol"]
 
 
 @pytest.mark.parametrize(
@@ -86,6 +89,13 @@ def test_the_defaults_are_written_as_is(select):
         "null",
         "2026-13-45",
         '"Synthetic"',
+        # PyYAML fails on each of these, not always with a YAMLError.
+        "!!bool maybe",
+        "!!timestamp tomorrow",
+        "!!int",
+        "[!!bool maybe]",
+        '"\\UFFFFFFFF"',
+        pytest.param("[" * 1000, id="deeply nested"),
         "Synthetic: \U0001f30e caf\u00e9 \\",
     ],
 )

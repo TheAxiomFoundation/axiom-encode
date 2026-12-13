@@ -235,7 +235,7 @@ def yaml_text(text: str) -> str:
     try:
         if yaml.safe_load(f"key: {text}") == {"key": text}:
             return text
-    except (ValueError, yaml.YAMLError):  # an impossible date raises ValueError
+    except Exception:  # noqa: BLE001 - PyYAML leaks many kinds for bad tags and dates
         pass
     return json.dumps(text, ensure_ascii=False)
 
