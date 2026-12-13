@@ -1,3 +1,8 @@
+## 0.2.2443
+
+- Quote EncodeBench suite names that YAML would misread (#2555)
+- Require a boolean for producer_missing in the concept registry (#2554)
+
 ## 0.2.2442
 
 - Distinguish booleans from numbers in drift reports (#2552)
