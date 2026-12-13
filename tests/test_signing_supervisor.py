@@ -25,6 +25,8 @@ import pytest
 import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import __version__
 from axiom_encode.cli import (
@@ -963,15 +965,21 @@ def _codex_host_config(codex: Path) -> dict[str, str]:
         (["--fixture-generation-failure", "--fixture-malformed-refresh"], 4),
     ],
 )
+@settings(deadline=None)
+@given(data=st.data())
 def test_subscription_auth_is_isolated_refreshed_and_wiped(
     signing_supervisor: Path,
     trusted_python_runtime: tuple[Path, Path, Path],
-    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
     fixture_args: list[str],
     expected_status: int,
+    data: st.DataObject,
 ) -> None:
-    apply_public, _ = _keypair(b"\xab" * 32)
-    eval_public, _ = _keypair(b"\xcd" * 32)
+    # A malformed refresh takes precedence regardless of fixture flag order.
+    command_args = tuple(data.draw(st.permutations(fixture_args)))
+    tmp_path = tmp_path_factory.mktemp("subscription")
+    apply_public, apply_key = _keypair(b"\xab" * 32)
+    eval_public, eval_key = _keypair(b"\xcd" * 32)
     trust_config = _trust_config(tmp_path, apply_public, eval_public)
     trusted = tmp_path / "trusted"
     (trusted / "bin").mkdir(parents=True)
@@ -1012,24 +1020,28 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     operator_home_auth.parent.mkdir(parents=True)
     operator_home_auth.write_text('{"must":"not-cross"}\n')
     launcher = _launcher(tmp_path, trusted_python_runtime)
-    completed = _invoke(
-        signing_supervisor,
-        trusted_python_runtime,
-        launcher,
-        trust_config,
-        fixture_args,
-        environment={"HOME": str(tmp_path / "operator-home")},
-        supervisor_args=(
-            "--codex-subscription-auth",
-            str(auth),
-            "--codex-auth-outbox",
-            str(outbox),
-            "--trusted-codex-cli-config",
-            str(config),
-        ),
-    )
+    with _signers(apply_key, eval_key) as descriptors:
+        completed = _invoke(
+            signing_supervisor,
+            trusted_python_runtime,
+            launcher,
+            trust_config,
+            descriptors,
+            environment={"HOME": str(tmp_path / "operator-home")},
+            command_args=command_args,
+            supervisor_args=(
+                "--codex-subscription-auth",
+                str(auth),
+                "--codex-auth-outbox",
+                str(outbox),
+                "--trusted-codex-cli-config",
+                str(config),
+            ),
+        )
     legacy_scratch.chmod(0o700)
     assert completed.returncode == expected_status, completed.stderr
+    if "--fixture-generation-failure" in fixture_args:
+        assert "trusted generation failed: exit status 7" in completed.stderr
     result = _report(completed)
     codex_home = Path(result["environment"]["CODEX_HOME"])
     assert codex_home.name.startswith("axiom-codex-")

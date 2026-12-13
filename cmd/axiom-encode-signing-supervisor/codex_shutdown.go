@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -217,14 +218,20 @@ func (group generationGroup) signal(sig syscall.Signal) error {
 	if pgid <= 1 {
 		return errors.New("invalid private generation group ID")
 	}
-	if _, err := group.leaderExited(); err != nil {
+	exited, err := group.leaderExited()
+	if err != nil {
 		guardErr := fmt.Errorf("generation leader is unverified; cannot signal its group: %w", err)
 		if sig == syscall.SIGKILL && !errors.Is(err, unix.ECHILD) {
 			return errors.Join(guardErr, group.leader.Kill())
 		}
 		return guardErr
 	}
-	err := unix.Kill(-pgid, sig)
+	err = unix.Kill(-pgid, sig)
+	if runtime.GOOS == "darwin" && exited && err == unix.EPERM {
+		// No leader fallback is needed. Leave the group errno intact for
+		// the census check, distinct from a guard or fallback failure.
+		return err
+	}
 	if sig == syscall.SIGKILL && err != nil && !errors.Is(err, unix.ESRCH) {
 		// Ensure that Wait can reap our direct child even if the group signal
 		// failed. The group error still makes shutdown unverified.
@@ -507,8 +514,15 @@ func waitForGenerationGroup(census *generationCensus, sig syscall.Signal) ([]pro
 	var previous map[processIdentity]bool
 	var censusErr error
 	for {
-		if err := census.group.signal(sig); err != nil {
-			return nil, errors.Join(censusErr, fmt.Errorf("could not send %s to private generation group: %w", sig, err))
+		signalErr := census.group.signal(sig)
+		if signalErr != nil {
+			// Darwin skips zombies when signalling a group. Only a direct
+			// EPERM can be resolved by the census immediately below.
+			checkExited := runtime.GOOS == "darwin" && signalErr == unix.EPERM
+			signalErr = fmt.Errorf("could not send %s to private generation group: %w", sig, signalErr)
+			if !checkExited {
+				return nil, errors.Join(censusErr, signalErr)
+			}
 		}
 		members, err := census.scan()
 		if err != nil && censusErr == nil {
@@ -523,6 +537,9 @@ func waitForGenerationGroup(census *generationCensus, sig syscall.Signal) ([]pro
 					quiescent = false
 				}
 			}
+		}
+		if signalErr != nil && (err != nil || len(live) != 0) {
+			return nil, errors.Join(censusErr, signalErr)
 		}
 		if quiescent && previous != nil && maps.Equal(live, previous) {
 			return members, censusErr

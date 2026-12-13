@@ -658,6 +658,46 @@ func (group *fakeGenerationGroup) signal(sig syscall.Signal) error {
 	return nil
 }
 
+func TestGenerationGroupEPERM(t *testing.T) {
+	for _, testCase := range []struct {
+		name      string
+		signalErr error
+		live      bool
+		scanErr   error
+	}{
+		{"only zombies", unix.EPERM, false, nil},
+		{"live helper", unix.EPERM, true, nil},
+		{"failed census", unix.EPERM, false, errors.New("census unavailable")},
+		{"leader check failed", errors.Join(unix.EPERM, unix.ECHILD), false, nil},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			group := newFakeGenerationGroup(false)
+			group.beforeScan = func(group *fakeGenerationGroup) {
+				switch group.scans {
+				case 1:
+					// The first SIGKILL succeeded. Deny the next send.
+					group.killErr = testCase.signalErr
+				case 2:
+					// Only a fresh census after the denial can see this change.
+					if testCase.live {
+						group.add(testLatePID, testLeaderPID, "/fixture/helper")
+					}
+					group.scanErr = testCase.scanErr
+				}
+			}
+			census := generationCensus{group: group, leaderPID: testLeaderPID}
+			_, err := waitForGenerationGroup(&census, syscall.SIGKILL)
+			if runtime.GOOS == "darwin" && testCase.signalErr == unix.EPERM && !testCase.live && testCase.scanErr == nil {
+				if err != nil || group.scans != 2 {
+					t.Fatalf("zombie group after repeated SIGKILL: %v (%d scans)", err, group.scans)
+				}
+			} else if !errors.Is(err, unix.EPERM) {
+				t.Fatalf("shutdown = %v, want EPERM", err)
+			}
+		})
+	}
+}
+
 func TestCodexGenerationSignalShutdown(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
