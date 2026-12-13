@@ -2333,6 +2333,10 @@ def test_referee_verdict_matches_production_run_for_every_payload_shape():
             ],
         },
         {"verdict": "maybe", "confidence": 0.5, "findings": []},
+        {"verdict": "maybe", "confidence": 0.5, "findings": None},
+        {"verdict": "pass", "confidence": 0.5, "findings": None},
+        {"verdict": "pass", "confidence": 0.5, "findings": [None]},
+        {"verdict": "flag", "confidence": 0.5, "findings": [{"kind": "typo"}, None]},
     ]
     for payload in payloads:
         fake = _FakeJudgeClient(payload)
@@ -2347,6 +2351,8 @@ def test_referee_verdict_matches_production_run_for_every_payload_shape():
         assert ours.verdict == expected, payload
         if ours.ok:
             assert len(ours.findings) == len(production.findings)
+        else:
+            assert ours.error["type"] == production.judge_error.type, payload
     # The coerced pass-with-findings case is recorded, and scored on the
     # production verdict like the calibration harness does.
     fake = _FakeJudgeClient(payloads[2])

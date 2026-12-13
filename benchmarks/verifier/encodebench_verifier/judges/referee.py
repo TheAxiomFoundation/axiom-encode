@@ -248,10 +248,13 @@ class RefereeRunner:
                 err.message if err else "unknown judge failure",
             )
         payload = call.payload or {}
-        raw_findings = [f for f in payload.get("findings", []) if isinstance(f, dict)]
         raw_verdict = str(payload.get("verdict", "")).lower()
         if raw_verdict not in (VERDICT_PASS, VERDICT_FLAG):
             return fail("unrecognized_verdict", f"unrecognized verdict {raw_verdict!r}")
+        try:
+            raw_findings = statutory_fidelity.finding_objects(payload)
+        except ValueError as exc:
+            return fail("schema_error", str(exc))
         confidence = coerce_confidence(payload.get("confidence"))
         if confidence is None:
             return fail(

@@ -108,6 +108,17 @@ def _clamp_kind(kind: str) -> str:
     return kind if kind in _KINDS else "untraceable_branch"
 
 
+def finding_objects(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the judge's findings, or raise ``ValueError`` if any is malformed.
+
+    The benchmark's referee uses this too, so both read a response the same way.
+    """
+    findings = payload.get("findings")
+    if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
+        raise ValueError("findings must be a list of objects")
+    return findings
+
+
 def run(
     provision_text: str,
     generated_rule: str,
@@ -163,11 +174,10 @@ def run(
         return response_error(
             "unrecognized_verdict", f"unrecognized verdict {raw_verdict!r} from judge"
         )
-    raw_findings = payload.get("findings")
-    if not isinstance(raw_findings, list) or not all(
-        isinstance(f, dict) for f in raw_findings
-    ):
-        return response_error("schema_error", "findings must be a list of objects")
+    try:
+        raw_findings = finding_objects(payload)
+    except ValueError as exc:
+        return response_error("schema_error", f"{exc} (judge verdict {raw_verdict!r})")
 
     findings = [
         Finding(

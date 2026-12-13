@@ -57,6 +57,8 @@ def _run(findings, *, verdict="pass", escalated=False, escalation_error=None):
         "one finding",
         1,
         {"kind": "amount_mismatch"},
+        {},
+        "",
         ["one finding"],
         [_FINDING, None],
     ],
@@ -86,8 +88,16 @@ def test_malformed_flag_preserves_failed_escalation():
 
     assert event.verdict == Verdict.ERROR
     assert event.judge_error is not None
+    assert "flag" in event.judge_error.message
     assert event.extra["escalation_error"] == error.to_dict()
     assert statutory_fidelity.needs_review_label(event) == "needs-review"
+
+
+def test_unrecognized_verdict_is_reported_before_malformed_findings():
+    event = _run(None, verdict="maybe")
+
+    assert event.judge_error is not None
+    assert event.judge_error.type == "unrecognized_verdict"
 
 
 def test_empty_findings_allow_pass():
