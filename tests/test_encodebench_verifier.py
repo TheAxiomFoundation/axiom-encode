@@ -7,6 +7,7 @@ end-to-end CLI path through the replay runner.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 import re
@@ -2245,6 +2246,52 @@ def test_fresh_rotates_instead_of_deleting_and_limit_keeps_finished_rows(tmp_pat
     assert any(name.startswith("cases.jsonl.") for name in backups)
     assert any(name.startswith("results.json.") for name in backups)
     assert load_results(tmp_path / "f")["coverage"]["complete"] is False
+
+
+def test_another_judge_or_suite_keeps_the_finished_results(tmp_path):
+    suite = _suite_for_board()
+    out = tmp_path / "out"
+
+    def run(name, cases=suite, **kwargs):
+        runner = ReplayRunner(_replay_file(tmp_path, suite, name), name=name)
+        return run_suite(cases, runner, out, price=None, **kwargs)
+
+    def kept():
+        return [load_results(path) for path in sorted(out.glob("results.json.*.bak"))]
+
+    run("first")
+    first = run("first", limit=1)
+    assert first["coverage"]["complete"] is True
+    assert kept() == []
+
+    second = run("second", limit=1)
+    assert second["coverage"]["complete"] is False
+    assert kept() == [first]
+
+    smaller = dataclasses.replace(suite, cases=suite.cases[:2])
+    run("second", smaller)
+    assert [payload["runner"]["name"] for payload in kept()] == ["first", "second"]
+
+    (out / "results.json").write_text("{", encoding="utf-8")
+    run("second", smaller)
+    backups = [path.read_text() for path in out.glob("results.json.*.bak")]
+    assert len(backups) == 3 and "{" in backups
+    assert load_results(out)["runner"]["name"] == "second"
+
+
+def test_an_interrupted_run_keeps_another_judges_results(tmp_path):
+    suite = _suite_for_board()
+    out = tmp_path / "out"
+    first = ReplayRunner(_replay_file(tmp_path, suite, "first"), name="first")
+    finished = run_suite(suite, first, out, price=None)
+
+    replay = _replay_file(tmp_path, suite, "second")
+    second = _CountingReplay(replay, name="second", interrupt_at=2)
+    with pytest.raises(KeyboardInterrupt):
+        run_suite(suite, second, out, price=None, workers=1)
+    (backup,) = out.glob("results.json.*.bak")
+    assert load_results(backup) == finished
+    assert load_results(out)["runner"]["name"] == "second"
 
 
 def test_interrupt_cancels_queued_cases_and_keeps_finished_rows(tmp_path):

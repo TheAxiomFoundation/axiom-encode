@@ -26,7 +26,7 @@ The runner calls ``JudgeClient.call`` itself rather than
 ignore finding kinds outside the referee's taxonomy. The verdict it reports
 and scores is the production verdict, derived exactly as
 ``statutory_fidelity.run`` derives it (a test asserts the two agree payload
-for payload, except that a score needs a usable confidence and production
+for payload, except that a score needs a readable confidence and production
 doesn't): a raw ``pass`` that still lists findings is a flag, because the
 incumbent's own contract says a faithful artifact gets an empty findings
 list. Such an answer is self-contradictory and its confidence is ambiguous;
