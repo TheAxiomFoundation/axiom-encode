@@ -21,8 +21,8 @@ from axiom_encode.judges import drift
 @pytest.mark.parametrize("nested", [False, True], ids=["scalar", "nested"])
 def test_boolean_number_changes(before, after, nested):
     if nested:
-        before = f'[{{"value": {before}}}]'
-        after = f'[{{"value": {after}}}]'
+        before = f'[{{"amount": 5, "value": {before}}}, {{"value": 7}}]'
+        after = f'[{{"amount": 5, "value": {after}}}, {{"value": 7}}]'
 
     diffs = drift.semantic_diff(f"data: {before}\n", f"data: {after}\n")
 
@@ -33,6 +33,12 @@ def test_boolean_number_changes(before, after, nested):
     # JSON distinguishes booleans from numbers even inside the reported list.
     assert json.dumps(diff["merged"]) == before
     assert json.dumps(diff["regenerated"]) == after
+
+
+@pytest.mark.parametrize(("before", "after"), [("[1]", "1"), ("1", "[1]")])
+def test_list_replaced_by_scalar_is_a_value_change(before, after):
+    (diff,) = drift.semantic_diff(f"data: {before}\n", f"data: {after}\n")
+    assert diff["change"] == "value_changed"
 
 
 def test_equivalent_numbers_and_reordered_collections_do_not_drift():
