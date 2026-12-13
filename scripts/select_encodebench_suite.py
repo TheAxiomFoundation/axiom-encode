@@ -229,7 +229,7 @@ def one_line(text: str) -> str:
 def yaml_text(text: str) -> str:
     """Return ``text`` for the manifest, quoted only if YAML would misread it.
 
-    A suite's identity is the hash of its manifest, so text that already reads
+    A suite's identity includes the hash of its manifest, so text that already reads
     back correctly must keep its bytes.
     """
     try:

@@ -62,7 +62,7 @@ def _written(manifest: Path, key: str) -> str:
     "name", ["EncodeBench US v0", "Parity (2026), wave 2", 'Synthetic "US" \\ A']
 )
 def test_a_readable_name_is_written_as_is(select, name):
-    # A suite's identity is the hash of its manifest, so these bytes must not move.
+    # A suite's identity includes its manifest's hash, so these bytes must not move.
     manifest = select("--suite-name", name)
 
     assert _written(manifest, "name") == f"name: {name}"
