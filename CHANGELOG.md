@@ -1,3 +1,7 @@
+## 0.2.2444
+
+- Reject malformed findings in the statutory fidelity referee (#2553)
+
 ## 0.2.2443
 
 - Quote EncodeBench suite names that YAML would misread (#2555)
