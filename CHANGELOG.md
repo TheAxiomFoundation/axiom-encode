@@ -1,3 +1,8 @@
+## 0.2.2445
+
+- Report concept registry errors before calling the model (#2559)
+- Reject malformed grid and disposition judge answers (#2560)
+
 ## 0.2.2444
 
 - Reject malformed findings in the statutory fidelity referee (#2553)
