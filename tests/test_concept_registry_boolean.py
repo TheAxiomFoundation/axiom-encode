@@ -27,10 +27,11 @@ def _write_registry(tmp_path: Path, **fields) -> Path:
     return path
 
 
+@pytest.mark.parametrize("anchor", [ANCHOR, None])
 @pytest.mark.parametrize("value", INVALID_FLAGS)
-def test_concept_rejects_non_boolean_producer_missing(value):
+def test_concept_rejects_non_boolean_producer_missing(value, anchor):
     with pytest.raises(ValueError, match="producer_missing"):
-        Concept("example.amount", "example_amount", ANCHOR, producer_missing=value)
+        Concept("example.amount", "example_amount", anchor, producer_missing=value)
 
 
 @pytest.mark.parametrize("value", INVALID_FLAGS)
@@ -39,7 +40,8 @@ def test_registry_rejects_non_boolean_producer_missing(tmp_path: Path, value):
 
     with pytest.raises(ValueError, match="producer_missing") as exc:
         load_concept_registry(tmp_path)
-    assert str(path) in str(exc.value)
+    for detail in (str(path), "example.amount", repr(value)):
+        assert detail in str(exc.value)
 
 
 @pytest.mark.parametrize(
