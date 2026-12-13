@@ -136,6 +136,9 @@ defect kind:
   `statutory_fidelity.run` derives it (a raw pass that still lists findings
   is a flag, because the incumbent's contract says a faithful artifact gets
   an empty findings list; a test asserts the two agree payload for payload).
+  One case differs on purpose: a response whose confidence is not a number is
+  an error here, because it can't be scored, and production keeps its verdict.
+  Malformed findings are an error in both and are reported first.
   The verdict score is the self-reported confidence when the verdict is a
   flag and one minus it when it is a pass. A coerced verdict's confidence is
   ambiguous, so the row records the raw verdict and the board counts

@@ -2353,6 +2353,9 @@ def test_referee_verdict_matches_production_run_for_every_payload_shape():
             assert len(ours.findings) == len(production.findings)
         else:
             assert ours.error["type"] == production.judge_error.type, payload
+            if ours.error["type"] == "schema_error":
+                assert ours.error["message"] == production.judge_error.message
+                assert repr(payload["verdict"]) in ours.error["message"]
     # The coerced pass-with-findings case is recorded, and scored on the
     # production verdict like the calibration harness does.
     fake = _FakeJudgeClient(payloads[2])
@@ -2387,6 +2390,40 @@ def test_referee_verdict_matches_production_run_for_every_payload_shape():
         _case()
     )
     assert response.verdict == "error" and response.error["type"] == "RuntimeError"
+
+
+def test_resume_rejudges_rows_that_dropped_malformed_findings(tmp_path):
+    class Earlier(RefereeRunner):
+        """The referee before malformed findings were an error."""
+
+        def identity(self):
+            identity = super().identity()
+            assert identity.pop("malformed_findings") == "schema_error"
+            return identity
+
+    suite = _suite_for_board()
+    malformed = {"verdict": "pass", "confidence": 0.9, "findings": [None]}
+
+    def run(runner_class, payload):
+        calls = []
+
+        class Client(_FakeJudgeClient):
+            def call(self, **kwargs):
+                calls.append(kwargs)
+                return super().call(**kwargs)
+
+        client = Client(payload)
+        runner = runner_class("claude-haiku-4-5", client_factory=lambda: client)
+        results = run_suite(suite, runner, tmp_path, price=None, workers=1)
+        return len(calls), [row["verdict"] for row in results["results"]]
+
+    cases = len(suite.cases)
+    assert run(Earlier, {**malformed, "findings": []}) == (cases, ["pass"] * cases)
+    assert run(RefereeRunner, malformed) == (cases, ["error"] * cases)
+    # Rows recorded under the same rule are still reused.
+    valid = {**malformed, "findings": []}
+    assert run(RefereeRunner, valid) == (cases, ["pass"] * cases)
+    assert run(RefereeRunner, malformed) == (0, ["pass"] * cases)
 
 
 def test_referee_records_generator_and_same_family_instead_of_refusing():
