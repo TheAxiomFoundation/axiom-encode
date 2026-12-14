@@ -54,11 +54,17 @@ REFERRED_VALUE_SOURCE = (
 USC_SOURCE = "The amount is determined under 26 U.S.C. 152(c)."
 USC_REASON = "Cannot be computed until 26 U.S.C. 152(c) is encoded."
 
+NO_CREDIT = "no `module.deferred_outputs` entry gets coverage credit"
+
 # The instruction the earlier note gave, and the reason it asked for.
 OLD_NOTE_INSTRUCTION = "Defer its output at the module's own target"
 OLD_NOTE_REASON = (
     f'The source states "{VERIFY_SOURCE}" The verified amount is not supplied.'
 )
+
+
+def _flat(text):
+    return " ".join(text.split())
 
 
 def _eval_prompt(tmp_path, corpus_citation_path):
@@ -135,16 +141,28 @@ def _credited_end_to_end(output, reason, *, source, citation):
 
 @pytest.mark.parametrize("citation", [MANUAL, FORM])
 def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
-    prompt = _eval_prompt(tmp_path, citation)
+    prompt = _flat(_eval_prompt(tmp_path, citation))
     assert OLD_NOTE_INSTRUCTION not in prompt
-    assert "quote its\n  source sentence and missing value" not in prompt
-    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL in prompt
-    assert "This replaces every DEFER ground and\n  deferral form" in prompt
-    assert "declare it as a local input of the rule that\n    uses it" in prompt
-    assert "`dtype: Judgment` rule `<object>_verification_required`" in prompt
-    assert "(such as `See X for ...`)" in prompt
-    assert "no output and no deferral" in prompt
-    assert "never invent a marker" in prompt
+    assert "quote its source sentence and missing value" not in prompt
+    # The encode-or-defer plan is encode-only and names no deferral target.
+    assert "- DEFER a branch only when" not in prompt
+    assert "<marker>/<marker>#<name>" not in prompt
+    assert "and ENCODE each one" in prompt
+    for text in (
+        f"In a manual or form unit, {NO_CREDIT}, at any target or with any `reason`",
+        "This replaces every DEFER ground and deferral alternative elsewhere",
+        "including the deferral form of the cross-reference rules",
+        "otherwise declare it as a local input of the rule that uses it, named "
+        "for what the source calls it",
+        "a `dtype: Judgment` rule `<object>_verification_required` whose formula "
+        "combines those conditions as local inputs, also when the source states "
+        "only one condition",
+        "(such as `See X for ...`) and states no condition, value, or "
+        "computation: no output and no deferral; when it has a printed marker, "
+        "cite that branch in the `source:` of the rule it relates to",
+        "never invent a marker",
+    ):
+        assert text in prompt
 
 
 def test_the_manual_note_names_no_deferral_form():
@@ -157,7 +175,12 @@ def test_the_manual_note_names_no_deferral_form():
 def test_a_statute_prompt_keeps_its_deferral_guidance(tmp_path):
     prompt = _eval_prompt(tmp_path, STATUTE)
     assert evals._manual_or_form_unit_deferral_note(STATUTE) == ""
-    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL not in prompt
+    assert NO_CREDIT not in _flat(prompt)
+    assert evals._format_branch_coverage_plan(
+        "us:statutes/26/24/c"
+    ) == evals._format_branch_coverage_plan(
+        "us:statutes/26/24/c", manual_or_form_unit=False
+    )
     assert "_verification_required" not in prompt
     assert "- DEFER a branch only when" in prompt
     assert "`us:statutes/26/24/c/<marker>/<marker>#<name>`" in prompt
@@ -206,7 +229,8 @@ def test_the_manual_retry_guidance_lists_no_deferral_ground():
     )
     assert "Keep or add a deferral only when" not in retry
     assert evals._DEFERRAL_GROUNDS not in retry
-    assert "and no deferral ground applies" in retry
+    assert "and no deferral ground applies" in _flat(retry)
+    assert "apply exactly that fix. Otherwise" not in _flat(retry)
     # The validator's own advice and the CHECK FIXES line agree with it.
     assert sc._MANUAL_UNIT_DEFERRAL_ADVICE in retry
     fix = evals._MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES[
@@ -240,7 +264,92 @@ def test_the_statute_retry_guidance_keeps_its_deferral_grounds():
         deferral_anchor="us:statutes/26/24/c",
     )
     assert "Keep or add a deferral only when" in rendered
-    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL not in rendered
+    assert NO_CREDIT not in _flat(rendered)
+    assert (
+        "Fix: "
+        + evals._COMPLETENESS_ENCODE_FIRST_FIXES[
+            "complete-source-unit:structure/branch-unencoded"
+        ]
+        not in rendered
+    )  # untyped feedback renders no CHECK FIXES block
+
+
+def _path_correction_findings():
+    """Findings that correct a manual deferral's output path, not its credit."""
+
+    source = "(a) The amount is determined under 26 U.S.C. 152(c).\n(b) Count wages."
+    payload = {
+        "module": {
+            "source_verification": {"corpus_citation_path": FEDERAL_MANUAL},
+            "deferred_outputs": [
+                {
+                    "output": f"{FEDERAL_MANUAL_TARGET}#x",
+                    "reason": f"Branch {FEDERAL_MANUAL}(a) cannot be computed "
+                    "until 26 U.S.C. 152(c) is encoded.",
+                },
+                {
+                    "output": "us:policies/ssa/poms/si/other/b#y",
+                    "reason": USC_REASON,
+                },
+                {
+                    "output": "us:manuals/ssa/poms/si/01320.430/block-19/a#z",
+                    "reason": USC_REASON,
+                },
+            ],
+        }
+    }
+    _covered, issues = sc._deferred_coverage(
+        payload,
+        corpus_citation_path=FEDERAL_MANUAL,
+        source_text=source,
+        branches=sc.recognize_source_structure(
+            source, corpus_citation_path=FEDERAL_MANUAL
+        ),
+    )
+    return (*issues, *find_deferred_output_issues(yaml.safe_dump(payload)))
+
+
+def test_a_manual_retry_removes_a_deferral_whose_path_a_finding_corrects():
+    """The validator still names a corrected deferral target for these units;
+    the retry's CHECK FIXES lines say to remove the deferral instead."""
+
+    findings = _path_correction_findings()
+    checks = {issue.check for issue in findings}
+    path_checks = {
+        sc.CHECK_DEFERRAL_BRANCH_DROPPED_FROM_OUTPUT.id,
+        sc.CHECK_DEFERRAL_NON_SOURCE_ROOT.id,
+        "deferred-outputs/target-not-absolute",
+    }
+    assert path_checks <= checks
+    retry = evals._format_validation_retry_feedback(
+        findings,
+        deferral_anchor=FEDERAL_MANUAL_TARGET,
+        manual_or_form_unit=True,
+    )
+    fix_lines = [line for line in retry.splitlines() if line.startswith("  Fix: ")]
+    assert fix_lines
+    for check in path_checks:
+        assert (
+            evals._MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES[check]
+            == evals._MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL
+        )
+    for line in fix_lines:
+        assert "No deferral is credited in a manual or form unit" in line, line
+    assert "Preserve that branch" not in "\n".join(fix_lines)
+
+    # Alone, the target finding renders no completeness block, but its fix
+    # line still says to remove the deferral.
+    (target_only,) = [
+        issue
+        for issue in findings
+        if issue.check == "deferred-outputs/target-not-absolute"
+    ]
+    alone = evals._format_validation_retry_feedback(
+        (target_only,),
+        deferral_anchor=FEDERAL_MANUAL_TARGET,
+        manual_or_form_unit=True,
+    )
+    assert f"Fix: {evals._MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL}" in alone
 
 
 # Prompt and validator together.
@@ -371,6 +480,12 @@ _VERIFICATION_CASES = [
         ("does_not_receive", False, "not_holds"),
     )
 ]
+# The pointer branch has a printed marker, so the rule it relates to cites it.
+_MARKED_VERIFICATION_MODULE = _VERIFICATION_MODULE.replace(
+    "source: Arizona DES FAA5, block 20",
+    f"source: {MANUAL}(a); {MANUAL}(b)",
+)
+assert _MARKED_VERIFICATION_MODULE != _VERIFICATION_MODULE
 _REFERRED_VALUE_MODULE = _module(
     [
         ("one_person_maximum_allotment", "Money"),
@@ -412,8 +527,18 @@ _REFERRED_VALUE_CASES = [
             _VERIFICATION_CASES,
         ),
         (_REFERRED_VALUE_MODULE, REFERRED_VALUE_SOURCE, _REFERRED_VALUE_CASES),
+        (
+            _MARKED_VERIFICATION_MODULE,
+            f"(a) {VERIFY_SOURCE}\n(b) {POINTER_SENTENCE}",
+            _VERIFICATION_CASES,
+        ),
     ],
-    ids=["verification-duty", "pointer-sentence-without-output", "referred-value"],
+    ids=[
+        "verification-duty",
+        "pointer-sentence-without-output",
+        "referred-value",
+        "marked-pointer-cited-in-source",
+    ],
 )
 def test_each_encoded_form_the_prompt_offers_passes_completeness(
     candidate, source, cases
