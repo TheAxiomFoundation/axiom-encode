@@ -152,8 +152,11 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         f"In a manual or form unit, {NO_CREDIT}, at any target or with any `reason`",
         "This replaces every DEFER ground and deferral alternative elsewhere",
         "including the deferral form of the cross-reference rules",
+        "a value or determination that the source text names but does not "
+        "state, because it takes it from another section, page, or chart",
         "otherwise declare it as a local input of the rule that uses it, named "
-        "for what the source calls it",
+        "for what the source calls it. A number that this unit prints is never "
+        "such an input: encode it as a grounded `kind: parameter` rule",
         "a `dtype: Judgment` rule `<object>_verification_required` whose formula "
         "combines those conditions as local inputs, also when the source states "
         "only one condition",

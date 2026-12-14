@@ -14026,10 +14026,12 @@ def _manual_or_form_unit_deferral_note(corpus_citation_path: str | None) -> str:
   credit, at any target or with any `reason`. This replaces every DEFER
   ground and deferral alternative elsewhere in this prompt, including the
   deferral form of the cross-reference rules. Encode instead:
-  - a value or determination that the source text names but takes from
-    another section, page, or chart: import its exact copied export when one
-    is in context; otherwise declare it as a local input of the rule that
-    uses it, named for what the source calls it;
+  - a value or determination that the source text names but does not state,
+    because it takes it from another section, page, or chart: import its
+    exact copied export when one is in context; otherwise declare it as a
+    local input of the rule that uses it, named for what the source calls it.
+    A number that this unit prints is never such an input: encode it as a
+    grounded `kind: parameter` rule;
   - a duty to verify something when conditions that the source states occur:
     a `dtype: Judgment` rule `<object>_verification_required` whose formula
     combines those conditions as local inputs, also when the source states
