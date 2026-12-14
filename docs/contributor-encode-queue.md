@@ -45,7 +45,8 @@ install the new runtime before the next run.
      commands of the "Install encoder" step of
      `.github/workflows/targeted-signed-reencode.yml` (`uv export` of the
      lock, three `uv pip install --target` calls, then the freeze check), with
-     `<prep>` in place of `$RUNNER_TEMP`.
+     `site_packages=<prep>/site-packages` and `<prep>` in place of
+     `$RUNNER_TEMP` for the other files.
    - `<prep>/axiom-encode-signing-supervisor`: in `<prep>/axiom-encode`, the
      production build of `docs/trusted-signing-supervisor.md`
      (`CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-buildid=' ...`),
