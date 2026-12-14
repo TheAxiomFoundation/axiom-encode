@@ -24,12 +24,14 @@ The kit and the runner run on macOS only (the pinned Codex CLI archive is
 `darwin-arm64`).
 
 The runtime version is the version in `src/axiom_encode/__init__.py` on
-`origin/main`; `contributor preflight` prints it and refuses any other. On
-2026-12-14 it is `0.2.2445`, encoder commit
+`origin/main`; `contributor preflight` prints it (`signing_version`) and
+refuses any other. That and the `COMMIT` command in step 4 are the source of
+truth. Example only: on 2026-12-14 the version was `0.2.2445`, encoder commit
 `7051158e81942cfc0c381f9083d0be814f7c9632`. After each version bump on main,
 install the new runtime before the next run.
 
-1. Clone `axiom-encode` (main) and run `uv sync --python 3.13 --extra dev`.
+1. Install `uv`, Rust (`cargo`) and the Go version that `go.mod` names. Clone
+   `axiom-encode` (main) and run `uv sync --python 3.13 --extra dev`.
 2. Check out `rulespec-us` (main), and `axiom-corpus` and `axiom-rules-engine`
    at the owner's commits; `cargo build --release --locked` the engine.
 3. Log in with subscriptions only: `codex login` (ChatGPT) and `claude`.
@@ -39,9 +41,15 @@ install the new runtime before the next run.
      (the merge commit of the version bump).
    - `<prep>/axiom-encode`: a clone of `axiom-encode`, detached at `COMMIT`,
      clean, with `uv sync --no-config --locked --python 3.13 --extra api --no-dev`.
-   - `<prep>/site-packages`: staged as `targeted-signed-reencode.yml` stages
-     it; `<prep>/axiom-encode-signing-supervisor`: the production build
-     (`docs/trusted-signing-supervisor.md`).
+   - `<prep>/site-packages`: staged from `<prep>/axiom-encode` with the
+     commands of the "Install encoder" step of
+     `.github/workflows/targeted-signed-reencode.yml` (`uv export` of the
+     lock, three `uv pip install --target` calls, then the freeze check), with
+     `<prep>` in place of `$RUNNER_TEMP`.
+   - `<prep>/axiom-encode-signing-supervisor`: in `<prep>/axiom-encode`, the
+     production build of `docs/trusted-signing-supervisor.md`
+     (`CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-buildid=' ...`),
+     then copy the binary to `<prep>`; `--build-kind` must print `production`.
    - The program engine: a clean `axiom-rules-engine` checkout at the
      `axiom_artifact_rules_engine_ref` pin of `rulespec-us`
      (`.axiom/workflow-toolchain.toml`), built and bound with
