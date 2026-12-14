@@ -85,6 +85,7 @@ from axiom_encode.codex_cli import (
     codex_auth_secrets,
     redact_codex_auth_secrets,
     resolve_codex_cli,
+    stop_codex_process,
     with_codex_model_availability_hint,
 )
 from axiom_encode.companion_entities import (
@@ -792,8 +793,8 @@ def review_call_issue_text(index: int, total: int, issue: str) -> str:
     return f"[review call {index} of {total}] {issue}"
 
 
-# The reviewer CLI one thread last started, as (backend, model). A review
-# record names its reviewer from this; nothing reads it to decide a verdict.
+# Metadata for the reviewer CLI one thread last started. A review record
+# uses it to identify its reviewer and record any Codex fallback kill.
 _REVIEWER_CLI_STARTED = threading.local()
 
 
@@ -801,6 +802,7 @@ def _note_reviewer_cli_started(backend: str | None, model: str | None) -> None:
     _REVIEWER_CLI_STARTED.identity = (
         None if backend is None else (backend, str(model or ""))
     )
+    _REVIEWER_CLI_STARTED.codex_fallback_kill = False
 
 
 def _reviewer_cli_started() -> tuple[str, str] | None:
@@ -1101,6 +1103,7 @@ def _run_codex_reviewer_cli(
                 # signing supervisor only its captured, isolated home is
                 # forwarded; the sandbox above keeps the review read-only.
                 include_supervisor_codex_home=True,
+                is_codex=True,
             )
         else:
             result = _run_subprocess_with_idle_timeout(
@@ -1110,6 +1113,7 @@ def _run_codex_reviewer_cli(
                 cwd=cwd,
                 env=local_environment,
                 env_is_final=True,
+                is_codex=True,
             )
         secrets |= codex_auth_secrets(codex_home)
         # The event stream of a run that exits 0 is stdout alone: a log line
@@ -1119,7 +1123,10 @@ def _run_codex_reviewer_cli(
         stream = result.output if result.returncode != 0 or stdout is None else stdout
         text = _extract_codex_text_output(redact_codex_auth_secrets(stream, secrets))
         return redact_codex_auth_secrets(text, secrets), result.returncode
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        _REVIEWER_CLI_STARTED.codex_fallback_kill = getattr(
+            exc, "codex_fallback_kill", False
+        )
         return f"Timeout after {timeout}s", 1
     except FileNotFoundError:
         _note_reviewer_cli_started(None, None)
@@ -1161,6 +1168,7 @@ def _run_subprocess_with_idle_timeout(
     env: Mapping[str, str] | None = None,
     include_supervisor_codex_home: bool = False,
     env_is_final: bool = False,
+    is_codex: bool = False,
     poll_interval: float = 0.5,
 ) -> _SubprocessRunResult:
     """Run a subprocess, aborting if it stops emitting output for too long.
@@ -1219,24 +1227,29 @@ def _run_subprocess_with_idle_timeout(
                     values.append((1, stat.st_size, stat.st_mtime_ns))
                 return values[0], values[1]
 
+            def _stop_for_timeout(seconds: int) -> subprocess.TimeoutExpired:
+                error = subprocess.TimeoutExpired(cmd, seconds)
+                if is_codex:
+                    error.codex_fallback_kill = stop_codex_process(process)
+                else:
+                    process.kill()
+                    process.wait()
+                return error
+
             while True:
                 if process.poll() is not None:
                     break
 
                 now = time.time()
                 if now - start > timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, timeout)
+                    raise _stop_for_timeout(timeout)
 
                 snapshot = _snapshot()
                 if snapshot != last_snapshot:
                     last_snapshot = snapshot
                     last_activity = now
                 elif idle_timeout >= 0 and now - last_activity >= idle_timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, idle_timeout)
+                    raise _stop_for_timeout(idle_timeout)
 
                 time.sleep(poll_interval)
 
@@ -15052,7 +15065,40 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
         tracked = tracked.sub(pattern, _blank_match)
-    return tracked
+    return _blank_orphaned_digit_joiners(tracked, text)
+
+
+# A dash that touches a digit on each side in the source (`888-1`, `1-99`)
+# joins two digit groups: a label or a range, never a minus sign.
+_DIGIT_JOINER_DASHES = frozenset("-\u2010\u2011\u2012\u2013\u2212")
+
+
+def _blank_orphaned_digit_joiners(tracked: _TrackedText, source: str) -> _TrackedText:
+    """Blank a digit joiner whose left digits a cleaning mask removed.
+
+    With its left digit group blanked (`FS 888-1` read as a reference), the
+    joiner would read as the sign of the digits after it (`-1`). The joiner
+    is not a sign, so it becomes a space; the digits after it keep their
+    reading. A joiner whose left digit survives is left alone.
+    """
+
+    characters = list(tracked.text)
+    changed = False
+    for index, character in enumerate(characters):
+        if character not in _DIGIT_JOINER_DASHES:
+            continue
+        origin = tracked.offsets[index]
+        if origin is None or not 0 < origin < len(source) - 1:
+            continue
+        if not ("0" <= source[origin - 1] <= "9" and "0" <= source[origin + 1] <= "9"):
+            continue
+        if index and "0" <= characters[index - 1] <= "9":
+            continue
+        characters[index] = " "
+        changed = True
+    if not changed:
+        return tracked
+    return _TrackedText("".join(characters), list(tracked.offsets))
 
 
 def _restate_schedule_size_cap_in_place(match: re.Match[str]) -> str:
@@ -38010,6 +38056,7 @@ class ValidationResult:
     companion_actuals: RuleSpecCompanionActuals | None = field(
         default=None, repr=False, compare=False
     )
+    codex_fallback_kill: bool = False
 
 
 def _normalize_validation_staging_text(
@@ -39008,6 +39055,10 @@ class ValidatorPipeline:
         }
         if all(type(value) is int for value in recall.values()):
             self._complete_source_unit_recall = recall
+        discharges = getattr(completeness, "numeric_recall_discharges", ())
+        if isinstance(discharges, tuple) and discharges:
+            # Each number a structural label rule discharged, for audit.
+            self._complete_source_unit_discharges = [dict(item) for item in discharges]
         return list(completeness.issues)
 
     def _complete_source_unit_analysis(
@@ -39462,6 +39513,7 @@ class ValidatorPipeline:
         )
         ci_start = time.time()
         self._complete_source_unit_recall = None
+        self._complete_source_unit_discharges = None
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
@@ -39474,6 +39526,10 @@ class ValidatorPipeline:
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(
                 self._complete_source_unit_recall
+            )
+        if self._complete_source_unit_discharges:
+            results["ci"].details["numeric_recall_discharges"] = list(
+                self._complete_source_unit_discharges
             )
         ci_advisory_records = advisory_issue_records(
             getattr(results["ci"], "advisory_issues", None) or ()
@@ -44801,6 +44857,7 @@ Output ONLY valid JSON:
                 duration_ms=duration,
                 error=str(e),
                 prompt_sha256=prompt_sha256,
+                codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
 
     def _run_chunked_generalist_review(
@@ -44913,6 +44970,7 @@ Output ONLY valid JSON:
                 error=f"{number}: {stopped.error or 'no verdict'}",
                 prompt_sha256=prompt_sha256,
                 details={REVIEW_CALLS_DETAIL: review_calls},
+                codex_fallback_kill=stopped.codex_fallback_kill,
             )
 
         whole = stopped is None and calls_made == len(prompts)

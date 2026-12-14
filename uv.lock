@@ -59,7 +59,7 @@ wheels = [
 
 [[package]]
 name = "axiom-encode"
-version = "0.2.2436"
+version = "0.2.2445"
 source = { editable = "." }
 dependencies = [
     { name = "axiom-oracles" },
@@ -145,7 +145,7 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'" },
     { name = "pytest-cov", marker = "extra == 'dev'" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "receipt", specifier = "==0.6.1" },
+    { name = "receipt", specifier = "==0.7.0" },
     { name = "requests", specifier = ">=2.28" },
     { name = "rfc8785", specifier = ">=0.1.4" },
     { name = "ruff", marker = "extra == 'dev'" },
@@ -1570,14 +1570,14 @@ wheels = [
 
 [[package]]
 name = "receipt"
-version = "0.6.1"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9f/7d/b9eed2dda28a097b24f4b65aad207e72684a8c63bb8991012d3940f51443/receipt-0.6.1.tar.gz", hash = "sha256:7ad8f4b5f4ee609235c3d4d2c026aaad4c9043f763efd109e8be8dbda9cf9148", size = 1615783, upload-time = "2026-09-06T13:44:06.686Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/67/c5/ac772d01010ccfcbd9d05ea3a23a71b319ce3eca15ae6c910f13b31a26bc/receipt-0.7.0.tar.gz", hash = "sha256:4c464100c1a5fd3bcbae414aea38fadba343ffff73ea2cc51594ece29c043d6a", size = 2045403, upload-time = "2026-12-12T17:55:32.924Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d2/6f/a8eaff1613da88561af4af8c05f7d1ec0758b3df62c92b3824b116602060/receipt-0.6.1-py3-none-any.whl", hash = "sha256:ef846067c5b3da958969607c63af17a49dbe6d9fb10edfe704b638101499626e", size = 234311, upload-time = "2026-09-06T13:44:04.799Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/19/7641e267746d6b5defe635ae93a7b4501053b81d9fec6184445f436579b6/receipt-0.7.0-py3-none-any.whl", hash = "sha256:a21716699cbb8dd15809c6fd9f31089e4104d0896633e707e810bcc2b97ed672", size = 214660, upload-time = "2026-12-12T17:55:31.512Z" },
 ]
 
 [[package]]

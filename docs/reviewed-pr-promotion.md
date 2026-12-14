@@ -143,7 +143,8 @@ A bound candidate has a new head, so its PR needs a new dispatch on that head.
 `OWNER_APPROVAL_REQUIRED` in `src/axiom_encode/reviewed_pr_admission.py` decides
 what authorizes one promotion. It is a constant on encoder main, read at call
 time. There is no environment variable, CLI flag or repository setting, and a
-change to it needs a code-owner review. Every scope check above is the same
+change to it needs a code-owner review while `main` requires one (off since
+December 2026, see `.github/CODEOWNERS`). Every scope check above is the same
 under both values.
 
 **`False` (in force): owner dispatch.** Decision of the repository owner in
@@ -312,7 +313,7 @@ feature does not automatically merge it.
 record and error is the same as before the switch existed. The switch is a
 constant on encoder main, read at call time. There is no environment variable,
 CLI flag, dispatch input or repository setting, and a change to it needs a
-code-owner review.
+code-owner review while `main` requires one (off since December 2026).
 
 The switch is on before the canary has run, because the canary cannot run in
 any other way (see "The hosted canary"). Until the canary has passed, the
