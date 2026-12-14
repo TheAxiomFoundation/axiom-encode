@@ -868,21 +868,36 @@ the supervisor, the encoder's file is the `auth.json` in the supervisor's
 scratch home. The reviewer runs in that home directly.
 
 After a launch, the supervisor validates the scratch `auth.json` once it has
-confirmed that the private generation group has stopped running. It publishes
-the exact validated bytes to `--codex-auth-outbox` even if generation failed.
+confirmed that the private group and all observed descendants have exited.
+It publishes the exact validated bytes to `--codex-auth-outbox` even if
+generation failed.
 The file must be valid JSON with unique object keys and a `tokens` object
 containing non-empty strings for `id_token`, `access_token`, and
 `refresh_token`. Failed validation or publication leaves the prior outbox
 bytes in place.
 
-On SIGTERM, SIGINT, or SIGHUP, the supervisor stops the generation bootstrap.
-It checks the parent tree across groups, including children of reparented
-private group members, and tracks the identities it observes during generation.
-On Linux it also checks the private session for processes in a different group.
-An observed live process outside the private group makes shutdown unverified.
-The supervisor leaves that process alone and preserves the previous outbox.
-A process that creates a new session and is reparented before it can be observed
-may no longer be attributable to the generation.
+The supervisor checks for SIGTERM, SIGINT, or SIGHUP one last time just before
+`command.Start()`. A signal received before that check stops startup without
+publication, even if broker initialization is waiting for a reply.
+A later signal follows the post-launch path if launch succeeds. During
+generation it stops the bootstrap. A signal received after generation ends,
+including during publication, does not change the exit status.
+
+On Linux and Darwin the supervisor checks the private session and the parent
+tree across groups. It remembers owned processes by PID and start time. This
+includes a reparented process that changed groups in the private session.
+An executable path alone cannot establish ownership. Even a sandbox helper
+can run the pinned Codex executable.
+
+The pinned Codex CLI (`rust-v0.159.0`) [detaches shell commands](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/core/src/spawn.rs#L96-L102)
+with [`setsid()` or a `setpgid()` fallback](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/utils/pty/src/process_group.rs#L51).
+[PTY commands also call `setsid()`](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/utils/pty/src/pty.rs#L662).
+This leaves a gap even in ordinary runs. A tool or its descendant in a new
+session can lose its parent before any census sees it. The supervisor may
+then have no way to link it to the generation. Codex limits this risk by
+[killing each tool group on completion, cancellation, timeout or Ctrl-C](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/core/src/exec.rs#L1035-L1152).
+On Linux it also [sets a parent-death signal for tool children](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/core/src/spawn.rs).
+Neither measure guarantees that the supervisor observes every descendant.
 
 On Linux the supervisor sends one SIGINT through a stable process handle to
 each verified private group member running the pinned Codex executable. It
@@ -898,21 +913,21 @@ Further signals are ignored during shutdown. Callers should allow about
 
 The supervisor freezes and inspects the private group before sending SIGKILL
 to it. This stops surviving helpers and reparented group members, including if
-the bootstrap exited on its own. The supervisor holds the bootstrap PID until
-group teardown is complete, then reaps it, handles the outbox, removes the
-scratch home, and stops the broker. A pre-launch interruption skips generation
-and publication, including if broker initialization is waiting for a reply.
+the bootstrap exited on its own. It never signals an escaped process or its
+group. After the private group's SIGKILL pass, the supervisor waits up to
+one second in total for the remaining observed identities to exit. A PID
+with a different start time belongs to a different process. The supervisor
+holds the bootstrap PID through this final reconciliation, then reaps it,
+handles the outbox, removes the scratch home, and stops the broker.
 
 | Exit | Before generation launch | After generation launch |
 | --- | --- | --- |
 | **2** | Startup failed. The source credential was unused by generation. | Generation failed. The supervisor validated and published auth. |
 | **3** | A signal stopped startup. The source credential was unused by generation. | Generation was interrupted, Codex shutdown was verified clean, and the supervisor validated and published auth. |
-| **4** | | Credential state is unknown. A pinned process required escalation, shutdown was unverified, or auth validation or publication failed. |
+| **4** | | A live owned process at final reconciliation, unverified shutdown, or failed auth validation or publication leaves the previous outbox in place. If a confirmed SIGINT timed out but escalation confirmed every observed process dead, the supervisor publishes the validated on-disk auth and still reports an unclean shutdown. |
 
-Status 4 takes precedence over generation success or failure. The supervisor
-may publish structurally valid bytes after a confirmed SIGINT and group cleanup
-if a pinned process required escalation. It preserves the existing outbox when
-ownership, delivery, or group cleanup cannot be verified. The apply-signer
+Status 4 takes precedence over generation success or failure. A failed
+census or identity check always prevents publication. The apply-signer
 launcher passes the supervisor's exit status through to callers.
 
 A supervisor runs the encoder package that was provisioned into its root-owned

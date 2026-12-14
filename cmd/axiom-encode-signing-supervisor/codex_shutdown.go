@@ -148,9 +148,10 @@ func (process processInfo) identity() processIdentity {
 	return processIdentity{pid: process.pid, startTime: process.startTime}
 }
 
-func generationProcessesFromTree(processes []processInfo, leaderPID int) []processInfo {
-	// Keep the ancestry of the leader and of reparented private-session
-	// members. The session ID also finds members of a new group on Linux.
+func generationProcessesFromTree(processes []processInfo, leaderPID int, known map[processIdentity]bool) []processInfo {
+	// Follow private-session members across group changes. A remembered
+	// tool can also have children after leaving the session and losing its
+	// parent. Only the same PID and start time can root that subtree.
 	children := make(map[int][]processInfo)
 	pending := []int{leaderPID}
 	seen := map[int]bool{leaderPID: true}
@@ -159,7 +160,7 @@ func generationProcessesFromTree(processes []processInfo, leaderPID int) []proce
 		if !process.exited {
 			children[process.parentPID] = append(children[process.parentPID], process)
 		}
-		if process.pid == leaderPID || process.groupID == leaderPID || process.sessionID == leaderPID {
+		if process.pid == leaderPID || process.groupID == leaderPID || process.sessionID == leaderPID || known[process.identity()] {
 			owned = append(owned, process)
 			if !seen[process.pid] && !process.exited {
 				seen[process.pid] = true
@@ -198,7 +199,7 @@ func (group generationGroup) stopLeader() error {
 }
 
 func (group generationGroup) listProcesses() ([]processInfo, error) {
-	return listGenerationProcesses(group.leader.Pid)
+	return readProcessTable()
 }
 
 func (group generationGroup) executable(pid int) (string, error) {
@@ -314,22 +315,22 @@ type generationCensus struct {
 }
 
 func (census *generationCensus) scan() ([]processInfo, error) {
-	processes, err := census.group.listProcesses()
+	table, err := census.group.listProcesses()
 	if err != nil {
 		err = fmt.Errorf("could not verify generation process census: %w", err)
 	}
 	var members []processInfo
 	live := make(map[processIdentity]bool)
 	leaderSeen := false
-	for _, process := range processes {
+	for _, process := range generationProcessesFromTree(table, census.leaderPID, census.known) {
 		if process.pid == census.leaderPID {
 			leaderSeen = true
 		}
 		if process.groupID == census.leaderPID {
 			members = append(members, process)
-		} else if !process.exited {
-			err = errors.Join(err, fmt.Errorf("owned generation process %d is outside the private generation group", process.pid))
 		}
+		// Codex routinely starts tools in separate sessions. Track them by
+		// identity without making them targets of private-group signals.
 		if !process.exited && process.pid != census.leaderPID {
 			live[process.identity()] = true
 		}
@@ -350,26 +351,34 @@ func (census *generationCensus) scan() ([]processInfo, error) {
 		if live[identity] {
 			continue
 		}
-		current, checkErr := census.group.process(identity.pid)
+		current, alive, checkErr := census.checkIdentity(identity)
 		switch {
-		case errors.Is(checkErr, os.ErrNotExist):
 		case checkErr != nil:
-			err = errors.Join(err, fmt.Errorf("could not verify previously observed generation process %d: %w", identity.pid, checkErr))
+			err = errors.Join(err, checkErr)
 			live[identity] = true
-		case !current.exited && current.identity() == identity:
-			// A living identity can disappear from both lists if it leaves
-			// the session and also loses its connection to the parent tree.
+		case alive:
+			// Keep the identity even if the table missed it. A missing
+			// private-group member also invalidates the signal census.
 			if current.groupID == census.leaderPID {
 				members = append(members, current)
 				err = errors.Join(err, fmt.Errorf("generation census omitted live private group member %d", current.pid))
-			} else {
-				err = errors.Join(err, fmt.Errorf("owned generation process %d left the private generation group", current.pid))
 			}
 			live[identity] = true
 		}
 	}
 	census.known = live
 	return members, err
+}
+
+func (census *generationCensus) checkIdentity(identity processIdentity) (processInfo, bool, error) {
+	current, err := census.group.process(identity.pid)
+	if errors.Is(err, os.ErrNotExist) {
+		return processInfo{}, false, nil
+	}
+	if err != nil {
+		return processInfo{}, false, fmt.Errorf("could not verify previously observed generation process %d: %w", identity.pid, err)
+	}
+	return current, !current.exited && current.identity() == identity, nil
 }
 
 func interruptCodexGeneration(
@@ -407,9 +416,6 @@ func interruptCodexGeneration(
 				return
 			case process.exited || process.identity() != identity:
 				delete(delivered, identity)
-			case process.groupID != census.leaderPID:
-				shutdown.record(fmt.Errorf("interrupted Codex process %d left the private generation group", identity.pid), true)
-				return
 			}
 		}
 		if len(delivered) > 0 && !waitForCodexPoll(deadline) {
@@ -507,6 +513,38 @@ func finishCodexGeneration(census *generationCensus, codexPath string, delivered
 	// hidden by a failed census. Always attempt it while the leader is owned.
 	_, err = waitForGenerationGroup(census, syscall.SIGKILL)
 	shutdown.record(err, true)
+	shutdown.record(census.waitForKnownExit(), true)
+}
+
+func (census *generationCensus) waitForKnownExit() error {
+	// Only the private group ID is reserved. Give other observed processes
+	// one shared deadline to exit on their own, even after reparenting.
+	deadline := time.Now().Add(codexKillGrace)
+	for len(census.known) > 0 {
+		var survivor processInfo
+		var checkErr error
+		for identity := range census.known {
+			current, alive, err := census.checkIdentity(identity)
+			switch {
+			case err != nil:
+				checkErr = errors.Join(checkErr, err)
+			case alive:
+				survivor = current
+			default:
+				delete(census.known, identity)
+			}
+		}
+		if checkErr != nil {
+			return checkErr
+		}
+		if len(census.known) > 0 && !waitForCodexPoll(deadline) {
+			if survivor.groupID == census.leaderPID {
+				return fmt.Errorf("private generation group member %d is still alive at final reconciliation", survivor.pid)
+			}
+			return fmt.Errorf("owned generation process %d is still alive outside the private generation group at final reconciliation", survivor.pid)
+		}
+	}
+	return nil
 }
 
 func waitForGenerationGroup(census *generationCensus, sig syscall.Signal) ([]processInfo, error) {

@@ -129,20 +129,24 @@ func TestPublishCredentialRefusesUnsafeSource(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			auth, outbox, owner := codexTestCredentialPaths(t, initialTestAuth)
 			source := filepath.Join(filepath.Dir(auth), "unsafe-source")
+			var want string
 			switch kind {
 			case "FIFO":
+				want = "regular file"
 				if err := unix.Mkfifo(source, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "symlink":
+				want = "could not open"
 				if err := os.Symlink(auth, source); err != nil {
 					t.Fatal(err)
 				}
 			case "oversized":
-				writeTestCodexAuth(t, source, strings.Repeat(" ", maxCodexAuthBytes+1))
+				want = "no larger than 1 MiB"
+				writeTestCodexAuth(t, source, refreshedTestAuth+strings.Repeat(" ", maxCodexAuthBytes+1-len(refreshedTestAuth)))
 			}
-			if err := publishCredential(source, outbox, owner); err == nil {
-				t.Fatal("unsafe auth source was accepted")
+			if err := publishCredential(source, outbox, owner); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("publish error = %v, want %q", err, want)
 			}
 			assertTestOutbox(t, outbox, priorTestOutbox)
 		})
@@ -222,12 +226,14 @@ func TestPublishGenerationCredentialStatus(t *testing.T) {
 func TestInterruptibleBrokerInitialization(t *testing.T) {
 	signals := make(chan os.Signal, 1)
 	unblocked := make(chan struct{})
+	readWoken := false
 	err := interruptibleBrokerInitialization(signals, func() {
 		close(unblocked)
 	}, func() error {
 		signals <- syscall.SIGHUP
 		select {
 		case <-unblocked:
+			readWoken = true
 			return errors.New("broker socket shutdown")
 		case <-time.After(time.Second):
 			return errors.New("broker initialization remained blocked")
@@ -237,10 +243,8 @@ func TestInterruptibleBrokerInitialization(t *testing.T) {
 	if status := supervisorExitStatus(err); status != 3 || !errors.As(err, &interrupted) || interrupted.signal != syscall.SIGHUP {
 		t.Fatalf("interrupted broker initialization = %v (status %d)", err, status)
 	}
-	select {
-	case <-unblocked:
-	default:
-		t.Fatal("startup interruption did not unblock broker I/O")
+	if !readWoken {
+		t.Fatal("startup interruption did not unblock broker I/O before the deadline")
 	}
 }
 
@@ -289,6 +293,8 @@ func TestOwnedCodexGenerationShutdown(t *testing.T) {
 		{"pinned grandchild ignores SIGINT", "ignore", syscall.SIGTERM, 4, initialTestAuth, "grace period"},
 		{"invalid auth on SIGINT", "invalid", syscall.SIGTERM, 4, priorTestOutbox, "JSON"},
 		{"live pinned member after leader exit", "orphan", 0, 0, refreshedTestAuth, ""},
+		{"short-lived shell session", "tool", 0, 0, refreshedTestAuth, ""},
+		{"new group reparented before first scan", "reparented", 0, 4, priorTestOutbox, "outside the private generation group at final reconciliation"},
 		{"pinned grandchild changes group", "setpgid", syscall.SIGTERM, 4, priorTestOutbox, "outside the private generation group"},
 		{"pinned grandchild changes session", "setsid", syscall.SIGTERM, 4, priorTestOutbox, "outside the private generation group"},
 	} {
@@ -312,6 +318,33 @@ func TestOwnedCodexGenerationShutdown(t *testing.T) {
 			assertTestOutbox(t, outbox, wantOutbox)
 		})
 	}
+}
+
+// Release the tool only once the monitor has observed it in its own session.
+type toolFixtureGroup struct {
+	generationGroup
+	release *os.File
+}
+
+func (group *toolFixtureGroup) listProcesses() ([]processInfo, error) {
+	processes, err := group.generationGroup.listProcesses()
+	if group.release != nil {
+		_ = group.release.Close()
+		group.release = nil
+		parents := make(map[int]bool)
+		for _, process := range processes {
+			if process.groupID == group.leader.Pid {
+				parents[process.pid] = true
+			}
+		}
+		for _, process := range processes {
+			if !process.exited && parents[process.parentPID] && process.sessionID == process.pid {
+				return processes, err
+			}
+		}
+		err = errors.Join(err, errors.New("first census missed the live shell session"))
+	}
+	return processes, err
 }
 
 func runOwnedShutdownFixture(t *testing.T, executable, pinned, auth, mode string, sig syscall.Signal) error {
@@ -372,7 +405,12 @@ func runOwnedShutdownFixture(t *testing.T, executable, pinned, auth, mode string
 	if mode != "helper" {
 		waitShutdownStubMarker(t, dir, "ready-pinned", readyBy)
 	}
-	if mode == "orphan" {
+	var monitored codexGenerationGroup = group
+	if mode == "tool" {
+		waitShutdownStubMarker(t, dir, "ready-tool", readyBy)
+		monitored = &toolFixtureGroup{generationGroup: group, release: release}
+	}
+	if mode == "orphan" || mode == "reparented" {
 		deadline := time.Now().Add(3 * time.Second)
 		for {
 			exited, err := group.leaderExited()
@@ -397,7 +435,7 @@ func runOwnedShutdownFixture(t *testing.T, executable, pinned, auth, mode string
 	if mode == "ignore" {
 		grace = 300 * time.Millisecond
 	}
-	shutdownErr := monitorCodexGeneration(group, command.Process.Pid, pinned, signals, grace)
+	shutdownErr := monitorCodexGeneration(monitored, command.Process.Pid, pinned, signals, grace)
 	if exited, err := group.leaderExited(); err != nil || !exited {
 		t.Fatalf("fixture leader was not exited and waitable after group cleanup: %v, %v", exited, err)
 	}
@@ -411,7 +449,7 @@ func runOwnedShutdownFixture(t *testing.T, executable, pinned, auth, mode string
 
 	// Only the escaped stubs can still be alive. Closing a private pipe
 	// lets them exit without signalling a PID or process group.
-	if mode == "setsid" || mode == "setpgid" {
+	if mode == "setsid" || mode == "setpgid" || mode == "reparented" {
 		if _, err := os.Stat(filepath.Join(dir, "escaped-stub-released")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("escaped fixture reported release before its pipe closed: %v", err)
 		}
@@ -420,9 +458,9 @@ func runOwnedShutdownFixture(t *testing.T, executable, pinned, auth, mode string
 	}
 	reaping = true
 	waitErr := waitOwnedStub(command)
-	if mode == "orphan" {
+	if sig == 0 {
 		if waitErr != nil {
-			t.Fatalf("orphan fixture leader did not exit normally: %v", waitErr)
+			t.Fatalf("fixture leader did not exit normally: %v", waitErr)
 		}
 	} else {
 		var exitErr *exec.ExitError
@@ -467,10 +505,11 @@ func TestOwnedCodexShutdownStub(t *testing.T) {
 	release := os.NewFile(4, "fixture release")
 	defer members.Close()
 	defer release.Close()
-	escaped := role == "pinned" && (mode == "setsid" || mode == "setpgid")
+	escaped := role == "pinned" && (mode == "setsid" || mode == "setpgid" || mode == "reparented")
 	if escaped {
 		_ = members.Close()
 	}
+	var child *exec.Cmd
 	if role == "leader" {
 		helper := exec.Command(os.Args[0], shutdownStubFlag, "--", "helper", mode, auth, pinned)
 		helper.Env = []string{shutdownStubEnv, "GOMAXPROCS=1"}
@@ -481,13 +520,19 @@ func TestOwnedCodexShutdownStub(t *testing.T) {
 		if mode == "helper" {
 			writeTestCodexAuth(t, auth, refreshedTestAuth)
 		} else {
-			codex := exec.Command(pinned, shutdownStubFlag, "--", "pinned", mode, auth, pinned)
-			codex.Env = []string{shutdownStubEnv, "GOMAXPROCS=1"}
-			codex.SysProcAttr = &syscall.SysProcAttr{Setsid: mode == "setsid", Setpgid: mode == "setpgid"}
-			codex.ExtraFiles = []*os.File{members, release}
-			if err := codex.Start(); err != nil {
-				t.Fatal(err)
-			}
+			child = exec.Command(pinned, shutdownStubFlag, "--", "pinned", mode, auth, pinned)
+			child.SysProcAttr = &syscall.SysProcAttr{Setsid: mode == "setsid", Setpgid: mode == "setpgid" || mode == "reparented"}
+		}
+	} else if role == "pinned" && mode == "tool" {
+		// The sandbox helper can have the same executable path as Codex.
+		child = exec.Command(pinned, shutdownStubFlag, "--", "tool", mode, auth, pinned)
+		child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
+	if child != nil {
+		child.Env = []string{shutdownStubEnv, "GOMAXPROCS=1"}
+		child.ExtraFiles = []*os.File{members, release}
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
 		}
 	}
 	var interrupts chan os.Signal
@@ -503,7 +548,16 @@ func TestOwnedCodexShutdownStub(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ready-"+role), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if role == "leader" && mode == "orphan" {
+	if role == "leader" && (mode == "orphan" || mode == "reparented") {
+		return
+	}
+	if mode == "tool" && child != nil {
+		if err := child.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		if role == "pinned" {
+			writeTestCodexAuth(t, auth, refreshedTestAuth)
+		}
 		return
 	}
 	released := make(chan struct{})
@@ -556,6 +610,7 @@ type fakeGenerationGroup struct {
 	beforeCheck  func(*fakeGenerationGroup, int)
 	leaderErr    error
 	scanErr      error
+	checkErr     error
 	killErr      error
 	interruptErr error
 	ignoreINT    bool
@@ -602,7 +657,7 @@ func (group *fakeGenerationGroup) listProcesses() ([]processInfo, error) {
 	for _, process := range group.processes {
 		processes = append(processes, process)
 	}
-	return generationProcessesFromTree(processes, testLeaderPID), group.scanErr
+	return processes, group.scanErr
 }
 
 func (group *fakeGenerationGroup) executable(pid int) (string, error) {
@@ -618,6 +673,9 @@ func (group *fakeGenerationGroup) process(pid int) (processInfo, error) {
 	}
 	if group.beforeCheck != nil {
 		group.beforeCheck(group, pid)
+	}
+	if group.checkErr != nil {
+		return processInfo{}, group.checkErr
 	}
 	if process, ok := group.processes[pid]; ok {
 		return process, nil
@@ -865,25 +923,153 @@ func TestCodexGenerationInterruptsReparentedGroupMembers(t *testing.T) {
 	}
 }
 
+func TestCodexGenerationShellSession(t *testing.T) {
+	for _, outcome := range []string{"exited", "PID reused", "survived"} {
+		t.Run(outcome, func(t *testing.T) {
+			group := newFakeGenerationGroup(true)
+			group.add(testLatePID, testPinnedPID, testCodexPath)
+			var killedAt time.Time
+			group.beforeScan = func(group *fakeGenerationGroup) {
+				tool := group.processes[testLatePID]
+				switch group.scans {
+				case 1:
+					tool.groupID, tool.sessionID = tool.pid, tool.pid
+				case 2:
+					tool.parentPID = 1
+					switch outcome {
+					case "exited":
+						tool.exited = true
+					case "PID reused":
+						tool.startTime++
+					}
+					for _, pid := range []int{testPinnedPID, testHelperPID, testLeaderPID} {
+						process := group.processes[pid]
+						process.exited = true
+						group.processes[pid] = process
+					}
+				}
+				group.processes[tool.pid] = tool
+				if killedAt.IsZero() && len(group.groupSignals) > 0 &&
+					group.groupSignals[len(group.groupSignals)-1] == syscall.SIGKILL {
+					killedAt = time.Now()
+				}
+			}
+			err := monitorCodexGeneration(group, testLeaderPID, testCodexPath, nil, time.Second)
+			published := false
+			err = publishGenerationCredential(true, err, func() error {
+				published = true
+				return nil
+			})
+			if len(group.attempts) != 0 {
+				t.Fatalf("targeted signals = %v", group.attempts)
+			}
+			if outcome == "survived" {
+				if supervisorExitStatus(err) != 4 || published || killedAt.IsZero() || time.Since(killedAt) < codexKillGrace {
+					t.Fatalf("surviving shell = %v, published = %v, first SIGKILL census = %v", err, published, killedAt)
+				}
+			} else if supervisorExitStatus(err) != 0 || !published {
+				t.Fatalf("completed shell = %v, published = %v", err, published)
+			}
+		})
+	}
+}
+
 func TestCodexGenerationRemembersOwnedProcessesThroughNormalExit(t *testing.T) {
+	for _, outcome := range []string{"survived", "exited during reconciliation"} {
+		t.Run(outcome, func(t *testing.T) {
+			group := newFakeGenerationGroup(false)
+			group.beforeScan = func(group *fakeGenerationGroup) {
+				switch group.scans {
+				case 1:
+					leader := group.processes[testLeaderPID]
+					leader.exited = true
+					group.processes[testLeaderPID] = leader
+				case 2:
+					helper := group.processes[testHelperPID]
+					helper.parentPID, helper.groupID, helper.sessionID = 1, testHelperPID, testHelperPID
+					group.processes[testHelperPID] = helper
+				}
+			}
+			checks := 0
+			group.beforeCheck = func(group *fakeGenerationGroup, pid int) {
+				if pid == testHelperPID && len(group.groupSignals) > 0 && group.groupSignals[len(group.groupSignals)-1] == syscall.SIGKILL {
+					checks++
+					if checks == 2 && outcome == "exited during reconciliation" {
+						delete(group.processes, pid)
+					}
+				}
+			}
+			err := monitorCodexGeneration(group, testLeaderPID, testCodexPath, nil, time.Second)
+			if checks < 2 {
+				t.Fatalf("only %d post-kill identity checks", checks)
+			}
+			if outcome == "survived" {
+				var unknown *unknownCodexAuth
+				if !errors.As(err, &unknown) || !unknown.publicationUnsafe || !strings.Contains(err.Error(), "final reconciliation") {
+					t.Fatalf("bootstrap exit with a surviving escaped helper = %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("bootstrap exit after escaped helper exited = %v", err)
+			}
+		})
+	}
+}
+
+func TestCodexGenerationRechecksReparentedSessionMember(t *testing.T) {
 	group := newFakeGenerationGroup(false)
-	group.beforeScan = func(group *fakeGenerationGroup) {
-		switch group.scans {
-		case 1:
-			leader := group.processes[testLeaderPID]
-			leader.exited = true
-			group.processes[testLeaderPID] = leader
-		case 2:
-			helper := group.processes[testHelperPID]
-			helper.parentPID, helper.groupID, helper.sessionID = 1, testHelperPID, testHelperPID
-			group.processes[testHelperPID] = helper
+	// Only the session ID in the Darwin or Linux table ties this new group
+	// to the generation. It is still listed in both SIGKILL censuses.
+	helper := group.processes[testHelperPID]
+	helper.parentPID, helper.groupID = 1, testHelperPID
+	group.processes[testHelperPID] = helper
+	leader := group.processes[testLeaderPID]
+	leader.exited = true
+	group.processes[testLeaderPID] = leader
+	checkErr := errors.New("unreadable session member")
+	group.beforeCheck = func(group *fakeGenerationGroup, pid int) {
+		if pid == testHelperPID {
+			group.checkErr = checkErr
 		}
 	}
-	err := monitorCodexGeneration(group, testLeaderPID, testCodexPath, make(chan os.Signal), time.Second)
+	err := monitorCodexGeneration(group, testLeaderPID, testCodexPath, nil, time.Second)
 	var unknown *unknownCodexAuth
-	if !errors.As(err, &unknown) || !unknown.publicationUnsafe || !strings.Contains(err.Error(), "left the private generation group") {
-		t.Fatalf("bootstrap exit after a previously observed helper escaped = %v", err)
+	if !errors.Is(err, checkErr) || !errors.As(err, &unknown) || !unknown.publicationUnsafe {
+		t.Fatalf("unverified reparented session member = %v", err)
 	}
+}
+
+func FuzzGenerationCensusRemembersEscapedIdentity(f *testing.F) {
+	f.Add(uint64(123), uint64(123), true)
+	f.Add(uint64(123), uint64(124), false)
+	f.Fuzz(func(t *testing.T, start, current uint64, reparented bool) {
+		group := newFakeGenerationGroup(false)
+		helper := group.processes[testHelperPID]
+		helper.startTime, helper.groupID = start, helper.pid
+		if reparented {
+			helper.parentPID = 1 // Only the private session identifies the helper.
+		} else {
+			helper.sessionID = helper.pid // Only the parent tree identifies it.
+		}
+		group.processes[helper.pid] = helper
+		census := generationCensus{group: group, leaderPID: testLeaderPID}
+		members, err := census.scan()
+		if err != nil || len(members) != 1 || members[0].pid != testLeaderPID || !census.known[helper.identity()] {
+			t.Fatalf("first census = %v, %v, remembered %v", members, err, census.known)
+		}
+		// Once the parent is outside both the private session and the
+		// leader's tree, only a matching identity can link its new child.
+		original := helper.identity()
+		helper.parentPID, helper.sessionID, helper.startTime = 1, helper.pid, current
+		group.processes[helper.pid] = helper
+		group.add(testLatePID, helper.pid, testCodexPath)
+		child := group.processes[testLatePID]
+		child.groupID, child.sessionID = helper.pid, helper.pid
+		group.processes[child.pid] = child
+		if _, err := census.scan(); err != nil || census.known[original] != (start == current) ||
+			census.known[child.identity()] != (start == current) || (start != current && len(census.known) != 0) {
+			t.Fatalf("second census = %v, remembered %v", err, census.known)
+		}
+	})
 }
 
 func TestCodexGenerationSkipsGraceAfterUnconfirmedDelivery(t *testing.T) {

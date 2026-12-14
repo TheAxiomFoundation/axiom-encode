@@ -22,7 +22,7 @@ func processExitedWithoutReaping(pid int) (bool, error) {
 	}
 }
 
-func listGenerationProcesses(leaderPID int) ([]processInfo, error) {
+func readProcessTable() ([]processInfo, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
@@ -44,7 +44,7 @@ func listGenerationProcesses(leaderPID int) ([]processInfo, error) {
 		}
 		processes = append(processes, process)
 	}
-	return generationProcessesFromTree(processes, leaderPID), scanErr
+	return processes, scanErr
 }
 
 func readProcess(pid int) (processInfo, error) {

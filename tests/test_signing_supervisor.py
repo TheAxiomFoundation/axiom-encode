@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -301,6 +303,21 @@ def main():
         result[\"eval_signature\"] = b64encode(
             broker.eval_ed25519_sign(b\"compiled-eval-boundary\")
         ).decode(\"ascii\")
+    if os.environ.get("CODEX_HOME") and "--fixture-wait-for-signal" in sys.argv:
+        import select
+        reader, writer = os.pipe()
+        helper = os.fork()
+        if helper == 0:
+            os.close(writer)
+            os.setpgid(0, 0)
+            # Announce readiness only after leaving the private group. Exit
+            # on EOF when the supervisor kills the bootstrap, or on timeout.
+            print(json.dumps(result, sort_keys=True), flush=True)
+            select.select([reader], [], [], 30)
+            os._exit(0)
+        os.close(reader)
+        os.waitpid(helper, 0)
+        raise RuntimeError("supervisor did not stop the waiting bootstrap")
     print(json.dumps(result, sort_keys=True))
     broker.close()
     if os.environ.get("CODEX_HOME") and "--fixture-generation-failure" in sys.argv:
@@ -900,6 +917,7 @@ def _invoke(
     environment: dict[str, str] | None = None,
     command_args: tuple[str, ...] = (),
     supervisor_args: tuple[str, ...] = (),
+    signal_on_report: signal.Signals | None = None,
     timeout: int = HANG_TIMEOUT_SECONDS,
 ) -> subprocess.CompletedProcess[str]:
     signer_arguments: list[str] = []
@@ -907,21 +925,40 @@ def _invoke(
         signer_arguments.extend(("--apply-signer-fd", str(descriptors[0])))
     if len(descriptors) > 1:
         signer_arguments.extend(("--eval-signer-fd", str(descriptors[1])))
+    args = [
+        str(supervisor),
+        *signer_arguments,
+        "--trusted-signing-roots",
+        str(trust_config),
+        *supervisor_args,
+        *_runtime_arguments(runtime),
+        "--",
+        str(launcher),
+        *command_args,
+    ]
+    if signal_on_report is not None:
+        with subprocess.Popen(
+            args,
+            env={} if environment is None else environment,
+            pass_fds=tuple(descriptors),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as process:
+            try:
+                if not select.select([process.stdout], [], [], timeout)[0]:
+                    pytest.fail("generation did not report readiness")
+                process.send_signal(signal_on_report)
+                stdout, stderr = process.communicate(timeout=timeout)
+                return _Run(args, process.returncode, stdout, stderr)
+            finally:
+                if process.poll() is None:
+                    process.kill()
     # The trusted entrypoint line-buffers stdout: progress lines flush on
     # newline, while partial lines can stay buffered. Captured bytes renew
     # the hang ceiling even when total validation takes longer.
     completed = run_with_progress_timeout(
-        [
-            str(supervisor),
-            *signer_arguments,
-            "--trusted-signing-roots",
-            str(trust_config),
-            *supervisor_args,
-            *_runtime_arguments(runtime),
-            "--",
-            str(launcher),
-            *command_args,
-        ],
+        args,
         env={} if environment is None else environment,
         pass_fds=tuple(descriptors),
         timeout=timeout,
@@ -960,6 +997,7 @@ def _codex_host_config(codex: Path) -> dict[str, str]:
     ("fixture_args", "expected_status"),
     [
         ([], 0),
+        (["--fixture-wait-for-signal"], 3),
         (["--fixture-generation-failure"], 2),
         (["--fixture-malformed-refresh"], 4),
         (["--fixture-generation-failure", "--fixture-malformed-refresh"], 4),
@@ -977,6 +1015,13 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
 ) -> None:
     # A malformed refresh takes precedence regardless of fixture flag order.
     command_args = tuple(data.draw(st.permutations(fixture_args)))
+    signal_on_report = None
+    if "--fixture-wait-for-signal" in fixture_args:
+        # No pinned process needs SIGINT. Each registered signal should permit
+        # publication once the observed helper exits on either platform.
+        signal_on_report = data.draw(
+            st.sampled_from([signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+        )
     tmp_path = tmp_path_factory.mktemp("subscription")
     apply_public, apply_key = _keypair(b"\xab" * 32)
     eval_public, eval_key = _keypair(b"\xcd" * 32)
@@ -1029,6 +1074,7 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
             descriptors,
             environment={"HOME": str(tmp_path / "operator-home")},
             command_args=command_args,
+            signal_on_report=signal_on_report,
             supervisor_args=(
                 "--codex-subscription-auth",
                 str(auth),
