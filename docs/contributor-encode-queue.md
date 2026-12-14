@@ -20,27 +20,58 @@ merge trains stay with the queue owner.
 
 ## Install (once)
 
+The kit and the runner run on macOS only (the pinned Codex CLI archive is
+`darwin-arm64`).
+
+The runtime version is the version in `src/axiom_encode/__init__.py` on
+`origin/main`; `contributor preflight` prints it and refuses any other. On
+2026-12-14 it is `0.2.2445`, encoder commit
+`7051158e81942cfc0c381f9083d0be814f7c9632`. After each version bump on main,
+install the new runtime before the next run.
+
 1. Clone `axiom-encode` (main) and run `uv sync --python 3.13 --extra dev`.
 2. Check out `rulespec-us` (main), and `axiom-corpus` and `axiom-rules-engine`
    at the owner's commits; `cargo build --release --locked` the engine.
 3. Log in with subscriptions only: `codex login` (ChatGPT) and `claude`.
-4. Install the runtime of main (prepare as `docs/trusted-signing-supervisor.md`,
-   "ChatGPT subscription generation", says). The one step that needs your
-   password is this command; run it yourself, in your own terminal:
+4. Prepare the runtime in a new folder `<prep>`, without sudo:
+   - `VERSION` = the version on main; `COMMIT` =
+     `git log -1 --first-parent --format=%H origin/main -- src/axiom_encode/__init__.py`
+     (the merge commit of the version bump).
+   - `<prep>/axiom-encode`: a clone of `axiom-encode`, detached at `COMMIT`,
+     clean, with `uv sync --no-config --locked --python 3.13 --extra api --no-dev`.
+   - `<prep>/site-packages`: staged as `targeted-signed-reencode.yml` stages
+     it; `<prep>/axiom-encode-signing-supervisor`: the production build
+     (`docs/trusted-signing-supervisor.md`).
+   - The program engine: a clean `axiom-rules-engine` checkout at the
+     `axiom_artifact_rules_engine_ref` pin of `rulespec-us`
+     (`.axiom/workflow-toolchain.toml`), built and bound with
+     `uv run axiom-encode engine-bind --axiom-rules-engine-path <engine checkout> --pin <engine pin>`
+     (`docs/trusted-signing-supervisor.md`, "Program engine").
+5. Install the runtime. This is the one step that needs your password. Run it
+   yourself, in your own terminal; never put it in a script or give it to an
+   agent:
 
    ```text
-   sudo .venv/bin/python scripts/provision_verification_supervisor.py \
-     --destination /opt/axiom-verification-<version> \
-     --supervisor build/axiom-encode-signing-supervisor \
+   test ! -e /opt/axiom-verification-$VERSION && \
+   sudo <prep>/axiom-encode/.venv/bin/python \
+     <prep>/axiom-encode/scripts/provision_verification_supervisor.py \
+     --destination /opt/axiom-verification-$VERSION \
+     --supervisor <prep>/axiom-encode-signing-supervisor \
      --site-packages <prep>/site-packages \
      --apply-root "$APPLY_ROOT" --eval-root "$EVAL_ROOT" \
      --corpus-release-root "$CORPUS_RELEASE_ROOT" --git /usr/bin/git \
      --encoder-origin-repository github.com/TheAxiomFoundation/axiom-encode \
-     --encoder-commit <main commit> --encoder-git-root "$PWD" --install-pinned-codex-cli
+     --encoder-commit "$COMMIT" --encoder-git-root <prep>/axiom-encode \
+     --install-pinned-codex-cli \
+     --program-rules-engine-binary <engine checkout>/target/release/axiom-rules-engine \
+     --program-rules-engine-commit <engine pin>
    ```
 
-   `<version>` is in `src/axiom_encode/__init__.py`; the roots are public keys.
-5. Write `~/.config/axiom-encode/contributor.toml` (outside every git folder):
+   The three roots are public keys; the queue owner gives them to you. Then
+   check the install (no sudo): `runtime-attestation.json` in
+   `/opt/axiom-verification-$VERSION/python` names `COMMIT` and `VERSION`, and
+   `contributor preflight` passes.
+6. Write `~/.config/axiom-encode/contributor.toml` (outside every git folder):
 
    ```toml
    machine = "<a label, not the host name>"
