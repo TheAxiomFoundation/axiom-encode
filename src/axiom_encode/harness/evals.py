@@ -14027,11 +14027,12 @@ def _manual_or_form_unit_deferral_note(corpus_citation_path: str | None) -> str:
   ground and deferral alternative elsewhere in this prompt, including the
   deferral form of the cross-reference rules. Encode instead:
   - a value or determination that the source text names but does not state,
-    because it takes it from another section, page, or chart: import its
-    exact copied export when one is in context; otherwise declare it as a
-    local input of the rule that uses it, named for what the source calls it.
-    A number that this unit prints is never such an input: encode it as a
-    grounded `kind: parameter` rule;
+    and takes from another section, page, or chart: import its exact copied
+    export when one is in context; otherwise declare it as a local input of
+    the rule that uses it, named for what the source calls it. A number,
+    rate, or date that this unit prints is a `kind: parameter` rule with that
+    value, never a local input, even when the unit also points elsewhere for
+    it;
   - a duty to verify something when conditions that the source states occur:
     a `dtype: Judgment` rule `<object>_verification_required` whose formula
     combines those conditions as local inputs, also when the source states
@@ -14131,6 +14132,13 @@ _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES = {
         _MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL
     ),
     "deferred-outputs/target-not-absolute": _MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL,
+    # An empty module that is not a recognized non-computational form is
+    # refused and retried; its declared fix offers a deferral.
+    "complete-source-unit:non-computational/unproven": (
+        "Encode every rule the unit states, from the facts and values it "
+        "states. Do not invent a rule the source does not state. "
+        f"{_MANUAL_OR_FORM_UNIT_NO_CREDIT}"
+    ),
 }
 
 

@@ -153,10 +153,11 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         "This replaces every DEFER ground and deferral alternative elsewhere",
         "including the deferral form of the cross-reference rules",
         "a value or determination that the source text names but does not "
-        "state, because it takes it from another section, page, or chart",
+        "state, and takes from another section, page, or chart",
         "otherwise declare it as a local input of the rule that uses it, named "
-        "for what the source calls it. A number that this unit prints is never "
-        "such an input: encode it as a grounded `kind: parameter` rule",
+        "for what the source calls it. A number, rate, or date that this unit "
+        "prints is a `kind: parameter` rule with that value, never a local "
+        "input, even when the unit also points elsewhere for it",
         "a `dtype: Judgment` rule `<object>_verification_required` whose formula "
         "combines those conditions as local inputs, also when the source states "
         "only one condition",
@@ -548,3 +549,60 @@ def test_each_encoded_form_the_prompt_offers_passes_completeness(
 ):
     assert find_deferred_output_issues(candidate) == []
     assert _complete_source_issues(candidate, source, cases) == []
+
+
+def test_a_printed_value_taken_as_a_local_input_is_refused():
+    """The note keeps a printed number a parameter: numeric recall refuses a
+    module that moves it into a local input, also when the unit points
+    elsewhere for the amount."""
+
+    source = REFERRED_VALUE_SOURCE.replace(
+        "budgetary unit.", "budgetary unit, currently $298."
+    )
+    assert "$298" in source
+    checks = [
+        issue.check
+        for issue in _complete_source_issues(
+            _REFERRED_VALUE_MODULE, source, _REFERRED_VALUE_CASES
+        )
+    ]
+    assert "complete-source-unit:numeric-recall/value-unnamed" in checks
+
+
+def test_a_manual_retry_of_an_unproven_empty_module_offers_no_deferral():
+    empty = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": MANUAL},
+            },
+            "rules": [],
+        }
+    )
+    issues = [
+        issue
+        for issue in _complete_source_issues(empty, VERIFY_SOURCE, [])
+        if issue.check == "complete-source-unit:non-computational/unproven"
+    ]
+    assert issues
+    retry = evals._format_validation_retry_feedback(
+        tuple(issues), deferral_anchor=MANUAL_TARGET, manual_or_form_unit=True
+    )
+    fix = evals._MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES[
+        "complete-source-unit:non-computational/unproven"
+    ]
+    assert f"Fix: {fix}" in retry
+    assert (
+        "in `module.deferred_outputs` with a reason"
+        not in retry.split("=== BEGIN CHECK FIXES")[1]
+    )
+
+
+def test_a_statute_retry_with_deferral_findings_is_unchanged_by_the_flag():
+    findings = _path_correction_findings()
+    assert evals._format_validation_retry_feedback(
+        findings, deferral_anchor="us:statutes/26/24/c"
+    ) == evals._format_validation_retry_feedback(
+        findings, deferral_anchor="us:statutes/26/24/c", manual_or_form_unit=False
+    )
