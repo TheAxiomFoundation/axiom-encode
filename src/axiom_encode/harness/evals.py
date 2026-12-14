@@ -14010,16 +14010,37 @@ def _is_manual_or_form_unit(corpus_citation_path: str | None) -> bool:
     return len(parts) >= 3 and parts[1] in {"manual", "form"}
 
 
-def _unmarked_prose_deferral_note(corpus_citation_path: str | None) -> str:
-    """Tell a manual or form unit not to invent branch markers from prose."""
+_MANUAL_OR_FORM_UNIT_NO_DEFERRAL = (
+    "no `module.deferred_outputs` entry gets coverage credit"
+)
+
+
+def _manual_or_form_unit_deferral_note(corpus_citation_path: str | None) -> str:
+    """Tell a manual or form unit to encode, never defer, each output.
+
+    `source_completeness._deferred_coverage` credits no deferral in such a
+    unit: one at the module's own target gets
+    `deferral/manual-unit-uncredited` or `deferral/reason-imprecise`, and the
+    corpus-shaped `manuals/` or `forms/` root is refused by the deferred-output
+    target check. So the note offers no deferral form at all.
+    """
 
     if not _is_manual_or_form_unit(corpus_citation_path):
         return ""
-    anchor = _complete_source_deferral_anchor(corpus_citation_path)
-    return f"""- A manual or form paragraph without a printed marker is not a branch.
-  Defer its output at the module's own target `{anchor}#<name>` and quote its
-  source sentence and missing value in `reason`; never invent a marker from
-  its words, such as `/private-vehicles`.
+    return f"""- In a manual or form unit, {_MANUAL_OR_FORM_UNIT_NO_DEFERRAL},
+  at any target or with any `reason`. This replaces every DEFER ground and
+  deferral form elsewhere in this prompt. Encode instead:
+  - a value or determination that the source text names but takes from
+    another section, page, or chart: import its exact copied export when one
+    is in context; otherwise declare it as a local input of the rule that
+    uses it, named for what the source calls it;
+  - a duty to verify something when conditions that the source states occur:
+    a `dtype: Judgment` rule `<object>_verification_required` whose formula
+    combines those conditions as local inputs;
+  - a sentence that only refers to another section (such as `See X for ...`)
+    and states no condition, value, or computation: no output and no deferral.
+  A paragraph without a printed marker is not a branch; never invent a marker
+  from its words, such as `/private-vehicles`.
 """
 
 
@@ -14060,6 +14081,16 @@ _COMPLETENESS_ENCODE_FIRST_FIXES = {
         "intermediate and the rounded output. Declare missing inputs as local "
         "inputs; defer the branch only on a deferral ground listed in the "
         "Completeness repair guidance above."
+    ),
+}
+# A manual or form unit has no deferral ground, so a rejected deferral there
+# is removed, never kept with another reason.
+_MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES = {
+    **_COMPLETENESS_ENCODE_FIRST_FIXES,
+    "complete-source-unit:deferral/reason-imprecise": (
+        "Encode the output and remove the rejected deferral with "
+        "`repair_remove: true`, as the Completeness repair guidance above "
+        "orders. No deferral is credited in a manual or form unit."
     ),
 }
 
@@ -14109,9 +14140,29 @@ def _format_branch_coverage_plan(deferral_anchor: str) -> str:
 """
 
 
-def _format_completeness_repair_guidance(deferral_anchor: str) -> str:
-    """Tell a repair to encode omitted branches instead of deferring them."""
+def _format_completeness_repair_guidance(
+    deferral_anchor: str, *, manual_or_form_unit: bool = False
+) -> str:
+    """Tell a repair to encode omitted branches instead of deferring them.
 
+    A manual or form unit gets no deferral ground (see
+    `_manual_or_form_unit_deferral_note`), so its guidance lists none.
+    """
+
+    if manual_or_form_unit:
+        deferral_rules = f"""- In a manual or form unit, {_MANUAL_OR_FORM_UNIT_NO_DEFERRAL},
+  and no deferral ground applies: do not keep or add a deferral, and encode
+  each output as the manual or form unit rules in the complete-source rules
+  say.
+"""
+    else:
+        deferral_rules = f"""- Keep or add a deferral only when:
+  {_DEFERRAL_GROUNDS}.
+- A deferred output path puts the branch after the module path as
+  slash-separated markers: `{deferral_anchor}/<marker>/<marker>#<name>`.
+  Never use parentheses such as `a(1)(A)`, another jurisdiction prefix, or the
+  bare module path for a branch.
+"""
     return f"""
 - Completeness repair: when a finding names an exact output-path correction,
   or a proof atom to add to an existing output that already implements the
@@ -14141,13 +14192,7 @@ def _format_completeness_repair_guidance(deferral_anchor: str) -> str:
 - When you encode a branch whose deferral was rejected, remove that deferral
   with an item that contains only `output: <existing output>` and
   `repair_remove: true`.
-- Keep or add a deferral only when:
-  {_DEFERRAL_GROUNDS}.
-- A deferred output path puts the branch after the module path as
-  slash-separated markers: `{deferral_anchor}/<marker>/<marker>#<name>`.
-  Never use parentheses such as `a(1)(A)`, another jurisdiction prefix, or the
-  bare module path for a branch.
-"""
+{deferral_rules}"""
 
 
 def _format_validation_retry_feedback(
@@ -14155,12 +14200,15 @@ def _format_validation_retry_feedback(
     *,
     deferral_anchor: str = "<module path>",
     completeness_repair: bool = True,
+    manual_or_form_unit: bool = False,
 ) -> str:
     """Render bounded prior-attempt validator output as non-authority guidance.
 
     ``completeness_repair`` allows the encode-first completeness repair block;
     the prompt builder enables it only for complete-source runs that may edit
     the RuleSpec, so other runs keep the plain feedback text.
+    ``manual_or_form_unit`` renders that block without deferral grounds, as
+    no deferral is credited in a manual or form unit.
     """
 
     rendered_items: list[str] = []
@@ -14230,7 +14278,7 @@ def _format_validation_retry_feedback(
         for category in _COMPLETENESS_REPAIR_CATEGORIES
     ):
         completeness_repair_guidance = "\n" + _format_completeness_repair_guidance(
-            deferral_anchor
+            deferral_anchor, manual_or_form_unit=manual_or_form_unit
         ).strip("\n")
     return (
         f"""
@@ -14249,7 +14297,11 @@ Deterministic validation feedback for the rejected candidate below:
         + _format_check_fix_feedback(
             typed_items,
             fix_overrides=(
-                _COMPLETENESS_ENCODE_FIRST_FIXES
+                (
+                    _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES
+                    if manual_or_form_unit
+                    else _COMPLETENESS_ENCODE_FIRST_FIXES
+                )
                 if completeness_repair_guidance
                 else None
             ),
@@ -15218,6 +15270,7 @@ Preferred principal output:
         completeness_repair=(
             require_complete_source_unit and not repair_candidate_tests_only
         ),
+        manual_or_form_unit=_is_manual_or_form_unit(corpus_citation_path),
     )
     required_deferred_output_contract_section = (
         _format_required_deferred_output_contracts(required_deferred_output_contracts)
@@ -15298,7 +15351,7 @@ Complete-source-unit mode is enabled for this request:
   Never guess a blocker target.
 """
             + _format_branch_coverage_plan(deferral_anchor)
-            + _unmarked_prose_deferral_note(corpus_citation_path)
+            + _manual_or_form_unit_deferral_note(corpus_citation_path)
             + """- A child-branch `source:` citation does not cover a distinct parent chapeau.
   When a parent chapeau states applicability, temporal scope, or a shared
   computation, bind one consuming executable rule to that exact parent path

@@ -1,0 +1,422 @@
+"""The manual and form unit prompt offers exactly the deferrals the validator credits.
+
+Since the complete-source check reads a deferral at a manual or form unit's
+own module target, it credits none there (`deferral/manual-unit-uncredited`
+for a precise reason, `deferral/reason-imprecise` otherwise), and the
+deferred-output target check refuses the corpus-shaped `manuals/` and `forms/`
+roots. The generation prompt still told such a unit to defer an unmarked
+paragraph at the module target with its sentence quoted in `reason`, so an
+encoder that followed it was refused. The prompt now offers no deferral for
+these units and names the encoded forms instead; these tests pin the prompt
+and the validator together. All source texts are synthetic.
+"""
+
+from __future__ import annotations
+
+import functools
+
+import pytest
+import yaml
+
+from axiom_encode.harness import evals
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.evals import EvalWorkspace
+from axiom_encode.harness.validator_pipeline import (
+    _numeric_profile_for_citation_path,
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    find_deferred_output_issues,
+    numeric_value_is_grounded,
+)
+
+MANUAL = "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20"
+MANUAL_TARGET = "us-az:policies/des/faa5/na-utility-expenses-and-allowances/block-20"
+MANUAL_CORPUS_ROOT = (
+    "us-az:manuals/des/faa5/na-utility-expenses-and-allowances/block-20"
+)
+FORM = "us-ks/form/department-of-revenue/k-40es"
+# A federal manual unit, where a U.S. Code dependency reason is precise.
+FEDERAL_MANUAL = "us/manual/ssa/poms/si/01320.430/block-19"
+FEDERAL_MANUAL_TARGET = "us:policies/ssa/poms/si/01320.430/block-19"
+STATUTE = "us/statute/26/24/c"
+
+VERIFY_SOURCE = (
+    "Verify the energy assistance amount when the budgetary unit receives "
+    "energy assistance."
+)
+POINTER_SENTENCE = "See Shelter Cost Sharing for more information on shared expenses."
+REFERRED_VALUE_SOURCE = (
+    "The allowable meal cost for a live-in medical assistant is the maximum "
+    "allotment for a one-person budgetary unit. See Thrifty Food Plan for the "
+    "amount."
+)
+USC_SOURCE = "The amount is determined under 26 U.S.C. 152(c)."
+USC_REASON = "Cannot be computed until 26 U.S.C. 152(c) is encoded."
+
+# The instruction the earlier note gave, and the reason it asked for.
+OLD_NOTE_INSTRUCTION = "Defer its output at the module's own target"
+OLD_NOTE_REASON = (
+    f'The source states "{VERIFY_SOURCE}" The verified amount is not supplied.'
+)
+
+
+def _eval_prompt(tmp_path, corpus_citation_path):
+    source_file = tmp_path / "source.txt"
+    source_file.write_text(VERIFY_SOURCE)
+    workspace = EvalWorkspace(
+        root=tmp_path,
+        source_text_file=source_file,
+        manifest_file=tmp_path / "context-manifest.json",
+        source_metadata={
+            "source_attestation": {
+                "requested_corpus_citation_path": corpus_citation_path
+            }
+        },
+    )
+    return evals._build_eval_prompt(
+        citation=corpus_citation_path,
+        mode="cold",
+        workspace=workspace,
+        context_files=[],
+        target_file_name="a.yaml",
+        include_tests=True,
+        runner_backend="codex",
+        require_complete_source_unit=True,
+    )
+
+
+def _complete_source_issues(candidate, source, cases, citation=MANUAL):
+    profile = _numeric_profile_for_citation_path(citation)
+    bindings = sc.collect_artifact_numeric_bindings(
+        candidate, extract_named_scalars=extract_named_scalar_occurrences
+    )
+    return list(
+        sc.analyze_complete_source_unit(
+            candidate,
+            source,
+            corpus_citation_path=citation,
+            test_cases=cases,
+            extract_numeric_occurrences=functools.partial(
+                extract_typed_numeric_inventory_occurrences_from_text,
+                profile=profile,
+            ),
+            extract_numeric_grounding_occurrences=functools.partial(
+                extract_typed_numeric_occurrences_from_text, profile=profile
+            ),
+            extract_named_scalars=extract_named_scalar_occurrences,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            artifact_numeric_values=tuple(value for _name, value in bindings),
+            artifact_numeric_bindings=bindings,
+        ).issues
+    )
+
+
+def _credited_end_to_end(output, reason, *, source, citation):
+    """Whether a deferral earns coverage and also passes the target check."""
+
+    payload = {
+        "module": {
+            "source_verification": {"corpus_citation_path": citation},
+            "deferred_outputs": [{"output": output, "reason": reason}],
+        }
+    }
+    covered, _issues = sc._deferred_coverage(
+        payload,
+        corpus_citation_path=citation,
+        source_text=source,
+        branches=sc.recognize_source_structure(source),
+    )
+    return bool(covered) and not find_deferred_output_issues(yaml.safe_dump(payload))
+
+
+# Prompt side.
+
+
+@pytest.mark.parametrize("citation", [MANUAL, FORM])
+def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
+    prompt = _eval_prompt(tmp_path, citation)
+    assert OLD_NOTE_INSTRUCTION not in prompt
+    assert "quote its\n  source sentence and missing value" not in prompt
+    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL in prompt
+    assert "This replaces every DEFER ground and\n  deferral form" in prompt
+    assert "declare it as a local input of the rule that\n    uses it" in prompt
+    assert "`dtype: Judgment` rule `<object>_verification_required`" in prompt
+    assert "(such as `See X for ...`)" in prompt
+    assert "no output and no deferral" in prompt
+    assert "never invent a marker" in prompt
+
+
+def test_the_manual_note_names_no_deferral_form():
+    note = evals._manual_or_form_unit_deferral_note(MANUAL)
+    assert "#<name>" not in note
+    assert MANUAL_TARGET not in note
+    assert "`reason`" in note  # only in "with any `reason`"
+
+
+def test_a_statute_prompt_keeps_its_deferral_guidance(tmp_path):
+    prompt = _eval_prompt(tmp_path, STATUTE)
+    assert evals._manual_or_form_unit_deferral_note(STATUTE) == ""
+    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL not in prompt
+    assert "_verification_required" not in prompt
+    assert "- DEFER a branch only when" in prompt
+    assert "`us:statutes/26/24/c/<marker>/<marker>#<name>`" in prompt
+
+
+def test_the_statute_repair_guidance_is_unchanged():
+    anchor = "us:statutes/26/24/c"
+    rendered = evals._format_completeness_repair_guidance(anchor)
+    assert rendered == evals._format_completeness_repair_guidance(
+        anchor, manual_or_form_unit=False
+    )
+    assert rendered.endswith(
+        "- Keep or add a deferral only when:\n"
+        f"  {evals._DEFERRAL_GROUNDS}.\n"
+        "- A deferred output path puts the branch after the module path as\n"
+        f"  slash-separated markers: `{anchor}/<marker>/<marker>#<name>`.\n"
+        "  Never use parentheses such as `a(1)(A)`, another jurisdiction prefix, "
+        "or the\n  bare module path for a branch.\n"
+    )
+
+
+def _imprecise_manual_finding():
+    payload = {
+        "module": {
+            "deferred_outputs": [
+                {"output": f"{MANUAL_TARGET}#x", "reason": OLD_NOTE_REASON}
+            ]
+        }
+    }
+    _covered, (issue,) = sc._deferred_coverage(
+        payload,
+        corpus_citation_path=MANUAL,
+        source_text=VERIFY_SOURCE,
+        branches=sc.recognize_source_structure(VERIFY_SOURCE),
+    )
+    return issue
+
+
+def test_the_manual_retry_guidance_lists_no_deferral_ground():
+    issue = _imprecise_manual_finding()
+    assert issue.check == sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
+    retry = evals._format_validation_retry_feedback(
+        (issue,),
+        deferral_anchor=MANUAL_TARGET,
+        manual_or_form_unit=True,
+    )
+    assert "Keep or add a deferral only when" not in retry
+    assert evals._DEFERRAL_GROUNDS not in retry
+    assert "and no deferral ground applies" in retry
+    # The validator's own advice and the CHECK FIXES line agree with it.
+    assert sc._MANUAL_UNIT_DEFERRAL_ADVICE in retry
+    fix = evals._MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES[
+        sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
+    ]
+    assert f"Fix: {fix}" in retry
+    assert "Keep a deferral only on a deferral ground" not in retry
+
+
+@pytest.mark.parametrize(
+    ("citation", "manual"), [(MANUAL, True), (FORM, True), (STATUTE, False)]
+)
+def test_the_prompt_builder_marks_manual_and_form_retries(
+    tmp_path, monkeypatch, citation, manual
+):
+    seen = {}
+    real = evals._format_validation_retry_feedback
+
+    def spy(feedback, **kwargs):
+        seen.update(kwargs)
+        return real(feedback, **kwargs)
+
+    monkeypatch.setattr(evals, "_format_validation_retry_feedback", spy)
+    _eval_prompt(tmp_path, citation)
+    assert seen["manual_or_form_unit"] is manual
+
+
+def test_the_statute_retry_guidance_keeps_its_deferral_grounds():
+    rendered = evals._format_validation_retry_feedback(
+        ("[complete-source-unit:deferral] x",),
+        deferral_anchor="us:statutes/26/24/c",
+    )
+    assert "Keep or add a deferral only when" in rendered
+    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL not in rendered
+
+
+# Prompt and validator together.
+
+
+@pytest.mark.parametrize("citation", [MANUAL, FEDERAL_MANUAL, FORM])
+@pytest.mark.parametrize(
+    "where",
+    ["module-target", "module-target-branch", "corpus-root", "corpus-root-branch"],
+)
+@pytest.mark.parametrize(
+    ("reason", "source"),
+    [
+        (OLD_NOTE_REASON, VERIFY_SOURCE),
+        (USC_REASON, USC_SOURCE),
+        ("x", VERIFY_SOURCE),
+    ],
+    ids=["old-note-form", "precise-usc-dependency", "bare"],
+)
+def test_no_deferral_is_credited_in_a_manual_or_form_unit(
+    citation, where, reason, source
+):
+    """The credited set the manual-unit prompt must describe is empty."""
+
+    target = sc._manual_or_form_module_target(citation)
+    corpus_root = sc._rulespec_target_base(citation)
+    assert target is not None
+    output = {
+        "module-target": f"{target}#x",
+        "module-target-branch": f"{target}/a#x",
+        "corpus-root": f"{corpus_root}#x",
+        "corpus-root-branch": f"{corpus_root}/a#x",
+    }[where]
+    text = f"(a) {source}" if where.endswith("branch") else source
+    assert not _credited_end_to_end(output, reason, source=text, citation=citation)
+
+
+def test_the_harness_detects_credit_where_the_validator_gives_it():
+    """A statute deferral with a precise reason is credited, so the empty set
+    above is a property of manual and form units, not of the helper."""
+
+    assert _credited_end_to_end(
+        "us:statutes/26/24/c#x", USC_REASON, source=USC_SOURCE, citation=STATUTE
+    )
+
+
+def _deferred_only(citation, output, reason):
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "status": "deferred",
+                "source_verification": {"corpus_citation_path": citation},
+                "deferred_outputs": [{"output": output, "reason": reason}],
+            },
+            "rules": [],
+        }
+    )
+
+
+def test_the_form_the_old_note_offered_is_still_refused():
+    """The known-bad case: refused before and after this change."""
+
+    candidate = _deferred_only(
+        MANUAL, f"{MANUAL_TARGET}#energy_assistance_verification", OLD_NOTE_REASON
+    )
+    assert find_deferred_output_issues(candidate) == []
+    issues = _complete_source_issues(candidate, VERIFY_SOURCE, [])
+    assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
+
+    # A reason that names an exact dependency is read and still not credited.
+    precise = _deferred_only(
+        FEDERAL_MANUAL, f"{FEDERAL_MANUAL_TARGET}#determined_amount", USC_REASON
+    )
+    assert find_deferred_output_issues(precise) == []
+    issues = _complete_source_issues(precise, USC_SOURCE, [], FEDERAL_MANUAL)
+    assert sc.CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED.id in [
+        issue.check for issue in issues
+    ]
+
+
+def _module(inputs, rule):
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": MANUAL},
+            },
+            "inputs": [
+                {"name": name, "entity": "Household", "dtype": dtype, "period": "Month"}
+                for name, dtype in inputs
+            ],
+            "rules": [
+                {
+                    "kind": "derived",
+                    "entity": "Household",
+                    "period": "Month",
+                    "source": "Arizona DES FAA5, block 20",
+                    **rule,
+                }
+            ],
+        },
+        sort_keys=False,
+    )
+
+
+_VERIFICATION_MODULE = _module(
+    [("receives_energy_assistance", "Boolean")],
+    {
+        "name": "energy_assistance_amount_verification_required",
+        "dtype": "Judgment",
+        "versions": [
+            {"effective_from": "2026-08-01", "formula": "receives_energy_assistance"}
+        ],
+    },
+)
+_VERIFICATION_CASES = [
+    {
+        "name": name,
+        "period": "2026-08",
+        "input": {"receives_energy_assistance": value},
+        "output": {"energy_assistance_amount_verification_required": expected},
+    }
+    for name, value, expected in (
+        ("receives", True, "holds"),
+        ("does_not_receive", False, "not_holds"),
+    )
+]
+_REFERRED_VALUE_MODULE = _module(
+    [
+        ("one_person_maximum_allotment", "Money"),
+        ("has_live_in_medical_assistant", "Boolean"),
+    ],
+    {
+        "name": "medical_assistant_meal_allowable_amount",
+        "dtype": "Money",
+        "versions": [
+            {
+                "effective_from": "2026-08-01",
+                "formula": "one_person_maximum_allotment "
+                "if has_live_in_medical_assistant else 0",
+            }
+        ],
+    },
+)
+_REFERRED_VALUE_CASES = [
+    {
+        "name": name,
+        "period": "2026-08",
+        "input": {
+            "one_person_maximum_allotment": 298,
+            "has_live_in_medical_assistant": present,
+        },
+        "output": {"medical_assistant_meal_allowable_amount": expected},
+    }
+    for name, present, expected in (("present", True, 298), ("absent", False, 0))
+]
+
+
+@pytest.mark.parametrize(
+    ("candidate", "source", "cases"),
+    [
+        (_VERIFICATION_MODULE, VERIFY_SOURCE, _VERIFICATION_CASES),
+        (
+            _VERIFICATION_MODULE,
+            f"{VERIFY_SOURCE} {POINTER_SENTENCE}",
+            _VERIFICATION_CASES,
+        ),
+        (_REFERRED_VALUE_MODULE, REFERRED_VALUE_SOURCE, _REFERRED_VALUE_CASES),
+    ],
+    ids=["verification-duty", "pointer-sentence-without-output", "referred-value"],
+)
+def test_each_encoded_form_the_prompt_offers_passes_completeness(
+    candidate, source, cases
+):
+    assert find_deferred_output_issues(candidate) == []
+    assert _complete_source_issues(candidate, source, cases) == []

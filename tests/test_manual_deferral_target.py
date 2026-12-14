@@ -264,7 +264,9 @@ def test_manual_prompt_names_the_policies_anchor_and_no_invented_markers(tmp_pat
     prompt = _eval_prompt(tmp_path, f"{CORPUS}/block-10")
     assert "us-az:manuals/" not in prompt
     assert f"`{MODULE}/block-10/<marker>/<marker>#<name>`" in prompt
-    assert f"own target `{MODULE}/block-10#<name>`" in prompt
+    # The note offers no deferral at the module target: none is credited.
+    assert f"own target `{MODULE}/block-10#<name>`" not in prompt
+    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL in prompt
     assert "never invent a marker" in prompt
 
 
@@ -318,5 +320,8 @@ def test_form_prompt_names_the_policies_anchor_and_no_invented_markers(tmp_path)
     assert "`us-ks:policies/department-of-revenue/k-40es/<marker>/<marker>#<name>`" in (
         prompt
     )
-    assert "own target `us-ks:policies/department-of-revenue/k-40es#<name>`" in prompt
+    assert "own target `us-ks:policies/department-of-revenue/k-40es#<name>`" not in (
+        prompt
+    )
+    assert evals._MANUAL_OR_FORM_UNIT_NO_DEFERRAL in prompt
     assert "never invent a marker" in prompt
