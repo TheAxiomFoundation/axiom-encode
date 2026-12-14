@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import json
+import shutil
 import subprocess
+import sys
 import threading
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -816,6 +818,9 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
     github = "https://github.com/TheAxiomFoundation/rulespec-us.git"
     git(checkout, "remote", "set-url", "origin", github)
     git(checkout, "config", f"url.{origin}.insteadOf", github)
+    # The kit commits with the contributor's own git identity; CI has none.
+    git(checkout, "config", "user.name", "t")
+    git(checkout, "config", "user.email", "t@example.invalid")
     candidate_dir = tmp_path / "out"
     candidate_dir.mkdir()
     module = candidate_dir / "79-32-296.yaml"
@@ -868,16 +873,52 @@ def test_the_worklist_has_the_runner_columns(tmp_path: Path) -> None:
 
 FIXTURES = kit.RUNNER_DIR / "testing"
 
+# The runner puts each worker's TMPDIR under the per-user temp folder of
+# macOS, read with this call; elsewhere the runner refuses to start.
+GETCONF_CALL = (
+    'subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], '
+    "capture_output=True, text=True,\n"
+    "                             timeout=20, stdin=subprocess.DEVNULL)"
+    ".stdout.strip()"
+)
 
-def test_the_real_runner_with_the_fake_encoder(tmp_path: Path, clock: Clock) -> None:
+
+def runner_for_this_platform(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On macOS, the unchanged runner. Elsewhere (CI), a copy of it whose
+    per-user temp folder is a fresh folder under ``tmp_path``.
+
+    The runner and its copies are macOS-only by design; the copy changes
+    nothing else, and the replacement fails loudly if the runner changes.
+    """
+
+    if sys.platform == "darwin":
+        return
+    copy = tmp_path / "runner-copy"
+    shutil.copytree(kit.RUNNER_DIR, copy)
+    source = (copy / "runner_parallel.py").read_text()
+    assert source.count(GETCONF_CALL) == 1, "the runner's temp-folder call changed"
+    user_tmp = tmp_path / "user-tmp"
+    user_tmp.mkdir()
+    (copy / "runner_parallel.py").write_text(
+        source.replace(GETCONF_CALL, repr(str(user_tmp)))
+    )
+    monkeypatch.setattr(kit, "RUNNER_DIR", copy)
+
+
+def test_the_real_runner_with_the_fake_encoder(
+    tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """End to end: claim, the unchanged local runner, report. No model call.
 
     Worker 1 runs four units in order: clean, refused, a usage limit that
     repeats (the runner pauses, probes, then stops), and one that never
     starts. The clean unit becomes a candidate, the refused unit is blocked
     (one attempt), the limited unit is blocked (limit mid-attempt) and the
-    unstarted unit is released.
+    unstarted unit is released. Off macOS, see
+    :func:`runner_for_this_platform`.
     """
+
+    runner_for_this_platform(tmp_path, monkeypatch)
 
     policy = tmp_path / "rulespec"
     policy.mkdir()
