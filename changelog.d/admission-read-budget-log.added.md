@@ -1,1 +1,1 @@
-Log the anonymous GitHub budget (`x-ratelimit-remaining`, `x-ratelimit-reset`) after the first and the last read of each reviewed-PR admission, so every signing run log shows the budget it started with. The values are a log line only and change no admission result.
+Log the anonymous GitHub budget (`x-ratelimit-remaining`, `x-ratelimit-reset`) after the first and the last read of each reviewed-PR admission and revalidation, so every signing run log shows the budget it started with and what it left. The values are a log line only and change no admission result.

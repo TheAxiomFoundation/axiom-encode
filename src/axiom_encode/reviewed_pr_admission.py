@@ -215,16 +215,17 @@ _reset_waits.__dict__.setdefault("thread", None)
 # that will catch ``_ReadsRestart`` may wait and raise it.
 _decision_open = False
 
-# --- The budget at the first and the last read of an admission ----------------
+# --- The budget at the first and the last read of a decision -----------------
 #
 # A successful ``github_json`` read keeps the ``X-RateLimit-Remaining`` and
-# ``X-RateLimit-Reset`` text of its answer here (sanitized as in the retry
-# log line; None when the answer has neither header). An admission writes it
-# to stderr after its first read and after its last read, so every run log
-# shows the anonymous budget it started with and what it left. It is a log
-# line only: no admission check reads it. A read through an injected
-# ``fetch`` leaves it None, and nothing is written.
-_last_read_budget: tuple[str, str] | None = None
+# ``X-RateLimit-Reset`` text of its answer for its own thread (sanitized as in
+# the retry log line; nothing when the answer has neither header). An
+# admission and a revalidation each write it to stderr after their first read
+# and after their last read, so a run log shows the anonymous budget the run
+# started with and what its last decision left. It is a log line only: no
+# check reads it. A ``fetch`` that does not go through this copy's
+# ``github_json`` keeps nothing, and nothing is written.
+_read_budget = threading.local()
 _BUDGET_HEADERS: Final = ("X-RateLimit-Remaining", "X-RateLimit-Reset")
 
 
@@ -249,14 +250,18 @@ def _budget_text(headers: object) -> tuple[str, str] | None:
     return (values[0], values[1])
 
 
-def _log_admission_budget(label: str) -> None:
+def _forget_read_budget() -> None:
+    _read_budget.value = None
+
+
+def _log_read_budget(decision: str, label: str) -> None:
     """One stderr line with the budget of the read just taken, if known."""
-    global _last_read_budget
-    budget, _last_read_budget = _last_read_budget, None
+    budget = getattr(_read_budget, "value", None)
+    _read_budget.value = None
     if budget is None:
         return
     print(
-        f"GitHub admission budget at the {label} read: "
+        f"GitHub admission budget at the {label} read of the {decision}: "
         f"x-ratelimit-remaining={budget[0]} x-ratelimit-reset={budget[1]}",
         file=sys.stderr,
     )
@@ -397,12 +402,11 @@ def _log_retry_decision(
 
 
 def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
-    global _last_read_budget
     with opener.open(request, timeout=30) as response:
         if response.status != 200:
             raise AdmissionError("GitHub admission query did not succeed")
         raw = response.read(MAX_RESPONSE_BYTES + 1)
-        _last_read_budget = _budget_text(getattr(response, "headers", None))
+        _read_budget.value = _budget_text(getattr(response, "headers", None))
         return raw
 
 
@@ -1240,10 +1244,12 @@ def _revalidate_admission_once(
     if isinstance(selector, BatchPromotionSelector) is not batch:
         raise AdmissionError("invalid provisioned admission")
     root = "/repos/" + selector.repository
+    _forget_read_budget()
     run = _object(
         fetch(f"/repos/TheAxiomFoundation/axiom-encode/actions/runs/{selector.run_id}"),
         "protected run",
     )
+    _log_read_budget("revalidation", "first")
     if (
         run.get("status") != "in_progress"
         or run.get("head_sha") != payload["workflow_commit"]
@@ -1260,7 +1266,9 @@ def _revalidate_admission_once(
     pr = _object(fetch(pr_path), "PR")
     base, author_id = _pr_identity(pr, selector)
     main = _object(fetch(root + "/git/ref/heads/main"), "main ref")
+    _forget_read_budget()
     reviews = _pages(fetch, pr_path + "/reviews")
+    _log_read_budget("revalidation", "last")
     if basis == BASIS_OWNER_DISPATCH:
         # No approval to compare; the veto is still read live.
         _decisive_reviews(reviews)
@@ -1479,13 +1487,12 @@ def _verify_reviewed_pr_once(
     if batch:
         _require_batch_in_force(selector)
     units = selector.unit_selectors() if batch else (selector,)
-    global _last_read_budget
-    _last_read_budget = None
+    _forget_read_budget()
     run = _object(
         fetch(f"/repos/TheAxiomFoundation/axiom-encode/actions/runs/{selector.run_id}"),
         "protected run",
     )
-    _log_admission_budget("first")
+    _log_read_budget("admission", "first")
     if (
         str(run.get("id")) != selector.run_id
         or run.get("event") != "workflow_dispatch"
@@ -1641,9 +1648,9 @@ def _verify_reviewed_pr_once(
     after = _object(fetch(pr_path), "PR recheck")
     if _pr_identity(after, selector) != (base, author_id):
         raise AdmissionError("candidate PR moved during admission")
-    _last_read_budget = None
+    _forget_read_budget()
     reviews_again = _pages(fetch, pr_path + "/reviews")
-    _log_admission_budget("last")
+    _log_read_budget("admission", "last")
     if reviews_again != reviews:
         raise AdmissionError("candidate reviews changed during admission")
 
