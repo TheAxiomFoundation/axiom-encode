@@ -1875,6 +1875,33 @@ def _cfr_unit_identity(corpus_citation_path: str) -> tuple[str, str, str] | None
     )
 
 
+_CFR_TITLE_MARKER = re.compile(
+    r"\b(?P<title>\d+)\s+C\.?\s?F\.?\s?R\b|\btitle\s+(?P<word_title>\d+)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _cfr_section_sign_names_another_title(
+    text: str, end: int, *, unit_title: str
+) -> bool:
+    """Whether the clause after a section-sign citation names another CFR title.
+
+    The section sign borrows the unit's title, so it is not read when the rest
+    of its clause (up to `.`, `;` or a line end; a dot between digits does not
+    end it) names a title other than the unit's: `§ 999.9(b) of 8 CFR`,
+    `§ 999.9(b) (8 CFR)`, `§ 999.9(b) in title 8`.
+    """
+
+    tail = re.sub(r"(?<=\d)\.(?=\d)", " ", text[end:])
+    tail = re.sub(r"\bC\.\s?F\.\s?R\.", "CFR", tail)
+    tail = re.split(r"[.;\n]", tail, maxsplit=1)[0]
+    for marker in _CFR_TITLE_MARKER.finditer(tail):
+        named = marker.group("title") or marker.group("word_title")
+        if str(int(named)) != str(int(unit_title)):
+            return True
+    return False
+
+
 def _cfr_dependency_citations(
     text: str, *, unit_title: str | None
 ) -> tuple[_CfrCitation, ...]:
@@ -1893,6 +1920,13 @@ def _cfr_dependency_citations(
             groups = match.groupdict()
             title = groups.get("cfr_title") or unit_title
             if title is None:
+                continue
+            if (
+                pattern is _CFR_SECTION_SIGN_CITATION
+                and _cfr_section_sign_names_another_title(
+                    text, match.end(), unit_title=title
+                )
+            ):
                 continue
             fragments = tuple(
                 part.lower()

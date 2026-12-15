@@ -513,3 +513,17 @@ def test_negation_before_an_unread_citation_still_resets_the_link(
         f"defined in {citation}.\n"
     )
     assert not _bound(reason, source)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    ["of 8 CFR", "in 8 CFR", "of 8 C.F.R.", "of 8 CFR chapter I", ", 8 CFR", "(8 CFR)"],
+)
+def test_section_sign_with_another_cfr_title_in_its_clause_stays_refused(tail):
+    source = f"(2) The sponsor income is determined under § 999.9(b) {tail}.\n"
+    assert not _bound("Cannot be computed until § 999.9(b) is encoded.", source)
+
+
+def test_section_sign_with_the_units_own_title_in_its_clause_binds():
+    source = "(2) The sponsor income is determined under § 999.9(b) of 7 CFR.\n"
+    assert _bound("Cannot be computed until § 999.9(b) is encoded.", source)
