@@ -1812,11 +1812,17 @@ _CFR_DISPLAY_CITATION = re.compile(
     r"\b(?P<cfr_title>\d+)\s+C\.?\s?F\.?\s?R\.?\s*(?:§\s*)?"
     r"(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)" + _CFR_CITATION_TAIL + _CFR_CITATION_END
 )
+# The section sign takes the unit's title, so it is read only where no other
+# instrument can follow it: at the citation's end, or before `of this title`
+# (`chapter`, `subchapter`, `part`). `§ 999.9(b) of title 8` is not read.
 _CFR_SECTION_SIGN_CITATION = re.compile(
     r"(?<![§\w])§\s*(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
     + _CFR_CITATION_TAIL
     + _CFR_CITATION_END
+    + r"(?!\s*,?\s*of\s+(?!this\s+(?:title|chapter|subchapter|part)\b))"
 )
+# Any title reads the section-sign form where only a citation's span is used.
+_CFR_SPAN_ONLY_TITLE = "0"
 _CFR_PATH_CITATION = re.compile(
     r"(?<![A-Za-z0-9_:/-])us/regulation/(?P<cfr_title>\d+)/(?P<cfr_part>\d+)/"
     r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*+)"
@@ -12573,7 +12579,9 @@ def _source_reference_clause_bounds(
     """
 
     masked = list(source_scope_text)
-    for citation in _cfr_dependency_citations(source_scope_text, unit_title="0"):
+    for citation in _cfr_dependency_citations(
+        source_scope_text, unit_title=_CFR_SPAN_ONLY_TITLE
+    ):
         for position in range(citation.match.start(), citation.match.end()):
             if masked[position] in {".", ";"}:
                 masked[position] = " "
@@ -17309,7 +17317,9 @@ def _reason_clause_bounds(
         # section-sign form here: only the citation's span matters.
         *(
             citation.match
-            for citation in _cfr_dependency_citations(reason, unit_title="0")
+            for citation in _cfr_dependency_citations(
+                reason, unit_title=_CFR_SPAN_ONLY_TITLE
+            )
         ),
     ):
         for position in range(dependency.start(), dependency.end()):
@@ -17488,7 +17498,9 @@ def _reason_reference_introduction_is_bounded(bridge: str) -> bool:
         *_PRECISE_DEFERRAL_DEPENDENCY.finditer(bridge),
         *(
             citation.match
-            for citation in _cfr_dependency_citations(bridge, unit_title="0")
+            for citation in _cfr_dependency_citations(
+                bridge, unit_title=_CFR_SPAN_ONLY_TITLE
+            )
         ),
     )
     if not dependencies:

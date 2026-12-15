@@ -419,3 +419,14 @@ def test_paragraph_range_in_the_source_binds_its_first_paragraph_only():
 def test_range_with_fragments_in_the_source_stays_refused(reason, source):
     # A shorter fragment tail must not dodge the range guard.
     assert not _bound(reason, source)
+
+
+def test_section_sign_of_another_title_stays_refused():
+    source = "(2) The sponsor income is determined under § 999.9(b) of title 8.\n"
+    assert not _bound("Cannot be computed until 7 CFR 999.9(b) is encoded.", source)
+    assert not _bound("Cannot be computed until § 999.9(b) is encoded.", source)
+
+
+def test_section_sign_of_this_chapter_binds():
+    source = "(2) The sponsor income is determined under § 999.9(b) of this chapter.\n"
+    assert _bound("Cannot be computed until 7 CFR 999.9(b) is encoded.", source)
