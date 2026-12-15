@@ -41491,31 +41491,9 @@ def _is_concessive_condition_cue(
     source_text: str,
     match: re.Match[str],
 ) -> bool:
-    """Exclude ``auch wenn`` / ``even if`` clauses that preserve the rule.
+    """Exclude ``auch wenn`` / ``even if`` clauses that preserve the rule."""
 
-    ``notwithstanding that <clause>`` (or ``notwithstanding the fact that``)
-    is the same concession: the rule holds although the clause is true. The
-    clause must open with a subject word from a closed function-word class
-    (a determiner or a personal pronoun), so the demonstrative "that"
-    ("notwithstanding that paragraph", "notwithstanding that, ...") stays an
-    override.
-    ``notwithstanding`` before a provision or a noun phrase
-    ("notwithstanding section 5", "notwithstanding any other provision")
-    is an override and keeps its cue.
-    """
-
-    cue = match.group(0).strip().lower()
-    if cue == "notwithstanding":
-        return (
-            re.match(
-                r"\s+(?:the\s+fact\s+that\b|that\s+(?:the|a|an|any|each|every|"
-                r"no|such|some|all|he|she|it|they|we|you|there)\b(?!\s*,))",
-                source_text[match.end() : match.end() + 40],
-                flags=re.IGNORECASE,
-            )
-            is not None
-        )
-    if cue not in {"wenn", "if"}:
+    if match.group(0).strip().lower() not in {"wenn", "if"}:
         return False
     prefix = source_text[max(0, match.start() - 16) : match.start()]
     return (

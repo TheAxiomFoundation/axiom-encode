@@ -1,9 +1,7 @@
 """Text that states no condition does not open an exception-pair obligation.
 
-Three closed grammatical forms carry a cue word but state no condition:
+Two closed grammatical forms carry a cue word but state no condition:
 
-- a concession, ``notwithstanding that <clause>``: the rule holds although
-  the clause is true, as with "even if";
 - an imperative cross-reference pointer, "See EXCEPTIONS on previous page.";
 - a modal "be subject to" predicate that ends its sentence with the outcome
   itself ("may be subject to a sanction.", "shall not be subject to judicial
@@ -36,10 +34,6 @@ def _cues(text: str) -> list[str]:
 @pytest.mark.parametrize(
     "text",
     [
-        "Nothing in this section shall be construed as requiring coverage, "
-        "notwithstanding that any benchmark package includes coverage.",
-        "The agency shall pay the benefit notwithstanding the fact that the "
-        "household moved.",
         "See EXCEPTIONS on previous page.",
         "See also exceptions on the next page.",
         "SEE EXCEPTIONS ON PREVIOUS PAGE.",
@@ -71,6 +65,14 @@ def test_text_that_states_no_condition_has_no_cue(text):
         ("Notwithstanding section 5, the household is eligible.", ["notwithstanding"]),
         (
             "Notwithstanding any other provision of law, the household is eligible.",
+            ["notwithstanding"],
+        ),
+        # "notwithstanding that <clause>" keeps its cue: the clause can state
+        # the case the rule overrides ("A child shall not be considered
+        # described in (1)(C) notwithstanding that the child is covered ...").
+        (
+            "Nothing in this section shall be construed as requiring coverage, "
+            "notwithstanding that any benchmark package includes coverage.",
             ["notwithstanding"],
         ),
         # The demonstrative "that" after "notwithstanding" is an override.
@@ -188,14 +190,6 @@ def _case(inputs: dict, output: bool) -> dict:
         "input": {f"{MODULE}#input.{key}": value for key, value in inputs.items()},
         "output": {f"{MODULE}#coverage_required": output},
     }
-
-
-def test_concession_does_not_demand_a_pair():
-    source = (
-        "Nothing in this section shall be construed as requiring coverage, "
-        "notwithstanding that any benchmark package includes coverage."
-    )
-    assert _findings(source, "false", {}, [_case({}, False)]) == ()
 
 
 def test_unless_in_a_rule_of_construction_still_needs_a_pair():
