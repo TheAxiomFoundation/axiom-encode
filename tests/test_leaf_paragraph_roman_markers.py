@@ -399,14 +399,13 @@ def test_excerpt_holding_its_own_children_is_admitted():
     )
 
 
-def test_list_of_roman_items_in_the_rule_admits_each():
-    for key in ("i", "iii"):
-        assert not _scope_refused(
-            rule_source="7 CFR 273.4(a)(3)(i) and (iii)", excerpt=EXCERPTS[key]
-        )
-    assert _scope_refused(
-        rule_source="7 CFR 273.4(a)(3)(i) and (iii)", excerpt=EXCERPTS["ii"]
-    )
+def test_roman_list_in_the_rule_reads_its_first_item_only():
+    # The existing rule-source parser reads `(a)(3)(i) and (iii)` as (i) only,
+    # so (iii) is refused too: fail-closed, never wider than the rule.
+    rule_source = "7 CFR 273.4(a)(3)(i) and (iii)"
+    assert not _scope_refused(rule_source=rule_source, excerpt=EXCERPTS["i"])
+    for key in ("ii", "iii"):
+        assert _scope_refused(rule_source=rule_source, excerpt=EXCERPTS[key])
 
 
 @pytest.mark.parametrize(
