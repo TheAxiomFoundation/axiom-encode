@@ -14037,17 +14037,26 @@ def _manual_or_form_unit_deferral_note(corpus_citation_path: str | None) -> str:
     record, post, request, refer, notify, or monitor: it is not an
     entitlement rule. As for any administrative duty, cite it in the
     `source:` of the rule whose condition it governs, or keep it in
-    `module.summary`; do not make it an output. A rule about the entitlement,
-    amount, or status of the household or a person that the source states
-    inside a worker instruction, such as an instruction to determine that a
-    reduction applies or to compute an amount or a share when stated
-    conditions hold, is still a rule: encode it from the conditions and
-    values that the source states;
+    `module.summary`; do not make it an output. A number that the duty
+    states, such as a deadline in days, is still a `kind: parameter` rule
+    with that value; no formula needs to read it;
+  - a rule about the entitlement, amount, or status of the household or a
+    person that the source states inside a worker instruction: it is still a
+    rule. Such instructions include to count, exclude, deduct, or budget an
+    amount, to deny, approve, or close, to determine that a reduction
+    applies, and to compute an amount or a share when stated conditions
+    hold. When the source makes verification, or its absence, change
+    eligibility or an amount (for example, an expense that is not verified
+    is not allowed), that consequence is a rule. Encode it from the
+    conditions and values that the source states;
   - the facts of a worked example, such as a named or sample person and the
     example's own amounts: test material for the companion tests, never a
-    rule or an input that a formula reads. When numeric recall needs a named
-    scalar for a number of the example, use a `kind: parameter` whose name
-    starts with `example_` and that no formula reads;
+    rule or an input that a formula reads. A method of computation that the
+    example shows, and that the unit states nowhere else, is still a rule:
+    encode it with inputs. Name each number of the example in a
+    `kind: parameter` that states one value, whose name starts with
+    `example_`, and that no formula reads; give it only a short `source:`
+    locator, with no excerpt that quotes the example's sentence;
   - a sentence that only refers to another section (such as `See X for ...`)
     and states no condition, value, or computation: no output and no
     deferral; when it has a printed marker, cite that branch in the `source:`
@@ -14108,10 +14117,12 @@ _MANUAL_OR_FORM_UNIT_NO_CREDIT = "No deferral is credited in a manual or form un
 _MANUAL_OR_FORM_UNIT_DUTY_NOT_OUTPUT = (
     "A duty of the agency or the worker (verify, document, contact, record, "
     "notify, and similar) is not an output: cite it in the `source:` of the "
-    "rule whose condition it governs, or keep it in `module.summary`. A rule "
+    "rule whose condition it governs, or keep it in `module.summary`; a "
+    "number that the duty states is still a `kind: parameter` rule. A rule "
     "about the entitlement, amount, or status of the household or a person "
-    "that the source states inside a worker instruction is still a rule. The "
-    "facts of a worked example are test material, not rules."
+    "that the source states inside a worker instruction is still a rule, and "
+    "so is a consequence of verification, or its absence, for eligibility or "
+    "an amount. The facts of a worked example are test material, not rules."
 )
 _MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL = (
     "Remove the deferral with an item that contains only `output: <existing "
@@ -14200,9 +14211,10 @@ def _format_branch_coverage_plan(
   branch through `source:`. For a value or determination that the branch
   takes from another provision, follow the manual or form unit rule below. A
   purpose, basis, or heading leaf is covered by citing it in the `source:` of
-  the rule that consumes it, and so is a branch that states only a duty of
-  the agency or the worker (see the manual or form unit rule below). Return
-  only when every listed branch is encoded or covered that way.
+  the rule that consumes it. A branch that states only a duty of the agency
+  or the worker is covered by citing it in the `source:` of the rule whose
+  condition it governs (see the manual or form unit rule below). Return only
+  when every listed branch is encoded or covered that way.
 """
     return f"""- Branch coverage plan: before writing YAML, list every structural branch
   marker in `./source.txt` (for example `(1)`, `(A)`, `(i)`) and decide ENCODE
@@ -14250,9 +14262,11 @@ def _format_completeness_repair_guidance(
   here; a new deferral, a moved deferral, or a reworded reason is not.
 - A branch that states only a duty of the agency or the worker is covered by
   citing it in the `source:` of the rule whose condition it governs; do not
-  make the duty an output. A rule about the entitlement, amount, or status of
+  make the duty an output. A number that the duty states is still a
+  `kind: parameter` rule. A rule about the entitlement, amount, or status of
   the household or a person that a worker instruction states is still a rule
-  to encode.
+  to encode, and so is a consequence of verification, or its absence, for
+  eligibility or an amount.
 """
         deferral_rules = """- In a manual or form unit, no `module.deferred_outputs` entry gets coverage
   credit, and no deferral ground applies: do not keep or add a deferral, and

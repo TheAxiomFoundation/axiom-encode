@@ -8,7 +8,7 @@ roots. The generation prompt still told such a unit to defer an unmarked
 paragraph at the module target with its sentence quoted in `reason`, so an
 encoder that followed it was refused. The prompt now offers no deferral for
 these units and names the encoded forms instead; these tests pin the prompt
-and the validator together. A duty of the agency or the worker is no output:
+and the validator together. A duty of the agency or the worker is not an output:
 it is cited in the `source:` of the rule whose condition it governs, as the
 older administrative-text rules say, so a unit that states only such a duty
 ends unproven instead of clean. All source texts are synthetic.
@@ -166,7 +166,8 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         "This replaces every DEFER ground and deferral alternative elsewhere",
         "including the deferral form of the cross-reference rules. Use these "
         "forms instead:",
-        "and so is a branch that states only a duty of the agency or the worker",
+        "A branch that states only a duty of the agency or the worker is covered "
+        "by citing it in the `source:` of the rule whose condition it governs",
         "a value or determination that the source text names but does not "
         "state, and takes from another section, page, or chart",
         "otherwise declare it as a local input of the rule that uses it, named "
@@ -178,14 +179,24 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         "entitlement rule",
         "cite it in the `source:` of the rule whose condition it governs, or "
         "keep it in `module.summary`; do not make it an output",
-        "inside a worker instruction, such as an instruction to determine that "
-        "a reduction applies or to compute an amount or a share when stated "
-        "conditions hold, is still a rule",
+        "A number that the duty states, such as a deadline in days, is still a "
+        "`kind: parameter` rule with that value; no formula needs to read it",
+        "inside a worker instruction: it is still a rule. Such instructions "
+        "include to count, exclude, deduct, or budget an amount, to deny, "
+        "approve, or close, to determine that a reduction applies, and to "
+        "compute an amount or a share when stated conditions hold",
+        "When the source makes verification, or its absence, change eligibility "
+        "or an amount (for example, an expense that is not verified is not "
+        "allowed), that consequence is a rule",
         "the facts of a worked example, such as a named or sample person and "
         "the example's own amounts: test material for the companion tests, "
         "never a rule or an input that a formula reads",
-        "use a `kind: parameter` whose name starts with `example_` and that no "
-        "formula reads",
+        "A method of computation that the example shows, and that the unit "
+        "states nowhere else, is still a rule: encode it with inputs",
+        "Name each number of the example in a `kind: parameter` that states one "
+        "value, whose name starts with `example_`, and that no formula reads; "
+        "give it only a short `source:` locator, with no excerpt that quotes the "
+        "example's sentence",
         "(such as `See X for ...`) and states no condition, value, or "
         "computation: no output and no deferral; when it has a printed marker, "
         "cite that branch in the `source:` of the rule it relates to",
@@ -664,10 +675,17 @@ def test_statute_and_regulation_prompts_carry_no_staff_duty_text(tmp_path, citat
         assert text not in _flat(prompt)
 
 
-def test_the_note_keeps_the_administrative_text_rules():
-    """The older summary-only rule is in the same prompt, and the note no
-    longer overrides it."""
+def test_the_note_keeps_the_administrative_text_rules(tmp_path):
+    """The older summary-only and pass-through rules are in the same manual
+    prompt, and the note no longer overrides them."""
 
+    prompt = _flat(_eval_prompt(tmp_path, MANUAL))
+    assert (
+        "If `./source.txt` is a broad application, furnishing, administrative "
+        "duty, or purpose clause without a computable policy condition, "
+        "preserve it in `module.summary`" in prompt
+    )
+    assert "Do not encode a pure pass-through rule" in prompt
     note = _flat(evals._manual_or_form_unit_deferral_note(MANUAL))
     assert "As for any administrative duty" in note
     assert "summary-only" not in note
@@ -688,6 +706,8 @@ def test_the_manual_retry_guidance_says_a_duty_is_no_output():
         "governs; do not make the duty an output." in retry
     )
     assert "that a worker instruction states is still a rule to encode" in retry
+    assert "A number that the duty states is still a `kind: parameter` rule" in retry
+    assert "a consequence of verification, or its absence" in retry
     statute = evals._format_completeness_repair_guidance("us:statutes/26/24/c")
     assert "duty of the agency or the worker" not in statute
 
@@ -792,3 +812,51 @@ def test_a_worked_example_goes_in_tests_and_unread_example_parameters():
         for issue in _complete_source_issues(without, EXAMPLE_SOURCE, _EXAMPLE_CASES)
     ]
     assert checks == ["complete-source-unit:numeric-recall/value-unnamed"] * 2
+
+
+DEADLINE_DUTY_SOURCE = (
+    "When the budgetary unit reports a change, the worker must verify the "
+    "change within 10 days."
+)
+
+
+def test_a_number_in_a_duty_stays_a_parameter():
+    """A duty that prints a number: an empty module fails numeric recall, and
+    the form the note names (a parameter for the number, no output for the
+    duty) passes."""
+
+    empty = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": MANUAL},
+            },
+            "rules": [],
+        }
+    )
+    checks = [
+        issue.check
+        for issue in _complete_source_issues(empty, DEADLINE_DUTY_SOURCE, [])
+    ]
+    assert "complete-source-unit:numeric-recall/value-unnamed" in checks
+    parameter_only = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": MANUAL},
+            },
+            "rules": [
+                {
+                    "name": "change_verification_deadline_days",
+                    "kind": "parameter",
+                    "dtype": "Integer",
+                    "source": "Arizona DES FAA5, block 20",
+                    "versions": [{"effective_from": "2026-08-01", "formula": "10"}],
+                }
+            ],
+        },
+        sort_keys=False,
+    )
+    assert _complete_source_issues(parameter_only, DEADLINE_DUTY_SOURCE, []) == []
