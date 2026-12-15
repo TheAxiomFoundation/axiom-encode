@@ -1,3 +1,42 @@
+## 0.2.2445
+
+- Report concept registry errors before calling the model (#2559)
+- Reject malformed grid and disposition judge answers (#2560)
+
+## 0.2.2444
+
+- Reject malformed findings in the statutory fidelity referee (#2553)
+
+## 0.2.2443
+
+- Quote EncodeBench suite names that YAML would misread (#2555)
+- Require a boolean for producer_missing in the concept registry (#2554)
+
+## 0.2.2442
+
+- Distinguish booleans from numbers in drift reports (#2552)
+
+## 0.2.2441
+
+- Use Receipt 0.7.0 for apply manifest checks (#2550)
+- Keep exception fields hidden on plain objects in the environment guard (#2549)
+- Test calibration with missing reviews and zero checklist items (#2548)
+- Test the citation deferred-output repair passes to the outline recognizer (#2547)
+
+## 0.2.2440
+
+- Run PR linkage and Validation effect under pull_request (GitHub blocks pull_request_target) (#2449)
+- Numeric recall: discharge proven list ordinals, register notes and section labels; a dash between digits is not a minus sign (#2534)
+
+## 0.2.2439
+
+- Add a staged one-time re-pin allowance: fingerprint, admit and change check for one named manifest (#2531)
+- Stop Codex exec with SIGINT before falling back to SIGKILL (#2530)
+
+## 0.2.2438
+
+- Show the compile error; refuse imports of a module that does not load or of the unit's own ancestor (#2519)
+
 ## 0.2.2437
 
 - Carry a source attestation to a successor corpus file when unit, input and text digests are identical (#2529)
