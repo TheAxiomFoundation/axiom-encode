@@ -141,6 +141,7 @@ def test_a_person_subject_next_to_plural_households_is_mixed(text):
         "Budgetary units' members who are elderly are eligible.",
         "Households’ members who are elderly are eligible.",
         "The household's members who are elderly are eligible.",
+        "Budgetary unit\u2019s members who are elderly are eligible.",
     ],
 )
 def test_a_possessive_before_members_is_not_a_unit_subject(text):
@@ -166,3 +167,20 @@ def test_a_possessive_before_members_is_not_a_unit_subject(text):
 def test_two_plural_unit_kinds_stay_mixed(text, entity):
     assert v._classify_source_unit_entity(text) is None
     assert v.find_source_scope_consistency_issues(document(text, entity)) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Members of households that receive cash aid are eligible.",
+        "Individuals in households that receive cash aid are eligible.",
+        "Residents of households with income below the standard are eligible.",
+        "Members of the household that receive cash aid are eligible.",
+        "Individuals in the budgetary unit are eligible.",
+    ],
+)
+def test_a_person_noun_qualified_by_the_unit_is_mixed(text):
+    # A bare plural person noun heads the sentence; the unit noun only
+    # qualifies it, so a Person rule on it is not refused.
+    assert v._classify_source_scope(text) is None
+    assert v.find_source_scope_consistency_issues(document(text, "Person")) == []

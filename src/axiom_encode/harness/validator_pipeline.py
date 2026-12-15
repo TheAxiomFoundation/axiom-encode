@@ -25081,7 +25081,7 @@ _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
 # The unit noun, singular or plural: "Budgetary units ... are eligible" states
 # the same unit scope as "The budgetary unit is eligible".
 # A possessive before "members" (`households' members`) names the members.
-_UNIT_POSSESSIVE = r"(?:['’]s|s?['’])?"
+_UNIT_POSSESSIVE = r"(?:['’]s?)?"
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
     rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|"
     rf"\bbudgetary\s+units?\b(?!{_UNIT_POSSESSIVE}\s+(?:members?|participants?)\b))"
@@ -25232,7 +25232,12 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"|"
     r"\b(?:individuals?|persons?|clients?|participants?|recipients?)\b"
     r"[\s\S]{0,80}\b(?:resid(?:e|es|ing)|liv(?:e|es|ing))\s+with\s+"
-    r"(?:(?:a|the)\s+)?household\b",
+    r"(?:(?:a|the)\s+)?household\b"
+    # A bare person noun that heads the sentence and is qualified by the unit
+    # ("Members of households that ...", "Individuals in the budgetary unit").
+    r"|"
+    r"\b(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
+    r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
