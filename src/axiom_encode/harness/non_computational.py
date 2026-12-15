@@ -30,9 +30,11 @@ one sentence outside the grammar has no proof.
     Alabama Administrative Code website notice about quarterly versions.
 ``navigation_list``
     one pointer lead-in line (``See the following for more information on
-    allowable expenses:``) and two or more bulleted items, each a title that
-    names a sibling unit: every word of the item is in the corpus heading of
-    one other unit under the same parent in the bound release.
+    allowable expenses:``) and two or more distinct bulleted items, each a
+    title that names a sibling unit: the item's words are the corpus heading,
+    or its leading words, of one other unit under the same parent in the
+    bound release. Each word of the lead-in's topic, apart from articles and
+    prepositions, is in the unit's or a sibling's corpus heading.
 
 The unit heading comes from the bound corpus release, never from the model.
 A title has no sentence boundary and no number outside a date, a year or a
@@ -381,10 +383,12 @@ _FORMS = (_blank_page, _reference_list, _document_header, _authority_note)
 # A navigation list: one pointer lead-in, then bulleted titles of sibling
 # units. The lead-in is a fixed frame around a title slot; it states no
 # condition and no value.
+# The lead-in's topic: plain title words only, no number, date, year or code.
+_NAVIGATION_TOPIC = rf"{_TITLE_WORD}(?:,?[ ]{_TITLE_WORD}){{0,15}}"
 _NAVIGATION_LEAD_IN = re.compile(
     r"See (?:any of )?the following(?: (?:sections|topics|pages|links))? for "
     r"(?:more|additional|further) information"
-    rf"(?: (?:on|about|regarding) {_TITLE})?:"
+    rf"(?: (?:on|about|regarding) (?P<topic>{_NAVIGATION_TOPIC}))?:"
 )
 _NAVIGATION_ITEM_LINE = re.compile(
     rf"[ \t]*[{_BULLET_MARKERS}][ \t]*(?P<item>[^{_BULLET_MARKERS}]+)"
@@ -393,29 +397,44 @@ _NAVIGATION_ITEM = re.compile(_TITLE)
 # The conjunction inside a compound title (`Gas and Propane` for `Gas or
 # Propane`) is a join, not a word of the title.
 _TITLE_JOINS = frozenset({"and", "or"})
+# The articles and prepositions a topic phrase may add to heading words
+# (`the allowable expenses for NA`).
+_TOPIC_FUNCTION_WORDS = frozenset({"the", "a", "an", "for", "of", "on", "in", "to"})
 
 SiblingHeadings = Sequence[str] | Callable[[], Sequence[str]] | None
 
 
-def _title_words(text: str) -> frozenset[str]:
-    return frozenset(_words(text) - _TITLE_JOINS)
+def _ordered_title_words(text: str) -> tuple[str, ...]:
+    return tuple(
+        word.casefold()
+        for word in re.findall(r"[A-Za-z0-9]+", text)
+        if word.casefold() not in _TITLE_JOINS
+    )
+
+
+def _singular(word: str) -> str:
+    return word[:-1] if len(word) > 3 and word.endswith("s") else word
 
 
 def _navigation_list(
-    text: str, sibling_headings: SiblingHeadings
+    text: str, heading: str | None, sibling_headings: SiblingHeadings
 ) -> NonComputationalProof | None:
     lines = [line for line in text.splitlines() if line.strip()]
-    if len(lines) < 3 or not _NAVIGATION_LEAD_IN.fullmatch(_normalized(lines[0])):
+    if len(lines) < 3:
         return None
-    items: list[str] = []
+    lead_in = _NAVIGATION_LEAD_IN.fullmatch(_normalized(lines[0]))
+    if lead_in is None:
+        return None
+    items: list[tuple[str, ...]] = []
     for line in lines[1:]:
         match = _NAVIGATION_ITEM_LINE.fullmatch(line)
         if match is None:
             return None
         item = _normalized(match.group("item"))
-        if not _NAVIGATION_ITEM.fullmatch(item):
+        words = _ordered_title_words(item)
+        if not _NAVIGATION_ITEM.fullmatch(item) or not words or words in items:
             return None
-        items.append(item)
+        items.append(words)
     # The text alone is not the proof: each item must name a sibling unit.
     # Loaded only now, from the bound release, so a unit that is not this
     # shape never reads its siblings.
@@ -423,11 +442,32 @@ def _navigation_list(
     if not siblings:
         return None
     sibling_words = [
-        words for words in (_title_words(heading) for heading in siblings) if words
+        words for words in (_ordered_title_words(name) for name in siblings) if words
     ]
-    for item in items:
-        words = _title_words(item)
-        if not words or not any(words <= heading for heading in sibling_words):
+    # An item is a sibling heading or its leading words, in order
+    # (`Energy Assistance` for `Energy Assistance Utility Expense`).
+    for words in items:
+        if not any(
+            heading_words[: len(words)] == words for heading_words in sibling_words
+        ):
+            return None
+    # The topic names nothing the release does not: each of its words, apart
+    # from articles and prepositions, is in the unit's or a sibling's heading.
+    topic = lead_in.group("topic")
+    if topic is not None:
+        known = {
+            _singular(word)
+            for name in (heading or "", *siblings)
+            for word in _ordered_title_words(name)
+        }
+        if (
+            not {
+                _singular(word)
+                for word in _ordered_title_words(topic)
+                if word not in _TOPIC_FUNCTION_WORDS
+            }
+            <= known
+        ):
             return None
     return NonComputationalProof("navigation_list", len(items))
 
@@ -462,7 +502,7 @@ def prove_non_computational(
         proof = form(text, heading or None)
         if proof is not None:
             return proof
-    return _navigation_list(text, sibling_headings)
+    return _navigation_list(text, heading or None, sibling_headings)
 
 
 def corpus_unit_heading(corpus_citation_path: str, release: object) -> str | None:
@@ -507,8 +547,12 @@ def corpus_sibling_headings(
         return ()
     parent = path.rpartition("/")[0]
     try:
+        # Containers too: a sibling section's heading is release metadata.
         rows = iter_active_local_corpus_rows(
-            release, jurisdiction=parts[0], document_class=parts[1]
+            release,
+            jurisdiction=parts[0],
+            document_class=parts[1],
+            include_bodyless=True,
         )
         return tuple(
             record.heading.strip()

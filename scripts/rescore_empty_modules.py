@@ -15,13 +15,15 @@ RUNS_DIR holds one folder per unit (the citation with `/` as `-`) with the
 attempt's `rejected/` or `generated/` module and its
 `generated/_eval_workspaces/*/*/workspace/source.txt`. `--headings` is a JSON
 object mapping a citation path to `{"h": <corpus heading>}` (the queue's corpus
-index); without it only blank pages can be proven.
+index); without it only blank pages can be proven. The headings of a unit's
+siblings (the other paths under the same parent) prove a navigation list.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import hashlib
 import json
 import sys
@@ -41,6 +43,19 @@ def _module_for(unit_dir: Path, sha256: str | None) -> Path | None:
             if sha256 and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
                 return path
     return None
+
+
+def _sibling_headings(citation: str, headings: dict) -> tuple[str, ...]:
+    parent = citation.rpartition("/")[0]
+    return tuple(
+        value["h"]
+        for path, value in sorted(headings.items())
+        if path != citation
+        and path.rpartition("/")[0] == parent
+        and isinstance(value, dict)
+        and isinstance(value.get("h"), str)
+        and value["h"].strip()
+    )
 
 
 def rescore(records: Path, runs: Path, headings: dict) -> dict:
@@ -71,6 +86,7 @@ def rescore(records: Path, runs: Path, headings: dict) -> dict:
             recorded_pass=recorded_pass,
             corpus_citation_path=citation,
             unit_heading=(headings.get(citation) or {}).get("h"),
+            sibling_headings=functools.partial(_sibling_headings, citation, headings),
         )
         counts[outcome] += 1
         if recorded_pass and outcome != "pass":

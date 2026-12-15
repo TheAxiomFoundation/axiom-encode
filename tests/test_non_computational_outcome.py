@@ -593,6 +593,30 @@ def test_a_navigation_list_of_sibling_titles_is_proven(source):
             "See the following for more information:\n\n\u25cf Rent",
         ),
         (
+            "a lead-in topic that states a condition",
+            NAVIGATION.replace(
+                "the allowable shelter costs",
+                "households that are ineligible when gross income exceeds the limit",
+            ),
+        ),
+        (
+            "a lead-in topic with a date and a year",
+            NAVIGATION.replace("the allowable shelter costs", "01/01/2024 2024"),
+        ),
+        (
+            "a lead-in topic word that no heading has",
+            NAVIGATION.replace("allowable shelter costs", "excluded shelter costs"),
+        ),
+        (
+            "an item from the middle of a sibling heading",
+            NAVIGATION.replace("Repairs", "Maintenance"),
+        ),
+        (
+            "an item that reorders a sibling heading",
+            NAVIGATION.replace("Property Taxes", "Taxes Property"),
+        ),
+        ("a duplicate item", NAVIGATION + "\n\n\u25cf Rent"),
+        (
             "a second list that states rules",
             NAVIGATION + "\n\nAny of the following costs are not allowable:\n\n"
             "\u25cf Late fees paid by the participant",
@@ -686,7 +710,10 @@ def test_gate_refuses_an_empty_claim_for_a_list_that_is_not_navigation(
     assert expected <= _checks(analysis), _checks(analysis)
 
 
-def test_sibling_headings_come_from_the_units_under_the_same_parent(tmp_path):
+def test_sibling_headings_come_from_the_units_under_the_same_parent(
+    tmp_path, monkeypatch
+):
+    from axiom_encode import corpus_resolver
     from axiom_encode.harness.non_computational import corpus_sibling_headings
     from tests.test_corpus_resolver import _release, _write_rows, _write_selector
 
@@ -702,6 +729,13 @@ def test_sibling_headings_come_from_the_units_under_the_same_parent(tmp_path):
         {"citation_path": f"{parent}/block-1", "heading": "Rent", "body": "a"},
         {"citation_path": f"{parent}/block-2", "heading": "Own unit", "body": "b"},
         {"citation_path": f"{parent}/block-3", "heading": "Repairs", "body": "c"},
+        # A container sibling: its heading counts, its child does not.
+        {"citation_path": f"{parent}/section-9", "heading": "Utilities", "body": None},
+        {
+            "citation_path": f"{parent}/section-9/block-1",
+            "heading": "Water",
+            "body": "e",
+        },
         {"citation_path": f"{other}/block-1", "heading": "Dental Care", "body": "d"},
     ]
     _write_rows(
@@ -714,9 +748,16 @@ def test_sibling_headings_come_from_the_units_under_the_same_parent(tmp_path):
     assert corpus_sibling_headings(f"{parent}/block-2", release) == (
         "Rent",
         "Repairs",
+        "Utilities",
     )
     assert corpus_sibling_headings(f"{parent}/block-2", None) == ()
     assert corpus_sibling_headings("", release) == ()
+
+    def unreadable(*args, **kwargs):
+        raise corpus_resolver.CorpusResolutionError("unreadable bucket")
+
+    monkeypatch.setattr(corpus_resolver, "iter_active_local_corpus_rows", unreadable)
+    assert corpus_sibling_headings(f"{parent}/block-2", release) == ()
 
 
 # -- eval result and encode outcome --------------------------------------------
