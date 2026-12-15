@@ -41254,6 +41254,8 @@ def _source_exception_or_applicability_matches(
         )
         if match.span() != header_cue
         and not _is_concessive_condition_cue(source_text, match)
+        and not _is_cross_reference_pointer_cue(source_text, match)
+        and not _is_subject_to_predicate_consequence(source_text, match)
         and not _is_english_verb_falls(match)
         and not _is_uk_reference_title_cue(source_text, match)
         and not _is_coordinated_parenthetical_if_any_cue(
@@ -41373,13 +41375,113 @@ def _is_coordinated_parenthetical_if_any_cue(
     return True
 
 
+def _is_cross_reference_pointer_cue(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Exclude the noun "exceptions" in an imperative "See ..." pointer.
+
+    "See EXCEPTIONS on previous page." points the reader to exceptions
+    stated elsewhere; the sentence states no condition. Only the plural noun
+    in a sentence that opens with the imperative "See" (or "See also") and
+    has no other verb qualifies; "except", "except that" and "exception to"
+    keep their cue.
+    """
+
+    if source_text[match.start() : match.end() + 1].lower() != "exceptions":
+        return False
+    sentence_start = max(
+        (source_text.rfind(mark, 0, match.start()) for mark in ".;:\n"),
+        default=-1,
+    )
+    sentence_end_match = re.compile(r"[.;:\n]").search(source_text, match.end())
+    sentence_end = (
+        sentence_end_match.start() if sentence_end_match else len(source_text)
+    )
+    sentence = source_text[sentence_start + 1 : sentence_end]
+    return (
+        re.fullmatch(
+            r"\s*See\s+(?:also\s+)?(?:the\s+)?[A-Za-z]+"
+            r"(?:\s+(?:on|in|at|under|for)\s+(?:the\s+)?[A-Za-z0-9 ]{1,40})?\s*",
+            sentence,
+        )
+        is not None
+    )
+
+
+# A modal "be subject to" predicate that ends its sentence with the outcome
+# itself: "may be subject to a sanction.", "shall not be subject to
+# administrative or judicial review.". The object has no determiner that
+# points back, no number (digits or a numeral word), no section mark and no
+# parenthesized label, so it cannot name another rule or a limit ("subject to
+# the limit in (b)", "subject to paragraph (c)", "subject to a limit of $500",
+# "subject to more than one program" keep their cue). A "subject to" without a
+# modal before "be" states a status that can be a condition ("while the alien
+# is subject to deeming", "if an individual is subject to E&T") and keeps its
+# cue. The word lists are closed grammatical classes: the English modal
+# auxiliaries, the pointing determiners and pronouns, and the numerals.
+_SUBJECT_TO_PREDICATE_LEAD = re.compile(
+    r"\b(?:shall|may|must|will|would|should|can|could|might)\s+(?:not\s+)?be\s+$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_REFERENCE_OBJECT = re.compile(
+    r"\b(?:the|this|that|these|those|such|its|their|his|her|which|whose|"
+    r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"hundred|thousand|first|second|third)\b|\d|§|\(",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_subject_to_predicate_consequence(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Whether a "subject to" cue is the modal predicate that states the outcome."""
+
+    if not re.fullmatch(r"subject\s+to", match.group(0), flags=re.IGNORECASE):
+        return False
+    if (
+        _SUBJECT_TO_PREDICATE_LEAD.search(
+            source_text[max(0, match.start() - 40) : match.start()]
+        )
+        is None
+    ):
+        return False
+    sentence_end = re.compile(r"[.;:!?](?:\s|$)|$").search(source_text, match.end())
+    phrase = source_text[match.end() : sentence_end.start()]
+    # The object runs to the end of the sentence: any comma or further clause
+    # may carry a condition or a reference, so the cue stays.
+    if not phrase.strip() or re.search(r"[,\n]", phrase):
+        return False
+    if _source_exception_or_applicability_matches(phrase):
+        return False
+    return _SUBJECT_TO_REFERENCE_OBJECT.search(phrase) is None
+
+
 def _is_concessive_condition_cue(
     source_text: str,
     match: re.Match[str],
 ) -> bool:
-    """Exclude ``auch wenn`` / ``even if`` clauses that preserve the rule."""
+    """Exclude ``auch wenn`` / ``even if`` clauses that preserve the rule.
 
-    if match.group(0).strip().lower() not in {"wenn", "if"}:
+    ``notwithstanding that <clause>`` (or ``notwithstanding the fact that``)
+    is the same concession: the rule holds although the clause is true.
+    ``notwithstanding`` before a provision or a noun phrase
+    ("notwithstanding section 5", "notwithstanding any other provision")
+    is an override and keeps its cue.
+    """
+
+    cue = match.group(0).strip().lower()
+    if cue == "notwithstanding":
+        return (
+            re.match(
+                r"\s+(?:the\s+fact\s+)?that\b",
+                source_text[match.end() : match.end() + 24],
+                flags=re.IGNORECASE,
+            )
+            is not None
+        )
+    if cue not in {"wenn", "if"}:
         return False
     prefix = source_text[max(0, match.start() - 16) : match.start()]
     return (

@@ -1,0 +1,9 @@
+- name: section_does_not_require_coverage_of_payment_prohibited_items_or_services
+  period:
+    period_kind: custom
+    name: calendar_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input: {}
+  output:
+    us:statutes/42/1397cc/c/8#section_requires_coverage_of_payment_prohibited_items_or_services: not_holds
