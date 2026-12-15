@@ -40,6 +40,8 @@ def _issue(content: str) -> str | None:
         "base: &base\n  k: 1\ncase:\n  k: 2\n  <<: *base\n",
         # A list of merged mappings.
         "a: &a\n  k: 1\nb: &b\n  j: 2\ncase:\n  <<: [*a, *b]\n  j: 3\n",
+        # The key repeats only between two merged mappings.
+        "a: &a\n  k: 1\nb: &b\n  k: 2\ncase:\n  <<: [*a, *b]\n  j: 3\n",
     ],
 )
 def test_duplicate_from_a_merge_key_is_refused_with_the_fix_text(content):
@@ -50,7 +52,7 @@ def test_duplicate_from_a_merge_key_is_refused_with_the_fix_text(content):
     assert "found duplicate key" in issue
     assert NOTE in issue
     assert "do not use YAML anchors" in issue
-    assert "write every rule in full" in issue
+    assert "write every rule and every case in full" in issue
     assert evals.classify_validation_issue(issue) == "schema"
 
 
@@ -69,6 +71,8 @@ def test_the_refusal_names_the_key_and_its_line():
         "a: 1\na: 2\n",
         # An alias without a merge key: a literal duplicate beside it.
         "base: &base\n  k: 1\ncase:\n  ref: *base\n  x: 1\n  x: 2\n",
+        # A merge key in the mapping, but the repeated key is not a merged one.
+        "base: &base\n  k: 1\ncase:\n  <<: *base\n  x: 1\n  x: 2\n",
     ],
 )
 def test_literal_duplicate_keys_keep_the_bare_message(content):

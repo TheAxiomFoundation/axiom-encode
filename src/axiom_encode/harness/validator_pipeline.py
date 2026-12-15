@@ -674,11 +674,12 @@ _YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
 # strict loader refuses a key that a merged mapping already has, and the bare
 # "found duplicate key" names a key that occurs once in the mapping's text.
 _YAML_MERGE_KEY_DUPLICATE_NOTE = (
-    "Fix: this mapping holds a YAML merge key (`<<`) and a key that the merged "
-    "mapping also has. RuleSpec refuses that as a duplicate key. Write the "
-    "mapping in full, or take the repeated key out of the merged mapping. In a "
-    "generated RuleSpec module, do not use YAML anchors (`&name`), aliases "
-    "(`*name`) or merge keys (`<<`): write every rule in full."
+    "Fix: this mapping holds a YAML merge key (`<<`), and a mapping that it "
+    "merges already has this key. The encoder's strict YAML loader refuses "
+    "that as a duplicate key. Write the mapping in full, or take the repeated "
+    "key out of the merged mapping. In a generated RuleSpec module or test "
+    "file, do not use YAML anchors (`&name`), aliases (`*name`) or merge keys "
+    "(`<<`): write every rule and every case in full."
 )
 
 
@@ -687,14 +688,15 @@ def _construct_mapping_without_duplicate_keys(
     node: yaml.nodes.MappingNode,
     deep: bool = False,
 ) -> dict[Any, Any]:
-    # Read before ``flatten_mapping``, which replaces a merge key with the
-    # keys of the mappings it names.
-    has_merge_key = any(
-        key_node.tag == _YAML_MERGE_TAG for key_node, _value_node in node.value
+    # Counted before ``flatten_mapping``, which replaces each merge key with
+    # the entries of the mappings it names and puts them first.
+    explicit_entries = sum(
+        key_node.tag != _YAML_MERGE_TAG for key_node, _value_node in node.value
     )
     loader.flatten_mapping(node)
-    seen: set[Any] = set()
-    for key_node, _value_node in node.value:
+    merged_entries = len(node.value) - explicit_entries
+    seen: dict[Any, int] = {}
+    for index, (key_node, _value_node) in enumerate(node.value):
         key = loader.construct_object(key_node, deep=deep)
         try:
             duplicate = key in seen
@@ -707,9 +709,10 @@ def _construct_mapping_without_duplicate_keys(
                 node.start_mark,
                 f"found duplicate key {key!r}",
                 key_node.start_mark,
-                _YAML_MERGE_KEY_DUPLICATE_NOTE if has_merge_key else None,
+                # Only when the earlier entry with this key came from a merge.
+                _YAML_MERGE_KEY_DUPLICATE_NOTE if seen[key] < merged_entries else None,
             )
-        seen.add(key)
+        seen[key] = index
     return loader.construct_mapping(node, deep=deep)
 
 
