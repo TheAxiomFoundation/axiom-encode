@@ -310,6 +310,90 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   two ways to raise the rate.
 - One review for each unit and each set of bytes. No API cost under R2.
 
+### GitHub read budget at automatic-signing volume
+
+Analysis and a recommendation. No pull request of this plan builds it.
+
+**The reads of one run.** The signing job reads GitHub with no token
+(`reviewed_pr_admission.github_json`), so it has 60 requests an hour for one
+address.
+
+| Run | Reads | Of 60 |
+| --- | --- | --- |
+| owner basis, one unit | `34 + 4k` = 38 | 22 left |
+| owner basis, six units | 58 | 2 left |
+| harness basis, one unit | `51 + 8k` = 59 | 1 left |
+| harness basis, two units | 67 | over |
+
+**The volume.** The dispatcher starts at most one run in 30 minutes, so at
+most two runs an hour and 48 a day. A landing moves `main`, so the real rate
+is lower. The number of runs is not the limit. The limit is one run against
+one address: a hosted runner shares its address with other jobs, and a
+harness run with one read left fails on the first read that another job
+spends. Four of 63 owner-basis runs failed on HTTP 403 with 22 reads left, so
+the address was not ours alone. Not measured: the value of
+`x-ratelimit-remaining` on the first read of those four runs. Log it in each
+run; it tells how often the address starts below 60.
+
+**Is a bounded retry with groups of up to six units enough?** For the owner
+basis, mostly: a group of six spends 58 reads for six units in place of 228,
+and the retry covers an address that starts low. For the automatic lane, no:
+
+- a harness run cannot be grouped (two units need 67 reads);
+- a retry that waits for the reset must then fit a whole pass in one window,
+  and a 59-read pass does so only on an address that nobody else uses;
+- a wait of up to one hour inside the signing job holds the signing
+  environment and the `main` head; a landing in that hour makes the run
+  stale.
+
+**Recommendation, in order. Each step is its own reviewed change.**
+
+1. **Fewer reads, no new trust.** The facts reader takes the responses that
+   the admission already read (the pull request, `main`, the comparison, the
+   files, the reviews). It then adds only the statuses and the merge queue.
+   Estimate, not built: a harness admission falls from `18 + 4k` to about
+   `13 + 2k`, a run from `51 + 8k` to about `41 + 4k` (45 for one unit, 57
+   for four).
+2. **Immutable facts from git objects, not from the API.** The comparison,
+   the two trees and the two files of each unit are facts of commits. The
+   signer can fetch the exact commits over the git protocol and check
+   ancestry, modes and bytes against hashes that it computes itself. The git
+   protocol does not spend the API budget and needs no token. Only facts that
+   can change stay API reads: the run, the pull request, `main`, the
+   candidate branch, the reviews, the statuses, the merge queue. Estimate: a
+   run becomes about 30 reads, with no term in `k`, so the harness basis can
+   take groups too. To verify first: the fetch of one commit by hash works
+   from the root provisioner with no credential helper and no redirect, and
+   the tree comparison gives the refusals of today (a test of the same
+   known-bad trees against both readers).
+3. **Authenticated reads in the preflight job only.** The preflight job is
+   unprivileged: it holds no signing key and no environment. Give its reader
+   the job token with read-only permissions. A valid token moves the reads of
+   a public repository from the address budget to the budget of the token.
+   The preflight then refuses a bad candidate with no cost to the address.
+   No new secret, App or setting. To verify in a canary: the rate that a job
+   token of this repository gets on reads of the RuleSpec repository.
+4. **Only if the log of step 0 shows addresses that start near zero.** Then
+   steps 1 to 3 do not save the signer, because its mutable reads still use
+   the address. The smallest answer is a token that can do nothing: an
+   installation token of a GitHub App that has no repository permission
+   beyond metadata, made by an earlier unprivileged job, given only to the
+   reader, sent only to the fixed API origin that the reader already pins
+   (no proxy, no redirect). It adds identity for the rate and no authority:
+   it reads what an anonymous caller reads. This step changes the rule "no
+   token in the signing runtime" to "no token with authority", so it needs
+   an owner decision and a code-owner review. Creating the App is an owner
+   step.
+
+**Not recommended:** a signer that trusts mutable facts (the state of the
+pull request, the reviews, the statuses) from an earlier job. The signer
+cannot check them against a hash, and the second admission by the root
+provisioner exists so that no earlier job is trusted for them.
+
+**Step 0, with the retry change:** log `x-ratelimit-remaining` and
+`x-ratelimit-reset` of the first and the last read of each admission. The
+data decides whether step 4 is needed.
+
 ### Rollback
 
 One action, effective at once, each sufficient alone: disable the dispatcher
