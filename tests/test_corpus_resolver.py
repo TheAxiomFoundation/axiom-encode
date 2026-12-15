@@ -39,6 +39,30 @@ CITATION = "us/statute/7/2014/e"
 TEST_RELEASE = "test-release"
 
 
+class _EveryBody:
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+@pytest.fixture
+def old_walk_for_unread_bodies(monkeypatch):
+    """Route section bodies the block walk cannot read to the bare old walk.
+
+    These tests pin the old walk's own disambiguation on synthetic section
+    fragments (for example a body that starts at "(d)"). Outside tests such a
+    body is refused unless its digest is on the confirmed list, and every
+    old-walk span must then pass ``check_old_walk_slice``; both gates are
+    lifted here so the old walk is tested by itself.
+    """
+
+    monkeypatch.setattr(
+        corpus_resolver, "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256", _EveryBody()
+    )
+    monkeypatch.setattr(
+        corpus_resolver, "check_old_walk_slice", lambda text, sliced: None
+    )
+
+
 def _write_selector(
     root: Path,
     scopes: list[dict[str, str]],
@@ -1014,6 +1038,7 @@ def test_generic_parent_slice_bounds_cumulative_work_across_depth(
         resolve_local_corpus_source(requested, _release(tmp_path))
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_parent_slice_ignores_cfr_through_references(tmp_path: Path):
     version = "2026-01-01-cfr"
     _write_selector(
@@ -2169,6 +2194,7 @@ def test_us_hierarchy_does_not_promote_repeated_deep_marker_to_parent_child(
         ),
     ],
 )
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_us_hierarchy_reestablishes_unambiguous_top_level_boundary(
     tmp_path: Path,
     document_class: str,
@@ -2976,6 +3002,7 @@ def test_us_statute_top_level_roman_alpha_resolves_actual_subsection(
 
 
 @pytest.mark.parametrize("marker_separator", [" ", "\n\n"])
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_us_cfr_hierarchy_uses_target_to_disambiguate_nested_roman_i(
     tmp_path: Path,
     marker_separator: str,
@@ -3027,6 +3054,7 @@ def test_us_cfr_hierarchy_uses_target_to_disambiguate_nested_roman_i(
     assert resolved.body == "(i) Deduction First clause."
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_us_cfr_hierarchy_ignores_reused_nested_numeric_markers(tmp_path: Path):
     version = "2026-01-01-cfr-hierarchy"
     _write_selector(tmp_path, [_scope(version)])
@@ -3074,11 +3102,14 @@ def test_us_cfr_hierarchy_ignores_reused_nested_numeric_markers(tmp_path: Path):
     assert "(2) Verification of questionable information." not in resolved.body
 
 
-def test_pinned_cfr_273_11_c_slice_requires_exact_source_bytes(monkeypatch):
+def test_cfr_273_11_c_slice_needs_no_pinned_source_digest():
+    # The former digest-pinned recovery for 273.11(c) is now the general
+    # block walk: any body in the eCFR block layout slices (c) to (d).
     parent = "us/regulation/7/273/11"
     body = (
         "(a) First subsection.\n\n"
         "(b) Second subsection.\n\n"
+        "(1) First condition.\n\n"
         "(2) Nested condition.\n\n"
         "(i) First Roman item.\n\n"
         "(ii) Second Roman item.\n\n"
@@ -3087,27 +3118,26 @@ def test_pinned_cfr_273_11_c_slice_requires_exact_source_bytes(monkeypatch):
         "(2) Second target condition.\n\n"
         "(d) Treatment of income and resources of other nonhousehold members."
     )
-    monkeypatch.setattr(
-        corpus_resolver,
-        "_PINNED_CFR_273_11_PARENT_SHA256",
-        hashlib.sha256(body.encode()).hexdigest(),
-    )
-
-    assert corpus_resolver._slice_parent_body(
-        body, requested_path=f"{parent}/c", resolved_path=parent
-    ) == (
+    expected = (
         "(c) Treatment of income and resources of certain nonhousehold members.\n\n"
         "(1) Target condition.\n\n"
         "(2) Second target condition."
     )
-    with pytest.raises(CorpusSourceSliceError, match="missing structural marker"):
+
+    assert not hasattr(corpus_resolver, "_PINNED_CFR_273_11_PARENT_SHA256")
+    assert (
         corpus_resolver._slice_parent_body(
-            body.replace("Second target condition", "Changed target condition"),
-            requested_path=f"{parent}/c",
-            resolved_path=parent,
+            body, requested_path=f"{parent}/c", resolved_path=parent
         )
+        == expected
+    )
+    changed = body.replace("Second target condition", "Changed target condition")
+    assert corpus_resolver._slice_parent_body(
+        changed, requested_path=f"{parent}/c", resolved_path=parent
+    ) == expected.replace("Second target condition", "Changed target condition")
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_us_cfr_hierarchy_keeps_contiguous_roman_c_nested():
     parent = "us/regulation/7/273/11"
     body = (
@@ -3132,6 +3162,7 @@ def test_us_cfr_hierarchy_keeps_contiguous_roman_c_nested():
         )
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_us_cfr_hierarchy_keeps_skipped_roman_v_nested():
     parent = "us/regulation/7/273/11"
     body = (
@@ -3159,6 +3190,7 @@ def test_us_cfr_hierarchy_keeps_skipped_roman_v_nested():
         )
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_us_cfr_hierarchy_does_not_promote_roman_v_with_inline_numeric_reference():
     parent = "us/regulation/7/273/11"
     body = (

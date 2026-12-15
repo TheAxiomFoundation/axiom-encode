@@ -6,6 +6,7 @@ Issue #1927: the analysis used to wrap the whole RuleSpec analysis in
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode.harness import source_completeness as completeness_module
+from axiom_encode.harness.non_computational import non_computational_unit_issues
 from axiom_encode.harness.source_completeness import analyze_complete_source_unit
 from axiom_encode.harness.validator_pipeline import (
     extract_named_scalar_occurrences,
@@ -214,7 +216,21 @@ def test_property_raising_analysis_is_never_an_empty_pass(monkeypatch, fields):
     if isinstance(seen[0], BaseException):
         assert _unanalyzable(result)
     else:
-        assert result == seen[0]
+        # The gate adds only the reading of an empty claim (a module with no
+        # rules and no deferred outputs) to the inner verdict.
+        empty_claim_issues, proof = non_computational_unit_issues(
+            payload, SOURCE.strip(), corpus_citation_path=CITATION
+        )
+        expected = (
+            dataclasses.replace(
+                seen[0],
+                issues=(*seen[0].issues, *empty_claim_issues),
+                non_computational=proof,
+            )
+            if empty_claim_issues or proof is not None
+            else seen[0]
+        )
+        assert result == expected
         assert not _unanalyzable(result)
 
 

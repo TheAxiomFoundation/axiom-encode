@@ -158,6 +158,12 @@ def sync_run_to_supabase(
             f"data_source must be one of {valid_sources}, got: {data_source}"
         )
 
+    from .replacement_trial import is_replacement_trial_run
+
+    if is_replacement_trial_run(run):
+        # A local replacement trial is never a production run.
+        return False
+
     if client is None:
         client = get_supabase_client()
 
@@ -343,6 +349,10 @@ def _run_outcome(run: "EncodingRun") -> dict:
 
 def _run_has_issues(run: "EncodingRun") -> bool:
     outcome = _run_outcome(run)
+    if outcome.get("outcome") == "non_computational":
+        # Its own outcome (the unit states nothing to compute): not a
+        # success, and not a run with validation issues either.
+        return False
     if outcome.get("final_success") is False:
         return True
     skip_iteration_issues = outcome.get("final_success") is True
@@ -445,10 +455,17 @@ def sync_all_runs(
     db = EncodingDB(db_path)
     runs = db.get_recent_runs(limit=1000)  # Get all runs
 
+    from .replacement_trial import is_replacement_trial_run
+
     synced = 0
     failed = 0
+    skipped_replacement_trials = 0
 
     for run in runs:
+        if is_replacement_trial_run(run):
+            # A local replacement trial is never a production run.
+            skipped_replacement_trials += 1
+            continue
         if sync_run_to_supabase(run, data_source, client):
             synced += 1
         else:
@@ -458,6 +475,7 @@ def sync_all_runs(
         "total": len(runs),
         "synced": synced,
         "failed": failed,
+        "skipped_replacement_trials": skipped_replacement_trials,
     }
 
 

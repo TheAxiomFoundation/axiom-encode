@@ -1,0 +1,1 @@
+Stop rewriting the companion test periods that the model wrote; staging keeps each case period as written, and the validator decides. On the stored traces every rewrite turned an accepted period into a refused one.

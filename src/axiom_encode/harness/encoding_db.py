@@ -597,6 +597,7 @@ class EncodingDB:
 
     def log_run(self, run: EncodingRun) -> str:
         """Log a completed encoding run. Returns the run ID."""
+        _stamp_replacement_trial_identity(self.db_path, run)
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
@@ -701,6 +702,7 @@ class EncodingDB:
 
     def update_run_outcome(self, run_id: str, outcome: dict) -> None:
         """Update final encode/apply outcome metadata for a run."""
+        outcome = _with_replacement_trial_identity(self.db_path, outcome)
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
@@ -1331,3 +1333,29 @@ class EncodingDB:
 
         conn.commit()
         conn.close()
+
+
+def _with_replacement_trial_identity(db_path: object, outcome: object) -> dict:
+    """Add the trial identity of a trial database to an outcome (else as is)."""
+
+    from axiom_encode.replacement_trial import (
+        replacement_trial_identity_for_database,
+    )
+
+    identity = replacement_trial_identity_for_database(db_path)
+    if identity is None:
+        return outcome  # type: ignore[return-value]
+    merged = dict(outcome) if isinstance(outcome, dict) else {}
+    merged.setdefault("replacement_trial", identity)
+    return merged
+
+
+def _stamp_replacement_trial_identity(db_path: object, run: EncodingRun) -> None:
+    """Make a trial run carry its identity from its first insert on."""
+
+    from axiom_encode.replacement_trial import (
+        replacement_trial_identity_for_database,
+    )
+
+    if replacement_trial_identity_for_database(db_path) is not None:
+        run.outcome = _with_replacement_trial_identity(db_path, run.outcome)
