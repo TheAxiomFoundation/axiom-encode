@@ -45781,10 +45781,12 @@ _COUNTERFACTUAL_IF_LEAD = re.compile(
 )
 
 
-# The hypothetical's own clause ends at a comma, a sentence or clause end, or
-# the next condition cue, so a real condition after it keeps its cue.
+# The hypothetical's own clause ends at a comma, a sentence or clause end, the
+# next condition cue, or the main clause's finite verb (a closed class of
+# auxiliaries and copulas), so a real condition after it keeps its cue.
 _COUNTERFACTUAL_IF_END = re.compile(
-    r"[,;:!?]|\.(?:\s|$)|\b(?:if|unless|when|whenever|provided)\b",
+    r"[,;:!?]|\.(?:\s|$)|\b(?:if|unless|when|whenever|provided)\b|"
+    r"\s(?=(?:is|are|was|shall|must|may|will|does|do|has|have)\b)",
     flags=re.IGNORECASE,
 )
 
@@ -45821,9 +45823,10 @@ def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
         if elliptical is not None and _ELLIPTICAL_ALTERNATIVE_IF_LEAD.search(lead):
             spans.append((cue.start(), cue.end() + elliptical.end("word")))
             continue
-        if _COUNTERFACTUAL_IF_TAIL.match(tail) and _COUNTERFACTUAL_IF_LEAD.search(lead):
+        counterfactual = _COUNTERFACTUAL_IF_TAIL.match(tail)
+        if counterfactual is not None and _COUNTERFACTUAL_IF_LEAD.search(lead):
             clause_end = _COUNTERFACTUAL_IF_END.search(
-                text, cue.end() + _COUNTERFACTUAL_IF_TAIL.match(tail).end()
+                text, cue.end() + counterfactual.end()
             )
             spans.append((cue.start(), clause_end.start() if clause_end else len(text)))
     return tuple(spans)

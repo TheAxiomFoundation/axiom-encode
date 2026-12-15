@@ -55,7 +55,7 @@ COUNTERFACTUAL = (
         ),
         pytest.param(
             "The amount which would be payable if he had been a resident is paid.",
-            "if he had been a resident is paid",
+            "if he had been a resident",
             id="counterfactual-had-been",
         ),
     ],
@@ -146,6 +146,25 @@ def test_condition_region_reads_the_next_real_cue():
     ],
 )
 def test_counterfactual_span_ends_at_its_own_clause(text, region):
+    assert sc._source_exception_condition_text(text) == region
+
+
+@pytest.mark.parametrize(
+    ("text", "region"),
+    [
+        (
+            "The amount that would apply if they were residents is paid to a "
+            "household subject to a sanction.",
+            "subject to a sanction.",
+        ),
+        (
+            "The amount that would apply if they were residents is paid except "
+            "to a household under a sanction.",
+            "except to a household under a sanction.",
+        ),
+    ],
+)
+def test_counterfactual_span_ends_at_the_main_verb(text, region):
     assert sc._source_exception_condition_text(text) == region
 
 
