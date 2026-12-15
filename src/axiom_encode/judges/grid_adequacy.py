@@ -23,6 +23,7 @@ from .run_log import (
     coerce_confidence,
     error_event,
 )
+from .statutory_fidelity import finding_objects
 
 _MAX_GRID_CHARS = 8_000
 
@@ -100,11 +101,12 @@ def run(
         suite_name=suite_name,
     )
     call = client.call(system=_SYSTEM, user_prompt=prompt, schema=_SCHEMA)
-    if not call.ok:
+
+    def failure(error_type: str, message: str) -> JudgeEvent:
         return error_event(
             JudgeStage.GRID_ADEQUACY,
-            call.error.message if call.error else "unknown judge failure",
-            error_type=call.error.type if call.error else "unknown",
+            message,
+            error_type=error_type,
             model=call.model,
             generator_model=client.generator_model,
             tokens=call.tokens,
@@ -113,8 +115,18 @@ def run(
             subject_ref=suite_name,
         )
 
+    if not call.ok:
+        return failure(
+            call.error.type if call.error else "unknown",
+            call.error.message if call.error else "unknown judge failure",
+        )
+
     payload = call.payload or {}
-    gaps = [g for g in payload.get("gaps", []) if isinstance(g, dict)]
+    try:
+        gaps = finding_objects(payload, key="gaps")
+    except ValueError as exc:
+        return with_call_diagnostics(failure("schema_error", str(exc)), call)
+
     findings = [
         Finding(
             clause_ref=str(g.get("clause_ref", "")),

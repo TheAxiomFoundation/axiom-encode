@@ -33,6 +33,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -44,6 +45,7 @@ const (
 	maxJSONDepth           = 32
 	maxJSONKeyBytes        = 256
 	brokerServerFD         = 3
+	maxCodexAuthBytes      = 1024 * 1024
 	signerChallengeBytes   = 32
 	signerOperationTimeout = 10 * time.Second
 	signerChallengeDomain  = "axiom-encode/external-signer-challenge/v2\x00"
@@ -461,7 +463,7 @@ func main() {
 	}
 	if err := supervise(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "signing supervisor: %v\n", err)
-		os.Exit(2)
+		os.Exit(supervisorExitStatus(err))
 	}
 }
 
@@ -644,7 +646,11 @@ func supervise(arguments []string) error {
 	if err != nil {
 		return err
 	}
+	var codexSignals chan os.Signal
 	if parsed.codexAuthPath != "" {
+		codexSignals = make(chan os.Signal, 1)
+		signal.Notify(codexSignals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+		defer signal.Stop(codexSignals)
 		if value, present := os.LookupEnv("CODEX_HOME"); present && value != "" {
 			return errors.New("ambient CODEX_HOME is outside supervisor custody; unset it and pass --codex-subscription-auth explicitly")
 		}
@@ -657,6 +663,9 @@ func supervise(arguments []string) error {
 		return err
 	}
 
+	if err := pendingCodexInterruption(codexSignals); err != nil {
+		return err
+	}
 	connection, brokerProcess, err := startBroker(parsed)
 	if err != nil {
 		return err
@@ -681,12 +690,19 @@ func supervise(arguments []string) error {
 	initialization.CorpusReleasePublicKeys = corpusReleasePublicKeys
 	initialization.RetiredApplyPublicKeys = retiredApplyPublicKeys
 	initialization.RetiredApplyInventory = retiredInventory
-	if err := sendFrame(connection, initialization); err != nil {
-		return fmt.Errorf("could not provision signing broker: %w", err)
-	}
 	var initialized receivedBrokerResponse
-	if err := receiveFrame(connection, &initialized); err != nil {
-		return fmt.Errorf("could not read signing broker initialization: %w", err)
+	if err := interruptibleBrokerInitialization(codexSignals, func() {
+		_ = unix.Shutdown(int(connection.Fd()), unix.SHUT_RDWR)
+	}, func() error {
+		if err := sendFrame(connection, initialization); err != nil {
+			return fmt.Errorf("could not provision signing broker: %w", err)
+		}
+		if err := receiveFrame(connection, &initialized); err != nil {
+			return fmt.Errorf("could not read signing broker initialization: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if initialized.Version != protocolVersion || initialized.ID != 0 {
 		return errors.New("signing broker initialization response is malformed")
@@ -724,7 +740,7 @@ func supervise(arguments []string) error {
 	)
 	if parsed.codexAuthPath != "" {
 		return superviseWithCodexSubscription(
-			parsed, connection, childEnvironment, capabilityFD,
+			parsed, connection, childEnvironment, capabilityFD, codexSignals,
 		)
 	}
 
@@ -746,6 +762,34 @@ func supervise(arguments []string) error {
 		return fmt.Errorf("could not execute trusted Python bootstrap: %w", err)
 	}
 	return nil
+}
+
+func interruptibleBrokerInitialization(signals <-chan os.Signal, interruptIO func(), initialize func() error) error {
+	if signals == nil {
+		return initialize()
+	}
+	if err := pendingCodexInterruption(signals); err != nil {
+		return err
+	}
+	finished := make(chan struct{})
+	watcher := make(chan error, 1)
+	go func() {
+		select {
+		case sig := <-signals:
+			// Shutdown wakes a blocked socket read or write without
+			// closing the descriptor while initialization is using it.
+			interruptIO()
+			watcher <- &codexInterruption{signal: sig}
+		case <-finished:
+			watcher <- pendingCodexInterruption(signals)
+		}
+	}()
+	err := initialize()
+	close(finished)
+	if interrupted := <-watcher; interrupted != nil {
+		return interrupted
+	}
+	return err
 }
 
 func loadTrustedCodexCLI(path string) (trustedCodexCLI, error) {
@@ -805,18 +849,14 @@ func loadTrustedCodexCLI(path string) (trustedCodexCLI, error) {
 }
 
 func copyCredential(sourcePath, destinationPath string, exclusive bool) (os.FileInfo, error) {
-	flags := syscall.O_RDONLY
-	if definedNoFollow() {
-		flags |= syscall.O_NOFOLLOW
-	}
-	descriptor, err := syscall.Open(sourcePath, flags, 0)
+	descriptor, err := unix.Open(sourcePath, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	source := os.NewFile(uintptr(descriptor), sourcePath)
 	defer source.Close()
 	metadata, err := source.Stat()
-	if err != nil || !metadata.Mode().IsRegular() || metadata.Size() > 1024*1024 {
+	if err != nil || !metadata.Mode().IsRegular() || metadata.Size() > maxCodexAuthBytes {
 		return nil, errors.New("Codex auth source must be a regular file no larger than 1 MiB")
 	}
 	destinationFlags := os.O_WRONLY | os.O_CREATE
@@ -843,8 +883,6 @@ func copyCredential(sourcePath, destinationPath string, exclusive bool) (os.File
 	}
 	return metadata, nil
 }
-
-func definedNoFollow() bool { return syscall.O_NOFOLLOW != 0 }
 
 func validateCodexScratchPolicy(mode os.FileMode, ownerUID int, runtimeUID int) error {
 	if !mode.IsDir() || mode.Perm() != 0700 {
@@ -915,6 +953,27 @@ func validateCredentialOutboxDestination(directoryFD int, name string) error {
 }
 
 func publishCredential(sourcePath, outboxPath string, owner os.FileInfo) error {
+	// Validate and publish the same bytes, even if the source is changed later.
+	// O_NONBLOCK lets the regular-file check reject a FIFO without waiting.
+	sourceFD, err := unix.Open(sourcePath, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("could not open Codex auth for validation: %w", err)
+	}
+	source := os.NewFile(uintptr(sourceFD), sourcePath)
+	defer source.Close()
+	metadata, err := source.Stat()
+	if err != nil || !metadata.Mode().IsRegular() || metadata.Size() > maxCodexAuthBytes {
+		return errors.New("Codex auth validation failed: expected a regular file no larger than 1 MiB")
+	}
+	raw, err := io.ReadAll(io.LimitReader(source, maxCodexAuthBytes+1))
+	defer zero(raw)
+	if err != nil || len(raw) > maxCodexAuthBytes {
+		return errors.New("Codex auth validation failed: could not read a complete file of at most 1 MiB")
+	}
+	if err := validateCodexAuth(raw); err != nil {
+		return err
+	}
+
 	directoryFD, destinationName, err := openCredentialOutboxDirectory(outboxPath)
 	if err != nil {
 		return err
@@ -936,22 +995,14 @@ func publishCredential(sourcePath, outboxPath string, owner os.FileInfo) error {
 			_ = unix.Unlinkat(directoryFD, temporaryName, 0)
 		}
 	}()
-	sourceFlags := syscall.O_RDONLY | syscall.O_NOFOLLOW
-	sourceFD, err := syscall.Open(sourcePath, sourceFlags, 0)
-	if err != nil {
-		temporary.Close()
-		return err
-	}
-	source := os.NewFile(uintptr(sourceFD), sourcePath)
-	_, copyErr := io.Copy(temporary, io.LimitReader(source, 1024*1024+1))
-	sourceCloseErr := source.Close()
+	_, copyErr := temporary.Write(raw)
 	var chownErr error
 	if stat, ok := owner.Sys().(*syscall.Stat_t); ok {
 		chownErr = unix.Fchown(temporaryFD, int(stat.Uid), int(stat.Gid))
 	}
 	syncErr := temporary.Sync()
 	closeErr := temporary.Close()
-	if copyErr != nil || sourceCloseErr != nil || chownErr != nil || syncErr != nil || closeErr != nil {
+	if copyErr != nil || chownErr != nil || syncErr != nil || closeErr != nil {
 		return errors.New("could not copy refreshed Codex auth to outbox")
 	}
 	if err := validateCredentialOutboxDestination(directoryFD, destinationName); err != nil {
@@ -964,12 +1015,65 @@ func publishCredential(sourcePath, outboxPath string, owner os.FileInfo) error {
 	return nil
 }
 
-func superviseWithCodexSubscription(parsed options, connection *os.File, environment []string, capabilityFD int) error {
+func validateCodexAuth(raw []byte) error {
+	if !utf8.Valid(raw) || !json.Valid(raw) {
+		return errors.New("Codex auth validation failed: invalid JSON")
+	}
+	if err := rejectDuplicateJSONKeys(raw); err != nil {
+		// The scanner may include an input key in its error. Keep the
+		// credential diagnostic independent of the input contents.
+		return errors.New("Codex auth validation failed: duplicate JSON key or JSON structural limit exceeded")
+	}
+	var auth, tokens map[string]json.RawMessage
+	defer func() {
+		for _, fields := range []map[string]json.RawMessage{auth, tokens} {
+			for _, value := range fields {
+				zero(value)
+			}
+		}
+	}()
+	if json.Unmarshal(raw, &auth) != nil || json.Unmarshal(auth["tokens"], &tokens) != nil || tokens == nil {
+		return errors.New("Codex auth validation failed: tokens must be an object")
+	}
+	for _, key := range []string{"id_token", "access_token", "refresh_token"} {
+		value := tokens[key]
+		// The JSON was parsed above. A quoted value longer than "" is a
+		// non-empty string without decoding the token into a Go string.
+		if len(value) <= 2 || value[0] != '"' {
+			return fmt.Errorf("Codex auth validation failed: tokens.%s must be a non-empty string", key)
+		}
+	}
+	return nil
+}
+
+func superviseWithCodexSubscription(parsed options, connection *os.File, environment []string, capabilityFD int, signals <-chan os.Signal) error {
+	if err := pendingCodexInterruption(signals); err != nil {
+		return err
+	}
 	config, err := loadTrustedCodexCLI(parsed.codexCLIConfigPath)
 	if err != nil {
 		return err
 	}
 	if err := validateCredentialOutbox(parsed.codexAuthOutbox); err != nil {
+		return err
+	}
+	for index, entry := range environment {
+		if strings.HasPrefix(entry, brokerFDEnv+"=") {
+			environment[index] = brokerFDEnv + "=3"
+		}
+	}
+	command := exec.Command(parsed.command[0], parsed.command[1:]...)
+	command.Env = environment
+	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+	command.ExtraFiles = []*os.File{connection}
+	if err := sealOtherDescriptors(capabilityFD); err != nil {
+		return fmt.Errorf("could not seal inherited descriptors: %w", err)
+	}
+	return superviseCodexGeneration(command, config, signals, codexShutdownGrace, parsed.codexAuthPath, parsed.codexAuthOutbox)
+}
+
+func superviseCodexGeneration(command *exec.Cmd, config trustedCodexCLI, signals <-chan os.Signal, grace time.Duration, credentialPath, outboxPath string) error {
+	if err := pendingCodexInterruption(signals); err != nil {
 		return err
 	}
 	home, err := os.MkdirTemp("", "axiom-codex-")
@@ -992,41 +1096,38 @@ func superviseWithCodexSubscription(parsed options, connection *os.File, environ
 		return err
 	}
 	authPath := filepath.Join(home, "auth.json")
-	authMetadata, err := copyCredential(parsed.codexAuthPath, authPath, true)
+	authMetadata, err := copyCredential(credentialPath, authPath, true)
 	if err != nil {
 		return fmt.Errorf("could not materialize Codex auth: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("check_for_update_on_startup = false\n"), 0600); err != nil {
 		return err
 	}
-	environment = append(
-		environment,
+	command.Env = append(
+		command.Env,
 		"CODEX_HOME="+home,
 		trustedCodexBinEnv+"="+config.Path,
 		trustedCodexVersionEnv+"="+config.Version,
 		trustedCodexSHA256Env+"="+config.SHA256,
 	)
-	for index, entry := range environment {
-		if strings.HasPrefix(entry, brokerFDEnv+"=") {
-			environment[index] = brokerFDEnv + "=3"
+	started, runErr := runCodexGeneration(command, config.Path, signals, grace)
+	return publishGenerationCredential(started, runErr, func() error {
+		return publishCredential(authPath, outboxPath, authMetadata)
+	})
+}
+
+func publishGenerationCredential(started bool, runErr error, publish func() error) error {
+	var unknown *unknownCodexAuth
+	if !started || (errors.As(runErr, &unknown) && unknown.publicationUnsafe) {
+		return runErr
+	}
+	if err := publish(); err != nil {
+		if unknown != nil {
+			return errors.Join(runErr, err)
 		}
+		return &unknownCodexAuth{err: errors.Join(runErr, err)}
 	}
-	command := exec.Command(parsed.command[0], parsed.command[1:]...)
-	command.Env = environment
-	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
-	command.ExtraFiles = []*os.File{connection}
-	if err := sealOtherDescriptors(capabilityFD); err != nil {
-		return fmt.Errorf("could not seal inherited descriptors: %w", err)
-	}
-	commandErr := command.Run()
-	refreshed := filepath.Join(home, "auth.json")
-	if err := publishCredential(refreshed, parsed.codexAuthOutbox, authMetadata); err != nil {
-		return err
-	}
-	if commandErr != nil {
-		return fmt.Errorf("trusted generation failed: %w", commandErr)
-	}
-	return nil
+	return runErr
 }
 
 func loadProtectedTrustRoots(path string) ([]byte, []byte, [][]byte, [][]byte, *retiredApplyInventory, error) {
@@ -1380,6 +1481,9 @@ func startBroker(parsed options) (*os.File, *os.Process, error) {
 	command.Env = []string{}
 	command.ExtraFiles = extraFiles
 	command.Stderr = os.Stderr
+	if parsed.codexAuthPath != "" {
+		command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	if err := command.Start(); err != nil {
 		_ = client.Close()
 		_ = server.Close()
