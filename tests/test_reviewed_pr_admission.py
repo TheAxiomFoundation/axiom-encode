@@ -1906,3 +1906,105 @@ def test_short_retries_do_not_restart_an_admission(api, monkeypatch, limited):
     assert verify_reviewed_pr(SELECTOR) == expected
     assert world.sleeps == [30.0]
     assert len(world.requests) == VERIFY_READS + 1
+
+
+class _BudgetWorld:
+    """The real ``github_json`` over the fixture; each answer has budget headers."""
+
+    def __init__(self, api, monkeypatch, headers_for):
+        self.api, self.headers_for, self.requests = api, headers_for, []
+        monkeypatch.setattr(
+            admission_module.urllib.request, "build_opener", lambda *h: self
+        )
+        monkeypatch.setattr(admission_module, "_last_read_budget", None)
+
+    def open(self, request, timeout):
+        import email.message
+        import io
+        import json
+
+        assert request.get_header("Authorization") is None
+        index = len(self.requests)
+        self.requests.append(request.full_url)
+        path = request.full_url.removeprefix("https://api.github.com")
+        headers = email.message.Message()
+        for name, value in self.headers_for(index).items():
+            headers[name] = value
+
+        class Answer(io.BytesIO):
+            status = 200
+
+        answer = Answer(json.dumps(self.api[path]).encode())
+        answer.headers = headers
+        return answer
+
+
+def _budget_lines(err: str) -> list[str]:
+    return [line for line in err.splitlines() if "admission budget" in line]
+
+
+def test_an_admission_logs_the_budget_of_its_first_and_last_read(
+    api, monkeypatch, capsys
+):
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    world = _BudgetWorld(
+        api,
+        monkeypatch,
+        lambda i: {"X-RateLimit-Remaining": str(59 - i), "X-RateLimit-Reset": "1765"},
+    )
+    assert verify_reviewed_pr(SELECTOR) == expected
+    assert len(world.requests) == 13
+    assert _budget_lines(capsys.readouterr().err) == [
+        "GitHub admission budget at the first read: "
+        "x-ratelimit-remaining=59 x-ratelimit-reset=1765",
+        "GitHub admission budget at the last read: "
+        "x-ratelimit-remaining=47 x-ratelimit-reset=1765",
+    ]
+
+
+@pytest.mark.parametrize("remaining", ["0", "60", "-1", "x"])
+def test_the_budget_headers_do_not_change_the_admission(api, monkeypatch, remaining):
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    _BudgetWorld(
+        api,
+        monkeypatch,
+        lambda i: {"X-RateLimit-Remaining": remaining, "X-RateLimit-Reset": "1"},
+    )
+    assert verify_reviewed_pr(SELECTOR) == expected
+
+
+def test_a_refused_admission_still_logs_its_first_read(api, monkeypatch, capsys):
+    api[PR]["state"] = "closed"
+    _BudgetWorld(
+        api,
+        monkeypatch,
+        lambda i: {"X-RateLimit-Remaining": "12", "X-RateLimit-Reset": "99"},
+    )
+    with pytest.raises(AdmissionError, match="identity"):
+        verify_reviewed_pr(SELECTOR)
+    lines = _budget_lines(capsys.readouterr().err)
+    assert len(lines) == 1 and "first read" in lines[0] and "remaining=12" in lines[0]
+
+
+def test_budget_header_text_is_bounded_and_printable(api, monkeypatch, capsys):
+    hostile = "1 \x1b[31m::error::x" + "9" * 100
+    _BudgetWorld(
+        api,
+        monkeypatch,
+        lambda i: {"X-RateLimit-Remaining": hostile, "X-RateLimit-Reset": "2"},
+    )
+    verify_reviewed_pr(SELECTOR)
+    lines = _budget_lines(capsys.readouterr().err)
+    assert len(lines) == 2
+    for line in lines:
+        value = line.split("x-ratelimit-remaining=", 1)[1].split(" ", 1)[0]
+        assert len(value) == 64 and "\x1b" not in value and " " not in value
+
+
+def test_no_budget_line_without_headers_or_through_an_injected_fetch(
+    api, monkeypatch, capsys
+):
+    verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    _BudgetWorld(api, monkeypatch, lambda i: {})
+    verify_reviewed_pr(SELECTOR)
+    assert _budget_lines(capsys.readouterr().err) == []

@@ -636,3 +636,32 @@ def test_a_plain_read_of_another_copy_does_not_wait_inside_a_decision(
     assert caught.value.code == 403
     assert api.sleeps == [] and admission._reset_waits.started == 0
     assert admission._decision_open is False
+
+
+def test_no_read_sends_a_credential_also_across_the_retry_and_the_wait(
+    world, monkeypatch
+):
+    """Every attempt (short retry, reset wait, read again) is anonymous."""
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "AXIOM_REPO_TOKEN"):
+        monkeypatch.setenv(name, "ghp_" + "x" * 36)
+    api = world(
+        [
+            primary_limit(reset_in=5),
+            primary_limit(reset_in=59 * 60),
+            Response({"n": 3}),
+        ]
+    )
+    headers = []
+    scripted = api.open
+
+    def open_and_record(request, timeout):
+        headers.append({name.lower(): value for name, value in request.header_items()})
+        return scripted(request, timeout)
+
+    monkeypatch.setattr(api, "open", open_and_record)
+    assert admission.github_json_single_read(PATH) == {"n": 3}
+    assert len(headers) == 3
+    for sent in headers:
+        assert "authorization" not in sent
+        assert not any("ghp_" in value for value in sent.values())
+        assert set(sent) == {"accept", "x-github-api-version", "user-agent"}

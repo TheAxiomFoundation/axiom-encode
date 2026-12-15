@@ -282,6 +282,10 @@ Each such answer, and every 403 that is raised at once, writes one stderr line
 with the status, the decision and the rate-limit headers. A revalidation whose
 reads waited more than 5 seconds in total is read once more from the start;
 when the later pass waited that long too, the revalidation is refused.
+Each admission also writes one stderr line after its first read and one after
+its last read, with `x-ratelimit-remaining` and `x-ratelimit-reset` of that
+answer, so the run log shows the budget the admission started with and what
+it left. No check reads these values.
 
 The hourly anonymous limit (60 requests for one runner address, shared with
 every other user of that address) is waited for once. The rule holds only
