@@ -147,3 +147,22 @@ def test_a_possessive_before_members_is_not_a_unit_subject(text):
     assert v._classify_source_scope(text) is None
     assert v._classify_source_unit_entity(text) is None
     assert v.find_source_scope_consistency_issues(document(text, "Person")) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "entity"),
+    [
+        (
+            "Families and households with income below the standard are eligible.",
+            "Family",
+        ),
+        (
+            "Tax units and households with income below the standard are eligible.",
+            "TaxUnit",
+        ),
+        ("SPM units, unlike households, use a different income standard.", "SPMUnit"),
+    ],
+)
+def test_two_plural_unit_kinds_stay_mixed(text, entity):
+    assert v._classify_source_unit_entity(text) is None
+    assert v.find_source_scope_consistency_issues(document(text, entity)) == []

@@ -25102,13 +25102,18 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
         "household",
         re.compile(_HOUSEHOLD_UNIT_SOURCE_TOKEN, flags=re.IGNORECASE),
     ),
+    # Plural nouns too, so a sentence that names two unit kinds in the
+    # plural stays mixed instead of reading as households alone.
     (
         "snapunit",
-        re.compile(r"\b(?:snap|food\s+assistance)\s+unit\b", flags=re.IGNORECASE),
+        re.compile(r"\b(?:snap|food\s+assistance)\s+units?\b", flags=re.IGNORECASE),
     ),
-    ("taxunit", re.compile(r"\b(?:tax|filing)\s+unit\b", flags=re.IGNORECASE)),
-    ("family", re.compile(r"\bfamily\b(?!\s+members?\b)", flags=re.IGNORECASE)),
-    ("spmunit", re.compile(r"\bspm\s+unit\b", flags=re.IGNORECASE)),
+    ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
+    (
+        "family",
+        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
+    ),
+    ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
 _FEDERAL_TAX_HOUSEHOLD_INCOME_TAXUNIT_CONTEXT_PATTERN = re.compile(
     r"\bhousehold\s+income\b[\s\S]{0,240}\b"
