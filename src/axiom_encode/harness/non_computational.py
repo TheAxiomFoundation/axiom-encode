@@ -28,11 +28,18 @@ one sentence outside the grammar has no proof.
     a block whose corpus heading is ``Notes``: an optional ``Author:`` line,
     one ``Statutory Authority:`` line of citations only, and optionally the
     Alabama Administrative Code website notice about quarterly versions.
+``navigation_list``
+    one pointer lead-in line (``See the following for more information on
+    allowable expenses:``) and two or more bulleted items, each a title that
+    names a sibling unit: every word of the item is in the corpus heading of
+    one other unit under the same parent in the bound release.
 
 The unit heading comes from the bound corpus release, never from the model.
 A title has no sentence boundary and no number outside a date, a year or a
 system code, so its item has no proof otherwise. A table of contents has no
-form: the corpus gives its entries no heading to prove them by. The other checks of the gate still run on an
+form: the corpus gives its entries no heading to prove them by. A navigation
+list is proven by its siblings' corpus headings, which also come from the
+release, never from the model. The other checks of the gate still run on an
 empty claim (numeric recall demands every source amount), so a proof never
 releases a value.
 
@@ -59,7 +66,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 import yaml
 
@@ -79,6 +86,7 @@ NON_COMPUTATIONAL_KINDS: tuple[str, ...] = (
     "reference_list",
     "document_header",
     "authority_note",
+    "navigation_list",
 )
 UNIT_OUTCOMES: tuple[str, ...] = ("pass", NON_COMPUTATIONAL, "fail")
 
@@ -92,7 +100,8 @@ CHECK_NON_COMPUTATIONAL_UNPROVEN = declare_check(
         "the unit states nothing to compute. The claim is accepted only when "
         "the whole unit text is a recognized non-computational form: a blank "
         "page, or, under the matching corpus heading, a references block, a "
-        "document header or a regulation's authority note."
+        "document header or a regulation's authority note, or a navigation "
+        "list whose every item names a sibling unit's corpus heading."
     ),
     why=(
         "An empty module encodes no law. Without structural proof the "
@@ -245,7 +254,8 @@ _REFERENCE_LEAD_IN = re.compile(
 _REFERENCES_HEADING = re.compile(
     r"(?:[A-Z]\.[ ])?(?:References|REFERENCES|Related [Rr]eferences)"
 )
-_BULLET = re.compile(r"[ ]*[•▪◦·][ ]*")
+_BULLET_MARKERS = "•▪◦·●"
+_BULLET = re.compile(rf"[ ]*[{_BULLET_MARKERS}][ ]*")
 
 _STATE_NAME = r"[A-Z][a-z]+(?:[ ][A-Z][a-z]+){0,2}"
 _STATE_PLAN_HEADER = (
@@ -368,6 +378,59 @@ def _authority_note(text: str, heading: str | None) -> NonComputationalProof | N
 
 _FORMS = (_blank_page, _reference_list, _document_header, _authority_note)
 
+# A navigation list: one pointer lead-in, then bulleted titles of sibling
+# units. The lead-in is a fixed frame around a title slot; it states no
+# condition and no value.
+_NAVIGATION_LEAD_IN = re.compile(
+    r"See (?:any of )?the following(?: (?:sections|topics|pages|links))? for "
+    r"(?:more|additional|further) information"
+    rf"(?: (?:on|about|regarding) {_TITLE})?:"
+)
+_NAVIGATION_ITEM_LINE = re.compile(
+    rf"[ \t]*[{_BULLET_MARKERS}][ \t]*(?P<item>[^{_BULLET_MARKERS}]+)"
+)
+_NAVIGATION_ITEM = re.compile(_TITLE)
+# The conjunction inside a compound title (`Gas and Propane` for `Gas or
+# Propane`) is a join, not a word of the title.
+_TITLE_JOINS = frozenset({"and", "or"})
+
+SiblingHeadings = Sequence[str] | Callable[[], Sequence[str]] | None
+
+
+def _title_words(text: str) -> frozenset[str]:
+    return frozenset(_words(text) - _TITLE_JOINS)
+
+
+def _navigation_list(
+    text: str, sibling_headings: SiblingHeadings
+) -> NonComputationalProof | None:
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) < 3 or not _NAVIGATION_LEAD_IN.fullmatch(_normalized(lines[0])):
+        return None
+    items: list[str] = []
+    for line in lines[1:]:
+        match = _NAVIGATION_ITEM_LINE.fullmatch(line)
+        if match is None:
+            return None
+        item = _normalized(match.group("item"))
+        if not _NAVIGATION_ITEM.fullmatch(item):
+            return None
+        items.append(item)
+    # The text alone is not the proof: each item must name a sibling unit.
+    # Loaded only now, from the bound release, so a unit that is not this
+    # shape never reads its siblings.
+    siblings = sibling_headings() if callable(sibling_headings) else sibling_headings
+    if not siblings:
+        return None
+    sibling_words = [
+        words for words in (_title_words(heading) for heading in siblings) if words
+    ]
+    for item in items:
+        words = _title_words(item)
+        if not words or not any(words <= heading for heading in sibling_words):
+            return None
+    return NonComputationalProof("navigation_list", len(items))
+
 
 def _is_us_citation_path(corpus_citation_path: str) -> bool:
     first = corpus_citation_path.strip("/").split("/", 1)[0]
@@ -379,10 +442,13 @@ def prove_non_computational(
     *,
     corpus_citation_path: str,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> NonComputationalProof | None:
     """The structural proof that a US unit states nothing to compute, or None.
 
-    ``unit_heading`` is the unit's heading in the bound corpus release. The
+    ``unit_heading`` is the unit's heading in the bound corpus release, and
+    ``sibling_headings`` the headings of the other units under the same
+    parent there (a sequence, or a callable that loads them on demand). The
     whole text must parse as one form; there is no partial proof.
     """
 
@@ -396,7 +462,7 @@ def prove_non_computational(
         proof = form(text, heading or None)
         if proof is not None:
             return proof
-    return None
+    return _navigation_list(text, sibling_headings)
 
 
 def corpus_unit_heading(corpus_citation_path: str, release: object) -> str | None:
@@ -419,6 +485,43 @@ def corpus_unit_heading(corpus_citation_path: str, release: object) -> str | Non
     return heading if isinstance(heading, str) and heading.strip() else None
 
 
+def corpus_sibling_headings(
+    corpus_citation_path: str, release: object
+) -> tuple[str, ...]:
+    """Headings of the other units under the same parent in a bound release.
+
+    Empty without a release, for a top-level path, or when the release cannot
+    be read: no sibling means no navigation-list proof, never a pass.
+    """
+
+    from axiom_encode.corpus_resolver import (
+        LocalCorpusRelease,
+        iter_active_local_corpus_rows,
+    )
+
+    if not corpus_citation_path or not isinstance(release, LocalCorpusRelease):
+        return ()
+    path = corpus_citation_path.strip("/")
+    parts = path.split("/")
+    if len(parts) < 4:
+        return ()
+    parent = path.rpartition("/")[0]
+    try:
+        rows = iter_active_local_corpus_rows(
+            release, jurisdiction=parts[0], document_class=parts[1]
+        )
+        return tuple(
+            record.heading.strip()
+            for record in rows
+            if record.row.citation_path != path
+            and record.row.citation_path.rpartition("/")[0] == parent
+            and isinstance(record.heading, str)
+            and record.heading.strip()
+        )
+    except Exception:  # noqa: BLE001 - no sibling means no proof, never a pass
+        return ()
+
+
 # -- gate ----------------------------------------------------------------------
 
 
@@ -428,6 +531,7 @@ def non_computational_unit_issues(
     *,
     corpus_citation_path: str,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> tuple[tuple[ValidationIssue, ...], NonComputationalProof | None]:
     """The gate's reading of an empty claim: a refusal or a proof.
 
@@ -440,6 +544,7 @@ def non_computational_unit_issues(
         source_text,
         corpus_citation_path=corpus_citation_path,
         unit_heading=unit_heading,
+        sibling_headings=sibling_headings,
     )
     if proof is not None:
         return (), proof
@@ -449,7 +554,8 @@ def non_computational_unit_issues(
         f"{corpus_citation_path or 'the source unit'} states nothing to "
         "compute. The unit text is not a recognized non-computational form "
         "(a blank page, or, under the matching corpus heading, a references "
-        "block, a document header or an authority note), "
+        "block, a document header or an authority note, or a navigation list "
+        "whose every item names a sibling unit's corpus heading), "
         "so the claim is not accepted. Encode every rule the unit states, or "
         "defer each operative branch with a precise reason; do not invent a "
         "rule the source does not state.",
@@ -466,6 +572,7 @@ def non_computational_record(
     *,
     corpus_citation_path: str,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> dict[str, object] | None:
     """The outcome record of a gate-clean candidate, or None for a pass.
 
@@ -479,6 +586,7 @@ def non_computational_record(
         source_text,
         corpus_citation_path=corpus_citation_path,
         unit_heading=unit_heading,
+        sibling_headings=sibling_headings,
     )
     if proof is None:
         # Fail closed: an empty claim is never a pass.
@@ -521,6 +629,7 @@ def rescored_outcome(
     recorded_pass: bool,
     corpus_citation_path: str,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> tuple[str, str | None]:
     """The outcome bucket of a stored result under this module's rule.
 
@@ -549,6 +658,7 @@ def rescored_outcome(
         source_text,
         corpus_citation_path=corpus_citation_path,
         unit_heading=unit_heading,
+        sibling_headings=sibling_headings,
     )
     return (NON_COMPUTATIONAL, proof.kind) if proof else ("fail", None)
 

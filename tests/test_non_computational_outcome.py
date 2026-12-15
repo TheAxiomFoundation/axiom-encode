@@ -489,6 +489,236 @@ def test_the_pipeline_reads_the_unit_heading_from_the_bound_release():
     assert corpus_unit_heading("", object()) is None
 
 
+# -- navigation list -----------------------------------------------------------
+#
+# A unit that only points to its sibling units: a pointer lead-in and bulleted
+# titles. The text grammar is one proof; the other is the bound release: every
+# item names a sibling unit's corpus heading.
+
+NAV_MANUAL = "us-zz/manual/agency/chapter/shelter-costs/block-4"
+NAVIGATION = (
+    "See the following for more information on the allowable shelter costs:\n\n"
+    "\u25cf Rent\n\n"
+    "\u25cf Property Taxes\n\n"
+    "\u25cf Fuel and Lights\n\n"
+    "\u25cf Repairs\n\n"
+    "\u25cf Homeowner Insurance (HOI)"
+)
+NAV_SIBLINGS = (
+    "Shelter Costs",
+    "Policy",
+    "Rent",
+    "Property Taxes",
+    "Fuel or Lights",
+    "Repairs and Maintenance",
+    "Homeowner Insurance (HOI)",
+    "Verification",
+)
+
+
+def _nav(source, siblings=NAV_SIBLINGS, citation=NAV_MANUAL):
+    return prove_non_computational(
+        source,
+        corpus_citation_path=citation,
+        unit_heading="Allowable Shelter Cost Types",
+        sibling_headings=siblings,
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        NAVIGATION,
+        NAVIGATION.replace("\u25cf", "\u2022"),
+        NAVIGATION.replace("See the following", "See any of the following").replace(
+            "more information", "additional information"
+        ),
+        # A lead-in with no topic.
+        "See the following for more information:\n\u25cf Rent\n\u25cf Repairs",
+    ],
+)
+def test_a_navigation_list_of_sibling_titles_is_proven(source):
+    proof = _nav(source)
+    assert proof is not None and proof.kind == "navigation_list"
+    assert proof.kind in NON_COMPUTATIONAL_KINDS
+    assert proof.items == len([line for line in source.splitlines() if line][1:])
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        (
+            "an item that states a rule",
+            NAVIGATION.replace("Rent", "Rent is allowable when billed separately"),
+        ),
+        (
+            "an item that states a number",
+            NAVIGATION.replace("Repairs", "Repairs up to 50 dollars"),
+        ),
+        ("an item with an amount", NAVIGATION.replace("Repairs", "Repairs $50")),
+        (
+            "an item that ends a sentence",
+            NAVIGATION.replace("Rent", "Rent is allowed."),
+        ),
+        (
+            "an item that names no sibling unit",
+            NAVIGATION.replace("Repairs", "Firewood"),
+        ),
+        (
+            "a rule sentence after the list",
+            NAVIGATION + "\n\nThe budgetary unit must verify each cost.",
+        ),
+        (
+            "a rule sentence that is not bulleted",
+            NAVIGATION + "\n\nRent",
+        ),
+        (
+            "a list with no pointer lead-in",
+            NAVIGATION.split("\n\n", 1)[1],
+        ),
+        (
+            "a lead-in that states a condition",
+            NAVIGATION.replace(
+                "See the following for more information on the allowable shelter "
+                "costs:",
+                "The following shelter costs are allowable when billed separately:",
+            ),
+        ),
+        (
+            "a lead-in with a number",
+            NAVIGATION.replace("allowable shelter costs", "3 shelter costs"),
+        ),
+        (
+            "one item only",
+            "See the following for more information:\n\n\u25cf Rent",
+        ),
+        (
+            "a second list that states rules",
+            NAVIGATION + "\n\nAny of the following costs are not allowable:\n\n"
+            "\u25cf Late fees paid by the participant",
+        ),
+    ],
+)
+def test_a_navigation_list_with_rule_text_or_a_number_has_no_proof(name, source):
+    assert _nav(source) is None, name
+
+
+def test_a_navigation_list_needs_the_siblings_of_the_bound_release():
+    assert _nav(NAVIGATION, siblings=None) is None
+    assert _nav(NAVIGATION, siblings=()) is None
+    # The unit's own heading or another parent's units prove nothing.
+    assert _nav(NAVIGATION, siblings=("Rent", "Property Taxes")) is None
+    assert _nav(NAVIGATION, citation=FOREIGN) is None
+
+
+def test_siblings_are_loaded_only_for_a_navigation_shape():
+    calls: list[int] = []
+
+    def load():
+        calls.append(1)
+        return NAV_SIBLINGS
+
+    assert _nav("Eligibility\n\nA child is eligible.", siblings=load) is None
+    assert _nav(REFERENCES, siblings=load) is None
+    assert calls == []
+    proof = _nav(NAVIGATION, siblings=load)
+    assert proof is not None and proof.kind == "navigation_list"
+    assert calls == [1]
+
+
+def test_the_bullet_recognizer_reads_a_black_circle():
+    source = REFERENCES.replace("\u2022", "\u25cf")
+    assert "\u25cf" in source
+    proof = _prove(source, MANUAL, REFS_HEADING)
+    assert proof is not None and (proof.kind, proof.items) == ("reference_list", 7)
+
+
+def _nav_analysis(content, source, siblings=NAV_SIBLINGS):
+    return analyze_complete_source_unit(
+        content,
+        source,
+        corpus_citation_path=NAV_MANUAL,
+        test_cases=[],
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        unit_heading="Allowable Shelter Cost Types",
+        sibling_headings=siblings,
+    )
+
+
+def test_gate_accepts_a_navigation_list_as_non_computational():
+    analysis = _nav_analysis(EMPTY, NAVIGATION)
+    assert analysis.issues == ()
+    assert analysis.non_computational is not None
+    assert analysis.non_computational.kind == "navigation_list"
+
+
+@pytest.mark.parametrize(
+    ("source", "siblings", "expected"),
+    [
+        (
+            NAVIGATION.replace("Rent", "Rent is allowable when billed separately"),
+            NAV_SIBLINGS,
+            {CHECK_NON_COMPUTATIONAL_UNPROVEN.id},
+        ),
+        (
+            NAVIGATION.replace("Repairs", "Repairs up to 50 dollars"),
+            NAV_SIBLINGS,
+            {
+                CHECK_NON_COMPUTATIONAL_UNPROVEN.id,
+                "complete-source-unit:numeric-recall/value-unnamed",
+            },
+        ),
+        (NAVIGATION, None, {CHECK_NON_COMPUTATIONAL_UNPROVEN.id}),
+    ],
+)
+def test_gate_refuses_an_empty_claim_for_a_list_that_is_not_navigation(
+    source, siblings, expected
+):
+    analysis = _nav_analysis(EMPTY, source, siblings)
+    assert analysis.non_computational is None
+    assert expected <= _checks(analysis), _checks(analysis)
+
+
+def test_sibling_headings_come_from_the_units_under_the_same_parent(tmp_path):
+    from axiom_encode.harness.non_computational import corpus_sibling_headings
+    from tests.test_corpus_resolver import _release, _write_rows, _write_selector
+
+    version = "2026-01-01-nav"
+    _write_selector(
+        tmp_path,
+        [{"jurisdiction": "us", "document_class": "manual", "version": version}],
+    )
+    parent = "us/manual/agency/chapter/shelter-costs"
+    other = "us/manual/agency/chapter/medical-costs"
+    rows = [
+        {"citation_path": parent, "heading": "Shelter Costs", "body": None},
+        {"citation_path": f"{parent}/block-1", "heading": "Rent", "body": "a"},
+        {"citation_path": f"{parent}/block-2", "heading": "Own unit", "body": "b"},
+        {"citation_path": f"{parent}/block-3", "heading": "Repairs", "body": "c"},
+        {"citation_path": f"{other}/block-1", "heading": "Dental Care", "body": "d"},
+    ]
+    _write_rows(
+        tmp_path,
+        version,
+        [{"id": f"row-{index}", **row} for index, row in enumerate(rows)],
+        document_class="manual",
+    )
+    release = _release(tmp_path)
+    assert corpus_sibling_headings(f"{parent}/block-2", release) == (
+        "Rent",
+        "Repairs",
+    )
+    assert corpus_sibling_headings(f"{parent}/block-2", None) == ()
+    assert corpus_sibling_headings("", release) == ()
+
+
 # -- eval result and encode outcome --------------------------------------------
 
 

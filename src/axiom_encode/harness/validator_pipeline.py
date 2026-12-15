@@ -217,7 +217,7 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
-from .non_computational import corpus_unit_heading
+from .non_computational import corpus_sibling_headings, corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -39167,6 +39167,11 @@ class ValidatorPipeline:
                 corpus_citation_path
             ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            sibling_headings=functools.partial(
+                corpus_sibling_headings,
+                corpus_citation_path,
+                self.local_corpus_release,
+            ),
         )
         return completeness
 

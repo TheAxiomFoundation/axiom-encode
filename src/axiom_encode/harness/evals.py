@@ -223,6 +223,7 @@ from .importer_interface import (
 from .non_computational import (
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_ERROR,
+    corpus_sibling_headings,
     corpus_unit_heading,
     is_deferred_only_module,
     non_computational_record,
@@ -10387,6 +10388,9 @@ def _record_non_computational_outcome(
         source_text,
         corpus_citation_path=citation_path,
         unit_heading=corpus_unit_heading(citation_path, local_corpus_release),
+        sibling_headings=functools.partial(
+            corpus_sibling_headings, citation_path, local_corpus_release
+        ),
     )
 
 
