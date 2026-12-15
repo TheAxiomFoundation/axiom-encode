@@ -482,3 +482,34 @@ def test_path_range_in_the_source_stays_refused(source):
 def test_section_sign_in_another_title_stays_refused(tail):
     source = f"(2) The sponsor income is determined under § 999.9(b) {tail}.\n"
     assert not _bound("Cannot be computed until § 999.9(b) is encoded.", source)
+
+
+@pytest.mark.parametrize(
+    ("prior", "citation", "reason"),
+    [
+        ("§ 999.1a", "§ 999.9(b)", "Cannot be computed until § 999.9(b) is encoded."),
+        (
+            "§§ 999.1 and 999.2",
+            "§ 999.9(b)",
+            "Cannot be computed until § 999.9(b) is encoded.",
+        ),
+        (
+            "§ 999.1 of title 8",
+            "§ 999.9(b)",
+            "Cannot be computed until § 999.9(b) is encoded.",
+        ),
+        (
+            "§ 999.1a",
+            "26 U.S.C. 152(c)",
+            "Cannot be computed until 26 U.S.C. 152(c) is encoded.",
+        ),
+    ],
+)
+def test_negation_before_an_unread_citation_still_resets_the_link(
+    prior, citation, reason
+):
+    source = (
+        f"(2) The amount is counted, other than as provided in {prior} or as "
+        f"defined in {citation}.\n"
+    )
+    assert not _bound(reason, source)

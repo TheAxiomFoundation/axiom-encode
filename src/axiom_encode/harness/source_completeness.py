@@ -12599,7 +12599,8 @@ def _source_reference_clause_bounds(
 ) -> tuple[int, int]:
     """Return the clause around a source citation, cut at `.`, `;` or a line end.
 
-    The dot of another CFR section citation (``§ 999.1``) is no clause stop.
+    The dot of another CFR section citation (``§ 999.1``), and any dot between
+    two digits, is no clause stop.
     """
 
     masked = list(source_scope_text)
@@ -12609,7 +12610,9 @@ def _source_reference_clause_bounds(
         for position in range(citation.match.start(), citation.match.end()):
             if masked[position] in {".", ";"}:
                 masked[position] = " "
-    text = "".join(masked)
+    # A dot between two digits (`§ 999.1a`, `§§ 999.1 and 999.2`) never ends a
+    # clause, also in a citation the grammar does not read.
+    text = re.sub(r"(?<=\d)\.(?=\d)", " ", "".join(masked))
     clause_start = (
         max(text.rfind(separator, 0, start) for separator in (".", ";", "\n")) + 1
     )
