@@ -25074,13 +25074,15 @@ _INDIVIDUAL_TAX_CREDIT_RESIDUAL_PERSON_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
-    r"\bhead(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
-    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)household\b",
+    r"\bheads?(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
+    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)households?\b",
     flags=re.IGNORECASE,
 )
+# The unit noun, singular or plural: "Budgetary units ... are eligible" states
+# the same unit scope as "The budgetary unit is eligible".
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
-    r"(?:\bhousehold\b(?!\s+members?\b)|"
-    r"\bbudgetary\s+unit\b(?!\s+(?:members?|participants?)\b))"
+    r"(?:\bhouseholds?\b(?!\s+members?\b)|"
+    r"\bbudgetary\s+units?\b(?!\s+(?:members?|participants?)\b))"
 )
 _UNIT_SCOPE_SOURCE_PATTERN = re.compile(
     r"(?:"
@@ -25217,7 +25219,7 @@ _SHARED_STATUTORY_RATE_SECTION_PREFIX_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
-    r"(?:\bhousehold\b(?!\s+members?\b)|\bbudgetary\s+unit\b)"
+    r"(?:\bhouseholds?\b(?!\s+members?\b)|\bbudgetary\s+units?\b)"
     r"[\s\S]{0,180}\b(?:each|every|all|no|an?)\s+"
     r"(?:(?:household|budgetary\s+unit)\s+)?(?:members?|participants?)\b"
     r"|"

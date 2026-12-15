@@ -1,0 +1,110 @@
+"""A plural unit noun states the same unit scope as the singular one.
+
+"Budgetary units ... are eligible" and "Households ... are eligible" name the
+unit, as "The budgetary unit is eligible" does. Before the plural was read,
+only a person phrase in the same sentence was seen, and a Household rule was
+refused as a source scope mismatch.
+
+All source text here is synthetic.
+"""
+
+import pytest
+import yaml
+
+from axiom_encode.harness import validator_pipeline as v
+
+
+def document(excerpt: str, entity: str = "Household") -> str:
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "rules": [
+                {
+                    "name": "standard_allowance_eligible",
+                    "kind": "derived",
+                    "entity": entity,
+                    "dtype": "Judgment",
+                    "period": "Month",
+                    "versions": [
+                        {"effective_from": "2025-01-01", "formula": "receives_aid"}
+                    ],
+                    "metadata": {
+                        "proof": {
+                            "atoms": [
+                                {
+                                    "path": "versions[0].formula",
+                                    "kind": "formula",
+                                    "source": {"excerpt": excerpt},
+                                }
+                            ]
+                        }
+                    },
+                }
+            ],
+        }
+    )
+
+
+# The shape of the refused unit: a plural unit subject, and a person phrase
+# that qualifies it inside the same sentence.
+PLURAL_WITH_PERSON = (
+    "Budgetary units that receive energy assistance and have a participant who "
+    "is elderly or disabled are eligible for the standard allowance."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PLURAL_WITH_PERSON,
+        PLURAL_WITH_PERSON.replace("Budgetary units", "Households"),
+        PLURAL_WITH_PERSON.replace("Budgetary units", "BUDGETARY  UNITS"),
+    ],
+)
+def test_a_plural_unit_subject_with_a_person_phrase_is_not_a_person_scope(text):
+    assert v._classify_source_scope(text) is None
+    assert v.find_source_scope_consistency_issues(document(text)) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Budgetary units that receive energy assistance are eligible for the "
+        "standard allowance.",
+        "Households that receive energy assistance are eligible for the "
+        "standard allowance.",
+    ],
+)
+def test_a_plural_unit_subject_reads_as_the_unit(text):
+    assert v._classify_source_scope(text) == "unit"
+    assert v._classify_source_unit_entity(text) == "household"
+    assert v.find_source_scope_consistency_issues(document(text)) == []
+    # The same text on a Person rule is still a mismatch, now in the unit
+    # direction.
+    issues = v.find_source_scope_consistency_issues(document(text, "Person"))
+    assert len(issues) == 1 and issues[0].startswith("Source scope mismatch")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Known bad: a person subject alone stays a person scope.
+        "A participant who is elderly or disabled is eligible for the "
+        "standard allowance.",
+        # A plural filing status is masked like the singular one; it is not
+        # a unit subject.
+        "Heads of households with a participant who is elderly or disabled "
+        "are eligible for the standard allowance.",
+    ],
+)
+def test_a_person_scope_is_still_refused_on_a_household_rule(text):
+    issues = v.find_source_scope_consistency_issues(document(text))
+    assert v._classify_source_scope(text) == "person"
+    assert len(issues) == 1 and issues[0].startswith("Source scope mismatch")
+
+
+def test_a_plural_unit_with_each_member_is_mixed_and_not_flagged():
+    text = "Households are eligible only when each member is a resident."
+    assert v._classify_source_scope(text) is None
+    assert v.find_source_scope_consistency_issues(document(text)) == []
+    assert v.find_source_scope_consistency_issues(document(text, "Person")) == []
