@@ -14033,8 +14033,9 @@ def _manual_or_form_unit_deferral_note(corpus_citation_path: str | None) -> str:
     rate, or date that this unit prints is a `kind: parameter` rule with that
     value, never a local input, even when the unit also points elsewhere for
     it. This holds also for a number inside a question, a flow chart, or a
-    worker instruction: compare a numeric input with the parameter, and never
-    fold the number into a Boolean input name such as `younger_than_18`;
+    worker instruction. When the source tests a value against that number,
+    compare a numeric input with the parameter; never fold the number into a
+    Boolean input name such as `younger_than_18`;
   - a duty of the agency or the worker, such as to verify, document, contact,
     record, post, request, refer, notify, or monitor: it is not an
     entitlement rule. As for any administrative duty, cite it in the
