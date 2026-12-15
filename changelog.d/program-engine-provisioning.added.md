@@ -1,0 +1,1 @@
+The signing runtime can install and attest the program engine (the RuleSpec pin `axiom_artifact_rules_engine_ref`) beside the validation engine. The workflow steps ship switched off, and nothing reads the engine yet. CI's real-engine job also builds the program engine and installs the pinned composer, and a test runs both.

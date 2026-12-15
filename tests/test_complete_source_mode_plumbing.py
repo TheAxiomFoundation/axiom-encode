@@ -20,6 +20,47 @@ _REQUIRED_PATH_ARGS = [
 ]
 
 
+@pytest.mark.parametrize("entrypoint", ["issues", "analysis"])
+def test_complete_source_refactor_preserves_local_relation_context(
+    tmp_path, monkeypatch, entrypoint
+):
+    from axiom_encode.harness import validator_pipeline as vp
+
+    pipeline = ValidatorPipeline(
+        policy_repo_path=tmp_path / "rulespec-us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+        require_complete_source_unit=True,
+    )
+    context = object()  # A transport sentinel, not authenticated evidence.
+    seen = []
+    result = SimpleNamespace(issues=["retained completeness finding"])
+
+    def analyze(_content, _source, **kwargs):
+        seen.append(kwargs["local_relation_context"])
+        return result
+
+    monkeypatch.setattr(vp, "analyze_complete_source_unit", analyze)
+    method = (
+        pipeline._complete_source_unit_issues
+        if entrypoint == "issues"
+        else pipeline._complete_source_unit_analysis
+    )
+    actual = method(
+        "format: rulespec/v1\nrules: []\n",
+        validation_source_texts={},
+        test_cases=[],
+        local_relation_context=context,
+    )
+
+    assert seen == [context]
+    if entrypoint == "issues":
+        assert actual == result.issues
+    else:
+        assert actual is result
+
+
 @pytest.mark.parametrize(
     ("command_args", "handler"),
     [
@@ -112,6 +153,15 @@ def test_generic_encoder_prompt_adds_completeness_only_when_enabled():
     assert "`us/regulation/7/273/10(a)(1)`" in complete_prompt
     assert "display-style `7 CFR 273.10(a)(1)` alone" in complete_prompt
     assert "`us/regulation/7/273/10(a)(1)`" not in default_prompt
+    flat_prompt = " ".join(complete_prompt.split())
+    assert (
+        "That parenthesized form is a text locator (in `reason` or a rule-level "
+        "`source:`), not a corpus citation path. Never write markers such as "
+        "`(a)(1)` into any `corpus_citation_path` field: "
+        "`module.source_verification` and every proof atom that cites this unit "
+        "keep the unit's own path (here `us/regulation/7/273/10`)."
+    ) in flat_prompt
+    assert "resolver-attested canonical citation" not in complete_prompt
     assert (
         "authoritative branch is exactly a bare `Repealed.` tombstone"
         in complete_prompt
@@ -295,6 +345,15 @@ def test_eval_prompt_adds_completeness_only_when_enabled(tmp_path):
     assert "`us/regulation/7/273/10(a)(1)`" in complete_prompt
     assert "display-style `7 CFR 273.10(a)(1)` alone" in complete_prompt
     assert "`us/regulation/7/273/10(a)(1)`" not in default_prompt
+    flat_prompt = " ".join(complete_prompt.split())
+    assert (
+        "That parenthesized form is a text locator (in `reason` or a rule-level "
+        "`source:`), not a corpus citation path. Never write markers such as "
+        "`(a)(1)` into any `corpus_citation_path` field: "
+        "`module.source_verification` and every proof atom that cites this unit "
+        "keep the unit's own path (here `us/regulation/7/273/10`)."
+    ) in flat_prompt
+    assert "resolver-attested canonical citation" not in complete_prompt
     assert (
         "authoritative branch is exactly a bare `Repealed.` tombstone"
         in complete_prompt

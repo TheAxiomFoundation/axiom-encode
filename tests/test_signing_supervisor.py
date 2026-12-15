@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -25,6 +27,8 @@ import pytest
 import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import __version__
 from axiom_encode.cli import (
@@ -38,6 +42,11 @@ from axiom_encode.harness.evals import resolve_corpus_source_unit
 from scripts import prepare_signed_backfill as compatibility_backfill
 from scripts import provision_verification_supervisor as provisioner
 from scripts.prepare_signed_backfill import parse_canonical_refresh_bundle
+from tests.environment_assertions import (
+    Names,
+    environment_variable,
+    hides_environment,
+)
 from tests.eval_evidence_fixtures import (
     TEST_APPLY_PRIVATE_KEY_B64,
     TEST_APPLY_PUBLIC_KEY_B64,
@@ -65,6 +74,30 @@ PUBLIC_ENV_NAMES = (
     "AXIOM_CORPUS_RELEASE_PUBLIC_KEY",
 )
 SIGNATURE_DOMAIN = b"axiom-encode/external-signer-sign/v2\0"
+
+
+@hides_environment
+def _run_targeted_inline_package(*args, **kwargs):
+    """Give legacy packaging fixtures the workflow event present on a real runner."""
+    env = kwargs["env"]
+    event_path = Path(kwargs["cwd"]) / "original-inline-workflow-event.json"
+    inputs = {
+        "citation": env["CITATION"],
+        "review_finding": env.get("REVIEW_FINDING", ""),
+    }
+    assert not inputs["review_finding"].startswith(
+        "axiom-producer-review-guidance-ref:"
+    )
+    event_path.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+    env = Names(
+        {
+            **env,
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_SHA": "a" * 40,
+            "AXIOM_ENCODER_COMMIT": "b" * 40,
+        }
+    )
+    return subprocess.run(*args, **{**kwargs, "env": env})
 
 
 def _keypair(seed: bytes) -> tuple[str, Ed25519PrivateKey]:
@@ -98,7 +131,7 @@ def signing_supervisor(tmp_path_factory: pytest.TempPathFactory) -> Path:
             SUPERVISOR_PACKAGE,
         ],
         cwd=ROOT,
-        env={**os.environ, "CGO_ENABLED": "0"},
+        env=Names({**os.environ, "CGO_ENABLED": "0"}),
         timeout=HANG_TIMEOUT_SECONDS,
     )
     completed.check_returncode()
@@ -199,12 +232,21 @@ def main():
         codex_home = Path(os.environ["CODEX_HOME"])
         codex_auth = codex_home / "auth.json"
         codex_auth_before_refresh = codex_auth.read_text()
-        codex_auth.write_text(
-            '{"token":"new"}\\n'
-        )
+        if "--fixture-malformed-refresh" in sys.argv:
+            codex_auth.write_text('{"tokens":')
+        else:
+            codex_auth.write_text(
+                json.dumps({"tokens": {
+                    "id_token": "test-id",
+                    "access_token": "test-access",
+                    "refresh_token": "new",
+                }}) + "\\n"
+            )
     result = {
         \"isolated\": sys.flags.isolated,
         \"no_site\": sys.flags.no_site,
+        \"dont_write_bytecode\": sys.dont_write_bytecode,
+        \"dont_write_bytecode_flag\": sys.flags.dont_write_bytecode,
         \"package_origin\": __import__(\"axiom_encode\").__file__,
         \"sys_path\": sys.path,
         \"environment\": dict(os.environ),
@@ -261,8 +303,25 @@ def main():
         result[\"eval_signature\"] = b64encode(
             broker.eval_ed25519_sign(b\"compiled-eval-boundary\")
         ).decode(\"ascii\")
+    if os.environ.get("CODEX_HOME") and "--fixture-wait-for-signal" in sys.argv:
+        import select
+        reader, writer = os.pipe()
+        helper = os.fork()
+        if helper == 0:
+            os.close(writer)
+            os.setpgid(0, 0)
+            # Announce readiness only after leaving the private group. Exit
+            # on EOF when the supervisor kills the bootstrap, or on timeout.
+            print(json.dumps(result, sort_keys=True), flush=True)
+            select.select([reader], [], [], 30)
+            os._exit(0)
+        os.close(reader)
+        os.waitpid(helper, 0)
+        raise RuntimeError("supervisor did not stop the waiting bootstrap")
     print(json.dumps(result, sort_keys=True))
     broker.close()
+    if os.environ.get("CODEX_HOME") and "--fixture-generation-failure" in sys.argv:
+        return 7
     return 0
 """
     )
@@ -835,6 +894,19 @@ def _signers(*keys: Ed25519PrivateKey, behavior: str = "valid"):
             thread.join(timeout=5)
 
 
+class _Run(subprocess.CompletedProcess[str]):
+    """A supervisor run, printed without its output.
+
+    The trusted runtime's entrypoint prints its own environment and its
+    child's, so a failing assert on a run shows its exit status and error
+    output alone.
+    """
+
+    def __repr__(self) -> str:
+        return f"_Run(returncode={self.returncode!r}, stderr={self.stderr!r})"
+
+
+@hides_environment
 def _invoke(
     supervisor: Path,
     runtime: tuple[Path, Path, Path],
@@ -845,6 +917,7 @@ def _invoke(
     environment: dict[str, str] | None = None,
     command_args: tuple[str, ...] = (),
     supervisor_args: tuple[str, ...] = (),
+    signal_on_report: signal.Signals | None = None,
     timeout: int = HANG_TIMEOUT_SECONDS,
 ) -> subprocess.CompletedProcess[str]:
     signer_arguments: list[str] = []
@@ -852,25 +925,62 @@ def _invoke(
         signer_arguments.extend(("--apply-signer-fd", str(descriptors[0])))
     if len(descriptors) > 1:
         signer_arguments.extend(("--eval-signer-fd", str(descriptors[1])))
+    args = [
+        str(supervisor),
+        *signer_arguments,
+        "--trusted-signing-roots",
+        str(trust_config),
+        *supervisor_args,
+        *_runtime_arguments(runtime),
+        "--",
+        str(launcher),
+        *command_args,
+    ]
+    if signal_on_report is not None:
+        with subprocess.Popen(
+            args,
+            env={} if environment is None else environment,
+            pass_fds=tuple(descriptors),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as process:
+            try:
+                if not select.select([process.stdout], [], [], timeout)[0]:
+                    pytest.fail("generation did not report readiness")
+                process.send_signal(signal_on_report)
+                stdout, stderr = process.communicate(timeout=timeout)
+                return _Run(args, process.returncode, stdout, stderr)
+            finally:
+                if process.poll() is None:
+                    process.kill()
     # The trusted entrypoint line-buffers stdout: progress lines flush on
     # newline, while partial lines can stay buffered. Captured bytes renew
     # the hang ceiling even when total validation takes longer.
-    return run_with_progress_timeout(
-        [
-            str(supervisor),
-            *signer_arguments,
-            "--trusted-signing-roots",
-            str(trust_config),
-            *supervisor_args,
-            *_runtime_arguments(runtime),
-            "--",
-            str(launcher),
-            *command_args,
-        ],
+    completed = run_with_progress_timeout(
+        args,
         env={} if environment is None else environment,
         pass_fds=tuple(descriptors),
         timeout=timeout,
     )
+    return _Run(
+        completed.args, completed.returncode, completed.stdout, completed.stderr
+    )
+
+
+def _report(completed: subprocess.CompletedProcess[str]) -> dict[str, object]:
+    """The trusted runtime's report of a run, its environments as ``Names``."""
+    try:
+        report = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        # The decoder's frames print the output they are passed, the
+        # environments in it included.
+        raise AssertionError(
+            f"the runtime's report is not JSON: {error.msg} at {error.pos}"
+        ) from None
+    report["environment"] = Names(report["environment"])
+    report["child"]["environment"] = Names(report["child"]["environment"])
+    return report
 
 
 def _codex_host_config(codex: Path) -> dict[str, str]:
@@ -883,13 +993,38 @@ def _codex_host_config(codex: Path) -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize(
+    ("fixture_args", "expected_status"),
+    [
+        ([], 0),
+        (["--fixture-wait-for-signal"], 3),
+        (["--fixture-generation-failure"], 2),
+        (["--fixture-malformed-refresh"], 4),
+        (["--fixture-generation-failure", "--fixture-malformed-refresh"], 4),
+    ],
+)
+@settings(deadline=None)
+@given(data=st.data())
 def test_subscription_auth_is_isolated_refreshed_and_wiped(
     signing_supervisor: Path,
     trusted_python_runtime: tuple[Path, Path, Path],
-    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    fixture_args: list[str],
+    expected_status: int,
+    data: st.DataObject,
 ) -> None:
-    apply_public, _ = _keypair(b"\xab" * 32)
-    eval_public, _ = _keypair(b"\xcd" * 32)
+    # A malformed refresh takes precedence regardless of fixture flag order.
+    command_args = tuple(data.draw(st.permutations(fixture_args)))
+    signal_on_report = None
+    if "--fixture-wait-for-signal" in fixture_args:
+        # No pinned process needs SIGINT. Each registered signal should permit
+        # publication once the observed helper exits on either platform.
+        signal_on_report = data.draw(
+            st.sampled_from([signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+        )
+    tmp_path = tmp_path_factory.mktemp("subscription")
+    apply_public, apply_key = _keypair(b"\xab" * 32)
+    eval_public, eval_key = _keypair(b"\xcd" * 32)
     trust_config = _trust_config(tmp_path, apply_public, eval_public)
     trusted = tmp_path / "trusted"
     (trusted / "bin").mkdir(parents=True)
@@ -915,32 +1050,45 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     )
     config.chmod(0o444)
     auth = tmp_path / "operator-auth.json"
-    auth.write_text('{"token":"old"}\n')
+    tokens = {
+        "id_token": "test-id",
+        "access_token": "test-access",
+        "refresh_token": "old",
+    }
+    auth.write_text(json.dumps({"tokens": tokens}) + "\n")
     auth.chmod(0o600)
     outbox = tmp_path / "refreshed-auth.json"
+    prior_outbox = json.dumps({"tokens": {**tokens, "refresh_token": "prior"}}) + "\n"
+    outbox.write_text(prior_outbox)
+    outbox.chmod(0o600)
     operator_home_auth = tmp_path / "operator-home/.codex/auth.json"
     operator_home_auth.parent.mkdir(parents=True)
     operator_home_auth.write_text('{"must":"not-cross"}\n')
     launcher = _launcher(tmp_path, trusted_python_runtime)
-    completed = _invoke(
-        signing_supervisor,
-        trusted_python_runtime,
-        launcher,
-        trust_config,
-        [],
-        environment={"HOME": str(tmp_path / "operator-home")},
-        supervisor_args=(
-            "--codex-subscription-auth",
-            str(auth),
-            "--codex-auth-outbox",
-            str(outbox),
-            "--trusted-codex-cli-config",
-            str(config),
-        ),
-    )
+    with _signers(apply_key, eval_key) as descriptors:
+        completed = _invoke(
+            signing_supervisor,
+            trusted_python_runtime,
+            launcher,
+            trust_config,
+            descriptors,
+            environment={"HOME": str(tmp_path / "operator-home")},
+            command_args=command_args,
+            signal_on_report=signal_on_report,
+            supervisor_args=(
+                "--codex-subscription-auth",
+                str(auth),
+                "--codex-auth-outbox",
+                str(outbox),
+                "--trusted-codex-cli-config",
+                str(config),
+            ),
+        )
     legacy_scratch.chmod(0o700)
-    assert completed.returncode == 0, completed.stderr
-    result = json.loads(completed.stdout)
+    assert completed.returncode == expected_status, completed.stderr
+    if "--fixture-generation-failure" in fixture_args:
+        assert "trusted generation failed: exit status 7" in completed.stderr
+    result = _report(completed)
     codex_home = Path(result["environment"]["CODEX_HOME"])
     assert codex_home.name.startswith("axiom-codex-")
     assert not codex_home.exists()
@@ -948,7 +1096,7 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     assert result["codex_home_uid"] == os.geteuid()
     assert Path(result["codex_auth_read_path"]) == codex_home / "auth.json"
     assert Path(result["codex_auth_read_path"]) != operator_home_auth
-    assert json.loads(result["codex_auth_before_refresh"]) == {"token": "old"}
+    assert json.loads(result["codex_auth_before_refresh"]) == {"tokens": tokens}
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_BIN"] == str(codex)
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_SHA256"] == digest
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_VERSION"] == "test"
@@ -956,7 +1104,13 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     assert result["environment"]["HOME"] != str(tmp_path / "operator-home")
     assert result["child"]["descriptor"] == "closed"
     assert json.loads(operator_home_auth.read_text()) == {"must": "not-cross"}
-    assert json.loads(outbox.read_text()) == {"token": "new"}
+    if expected_status == 4:
+        assert "Codex auth validation failed" in completed.stderr
+        assert outbox.read_bytes() == prior_outbox.encode()
+    else:
+        assert json.loads(outbox.read_text()) == {
+            "tokens": {**tokens, "refresh_token": "new"}
+        }
 
 
 def test_subscription_tampered_binary_hard_fails_before_child(
@@ -1223,7 +1377,7 @@ def test_every_invocation_requires_protected_three_root_config(
     reason="root-owned production fixture is prepared only in signing CI",
 )
 def test_untagged_production_binary_root_owned_end_to_end() -> None:
-    fixture = Path(os.environ["AXIOM_ENCODE_PRODUCTION_SIGNING_FIXTURE"])
+    fixture = Path(environment_variable("AXIOM_ENCODE_PRODUCTION_SIGNING_FIXTURE"))
     supervisor = fixture / "axiom-encode-signing-supervisor"
     runtime_root = fixture / "python"
     interpreter = runtime_root / Path(sys.executable).resolve().relative_to(
@@ -1294,9 +1448,12 @@ def test_compiled_supervisor_uses_isolated_direct_runtime_and_domain_signatures(
             environment=sentinels,
         )
     assert completed.returncode == 0, completed.stderr
-    result = json.loads(completed.stdout)
+    result = _report(completed)
     assert result["isolated"] == 1
     assert result["no_site"] == 1
+    # -I ignores PYTHONDONTWRITEBYTECODE; only the supervisor's -B sets these.
+    assert result["dont_write_bytecode"] is True
+    assert result["dont_write_bytecode_flag"] == 1
     assert Path(result["package_origin"]) == trusted_python_runtime[2] / "__init__.py"
     assert result["capabilities"] == ["apply_ed25519", "eval_ed25519"]
     for name in (
@@ -1326,7 +1483,8 @@ def test_compiled_supervisor_uses_isolated_direct_runtime_and_domain_signatures(
         else:
             assert name not in result["environment"]
         if name not in parent_only:
-            assert value not in completed.stdout
+            reported = value in completed.stdout
+            assert not reported, name
     assert {"LANG", "PYTHONDONTWRITEBYTECODE"} <= set(result["child"]["environment"])
     for name, value in sentinels.items():
         assert result["child"]["environment"].get(name) != value
@@ -1348,6 +1506,160 @@ def test_compiled_supervisor_uses_isolated_direct_runtime_and_domain_signatures(
             b64decode(result["apply_signature"]),
             SIGNATURE_DOMAIN + b"eval_ed25519\0compiled-apply-boundary",
         )
+
+
+_START_FLAGS_PATTERN = re.compile(
+    r"^var trustedPythonStartFlags = \[\]string\{(?P<flags>[^}]*)\}$", re.MULTILINE
+)
+_TRIAL_PRECONDITION_PROGRAM = """
+import importlib.util, json, sys, types
+spec = importlib.util.spec_from_file_location("replacement_trial", sys.argv[1])
+trial = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(trial)
+args = types.SimpleNamespace(
+    replacement_trial=True,
+    replace_rulespec_path="us/policies/example.yaml",
+    mode="repo-augmented",
+    sync=False,
+    db=None,
+)
+try:
+    trial.check_replacement_trial_request(args)
+    refusal = None
+except ValueError as error:
+    refusal = str(error)
+print(json.dumps({
+    "dont_write_bytecode": sys.dont_write_bytecode,
+    "refusal": refusal,
+}))
+"""
+
+
+def _supervisor_python_start_flags() -> list[str]:
+    """Return the interpreter options exactly as the supervisor's Go source has them."""
+
+    source = (ROOT / SUPERVISOR_PACKAGE / "main.go").read_text()
+    matches = _START_FLAGS_PATTERN.findall(source)
+    assert len(matches) == 1, "main.go must define trustedPythonStartFlags once"
+    flags = re.findall(r'"([^"\\]*)"', matches[0])
+    assert flags and len(flags) == matches[0].count(",") + 1
+    return flags
+
+
+def _replacement_trial_precondition(flags: list[str]) -> dict[str, object]:
+    # The supervisor's child environment also carries PYTHONDONTWRITEBYTECODE=1;
+    # -I must make Python ignore it, so only an interpreter option can count.
+    completed = subprocess.run(
+        [
+            sys.executable,
+            *flags,
+            "-c",
+            _TRIAL_PRECONDITION_PROGRAM,
+            str(ROOT / "src/axiom_encode/replacement_trial.py"),
+        ],
+        env={"PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(completed.stdout)
+
+
+def test_supervisor_python_start_mode_admits_a_replacement_trial() -> None:
+    flags = _supervisor_python_start_flags()
+    assert {"-I", "-S", "-B"} <= set(flags)
+
+    result = _replacement_trial_precondition(flags)
+
+    assert result["dont_write_bytecode"] is True
+    # Past the bytecode precondition: the next precondition is the missing --db.
+    assert result["refusal"] == "encode --replacement-trial requires --db"
+
+
+def test_an_isolated_start_without_b_still_refuses_a_replacement_trial() -> None:
+    flags = _supervisor_python_start_flags()
+    flags.remove("-B")
+
+    result = _replacement_trial_precondition(flags)
+
+    assert result["dont_write_bytecode"] is False
+    assert "writes no Python bytecode" in str(result["refusal"])
+
+
+@pytest.mark.parametrize("drop_b", [True, False])
+def test_trusted_bootstrap_requires_the_no_bytecode_start(
+    trusted_python_runtime: tuple[Path, Path, Path], drop_b: bool
+) -> None:
+    interpreter, runtime_root, package_root = trusted_python_runtime
+    flags = _supervisor_python_start_flags()
+    if drop_b:
+        flags.remove("-B")
+    completed = subprocess.run(
+        [
+            str(interpreter),
+            *flags,
+            str(package_root / "_trusted_signing_bootstrap.py"),
+            "--runtime-root",
+            str(runtime_root),
+            "--package-root",
+            str(package_root),
+            "--import-root",
+            str(package_root.parent),
+            "--",
+            "--help",
+        ],
+        env={"PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"},
+        capture_output=True,
+        text=True,
+        timeout=HANG_TIMEOUT_SECONDS,
+    )
+
+    assert completed.returncode != 0
+    assert "exact -I -S isolation" not in completed.stderr
+    if drop_b:
+        assert "must start with -B" in completed.stderr
+    else:
+        # Preflight passed; only the absent broker stops this start.
+        assert "must start with -B" not in completed.stderr
+        assert "broker" in completed.stderr.lower()
+
+
+def test_compiled_supervisor_admits_a_real_replacement_trial_precondition(
+    signing_supervisor: Path,
+    trusted_real_cli_runtime: tuple[Path, Path, Path],
+    tmp_path: Path,
+) -> None:
+    apply_public, _apply_key = _keypair(b"\xab" * 32)
+    eval_public, _eval_key = _keypair(b"\xcd" * 32)
+    completed = _invoke(
+        signing_supervisor,
+        trusted_real_cli_runtime,
+        _launcher(tmp_path, trusted_real_cli_runtime),
+        _trust_config(tmp_path, apply_public, eval_public),
+        [],
+        command_args=(
+            "encode",
+            "us/statute/7/2014",
+            "--mode",
+            "repo-augmented",
+            "--replace-rulespec-path",
+            "us/policies/example.yaml",
+            "--replacement-trial",
+            "--no-sync",
+            "--policy-repo-path",
+            str(tmp_path / "rulespec"),
+            "--corpus-path",
+            str(tmp_path / "corpus"),
+            "--axiom-rules-engine-path",
+            str(tmp_path / "engine"),
+        ),
+    )
+
+    output = completed.stdout + completed.stderr
+    assert completed.returncode != 0
+    assert "writes no Python bytecode" not in output
+    # The checkout check runs after the bytecode check: the trial got past it.
+    assert "encode --replacement-trial requires an existing checkout" in output
 
 
 def test_python_startup_rejects_corpus_public_root_environment() -> None:
@@ -1964,7 +2276,7 @@ def apply_signer_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
             _APPLY_SIGNER_PACKAGE,
         ],
         cwd=ROOT,
-        env={**os.environ, "CGO_ENABLED": "0"},
+        env=Names({**os.environ, "CGO_ENABLED": "0"}),
         timeout=HANG_TIMEOUT_SECONDS,
     )
     completed.check_returncode()
@@ -2384,7 +2696,7 @@ def test_transport_dependent_review_finding_reaches_workflow_preflight(
         check=False,
         capture_output=True,
         text=True,
-        env={**os.environ, "DEPENDENT_REVIEW_FINDING": "", **projected_env},
+        env=Names({**os.environ, "DEPENDENT_REVIEW_FINDING": "", **projected_env}),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -2806,7 +3118,9 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
     assert (
         '--encoder-git-root "$GITHUB_WORKSPACE/axiom-encode"' in provision_step["run"]
     )
-    assert '--encoder-commit "$GITHUB_SHA"' in provision_step["run"]
+    # The newest versioned main commit, proven again against the run head.
+    assert '--encoder-commit "$AXIOM_ENCODER_COMMIT"' in provision_step["run"]
+    assert '--workflow-commit "$GITHUB_SHA"' in provision_step["run"]
     assert (
         "--encoder-origin-repository "
         "github.com/TheAxiomFoundation/axiom-encode" in provision_step["run"]
@@ -3385,11 +3699,75 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
     assert 'repo="TheAxiomFoundation/rulespec-${COUNTRY}"' in publish_command
     assert '"$COUNTRY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"' in prepare_branch["run"]
     assert "core.hooksPath=/dev/null" in publish_command
-    assert "fetch --no-tags origin \\\n" in verify_base["run"]
-    assert "refs/remotes/origin/${PR_BASE_BRANCH}" in verify_base["run"]
-    assert '" = "$RULESPEC_REF"' in verify_base["run"]
+    verify_command = verify_base["run"]
+    prepare_command = prepare_branch["run"]
+    assert "fetch --no-tags origin \\\n" in verify_command
+    assert "refs/remotes/origin/${PR_BASE_BRANCH}" in verify_command
+    assert (
+        "merge-base --is-ancestor \\\n"
+        '  "$RULESPEC_REF" "refs/remotes/origin/${PR_BASE_BRANCH}"'
+    ) in verify_command
     assert steps.index(verify_base) < steps.index(prepare_branch)
     assert steps.index(prepare_branch) < steps.index(publish_step)
+    assert (
+        "axiom-encode/scripts/prepare_signed_backfill.py \\\n"
+        "  advance-publication-base \\\n"
+        '  "$RULESPEC_CHECKOUT" "$RULESPEC_REF" "$PR_BASE_BRANCH" \\\n'
+        '  > "$publication_base"'
+    ) in prepare_command
+    assert (
+        'publication_base="$RUNNER_TEMP/targeted-reencode/publication-base.json"'
+        in prepare_command
+    )
+    assert '" = "$published_base"' in prepare_command
+    assert '" = "$published_head"' in prepare_command
+    assert '"$RULESPEC_REF" "$published_base"' in prepare_command
+    assert ".base_advance_paths | length" in prepare_command
+    assert 'base_advance_paths" ' not in prepare_command
+    for output in (
+        "branch",
+        "published_base",
+        "published_head",
+        "base_advance_count",
+        "publication_base_sha256",
+    ):
+        assert f'echo "{output}=${output}"' in prepare_command
+        assert publish_step["env"][
+            output.upper() if output != "branch" else ("PREPARED_BRANCH")
+        ] == (f"${{{{ steps.reviewed_lane_pull_request_branch.outputs.{output} }}}}")
+    assert '" = "$PUBLISHED_HEAD"' in publish_command
+    assert "Base commit: \\`${RULESPEC_REF}\\`" in publish_command
+    assert "Published base commit: \\`${PUBLISHED_BASE}\\`" in publish_command
+    assert (
+        "Base advance paths: ${BASE_ADVANCE_COUNT} (publication-base.json sha256 "
+        "\\`${PUBLICATION_BASE_SHA256}\\`)"
+    ) in publish_command
+    identity_step = next(
+        step
+        for step in steps
+        if step.get("name") == "Verify immutable checkout identities"
+    )
+    for env_name, input_name in (
+        ("REPLACE_LEGACY_RULESPEC_PATH", "replace_legacy_rulespec_path"),
+        (
+            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH",
+            "legacy_exact_dependent_rulespec_path",
+        ),
+        (
+            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH",
+            "second_legacy_exact_dependent_rulespec_path",
+        ),
+        (
+            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON",
+            "legacy_retained_successor_rulespec_paths_json",
+        ),
+    ):
+        assert identity_step["env"][env_name] == f"${{{{ inputs.{input_name} }}}}"
+        assert f"${env_name}" in identity_step["run"] or (
+            f"${{{env_name}" in identity_step["run"]
+        )
+    assert "base_args+=(--require-exact-tip)" in identity_step["run"]
+    assert '${base_args[@]+"${base_args[@]}"}' in identity_step["run"]
     assert '"HEAD:refs/heads/${branch}"' in publish_command
     assert publish_command.count('"HEAD:refs/heads/${branch}"') == 1
     assert "gh api --method POST" in publish_command
@@ -3398,7 +3776,12 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
     assert "Queue item:" in publish_command
     assert "Queue generation SHA-256:" in publish_command
     assert "Queue manifest SHA-256:" in publish_command
-    assert "'.base.ref == $branch and .base.sha == $sha'" in publish_command
+    assert '--arg sha "$PUBLISHED_BASE"' in publish_command
+    assert '--arg head "$PUBLISHED_HEAD"' in publish_command
+    assert (
+        "'.base.ref == $branch and .base.sha == $sha and .head.sha == $head'"
+        in publish_command
+    )
     assert "pulls/${pr_number}" in publish_command
     assert "-f state=closed" in publish_command
     assert '":refs/heads/${branch}"' in publish_command
@@ -3452,7 +3835,7 @@ def test_targeted_reencode_checksums_include_nested_admission_files(
 
     completed = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", command],
-        env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
+        env=Names({**os.environ, "RUNNER_TEMP": str(tmp_path)}),
         capture_output=True,
         text=True,
     )
@@ -3465,7 +3848,7 @@ def test_targeted_reencode_checksums_include_nested_admission_files(
     (artifact / "unexpected-link").symlink_to(admission / "source.json")
     rejected = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", command],
-        env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
+        env=Names({**os.environ, "RUNNER_TEMP": str(tmp_path)}),
         capture_output=True,
         text=True,
     )
@@ -3638,24 +4021,26 @@ def test_repair_preflight_splits_atomic_source(
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": atomic_source_json,
-            "CITATION": "us-ri/statute/44-30-2.6",
-            "DEPENDENT_CITATION": "",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "GITHUB_OUTPUT": str(tmp_path / "github-output"),
-            "GITHUB_RUN_ID": "200",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "100",
-            "REPAIR_RULESPEC_PATH": "",
-            "REPLACE_LEGACY_RULESPEC_PATH": "",
-            "REPLACE_RULESPEC_PATH": "us-ri/statutes/44-30-2.6.yaml",
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": atomic_source_json,
+                "CITATION": "us-ri/statute/44-30-2.6",
+                "DEPENDENT_CITATION": "",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+                "GITHUB_RUN_ID": "200",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "100",
+                "REPAIR_RULESPEC_PATH": "",
+                "REPLACE_LEGACY_RULESPEC_PATH": "",
+                "REPLACE_RULESPEC_PATH": "us-ri/statutes/44-30-2.6.yaml",
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -3781,7 +4166,7 @@ def test_signed_head_tests_only_preflight_binds_exact_reviewed_files(
             check=False,
             capture_output=True,
             text=True,
-            env=env,
+            env=Names(env),
         )
 
     valid = run_preflight()
@@ -3827,25 +4212,27 @@ def test_repair_preflight_accepts_one_bound_dependent_lane(tmp_path: Path) -> No
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": "[]",
-            "CITATION": "us/guidance/primary/source",
-            "DEPENDENT_CITATION": "us/statute/42/1437c-1",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "GITHUB_OUTPUT": str(tmp_path / "github-output"),
-            "GITHUB_RUN_ID": "200",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "100",
-            "REPAIR_RUN_LANE": "target",  # Ambient values must not select the lane.
-            "REPAIR_RULESPEC_PATH": "us/statutes/42/unrelated.yaml",
-            "REPLACE_LEGACY_RULESPEC_PATH": "",
-            "REPLACE_RULESPEC_PATH": "us/guidance/primary/source.yaml",
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": "[]",
+                "CITATION": "us/guidance/primary/source",
+                "DEPENDENT_CITATION": "us/statute/42/1437c-1",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+                "GITHUB_RUN_ID": "200",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "100",
+                "REPAIR_RUN_LANE": "target",  # Ambient values must not select the lane.
+                "REPAIR_RULESPEC_PATH": "us/statutes/42/unrelated.yaml",
+                "REPLACE_LEGACY_RULESPEC_PATH": "",
+                "REPLACE_RULESPEC_PATH": "us/guidance/primary/source.yaml",
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -3909,24 +4296,26 @@ def test_repair_preflight_accepts_bound_legacy_transport(tmp_path: Path) -> None
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": atomic_source,
-            "CITATION": "us-az/manual/des/faa5/na-categorical-eligibility/block-4",
-            "DEPENDENT_CITATION": "us-az/manual/des/faa5/na-categorical-eligibility/block-5",
-            "DEPENDENT_REVIEW_FINDING": "Re-encode against the signed source boundary.",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "GITHUB_OUTPUT": str(tmp_path / "github-output"),
-            "GITHUB_RUN_ID": "200",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "100",
-            "REPLACE_LEGACY_RULESPEC_PATH": legacy_path,
-            "REPLACE_RULESPEC_PATH": legacy_path,
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": atomic_source,
+                "CITATION": "us-az/manual/des/faa5/na-categorical-eligibility/block-4",
+                "DEPENDENT_CITATION": "us-az/manual/des/faa5/na-categorical-eligibility/block-5",
+                "DEPENDENT_REVIEW_FINDING": "Re-encode against the signed source boundary.",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+                "GITHUB_RUN_ID": "200",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "100",
+                "REPLACE_LEGACY_RULESPEC_PATH": legacy_path,
+                "REPLACE_RULESPEC_PATH": legacy_path,
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
     assert completed.returncode == 0, completed.stderr
     outputs = dict(
@@ -3961,26 +4350,28 @@ def test_repair_preflight_accepts_new_source_target(
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": "[]",
-            "CITATION": "us/guidance/example/new-source",
-            "DEPENDENT_CITATION": "",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "GITHUB_OUTPUT": str(tmp_path / "github-output"),
-            "GITHUB_RUN_ID": "200",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "100",
-            "REPAIR_RULESPEC_PATH": "",
-            "REPLACE_LEGACY_RULESPEC_PATH": "",
-            "REPLACE_RULESPEC_PATH": "",
-            "SECOND_DEPENDENT_CITATION": "us/statute/42/402/w"
-            if second_without_first
-            else "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": "[]",
+                "CITATION": "us/guidance/example/new-source",
+                "DEPENDENT_CITATION": "",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+                "GITHUB_RUN_ID": "200",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "100",
+                "REPAIR_RULESPEC_PATH": "",
+                "REPLACE_LEGACY_RULESPEC_PATH": "",
+                "REPLACE_RULESPEC_PATH": "",
+                "SECOND_DEPENDENT_CITATION": "us/statute/42/402/w"
+                if second_without_first
+                else "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
 
     if second_without_first:
@@ -4034,30 +4425,32 @@ def test_repair_preflight_rejects_tests_only_new_source(tmp_path: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": json.dumps(
-                {
-                    "schema": "axiom-encode/atomic-source-transaction/v2",
-                    "source_bundle": [],
-                    "canonical_refresh_bundle": [],
-                    "primary_required_test_cases": [required_case],
-                }
-            ),
-            "CITATION": "us/guidance/example/new-source",
-            "DEPENDENT_CITATION": "",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "GITHUB_OUTPUT": str(tmp_path / "github-output"),
-            "GITHUB_RUN_ID": "200",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "100",
-            "REPLACE_LEGACY_RULESPEC_PATH": "",
-            "REPLACE_RULESPEC_PATH": "",
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": json.dumps(
+                    {
+                        "schema": "axiom-encode/atomic-source-transaction/v2",
+                        "source_bundle": [],
+                        "canonical_refresh_bundle": [],
+                        "primary_required_test_cases": [required_case],
+                    }
+                ),
+                "CITATION": "us/guidance/example/new-source",
+                "DEPENDENT_CITATION": "",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+                "GITHUB_RUN_ID": "200",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "100",
+                "REPLACE_LEGACY_RULESPEC_PATH": "",
+                "REPLACE_RULESPEC_PATH": "",
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
 
     assert completed.returncode != 0
@@ -4113,25 +4506,27 @@ def test_fresh_v2_required_test_cases_do_not_require_a_repair_run(
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": required_cases_payload,
-            "CITATION": primary_citation,
-            "DEPENDENT_CITATION": "",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "",
-            "REPLACE_LEGACY_RULESPEC_PATH": "",
-            "REPLACE_RULESPEC_PATH": primary_path,
-            "RULESPEC_CHECKOUT": str(checkout),
-            "RULESPEC_REF": subprocess.check_output(
-                ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True
-            ).strip(),
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": required_cases_payload,
+                "CITATION": primary_citation,
+                "DEPENDENT_CITATION": "",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "",
+                "REPLACE_LEGACY_RULESPEC_PATH": "",
+                "REPLACE_RULESPEC_PATH": primary_path,
+                "RULESPEC_CHECKOUT": str(checkout),
+                "RULESPEC_REF": subprocess.check_output(
+                    ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True
+                ).strip(),
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -4187,24 +4582,26 @@ def test_repair_required_test_cases_do_not_enable_canonical_refresh(
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": required_cases_payload,
-            "CITATION": primary_citation,
-            "DEPENDENT_CITATION": "",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "100",
-            "REPAIR_MODE": "tests_only",
-            "REPAIR_TESTS_ONLY": "true",
-            "REPLACE_LEGACY_RULESPEC_PATH": "",
-            "REPLACE_RULESPEC_PATH": primary_path,
-            "RULESPEC_CHECKOUT": str(checkout),
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": required_cases_payload,
+                "CITATION": primary_citation,
+                "DEPENDENT_CITATION": "",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "100",
+                "REPAIR_MODE": "tests_only",
+                "REPAIR_TESTS_ONLY": "true",
+                "REPLACE_LEGACY_RULESPEC_PATH": "",
+                "REPLACE_RULESPEC_PATH": primary_path,
+                "RULESPEC_CHECKOUT": str(checkout),
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -4319,6 +4716,7 @@ def test_targeted_signed_reencode_packages_bounded_failure_diagnostics(
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_RUN_ID": "1234",
         "GITHUB_SHA": "encoder-ref",
+        "AXIOM_ENCODER_COMMIT": "executed-encoder-ref",
         "ENCODE_APPLY_CONCLUSION": "failure",
         "ENCODE_APPLY_OUTCOME": "failure",
         "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": '["us/statutes/old.yaml"]',
@@ -4335,7 +4733,7 @@ def test_targeted_signed_reencode_packages_bounded_failure_diagnostics(
         "PROTECTED_RUNTIME_MARKER": str(protected_runtime_marker),
     }
 
-    subprocess.run(["bash", "-c", command], env=env, check=True)
+    subprocess.run(["bash", "-c", command], env=Names(env), check=True)
     assert protected_runtime_marker.exists() is (protected_runtime_state == "trusted")
 
     archive = tmp_path / "targeted-reencode-failure.tar"
@@ -4384,6 +4782,9 @@ def test_targeted_signed_reencode_packages_bounded_failure_diagnostics(
         metadata = json.loads(metadata_file.read())
     assert metadata["schema"] == "axiom-encode/failed-reencode-diagnostics/v1"
     assert metadata["workflow_run_id"] == "1234"
+    # The run head for the repair binding, and the encoder that ran.
+    assert metadata["encoder_commit"] == "encoder-ref"
+    assert metadata["executed_encoder_commit"] == "executed-encoder-ref"
     assert metadata["failed_steps"] == ["encode_apply"]
     assert metadata["generated_lanes"] == ["target"]
     guards_by_path = {item["path"]: item for item in metadata["guards"]}
@@ -4458,35 +4859,38 @@ def test_failed_reencode_metadata_uses_consumed_identity_after_evidence_mutation
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": "us/statute/42/1437c-1",
-            "CORPUS_REF": "corpus-ref",
-            "COUNTRY": "us",
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_RUN_ID": "5678",
-            "GITHUB_SHA": "encoder-ref",
-            "REPAIR_CANDIDATE_CONCLUSION": "success",
-            "REPAIR_CANDIDATE_OUTCOME": "success",
-            "REPAIR_CANDIDATE_PATH": (
-                "" if repair_lane == "source-only" else "statutes/42/1437c-1.yaml"
-            ),
-            "REPAIR_CANDIDATE_LANE": repair_lane,
-            "REPAIR_CANDIDATE_RUNNER": (
-                "" if repair_lane == "source-only" else "openai-gpt-5.6-sol"
-            ),
-            "REPAIR_CANDIDATE_SOURCE_RULESPEC_REF": "f" * 40,
-            "REPAIR_CANDIDATE_RULESPEC_SHA256": (
-                "" if repair_lane == "source-only" else "d" * 64
-            ),
-            "REPAIR_CANDIDATE_TESTS_SHA256": (
-                "" if repair_lane == "source-only" else "e" * 64
-            ),
-            "REPAIR_RUN_ID": "1234",
-            "RULES_ENGINE_REF": "rules-engine-ref",
-            "RULESPEC_REF": "rulespec-ref",
-            "RUNNER_TEMP": str(tmp_path),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": "us/statute/42/1437c-1",
+                "CORPUS_REF": "corpus-ref",
+                "COUNTRY": "us",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_RUN_ID": "5678",
+                "GITHUB_SHA": "encoder-ref",
+                "AXIOM_ENCODER_COMMIT": "executed-encoder-ref",
+                "REPAIR_CANDIDATE_CONCLUSION": "success",
+                "REPAIR_CANDIDATE_OUTCOME": "success",
+                "REPAIR_CANDIDATE_PATH": (
+                    "" if repair_lane == "source-only" else "statutes/42/1437c-1.yaml"
+                ),
+                "REPAIR_CANDIDATE_LANE": repair_lane,
+                "REPAIR_CANDIDATE_RUNNER": (
+                    "" if repair_lane == "source-only" else "openai-gpt-5.6-sol"
+                ),
+                "REPAIR_CANDIDATE_SOURCE_RULESPEC_REF": "f" * 40,
+                "REPAIR_CANDIDATE_RULESPEC_SHA256": (
+                    "" if repair_lane == "source-only" else "d" * 64
+                ),
+                "REPAIR_CANDIDATE_TESTS_SHA256": (
+                    "" if repair_lane == "source-only" else "e" * 64
+                ),
+                "REPAIR_RUN_ID": "1234",
+                "RULES_ENGINE_REF": "rules-engine-ref",
+                "RULESPEC_REF": "rulespec-ref",
+                "RUNNER_TEMP": str(tmp_path),
+            }
+        ),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -4568,18 +4972,21 @@ def test_targeted_signed_reencode_rejects_unsafe_guard_diagnostics(
 
     completed = subprocess.run(
         ["bash", "-c", command],
-        env={
-            **os.environ,
-            "CITATION": "us/statute/42/1437c-1",
-            "CORPUS_REF": "corpus-ref",
-            "COUNTRY": "us",
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_RUN_ID": "1234",
-            "GITHUB_SHA": "encoder-ref",
-            "RULES_ENGINE_REF": "rules-engine-ref",
-            "RULESPEC_REF": "rulespec-ref",
-            "RUNNER_TEMP": str(tmp_path),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": "us/statute/42/1437c-1",
+                "CORPUS_REF": "corpus-ref",
+                "COUNTRY": "us",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_RUN_ID": "1234",
+                "GITHUB_SHA": "encoder-ref",
+                "AXIOM_ENCODER_COMMIT": "executed-encoder-ref",
+                "RULES_ENGINE_REF": "rules-engine-ref",
+                "RULESPEC_REF": "rulespec-ref",
+                "RUNNER_TEMP": str(tmp_path),
+            }
+        ),
         capture_output=True,
         text=True,
     )
@@ -4624,18 +5031,21 @@ def test_targeted_signed_reencode_rejects_unsafe_raw_guard_diagnostics(
 
     completed = subprocess.run(
         ["bash", "-c", command],
-        env={
-            **os.environ,
-            "CITATION": "us/statute/42/1437c-1",
-            "CORPUS_REF": "corpus-ref",
-            "COUNTRY": "us",
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_RUN_ID": "1234",
-            "GITHUB_SHA": "encoder-ref",
-            "RULES_ENGINE_REF": "rules-engine-ref",
-            "RULESPEC_REF": "rulespec-ref",
-            "RUNNER_TEMP": str(tmp_path),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": "us/statute/42/1437c-1",
+                "CORPUS_REF": "corpus-ref",
+                "COUNTRY": "us",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_RUN_ID": "1234",
+                "GITHUB_SHA": "encoder-ref",
+                "AXIOM_ENCODER_COMMIT": "executed-encoder-ref",
+                "RULES_ENGINE_REF": "rules-engine-ref",
+                "RULESPEC_REF": "rulespec-ref",
+                "RUNNER_TEMP": str(tmp_path),
+            }
+        ),
         capture_output=True,
         text=True,
     )
@@ -4683,14 +5093,16 @@ def test_targeted_signed_reencode_preserves_checkpoint_guard_failure(
 
     completed = subprocess.run(
         ["bash", "-c", script],
-        env={
-            **os.environ,
-            "AXIOM_ENCODE_APPLY_SIGNING_KEY": "test-key",
-            "GITHUB_WORKSPACE": str(tmp_path),
-            "GUARD_STUB": str(guard_stub),
-            "RULESPEC_CHECKOUT": str(tmp_path / "rulespec-us"),
-            "RUNNER_TEMP": str(tmp_path),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "AXIOM_ENCODE_APPLY_SIGNING_KEY": "test-key",
+                "GITHUB_WORKSPACE": str(tmp_path),
+                "GUARD_STUB": str(guard_stub),
+                "RULESPEC_CHECKOUT": str(tmp_path / "rulespec-us"),
+                "RUNNER_TEMP": str(tmp_path),
+            }
+        ),
         capture_output=True,
         text=True,
     )
@@ -4755,15 +5167,17 @@ def test_targeted_signed_reencode_packages_noncontract_checkpoint_failure(
     )
     checkpoint_result = subprocess.run(
         ["bash", "-c", checkpoint_script],
-        env={
-            **os.environ,
-            "AXIOM_ENCODE_APPLY_SIGNING_KEY": "test-key",
-            "GITHUB_WORKSPACE": str(tmp_path),
-            "GUARD_STDOUT": guard_stdout,
-            "GUARD_STUB": str(guard_stub),
-            "RULESPEC_CHECKOUT": str(tmp_path / "rulespec-us"),
-            "RUNNER_TEMP": str(tmp_path),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "AXIOM_ENCODE_APPLY_SIGNING_KEY": "test-key",
+                "GITHUB_WORKSPACE": str(tmp_path),
+                "GUARD_STDOUT": guard_stdout,
+                "GUARD_STUB": str(guard_stub),
+                "RULESPEC_CHECKOUT": str(tmp_path / "rulespec-us"),
+                "RUNNER_TEMP": str(tmp_path),
+            }
+        ),
         capture_output=True,
         text=True,
     )
@@ -4789,22 +5203,25 @@ def test_targeted_signed_reencode_packages_noncontract_checkpoint_failure(
     )
     package_result = subprocess.run(
         ["bash", "-c", package_command],
-        env={
-            **os.environ,
-            "COPYFILE_DISABLE": "1",
-            "CITATION": "us-la/statute/47:294",
-            "CORPUS_REF": "corpus-ref",
-            "COUNTRY": "us",
-            "ENCODE_APPLY_CONCLUSION": "failure",
-            "ENCODE_APPLY_OUTCOME": "failure",
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_RUN_ID": "31017990537",
-            "GITHUB_SHA": "encoder-ref",
-            "PROVISION_SIGNING_SUPERVISOR_CONCLUSION": "success",
-            "RULES_ENGINE_REF": "rules-engine-ref",
-            "RULESPEC_REF": "rulespec-ref",
-            "RUNNER_TEMP": str(tmp_path),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "COPYFILE_DISABLE": "1",
+                "CITATION": "us-la/statute/47:294",
+                "CORPUS_REF": "corpus-ref",
+                "COUNTRY": "us",
+                "ENCODE_APPLY_CONCLUSION": "failure",
+                "ENCODE_APPLY_OUTCOME": "failure",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_RUN_ID": "31017990537",
+                "GITHUB_SHA": "encoder-ref",
+                "AXIOM_ENCODER_COMMIT": "executed-encoder-ref",
+                "PROVISION_SIGNING_SUPERVISOR_CONCLUSION": "success",
+                "RULES_ENGINE_REF": "rules-engine-ref",
+                "RULESPEC_REF": "rulespec-ref",
+                "RUNNER_TEMP": str(tmp_path),
+            }
+        ),
         capture_output=True,
         text=True,
     )
@@ -4858,6 +5275,7 @@ def test_targeted_signed_reencode_rejects_symlinked_failure_diagnostics(
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_RUN_ID": "1234",
         "GITHUB_SHA": "encoder-ref",
+        "AXIOM_ENCODER_COMMIT": "executed-encoder-ref",
         "ENCODE_APPLY_CONCLUSION": "failure",
         "ENCODE_APPLY_OUTCOME": "failure",
         "RULES_ENGINE_REF": "rules-engine-ref",
@@ -4867,7 +5285,7 @@ def test_targeted_signed_reencode_rejects_symlinked_failure_diagnostics(
 
     completed = subprocess.run(
         ["bash", "-c", command],
-        env=env,
+        env=Names(env),
         capture_output=True,
         text=True,
     )
@@ -5213,6 +5631,7 @@ def _stub_signed_reencode_reconciliation(command: str, replacement: str) -> str:
     return command.replace(original, replacement, 1)
 
 
+@hides_environment
 def _run_prepared_signed_reencode(
     command: str,
     *,
@@ -5246,12 +5665,13 @@ def _run_prepared_signed_reencode(
     stdout_parts: list[str] = []
     stderr_parts: list[str] = []
 
-    def run_step(script: str, step_env: dict[str, str]) -> subprocess.CompletedProcess:
+    @hides_environment
+    def run_step(script: str, env: dict[str, str]) -> subprocess.CompletedProcess:
         output.write_text("")
         completed = subprocess.run(
             ["bash", "-c", script],
             cwd=cwd,
-            env=step_env,
+            env=env,
             capture_output=True,
             text=True,
         )
@@ -6320,21 +6740,23 @@ def test_targeted_signed_reencode_rejects_nonatomic_source_bundle_replacements_e
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": "us-ri/statute/44-30-2.6",
-            "DEPENDENT_CITATION": dependent_citation,
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPLACE_LEGACY_RULESPEC_PATH": legacy_source,
-            "REPLACE_RULESPEC_PATH": "us-ri/statutes/44-30-2.6.yaml",
-            "RULESPEC_CHECKOUT": str(checkout),
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "ATOMIC_SOURCE_JSON": '["us-ri/statute/44-30-1"]',
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": "us-ri/statute/44-30-2.6",
+                "DEPENDENT_CITATION": dependent_citation,
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPLACE_LEGACY_RULESPEC_PATH": legacy_source,
+                "REPLACE_RULESPEC_PATH": "us-ri/statutes/44-30-2.6.yaml",
+                "RULESPEC_CHECKOUT": str(checkout),
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "ATOMIC_SOURCE_JSON": '["us-ri/statute/44-30-1"]',
+            }
+        ),
     )
 
     assert completed.returncode != 0
@@ -6376,22 +6798,24 @@ def test_targeted_signed_reencode_rejects_existing_source_add_targets_early(
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "ATOMIC_SOURCE_JSON": '["us-la/statute/47:295"]',
-            "CITATION": "us-la/statute/47:294",
-            "DEPENDENT_CITATION": "",
-            "EXISTING_SIGNED_IMPORTS_JSON": "[]",
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
-            "QUEUE_ID": "",
-            "REPAIR_RUN_ID": "",
-            "REPLACE_LEGACY_RULESPEC_PATH": "",
-            "REPLACE_RULESPEC_PATH": "",
-            "RULESPEC_CHECKOUT": str(checkout),
-            "SECOND_DEPENDENT_CITATION": "",
-            "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "ATOMIC_SOURCE_JSON": '["us-la/statute/47:295"]',
+                "CITATION": "us-la/statute/47:294",
+                "DEPENDENT_CITATION": "",
+                "EXISTING_SIGNED_IMPORTS_JSON": "[]",
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": "[]",
+                "QUEUE_ID": "",
+                "REPAIR_RUN_ID": "",
+                "REPLACE_LEGACY_RULESPEC_PATH": "",
+                "REPLACE_RULESPEC_PATH": "",
+                "RULESPEC_CHECKOUT": str(checkout),
+                "SECOND_DEPENDENT_CITATION": "",
+                "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
+            }
+        ),
     )
 
     assert completed.returncode != 0
@@ -6773,7 +7197,7 @@ def test_targeted_signed_reencode_rejects_invalid_second_dependent_inputs(
         check=False,
         capture_output=True,
         text=True,
-        env=environment,
+        env=Names(environment),
     )
 
     assert completed.returncode != 0
@@ -6798,7 +7222,7 @@ def test_targeted_review_finding_temp_file_is_valid_context(tmp_path: Path) -> N
         check=True,
         capture_output=True,
         text=True,
-        env={**os.environ, "RUNNER_TEMP": str(runner_temp)},
+        env=Names({**os.environ, "RUNNER_TEMP": str(runner_temp)}),
     )
 
     finding_path = Path(completed.stdout)
@@ -6913,38 +7337,40 @@ def test_targeted_artifact_packages_signed_review_context(
     packaged_context = tmp_path / "artifact" / "context-manifest.json"
     packaged_inventory = tmp_path / "artifact" / "apply-manifests.json"
     packaged_context.parent.mkdir()
-    completed = subprocess.run(
+    completed = _run_targeted_inline_package(
         [sys.executable, "-", str(packaged_context), str(packaged_inventory)],
         cwd=tmp_path,
         input=script,
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": citation,
-            "PYTHONPATH": str(ROOT / "src"),
-            "REVIEW_FINDING": review_content.rstrip("\n"),
-            "REVIEW_FINDING_PRESENT": "true",
-            "RUNNER_TEMP": str(tmp_path),
-            "RULESPEC_CHECKOUT": "rulespec-nz",
-            "RULESPEC_REF": rulespec_ref,
-            "REPLACE_RULESPEC_PATH": (
-                replacement_path if contract_case != "none" else ""
-            ),
-            "ATOMIC_SOURCE_JSON": (
-                json.dumps(
-                    {
-                        "schema": "axiom-encode/atomic-source-transaction/v2",
-                        "source_bundle": [],
-                        "canonical_refresh_bundle": [],
-                        "primary_required_test_cases": required_cases,
-                    }
-                )
-                if contract_case != "none"
-                else "[]"
-            ),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": citation,
+                "PYTHONPATH": str(ROOT / "src"),
+                "REVIEW_FINDING": review_content.rstrip("\n"),
+                "REVIEW_FINDING_PRESENT": "true",
+                "RUNNER_TEMP": str(tmp_path),
+                "RULESPEC_CHECKOUT": "rulespec-nz",
+                "RULESPEC_REF": rulespec_ref,
+                "REPLACE_RULESPEC_PATH": (
+                    replacement_path if contract_case != "none" else ""
+                ),
+                "ATOMIC_SOURCE_JSON": (
+                    json.dumps(
+                        {
+                            "schema": "axiom-encode/atomic-source-transaction/v2",
+                            "source_bundle": [],
+                            "canonical_refresh_bundle": [],
+                            "primary_required_test_cases": required_cases,
+                        }
+                    )
+                    if contract_case != "none"
+                    else "[]"
+                ),
+            }
+        ),
     )
 
     if contract_case == "tampered":
@@ -7263,24 +7689,26 @@ def test_targeted_artifact_enforces_exact_canonical_refresh_inventory(
     artifact.mkdir()
     packaged_context = artifact / "context-manifest.json"
     packaged_inventory = artifact / "apply-manifests.json"
-    completed = subprocess.run(
+    completed = _run_targeted_inline_package(
         [sys.executable, "-", str(packaged_context), str(packaged_inventory)],
         cwd=tmp_path,
         input=script,
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": target_rows[0][0],
-            "PYTHONPATH": str(ROOT / "src"),
-            "REVIEW_FINDING": "Preserve the primary semantics.",
-            "REVIEW_FINDING_PRESENT": "true",
-            "RUNNER_TEMP": str(tmp_path),
-            "RULESPEC_CHECKOUT": "rulespec-us",
-            "RULESPEC_REF": rulespec_ref,
-            "REPLACE_RULESPEC_PATH": target_rows[0][1],
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": target_rows[0][0],
+                "PYTHONPATH": str(ROOT / "src"),
+                "REVIEW_FINDING": "Preserve the primary semantics.",
+                "REVIEW_FINDING_PRESENT": "true",
+                "RUNNER_TEMP": str(tmp_path),
+                "RULESPEC_CHECKOUT": "rulespec-us",
+                "RULESPEC_REF": rulespec_ref,
+                "REPLACE_RULESPEC_PATH": target_rows[0][1],
+            }
+        ),
     )
 
     if expected_error is not None:
@@ -7355,36 +7783,42 @@ def test_targeted_metadata_uses_consumed_repair_identity_after_evidence_mutation
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": "us/statute/42/1437c\u20131",
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_RUN_ID": "5678",
-            "PR_BASE_BRANCH": "hard-cut/canonical-layout-us",
-            "REPAIR_CANDIDATE_PATH": (
-                "" if repair_lane == "source-only" else "statutes/42/1437c-1.yaml"
-            ),
-            "REPAIR_CANDIDATE_LANE": repair_lane,
-            "REPAIR_CANDIDATE_RUNNER": (
-                "" if repair_lane == "source-only" else "openai-gpt-5.6-sol"
-            ),
-            "REPAIR_CANDIDATE_SOURCE_RULESPEC_REF": "f" * 40,
-            "REPAIR_CANDIDATE_RULESPEC_SHA256": (
-                "" if repair_lane == "source-only" else "d" * 64
-            ),
-            "REPAIR_CANDIDATE_TESTS_SHA256": (
-                "" if repair_lane == "source-only" else "e" * 64
-            ),
-            "REPAIR_RUN_ID": "1234" if selected_mode else "",
-            "REPAIR_MODE": selected_mode,
-            "REPAIR_TESTS_ONLY": ("true" if selected_mode == "tests_only" else "false")
-            if selected_mode
-            else "",
-            "PYTHONPATH": str(ROOT / "src"),
-            "RULESPEC_CHECKOUT": str(tmp_path / "rulespec-us"),
-            "RULESPEC_REF": heads["rulespec-us"],
-            "RUNNER_TEMP": str(runner_temp),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": "us/statute/42/1437c\u20131",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_RUN_ID": "5678",
+                # The run head differs from the versioned encoder commit that ran.
+                "GITHUB_SHA": "a" * 40,
+                "PR_BASE_BRANCH": "hard-cut/canonical-layout-us",
+                "REPAIR_CANDIDATE_PATH": (
+                    "" if repair_lane == "source-only" else "statutes/42/1437c-1.yaml"
+                ),
+                "REPAIR_CANDIDATE_LANE": repair_lane,
+                "REPAIR_CANDIDATE_RUNNER": (
+                    "" if repair_lane == "source-only" else "openai-gpt-5.6-sol"
+                ),
+                "REPAIR_CANDIDATE_SOURCE_RULESPEC_REF": "f" * 40,
+                "REPAIR_CANDIDATE_RULESPEC_SHA256": (
+                    "" if repair_lane == "source-only" else "d" * 64
+                ),
+                "REPAIR_CANDIDATE_TESTS_SHA256": (
+                    "" if repair_lane == "source-only" else "e" * 64
+                ),
+                "REPAIR_RUN_ID": "1234" if selected_mode else "",
+                "REPAIR_MODE": selected_mode,
+                "REPAIR_TESTS_ONLY": (
+                    "true" if selected_mode == "tests_only" else "false"
+                )
+                if selected_mode
+                else "",
+                "PYTHONPATH": str(ROOT / "src"),
+                "RULESPEC_CHECKOUT": str(tmp_path / "rulespec-us"),
+                "RULESPEC_REF": heads["rulespec-us"],
+                "RUNNER_TEMP": str(runner_temp),
+            }
+        ),
     )
 
     if selected_mode == "tests_only":
@@ -7393,6 +7827,10 @@ def test_targeted_metadata_uses_consumed_repair_identity_after_evidence_mutation
         return
     assert completed.returncode == 0, completed.stderr
     payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+    # The queue finalizer binds encoder_commit to the run head; the encoder
+    # that ran is recorded beside it.
+    assert payload["encoder_commit"] == "a" * 40
+    assert payload["executed_encoder_commit"] == heads["axiom-encode"]
     if not selected_mode:
         assert payload["repair_execution"] is None
         assert payload["repair_candidate"] is None
@@ -7691,31 +8129,33 @@ def test_targeted_artifact_packages_replacement_closure(
     packaged_context = tmp_path / "artifact/context-manifest.json"
     packaged_inventory = tmp_path / "artifact/apply-manifests.json"
     packaged_context.parent.mkdir()
-    completed = subprocess.run(
+    completed = _run_targeted_inline_package(
         [sys.executable, "-", str(packaged_context), str(packaged_inventory)],
         cwd=tmp_path,
         input=script,
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": citation,
-            "PYTHONPATH": str(ROOT / "src"),
-            "REVIEW_FINDING": review_content.rstrip("\n"),
-            "REVIEW_FINDING_PRESENT": "true",
-            "RUNNER_TEMP": str(tmp_path),
-            "RULESPEC_CHECKOUT": "rulespec-us",
-            "RULESPEC_REF": rulespec_ref,
-            "REPLACE_LEGACY_RULESPEC_PATH": "us/statutes/47:32.yaml",
-            "REPLACE_RULESPEC_PATH": "us/statutes/47/32.yaml",
-            "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": json.dumps(
-                selected_inputs
-            ),
-            "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": (
-                exact_primary_path if receipt_version == 7 else ""
-            ),
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": citation,
+                "PYTHONPATH": str(ROOT / "src"),
+                "REVIEW_FINDING": review_content.rstrip("\n"),
+                "REVIEW_FINDING_PRESENT": "true",
+                "RUNNER_TEMP": str(tmp_path),
+                "RULESPEC_CHECKOUT": "rulespec-us",
+                "RULESPEC_REF": rulespec_ref,
+                "REPLACE_LEGACY_RULESPEC_PATH": "us/statutes/47:32.yaml",
+                "REPLACE_RULESPEC_PATH": "us/statutes/47/32.yaml",
+                "LEGACY_RETAINED_SUCCESSOR_RULESPEC_PATHS_JSON": json.dumps(
+                    selected_inputs
+                ),
+                "LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": (
+                    exact_primary_path if receipt_version == 7 else ""
+                ),
+            }
+        ),
     )
 
     if error is not None:
@@ -7817,7 +8257,7 @@ def test_targeted_artifact_preserves_pre_v4_replacement_receipts(
     (tmp_path / "canonical-refresh-bundle.json").write_text("[]\n")
     artifact = tmp_path / "artifact"
     artifact.mkdir()
-    completed = subprocess.run(
+    completed = _run_targeted_inline_package(
         [
             sys.executable,
             "-",
@@ -7829,18 +8269,20 @@ def test_targeted_artifact_preserves_pre_v4_replacement_receipts(
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": citation,
-            "PYTHONPATH": str(ROOT / "src"),
-            "REVIEW_FINDING": "",
-            "REVIEW_FINDING_PRESENT": "false",
-            "RUNNER_TEMP": str(tmp_path),
-            "RULESPEC_CHECKOUT": "rulespec-us",
-            "RULESPEC_REF": rulespec_ref,
-            "REPLACE_LEGACY_RULESPEC_PATH": "us/statutes/47:32.yaml",
-            "REPLACE_RULESPEC_PATH": "us/statutes/47/32.yaml",
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": citation,
+                "PYTHONPATH": str(ROOT / "src"),
+                "REVIEW_FINDING": "",
+                "REVIEW_FINDING_PRESENT": "false",
+                "RUNNER_TEMP": str(tmp_path),
+                "RULESPEC_CHECKOUT": "rulespec-us",
+                "RULESPEC_REF": rulespec_ref,
+                "REPLACE_LEGACY_RULESPEC_PATH": "us/statutes/47:32.yaml",
+                "REPLACE_RULESPEC_PATH": "us/statutes/47/32.yaml",
+            }
+        ),
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -7969,7 +8411,7 @@ def test_targeted_artifact_packages_historical_in_place_owner(
     (tmp_path / "canonical-refresh-bundle.json").write_text("[]\n")
     artifact = tmp_path / "artifact"
     artifact.mkdir()
-    completed = subprocess.run(
+    completed = _run_targeted_inline_package(
         [
             sys.executable,
             "-",
@@ -7981,18 +8423,20 @@ def test_targeted_artifact_packages_historical_in_place_owner(
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": citation,
-            "PYTHONPATH": str(ROOT / "src"),
-            "REVIEW_FINDING": "",
-            "REVIEW_FINDING_PRESENT": "false",
-            "RUNNER_TEMP": str(tmp_path),
-            "RULESPEC_CHECKOUT": "rulespec-us",
-            "RULESPEC_REF": rulespec_ref,
-            "REPLACE_LEGACY_RULESPEC_PATH": primary_path,
-            "REPLACE_RULESPEC_PATH": primary_path,
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": citation,
+                "PYTHONPATH": str(ROOT / "src"),
+                "REVIEW_FINDING": "",
+                "REVIEW_FINDING_PRESENT": "false",
+                "RUNNER_TEMP": str(tmp_path),
+                "RULESPEC_CHECKOUT": "rulespec-us",
+                "RULESPEC_REF": rulespec_ref,
+                "REPLACE_LEGACY_RULESPEC_PATH": primary_path,
+                "REPLACE_RULESPEC_PATH": primary_path,
+            }
+        ),
     )
     if error:
         assert completed.returncode != 0
@@ -8139,31 +8583,33 @@ def test_targeted_artifact_enforces_target_and_dependent_context_lanes(
     artifact.mkdir()
     packaged_target = artifact / "context-manifest.json"
     packaged_inventory = artifact / "apply-manifests.json"
-    completed = subprocess.run(
+    completed = _run_targeted_inline_package(
         [sys.executable, "-", str(packaged_target), str(packaged_inventory)],
         cwd=tmp_path,
         input=script,
         check=False,
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": target_citation,
-            "DEPENDENT_CITATION": dependent_citation,
-            "DEPENDENT_REVIEW_FINDING": "Preserve the dependent source.",
-            "DEPENDENT_REVIEW_FINDING_PRESENT": "true",
-            "PYTHONPATH": str(ROOT / "src"),
-            "SECOND_DEPENDENT_CITATION": second_dependent_citation,
-            "SECOND_DEPENDENT_REVIEW_FINDING": (
-                "Preserve the second dependent source."
-            ),
-            "SECOND_DEPENDENT_REVIEW_FINDING_PRESENT": "true",
-            "REVIEW_FINDING": "Preserve the target source.",
-            "REVIEW_FINDING_PRESENT": "true",
-            "RUNNER_TEMP": str(tmp_path),
-            "RULESPEC_CHECKOUT": "rulespec-us",
-            "RULESPEC_REF": rulespec_ref,
-        },
+        env=Names(
+            {
+                **os.environ,
+                "CITATION": target_citation,
+                "DEPENDENT_CITATION": dependent_citation,
+                "DEPENDENT_REVIEW_FINDING": "Preserve the dependent source.",
+                "DEPENDENT_REVIEW_FINDING_PRESENT": "true",
+                "PYTHONPATH": str(ROOT / "src"),
+                "SECOND_DEPENDENT_CITATION": second_dependent_citation,
+                "SECOND_DEPENDENT_REVIEW_FINDING": (
+                    "Preserve the second dependent source."
+                ),
+                "SECOND_DEPENDENT_REVIEW_FINDING_PRESENT": "true",
+                "REVIEW_FINDING": "Preserve the target source.",
+                "REVIEW_FINDING_PRESENT": "true",
+                "RUNNER_TEMP": str(tmp_path),
+                "RULESPEC_CHECKOUT": "rulespec-us",
+                "RULESPEC_REF": rulespec_ref,
+            }
+        ),
     )
 
     if error is not None:

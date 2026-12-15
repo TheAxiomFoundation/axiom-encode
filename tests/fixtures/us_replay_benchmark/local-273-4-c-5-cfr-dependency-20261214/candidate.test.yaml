@@ -1,0 +1,42 @@
+- name: sponsored_alien_awaiting_verification
+  period: 2025-10
+  input:
+    us:regulations/7-cfr/273/4/c/5#input.is_sponsored_alien: true
+    us:regulations/7-cfr/273/4/c/5#input.necessary_information_or_verification_provided: false
+  output:
+    us:regulations/7-cfr/273/4/c/5#sponsored_alien_ineligible_awaiting_verification: holds
+- name: person_is_not_sponsored_alien
+  period: 2025-10
+  input:
+    us:regulations/7-cfr/273/4/c/5#input.is_sponsored_alien: false
+    us:regulations/7-cfr/273/4/c/5#input.necessary_information_or_verification_provided: false
+  output:
+    us:regulations/7-cfr/273/4/c/5#sponsored_alien_ineligible_awaiting_verification: not_holds
+- name: sponsored_alien_provides_verification
+  period: 2025-10
+  input:
+    us:regulations/7-cfr/273/4/c/5#input.is_sponsored_alien: true
+    us:regulations/7-cfr/273/4/c/5#input.necessary_information_or_verification_provided: true
+  output:
+    us:regulations/7-cfr/273/4/c/5#sponsored_alien_ineligible_awaiting_verification: not_holds
+- name: entire_household_awaiting_same_sponsor_verification
+  period: 2025-10
+  input:
+    us:regulations/7-cfr/273/4/c/5#input.same_sponsor_responsible_for_entire_household: true
+    us:regulations/7-cfr/273/4/c/5#input.needed_sponsor_information_or_verification_provided: false
+  output:
+    us:regulations/7-cfr/273/4/c/5#entire_household_ineligible_awaiting_sponsor_verification: holds
+- name: same_sponsor_not_responsible_for_entire_household
+  period: 2025-10
+  input:
+    us:regulations/7-cfr/273/4/c/5#input.same_sponsor_responsible_for_entire_household: false
+    us:regulations/7-cfr/273/4/c/5#input.needed_sponsor_information_or_verification_provided: false
+  output:
+    us:regulations/7-cfr/273/4/c/5#entire_household_ineligible_awaiting_sponsor_verification: not_holds
+- name: entire_household_provides_sponsor_verification
+  period: 2025-10
+  input:
+    us:regulations/7-cfr/273/4/c/5#input.same_sponsor_responsible_for_entire_household: true
+    us:regulations/7-cfr/273/4/c/5#input.needed_sponsor_information_or_verification_provided: true
+  output:
+    us:regulations/7-cfr/273/4/c/5#entire_household_ineligible_awaiting_sponsor_verification: not_holds

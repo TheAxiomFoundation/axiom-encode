@@ -17,6 +17,7 @@ from axiom_encode.prepare_signed_backfill import (
     split_atomic_source_input,
 )
 from scripts.extract_repair_candidate import _repair_lane_for_atomic_source
+from tests.environment_assertions import Names
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = {
@@ -195,7 +196,7 @@ def test_actual_resolve_shell_selects_mode_before_artifact_access(tmp_path, mode
         "GITHUB_OUTPUT": str(output),
     }
     result = subprocess.run(
-        ["bash", "-e", "-c", script], env=env, capture_output=True, text=True
+        ["bash", "-e", "-c", script], env=Names(env), capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
     selected = dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -205,6 +206,7 @@ def test_actual_resolve_shell_selects_mode_before_artifact_access(tmp_path, mode
     assert selected == {
         "mode": expected,
         "tests_only": str(expected == "tests_only").lower(),
+        "preserve_companion": "false",
     }
     from axiom_encode.harness.evals import (
         EvalWorkspace,
@@ -240,7 +242,7 @@ def test_actual_resolve_shell_selects_mode_before_artifact_access(tmp_path, mode
             raw,
             "--check-selected",
         ],
-        env=env,
+        env=Names(env),
         capture_output=True,
         text=True,
     )
@@ -305,7 +307,7 @@ def test_actual_early_failure_package_needs_no_installed_encoder(
     result = subprocess.run(
         ["bash", "-e", "-c", step["run"]],
         cwd=tmp_path,
-        env=env,
+        env=Names(env),
         capture_output=True,
         text=True,
     )
@@ -346,7 +348,7 @@ def test_actual_always_run_or_resolve_rejects_v6_before_artifact_access(
         "GITHUB_OUTPUT": str(tmp_path / "output"),
     }
     result = subprocess.run(
-        ["bash", "-e", "-c", script], env=env, capture_output=True, text=True
+        ["bash", "-e", "-c", script], env=Names(env), capture_output=True, text=True
     )
     assert result.returncode != 0
     assert (
@@ -382,3 +384,52 @@ def test_direct_extractor_rejects_v6_side_modes_before_archive(tmp_path, field, 
     # There is deliberately no archive field: rejection precedes archive access.
     with pytest.raises(ValueError):
         extract_candidate(Namespace(**arguments))
+
+
+def test_reviewed_wrapper_preserves_exact_source_contract_and_mode():
+    inner = {
+        "schema": "axiom-encode/atomic-source-transaction/v6",
+        "repair_mode": "full_artifact",
+        "transaction": transaction(),
+    }
+    raw = json.dumps(
+        {
+            "schema": "axiom-encode/reviewed-repair-transaction/v1",
+            "patch_id": "fixture",
+            "transaction": inner,
+        }
+    )
+    assert immutable_atomic_source_contract(raw) == immutable_atomic_source_contract(
+        json.dumps(inner)
+    )
+    assert split_atomic_source_input(raw)["reviewed_repair_patch_id"] == "fixture"
+    assert resolve_atomic_repair_mode(raw, DISPATCH) == {
+        "mode": "full_artifact",
+        "tests_only": False,
+    }
+
+
+@pytest.mark.parametrize("mutation", ["extra", "nested", "tests_only", "id", "v3"])
+def test_reviewed_wrapper_remains_closed(mutation):
+    inner = {
+        "schema": "axiom-encode/atomic-source-transaction/v6",
+        "repair_mode": "full_artifact",
+        "transaction": transaction(),
+    }
+    wrapper = {
+        "schema": "axiom-encode/reviewed-repair-transaction/v1",
+        "patch_id": "fixture",
+        "transaction": inner,
+    }
+    if mutation == "extra":
+        wrapper["caller_authorized"] = True
+    elif mutation == "nested":
+        wrapper["transaction"] = copy.deepcopy(wrapper)
+    elif mutation == "tests_only":
+        inner["repair_mode"] = "tests_only"
+    elif mutation == "id":
+        wrapper["patch_id"] = []
+    else:
+        wrapper["transaction"] = transaction()
+    with pytest.raises(ValueError):
+        split_atomic_source_input(json.dumps(wrapper))
