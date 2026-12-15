@@ -108,3 +108,42 @@ def test_a_plural_unit_with_each_member_is_mixed_and_not_flagged():
     assert v._classify_source_scope(text) is None
     assert v.find_source_scope_consistency_issues(document(text)) == []
     assert v.find_source_scope_consistency_issues(document(text, "Person")) == []
+
+
+@pytest.mark.parametrize("entity", ["SPMUnit", "TaxUnit", "Family"])
+def test_plural_households_on_another_unit_entity_is_refused(entity):
+    # Known bad, plural: the source names households, as the singular does.
+    text = "Households with income below the standard are eligible."
+    assert v._classify_source_unit_entity(text) == "household"
+    issues = v.find_source_scope_consistency_issues(document(text, entity))
+    assert len(issues) == 1 and issues[0].startswith("Source scope mismatch")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A participant who receives benefits in two households in the same month "
+        "is disqualified.",
+        "Each individual in households of three or more is eligible.",
+    ],
+)
+def test_a_person_subject_next_to_plural_households_is_mixed(text):
+    # As with the singular noun, a unit noun and a person subject in one
+    # sentence is mixed: the check does not guess and flags neither entity.
+    assert v._classify_source_scope(text) is None
+    assert v.find_source_scope_consistency_issues(document(text)) == []
+    assert v.find_source_scope_consistency_issues(document(text, "Person")) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Budgetary units' members who are elderly are eligible.",
+        "Households’ members who are elderly are eligible.",
+        "The household's members who are elderly are eligible.",
+    ],
+)
+def test_a_possessive_before_members_is_not_a_unit_subject(text):
+    assert v._classify_source_scope(text) is None
+    assert v._classify_source_unit_entity(text) is None
+    assert v.find_source_scope_consistency_issues(document(text, "Person")) == []

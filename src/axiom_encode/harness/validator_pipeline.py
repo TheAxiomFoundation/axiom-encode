@@ -25080,9 +25080,11 @@ _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
 )
 # The unit noun, singular or plural: "Budgetary units ... are eligible" states
 # the same unit scope as "The budgetary unit is eligible".
+# A possessive before "members" (`households' members`) names the members.
+_UNIT_POSSESSIVE = r"(?:['’]s|s?['’])?"
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
-    r"(?:\bhouseholds?\b(?!\s+members?\b)|"
-    r"\bbudgetary\s+units?\b(?!\s+(?:members?|participants?)\b))"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|"
+    rf"\bbudgetary\s+units?\b(?!{_UNIT_POSSESSIVE}\s+(?:members?|participants?)\b))"
 )
 _UNIT_SCOPE_SOURCE_PATTERN = re.compile(
     r"(?:"
@@ -25219,7 +25221,7 @@ _SHARED_STATUTORY_RATE_SECTION_PREFIX_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
-    r"(?:\bhouseholds?\b(?!\s+members?\b)|\bbudgetary\s+units?\b)"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|\bbudgetary\s+units?\b)"
     r"[\s\S]{0,180}\b(?:each|every|all|no|an?)\s+"
     r"(?:(?:household|budgetary\s+unit)\s+)?(?:members?|participants?)\b"
     r"|"
