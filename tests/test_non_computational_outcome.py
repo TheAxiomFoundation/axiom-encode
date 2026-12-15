@@ -621,6 +621,24 @@ def test_a_navigation_list_of_sibling_titles_is_proven(source):
             NAVIGATION + "\n\n\u25cf Repairs and Maintenance",
         ),
         ("an item that ends on a join", NAVIGATION.replace("Rent", "Rent and")),
+        (
+            "a conditional topic that ends on a join",
+            NAVIGATION.replace(
+                "the allowable shelter costs",
+                "households ineligible when gross income exceeds the limit and",
+            ),
+        ),
+        (
+            "a conditional topic that opens with a join",
+            NAVIGATION.replace(
+                "the allowable shelter costs",
+                "or households that must pay rent within ten days",
+            ),
+        ),
+        (
+            "a topic of function words only",
+            NAVIGATION.replace("the allowable shelter costs", "the"),
+        ),
         ("an item that opens with a join", NAVIGATION.replace("Rent", "or Rent")),
         (
             "a second list that states rules",
@@ -639,6 +657,14 @@ def test_a_navigation_list_needs_the_siblings_of_the_bound_release():
     # The unit's own heading or another parent's units prove nothing.
     assert _nav(NAVIGATION, siblings=("Rent", "Property Taxes")) is None
     assert _nav(NAVIGATION, citation=FOREIGN) is None
+
+
+def test_an_item_that_is_a_whole_heading_keeps_its_sibling():
+    source = (
+        "See the following for more information:\n\u25cf Rent\n\u25cf Rent Payments"
+    )
+    proof = _nav(source, siblings=("Rent Payments", "Rent Deposits"))
+    assert proof is not None and proof.items == 2
 
 
 def test_siblings_are_loaded_only_for_a_navigation_shape():
@@ -763,7 +789,7 @@ def test_sibling_headings_come_from_the_units_under_the_same_parent(
         raise corpus_resolver.CorpusResolutionError("unreadable bucket")
 
     # No siblings for a document-level or a non-canonical path.
-    assert corpus_sibling_headings(parent, release) == ()
+    assert corpus_sibling_headings("us/manual/agency", release) == ()
     assert corpus_sibling_headings(f"/{parent}/block-2", release) == ()
     assert corpus_sibling_headings(f"{parent}//block-2", release) == ()
 

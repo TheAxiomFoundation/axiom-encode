@@ -453,26 +453,30 @@ def _navigation_list(
     # An item is a sibling heading or its leading words, in order
     # (`Energy Assistance` for `Energy Assistance Utility Expense`).
     # Each item names a different sibling.
+    # Items that are a whole heading are matched first, so an item that is
+    # a heading's leading words never takes a heading another item names.
     named: set[int] = set()
-    for words in items:
-        # A whole heading first, then a heading the item starts.
-        index = next(
-            (
-                index
-                for exact in (True, False)
-                for index, heading_words in enumerate(sibling_words)
-                if index not in named
-                and (
-                    heading_words == words
-                    if exact
-                    else heading_words[: len(words)] == words
-                )
-            ),
-            None,
-        )
-        if index is None:
-            return None
-        named.add(index)
+    for exact in (True, False):
+        for words in items:
+            whole = any(heading_words == words for heading_words in sibling_words)
+            if whole != exact:
+                continue
+            index = next(
+                (
+                    index
+                    for index, heading_words in enumerate(sibling_words)
+                    if index not in named
+                    and (
+                        heading_words == words
+                        if exact
+                        else heading_words[: len(words)] == words
+                    )
+                ),
+                None,
+            )
+            if index is None:
+                return None
+            named.add(index)
     # The topic names nothing the release does not: each of its words, apart
     # from articles and prepositions, is in the unit's or a sibling's heading.
     topic = lead_in.group("topic")
@@ -482,14 +486,14 @@ def _navigation_list(
             for name in (heading or "", *siblings)
             for word in _ordered_title_words(name)
         }
-        if (
-            not {
-                _singular(word)
-                for word in _ordered_title_words(topic)
-                if word not in _TOPIC_FUNCTION_WORDS
-            }
-            <= known
-        ):
+        topic_words = {
+            _singular(word)
+            for word in _ordered_title_words(topic)
+            if word not in _TOPIC_FUNCTION_WORDS
+        }
+        # An empty set proves nothing: a topic that opens or ends on a join,
+        # or holds only articles and prepositions, has no proof.
+        if not topic_words or not topic_words <= known:
             return None
     return NonComputationalProof("navigation_list", len(items))
 
