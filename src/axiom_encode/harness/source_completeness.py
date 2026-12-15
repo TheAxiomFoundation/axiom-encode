@@ -11199,10 +11199,12 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
     A manual or form unit is the same case: its corpus-shaped root
     (`<jurisdiction>:manuals/...`, `.../forms/...`) is no RuleSpec module
     root, the deferred-output target check refuses any output under it, and
-    the generation prompt names the module's own target instead
+    a module written there names the module's own target instead
     (`_manual_or_form_module_target`). That one target is accepted too. A
     deferral there is read, so it gets a finding, but `_deferred_coverage`
-    never credits it (`CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED`).
+    never credits it (`CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED`). The
+    generation prompt offers no deferral to these units
+    (`evals._manual_or_form_unit_deferral_note`).
     """
 
     base = _rulespec_target_base(corpus_citation_path)

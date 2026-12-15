@@ -26816,8 +26816,8 @@ def _deferred_output_module_target(
     """Return the copied corpus class root and this module's own deferral target.
 
     The target comes from `module.source_verification.corpus_citation_path`,
-    as the complete-source prompt renders it, so it carries no branch segment
-    that the source does not print.
+    as `evals._complete_source_deferral_anchor` derives it, so it carries no
+    branch segment that the source does not print.
     """
 
     root = output.partition(":")[2].partition("/")[0]
