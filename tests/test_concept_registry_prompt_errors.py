@@ -1,5 +1,7 @@
 """A broken concept registry must stop prompt and suite preparation."""
 
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -57,8 +59,6 @@ def _guidance(workspace, registry: ConceptRegistry | None = None) -> str:
     [
         (b"format: wrong", ValueError),
         (b"\xff", UnicodeDecodeError),
-        (b"concepts: [", yaml.YAMLError),
-        (b"- a list", AttributeError),
     ],
 )
 def test_prompt_reports_loader_error(workspace, registry_file, contents, cause):
@@ -67,6 +67,79 @@ def test_prompt_reports_loader_error(workspace, registry_file, contents, cause):
         _guidance(workspace)
     assert isinstance(error.value.__cause__, cause)
     assert str(error.value.__cause__) in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("contents", "cause"),
+    [
+        ("concepts: [", yaml.YAMLError),
+        pytest.param("[" * 5000 + "]" * 5000, RecursionError, id="deeply-nested"),
+    ],
+)
+def test_prompt_names_registry_with_invalid_yaml(
+    workspace, registry_file, contents, cause
+):
+    registry_file.write_text(contents, encoding="utf-8")
+    with pytest.raises(ValueError, match=_ERROR) as error:
+        _guidance(workspace)
+    loader_error = error.value.__cause__
+    assert isinstance(loader_error, ValueError)
+    assert isinstance(loader_error.__cause__, cause)
+    assert str(loader_error) == f"{registry_file}: {loader_error.__cause__}"
+    assert str(error.value) == f"{_ERROR}: {loader_error}"
+
+
+@pytest.mark.parametrize("contents", ["- a list", "[]", "false", "null"])
+def test_registry_root_must_be_a_mapping(registry_file, contents):
+    registry_file.write_text(contents, encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a mapping") as error:
+        load_concept_registry(registry_file.parent)
+    assert str(error.value).startswith(f"{registry_file}: ")
+
+
+def test_prompt_wraps_recursion_error_from_loader(workspace):
+    with (
+        patch.object(
+            evals, "load_concept_registry", side_effect=RecursionError("deep")
+        ),
+        pytest.raises(ValueError, match=f"{_ERROR}: deep") as error,
+    ):
+        _guidance(workspace)
+    assert isinstance(error.value.__cause__, RecursionError)
+
+
+def test_registry_reads_every_file_as_utf8():
+    with patch.object(
+        Path, "read_text", autospec=True, side_effect=Path.read_text
+    ) as read:
+        load_concept_registry()
+    assert read.called
+    for call in read.call_args_list:
+        assert call.kwargs.get("encoding") == "utf-8"
+
+
+def test_packaged_registry_loads_under_non_utf8_locale(monkeypatch):
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("PYTHONCOERCECLOCALE", "0")
+    monkeypatch.setenv("PYTHONUTF8", "0")
+    script = """
+import codecs
+import locale
+import sys
+
+if codecs.lookup(locale.getencoding()).name == "utf-8":
+    sys.exit(77)
+
+from axiom_encode.concepts.registry import load_concept_registry
+
+assert load_concept_registry().lookup_canonical("snap_total_gross_income")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=Path(__file__).resolve().parents[1] / "src"
+    )
+    if result.returncode == 77:
+        pytest.skip("The C locale uses UTF-8 on this host")
+    result.check_returncode()
 
 
 def test_explicit_registry_skips_loading(workspace, registry_file):
@@ -103,7 +176,7 @@ def test_model_eval_stops_before_runner(tmp_path, workspace, registry_file):
     assert str(error.value.__cause__) in str(error.value)
 
 
-def _start_suite(tmp_path: Path):
+def _start_suite(tmp_path: Path, *, resume_existing: bool = False):
     manifest = evals.EvalSuiteManifest(
         name="registry",
         path=tmp_path / "suite.yaml",
@@ -128,7 +201,7 @@ def _start_suite(tmp_path: Path):
         corpus_release=Mock(spec=LocalCorpusRelease),
         policyengine_runtime=None,
         suite_retry_attempts=0,
-        resume_existing=False,
+        resume_existing=resume_existing,
         evidence_signing_key=Mock(),
     )
 
@@ -155,6 +228,27 @@ def test_suite_reports_same_error_before_creating_output(
         _guidance(workspace)
     assert str(suite_error.value) == str(prompt_error.value)
     assert isinstance(suite_error.value.__cause__, OSError)
+
+
+def test_resumed_suite_checks_registry_before_loading_state(tmp_path, registry_file):
+    registry_file.write_text("concepts: [", encoding="utf-8")
+    (tmp_path / "out").mkdir()
+    with (
+        patch.object(evals, "_eval_suite_rulespec_roots"),
+        patch.object(evals, "_build_eval_suite_execution_identity"),
+        patch.object(
+            evals,
+            "_load_eval_suite_resume_state",
+            side_effect=AssertionError("suite loaded resume state"),
+        ) as resume,
+        patch.object(evals, "run_model_eval") as model,
+        patch.object(evals, "run_source_eval") as source,
+        pytest.raises(ValueError, match=_ERROR),
+    ):
+        _start_suite(tmp_path, resume_existing=True)
+    resume.assert_not_called()
+    model.assert_not_called()
+    source.assert_not_called()
 
 
 @pytest.mark.parametrize("kind", ["valid", "empty", "no-yaml", "missing"])

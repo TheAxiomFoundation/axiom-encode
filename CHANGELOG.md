@@ -1,3 +1,9 @@
+## 0.2.2446
+
+- Report grid judge errors and clarify judge response types (#2569)
+- Correct the CODEOWNERS header and test docstring: no review is enforced while the rule is off (#2544)
+- Handle shutdown signals in the signing supervisor without publishing unknown auth (#2563)
+
 ## 0.2.2445
 
 - Report concept registry errors before calling the model (#2559)
