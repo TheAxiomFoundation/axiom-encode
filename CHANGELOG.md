@@ -1,3 +1,8 @@
+## 0.2.2448
+
+- Remove six validator checks that nothing has called since the RuleSpec migration (#2416)
+- Read typed numeric-recall imports from the top-level YAML list only (#2359)
+
 ## 0.2.2447
 
 - Bind CFR citations as deferral dependencies (#2572)
