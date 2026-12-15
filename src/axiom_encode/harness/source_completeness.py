@@ -45690,7 +45690,14 @@ def _source_exception_condition_text(text: str) -> str:
     suffix = clause[marker.start() :]
     if _source_qualification_exception_idiom(clause, marker):
         return clause
-    unless_cue = re.search(r"\bunless\b", suffix, flags=re.IGNORECASE)
+    unless_cue = next(
+        (
+            cue
+            for cue in re.finditer(r"\bunless\b", suffix, flags=re.IGNORECASE)
+            if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
+        ),
+        None,
+    )
     if unless_cue is not None:
         return suffix[unless_cue.start() :]
     condition_cue = next(
@@ -45769,7 +45776,15 @@ _COUNTERFACTUAL_IF_TAIL = re.compile(
     flags=re.IGNORECASE,
 )
 _COUNTERFACTUAL_IF_LEAD = re.compile(
-    r"\b(?:that|which)\s+would\b[^.;:!?]*$",
+    r"\b(?:that|which)\s+would\b[^.;:!?,]{0,120}$",
+    flags=re.IGNORECASE,
+)
+
+
+# The hypothetical's own clause ends at a comma, a sentence or clause end, or
+# the next condition cue, so a real condition after it keeps its cue.
+_COUNTERFACTUAL_IF_END = re.compile(
+    r"[,;:!?]|\.(?:\s|$)|\b(?:if|unless|when|whenever|provided)\b",
     flags=re.IGNORECASE,
 )
 
@@ -45784,8 +45799,14 @@ def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
       Its span is the cue and the comparative word;
     - a counterfactual inside a relative clause, ``that would ... if <subject>
       were|had been ...``: it describes a hypothetical value. Its span runs
-      to the end of its sentence or clause, so a cue inside the hypothetical
-      ("if they were not subject to the limit") is not a condition either.
+      to the end of the hypothetical's own clause (the next comma, sentence
+      or clause end, or condition cue), so a cue inside it ("if they were not
+      subject to the limit") is not a condition either, and a real condition
+      after it keeps its cue.
+
+    The unparenthesized "or, if greater," reads the whole clause as its
+    region; only the parenthesized form binds a witness to the operand
+    comparison (`_source_has_greater_alternative_condition`).
 
     A clause whose only cues lie in these spans keeps its whole text as the
     condition region (`_source_exception_condition_text`), so the pair
@@ -45801,7 +45822,9 @@ def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
             spans.append((cue.start(), cue.end() + elliptical.end("word")))
             continue
         if _COUNTERFACTUAL_IF_TAIL.match(tail) and _COUNTERFACTUAL_IF_LEAD.search(lead):
-            clause_end = re.compile(r"[.;:!?](?:\s|$)").search(text, cue.end())
+            clause_end = _COUNTERFACTUAL_IF_END.search(
+                text, cue.end() + _COUNTERFACTUAL_IF_TAIL.match(tail).end()
+            )
             spans.append((cue.start(), clause_end.start() if clause_end else len(text)))
     return tuple(spans)
 

@@ -86,6 +86,9 @@ def test_non_conditional_if_spans_cover_the_cue(text, covered):
         # A sentence end before the "if" closes the relative clause.
         "The amount is one that would apply. A household is eligible if they "
         "were residents.",
+        # "would" in an earlier coordinate clause does not govern the "if".
+        "The State pays benefits that would otherwise be paid, and a household "
+        "is eligible if its members were residents on January 1.",
         # "if any" keeps its existence obligation.
         "The amount is the State amount, if any, paid to the household.",
     ],
@@ -120,6 +123,30 @@ def test_condition_region_reads_the_next_real_cue():
         sc._source_exception_condition_text(later_real)
         == "if the household requests a hearing."
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "region"),
+    [
+        (
+            "The amount that would apply if they were residents is paid if the "
+            "household applies.",
+            "if the household applies.",
+        ),
+        (
+            "The amount that would apply if they were residents is paid, unless "
+            "the household is subject to a sanction.",
+            "unless the household is subject to a sanction.",
+        ),
+        (
+            "The amount that would apply if it were exempt, if the household "
+            "applies, is paid.",
+            "if the household applies, is paid.",
+        ),
+    ],
+)
+def test_counterfactual_span_ends_at_its_own_clause(text, region):
+    assert sc._source_exception_condition_text(text) == region
 
 
 def _module(formula: str, inputs: dict[str, str]) -> str:
@@ -238,5 +265,20 @@ def test_counterfactual_still_needs_a_pair():
     cases = [_case("due", {"limit_due_to_private_insurance_payments": True}, True)]
     (finding,) = _pair_findings(
         COUNTERFACTUAL, _module(COUNTERFACTUAL_FORMULA, COUNTERFACTUAL_INPUTS), cases
+    )
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_counterfactual_pair_does_not_cover_a_real_trailing_condition():
+    source = (
+        "A child receives the amount that would apply if the child were not "
+        "subject to the limit, if the child is enrolled in school."
+    )
+    cases = [
+        _case("due", {"limit_due_to_private_insurance_payments": True}, True),
+        _case("not_due", {"limit_due_to_private_insurance_payments": False}, False),
+    ]
+    (finding,) = _pair_findings(
+        source, _module(COUNTERFACTUAL_FORMULA, COUNTERFACTUAL_INPUTS), cases
     )
     assert finding.found == "1 condition(s) unpaired"
