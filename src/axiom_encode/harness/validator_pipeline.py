@@ -25111,12 +25111,7 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
     ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
     (
         "family",
-        # Not the program names "Temporary Assistance for Needy Families" and
-        # "Aid to Families with Dependent Children".
-        re.compile(
-            r"(?<!\bneedy\s)(?<!\bto\s)\bfamil(?:y|ies)\b(?!\s+members?\b)",
-            flags=re.IGNORECASE,
-        ),
+        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
     ),
     ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
@@ -25240,10 +25235,11 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"(?:(?:a|the)\s+)?household\b"
     # A bare person noun that opens a sentence or clause and is qualified by
     # the unit ("Members of households that ...", "Individuals in the
-    # budgetary unit"). Anchored, so "the number of persons in the household"
-    # inside a unit sentence keeps its unit reading.
+    # budgetary unit"). Anchored at the start of the text, after sentence
+    # punctuation or after a blank line (not at a wrapped line), so "the number
+    # of persons in the household" inside a unit sentence keeps its unit reading.
     r"|"
-    r"(?:\A|(?<=[.;:!?)\n]))\s*(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:\A|(?<=[.;:!?])[ \t]|\n[ \t]*\n)\s*(?:(?:all|each|every|the|any)\s+)?"
     r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
@@ -25350,10 +25346,22 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
+# Program names that contain a unit noun but name no unit.
+_UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
+    r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _mask_household_filing_statuses(text: str) -> str:
-    """Hide filing-status phrases without changing classification distances."""
-    return _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(
-        lambda match: " " * len(match.group(0)), text
+    """Hide filing-status phrases and unit-noun program names.
+
+    The replacement keeps classification distances unchanged.
+    """
+    blank = lambda match: " " * len(match.group(0))  # noqa: E731
+    return _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(
+        blank, _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(blank, text)
     )
 
 

@@ -192,6 +192,9 @@ def test_a_person_noun_qualified_by_the_unit_is_mixed(text):
         "The household is eligible if the number of persons in the household is "
         "three or more.",
         "A household with children in the household is eligible for the deduction.",
+        # A wrapped line is not a sentence start.
+        "The household is eligible if the number of\npersons in the household "
+        "is three or more.",
     ],
 )
 def test_a_person_noun_inside_a_unit_sentence_keeps_the_unit_reading(text):
@@ -213,3 +216,8 @@ def test_a_person_noun_inside_a_unit_sentence_keeps_the_unit_reading(text):
 def test_a_program_name_is_not_the_family_unit(text):
     assert v._classify_source_unit_entity(text) is None
     assert v.find_source_scope_consistency_issues(document(text)) == []
+
+
+def test_a_needy_family_is_still_the_family_unit():
+    text = "A needy family with income below the standard is eligible."
+    assert v._classify_source_unit_entity(text) == "family"
