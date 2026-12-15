@@ -12407,8 +12407,10 @@ def _source_clause_links_dependency(
 
     With ``allow_definitional_link``, a term defined by the cited provision
     links it too: ``as defined in`` (or ``at``, ``by``) stands right before the
-    citation, nothing negates it, and the citation closes the defining phrase,
-    so only a closing parenthesis, a comma or the clause end follows it.
+    citation, and the citation closes the defining phrase, so only a closing
+    parenthesis, a comma or the clause end follows it. The scope negation that
+    already resets ``in accordance with`` (`_source_link_scope_has_unreset_negation`,
+    for example ``other than`` or ``except``) resets it too.
     """
 
     before = clause[:reference_start]
@@ -12547,19 +12549,9 @@ def _source_scope_cites_usc_dependency(
             or _usc_dependency_fragments(reference) != fragments
         ):
             continue
-        clause_start = (
-            max(
-                source_scope_text.rfind(separator, 0, reference.start())
-                for separator in (".", ";", "\n")
-            )
-            + 1
+        clause_start, clause_end = _source_reference_clause_bounds(
+            source_scope_text, reference.start(), reference.end()
         )
-        following_stops = [
-            position
-            for separator in (".", ";", "\n")
-            if (position := source_scope_text.find(separator, reference.end())) >= 0
-        ]
-        clause_end = min(following_stops, default=len(source_scope_text))
         if _source_clause_links_dependency(
             source_scope_text[clause_start:clause_end],
             reference_start=reference.start() - clause_start,
@@ -12568,6 +12560,31 @@ def _source_scope_cites_usc_dependency(
         ):
             return True
     return False
+
+
+def _source_reference_clause_bounds(
+    source_scope_text: str, start: int, end: int
+) -> tuple[int, int]:
+    """Return the clause around a source citation, cut at `.`, `;` or a line end.
+
+    The dot of another CFR section citation (``§ 999.1``) is no clause stop.
+    """
+
+    masked = list(source_scope_text)
+    for citation in _cfr_dependency_citations(source_scope_text, unit_title="0"):
+        for position in range(citation.match.start(), citation.match.end()):
+            if masked[position] in {".", ";"}:
+                masked[position] = " "
+    text = "".join(masked)
+    clause_start = (
+        max(text.rfind(separator, 0, start) for separator in (".", ";", "\n")) + 1
+    )
+    following_stops = [
+        position
+        for separator in (".", ";", "\n")
+        if (position := text.find(separator, end)) >= 0
+    ]
+    return clause_start, min(following_stops, default=len(source_scope_text))
 
 
 def _source_scope_cites_cfr_dependency(
@@ -12592,19 +12609,9 @@ def _source_scope_cites_cfr_dependency(
         ):
             continue
         match = reference.match
-        clause_start = (
-            max(
-                source_scope_text.rfind(separator, 0, match.start())
-                for separator in (".", ";", "\n")
-            )
-            + 1
+        clause_start, clause_end = _source_reference_clause_bounds(
+            source_scope_text, match.start(), match.end()
         )
-        following_stops = [
-            position
-            for separator in (".", ";", "\n")
-            if (position := source_scope_text.find(separator, match.end())) >= 0
-        ]
-        clause_end = min(following_stops, default=len(source_scope_text))
         if _source_clause_links_dependency(
             source_scope_text[clause_start:clause_end],
             reference_start=match.start() - clause_start,
@@ -17296,6 +17303,12 @@ def _reason_clause_bounds(
     for dependency in (
         *_qualified_usc_dependencies(reason),
         *_qualified_louisiana_rs_dependencies(reason),
+        # A CFR section's dot is no clause stop. Any title reads the
+        # section-sign form here: only the citation's span matters.
+        *(
+            citation.match
+            for citation in _cfr_dependency_citations(reason, unit_title="0")
+        ),
     ):
         for position in range(dependency.start(), dependency.end()):
             if masked[position] in {".", ";"}:
@@ -17471,6 +17484,10 @@ def _reason_reference_introduction_is_bounded(bridge: str) -> bool:
     dependencies = (
         *_qualified_usc_dependencies(bridge),
         *_PRECISE_DEFERRAL_DEPENDENCY.finditer(bridge),
+        *(
+            citation.match
+            for citation in _cfr_dependency_citations(bridge, unit_title="0")
+        ),
     )
     if not dependencies:
         return False

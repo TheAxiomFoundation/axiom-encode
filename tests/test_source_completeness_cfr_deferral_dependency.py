@@ -314,3 +314,82 @@ def test_known_bad_definitional_links_stay_refused(label, source):
         source,
         "us/regulation/7/999/4/a/7",
     ), label
+
+
+@pytest.mark.parametrize(
+    ("label", "source", "reason"),
+    [
+        (
+            "U.S.C. phrase continues past the citation",
+            "(7) The term means lawfully present as defined in 8 U.S.C. 1631(b) "
+            "and adjusted by the agency.\n",
+            "Cannot be computed until 8 U.S.C. 1631(b) is encoded.",
+        ),
+        (
+            "U.S.C. another fragment is defined",
+            "(7) The term means lawfully present as defined in 8 U.S.C. 1631(c).\n",
+            "Cannot be computed until 8 U.S.C. 1631(b) is encoded.",
+        ),
+        (
+            "U.S.C. negated link",
+            "(7) The term means lawfully present other than as defined in "
+            "8 U.S.C. 1631(b).\n",
+            "Cannot be computed until 8 U.S.C. 1631(b) is encoded.",
+        ),
+    ],
+)
+def test_known_bad_usc_definitional_links_stay_refused(label, source, reason):
+    assert not _bound(reason, source, "us/regulation/7/999/4/a/7"), label
+
+
+def test_known_bad_relative_usc_definitional_link_stays_refused():
+    source = (
+        "(1) In general. The term means a qualifying child of the taxpayer "
+        "(as defined in section 152(d)) who has not attained age 17.\n"
+    )
+    assert not _reason_dependency_is_source_bound(
+        "Cannot be computed until 26 U.S.C. 152(c) is encoded.",
+        source,
+        corpus_citation_path="us/statute/26/24/c",
+        path=("1",),
+    )
+
+
+def test_negation_before_another_cfr_citation_still_resets_the_link():
+    # The dot of the earlier `§ 999.1` is not a clause stop, so the
+    # `other than` in front of it stays in the defining clause.
+    source = (
+        "(2) The amount, other than as provided in § 999.1 and as defined in "
+        "§ 999.9(b), is counted.\n"
+    )
+    assert not _bound("Cannot be computed until § 999.9(b) is encoded.", source)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Cannot be computed until 7 CFR 999.1 and 7 CFR 999.9(b) are encoded.",
+        "Cannot be computed until § 999.1 and § 999.9(b) are encoded.",
+    ],
+)
+def test_coordinated_cfr_list_binds_as_the_usc_list_does(reason):
+    assert _bound(reason, SRC_DISPLAY)
+    assert _bound(
+        "Cannot be computed until 26 U.S.C. 151 and 26 U.S.C. 152(c) are encoded.",
+        "(2) The amount is determined under 26 U.S.C. 152(c).\n",
+    )
+
+
+def test_coordinated_cfr_list_without_the_cited_section_stays_refused():
+    assert not _bound(
+        "Cannot be computed until 7 CFR 999.1 and 7 CFR 999.2(b) are encoded.",
+        SRC_DISPLAY,
+    )
+
+
+def test_paragraph_range_in_the_source_binds_its_first_paragraph_only():
+    # The source cites (b) itself, so (b) binds; the range's other end is not
+    # read as a citation of its own.
+    source = "(2) Income is determined under § 999.9(b) through (d).\n"
+    assert _bound("Cannot be computed until § 999.9(b) is encoded.", source)
+    assert not _bound("Cannot be computed until § 999.9(d) is encoded.", source)
