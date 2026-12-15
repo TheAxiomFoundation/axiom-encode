@@ -16825,8 +16825,7 @@ def _load_prompt_concept_registry() -> ConceptRegistry:
     """Report registry errors before starting a suite or calling a model."""
     try:
         return load_concept_registry()
-    except (OSError, ValueError, yaml.YAMLError, AttributeError) as exc:
-        # The loader calls .get() on the YAML root, which may be a list.
+    except (OSError, ValueError, yaml.YAMLError, RecursionError, AttributeError) as exc:
         raise ValueError(f"Could not read concept registry: {exc}") from exc
 
 
