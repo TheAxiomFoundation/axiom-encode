@@ -1808,9 +1808,17 @@ _CFR_CITATION_END = (
     "(?![A-Za-z0-9_]|[.\\-\u2010-\u2015\u2212]\\d)"
     "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*(?:§\\s*)?\\d)"
 )
+# A citation followed by `of title 8` or `of the Act` names another instrument;
+# `of this title` (`chapter`, `subchapter`, `part`) keeps it in the CFR.
+_CFR_NO_OTHER_INSTRUMENT = (
+    r"(?!\s*,?\s*of\s+(?!this\s+(?:title|chapter|subchapter|part)\b))"
+)
 _CFR_DISPLAY_CITATION = re.compile(
     r"\b(?P<cfr_title>\d+)\s+C\.?\s?F\.?\s?R\.?\s*(?:§\s*)?"
-    r"(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)" + _CFR_CITATION_TAIL + _CFR_CITATION_END
+    r"(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
+    + _CFR_CITATION_TAIL
+    + _CFR_CITATION_END
+    + _CFR_NO_OTHER_INSTRUMENT
 )
 # The section sign takes the unit's title, so it is read only where no other
 # instrument can follow it: at the citation's end, or before `of this title`
@@ -1819,7 +1827,7 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     r"(?<![§\w])§\s*(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
     + _CFR_CITATION_TAIL
     + _CFR_CITATION_END
-    + r"(?!\s*,?\s*of\s+(?!this\s+(?:title|chapter|subchapter|part)\b))"
+    + _CFR_NO_OTHER_INSTRUMENT
 )
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
