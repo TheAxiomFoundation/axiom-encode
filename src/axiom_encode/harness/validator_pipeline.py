@@ -25236,10 +25236,14 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     # A bare person noun that opens a sentence or clause and is qualified by
     # the unit ("Members of households that ...", "Individuals in the
     # budgetary unit"). Anchored at the start of the text, after sentence
-    # punctuation or after a blank line (not at a wrapped line), so "the number
-    # of persons in the household" inside a unit sentence keeps its unit reading.
+    # punctuation or after a blank line (not at a wrapped line), optionally
+    # after a quote or a list marker, so "the number of persons in the
+    # household" inside a unit sentence keeps its unit reading.
     r"|"
-    r"(?:\A|(?<=[.;:!?])[ \t]|\n[ \t]*\n)\s*(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:\A|(?<=[.;:!?])\s|\n[ \t]*\n)\s*"
+    # An opening quote or parenthesis, and a list marker: "(1)", "a.", "2)".
+    r"(?:[\"“'‘(]\s*)?(?:(?:\(\w{1,4}\)|\w{1,4}[.)])\s+)?"
+    r"(?:(?:all|each|every|the|any)\s+)?"
     r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,

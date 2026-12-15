@@ -177,6 +177,10 @@ def test_two_plural_unit_kinds_stay_mixed(text, entity):
         "Residents of households with income below the standard are eligible.",
         "Members of the household that receive cash aid are eligible.",
         "Individuals in the budgetary unit are eligible.",
+        "(1) Members of households that receive cash aid are eligible.",
+        "(a) Individuals in households with income below the standard are eligible.",
+        "Section 5.\nMembers of households that receive cash aid are eligible.",
+        "\u201cMembers of households that receive cash aid are eligible.\u201d",
     ],
 )
 def test_a_person_noun_qualified_by_the_unit_is_mixed(text):
