@@ -2976,6 +2976,7 @@ def _leaf_paragraph_roman_excerpt_owner(
     if len(evidence_matches) != 1:
         return None
     evidence_start = evidence_matches[0].start()
+    evidence_end = evidence_matches[0].end()
     record_start = source_text.rfind(
         PROOF_EVIDENCE_SEGMENT_SEPARATOR, 0, evidence_start
     )
@@ -2984,17 +2985,30 @@ def _leaf_paragraph_roman_excerpt_owner(
     )
     record_end = source_text.find(PROOF_EVIDENCE_SEGMENT_SEPARATOR, evidence_start)
     record_end = len(source_text) if record_end < 0 else record_end
-    for item in leaf_paragraph_roman_items(
+    items = leaf_paragraph_roman_items(
         source_text,
         corpus_citation_path,
         start=record_start,
         end=record_end,
-    ):
+    )
+    for index, item in enumerate(items):
         if (
             item.marker_start == evidence_start
             and len(item.path) == 1
             and item.label == opening.group("marker")
         ):
+            # The excerpt stays inside its item and the item's own children:
+            # it ends before the next roman item of the run.
+            item_end = next(
+                (
+                    later.line_start
+                    for later in items[index + 1 :]
+                    if len(later.path) == 1
+                ),
+                record_end,
+            )
+            if evidence_end > item_end:
+                return None
             return chain, item.label
     return None
 

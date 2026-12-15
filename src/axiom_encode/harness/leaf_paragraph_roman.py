@@ -100,6 +100,13 @@ def leaf_paragraph_unit_chain(corpus_citation_path: str) -> tuple[str, str] | No
     return match.group("alpha"), match.group("paragraph")
 
 
+_RULE_SOURCE_COORDINATES = r"(?:\s*\([A-Za-z0-9]+\))+"
+_RULE_SOURCE_SUBSECTION_SCOPE = re.compile(
+    _RULE_SOURCE_COORDINATES
+    + r"(?:\s*(?:,|-|\u2013|\bthrough\b|\band\b|\bor\b)\s*(?:and\s+)?"
+    + _RULE_SOURCE_COORDINATES
+    + r")*\s*[.;]?\s*"
+)
 _RULE_SOURCE_SECTION_TOKEN = re.compile(r"(?<![\d.])\d+\.\d+(?![\d.]*\d)|§§")
 
 
@@ -109,7 +116,8 @@ def rule_source_unit_scope(rule_source: str, corpus_citation_path: str) -> str |
     ``None`` unless ``rule_source`` cites the unit's own CFR section exactly
     once and cites nothing else: no other CFR section (also a bare ``P.S``
     continuation or a ``§§`` list), no statute, other document or
-    non-federal regulation. The scope chains of the rule are read from the
+    non-federal regulation, and only subsection coordinates (with ranges or
+    lists of them) follow the citation. The scope chains of the rule are read from the
     returned text only, so no coordinate of another citation can widen them.
     """
 
@@ -128,7 +136,11 @@ def rule_source_unit_scope(rule_source: str, corpus_citation_path: str) -> str |
     for token in _RULE_SOURCE_SECTION_TOKEN.finditer(rule_source):
         if not set(range(token.start(), token.end())) <= covered:
             return None
-    return rule_source[citation.end() :]
+    remainder = rule_source[citation.end() :]
+    # Only subsection coordinates, and ranges or lists of them, may follow.
+    if _RULE_SOURCE_SUBSECTION_SCOPE.fullmatch(remainder) is None:
+        return None
+    return remainder
 
 
 def rule_source_cites_only_unit_section(

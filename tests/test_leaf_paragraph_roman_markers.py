@@ -9,6 +9,8 @@ acceptance below has a known-bad twin that stays refused.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from axiom_encode.harness.leaf_paragraph_roman import (
@@ -71,7 +73,7 @@ rules:
             kind: formula
             source:
               corpus_citation_path: {citation_path}
-              excerpt: {excerpt!r}
+              excerpt: {json.dumps(excerpt)}
     versions:
       - effective_from: '2026-01-01'
         formula: born_in_place_p
@@ -357,6 +359,12 @@ def test_every_cfr_form_of_the_units_own_section_admits(rule_source):
         "7 CFR 273.4(b) and 273.9(a)",
         "7 CFR 273.4(b), 273.9(a)",
         "§§ 273.4(b) and 273.9(a)",
+        # Another instrument's coordinates after the unit's own citation.
+        "7 CFR 273.4(a)(3) and section 6(f) of the Act",
+        "7 CFR 273.4(a)(3), Pub. L. 104-193 sec. 402(f)(3)",
+        # A path with a tail is another provision's path.
+        "us/regulation/7/273/4/b/3(a)(3)",
+        "us/regulation/7/273/4/b(a)(3)",
         # No section at all.
         "(a)(3)",
     ],
@@ -372,3 +380,30 @@ def test_uppercase_child_left_of_its_item_ends_the_run():
     # (A) sits left of (i), so it is not (i)'s child: the run ends with (i)
     # alone, and nothing opens.
     assert leaf_paragraph_roman_items(text, LEAF_A3) == ()
+
+
+def test_excerpt_running_into_the_next_item_stays_refused():
+    # The rule cites (ii) only; the excerpt also holds item (iii).
+    assert _scope_refused(
+        rule_source="7 CFR 273.4(a)(3)(ii)",
+        excerpt="(ii) A member of group G; or\n\n(iii) A child of such a member.",
+    )
+
+
+def test_excerpt_holding_its_own_children_is_admitted():
+    assert not _scope_refused(
+        rule_source="7 CFR 273.4(c)(3)(i)",
+        excerpt="(i) A person of kind I, as follows:\n\n(A) Sub one; or",
+        source_text=C3_BODY,
+        citation_path=LEAF_C3,
+    )
+
+
+def test_list_of_roman_items_in_the_rule_admits_each():
+    for key in ("i", "iii"):
+        assert not _scope_refused(
+            rule_source="7 CFR 273.4(a)(3)(i) and (iii)", excerpt=EXCERPTS[key]
+        )
+    assert _scope_refused(
+        rule_source="7 CFR 273.4(a)(3)(i) and (iii)", excerpt=EXCERPTS["ii"]
+    )
