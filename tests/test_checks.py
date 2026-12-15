@@ -56,8 +56,8 @@ WORKFLOW = REPO / ".github" / "workflows" / "targeted-signed-reencode.yml"
 #: validator issue is a ``ValidationIssue`` from a ``declare_check`` check.
 #: (680 = 648 at this check's start plus 32 sites #1835, #1989 and #1969 added
 #: to main before it merged; 675 after the three convention nonnegative-floor
-#: findings became declared checks; 667 after six unwired checks with six
-#: untyped sites were deleted.)
+#: findings became declared checks; 673 on main when six unwired checks with
+#: six untyped sites were deleted, leaving 667.)
 UNTYPED_ISSUE_APPEND_BASELINE = 667
 
 #: ``echo ... >&2`` + ``exit 1`` refusals in the targeted re-encode workflow
