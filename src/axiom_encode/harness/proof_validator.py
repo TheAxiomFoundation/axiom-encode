@@ -2945,8 +2945,11 @@ def _leaf_paragraph_roman_excerpt_owner(
     source_text: str,
     evidence_text: str,
     corpus_citation_path: str,
-) -> tuple[tuple[str, ...], str] | None:
-    """Return the owner chain and roman label of a leaf unit's roman excerpt.
+) -> tuple[tuple[str, ...], str, bool] | None:
+    """Return the owner chain, roman label and child flag of a roman excerpt.
+
+    The flag says whether the excerpt runs into one of the item's own
+    uppercase children.
 
     The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
     ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
@@ -3009,7 +3012,12 @@ def _leaf_paragraph_roman_excerpt_owner(
             )
             if evidence_end > item_end:
                 return None
-            return chain, item.label
+            holds_child = any(
+                len(later.path) == 2 and later.line_start < evidence_end
+                for later in items[index + 1 :]
+                if later.line_start < item_end
+            )
+            return chain, item.label, holds_child
     return None
 
 
@@ -3045,11 +3053,21 @@ def _leaf_paragraph_roman_excerpt_is_in_scope(
     )
     if owner is None:
         return False
-    chain, roman = owner
+    chain, roman, holds_child = owner
     deeper_roman_scope = _rule_source_deeper_roman_scope(unit_scope)
     if chain in deeper_roman_scope:
         children = deeper_roman_scope[chain]
-        return children is not None and roman in children
+        if children is None or roman not in children:
+            return False
+        # A rule that cites a coordinate below the roman item, such as
+        # (c)(3)(i)(B), covers the item's lead text but none of its children.
+        return not (
+            holds_child
+            and re.search(
+                rf"\(\s*{re.escape(roman)}\s*\)\s*\(\s*[A-Za-z0-9]+\s*\)",
+                unit_scope,
+            )
+        )
     return any(
         len(declared) <= len(chain) and chain[: len(declared)] == declared
         for declared in _rule_source_broad_structural_chains(unit_scope)

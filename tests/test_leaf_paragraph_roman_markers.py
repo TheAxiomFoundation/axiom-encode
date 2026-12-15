@@ -407,3 +407,36 @@ def test_list_of_roman_items_in_the_rule_admits_each():
     assert _scope_refused(
         rule_source="7 CFR 273.4(a)(3)(i) and (iii)", excerpt=EXCERPTS["ii"]
     )
+
+
+@pytest.mark.parametrize(
+    ("rule_source", "excerpt"),
+    [
+        (
+            "7 CFR 273.4(c)(3)(i)(B)",
+            "(i) A person of kind I, as follows:\n\n(A) Sub one; or",
+        ),
+        (
+            "7 CFR 273.4(c)(3)(i)(A)",
+            "(i) A person of kind I, as follows:\n\n(A) Sub one; or\n\n(B) Sub two.",
+        ),
+    ],
+)
+def test_rule_citing_a_child_does_not_admit_an_excerpt_holding_children(
+    rule_source, excerpt
+):
+    assert _scope_refused(
+        rule_source=rule_source,
+        excerpt=excerpt,
+        source_text=C3_BODY,
+        citation_path=LEAF_C3,
+    )
+
+
+def test_rule_citing_a_child_admits_the_items_lead_text():
+    assert not _scope_refused(
+        rule_source="7 CFR 273.4(c)(3)(i)(B)",
+        excerpt="(i) A person of kind I, as follows:",
+        source_text=C3_BODY,
+        citation_path=LEAF_C3,
+    )
