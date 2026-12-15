@@ -1808,10 +1808,13 @@ _CFR_CITATION_END = (
     "(?![A-Za-z0-9_]|[.\\-\u2010-\u2015\u2212]\\d)"
     "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*(?:§\\s*)?\\d)"
 )
-# A citation followed by `of title 8` or `of the Act` names another instrument;
-# `of this title` (`chapter`, `subchapter`, `part`) keeps it in the CFR.
+# A citation followed by `of title 8`, `in title 8`, `under the Act` or `of
+# Title 8` names another instrument and is not read; `of this title`
+# (`chapter`, `subchapter`, `part`) keeps it in the CFR. Fail-closed: `in the
+# month` after a citation also stops it.
 _CFR_NO_OTHER_INSTRUMENT = (
-    r"(?!\s*,?\s*of\s+(?!this\s+(?:title|chapter|subchapter|part)\b))"
+    r"(?!\s*,?\s*(?:of|in|under)\s+"
+    r"(?!this\s+(?:title|chapter|subchapter|part)\b)(?:title\b|the\b|[A-Z]))"
 )
 _CFR_DISPLAY_CITATION = re.compile(
     r"\b(?P<cfr_title>\d+)\s+C\.?\s?F\.?\s?R\.?\s*(?:§\s*)?"
@@ -1836,6 +1839,8 @@ _CFR_PATH_CITATION = re.compile(
     r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*+)"
     + _CFR_CITATION_TAIL
     + r"(?![A-Za-z0-9_/#\-])(?!\.[A-Za-z0-9])"
+    + "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*"
+    + "(?:§\\s*|us/regulation/)?\\d)"
 )
 _CFR_UNIT_CITATION_PATH = re.compile(
     r"us/regulation/(?P<title>\d+)/(?P<part>\d+)/(?P<section>\d+)(?:/[a-z0-9]+)*"
@@ -12423,8 +12428,9 @@ def _source_clause_links_dependency(
 
     With ``allow_definitional_link``, a term defined by the cited provision
     links it too: ``as defined in`` (or ``at``, ``by``) stands right before the
-    citation, and the citation closes the defining phrase, so only a closing
-    parenthesis, a comma or the clause end follows it. The scope negation that
+    citation, and the citation closes the defining phrase: the mark that opened
+    it (a parenthesis or a comma) follows the citation, or, for a phrase with no
+    opening mark, the clause ends there. The scope negation that
     already resets ``in accordance with`` (`_source_link_scope_has_unreset_negation`,
     for example ``other than`` or ``except``) resets it too.
     """
@@ -12435,9 +12441,19 @@ def _source_clause_links_dependency(
         definitional_link = re.search(
             r"\bas\s+defined\s+(?:in|at|by)\s*$", before, flags=re.IGNORECASE
         )
+        opening = (
+            before[: definitional_link.start()].rstrip()[-1:]
+            if (definitional_link is not None)
+            else ""
+        )
+        # The phrase closes with the mark that opened it: `(as defined in X)`
+        # or `, as defined in X,`; an unopened phrase must end the clause.
+        closing = {"(": r"\s*\).*", ",": r"\s*,.*|\s*[.;]?\s*"}.get(
+            opening, r"\s*[.;]?\s*"
+        )
         if (
             definitional_link is not None
-            and re.fullmatch(r"\s*(?:[),].*)?|\s*[.;]?\s*", after, flags=re.DOTALL)
+            and re.fullmatch(closing, after, flags=re.DOTALL)
             and not _source_link_scope_has_unreset_negation(
                 before[: definitional_link.start()]
             )

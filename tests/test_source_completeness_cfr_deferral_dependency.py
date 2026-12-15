@@ -436,3 +436,49 @@ def test_section_sign_of_this_chapter_binds():
 def test_display_citation_of_another_instrument_stays_refused(tail):
     source = f"(2) The sponsor income is determined under 7 CFR 999.9(b) {tail}.\n"
     assert not _bound("Cannot be computed until 7 CFR 999.9(b) is encoded.", source)
+
+
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [
+        (
+            "(7) The term means lawfully present as defined in 8 U.S.C. 1631(b), "
+            "and adjusted by the agency.\n",
+            "Cannot be computed until 8 U.S.C. 1631(b) is encoded.",
+        ),
+        (
+            "(7) The term means lawfully present as defined at 8 CFR 103.12(a), "
+            "but does not include parolees.\n",
+            "Cannot be computed until 8 CFR 103.12(a) is encoded.",
+        ),
+    ],
+)
+def test_comma_after_an_unopened_definitional_phrase_stays_refused(source, reason):
+    assert not _bound(reason, source, "us/regulation/7/999/4/a/7")
+
+
+def test_comma_enclosed_definitional_phrase_binds():
+    source = "(7) Income, as defined at 8 CFR 103.12(a), is counted.\n"
+    assert _bound(
+        "Cannot be computed until 8 CFR 103.12(a) is encoded.",
+        source,
+        "us/regulation/7/999/4/a/7",
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "(2) Income is determined under us/regulation/7/999/9 through 999.12.\n",
+        "(2) Income is determined under us/regulation/7/999/9 to "
+        "us/regulation/7/999/12.\n",
+    ],
+)
+def test_path_range_in_the_source_stays_refused(source):
+    assert not _bound("Cannot be computed until § 999.9 is encoded.", source)
+
+
+@pytest.mark.parametrize("tail", ["in title 8", "under title 8", "of Title 8"])
+def test_section_sign_in_another_title_stays_refused(tail):
+    source = f"(2) The sponsor income is determined under § 999.9(b) {tail}.\n"
+    assert not _bound("Cannot be computed until § 999.9(b) is encoded.", source)
