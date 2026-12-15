@@ -23,6 +23,7 @@ import pytest
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_universe as universe
 from axiom_encode import runtime_attestation
+from tests.environment_assertions import unset_variable
 
 COMPOSE_COMMIT = "c" * 40
 WORKFLOW_COMMIT = "e" * 40
@@ -213,7 +214,7 @@ def test_admission_comes_from_the_real_loader(runtime):
 @pytest.mark.parametrize("value", [None, "", "0", "true", "1 "])
 def test_admission_needs_the_trusted_runtime_marker(runtime, monkeypatch, value):
     if value is None:
-        monkeypatch.delenv(cli._TRUSTED_RUNTIME_ENV)
+        unset_variable(monkeypatch, cli._TRUSTED_RUNTIME_ENV)
     else:
         monkeypatch.setenv(cli._TRUSTED_RUNTIME_ENV, value)
     with pytest.raises(ValueError, match="run-scoped trusted admission"):
