@@ -30,7 +30,23 @@ from dataclasses import dataclass
 
 # us/regulation/<title>/<part>/<section>/<paragraph letter>/<paragraph number>
 _LEAF_PARAGRAPH_UNIT = re.compile(
-    r"us/regulation/\d+/\d+/\d+/(?P<alpha>[a-z])/(?P<paragraph>[1-9]\d*)"
+    r"us/regulation/(?P<title>\d+)/(?P<part>\d+)/(?P<section>\d+)/"
+    r"(?P<alpha>[a-z])/(?P<paragraph>[1-9]\d*)"
+)
+# A CFR section citation in a rule's `source`: the canonical path, the display
+# form or the section sign (whose title is the unit's).
+_RULE_SOURCE_CFR_SECTION = re.compile(
+    r"(?<![A-Za-z0-9_:/-])us/regulation/(?P<path_title>\d+)/(?P<path_part>\d+)/"
+    r"(?P<path_section>\d+)(?![0-9A-Za-z.-])"
+    r"|\b(?P<display_title>\d+)\s+C\.?\s?F\.?\s?R\.?\s*(?:§\s*)?"
+    r"(?P<display_part>\d+)\.(?P<display_section>\d+)(?![0-9A-Za-z])"
+    r"|(?<![§\w])§\s*(?P<sign_part>\d+)\.(?P<sign_section>\d+)(?![0-9A-Za-z])"
+)
+_RULE_SOURCE_OTHER_CITATION = re.compile(
+    r"\b\d+\s+U\.?\s?S\.?\s?C\b|(?<![A-Za-z0-9_:/-])[a-z]{2}(?:-[a-z0-9-]+)?/"
+    r"(?:statute|guidance|manual|form|legislation)/"
+    r"|(?<![A-Za-z0-9_:/-])[a-z]{2}-[a-z0-9-]+/regulation/",
+    flags=re.IGNORECASE,
 )
 _LINE_MARKER = re.compile(
     r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=[ \t]|$)"
@@ -84,6 +100,48 @@ def leaf_paragraph_unit_chain(corpus_citation_path: str) -> tuple[str, str] | No
     return match.group("alpha"), match.group("paragraph")
 
 
+def rule_source_cites_only_unit_section(
+    rule_source: str, corpus_citation_path: str
+) -> bool:
+    """Whether every citation in ``rule_source`` is the leaf unit's own CFR section.
+
+    At least one CFR section citation must name the unit's title, part and
+    section, no CFR section citation may name another, and no statute, other
+    document or non-federal regulation citation may stand beside it.
+    """
+
+    match = _LEAF_PARAGRAPH_UNIT.fullmatch(corpus_citation_path or "")
+    if match is None or not isinstance(rule_source, str):
+        return False
+    unit = tuple(int(match.group(name)) for name in ("title", "part", "section"))
+    if _RULE_SOURCE_OTHER_CITATION.search(rule_source):
+        return False
+    cited = []
+    for citation in _RULE_SOURCE_CFR_SECTION.finditer(rule_source):
+        groups = citation.groupdict()
+        if groups["path_title"] is not None:
+            cited.append(
+                (
+                    int(groups["path_title"]),
+                    int(groups["path_part"]),
+                    int(groups["path_section"]),
+                )
+            )
+        elif groups["display_title"] is not None:
+            cited.append(
+                (
+                    int(groups["display_title"]),
+                    int(groups["display_part"]),
+                    int(groups["display_section"]),
+                )
+            )
+        else:
+            cited.append(
+                (unit[0], int(groups["sign_part"]), int(groups["sign_section"]))
+            )
+    return bool(cited) and all(identity == unit for identity in cited)
+
+
 def leaf_paragraph_roman_items(
     text: str,
     corpus_citation_path: str,
@@ -120,7 +178,14 @@ def leaf_paragraph_roman_items(
             roman_count += 1
             child_count = 0
             path: tuple[str, ...] = (label,)
-        elif roman_count and child_count < 26 and label == chr(ord("A") + child_count):
+        elif (
+            roman_count
+            and child_count < 26
+            and label == chr(ord("A") + child_count)
+            and item_indent is not None
+            and len(marker.group("indent").expandtabs(2))
+            >= len(item_indent.expandtabs(2))
+        ):
             child_count += 1
             path = (_roman(roman_count), label.lower())
         else:

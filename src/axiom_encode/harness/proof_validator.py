@@ -46,6 +46,7 @@ from .amendment_timing import (
 from .leaf_paragraph_roman import (
     leaf_paragraph_roman_items,
     leaf_paragraph_unit_chain,
+    rule_source_cites_only_unit_section,
 )
 
 
@@ -3007,6 +3008,9 @@ def _leaf_paragraph_roman_excerpt_is_in_scope(
 ) -> bool:
     """Admit a leaf unit's roman excerpt that the rule's own source covers.
 
+    The rule's ``source`` must cite the unit's own CFR section and nothing
+    else (`rule_source_cites_only_unit_section`).
+
     A body that starts at its own paragraph marker holds no ancestor heading,
     so the excerpt's owner comes from the unit's citation path. The rule's
     ``source`` covers the excerpt when it names that roman item under the same
@@ -3016,6 +3020,8 @@ def _leaf_paragraph_roman_excerpt_is_in_scope(
     else is left to the other scope rules.
     """
 
+    if not rule_source_cites_only_unit_section(rule_source, corpus_citation_path):
+        return False
     owner = _leaf_paragraph_roman_excerpt_owner(
         source_text=source_text,
         evidence_text=evidence_text,

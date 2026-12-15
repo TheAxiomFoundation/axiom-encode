@@ -325,3 +325,46 @@ def test_repeated_excerpt_text_stays_refused():
         excerpt="(i) Same text.",
         source_text=body,
     )
+
+
+@pytest.mark.parametrize(
+    "rule_source",
+    [
+        "7 CFR 273.4(a)(3)",
+        "§ 273.4(a)(3)",
+        "us/regulation/7/273/4(a)(3)",
+    ],
+)
+def test_every_cfr_form_of_the_units_own_section_admits(rule_source):
+    assert not _scope_refused(rule_source=rule_source, excerpt=EXCERPTS["i"])
+
+
+@pytest.mark.parametrize(
+    "rule_source",
+    [
+        # Another section, part or title with the same paragraph chain.
+        "us/regulation/7/999/9(a)(3)",
+        "7 CFR 273.9(a)(3)",
+        "§ 273.9(a)(3)",
+        "8 CFR 273.4(a)(3)",
+        "42 CFR 435.4(a)",
+        # A statute, or a second citation beside the unit's own section.
+        "26 USC 32(a)(3)",
+        "us/statute/7/2014(a)(3)",
+        "7 CFR 273.4(a)(3); 8 U.S.C. 1612(a)",
+        "7 CFR 273.4(a)(3) and 7 CFR 273.9(a)",
+        # No section at all.
+        "(a)(3)",
+    ],
+)
+def test_rule_source_of_another_provision_stays_refused(rule_source):
+    assert _scope_refused(rule_source=rule_source, excerpt=EXCERPTS["i"])
+
+
+def test_uppercase_child_left_of_its_item_ends_the_run():
+    text = (
+        "(3) Exempt persons:\n  (i) One:\n(A) Outdented.\n  (ii) Two.\n  (iii) Three.\n"
+    )
+    # (A) sits left of (i), so it is not (i)'s child: the run ends with (i)
+    # alone, and nothing opens.
+    assert leaf_paragraph_roman_items(text, LEAF_A3) == ()
