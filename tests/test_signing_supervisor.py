@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -25,6 +27,8 @@ import pytest
 import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import __version__
 from axiom_encode.cli import (
@@ -228,9 +232,16 @@ def main():
         codex_home = Path(os.environ["CODEX_HOME"])
         codex_auth = codex_home / "auth.json"
         codex_auth_before_refresh = codex_auth.read_text()
-        codex_auth.write_text(
-            '{"token":"new"}\\n'
-        )
+        if "--fixture-malformed-refresh" in sys.argv:
+            codex_auth.write_text('{"tokens":')
+        else:
+            codex_auth.write_text(
+                json.dumps({"tokens": {
+                    "id_token": "test-id",
+                    "access_token": "test-access",
+                    "refresh_token": "new",
+                }}) + "\\n"
+            )
     result = {
         \"isolated\": sys.flags.isolated,
         \"no_site\": sys.flags.no_site,
@@ -292,8 +303,25 @@ def main():
         result[\"eval_signature\"] = b64encode(
             broker.eval_ed25519_sign(b\"compiled-eval-boundary\")
         ).decode(\"ascii\")
+    if os.environ.get("CODEX_HOME") and "--fixture-wait-for-signal" in sys.argv:
+        import select
+        reader, writer = os.pipe()
+        helper = os.fork()
+        if helper == 0:
+            os.close(writer)
+            os.setpgid(0, 0)
+            # Announce readiness only after leaving the private group. Exit
+            # on EOF when the supervisor kills the bootstrap, or on timeout.
+            print(json.dumps(result, sort_keys=True), flush=True)
+            select.select([reader], [], [], 30)
+            os._exit(0)
+        os.close(reader)
+        os.waitpid(helper, 0)
+        raise RuntimeError("supervisor did not stop the waiting bootstrap")
     print(json.dumps(result, sort_keys=True))
     broker.close()
+    if os.environ.get("CODEX_HOME") and "--fixture-generation-failure" in sys.argv:
+        return 7
     return 0
 """
     )
@@ -889,6 +917,7 @@ def _invoke(
     environment: dict[str, str] | None = None,
     command_args: tuple[str, ...] = (),
     supervisor_args: tuple[str, ...] = (),
+    signal_on_report: signal.Signals | None = None,
     timeout: int = HANG_TIMEOUT_SECONDS,
 ) -> subprocess.CompletedProcess[str]:
     signer_arguments: list[str] = []
@@ -896,21 +925,40 @@ def _invoke(
         signer_arguments.extend(("--apply-signer-fd", str(descriptors[0])))
     if len(descriptors) > 1:
         signer_arguments.extend(("--eval-signer-fd", str(descriptors[1])))
+    args = [
+        str(supervisor),
+        *signer_arguments,
+        "--trusted-signing-roots",
+        str(trust_config),
+        *supervisor_args,
+        *_runtime_arguments(runtime),
+        "--",
+        str(launcher),
+        *command_args,
+    ]
+    if signal_on_report is not None:
+        with subprocess.Popen(
+            args,
+            env={} if environment is None else environment,
+            pass_fds=tuple(descriptors),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as process:
+            try:
+                if not select.select([process.stdout], [], [], timeout)[0]:
+                    pytest.fail("generation did not report readiness")
+                process.send_signal(signal_on_report)
+                stdout, stderr = process.communicate(timeout=timeout)
+                return _Run(args, process.returncode, stdout, stderr)
+            finally:
+                if process.poll() is None:
+                    process.kill()
     # The trusted entrypoint line-buffers stdout: progress lines flush on
     # newline, while partial lines can stay buffered. Captured bytes renew
     # the hang ceiling even when total validation takes longer.
     completed = run_with_progress_timeout(
-        [
-            str(supervisor),
-            *signer_arguments,
-            "--trusted-signing-roots",
-            str(trust_config),
-            *supervisor_args,
-            *_runtime_arguments(runtime),
-            "--",
-            str(launcher),
-            *command_args,
-        ],
+        args,
         env={} if environment is None else environment,
         pass_fds=tuple(descriptors),
         timeout=timeout,
@@ -945,13 +993,38 @@ def _codex_host_config(codex: Path) -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize(
+    ("fixture_args", "expected_status"),
+    [
+        ([], 0),
+        (["--fixture-wait-for-signal"], 3),
+        (["--fixture-generation-failure"], 2),
+        (["--fixture-malformed-refresh"], 4),
+        (["--fixture-generation-failure", "--fixture-malformed-refresh"], 4),
+    ],
+)
+@settings(deadline=None)
+@given(data=st.data())
 def test_subscription_auth_is_isolated_refreshed_and_wiped(
     signing_supervisor: Path,
     trusted_python_runtime: tuple[Path, Path, Path],
-    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    fixture_args: list[str],
+    expected_status: int,
+    data: st.DataObject,
 ) -> None:
-    apply_public, _ = _keypair(b"\xab" * 32)
-    eval_public, _ = _keypair(b"\xcd" * 32)
+    # A malformed refresh takes precedence regardless of fixture flag order.
+    command_args = tuple(data.draw(st.permutations(fixture_args)))
+    signal_on_report = None
+    if "--fixture-wait-for-signal" in fixture_args:
+        # No pinned process needs SIGINT. Each registered signal should permit
+        # publication once the observed helper exits on either platform.
+        signal_on_report = data.draw(
+            st.sampled_from([signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+        )
+    tmp_path = tmp_path_factory.mktemp("subscription")
+    apply_public, apply_key = _keypair(b"\xab" * 32)
+    eval_public, eval_key = _keypair(b"\xcd" * 32)
     trust_config = _trust_config(tmp_path, apply_public, eval_public)
     trusted = tmp_path / "trusted"
     (trusted / "bin").mkdir(parents=True)
@@ -977,31 +1050,44 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     )
     config.chmod(0o444)
     auth = tmp_path / "operator-auth.json"
-    auth.write_text('{"token":"old"}\n')
+    tokens = {
+        "id_token": "test-id",
+        "access_token": "test-access",
+        "refresh_token": "old",
+    }
+    auth.write_text(json.dumps({"tokens": tokens}) + "\n")
     auth.chmod(0o600)
     outbox = tmp_path / "refreshed-auth.json"
+    prior_outbox = json.dumps({"tokens": {**tokens, "refresh_token": "prior"}}) + "\n"
+    outbox.write_text(prior_outbox)
+    outbox.chmod(0o600)
     operator_home_auth = tmp_path / "operator-home/.codex/auth.json"
     operator_home_auth.parent.mkdir(parents=True)
     operator_home_auth.write_text('{"must":"not-cross"}\n')
     launcher = _launcher(tmp_path, trusted_python_runtime)
-    completed = _invoke(
-        signing_supervisor,
-        trusted_python_runtime,
-        launcher,
-        trust_config,
-        [],
-        environment={"HOME": str(tmp_path / "operator-home")},
-        supervisor_args=(
-            "--codex-subscription-auth",
-            str(auth),
-            "--codex-auth-outbox",
-            str(outbox),
-            "--trusted-codex-cli-config",
-            str(config),
-        ),
-    )
+    with _signers(apply_key, eval_key) as descriptors:
+        completed = _invoke(
+            signing_supervisor,
+            trusted_python_runtime,
+            launcher,
+            trust_config,
+            descriptors,
+            environment={"HOME": str(tmp_path / "operator-home")},
+            command_args=command_args,
+            signal_on_report=signal_on_report,
+            supervisor_args=(
+                "--codex-subscription-auth",
+                str(auth),
+                "--codex-auth-outbox",
+                str(outbox),
+                "--trusted-codex-cli-config",
+                str(config),
+            ),
+        )
     legacy_scratch.chmod(0o700)
-    assert completed.returncode == 0, completed.stderr
+    assert completed.returncode == expected_status, completed.stderr
+    if "--fixture-generation-failure" in fixture_args:
+        assert "trusted generation failed: exit status 7" in completed.stderr
     result = _report(completed)
     codex_home = Path(result["environment"]["CODEX_HOME"])
     assert codex_home.name.startswith("axiom-codex-")
@@ -1010,7 +1096,7 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     assert result["codex_home_uid"] == os.geteuid()
     assert Path(result["codex_auth_read_path"]) == codex_home / "auth.json"
     assert Path(result["codex_auth_read_path"]) != operator_home_auth
-    assert json.loads(result["codex_auth_before_refresh"]) == {"token": "old"}
+    assert json.loads(result["codex_auth_before_refresh"]) == {"tokens": tokens}
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_BIN"] == str(codex)
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_SHA256"] == digest
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_VERSION"] == "test"
@@ -1018,7 +1104,13 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     assert result["environment"]["HOME"] != str(tmp_path / "operator-home")
     assert result["child"]["descriptor"] == "closed"
     assert json.loads(operator_home_auth.read_text()) == {"must": "not-cross"}
-    assert json.loads(outbox.read_text()) == {"token": "new"}
+    if expected_status == 4:
+        assert "Codex auth validation failed" in completed.stderr
+        assert outbox.read_bytes() == prior_outbox.encode()
+    else:
+        assert json.loads(outbox.read_text()) == {
+            "tokens": {**tokens, "refresh_token": "new"}
+        }
 
 
 def test_subscription_tampered_binary_hard_fails_before_child(

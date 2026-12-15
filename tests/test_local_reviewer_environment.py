@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import signal
+import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import signing_broker
+from axiom_encode import codex_cli, signing_broker
 from axiom_encode.cli import (
     _print_eval_metrics,
     _review_results_from_eval_metrics,
@@ -439,8 +442,105 @@ def test_protected_codex_reviewer_call_is_unchanged(
         "idle_timeout",
         "cwd",
         "include_supervisor_codex_home",
+        "is_codex",
     }
     assert kwargs["include_supervisor_codex_home"] is True
+    assert kwargs["is_codex"] is True
+
+
+@pytest.mark.parametrize("idle", [False, True], ids=["wall", "idle"])
+@pytest.mark.parametrize("ignore_interrupt", [False, True], ids=["exits", "ignores"])
+def test_codex_reviewer_timeout_interrupts_before_kill(
+    tmp_path, monkeypatch, idle, ignore_interrupt
+):
+    interrupted = tmp_path / "interrupted"
+    wait_for_stop = (
+        "    signal.pause()\n"
+        if idle
+        else '    print("working", flush=True)\n    time.sleep(0.1)\n'
+    )
+    codex = _fake_bin(
+        tmp_path,
+        "codex",
+        f"#!{sys.executable}\n"
+        "import signal\n"
+        "import time\n"
+        "from pathlib import Path\n"
+        "\n"
+        "def interrupt(signum, frame):\n"
+        f"    Path({str(interrupted)!r}).touch()\n"
+        f"    if not {ignore_interrupt!r}:\n"
+        "        raise SystemExit(0)\n"
+        "\n"
+        "signal.signal(signal.SIGINT, interrupt)\n"
+        "signal.alarm(15)\n"
+        "while True:\n"
+        f"{wait_for_stop}",
+    )
+    wall_timeout = 3
+    idle_timeout = 1 if idle else wall_timeout
+    grace = 0.5
+    monkeypatch.setenv("AXIOM_ENCODE_REVIEWER_CLI", "codex")
+    monkeypatch.setenv("AXIOM_ENCODE_REVIEWER_TIMEOUT_SECONDS", str(wall_timeout))
+    monkeypatch.setenv(
+        "AXIOM_ENCODE_REVIEWER_CODEX_IDLE_TIMEOUT_SECONDS", str(idle_timeout)
+    )
+    monkeypatch.setattr(validator_pipeline, "resolve_codex_cli", lambda: str(codex))
+    monkeypatch.setattr(validator_pipeline, "supervisor_codex_home", lambda: None)
+    monkeypatch.setattr(codex_cli, "CODEX_SHUTDOWN_GRACE_SECONDS", grace)
+    pipeline = validator_pipeline.ValidatorPipeline(
+        policy_repo_path=tmp_path,
+        axiom_rules_path=tmp_path / "unused-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+
+    sent_signals = []
+    send_signal = subprocess.Popen.send_signal
+
+    def record_signal(process, signum):
+        sent_signals.append((process, signum, time.monotonic()))
+        return send_signal(process, signum)
+
+    observed_timeouts = []
+    run = validator_pipeline._run_subprocess_with_idle_timeout
+
+    @hides_environment
+    def record_timeout(cmd, **kwargs):
+        try:
+            return run(cmd, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            observed_timeouts.append((exc.timeout, exc.codex_fallback_kill))
+            raise
+
+    monkeypatch.setattr(subprocess.Popen, "send_signal", record_signal)
+    monkeypatch.setattr(
+        validator_pipeline, "_run_subprocess_with_idle_timeout", record_timeout
+    )
+
+    result = pipeline._reviewer_call_result(
+        "generalist-reviewer",
+        "review",
+        prompt_sha256=None,
+        review_evidence={},
+        start=time.time(),
+    )
+
+    expected_signals = [signal.SIGINT]
+    if ignore_interrupt:
+        expected_signals.append(signal.SIGKILL)
+    assert [signum for _, signum, _ in sent_signals] == expected_signals
+    assert interrupted.exists()
+    process, _, interrupt_at = sent_signals[0]
+    if ignore_interrupt:
+        _, _, kill_at = sent_signals[1]
+        assert kill_at - interrupt_at >= grace
+        assert process.returncode == -signal.SIGKILL
+    else:
+        assert process.returncode == 0
+    assert observed_timeouts == [(idle_timeout, ignore_interrupt)]
+    assert result.error == f"Reviewer CLI exited 1: Timeout after {wall_timeout}s"
+    assert result.codex_fallback_kill is ignore_interrupt
 
 
 def test_local_codex_reviewer_redacts_its_own_codex_home_tokens(

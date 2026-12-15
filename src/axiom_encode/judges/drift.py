@@ -224,6 +224,16 @@ def _record_diff(
     )
 
 
+def _boolean_types_match(a: Any, b: Any) -> bool:
+    """Check for bool/number swaps in normalized values that compare equal in Python."""
+
+    if isinstance(a, list):
+        return all(_boolean_types_match(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict):
+        return all(_boolean_types_match(value, b[key]) for key, value in a.items())
+    return isinstance(a, bool) == isinstance(b, bool)
+
+
 def _diff(
     a: Any,
     b: Any,
@@ -255,23 +265,13 @@ def _diff(
             else:
                 _diff(a[key], b[key], sub, out, total)
         return
-    if isinstance(a, list) and isinstance(b, list):
-        if a != b:
-            _record_diff(
-                out,
-                total,
-                path=path or "(root)",
-                change="list_changed",
-                merged=a,
-                regenerated=b,
-            )
-        return
-    if a != b:
+    if a != b or not _boolean_types_match(a, b):
+        both_lists = isinstance(a, list) and isinstance(b, list)
         _record_diff(
             out,
             total,
             path=path or "(root)",
-            change="value_changed",
+            change="list_changed" if both_lists else "value_changed",
             merged=a,
             regenerated=b,
         )

@@ -102,6 +102,11 @@ class Concept:
     producer_periods: tuple[ProducerPeriod, ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.producer_missing, bool):
+            raise ValueError(
+                f"concept {self.id}: producer_missing must be a boolean, "
+                f"got {self.producer_missing!r}"
+            )
         anchors = tuple(self.producer_anchors)
         if not anchors and self.producer_anchor is not None:
             anchors = (self.producer_anchor,)
@@ -337,7 +342,7 @@ def _concept_from_payload(payload: Any, *, source_file: Path) -> Concept:
                 else None
             ),
             blocked_synonyms=tuple(str(s) for s in blocked),
-            producer_missing=bool(payload.get("producer_missing", False)),
+            producer_missing=payload.get("producer_missing", False),
             description=payload.get("description"),
             source_file=source_file,
             producer_anchors=producer_anchors,
