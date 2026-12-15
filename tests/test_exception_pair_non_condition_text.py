@@ -41,7 +41,8 @@ def _cues(text: str) -> list[str]:
         "The agency shall pay the benefit notwithstanding the fact that the "
         "household moved.",
         "See EXCEPTIONS on previous page.",
-        "See also exceptions in the manual.",
+        "See also exceptions on the next page.",
+        "SEE EXCEPTIONS ON PREVIOUS PAGE.",
         "A determination by the Secretary shall not be subject to "
         "administrative or judicial review.",
         "Applicants who refuse may be subject to a sanction.",
@@ -72,6 +73,32 @@ def test_text_that_states_no_condition_has_no_cue(text):
             "Notwithstanding any other provision of law, the household is eligible.",
             ["notwithstanding"],
         ),
+        # The demonstrative "that" after "notwithstanding" is an override.
+        (
+            "Notwithstanding that paragraph, the household is eligible.",
+            ["notwithstanding"],
+        ),
+        ("Notwithstanding that, the household is eligible.", ["notwithstanding"]),
+        (
+            "Notwithstanding that section 5 provides otherwise, the household is eligible.",
+            ["notwithstanding"],
+        ),
+        # A modal "be subject to" in a relative clause is a condition.
+        ("An individual who may be subject to sanction is ineligible.", ["subject to"]),
+        ("Households that may be subject to sanction are ineligible.", ["subject to"]),
+        (
+            "A member who may be subject to disqualification loses eligibility.",
+            ["subject to"],
+        ),
+        # A numeral word states a limit.
+        (
+            "The payment may be subject to an annual cap of fifty dollars.",
+            ["subject to"],
+        ),
+        # A pointer that names a provision, a number or a further clause.
+        ("See the exceptions under section 5.", ["exception"]),
+        ("See exceptions in paragraph c.", ["exception"]),
+        ("See exceptions for students who work.", ["exception"]),
         # Exceptions stated in the sentence, or pointed at by a label.
         ("The exceptions are households with elderly members.", ["exception"]),
         ("See the exceptions in paragraph (c).", ["exception"]),

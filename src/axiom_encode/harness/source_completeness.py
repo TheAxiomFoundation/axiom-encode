@@ -41382,10 +41382,12 @@ def _is_cross_reference_pointer_cue(
     """Exclude the noun "exceptions" in an imperative "See ..." pointer.
 
     "See EXCEPTIONS on previous page." points the reader to exceptions
-    stated elsewhere; the sentence states no condition. Only the plural noun
-    in a sentence that opens with the imperative "See" (or "See also") and
-    has no other verb qualifies; "except", "except that" and "exception to"
-    keep their cue.
+    stated on another page; the sentence states no condition. Only the plural
+    noun in a sentence that is just the imperative "See" (or "See also"), the
+    noun, and optionally a page location ("on previous page", "on page") qualifies.
+    A pointer to a provision, a label or a number ("See the exceptions in
+    paragraph (c).", "See exceptions under section 5.") and "except",
+    "except that" and "exception to" keep their cue.
     """
 
     if source_text[match.start() : match.end() + 1].lower() != "exceptions":
@@ -41402,8 +41404,9 @@ def _is_cross_reference_pointer_cue(
     return (
         re.fullmatch(
             r"\s*See\s+(?:also\s+)?(?:the\s+)?[A-Za-z]+"
-            r"(?:\s+(?:on|in|at|under|for)\s+(?:the\s+)?[A-Za-z0-9 ]{1,40})?\s*",
+            r"(?:\s+(?:on|in|at)\s+(?:the\s+)?(?:[A-Za-z]+\s+){0,2}pages?)?\s*",
             sentence,
+            flags=re.IGNORECASE,
         )
         is not None
     )
@@ -41418,16 +41421,32 @@ def _is_cross_reference_pointer_cue(
 # "subject to more than one program" keep their cue). A "subject to" without a
 # modal before "be" states a status that can be a condition ("while the alien
 # is subject to deeming", "if an individual is subject to E&T") and keeps its
-# cue. The word lists are closed grammatical classes: the English modal
-# auxiliaries, the pointing determiners and pronouns, and the numerals.
+# cue, and so does a modal predicate inside a relative clause ("an individual
+# who may be subject to sanction is ineligible"). The word lists are closed
+# grammatical classes: the English modal auxiliaries, the relative pronouns,
+# the finite auxiliaries and copulas, the pointing determiners and pronouns,
+# and the numerals.
 _SUBJECT_TO_PREDICATE_LEAD = re.compile(
     r"\b(?:shall|may|must|will|would|should|can|could|might)\s+(?:not\s+)?be\s+$",
     flags=re.IGNORECASE,
 )
+_SUBJECT_TO_RELATIVE_LEAD = re.compile(
+    r"\b(?:who|whom|whose|which|that)\s+$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_FINITE_VERB = re.compile(
+    r"\b(?:is|are|was|were|be|has|have|had|does|do|did|shall|may|must|will|"
+    r"would|should|can|could|might)\b",
+    flags=re.IGNORECASE,
+)
 _SUBJECT_TO_REFERENCE_OBJECT = re.compile(
     r"\b(?:the|this|that|these|those|such|its|their|his|her|which|whose|"
-    r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    r"hundred|thousand|first|second|third)\b|\d|§|\(",
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"(?:thir|four|fif|six|seven|eigh|nine)teen|"
+    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|"
+    r"hundred|thousand|million|billion|half|quarter|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b"
+    r"|\d|§|\(",
     flags=re.IGNORECASE,
 )
 
@@ -41440,11 +41459,14 @@ def _is_subject_to_predicate_consequence(
 
     if not re.fullmatch(r"subject\s+to", match.group(0), flags=re.IGNORECASE):
         return False
-    if (
-        _SUBJECT_TO_PREDICATE_LEAD.search(
-            source_text[max(0, match.start() - 40) : match.start()]
-        )
-        is None
+    lead = _SUBJECT_TO_PREDICATE_LEAD.search(
+        source_text[max(0, match.start() - 40) : match.start()]
+    )
+    if lead is None:
+        return False
+    lead_start = max(0, match.start() - 40) + lead.start()
+    if _SUBJECT_TO_RELATIVE_LEAD.search(
+        source_text[max(0, lead_start - 60) : lead_start]
     ):
         return False
     sentence_end = re.compile(r"[.;:!?](?:\s|$)|$").search(source_text, match.end())
@@ -41453,7 +41475,12 @@ def _is_subject_to_predicate_consequence(
     # may carry a condition or a reference, so the cue stays.
     if not phrase.strip() or re.search(r"[,\n]", phrase):
         return False
-    if _source_exception_or_applicability_matches(phrase):
+    if (
+        _EXCEPTION_LANGUAGE.search(phrase)
+        or _APPLICABILITY_LANGUAGE.search(phrase)
+        or _SUBJECT_TO_FINITE_VERB.search(phrase)
+    ):
+        # A further cue or a finite verb: the object does not end the clause.
         return False
     return _SUBJECT_TO_REFERENCE_OBJECT.search(phrase) is None
 
@@ -41465,7 +41492,11 @@ def _is_concessive_condition_cue(
     """Exclude ``auch wenn`` / ``even if`` clauses that preserve the rule.
 
     ``notwithstanding that <clause>`` (or ``notwithstanding the fact that``)
-    is the same concession: the rule holds although the clause is true.
+    is the same concession: the rule holds although the clause is true. The
+    clause must open with a subject word from a closed function-word class
+    (a determiner or a personal pronoun), so the demonstrative "that"
+    ("notwithstanding that paragraph", "notwithstanding that, ...") stays an
+    override.
     ``notwithstanding`` before a provision or a noun phrase
     ("notwithstanding section 5", "notwithstanding any other provision")
     is an override and keeps its cue.
@@ -41475,8 +41506,9 @@ def _is_concessive_condition_cue(
     if cue == "notwithstanding":
         return (
             re.match(
-                r"\s+(?:the\s+fact\s+)?that\b",
-                source_text[match.end() : match.end() + 24],
+                r"\s+(?:the\s+fact\s+that\b|that\s+(?:the|a|an|any|each|every|"
+                r"no|such|some|all|he|she|it|they|we|you|there)\b)",
+                source_text[match.end() : match.end() + 40],
                 flags=re.IGNORECASE,
             )
             is not None
