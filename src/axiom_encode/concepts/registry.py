@@ -249,7 +249,13 @@ def load_concept_registry(data_root: Path | None = None) -> ConceptRegistry:
     synonym_to_concept: dict[str, Concept] = {}
 
     for path in sorted(root.glob("*.yaml")):
-        payload = yaml.safe_load(path.read_text()) or {}
+        text = path.read_text(encoding="utf-8")
+        try:
+            payload = yaml.safe_load(text)
+        except (yaml.YAMLError, RecursionError) as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise ValueError(f"{path}: registry root must be a mapping")
         fmt = payload.get("format")
         if fmt != REGISTRY_FORMAT:
             raise ValueError(f"{path}: unsupported registry format {fmt!r}")
