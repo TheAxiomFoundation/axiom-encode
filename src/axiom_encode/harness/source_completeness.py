@@ -1801,7 +1801,9 @@ _TITLE_FIRST_USC_DEFERRAL_DEPENDENCY = re.compile(
 # path segments, must be equal on both sides, as for a U.S.C. citation. A
 # part-only form (`§ 273`, `7 CFR part 273`), a `§§` list, a lettered or
 # hyphenated section and a range endpoint are not read.
-_CFR_CITATION_TAIL = r"(?P<cfr_tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*)"
+# Possessive, so a range guard that fails after the whole tail cannot pass
+# after a shorter one.
+_CFR_CITATION_TAIL = r"(?P<cfr_tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*+)"
 _CFR_CITATION_END = (
     "(?![A-Za-z0-9_]|[.\\-\u2010-\u2015\u2212]\\d)"
     "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*(?:§\\s*)?\\d)"
@@ -1817,7 +1819,7 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
 )
 _CFR_PATH_CITATION = re.compile(
     r"(?<![A-Za-z0-9_:/-])us/regulation/(?P<cfr_title>\d+)/(?P<cfr_part>\d+)/"
-    r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*)"
+    r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*+)"
     + _CFR_CITATION_TAIL
     + r"(?![A-Za-z0-9_/#\-])(?!\.[A-Za-z0-9])"
 )

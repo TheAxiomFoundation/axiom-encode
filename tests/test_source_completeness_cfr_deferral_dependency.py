@@ -393,3 +393,29 @@ def test_paragraph_range_in_the_source_binds_its_first_paragraph_only():
     source = "(2) Income is determined under § 999.9(b) through (d).\n"
     assert _bound("Cannot be computed until § 999.9(b) is encoded.", source)
     assert not _bound("Cannot be computed until § 999.9(d) is encoded.", source)
+
+
+@pytest.mark.parametrize(
+    ("reason", "source"),
+    [
+        (
+            "Cannot be computed until § 999.9 is encoded.",
+            "(2) Income is determined under § 999.9(b) through 999.12.\n",
+        ),
+        (
+            "Cannot be computed until § 999.9 is encoded.",
+            "(2) Income is determined under § 999.9(b)-999.12.\n",
+        ),
+        (
+            "Cannot be computed until § 999.9(b) is encoded.",
+            "(2) Income is determined under § 999.9(b)(1) through 999.12.\n",
+        ),
+        (
+            "Cannot be computed until us/regulation/7/999/9/b is encoded.",
+            "(2) Income is determined under us/regulation/7/999/9/b(1)-999.12.\n",
+        ),
+    ],
+)
+def test_range_with_fragments_in_the_source_stays_refused(reason, source):
+    # A shorter fragment tail must not dodge the range guard.
+    assert not _bound(reason, source)
