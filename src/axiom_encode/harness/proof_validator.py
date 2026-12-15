@@ -46,7 +46,7 @@ from .amendment_timing import (
 from .leaf_paragraph_roman import (
     leaf_paragraph_roman_items,
     leaf_paragraph_unit_chain,
-    rule_source_cites_only_unit_section,
+    rule_source_unit_scope,
 )
 
 
@@ -3008,8 +3008,9 @@ def _leaf_paragraph_roman_excerpt_is_in_scope(
 ) -> bool:
     """Admit a leaf unit's roman excerpt that the rule's own source covers.
 
-    The rule's ``source`` must cite the unit's own CFR section and nothing
-    else (`rule_source_cites_only_unit_section`).
+    The rule's ``source`` must cite the unit's own CFR section once and
+    nothing else, and its chains are read only after that citation
+    (`rule_source_unit_scope`).
 
     A body that starts at its own paragraph marker holds no ancestor heading,
     so the excerpt's owner comes from the unit's citation path. The rule's
@@ -3020,7 +3021,8 @@ def _leaf_paragraph_roman_excerpt_is_in_scope(
     else is left to the other scope rules.
     """
 
-    if not rule_source_cites_only_unit_section(rule_source, corpus_citation_path):
+    unit_scope = rule_source_unit_scope(rule_source, corpus_citation_path)
+    if unit_scope is None:
         return False
     owner = _leaf_paragraph_roman_excerpt_owner(
         source_text=source_text,
@@ -3030,13 +3032,13 @@ def _leaf_paragraph_roman_excerpt_is_in_scope(
     if owner is None:
         return False
     chain, roman = owner
-    deeper_roman_scope = _rule_source_deeper_roman_scope(rule_source)
+    deeper_roman_scope = _rule_source_deeper_roman_scope(unit_scope)
     if chain in deeper_roman_scope:
         children = deeper_roman_scope[chain]
         return children is not None and roman in children
     return any(
         len(declared) <= len(chain) and chain[: len(declared)] == declared
-        for declared in _rule_source_broad_structural_chains(rule_source)
+        for declared in _rule_source_broad_structural_chains(unit_scope)
     )
 
 

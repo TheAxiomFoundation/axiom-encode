@@ -100,6 +100,37 @@ def leaf_paragraph_unit_chain(corpus_citation_path: str) -> tuple[str, str] | No
     return match.group("alpha"), match.group("paragraph")
 
 
+_RULE_SOURCE_SECTION_TOKEN = re.compile(r"(?<![\d.])\d+\.\d+(?![\d.]*\d)|§§")
+
+
+def rule_source_unit_scope(rule_source: str, corpus_citation_path: str) -> str | None:
+    """Return the part of ``rule_source`` after the leaf unit's own section citation.
+
+    ``None`` unless ``rule_source`` cites the unit's own CFR section exactly
+    once and cites nothing else: no other CFR section (also a bare ``P.S``
+    continuation or a ``§§`` list), no statute, other document or
+    non-federal regulation. The scope chains of the rule are read from the
+    returned text only, so no coordinate of another citation can widen them.
+    """
+
+    match = _LEAF_PARAGRAPH_UNIT.fullmatch(corpus_citation_path or "")
+    if match is None or not isinstance(rule_source, str):
+        return None
+    if _RULE_SOURCE_OTHER_CITATION.search(rule_source):
+        return None
+    citations = list(_RULE_SOURCE_CFR_SECTION.finditer(rule_source))
+    if len(citations) != 1 or not rule_source_cites_only_unit_section(
+        rule_source, corpus_citation_path
+    ):
+        return None
+    citation = citations[0]
+    covered = set(range(citation.start(), citation.end()))
+    for token in _RULE_SOURCE_SECTION_TOKEN.finditer(rule_source):
+        if not set(range(token.start(), token.end())) <= covered:
+            return None
+    return rule_source[citation.end() :]
+
+
 def rule_source_cites_only_unit_section(
     rule_source: str, corpus_citation_path: str
 ) -> bool:

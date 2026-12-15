@@ -353,6 +353,10 @@ def test_every_cfr_form_of_the_units_own_section_admits(rule_source):
         "us/statute/7/2014(a)(3)",
         "7 CFR 273.4(a)(3); 8 U.S.C. 1612(a)",
         "7 CFR 273.4(a)(3) and 7 CFR 273.9(a)",
+        # A bare second section whose subsection would widen the scope.
+        "7 CFR 273.4(b) and 273.9(a)",
+        "7 CFR 273.4(b), 273.9(a)",
+        "§§ 273.4(b) and 273.9(a)",
         # No section at all.
         "(a)(3)",
     ],
