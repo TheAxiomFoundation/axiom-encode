@@ -1,0 +1,32 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-273-4-c-5-cfr-dependency-20261214",
+  "citation": "us/regulation/7/273/4/c/5",
+  "module_path": "regulations/7-cfr/273/4/c/5.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "4f70674daf84f14d1e209a43b9b07a5a8cc3390b",
+  "encoder_tree": "368f74f1f1d3caaca4c27fa022070b66d0ccbd47",
+  "encoder_version": "0.2.2445",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.test.yaml": "tests/fixtures/cfr-dependency-273-4-c-5/candidate.test.yaml",
+    "candidate.yaml": "tests/fixtures/cfr-dependency-273-4-c-5/candidate.yaml",
+    "source.txt": "tests/fixtures/cfr-dependency-273-4-c-5/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:deferral",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "b53eb73a01a7bb9d944711b1704c7468028f52ed05fa39f60b63639c78f9c15a",
+    "candidate.yaml": "21985af06ce87a13cb6d175788e3678d2b760a55681c212997db94bc1f1d3884",
+    "issues.json": "dfa8789fc139110314cf58009edbdb5b38c0040393fb1122f183ba1457d73990",
+    "source.txt": "9589e4874ac6360df07a4f13feb618ff63a720d79498763b47f192cae9db3941"
+  }
+}
