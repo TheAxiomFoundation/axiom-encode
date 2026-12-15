@@ -53,6 +53,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from tests import workflow_shell
+from tests.environment_assertions import Names
 from tests.workflow_shell import Command, UnanalyzableScript
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1478,6 +1479,9 @@ def _tr_converts_case(words: tuple[str, ...]) -> bool:
 # Steps that may write $GITHUB_ENV, which sets variables for every later step,
 # and the only names each writes. A new writer needs a reviewed entry here.
 GITHUB_ENV_WRITERS = {
+    ("targeted-signed-reencode.yml", "encode", "Select the versioned encoder commit"): {
+        "AXIOM_ENCODER_COMMIT",
+    },
     ("targeted-signed-reencode.yml", "encode", "Validate dependent cascade"): {
         "DEPENDENT_CASCADE_MODE",
         "DEPENDENT_RULESPEC_PATHS_JSON",
@@ -1650,7 +1654,7 @@ def test_the_test_environment_is_exactly_the_locked_set():
         ["uv", "export", "--project", str(ROOT), "--locked", "--extra", "dev"]
         + ["--no-hashes", "--no-header", "--no-annotate", "--no-emit-project"],
         cwd=ROOT,
-        env={k: v for k, v in os.environ.items() if not k.startswith("UV_")},
+        env=Names({k: v for k, v in os.environ.items() if not k.startswith("UV_")}),
         capture_output=True,
         text=True,
         check=True,

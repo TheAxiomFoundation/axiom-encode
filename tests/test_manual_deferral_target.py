@@ -147,7 +147,17 @@ def test_recorded_refusal_names_the_module_target(unit):
 
 
 @pytest.mark.parametrize("unit", sorted(UNITS))
-def test_the_suggested_target_passes_both_deferral_checks(unit):
+def test_the_suggested_target_passes_the_target_check_and_is_read(unit):
+    """The `policies/` target passes the target check; completeness reads it.
+
+    Until the module target became a completeness anchor, a deferral at this
+    target was not read at all, so it had no finding with any reason. It is
+    read now. Both reasons name another manual page by its title ("mileage
+    standard", "Thrifty Food Plan"); the precision contract has no dependency
+    form for a manual cross-reference, so each deferral is refused as
+    imprecise.
+    """
+
     provenance, candidate, cases, source = _fixture(unit)
     citation = provenance["citation"]
     before = _deferral_issues(
@@ -161,18 +171,18 @@ def test_the_suggested_target_passes_both_deferral_checks(unit):
     repaired = candidate.replace(_deferred_output(candidate), suggested)
 
     assert find_deferred_output_issues(repaired) == []
-    assert (
-        _deferral_issues(_complete_source_issues(repaired, cases, source, citation))
-        == []
+    (issue,) = _deferral_issues(
+        _complete_source_issues(repaired, cases, source, citation)
     )
+    assert issue.check == sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
+    assert "identifies source branch (source unit) (`<source-unit>`)" in issue
 
 
-def test_block_10_has_no_other_complete_source_finding_once_the_target_is_fixed():
+def test_block_10_has_only_the_imprecise_reason_once_the_target_is_fixed():
     provenance, candidate, cases, source = _fixture("10")
     repaired = candidate.replace(_deferred_output(candidate), UNITS["10"])
-    assert (
-        _complete_source_issues(repaired, cases, source, provenance["citation"]) == []
-    )
+    (issue,) = _complete_source_issues(repaired, cases, source, provenance["citation"])
+    assert issue.check == sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
 
 
 @pytest.mark.parametrize(
@@ -253,8 +263,11 @@ def test_prompt_anchor_is_a_module_target(citation, anchor):
 def test_manual_prompt_names_the_policies_anchor_and_no_invented_markers(tmp_path):
     prompt = _eval_prompt(tmp_path, f"{CORPUS}/block-10")
     assert "us-az:manuals/" not in prompt
-    assert f"`{MODULE}/block-10/<marker>/<marker>#<name>`" in prompt
-    assert f"own target `{MODULE}/block-10#<name>`" in prompt
+    # No deferral is credited in a manual unit, so the prompt names no
+    # deferral target at all, neither for a branch nor at the module root.
+    assert f"`{MODULE}/block-10/<marker>/<marker>#<name>`" not in prompt
+    assert f"own target `{MODULE}/block-10#<name>`" not in prompt
+    assert "- DEFER a branch only when" not in prompt
     assert "never invent a marker" in prompt
 
 
@@ -305,8 +318,8 @@ def test_uk_prompt_anchor_is_unchanged(tmp_path):
 def test_form_prompt_names_the_policies_anchor_and_no_invented_markers(tmp_path):
     prompt = _eval_prompt(tmp_path, "us-ks/form/department-of-revenue/k-40es")
     assert "us-ks:forms/" not in prompt
-    assert "`us-ks:policies/department-of-revenue/k-40es/<marker>/<marker>#<name>`" in (
-        prompt
-    )
-    assert "own target `us-ks:policies/department-of-revenue/k-40es#<name>`" in prompt
+    target = "us-ks:policies/department-of-revenue/k-40es"
+    assert f"`{target}/<marker>/<marker>#<name>`" not in prompt
+    assert f"own target `{target}#<name>`" not in prompt
+    assert "- DEFER a branch only when" not in prompt
     assert "never invent a marker" in prompt

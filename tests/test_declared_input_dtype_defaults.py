@@ -34,7 +34,6 @@ from axiom_encode.cli import (
     _import_base_to_repo_file,
     _infer_missing_input_default,
     _missing_input_default,
-    _wrong_typed_test_input_replacement,
 )
 from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
 
@@ -216,24 +215,6 @@ class TestFuelPaymentMoneyInputs:
 
         assert value is False
 
-    def test_wrong_typed_repair_keeps_a_correct_money_value(self):
-        replacement = _wrong_typed_test_input_replacement(
-            "fuel_bills_before_application",
-            100,
-            rules_payload=FUEL_PAYMENT_MODULE,
-        )
-
-        assert replacement is None
-
-    def test_wrong_typed_repair_turns_a_false_money_value_into_zero(self):
-        replacement = _wrong_typed_test_input_replacement(
-            "payment_under_this_part",
-            False,
-            rules_payload=FUEL_PAYMENT_MODULE,
-        )
-
-        assert _same_value(replacement, 0)
-
 
 class TestDeclarationBeatsNameHeuristics:
     def test_boolean_looking_name_declared_money_is_numeric(self):
@@ -375,12 +356,6 @@ class TestUndeclaredBareNumericValues:
         value = _default_generated_test_input_value("late_flag", rules_payload=payload)
 
         assert value is False
-        assert (
-            _wrong_typed_test_input_replacement(
-                "late_flag", True, rules_payload=payload
-            )
-            is None
-        )
 
     def test_a_comment_after_a_colon_is_not_a_branch_value(self):
         payload = _module(
@@ -688,36 +663,6 @@ def test_a_declaration_decides_the_generated_value(
     assert _factual_input_appears_numeric(input_name, rules_payload=payload) == (
         kind == "numeric"
     )
-
-
-@settings(max_examples=300, deadline=None)
-@given(
-    input_name=input_names,
-    template=st.sampled_from(FORMULA_TEMPLATES),
-    rule_dtype=st.sampled_from(RULE_DTYPES),
-    declared_dtype=grouped_dtypes,
-    value=scalar_values,
-)
-def test_the_wrong_typed_repair_never_breaks_a_declared_value(
-    input_name, template, rule_dtype, declared_dtype, value
-):
-    """Invariant: the repair leaves a value of the declared type alone, and any
-    value it writes has the declared type."""
-    kind = DTYPE_KINDS[declared_dtype]
-    payload = _module(
-        inputs=[{"name": input_name, "dtype": declared_dtype}],
-        formula=template.format(n=input_name),
-        rule_dtype=rule_dtype,
-    )
-
-    replacement = _wrong_typed_test_input_replacement(
-        input_name, value, rules_payload=payload
-    )
-
-    if _matches_kind(value, kind):
-        assert replacement is None
-    if replacement is not None:
-        assert _matches_kind(replacement, kind)
 
 
 @settings(max_examples=300, deadline=None)

@@ -26,7 +26,8 @@ The runner calls ``JudgeClient.call`` itself rather than
 ignore finding kinds outside the referee's taxonomy. The verdict it reports
 and scores is the production verdict, derived exactly as
 ``statutory_fidelity.run`` derives it (a test asserts the two agree payload
-for payload): a raw ``pass`` that still lists findings is a flag, because the
+for payload, except that a score needs a readable confidence and production
+doesn't): a raw ``pass`` that still lists findings is a flag, because the
 incumbent's own contract says a faithful artifact gets an empty findings
 list. Such an answer is self-contradictory and its confidence is ambiguous;
 the row records ``raw_verdict`` and ``verdict_coerced_by_findings`` and the
@@ -181,6 +182,9 @@ class RefereeRunner:
                 "the case's true generator and same-family status"
             ),
             "finding_kind_map": {k: list(v) for k, v in REFEREE_KIND_MAP.items()},
+            # Earlier runs dropped such a finding and could score a pass, so a
+            # resumed run must not reuse their rows.
+            "malformed_findings": "schema_error",
         }
         if self.effort:
             # Present only when requested: a default-effort run keeps the
@@ -248,10 +252,13 @@ class RefereeRunner:
                 err.message if err else "unknown judge failure",
             )
         payload = call.payload or {}
-        raw_findings = [f for f in payload.get("findings", []) if isinstance(f, dict)]
         raw_verdict = str(payload.get("verdict", "")).lower()
         if raw_verdict not in (VERDICT_PASS, VERDICT_FLAG):
             return fail("unrecognized_verdict", f"unrecognized verdict {raw_verdict!r}")
+        try:
+            raw_findings = statutory_fidelity.finding_objects(payload)
+        except ValueError as exc:
+            return fail("schema_error", f"{exc} (judge verdict {raw_verdict!r})")
         confidence = coerce_confidence(payload.get("confidence"))
         if confidence is None:
             return fail(
