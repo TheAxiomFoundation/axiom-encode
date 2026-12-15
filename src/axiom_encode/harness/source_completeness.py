@@ -8514,7 +8514,8 @@ def analyze_complete_source_unit(
 
     ``unit_heading`` is the unit's heading in the bound corpus release; the
     structural proof of an empty module's claim reads it
-    (`harness/non_computational.py`). ``None`` proves only a blank page.
+    (`harness/non_computational.py`). Without it and without siblings only
+    a blank page is proven.
     ``sibling_headings`` are the headings of the unit's siblings in that
     release (or a callable that loads them); a navigation list is proven only
     against them.

@@ -617,6 +617,12 @@ def test_a_navigation_list_of_sibling_titles_is_proven(source):
         ),
         ("a duplicate item", NAVIGATION + "\n\n\u25cf Rent"),
         (
+            "two items that name the same sibling",
+            NAVIGATION + "\n\n\u25cf Repairs and Maintenance",
+        ),
+        ("an item that ends on a join", NAVIGATION.replace("Rent", "Rent and")),
+        ("an item that opens with a join", NAVIGATION.replace("Rent", "or Rent")),
+        (
             "a second list that states rules",
             NAVIGATION + "\n\nAny of the following costs are not allowable:\n\n"
             "\u25cf Late fees paid by the participant",
@@ -755,6 +761,11 @@ def test_sibling_headings_come_from_the_units_under_the_same_parent(
 
     def unreadable(*args, **kwargs):
         raise corpus_resolver.CorpusResolutionError("unreadable bucket")
+
+    # No siblings for a document-level or a non-canonical path.
+    assert corpus_sibling_headings(parent, release) == ()
+    assert corpus_sibling_headings(f"/{parent}/block-2", release) == ()
+    assert corpus_sibling_headings(f"{parent}//block-2", release) == ()
 
     monkeypatch.setattr(corpus_resolver, "iter_active_local_corpus_rows", unreadable)
     assert corpus_sibling_headings(f"{parent}/block-2", release) == ()
@@ -1448,3 +1459,23 @@ def test_rescore_never_keeps_an_unreadable_module_as_a_pass():
         assert rescored_outcome(
             content, BLANK, recorded_pass=True, corpus_citation_path=POLICY
         ) == ("unreadable", None)
+
+
+def test_the_rescore_script_reads_siblings_by_the_gate_rule():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "rescore_empty_modules.py"
+    spec = importlib.util.spec_from_file_location("rescore_empty_modules", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    headings = {
+        "us-zz/manual/agency": {"h": "Agency Manual"},
+        "us-zz/manual/other": {"h": "Other Manual"},
+        "us-zz/manual/agency/chapter": {"h": "Chapter"},
+        f"{NAV_MANUAL.rpartition('/')[0]}/block-1": {"h": "Rent"},
+        NAV_MANUAL: {"h": "Allowable Shelter Cost Types"},
+        f"{NAV_MANUAL.rpartition('/')[0]}/block-9": {"h": "Repairs"},
+    }
+    assert module._sibling_headings(NAV_MANUAL, headings) == ("Rent", "Repairs")
+    # A document-level path has no siblings, as in the gate.
+    assert module._sibling_headings("us-zz/manual/agency", headings) == ()

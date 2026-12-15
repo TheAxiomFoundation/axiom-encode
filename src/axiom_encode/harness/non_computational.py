@@ -204,8 +204,9 @@ def is_empty_module_claim_text(content: str | bytes) -> bool:
 # the grammar of that role. A title is a noun-phrase slot between fixed
 # fields (a manual designator, a field label); its grammar has no sentence
 # boundary, so two sentences, a period inside an item or a number outside a
-# date, a year or a code is never a title. Without the heading (no bound
-# corpus release) only the blank-page form, which has no title, can be proven.
+# date, a year or a code is never a title. Without a bound corpus release (no
+# heading, no siblings) only the blank-page form, which has no title, can be
+# proven; a navigation list is proven by its siblings' headings.
 
 _DATE = r"\d{1,2}/\d{1,2}/\d{2,4}"
 _YEAR = r"(?:19|20)\d{2}(?![\d.,/$%-])"
@@ -405,11 +406,16 @@ SiblingHeadings = Sequence[str] | Callable[[], Sequence[str]] | None
 
 
 def _ordered_title_words(text: str) -> tuple[str, ...]:
-    return tuple(
-        word.casefold()
-        for word in re.findall(r"[A-Za-z0-9]+", text)
-        if word.casefold() not in _TITLE_JOINS
-    )
+    """Casefolded words; a join between two words is dropped, not counted.
+
+    An empty tuple when a join opens or closes the text (``Rent and``): a
+    title does not end on a conjunction.
+    """
+
+    words = [word.casefold() for word in re.findall(r"[A-Za-z0-9]+", text)]
+    if words and (words[0] in _TITLE_JOINS or words[-1] in _TITLE_JOINS):
+        return ()
+    return tuple(word for word in words if word not in _TITLE_JOINS)
 
 
 def _singular(word: str) -> str:
@@ -446,11 +452,27 @@ def _navigation_list(
     ]
     # An item is a sibling heading or its leading words, in order
     # (`Energy Assistance` for `Energy Assistance Utility Expense`).
+    # Each item names a different sibling.
+    named: set[int] = set()
     for words in items:
-        if not any(
-            heading_words[: len(words)] == words for heading_words in sibling_words
-        ):
+        # A whole heading first, then a heading the item starts.
+        index = next(
+            (
+                index
+                for exact in (True, False)
+                for index, heading_words in enumerate(sibling_words)
+                if index not in named
+                and (
+                    heading_words == words
+                    if exact
+                    else heading_words[: len(words)] == words
+                )
+            ),
+            None,
+        )
+        if index is None:
             return None
+        named.add(index)
     # The topic names nothing the release does not: each of its words, apart
     # from articles and prepositions, is in the unit's or a sibling's heading.
     topic = lead_in.group("topic")
@@ -525,6 +547,20 @@ def corpus_unit_heading(corpus_citation_path: str, release: object) -> str | Non
     return heading if isinstance(heading, str) and heading.strip() else None
 
 
+def sibling_parent(corpus_citation_path: str) -> str | None:
+    """The parent path whose other children are a unit's siblings, or None.
+
+    Only a canonical path (no leading, trailing or doubled ``/``) at least four
+    segments deep has siblings: a document-level path has none to prove a
+    navigation list by.
+    """
+
+    parts = corpus_citation_path.split("/")
+    if len(parts) < 4 or not all(parts):
+        return None
+    return corpus_citation_path.rpartition("/")[0]
+
+
 def corpus_sibling_headings(
     corpus_citation_path: str, release: object
 ) -> tuple[str, ...]:
@@ -541,11 +577,11 @@ def corpus_sibling_headings(
 
     if not corpus_citation_path or not isinstance(release, LocalCorpusRelease):
         return ()
-    path = corpus_citation_path.strip("/")
-    parts = path.split("/")
-    if len(parts) < 4:
+    parent = sibling_parent(corpus_citation_path)
+    if parent is None:
         return ()
-    parent = path.rpartition("/")[0]
+    path = corpus_citation_path
+    parts = path.split("/")
     try:
         # Containers too: a sibling section's heading is release metadata.
         rows = iter_active_local_corpus_rows(

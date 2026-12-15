@@ -29,7 +29,7 @@ import json
 import sys
 from pathlib import Path
 
-from axiom_encode.harness.non_computational import rescored_outcome
+from axiom_encode.harness.non_computational import rescored_outcome, sibling_parent
 
 
 def _module_for(unit_dir: Path, sha256: str | None) -> Path | None:
@@ -46,7 +46,10 @@ def _module_for(unit_dir: Path, sha256: str | None) -> Path | None:
 
 
 def _sibling_headings(citation: str, headings: dict) -> tuple[str, ...]:
-    parent = citation.rpartition("/")[0]
+    """The gate's sibling rule (`sibling_parent`) over the corpus index."""
+    parent = sibling_parent(citation)
+    if parent is None:
+        return ()
     return tuple(
         value["h"]
         for path, value in sorted(headings.items())
