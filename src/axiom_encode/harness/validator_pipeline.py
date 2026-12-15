@@ -25111,7 +25111,12 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
     ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
     (
         "family",
-        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
+        # Not the program names "Temporary Assistance for Needy Families" and
+        # "Aid to Families with Dependent Children".
+        re.compile(
+            r"(?<!\bneedy\s)(?<!\bto\s)\bfamil(?:y|ies)\b(?!\s+members?\b)",
+            flags=re.IGNORECASE,
+        ),
     ),
     ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
@@ -25233,10 +25238,13 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"\b(?:individuals?|persons?|clients?|participants?|recipients?)\b"
     r"[\s\S]{0,80}\b(?:resid(?:e|es|ing)|liv(?:e|es|ing))\s+with\s+"
     r"(?:(?:a|the)\s+)?household\b"
-    # A bare person noun that heads the sentence and is qualified by the unit
-    # ("Members of households that ...", "Individuals in the budgetary unit").
+    # A bare person noun that opens a sentence or clause and is qualified by
+    # the unit ("Members of households that ...", "Individuals in the
+    # budgetary unit"). Anchored, so "the number of persons in the household"
+    # inside a unit sentence keeps its unit reading.
     r"|"
-    r"\b(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
+    r"(?:\A|(?<=[.;:!?)\n]))\s*(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )

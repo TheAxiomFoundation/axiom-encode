@@ -184,3 +184,32 @@ def test_a_person_noun_qualified_by_the_unit_is_mixed(text):
     # qualifies it, so a Person rule on it is not refused.
     assert v._classify_source_scope(text) is None
     assert v.find_source_scope_consistency_issues(document(text, "Person")) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The household is eligible if the number of persons in the household is "
+        "three or more.",
+        "A household with children in the household is eligible for the deduction.",
+    ],
+)
+def test_a_person_noun_inside_a_unit_sentence_keeps_the_unit_reading(text):
+    # Known bad: a Person rule on a household-subject sentence is refused.
+    assert v._classify_source_scope(text) == "unit"
+    issues = v.find_source_scope_consistency_issues(document(text, "Person"))
+    assert len(issues) == 1 and issues[0].startswith("Source scope mismatch")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "An assistance unit receiving Temporary Assistance for Needy Families is "
+        "eligible.",
+        "An assistance unit receiving Aid to Families with Dependent Children is "
+        "eligible.",
+    ],
+)
+def test_a_program_name_is_not_the_family_unit(text):
+    assert v._classify_source_unit_entity(text) is None
+    assert v.find_source_scope_consistency_issues(document(text)) == []
