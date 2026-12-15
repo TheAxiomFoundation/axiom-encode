@@ -520,8 +520,13 @@ def test_the_context_facts_must_be_read(opened, api, context, reason) -> None:
 def test_the_provisioner_call_without_a_context_refuses(opened, api) -> None:
     """``verify_reviewed_pr(selector)`` as every caller makes it today."""
 
-    with pytest.raises(admission.AdmissionError, match="automatic promotion refused"):
+    with pytest.raises(admission.AdmissionError, match="gate was not supplied"):
         admission.verify_reviewed_pr(selector(), fetch=api.__getitem__)
+    # With the gate and no context, the facts of the context are unread.
+    with pytest.raises(admission.AdmissionError, match="automatic promotion refused"):
+        admission.verify_reviewed_pr(
+            selector(), fetch=api.__getitem__, harness_gate=harness_gate
+        )
 
 
 def test_the_gate_switch_alone_also_refuses(monkeypatch, opened, api) -> None:
