@@ -127,8 +127,9 @@ def build_prompt(disposition: Disposition, arithmetic: dict[str, Any]) -> str:
         f"{json.dumps(arithmetic['records'], default=str, indent=2)}\n\n"
         f"Reproduced on {arithmetic['reproduced']} of {arithmetic['n_records']} "
         "records.\n\n"
-        "Return JSON: consistent (does the claim explain this residual given the "
-        "arithmetic?), confidence (0..1), explanation."
+        "Return JSON with consistent, confidence (0..1), and explanation. "
+        "The value of consistent must be true or false (unquoted) depending "
+        "on whether the claim explains this residual given the arithmetic."
     )
 
 
