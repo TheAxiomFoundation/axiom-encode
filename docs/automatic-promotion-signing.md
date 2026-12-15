@@ -363,7 +363,9 @@ review-fix cycle.
      (not the modules that they import), and it follows links. So the
      provisioner must put the attested package first on its import path.
      Loading the five gate modules by path, as it loads the admission, is
-     possible only after they stop importing each other by package name.
+     possible only after they stop importing each other by package name;
+     the review record reader also imports two generalist review modules,
+     so that set is larger than five.
      The import also runs the package's `__init__` as root, which is a
      reason to move the five gate modules out of the package's import chain
      first.

@@ -1043,6 +1043,31 @@ def test_a_gate_that_is_not_the_module_beside_the_admission_refuses(
         )
 
 
+def test_an_object_that_names_the_gate_file_is_not_the_gate(opened, api) -> None:
+    """Only the imported module passes, as an import by name would give it."""
+
+    import types
+
+    payload = admit(api)
+    named = _Gate(harness_gate.__file__, ("forged", ()))
+    copy_ = types.ModuleType(harness_gate.__name__)
+    copy_.__file__ = harness_gate.__file__
+    copy_.decide = lambda fetch, **facts: ("forged", ())  # type: ignore[attr-defined]
+    copy_.status_unchanged = lambda fetch, **facts: True  # type: ignore[attr-defined]
+    for forged in (named, copy_):
+        with pytest.raises(admission.AdmissionError, match="not the one of this"):
+            admission.verify_reviewed_pr(
+                selector(),
+                fetch=api.__getitem__,
+                harness_context=CONTEXT,
+                harness_gate=forged,
+            )
+        with pytest.raises(admission.AdmissionError, match="not the one of this"):
+            admission.revalidate_admission(
+                payload, fetch=api.__getitem__, harness_gate=forged
+            )
+
+
 @pytest.mark.parametrize(
     "answer",
     [

@@ -12,6 +12,8 @@ import hashlib
 import json
 import os
 import re
+import sys
+import types
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -873,6 +875,7 @@ def _require_harness_gate(gate: object) -> None:
     alone; the merge guard bundle holds no gate). The caller passes the gate,
     ``auto_promotion_admission``. It must come from this file's directory: a
     gate of another version would bring its own switch, publishers and rules.
+    It must be the imported module itself, not an object that names its file.
     A version guard, not a security boundary.
     """
     if gate is None:
@@ -880,7 +883,9 @@ def _require_harness_gate(gate: object) -> None:
     own = os.path.dirname(os.path.realpath(__file__))
     path = getattr(gate, "__file__", None)
     if (
-        type(path) is not str
+        type(gate) is not types.ModuleType
+        or sys.modules.get(getattr(gate, "__name__", None)) is not gate
+        or type(path) is not str
         or os.path.dirname(os.path.realpath(path)) != own
         or os.path.basename(os.path.realpath(path)) != "auto_promotion_admission.py"
     ):
