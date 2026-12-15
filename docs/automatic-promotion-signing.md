@@ -336,6 +336,12 @@ review-fix cycle.
    version bump, so it is planned with one. With the switch off the
    admission gives the same results, the same refusals and the same reads as
    before, and it still loads alone, as the root provisioner loads it.
+   The admission imports no module of the package: the merge guard bundle
+   runs it under `python -I -S` with five files, and a gate import would
+   put the gate, a YAML parser and the review record reader into that
+   bundle. The caller passes the gate side
+   (`auto_promotion_admission.py`: `decide` and `status_unchanged`) as
+   `harness_gate`. Without it the `harness` basis refuses.
 4. The dispatcher workflow and script, and the wiring of the signing
    workflow: a job with no secret that calls `signing_environment` and gives
    the name to the signing job; the callers of the admission supply the
@@ -346,18 +352,29 @@ review-fix cycle.
    identity that the notary design expects, and the key-environment check of
    the merge guard. Wiring notes:
    - The root provisioner loads the admission alone, from the attested
-     encoder, and the admission imports the gate by name. It refuses a gate
-     that is not in its own directory. This is a guard against another
-     version, not a boundary: it runs after the import, it checks only the
-     modules that it names (not the modules that they import), and it
-     follows links. So the provisioner must put the attested package first
-     on its import path, or load the four gate modules by path as it loads
-     the admission; the import also runs the package's `__init__` as root,
-     which is a reason to move the four gate modules out of the package's
-     import chain first.
+     encoder. The callers of the admission (the preflight script, the
+     provisioner, the two revalidations in the command line) must import
+     `auto_promotion_admission` and pass it as `harness_gate`. The
+     admission refuses a gate module that is not
+     `auto_promotion_admission.py` in its own directory, and the gate side
+     refuses a gate, reader or status module that is not in its own
+     directory. This is a guard against another version, not a boundary:
+     it runs after the import, it checks only the modules that it names
+     (not the modules that they import), and it follows links. So the
+     provisioner must put the attested package first on its import path.
+     Loading the five gate modules by path, as it loads the admission, is
+     possible only after they stop importing each other by package name.
+     The import also runs the package's `__init__` as root, which is a
+     reason to move the five gate modules out of the package's import chain
+     first.
+   - The merge guard bundle has no gate. The guard retarget (step 5) must
+     decide how the guard judges a `harness` admission: with the gate
+     modules in the bundle (the reader of the facts needs a YAML parser,
+     which `-S` excludes), or from the signed admission record alone.
    - The gate modules decide an admission once the switch is on:
-     `auto_promotion_gate.py`, `auto_promotion_facts.py`,
-     `candidate_review_status.py` and `candidate_review_record.py`. Add them
+     `auto_promotion_admission.py`, `auto_promotion_gate.py`,
+     `auto_promotion_facts.py`, `candidate_review_status.py` and
+     `candidate_review_record.py`. Add them
      to the signing-lane file lists (`version_provenance.SIGNING_LANE_FILES`
      and the provisioner's list) in the wiring change, so that a change of
      them, such as the removal of a publisher, closes signing until its

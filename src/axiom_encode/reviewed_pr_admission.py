@@ -49,7 +49,9 @@ _BASIS_EVIDENCE_FIELD: Final = {
 # Automatic promotion (docs/automatic-promotion-signing.md): a third basis,
 # for a run that the Actions bot started and no account approved. Off: while
 # this is not exactly ``True`` the basis does not exist, the bot is not a
-# valid dispatch actor, and nothing below imports or reads the gate. On, the
+# valid dispatch actor, and nothing below asks the gate. This module never
+# imports the gate: the caller passes ``auto_promotion_admission`` as
+# ``harness_gate``, and without it the basis refuses. On, the
 # gate has its own switch (``auto_promotion_gate.AUTO_PROMOTION_ENABLED``) and
 # its own list of enrolled review publishers; both must admit.
 #   The basis is chosen by the selector's actor, never by an input: the bot's
@@ -832,24 +834,18 @@ def _harness_decision(
     units: tuple[PromotionSelector, ...],
     context: HarnessContext | None,
     fetch: Callable[[str], object],
+    gate: object,
 ) -> dict:
-    """The gate's decision on facts read now, as evidence, or refuse.
-
-    Imported here and only here: with the switch off this module stays
-    self-contained, as the root provisioner loads it.
-    """
+    """The gate's decision on facts read now, as evidence, or refuse."""
     limit = HARNESS_MAX_UNITS
     if type(limit) is not int or len(units) > limit:
         raise AdmissionError(
             f"automatic promotion refused: {len(units)} units; the limit is {limit}"
         )
-    try:
-        from axiom_encode import auto_promotion_facts, auto_promotion_gate
-    except Exception as exc:  # noqa: BLE001 - no gate, no admission
-        raise AdmissionError("the automatic promotion gate cannot be loaded") from exc
-    _require_own_package(auto_promotion_facts, auto_promotion_gate)
     context = context if type(context) is HarnessContext else HarnessContext()
-    facts = auto_promotion_facts.read_facts(
+    answer = _ask_harness_gate(
+        gate,
+        "decide",
         fetch,
         repository=selector.repository,
         pull_request=selector.pr,
@@ -859,80 +855,66 @@ def _harness_decision(
         signing_encoder_version=context.signing_encoder_version,
         prior_dispatches=context.prior_dispatches,
     )
-    decision = auto_promotion_gate.decide(facts)
-    if decision.dispatch is not True:
+    if type(answer) is not tuple or len(answer) != 2:
+        raise AdmissionError("automatic promotion refused: no decision")
+    status, reasons = answer
+    if type(status) is not str or not status or reasons != ():
+        told = reasons if type(reasons) is tuple and reasons else ("no decision",)
         raise AdmissionError(
-            "automatic promotion refused: " + "; ".join(decision.reasons)
+            "automatic promotion refused: " + "; ".join(str(r) for r in told)
         )
-    trusted = _trusted_review_statuses(auto_promotion_gate, facts.statuses)
-    if len(trusted) != 1:
-        raise AdmissionError("automatic promotion refused: no single trusted status")
-    return {"review_status": trusted[0]}
+    return {"review_status": status}
 
 
-def _require_own_package(*modules: object) -> None:
-    """Refuse a gate that is not the one beside this file.
+def _require_harness_gate(gate: object) -> None:
+    """Refuse a gate module that is absent or not beside this file.
 
-    The root provisioner loads this file from the attested encoder. The gate
-    is imported by name, so it must come from the same directory: a gate of
-    another version would bring its own switch, publishers and rules.
+    This module imports nothing of the package (the root provisioner loads it
+    alone; the merge guard bundle holds no gate). The caller passes the gate,
+    ``auto_promotion_admission``. It must come from this file's directory: a
+    gate of another version would bring its own switch, publishers and rules.
+    A version guard, not a security boundary.
     """
+    if gate is None:
+        raise AdmissionError("the automatic promotion gate was not supplied")
     own = os.path.dirname(os.path.realpath(__file__))
-    for module in modules:
-        path = getattr(module, "__file__", None)
-        if type(path) is not str or os.path.dirname(os.path.realpath(path)) != own:
-            raise AdmissionError(
-                "the automatic promotion gate is not the one of this encoder"
-            )
+    path = getattr(gate, "__file__", None)
+    if (
+        type(path) is not str
+        or os.path.dirname(os.path.realpath(path)) != own
+        or os.path.basename(os.path.realpath(path)) != "auto_promotion_admission.py"
+    ):
+        raise AdmissionError(
+            "the automatic promotion gate is not the one of this encoder"
+        )
 
 
-def _trusted_review_statuses(gate: object, statuses: object) -> list[str]:
-    """The description of every review status by an enrolled publisher."""
-    publishers = gate.TRUSTED_REVIEW_PUBLISHERS  # type: ignore[attr-defined]
-    return [
-        status.description
-        for status in statuses  # type: ignore[attr-defined]
-        if status.context == gate.REVIEW_STATUS_CONTEXT  # type: ignore[attr-defined]
-        and type(status.creator_id) is int
-        and status.creator_id in publishers
-        and status.creator_login == publishers[status.creator_id]
-        and status.creator_type == "User"
-    ]
+def _ask_harness_gate(gate: object, question: str, *args: object, **kwargs: object):
+    """Call the gate; anything but an answer is a refusal."""
+    _require_harness_gate(gate)
+    try:
+        return getattr(gate, question)(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - no answer, no admission
+        raise AdmissionError(f"automatic promotion refused: {exc}") from exc
 
 
 def _harness_status_unchanged(
     selector: PromotionSelector | BatchPromotionSelector,
     evidence: dict,
     fetch: Callable[[str], object],
+    gate: object,
 ) -> bool:
     """Read the status list again: still one trusted ``success``, the same one."""
-    try:
-        from axiom_encode import auto_promotion_gate, candidate_review_status
-    except Exception as exc:  # noqa: BLE001 - no gate, no admission
-        raise AdmissionError("the automatic promotion gate cannot be loaded") from exc
-    _require_own_package(auto_promotion_gate, candidate_review_status)
-    if auto_promotion_gate.AUTO_PROMOTION_ENABLED is not True:
-        return False
-    statuses, complete = candidate_review_status.read_statuses(
-        fetch, selector.repository, selector.head
-    )
-    if complete is not True:
-        return False
-    publishers = auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS
-    trusted = [
-        status
-        for status in statuses
-        if status.context == auto_promotion_gate.REVIEW_STATUS_CONTEXT
-        and type(status.creator_id) is int
-        and status.creator_id in publishers
-        and status.creator_login == publishers[status.creator_id]
-        and status.creator_type == "User"
-    ]
     return (
-        len(trusted) == 1
-        and trusted[0].state == "success"
-        and type(trusted[0].description) is str
-        and trusted[0].description == evidence.get("review_status")
+        _ask_harness_gate(
+            gate,
+            "status_unchanged",
+            fetch,
+            repository=selector.repository,
+            head=selector.head,
+            review_status=evidence.get("review_status"),
+        )
+        is True
     )
 
 
@@ -974,7 +956,10 @@ def _enrolled_dispatcher(run: dict, selector: PromotionSelector) -> dict:
 
 
 def revalidate_admission(
-    expected: object, *, fetch: Callable[[str], object] = github_json
+    expected: object,
+    *,
+    fetch: Callable[[str], object] = github_json,
+    harness_gate: object = None,
 ) -> dict:
     payload = _object(expected, "provisioned admission")
     basis = payload.get("admission_basis")
@@ -1018,6 +1003,7 @@ def revalidate_admission(
     ):
         raise AdmissionError("dispatching owner changed after provisioning")
     if basis == BASIS_HARNESS:
+        _require_harness_gate(harness_gate)
         harness = _object(payload[HARNESS_EVIDENCE_FIELD], "harness evidence")
         # Compared as JSON text: ``1``, ``1.0`` and ``True`` are equal values.
         if (
@@ -1038,7 +1024,9 @@ def revalidate_admission(
     if basis == BASIS_HARNESS:
         # The veto and the trusted review status are read live.
         _decisive_reviews(reviews)
-        evidence_unchanged = _harness_status_unchanged(selector, harness, fetch)
+        evidence_unchanged = _harness_status_unchanged(
+            selector, harness, fetch, harness_gate
+        )
     elif basis == BASIS_OWNER_DISPATCH:
         # No approval to compare; the veto is still read live.
         _decisive_reviews(reviews)
@@ -1220,6 +1208,7 @@ def verify_reviewed_pr(
     *,
     fetch: Callable[[str], object] = github_json,
     harness_context: HarnessContext | None = None,
+    harness_gate: object = None,
 ) -> dict:
     """Derive a module-bound admission from live GitHub state.
 
@@ -1263,6 +1252,8 @@ def verify_reviewed_pr(
         _enrolled_dispatcher(run, selector) if basis == BASIS_OWNER_DISPATCH else None
     )
     harness_run = _harness_run(run) if basis == BASIS_HARNESS else None
+    if basis == BASIS_HARNESS:
+        _require_harness_gate(harness_gate)
     root = "/repos/" + selector.repository
     pr_path = f"{root}/pulls/{selector.pr}"
     before = _object(fetch(pr_path), "PR")
@@ -1408,7 +1399,7 @@ def verify_reviewed_pr(
     if basis == BASIS_HARNESS:
         evidence = {
             **harness_run,  # type: ignore[dict-item]
-            **_harness_decision(selector, units, harness_context, fetch),
+            **_harness_decision(selector, units, harness_context, fetch, harness_gate),
         }
 
     # Refuse changes during the API sequence rather than carrying an old

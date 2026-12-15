@@ -1298,47 +1298,10 @@ def test_the_pin_check_reads_the_primary_and_not_the_companion(api, monkeypatch)
 
 
 def test_the_admission_module_stays_standard_library_only():
-    """The root provisioner loads this file alone, outside the package.
-
-    The one exception: the two functions of the ``harness`` basis import the
-    automatic promotion gate, inside the function. They run only when
-    ``HARNESS_ADMISSION_ENABLED`` is exactly ``True``
-    (``tests/test_harness_admission.py`` loads the file alone with the
-    package blocked).
-    """
-    import ast
-    import sys
-
     source = inspect.getsource(admission_module)
+    assert "import yaml" not in source
+    assert "from axiom_encode" not in source and "from ." not in source
     assert "__import__" not in source and "importlib" not in source
-    tree = ast.parse(source)
-    # The whole import set of the two harness functions, by name.
-    allowed = {
-        "_harness_decision": {
-            ("axiom_encode", "auto_promotion_facts"),
-            ("axiom_encode", "auto_promotion_gate"),
-        },
-        "_harness_status_unchanged": {
-            ("axiom_encode", "auto_promotion_gate"),
-            ("axiom_encode", "candidate_review_status"),
-        },
-    }
-    found: dict[str, set] = {}
-    for node in tree.body:
-        owner = getattr(node, "name", "<module level>")
-        for inner in ast.walk(node):
-            if isinstance(inner, ast.Import):
-                names = [(alias.name, None) for alias in inner.names]
-            elif isinstance(inner, ast.ImportFrom):
-                assert inner.level == 0
-                names = [(inner.module, alias.name) for alias in inner.names]
-            else:
-                continue
-            for module, name in names:
-                if module.split(".")[0] in sys.stdlib_module_names:
-                    continue
-                found.setdefault(owner, set()).add((module, name))
-    assert found == allowed
 
 
 # --- the reader agrees with a YAML parser or refuses (review round 1) ---

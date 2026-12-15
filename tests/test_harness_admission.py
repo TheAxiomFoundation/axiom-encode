@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode import auto_promotion_admission as harness_gate
 from axiom_encode import auto_promotion_facts as facts_reader
 from axiom_encode import auto_promotion_gate as gate
 from axiom_encode import candidate_review_record as crr
@@ -169,7 +170,10 @@ def api(record: dict) -> dict:
 
 def admit(api: dict, context: object = CONTEXT) -> dict:
     return admission.verify_reviewed_pr(
-        selector(), fetch=api.__getitem__, harness_context=context
+        selector(),
+        fetch=api.__getitem__,
+        harness_context=context,
+        harness_gate=harness_gate,
     )
 
 
@@ -193,7 +197,9 @@ def test_switched_off_the_basis_is_unknown(monkeypatch, api) -> None:
     payload = admit(api)
     monkeypatch.setattr(admission, "HARNESS_ADMISSION_ENABLED", False)
     with pytest.raises(admission.AdmissionError, match="^unknown admission basis$"):
-        admission.revalidate_admission(payload, fetch=api.__getitem__)
+        admission.revalidate_admission(
+            payload, fetch=api.__getitem__, harness_gate=harness_gate
+        )
 
 
 @pytest.mark.parametrize("value", [None, 1, "true", "True", 0, [True]])
@@ -304,7 +310,12 @@ def test_a_bot_run_that_the_gate_admits_is_admitted(opened, api, record) -> None
         "companion_sha256": hashlib.sha256(COMPANION).hexdigest(),
     }
     assert "Automatic promotion" in payload["record"]["purpose"]
-    assert admission.revalidate_admission(payload, fetch=api.__getitem__) == payload
+    assert (
+        admission.revalidate_admission(
+            payload, fetch=api.__getitem__, harness_gate=harness_gate
+        )
+        == payload
+    )
 
 
 def _run(api: dict, **changes: object) -> None:
@@ -532,7 +543,7 @@ def test_an_account_cannot_take_the_harness_basis(opened, api) -> None:
     account = {"id": 110687043, "login": "PavelMakarchuk", "type": "User"}
     _run(api, actor=account, triggering_actor=account)
     payload = admission.verify_reviewed_pr(
-        owner, fetch=api.__getitem__, harness_context=CONTEXT
+        owner, fetch=api.__getitem__, harness_context=CONTEXT, harness_gate=harness_gate
     )
     assert payload["admission_basis"] == "owner_dispatch"
     forged = {key: value for key, value in payload.items() if key != "dispatcher"} | {
@@ -540,7 +551,9 @@ def test_an_account_cannot_take_the_harness_basis(opened, api) -> None:
         "harness": {"actor_id": 41898282, "run_attempt": 1, "review_status": "x"},
     }
     with pytest.raises(admission.AdmissionError, match="not the policy in force"):
-        admission.revalidate_admission(forged, fetch=api.__getitem__)
+        admission.revalidate_admission(
+            forged, fetch=api.__getitem__, harness_gate=harness_gate
+        )
 
 
 def test_a_bot_run_cannot_take_an_owner_basis(opened, api) -> None:
@@ -550,7 +563,9 @@ def test_a_bot_run_cannot_take_an_owner_basis(opened, api) -> None:
         "dispatcher": dict(owner_lane.DISPATCHER),
     }
     with pytest.raises(admission.AdmissionError, match="not the policy in force"):
-        admission.revalidate_admission(forged, fetch=api.__getitem__)
+        admission.revalidate_admission(
+            forged, fetch=api.__getitem__, harness_gate=harness_gate
+        )
 
 
 # --- Revalidation ---------------------------------------------------------------
@@ -595,7 +610,9 @@ def test_revalidation_refuses_each_change(opened, api, record, name: str) -> Non
     payload = admit(api)
     REVALIDATION_BAD[name](api, record)
     with pytest.raises(admission.AdmissionError):
-        admission.revalidate_admission(payload, fetch=api.get)
+        admission.revalidate_admission(
+            payload, fetch=api.get, harness_gate=harness_gate
+        )
 
 
 def test_revalidation_refuses_when_the_gate_is_switched_off(
@@ -604,7 +621,9 @@ def test_revalidation_refuses_when_the_gate_is_switched_off(
     payload = admit(api)
     monkeypatch.setattr(gate, "AUTO_PROMOTION_ENABLED", False)
     with pytest.raises(admission.AdmissionError, match="differs from provisioned"):
-        admission.revalidate_admission(payload, fetch=api.__getitem__)
+        admission.revalidate_admission(
+            payload, fetch=api.__getitem__, harness_gate=harness_gate
+        )
 
 
 @pytest.mark.parametrize(
@@ -626,7 +645,9 @@ def test_revalidation_refuses_other_evidence(opened, api, evidence) -> None:
         evidence = evidence | {"review_status": payload["harness"]["review_status"]}
     payload = payload | {"harness": evidence}
     with pytest.raises(admission.AdmissionError):
-        admission.revalidate_admission(payload, fetch=api.__getitem__)
+        admission.revalidate_admission(
+            payload, fetch=api.__getitem__, harness_gate=harness_gate
+        )
 
 
 def test_revalidation_reads_one_status_page_more_than_the_owner_lane(
@@ -639,7 +660,7 @@ def test_revalidation_reads_one_status_page_more_than_the_owner_lane(
         seen.append(path)
         return api[path]
 
-    admission.revalidate_admission(payload, fetch=fetch)
+    admission.revalidate_admission(payload, fetch=fetch, harness_gate=harness_gate)
     assert seen == [RUN, PR, ROOT + "/git/ref/heads/main", REVIEWS, STATUSES]
 
 
@@ -883,10 +904,10 @@ def test_the_anonymous_reads_of_one_harness_run_fit_one_hour(opened, api) -> Non
 
     seen, fetch = _counted(api)
     payload = admission.verify_reviewed_pr(
-        selector(), fetch=fetch, harness_context=CONTEXT
+        selector(), fetch=fetch, harness_context=CONTEXT, harness_gate=harness_gate
     )
     admitted = len(seen)
-    admission.revalidate_admission(payload, fetch=fetch)
+    admission.revalidate_admission(payload, fetch=fetch, harness_gate=harness_gate)
     revalidated = len(seen) - admitted
     units = 1
     assert admitted == 18 + 4 * units
@@ -928,7 +949,9 @@ def test_a_gate_from_another_directory_refuses(
     with pytest.raises(admission.AdmissionError, match="not the one of this encoder"):
         admit(api)
     with pytest.raises(admission.AdmissionError, match="not the one of this encoder"):
-        admission.revalidate_admission(payload, fetch=api.__getitem__)
+        admission.revalidate_admission(
+            payload, fetch=api.__getitem__, harness_gate=harness_gate
+        )
 
 
 @pytest.mark.parametrize("module", [facts_reader, None])
@@ -941,11 +964,163 @@ def test_a_reader_from_another_directory_refuses(
     if module is None:
         monkeypatch.setattr(candidate_review_status, "__file__", str(tmp_path / "x.py"))
         with pytest.raises(admission.AdmissionError, match="not the one of this"):
-            admission.revalidate_admission(payload, fetch=api.__getitem__)
+            admission.revalidate_admission(
+                payload, fetch=api.__getitem__, harness_gate=harness_gate
+            )
     else:
         monkeypatch.setattr(module, "__file__", None)
         with pytest.raises(admission.AdmissionError, match="not the one of this"):
             admit(api)
+
+
+# --- The gate is passed in, never imported -------------------------------------
+
+
+def test_without_a_gate_the_harness_basis_refuses_before_any_candidate_read(
+    opened, api
+) -> None:
+    payload = admit(api)
+    seen, fetch = _counted(api)
+    with pytest.raises(admission.AdmissionError, match="gate was not supplied"):
+        admission.verify_reviewed_pr(selector(), fetch=fetch, harness_context=CONTEXT)
+    assert seen == [RUN]
+    seen, fetch = _counted(api)
+    with pytest.raises(admission.AdmissionError, match="gate was not supplied"):
+        admission.revalidate_admission(payload, fetch=fetch)
+    assert seen == [RUN]
+
+
+class _Gate:
+    """A stand-in with the two questions and a chosen file."""
+
+    def __init__(self, file: object, answer: object = None) -> None:
+        self.__file__ = file
+        self.answer = answer
+
+    def decide(self, fetch, **facts):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def status_unchanged(self, fetch, **facts):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        None,
+        1,
+        "auto_promotion_admission.py",
+        str(Path(admission.__file__).with_name("auto_promotion_gate.py")),
+        str(
+            Path(admission.__file__).parent / "harness" / "auto_promotion_admission.py"
+        ),
+    ],
+)
+def test_a_gate_that_is_not_the_module_beside_the_admission_refuses(
+    opened, api, file
+) -> None:
+    payload = admit(api)
+    other = _Gate(file, ("x", ()))
+    with pytest.raises(admission.AdmissionError, match="not the one of this encoder"):
+        admission.verify_reviewed_pr(
+            selector(),
+            fetch=api.__getitem__,
+            harness_context=CONTEXT,
+            harness_gate=other,
+        )
+    with pytest.raises(admission.AdmissionError, match="not the one of this encoder"):
+        admission.revalidate_admission(
+            payload, fetch=api.__getitem__, harness_gate=other
+        )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        True,
+        "status",
+        ("status",),
+        ("status", (), ()),
+        ["status", ()],
+        ("status", []),
+        ("status", None),
+        ("status", ("a reason",)),
+        ("", ()),
+        (None, ()),
+        (b"status", ()),
+        (None, ("a reason", "another")),
+        RuntimeError("the reader broke"),
+        KeyError("x"),
+    ],
+)
+def test_any_answer_but_a_status_and_no_reason_refuses(
+    opened, api, monkeypatch, answer
+) -> None:
+    stand_in = _Gate(harness_gate.__file__, answer)
+    monkeypatch.setattr(harness_gate, "decide", stand_in.decide)
+    with pytest.raises(admission.AdmissionError, match="automatic promotion refused"):
+        admit(api)
+
+
+@pytest.mark.parametrize(
+    "answer", [None, False, 1, "True", [True], RuntimeError("the reader broke")]
+)
+def test_any_answer_but_true_fails_revalidation(
+    opened, api, monkeypatch, answer
+) -> None:
+    payload = admit(api)
+    stand_in = _Gate(harness_gate.__file__, answer)
+    monkeypatch.setattr(harness_gate, "status_unchanged", stand_in.status_unchanged)
+    with pytest.raises(admission.AdmissionError):
+        admission.revalidate_admission(
+            payload, fetch=api.__getitem__, harness_gate=harness_gate
+        )
+
+
+def test_the_gate_side_refuses_as_a_value_not_as_an_error(opened, api) -> None:
+    facts = {
+        "repository": "TheAxiomFoundation/rulespec-us",
+        "pull_request": 42,
+        "head": HEAD,
+        "units": ((CITATION, PATH),),
+        "encoder_head_versioned": CONTEXT.encoder_head_versioned,
+        "signing_encoder_version": CONTEXT.signing_encoder_version,
+        "prior_dispatches": CONTEXT.prior_dispatches,
+    }
+    status, reasons = harness_gate.decide(api.__getitem__, **facts)
+    assert type(status) is str and status and reasons == ()
+    refused = harness_gate.decide(
+        api.__getitem__, **(facts | {"encoder_head_versioned": None})
+    )
+    assert refused[0] is None and refused[1]
+    assert harness_gate.status_unchanged(
+        api.__getitem__, repository=facts["repository"], head=HEAD, review_status=status
+    )
+    assert not harness_gate.status_unchanged(
+        api.__getitem__, repository=facts["repository"], head=HEAD, review_status="x"
+    )
+
+
+def test_the_admission_file_names_no_module_of_the_package() -> None:
+    """The merge guard bundle and the root provisioner load it without the gate."""
+
+    import ast
+
+    tree = ast.parse(Path(admission.__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0
+            names = [node.module or ""]
+        else:
+            continue
+        assert all(name.split(".")[0] in sys.stdlib_module_names for name in names)
 
 
 def test_the_reader_of_the_facts_imports_nothing_of_the_harness() -> None:

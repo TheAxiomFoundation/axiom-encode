@@ -201,13 +201,13 @@ def test_only_three_modules_import_the_gate() -> None:
                     names = [node.module or ""] + [a.name for a in node.names]
                 if any("auto_promotion_gate" in name for name in names):
                     importers.append(str(path.relative_to(ROOT)))
-    # The reader of the facts, the publisher of the review status, and the
-    # ``harness`` admission basis, which is switched off
-    # (``tests/test_harness_admission.py``).
+    # The gate side of the ``harness`` admission basis, which is switched off
+    # and has no caller (``tests/test_harness_admission.py``), the reader of
+    # the facts, and the publisher of the review status.
     assert sorted(set(importers)) == [
+        "src/axiom_encode/auto_promotion_admission.py",
         "src/axiom_encode/auto_promotion_facts.py",
         "src/axiom_encode/candidate_review_status.py",
-        "src/axiom_encode/reviewed_pr_admission.py",
     ]
     for path in (ROOT / ".github" / "workflows").glob("*.yml"):
         assert "auto_promotion" not in path.read_text(encoding="utf-8"), path.name
