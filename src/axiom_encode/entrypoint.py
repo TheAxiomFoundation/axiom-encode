@@ -59,6 +59,14 @@ def main() -> int | None:
         )
 
         return run_corpus_attestation_carry(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "queue":
+        from axiom_encode.encode_queue.cli import run_queue
+
+        return run_queue(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "contributor":
+        from axiom_encode.encode_queue.kit import run_contributor
+
+        return run_contributor(dispatch_argv[1:])
     if dispatch_argv and dispatch_argv[0] == "repin-allowance":
         from axiom_encode.repin_allowance import run_repin_allowance
 

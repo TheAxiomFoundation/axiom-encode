@@ -43,9 +43,9 @@ Pull requests opened by the encoder version-bump App from this repository are
 exempt, as in ``version_provenance.hand_picked_version``.
 
 This module uses only the standard library, so CI runs it with ``python3 -I``
-without installing the project. CI runs the base branch's copy under
-``pull_request_target``, so a pull request cannot loosen the check that judges
-it.
+without installing the project. CI checks out and runs the base branch's copy
+(under ``pull_request``; GitHub blocks ``pull_request_target`` on public
+repositories), so a pull request cannot loosen the checker that judges it.
 """
 
 from __future__ import annotations

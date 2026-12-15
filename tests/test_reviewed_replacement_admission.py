@@ -420,7 +420,8 @@ def test_nothing_imports_the_module():
         if path.name == "reviewed_replacement_admission.py":
             continue
         text = path.read_text()
-        if path.name == "cli.py":
+        # The main command module only; other packages have their own cli.py.
+        if path == root / "src" / "axiom_encode" / "cli.py":
             for source in writer:
                 text = text.replace(source, "")
             # The parser exposes --replace only under the receipt switch.

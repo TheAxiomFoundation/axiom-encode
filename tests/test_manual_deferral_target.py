@@ -263,8 +263,11 @@ def test_prompt_anchor_is_a_module_target(citation, anchor):
 def test_manual_prompt_names_the_policies_anchor_and_no_invented_markers(tmp_path):
     prompt = _eval_prompt(tmp_path, f"{CORPUS}/block-10")
     assert "us-az:manuals/" not in prompt
-    assert f"`{MODULE}/block-10/<marker>/<marker>#<name>`" in prompt
-    assert f"own target `{MODULE}/block-10#<name>`" in prompt
+    # No deferral is credited in a manual unit, so the prompt names no
+    # deferral target at all, neither for a branch nor at the module root.
+    assert f"`{MODULE}/block-10/<marker>/<marker>#<name>`" not in prompt
+    assert f"own target `{MODULE}/block-10#<name>`" not in prompt
+    assert "- DEFER a branch only when" not in prompt
     assert "never invent a marker" in prompt
 
 
@@ -315,8 +318,8 @@ def test_uk_prompt_anchor_is_unchanged(tmp_path):
 def test_form_prompt_names_the_policies_anchor_and_no_invented_markers(tmp_path):
     prompt = _eval_prompt(tmp_path, "us-ks/form/department-of-revenue/k-40es")
     assert "us-ks:forms/" not in prompt
-    assert "`us-ks:policies/department-of-revenue/k-40es/<marker>/<marker>#<name>`" in (
-        prompt
-    )
-    assert "own target `us-ks:policies/department-of-revenue/k-40es#<name>`" in prompt
+    target = "us-ks:policies/department-of-revenue/k-40es"
+    assert f"`{target}/<marker>/<marker>#<name>`" not in prompt
+    assert f"own target `{target}#<name>`" not in prompt
+    assert "- DEFER a branch only when" not in prompt
     assert "never invent a marker" in prompt
