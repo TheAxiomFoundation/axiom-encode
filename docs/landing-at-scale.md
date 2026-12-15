@@ -32,7 +32,8 @@ Build in this order:
 5. **Select and land by program** (change 6), in parallel. Without it, the
    faster path lands modules that no program reads.
 
-Changes 1, 4, 5 and 7 start at once and do not depend on each other. Change 2
+Changes 1, 4, 5 and 7 start at once and do not depend on each other; only
+7.4 waits for the canary (4.2a). Change 2
 depends on the re-pin stack (change 3, first half). The structural half of
 change 3 (a pin for each file) comes last: the carry already removes most of
 its cost, and it should be measured on the next re-pin before it is rebuilt.
@@ -445,6 +446,13 @@ Today: one machine, one subscription login, one lock. Sleep cost about 20 h
 between 2026-12-07 and 2026-12-11; the subscription limit cost about 30 h; a second session held the
 lock more than once.
 
+The landing side depends on the same machine. On 2026-12-11, 22 units were
+signed in 2 h 20 min. Their merge train then waited about 67 h, of which
+the machine slept about 65 h in two periods (2026-12-11 10:48pm to
+2026-12-14 8:15am, and 2026-12-14 10:40am to 6:10pm). The train entered the merge queue on
+2026-12-14 at 6:12pm (coordinator record). No gate refused anything in that
+time; nothing was awake to do the next step.
+
 Exists: central queue (#2353, draft; issue #1509): priority list on a GitHub
 branch, atomic claim, 30-minute lease. Contributor kit on top of it (#2532,
 draft): preflight, run, publish, bundle. One outside contributor has a pool.
@@ -484,6 +492,14 @@ directions; #2534: flattened list items were unproven; #2531: a clearing
 deadlock and a re-use path). Reviewers construct these cases from nothing
 each time, and the cases are lost after the merge.
 
+A second kind of cost is a prompt and a validator that contradict each other.
+A diagnosis of 2026-12-14 found that 32 of 65 refusals in four tier 1 pools
+had one cause: for a manual unit, the prompt note of #2260 asks for a
+deferral, and the validator, strict since #2465, never credits that
+deferral (coordinator record). Each change passed its own review and its own
+tests. No test holds the two together, so the queue paid for the
+contradiction in encode attempts.
+
 ### What exists
 
 - US replay benchmark: 67 fixtures of real candidates (19 clean, 48 refused,
@@ -506,6 +522,8 @@ Constructed bad cases (the holes that reviewers found were in no stored
 attempt), the mirror rule that a loosening pull request adds one, and any
 such set for the gates outside the analyzer: promotion admission, carry,
 manifest guard, review record reader, incremental selector, queue claim.
+Also missing: consistency cases between the prompt and the validator, that
+is, an artifact that follows a prompt instruction exactly and must pass.
 
 ### Pull requests
 
@@ -517,6 +535,7 @@ manifest guard, review record reader, incremental selector, queue claim.
 | 5.4 | axiom-encode | Agent instructions: a pull request that loosens a gate adds at least one new known-bad case it still refuses; a reviewer who finds a hole adds the case in the same cycle | S | 5.1 | none |
 | 5.5 | axiom-encode | Fill 5.3's set: promotion admission, carry, manifest guard, review record reader, incremental selector, queue claim (the cases named in changes 1 to 4 and 6) | M, continuing | 5.3 | none |
 | 5.6 | axiom-encode | EncodeBench report: gate pass rate beside mutant refusal rate, for each encoder change | S | 5.2 | none |
+| 5.7 | axiom-encode | Prompt and validator consistency cases: for each prompt note that tells the encoder what to write (first the manual-unit deferral of #2260), one committed artifact that follows it exactly; a test fails when the validator refuses it. A change to either side must keep the case green or change both sides | S | none | none |
 
 ### Safety
 
@@ -590,8 +609,9 @@ numeric estimate is honest before 6.1 has run on all programs.
 Signing run 48913059438 (rulespec-us pull request #3620) failed on
 2026-12-11 at 8:36pm in the step "Provision protected signing supervisor"
 with `HTTP Error 403: rate limit exceeded`, before any signature. A second
-dispatch passed. Each such failure costs one dispatch, one approval and
-about 11 min.
+dispatch passed. The failure cost one dispatch, one approval and about 8 min
+of run time. It was not the first: #2392 lists six earlier runs that failed
+the same way.
 
 ### Root cause, verified in the code
 
@@ -600,8 +620,11 @@ The reviewed-candidate admission reads the GitHub API without a login.
 module states the reason: the signing runtime holds no token. The root
 provisioner runs the admission again (`_verify_reviewed_pr_selector` in
 `scripts/provision_verification_supervisor.py`), which is the step that
-failed. The other GitHub steps of the workflow use a token; the provisioner's
-only other download is the pinned model CLI from the package registry.
+failed. All reads through `github_json` are anonymous: the preflight
+admission, the provisioner's admission, three revalidations and, when the
+review record switch is on, one review-record read. The `gh` steps of the
+workflow use a token. The provisioner's only other download path (the pinned
+model CLI from the package registry) is not used in this step.
 
 The anonymous budget is 60 reads an hour for one network address. By the
 module's own arithmetic one run of k units uses 34 + 4k reads (38 for one
@@ -611,9 +634,12 @@ option B session measured about 51 + 8k reads for one run of its harness
 in one hour cannot both pass, and the project does not control which address
 a hosted runner gets or who else reads from it.
 
-A second pool exists: the workflow steps that use the repository token share
-the 5,000 reads an hour of that token's account with every agent that uses
-the same account. That exhaustion was seen earlier (recorded 2026-12-10).
+A second pool exists: the steps that read with the secret `AXIOM_REPO_TOKEN`.
+If that secret is a personal token (to confirm with the owner), they share
+that account's 5,000 reads an hour with every agent on the same login. An
+exhaustion of that kind was recorded on 2026-12-10 (coordinator record; not
+checked again here). Steps that use the job's own `github.token` have a
+separate budget.
 
 ### What exists, what is missing
 
@@ -627,19 +653,24 @@ the same account. That exhaustion was seen earlier (recorded 2026-12-10).
 
 | # | Repo | Title | Size | Depends on | Owner-only step |
 |---|---|---|---|---|---|
-| 7.1 | axiom-encode | Land #2392 (it contains #2369): wait once for the stated reset and log the limit headers of each admission read | S | none; signing-lane file, waits for its bump | none |
-| 7.2 | axiom-encode | Admission reads carry a short-lived, read-only installation token of a GitHub App made for this purpose, minted in the job and passed to the root provisioner by a file; the run refuses a token that can write | M | 7.1 | create and install the App with read-only permissions; store its key in the `production-signing` environment |
+| 7.1 | axiom-encode | Land #2369, then #2392 (a draft that contains #2369 and needs its cycle): wait once for the stated reset and log the limit headers of each admission read. Check the worst-case total wait of one run (up to five reading processes, at most 65 min each) against the 240 min job limit | S | none; signing-lane file, waits for its bump | none |
+| 7.2 | axiom-encode | Admission reads carry a read-only installation token of a GitHub App made for this purpose. The mint request names the repositories and the read-only permissions, and the step refuses when the mint answer holds any `write` permission. A token lives one hour and the job may run four, so the job mints again before each revalidation. The token file is root-owned, mode 0600, outside the encode sandbox, and deleted after the last read | M | after 7.1 (same file) | create the App with read-only permissions (metadata, pull requests, contents); install it on the named public repositories only; store its key in the `production-signing` environment |
 | 7.3 | axiom-encode | Fewer reads: one GraphQL query for one admission, and revalidations compare a hash of the first response set | M | 7.2 | none |
 | 7.4 | axiom-encode | Raise `MAX_PROMOTION_UNITS` in a reviewed change once 7.2 and 7.3 show the measured reads of a batch | S | 7.2, 7.3, 4.2a | none |
-| 7.5 | workflows of the three repositories | Workflow steps and agents stop sharing one account's budget: signing and CI read with App tokens, agents keep the personal login | M | 7.2 | repository secrets (owner) |
+| 7.5 | workflows of the three repositories | Workflow steps and agents stop sharing one account's budget: signing keeps its own App, CI reads with the job's `github.token`, agents keep the personal login. First confirm that `AXIOM_REPO_TOKEN` is a personal token | M | 7.2 | repository secrets (owner) |
 
 ### Safety
 
 A login adds budget, not trust: the admission keeps every check on the
 responses (fixed API origin, no redirect, bounded size, hash-bound content).
-The token is read-only on public repositories, so it reads nothing an
-anonymous reader cannot. Known-bad cases: a token with a write permission
-(the run must refuse before the provisioner); a rate-limit or 5xx answer
+The App is installed on the named public repositories only, so its token
+reads nothing an anonymous reader cannot; an installation on the whole
+organization would read private repositories and is not allowed. The new
+risk is the token file: the supervised encode step must not be able to read
+it. Known-bad cases: a mint answer with a write permission (the step must
+refuse before the provisioner); an expired token (a 401 answer must fail
+closed, not fall back silently); a token file that the encode sandbox can
+read (a test must fail); a rate-limit or 5xx answer
 after the one wait (the run must still fail closed, as today); an admission
 answer that changes between preflight and revalidation (must refuse, also
 with the hash comparison of 7.3).
@@ -681,7 +712,7 @@ Week 1 (2026-12-14 to 2026-12-18):
 1. Driver: call `signing-commit` (1.1; no repository change). Run the hosted
    multi-unit canary (4.2a).
 2. axiom-encode: widen the signing-inert set with a read-set test (1.2);
-   land #2392 (7.1).
+   land #2369, then #2392 (7.1).
 3. rulespec-us: steps a, d, b, c of the re-pin (3.1; #3617 is in the queue).
 4. axiom-encode: start 2.2 (the recorded trace test of #2325 with its
    recorder; engine child process and composition tracing follow).
@@ -718,7 +749,7 @@ Week 2 (from 2026-12-21):
 | D6 | Make `known-bad` (gates outside the analyzer) a required check on encoder `main`? The analyzer's cases need no decision: they join the existing replay check. | **Yes**, in week 2. |
 | D7 | The full waiver audit leaves the merge queue and runs only after merge (2.3b)? This goes beyond `docs/validation-waiver-audit-scope.md` and means `main` can be red for one cycle when the selection is wrong. | **Yes, but only after two weeks of the pull-request mode (2.3) with no miss.** Until then the queue keeps the full audit and a landing costs about 5 h, not 8 h. |
 | D8 | Option B owner steps (environment without reviewers, enrolment, code-owner rule on signing paths). | As in the option B plan; no change here. |
-| D9 | Create a read-only GitHub App for the signing run's reads (7.2), and later for CI reads (7.5)? | **Yes.** It is the only fix that adds budget. The retry of #2392 only turns a failure into a wait. |
+| D9 | Create a read-only GitHub App for the signing run's reads (7.2), and later for CI reads (7.5)? | **Yes.** Only a login adds budget; the retry of #2392 only turns a failure into a wait. The alternative with no owner step is the job's own `github.token` (read-only in this workflow). The App is preferred: its budget is not shared with the repository's other workflows, and the admission module's rule that no repository token enters the signing runtime stays true. Use `github.token` only if the owner step waits and the failures continue. |
 
 ## What this plan does not cover
 
