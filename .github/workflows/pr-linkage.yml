@@ -1,0 +1,68 @@
+name: PR linkage
+
+# Every pull request body names the encodings it fixes and the runs that showed
+# the defect (Encoding-Target: / Fixes-Run:, or an explicit `none`), so an
+# encoder fix links to its encodings exactly rather than by guesswork.
+# src/axiom_encode/pr_linkage.py holds the format and the checks.
+on:
+  # GitHub blocks pull_request_target on public repositories by default since
+  # 2026-12-02 (every such run ended as a startup failure), so this check runs
+  # under pull_request. The checker still comes from the base branch: the
+  # checkout below takes the base branch's tip, never the pull request's code.
+  # The workflow file itself now comes from the pull request's merge commit,
+  # so a pull request that edits this file changes its own check. CODEOWNERS
+  # names the owners of the file; a review of such a change is enforced only
+  # while the code-owner rule is on. Two more limits of pull_request: a
+  # conflicted pull request (no merge ref) gets no run
+  # until the conflict is resolved, and the token is read-only on a fork's
+  # pull request, which is all this check needs.
+  pull_request:
+    branches: [main]
+    # `edited` reruns the check when the body changes (also when the base
+    # branch changes, which is how a stacked pull request reaches main).
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  # If branch protection requires this check, the merge queue
+  # (axiom-encode#2048) needs it reported on the queue's temporary branch. The
+  # body was checked on the pull request; the queue run only reports success.
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linkage:
+    name: PR linkage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The base branch's current tip, never the pull request's head or merge
+      # ref (github.sha under pull_request is the merge commit). Not
+      # pull_request.base.sha: that is main as of the pull request's last
+      # push, which can predate this checker or a later tightening of it.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+          sparse-checkout: src/axiom_encode/pr_linkage.py
+          sparse-checkout-cone-mode: false
+
+      # The module is standard-library only, so nothing is installed.
+      - name: Check Encoding-Target and Fixes-Run
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I src/axiom_encode/pr_linkage.py \
+            --event "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" \
+            --verify-runs
+
+      - name: Report the pull request's check for the merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "The linkage lines were checked on the pull request."

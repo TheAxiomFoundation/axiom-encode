@@ -1,0 +1,1 @@
+Refuse a change that adds or modifies a module while a jurisdiction-layout or historical-root owner manifest still covers it, and allow deleting a stale historical-root owner when verified canonical owners cover the current bytes.

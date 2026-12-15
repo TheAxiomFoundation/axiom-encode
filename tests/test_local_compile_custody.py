@@ -6,13 +6,49 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from axiom_encode.harness import local_compile_custody as c
+from axiom_encode.harness.actual_local_relation_evidence import (
+    local_relation_snapshot_eligible,
+)
 from axiom_encode.rules_engine_compat import run_rulespec_compile
 
+# The PATH of the engine environment the fixture pipeline gives its compiles.
+ENGINE_PATH = "/usr/bin:/bin:/usr/local/bin"
+LOCAL_RELATION_MODULE = """format: rulespec/v1
+module: {}
+imports: []
+rules:
+  - name: members
+    kind: data_relation
+    data_relation:
+      arity: 2
+      arguments: [Person, Family]
+  - name: individual_amount
+    kind: derived
+    entity: Person
+    dtype: Money
+    unit: CAD
+    period: Year
+    versions:
+      - effective_from: 2025-01-01
+        formula: "10"
+  - name: amount
+    kind: derived
+    entity: Family
+    dtype: Money
+    unit: CAD
+    period: Year
+    versions:
+      - effective_from: 2025-01-01
+        formula: sum(members.individual_amount)
+"""
 
-def make_world(tmp_path, artifact='{"compiled":true}', *, real_engine=None):
-    from axiom_encode.harness.same_case_execution import ClosureFile, digest
+
+def make_world(tmp_path, artifact='{"compiled":true}', *, real_engine=None, admit=True):
+    from axiom_encode.harness import actual_local_relation_evidence as evidence
+    from axiom_encode.harness.same_case_execution import ClosureFile, _payload, digest
 
     root = tmp_path / "rulespec-ca"
     root.mkdir(parents=True)
@@ -20,20 +56,10 @@ def make_world(tmp_path, artifact='{"compiled":true}', *, real_engine=None):
     relative = "policy.yaml" if real_engine is None else "ca/policies/test.yaml"
     source = root / relative
     source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("format: rulespec/v1\nmodule: {}\nimports: []\n")
-    if real_engine is not None:
-        source.write_text("""format: rulespec/v1
-module: {}
-imports: []
-rules:
-  - name: amount
-    kind: parameter
-    dtype: Money
-    unit: CAD
-    versions:
-      - effective_from: 2025-01-01
-        formula: "10"
-""")
+    # Use an ordinary admitted local graph without borrowing source evidence.
+    # These tests exercise compile custody, not source or execution clearance.
+    source.write_text(LOCAL_RELATION_MODULE)
+    assert local_relation_snapshot_eligible(yaml.safe_load(source.read_text()))
     subprocess.run(["git", "-C", str(root), "add", relative], check=True)
     subprocess.run(
         [
@@ -69,7 +95,13 @@ rules:
         if real_engine is not None
         else "fixture-pin"
     )
-    pipe = SimpleNamespace(_declared_engine_pin=lambda: SimpleNamespace(sha=pin))
+    pipe = SimpleNamespace(
+        _declared_engine_pin=lambda: SimpleNamespace(sha=pin),
+        _source_texts_for_rulespec_content=lambda _content: {},
+        _proof_source_texts_for_rulespec_content=lambda _content, *, source_texts: dict(
+            source_texts
+        ),
+    )
     plan = (
         root,
         {source: ClosureFile(relative, source, source.read_bytes())},
@@ -79,13 +111,27 @@ rules:
         root,
         None,
     )
-    capture = c._materialize_registered(
-        pipe, source, plan, str(tmp_path / "materialized")
-    )
+    # This fixture tests compile custody, not source/recording eligibility.
+    # Admit only its exact payload, and restore eligibility before compilation.
+    fixture_payload = _payload(source.read_bytes())
+    original_eligibility = evidence.local_relation_snapshot_eligible
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            evidence,
+            "local_relation_snapshot_eligible",
+            lambda payload: admit and payload == fixture_payload,
+        )
+        capture = c._materialize_registered(
+            pipe, source, plan, str(tmp_path / "materialized")
+        )
+    assert evidence.local_relation_snapshot_eligible is original_eligibility
+    if not admit:
+        assert capture is None
+        return None
     assert capture is not None
     pipeline = SimpleNamespace(
         _rulespec_compile_roots=lambda: (capture.snapshot_root,),
-        _rulespec_engine_env=lambda: {"PATH": "/usr/bin:/bin:/usr/local/bin"},
+        _rulespec_engine_env=lambda: {"PATH": ENGINE_PATH},
         axiom_rules_path=capture.snapshot_root,
     )
     return (
@@ -112,7 +158,7 @@ def compile_and_bind(world, *, owner=None):
             rulespec_roots=(capture.snapshot_root,),
             output=output,
             cwd=capture.snapshot_root,
-            env={"PATH": "/usr/bin:/bin:/usr/local/bin"},
+            env={"PATH": ENGINE_PATH},
             _execution_owner=pipeline if owner is None else owner,
         )
     capture.artifact = output
@@ -120,6 +166,16 @@ def compile_and_bind(world, *, owner=None):
         hashlib.sha256(output.read_bytes()).hexdigest() if output.exists() else None
     )
     return result
+
+
+def test_refused_recording_admission_creates_no_compile_owner(tmp_path):
+    from axiom_encode.harness import actual_local_relation_evidence as evidence
+
+    original_eligibility = evidence.local_relation_snapshot_eligible
+    owners_before = dict(c._owners)
+    assert make_world(tmp_path, admit=False) is None
+    assert c._owners == owners_before
+    assert evidence.local_relation_snapshot_eligible is original_eligibility
 
 
 def test_success_consumed_once(world):
@@ -225,7 +281,7 @@ def test_subprocess_descriptor_mismatch(world, wrong):
             output=output,
             cwd=output.parent if wrong == "cwd" else capture.snapshot_root,
             env={
-                "PATH": "/usr/bin:/bin:/usr/local/bin",
+                "PATH": ENGINE_PATH,
                 **({"UNRELATED": "changed"} if wrong == "env" else {}),
             },
             _execution_owner=pipeline,
@@ -326,7 +382,8 @@ def test_executable_override_cannot_claim_pinned_binary(world):
             text=True,
             timeout=60,
             cwd=str(capture.snapshot_root),
-            env=pipeline._rulespec_engine_env(),
+            # The pipeline's own engine environment, built as the fixture builds it.
+            env={"PATH": ENGINE_PATH},
             executable=str(alternate),
         )
     assert result.returncode == 0

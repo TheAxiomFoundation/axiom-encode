@@ -1,0 +1,114 @@
+{
+  "schema": "axiom-encode/public-proof-inputs/v1",
+  "candidate": {
+    "origin": "local encoder run (rejected candidate)",
+    "run": "us-regulation-42-435-554-20261114T061837Z",
+    "encoding_run_id": "25609e69",
+    "encoder_version": "0.2.2217",
+    "path": "rejected/regulations/42-cfr/435/554.yaml",
+    "sha256": "94de586c68413c7a31898d55c2f36d6a93d59e1cb0343dcdbb4a97f240f19508",
+    "recorded_issue": "proof atom 2 `source.excerpt` of `family_caregiver_exclusion_criteria_met` appears outside the rule's declared subsection scope `42 CFR 435.554(c)(3), (c)(3)(i)` (excerpt begins at `(i)`)"
+  },
+  "companion": {
+    "origin": "local encoder run (rejected candidate)",
+    "run": "us-regulation-42-435-554-20261114T061837Z",
+    "path": "rejected/regulations/42-cfr/435/554.test.yaml",
+    "sha256": "4c857345a8ced1b22987d71bbb0d4f768adbb508c4086d91408e4c5cf967e7e3"
+  },
+  "source": {
+    "repository": "TheAxiomFoundation/axiom-corpus",
+    "visibility": "public",
+    "pull_request": 1018,
+    "commit": "04624cf83425b96451ffc4bbfca6bb7bf26a9a09",
+    "version": "2026-06-29-cms-2454-ifc-42-cfr-435-community-engagement-corrected-r2026-07-24-self-contained-r2026-11-26-fr-page-markers",
+    "lock": ".axiom/corpus-locks/us/regulation/2026-06-29-cms-2454-ifc-42-cfr-435-community-engagement-corrected-r2026-07-24-self-contained-r2026-11-26-fr-page-markers.json",
+    "path": "data/corpus/provisions/us/regulation/2026-06-29-cms-2454-ifc-42-cfr-435-community-engagement-corrected-r2026-07-24-self-contained-r2026-11-26-fr-page-markers.jsonl",
+    "file_sha256": "ce06ea8480732f5127c37c61487428eae6d6af8d08fd3c8ccd84c700ba7356df",
+    "row_1based": 5,
+    "row_bytes_sha256": "caeee0b3dfc8b9872254c34438c2695b8b7e1b7f94f6106a453868771a579987",
+    "body_utf8_sha256": "1edf90a97135cdf21fb051c3cf55fbebff88b892480e70e0e601243e658e5751",
+    "export_method": "Select the unique exact citation_path us/regulation/42/435/554 from the provisions file the commit's lock pins (file_sha256); retain the raw row bytes and export the decoded body as UTF-8 without adding a newline. The row has no metadata.source_history, so the body is the whole proof evidence the validator receives."
+  },
+  "ecfr": {
+    "url": "https://www.ecfr.gov/api/renderer/v1/content/enhanced/2026-11-24/title-42?part=435&section=435.554",
+    "retrieved": "2026-11-27T11:18Z",
+    "sha256": "18c6c9565f2f26df4fb3dfa93961be39324155b56c52c3f03140d2c6a3396fa2",
+    "method": "For each eCFR paragraph whose id ends in a Roman designation, the owner is the id's designated levels before it (an undesignated definition term such as 'Caretaker relative' is dropped) and the offset is the unique match of its marker and first six words in source.txt.",
+    "roman_paragraphs": [
+      {
+        "id": "p-435.554(a)(Caretaker relative)(i)",
+        "owner": [
+          "a"
+        ],
+        "marker": "i",
+        "offset": 434
+      },
+      {
+        "id": "p-435.554(a)(Caretaker relative)(ii)",
+        "owner": [
+          "a"
+        ],
+        "marker": "ii",
+        "offset": 642
+      },
+      {
+        "id": "p-435.554(a)(Caretaker relative)(iii)",
+        "owner": [
+          "a"
+        ],
+        "marker": "iii",
+        "offset": 758
+      },
+      {
+        "id": "p-435.554(a)(Caretaker relative)(iv)",
+        "owner": [
+          "a"
+        ],
+        "marker": "iv",
+        "offset": 866
+      },
+      {
+        "id": "p-435.554(c)(3)(i)",
+        "owner": [
+          "c",
+          "3"
+        ],
+        "marker": "i",
+        "offset": 3632
+      },
+      {
+        "id": "p-435.554(c)(3)(ii)",
+        "owner": [
+          "c",
+          "3"
+        ],
+        "marker": "ii",
+        "offset": 4898
+      },
+      {
+        "id": "p-435.554(c)(5)(i)",
+        "owner": [
+          "c",
+          "5"
+        ],
+        "marker": "i",
+        "offset": 5447
+      },
+      {
+        "id": "p-435.554(c)(5)(ii)",
+        "owner": [
+          "c",
+          "5"
+        ],
+        "marker": "ii",
+        "offset": 6930
+      }
+    ]
+  },
+  "files": {
+    "candidate.yaml": "94de586c68413c7a31898d55c2f36d6a93d59e1cb0343dcdbb4a97f240f19508",
+    "candidate.test.yaml": "4c857345a8ced1b22987d71bbb0d4f768adbb508c4086d91408e4c5cf967e7e3",
+    "source.txt": "1edf90a97135cdf21fb051c3cf55fbebff88b892480e70e0e601243e658e5751",
+    "source-row.jsonl": "caeee0b3dfc8b9872254c34438c2695b8b7e1b7f94f6106a453868771a579987"
+  }
+}

@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import os
 import pwd
+import signal
+import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import signing_broker
+from axiom_encode import codex_cli, signing_broker
 from axiom_encode.cli import (
     _print_eval_metrics,
     _review_results_from_eval_metrics,
 )
 from axiom_encode.cli import main as cli_main
+from axiom_encode.codex_cli import CODEX_AUTH_REDACTION
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.eval_evidence import scrub_attestation_signing_keys
 from axiom_encode.toolchain import (
@@ -23,6 +28,7 @@ from axiom_encode.toolchain import (
     local_corpus_release_verification,
     local_verification_active,
 )
+from tests.environment_assertions import Names, hides_environment
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
 from tests.test_cli import _bind_test_corpus_release
 
@@ -106,9 +112,28 @@ def _child_environment(output: str) -> dict[str, str]:
     return environment
 
 
+def _without_values(output: str) -> str:
+    """What a child printed, with the environment it printed cut to names.
+
+    From the first ``NAME=value`` line on, each such line keeps its name and
+    each other line, which may continue a value, its length alone.
+    """
+    kept = []
+    printing = False
+    for line in output.splitlines():
+        name, separator, _ = line.partition("=")
+        if separator and name.isidentifier():
+            printing = True
+            kept.append(name)
+        else:
+            kept.append(f"<{len(line)} characters>" if printing else line)
+    return "\n".join(kept)
+
+
 def _capture_runs(monkeypatch):
     calls = []
 
+    @hides_environment
     def fake_run(cmd, **kwargs):
         calls.append((cmd, kwargs))
         return validator_pipeline._SubprocessRunResult(
@@ -138,6 +163,7 @@ def _set_protected_signal(monkeypatch, protect):
         monkeypatch.setenv("CI", "true")
 
 
+@hides_environment
 def _assert_local_environment_allowlist(env):
     account = pwd.getpwuid(os.getuid())
     assert env["HOME"] == account.pw_dir
@@ -249,14 +275,14 @@ def test_local_reviewer_child_process_keeps_only_the_allowlist(
 
     output, returncode = validator_pipeline.run_claude_code("review", cwd=tmp_path)
 
-    assert returncode == 0, output
+    assert returncode == 0, _without_values(output)
     child = _child_environment(output)
     _assert_local_environment_allowlist(child)
     child_path = child["PATH"].split(os.pathsep)
     assert str(interpreter.parent) in child_path
     assert str(launcher.parent) in child_path
-    for value in _AMBIENT_SECRETS.values():
-        assert value not in output
+    leaked = [value for value in _AMBIENT_SECRETS.values() if value in output]
+    assert leaked == []
 
 
 def _marked_interpreters(tmp_path):
@@ -273,6 +299,11 @@ def _marked_interpreters(tmp_path):
     return first, second
 
 
+def _markers(output: str) -> list[str]:
+    """The ``MARKER=`` lines in what a marked interpreter printed."""
+    return [line for line in output.splitlines() if line.startswith("MARKER=")]
+
+
 def test_relative_caller_path_entry_keeps_its_place(
     tmp_path, monkeypatch, local_context
 ):
@@ -287,8 +318,9 @@ def test_relative_caller_path_entry_keeps_its_place(
 
     output, returncode = validator_pipeline.run_claude_code("review", cwd=tmp_path)
 
-    assert returncode == 0, output
-    assert "MARKER=first" in output
+    assert returncode == 0, _without_values(output)
+    markers = _markers(output)
+    assert "MARKER=first" in markers
     child_path = _child_environment(output)["PATH"].split(os.pathsep)
     assert all(os.path.isabs(entry) for entry in child_path)
     assert child_path.index(os.path.join(os.getcwd(), first.name)) < (
@@ -316,8 +348,9 @@ def test_dot_dot_after_symlink_keeps_its_filesystem_meaning(
 
     output, returncode = validator_pipeline.run_claude_code("review", cwd=tmp_path)
 
-    assert returncode == 0, output
-    assert "MARKER=first" in output
+    assert returncode == 0, _without_values(output)
+    markers = _markers(output)
+    assert "MARKER=first" in markers
     assert entry in _child_environment(output)["PATH"].split(os.pathsep)
 
 
@@ -336,8 +369,9 @@ def test_shebang_option_operand_keeps_the_caller_interpreter(
 
     output, returncode = validator_pipeline.run_claude_code("review", cwd=tmp_path)
 
-    assert returncode == 0, output
-    assert "MARKER=first" in output
+    assert returncode == 0, _without_values(output)
+    markers = _markers(output)
+    assert "MARKER=first" in markers
 
 
 @pytest.mark.parametrize(
@@ -363,7 +397,7 @@ def test_no_verification_context_keeps_the_protected_environment(
     """Fail closed: without the verification-only context nothing changes."""
     claude = _fake_bin(tmp_path, "claude")
     monkeypatch.setenv("PATH", str(claude.parent))
-    expected_env = scrub_attestation_signing_keys()
+    expected_env = Names(scrub_attestation_signing_keys())
     calls = _capture_runs(monkeypatch)
 
     validator_pipeline.run_claude_code("review", cwd=tmp_path)
@@ -381,7 +415,7 @@ def test_protected_reviewer_environment_is_unchanged(
     claude = _fake_bin(tmp_path, "claude")
     monkeypatch.setenv("PATH", str(claude.parent))
     _set_protected_signal(monkeypatch, protect)
-    expected_env = scrub_attestation_signing_keys()
+    expected_env = Names(scrub_attestation_signing_keys())
     calls = _capture_runs(monkeypatch)
 
     validator_pipeline.run_claude_code("review", cwd=tmp_path)
@@ -403,7 +437,204 @@ def test_protected_codex_reviewer_call_is_unchanged(
 
     cmd, kwargs = calls[0]
     assert cmd[0] == "codex"
-    assert set(kwargs) == {"timeout", "idle_timeout", "cwd"}
+    assert set(kwargs) == {
+        "timeout",
+        "idle_timeout",
+        "cwd",
+        "include_supervisor_codex_home",
+        "is_codex",
+    }
+    assert kwargs["include_supervisor_codex_home"] is True
+    assert kwargs["is_codex"] is True
+
+
+@pytest.mark.parametrize("idle", [False, True], ids=["wall", "idle"])
+@pytest.mark.parametrize("ignore_interrupt", [False, True], ids=["exits", "ignores"])
+def test_codex_reviewer_timeout_interrupts_before_kill(
+    tmp_path, monkeypatch, idle, ignore_interrupt
+):
+    interrupted = tmp_path / "interrupted"
+    wait_for_stop = (
+        "    signal.pause()\n"
+        if idle
+        else '    print("working", flush=True)\n    time.sleep(0.1)\n'
+    )
+    codex = _fake_bin(
+        tmp_path,
+        "codex",
+        f"#!{sys.executable}\n"
+        "import signal\n"
+        "import time\n"
+        "from pathlib import Path\n"
+        "\n"
+        "def interrupt(signum, frame):\n"
+        f"    Path({str(interrupted)!r}).touch()\n"
+        f"    if not {ignore_interrupt!r}:\n"
+        "        raise SystemExit(0)\n"
+        "\n"
+        "signal.signal(signal.SIGINT, interrupt)\n"
+        "signal.alarm(15)\n"
+        "while True:\n"
+        f"{wait_for_stop}",
+    )
+    wall_timeout = 3
+    idle_timeout = 1 if idle else wall_timeout
+    grace = 0.5
+    monkeypatch.setenv("AXIOM_ENCODE_REVIEWER_CLI", "codex")
+    monkeypatch.setenv("AXIOM_ENCODE_REVIEWER_TIMEOUT_SECONDS", str(wall_timeout))
+    monkeypatch.setenv(
+        "AXIOM_ENCODE_REVIEWER_CODEX_IDLE_TIMEOUT_SECONDS", str(idle_timeout)
+    )
+    monkeypatch.setattr(validator_pipeline, "resolve_codex_cli", lambda: str(codex))
+    monkeypatch.setattr(validator_pipeline, "supervisor_codex_home", lambda: None)
+    monkeypatch.setattr(codex_cli, "CODEX_SHUTDOWN_GRACE_SECONDS", grace)
+    pipeline = validator_pipeline.ValidatorPipeline(
+        policy_repo_path=tmp_path,
+        axiom_rules_path=tmp_path / "unused-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+
+    sent_signals = []
+    send_signal = subprocess.Popen.send_signal
+
+    def record_signal(process, signum):
+        sent_signals.append((process, signum, time.monotonic()))
+        return send_signal(process, signum)
+
+    observed_timeouts = []
+    run = validator_pipeline._run_subprocess_with_idle_timeout
+
+    @hides_environment
+    def record_timeout(cmd, **kwargs):
+        try:
+            return run(cmd, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            observed_timeouts.append((exc.timeout, exc.codex_fallback_kill))
+            raise
+
+    monkeypatch.setattr(subprocess.Popen, "send_signal", record_signal)
+    monkeypatch.setattr(
+        validator_pipeline, "_run_subprocess_with_idle_timeout", record_timeout
+    )
+
+    result = pipeline._reviewer_call_result(
+        "generalist-reviewer",
+        "review",
+        prompt_sha256=None,
+        review_evidence={},
+        start=time.time(),
+    )
+
+    expected_signals = [signal.SIGINT]
+    if ignore_interrupt:
+        expected_signals.append(signal.SIGKILL)
+    assert [signum for _, signum, _ in sent_signals] == expected_signals
+    assert interrupted.exists()
+    process, _, interrupt_at = sent_signals[0]
+    if ignore_interrupt:
+        _, _, kill_at = sent_signals[1]
+        assert kill_at - interrupt_at >= grace
+        assert process.returncode == -signal.SIGKILL
+    else:
+        assert process.returncode == 0
+    assert observed_timeouts == [(idle_timeout, ignore_interrupt)]
+    assert result.error == f"Reviewer CLI exited 1: Timeout after {wall_timeout}s"
+    assert result.codex_fallback_kill is ignore_interrupt
+
+
+def test_local_codex_reviewer_redacts_its_own_codex_home_tokens(
+    tmp_path, monkeypatch, local_context
+):
+    """The local reviewer reads the caller's Codex home, so its auth tokens
+    are redacted from the reviewer text just as the supervisor's are."""
+    token = "eyJhbGciOiJSUzI1NiJ9.invented-local-access-token.signature"
+    home = tmp_path / "local-codex-home"
+    home.mkdir()
+    (home / "auth.json").write_text(
+        json.dumps({"auth_mode": "chatgpt", "tokens": {"access_token": token}})
+    )
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    codex = _fake_bin(tmp_path, "codex")
+    monkeypatch.setattr(validator_pipeline, "resolve_codex_cli", lambda: str(codex))
+    event = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": f"leaked {token}"},
+        }
+    )
+    calls = []
+
+    @hides_environment
+    def fake_run(cmd, **kwargs):
+        calls.append(kwargs)
+        return validator_pipeline._SubprocessRunResult(output=event, returncode=0)
+
+    monkeypatch.setattr(
+        validator_pipeline, "_run_subprocess_with_idle_timeout", fake_run
+    )
+
+    text, returncode = validator_pipeline._run_codex_reviewer_cli(
+        "review", cwd=tmp_path
+    )
+
+    assert returncode == 0
+    assert calls[0]["env_is_final"] is True
+    assert calls[0]["env"]["CODEX_HOME"] == str(home)
+    assert "include_supervisor_codex_home" not in calls[0]
+    assert token not in text
+    assert text == f"leaked {CODEX_AUTH_REDACTION}"
+
+
+def test_local_codex_reviewer_redacts_tokens_from_the_account_codex_home(
+    tmp_path, monkeypatch, local_context
+):
+    """Without CODEX_HOME, the child's Codex reads ``.codex`` under the
+    account's home, so the redaction reads that ``auth.json`` too, even when
+    the caller's HOME points elsewhere."""
+    token = "eyJhbGciOiJSUzI1NiJ9.invented-account-home-token.signature"
+    account_home = tmp_path / "account-home"
+    (account_home / ".codex").mkdir(parents=True)
+    (account_home / ".codex" / "auth.json").write_text(
+        json.dumps({"auth_mode": "chatgpt", "tokens": {"access_token": token}})
+    )
+    account = SimpleNamespace(
+        pw_dir=str(account_home), pw_name=pwd.getpwuid(os.getuid()).pw_name
+    )
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: account)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    caller_home = tmp_path / "caller-home"
+    (caller_home / ".codex").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(caller_home))
+    codex = _fake_bin(tmp_path, "codex")
+    monkeypatch.setattr(validator_pipeline, "resolve_codex_cli", lambda: str(codex))
+    event = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": f"leaked {token}"},
+        }
+    )
+    calls = []
+
+    @hides_environment
+    def fake_run(cmd, **kwargs):
+        calls.append(kwargs)
+        return validator_pipeline._SubprocessRunResult(output=event, returncode=0)
+
+    monkeypatch.setattr(
+        validator_pipeline, "_run_subprocess_with_idle_timeout", fake_run
+    )
+
+    text, returncode = validator_pipeline._run_codex_reviewer_cli(
+        "review", cwd=tmp_path
+    )
+
+    assert returncode == 0
+    assert calls[0]["env_is_final"] is True
+    assert calls[0]["env"]["HOME"] == str(account_home)
+    assert "CODEX_HOME" not in calls[0]["env"]
+    assert token not in text
+    assert text == f"leaked {CODEX_AUTH_REDACTION}"
 
 
 def test_unscrubbed_environment_requires_explicit_env():
@@ -491,7 +722,7 @@ def test_local_encode_entry_reaches_local_reviewer_environment(
     assert seen["local_verification_active"] is True
     assert tuple(seen["corpus_release"].public_key) == (TEST_RELEASE_PUBLIC_KEY,)
     output, returncode = seen["reviewer"]
-    assert returncode == 0, output
+    assert returncode == 0, _without_values(output)
     _assert_local_environment_allowlist(_child_environment(output))
     # The context ends with the command.
     assert local_verification_active() is False
@@ -522,7 +753,7 @@ def test_encode_under_broker_keeps_the_protected_reviewer_environment(
     claude = _fake_bin(tmp_path, "claude")
     monkeypatch.setenv("PATH", os.pathsep.join([str(claude.parent), "/usr/bin"]))
     calls = _capture_runs(monkeypatch)
-    expected_env = scrub_attestation_signing_keys()
+    expected_env = Names(scrub_attestation_signing_keys())
 
     seen = _run_encode_to_reviewer_probe(monkeypatch, _encode_argv(tmp_path), tmp_path)
 

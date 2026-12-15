@@ -30,6 +30,11 @@ from axiom_encode.prompts.encoder import (
     _TESTS_PROTOCOL,
     _assemble,
 )
+from tests.environment_assertions import (
+    environment_variable,
+    hides_environment,
+    raising,
+)
 
 
 def test_assembled_prompt_has_no_duplicated_or_glued_blocks():
@@ -57,6 +62,103 @@ def test_formula_and_tests_protocols_are_distinct_and_populated():
     # Test guidance lives in the tests protocol, formula guidance does not.
     assert "Emit only RuleSpec YAML" in _TESTS_PROTOCOL
     assert "Put formulas under" not in _TESTS_PROTOCOL
+
+
+def test_encoder_prompt_puts_a_gated_cap_in_its_own_rule():
+    # A cap `min` that shares a formula with a comparison gate cannot have its
+    # limit boundary credited by companion tests; the prompt steers the cap
+    # into a comparison-free helper rule and says how to test it.
+    formula = " ".join(_FORMULA_PROTOCOL.split())
+    assert (
+        'When a source limit ("up to", "no more than", "a maximum of", '
+        '"cannot exceed") applies to an amount and the same provision also has '
+        "a comparison condition" in formula
+    )
+    assert (
+        "encode the capped amount in its own `kind: derived` rule whose formula "
+        "is only the clamp, e.g. `min(amount, cap)`, with no comparison" in formula
+    )
+    assert "`if gate_measure > gate_threshold: capped_amount else: 0`" in formula
+    assert (
+        "Do not put a comparison gate and the cap `min(...)` in one formula." in formula
+    )
+    assert (
+        "If the capped amount is itself computed (a sum, a rate), compute it in "
+        "its own derived rule first so the clamp is applied to one name." in formula
+    )
+    assert (
+        "Use one clamp rule per source cap value, with that cap parameter as the "
+        "direct second argument of `min`, and select between the clamp rules in "
+        "the principal formula." in formula
+    )
+    assert (
+        "Each clamp rule carries its own proof atom quoting the cap sentence."
+        in formula
+    )
+    # The existing cap guidance stays next to it.
+    assert "min(uncapped_amount, max(cap_a," in _FORMULA_PROTOCOL
+    tests = " ".join(_TESTS_PROTOCOL.split())
+    assert (
+        "assert that cap rule's output, and the output of any derived rule that "
+        "computes the capped amount, in every companion case that sets the "
+        "capped amount, not only in the at-limit case" in tests
+    )
+    assert "Include a case with the amount exactly at the limit" in tests
+    for block in (formula, tests):
+        assert block in " ".join(ENCODER_PROMPT.split())
+
+
+_FLOOR_RULE_START = (
+    "- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional "
+    "whose fallback is `0` or `false` are rules too"
+)
+_FLOOR_BY_NAME = (
+    "A rule's name never calls for a floor: a benefit, allotment, credit, "
+    "deduction, allowance, subsidy or taxable-income amount that the source's "
+    "arithmetic can make negative stays as computed, e.g. "
+    "`maximum_allotment - household_contribution`, not "
+    "`max(0, maximum_allotment - household_contribution)`, unless a sentence "
+    "states the floor. The same holds for a returned amount, an income base "
+    "inside `min(...)`, and each branch of a conditional."
+)
+
+
+def _floor_rule_bullet(text: str) -> str:
+    begin = text.index("- A `max(0, ...)` floor, any other")
+    return " ".join(text[begin : text.index("\n- ", begin + 2)].split())
+
+
+def test_encoder_prompt_has_one_floor_rule_and_no_floor_by_name():
+    # Owner decision of 2026-12-01: a floor is written only when a sentence
+    # states it. No bullet asks for a floor from a rule's name, and no
+    # "exception" paragraph keeps the older forms.
+    formula = " ".join(_FORMULA_PROTOCOL.split())
+    bullet = _floor_rule_bullet(_FORMULA_PROTOCOL)
+    assert _FLOOR_BY_NAME in bullet
+    assert "write one only when a sentence of the source states it" in bullet
+    assert "When the source states no bound, write no floor or clamp." in bullet
+    for removed in (
+        "must never emit negative money",
+        "floor the result with `max(0, ...)`",
+        "use `rate * min(max(0, earned_income), cap)`",
+        "Wrap the final selected branch at zero",
+        "must also never be negative",
+        "every branch must be floored",
+        "This takes precedence over the floor bullets",
+        "those keep the forms required above and below",
+        "or the existing encoding of the same rule already has one",
+        "min(max(0, amount), cap)",
+    ):
+        assert removed not in formula, removed
+    assert formula.count(_FLOOR_RULE_START) == 1
+    assert (
+        "When the source states a floor on an amount that has rounding "
+        "alternatives, apply the stated floor in every branch" in formula
+    )
+    # The excess form is the source's own wording ("in excess of", "the
+    # excess"), which states the floor, so it stays.
+    assert "The excluded excess is `max(0, source_amount - cap)`" in formula
+    assert formula in " ".join(ENCODER_PROMPT.split())
 
 
 def test_assemble_strips_blocks_and_cannot_glue_or_stack():
@@ -320,8 +422,7 @@ class TestAgentSDKBackend:
             # Remove API key from env
             import os
 
-            if "ANTHROPIC_API_KEY" in os.environ:
-                del os.environ["ANTHROPIC_API_KEY"]
+            os.environ.pop("ANTHROPIC_API_KEY", None)
 
             with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
                 AgentSDKBackend(api_key=None)
@@ -366,6 +467,7 @@ class TestAgentSDKBackend:
                 self.messages.stream = self._stream
                 clients.append(self)
 
+            @hides_environment
             def _stream(self, **kwargs):
                 calls.append(kwargs)
                 if stream_error is not None:
@@ -1036,7 +1138,7 @@ class TestClaudeCodeBackendAdditional:
         backend = ClaudeCodeBackend()
 
         with patch("subprocess.run") as mock_run:
-            mock_run.side_effect = Exception("unexpected error")
+            mock_run.side_effect = raising(Exception("unexpected error"))
 
             scores = backend.predict("26 USC 1", "Statute text")
             assert scores.confidence == 0.3
@@ -1064,7 +1166,9 @@ class TestClaudeCodeBackendAdditional:
         backend = ClaudeCodeBackend()
 
         with patch("subprocess.run") as mock_run:
-            mock_run.side_effect = subprocess.TimeoutExpired(cmd="claude", timeout=300)
+            mock_run.side_effect = raising(
+                subprocess.TimeoutExpired(cmd="claude", timeout=300)
+            )
 
             output, code = backend._run_claude_code("test", timeout=300)
             assert "Timeout" in output
@@ -1075,7 +1179,7 @@ class TestClaudeCodeBackendAdditional:
         backend = ClaudeCodeBackend()
 
         with patch("subprocess.run") as mock_run:
-            mock_run.side_effect = FileNotFoundError()
+            mock_run.side_effect = raising(FileNotFoundError())
 
             output, code = backend._run_claude_code("test")
             assert "not found" in output
@@ -1086,7 +1190,7 @@ class TestClaudeCodeBackendAdditional:
         backend = ClaudeCodeBackend()
 
         with patch("subprocess.run") as mock_run:
-            mock_run.side_effect = OSError("Permission denied")
+            mock_run.side_effect = raising(OSError("Permission denied"))
 
             output, code = backend._run_claude_code("test")
             assert "Error" in output
@@ -1355,7 +1459,9 @@ class TestCodexCLIBackend:
         monkeypatch.setenv("AXIOM_ENCODE_TRUSTED_RUNTIME", "1")
         monkeypatch.setenv("CODEX_HOME", str(tmp_path / "runtime-home"))
         monkeypatch.setenv("AXIOM_ENCODE_TRUSTED_CODEX_BIN", str(trusted))
-        monkeypatch.setenv("PATH", f"{decoy_dir}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv(
+            "PATH", f"{decoy_dir}{os.pathsep}{environment_variable('PATH')}"
+        )
 
         output, returncode = CodexCLIBackend()._run_codex_exec(
             "prompt", "gpt-test", 10, tmp_path

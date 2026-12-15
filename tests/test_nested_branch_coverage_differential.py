@@ -26,6 +26,7 @@ import yaml
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+from axiom_encode.harness import numeric_recall_structural_labels as structural_labels
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from tests.process_limits import HANG_TIMEOUT_SECONDS
@@ -262,6 +263,26 @@ def baseline_worker(tmp_path_factory):
     """Pin the historical baseline; explicit commits can verify newer baselines."""
     commit = os.environ.get("AXIOM_DIFFERENTIAL_BASELINE_COMMIT", BASELINE_COMMIT)
     assert re.fullmatch(r"[0-9a-f]{40}", commit), "Use an explicit baseline commit"
+    # The CI test shards check out full history and always run this; the
+    # draft quick-test job checks out two commits only. Skip there, and only
+    # there: a full checkout without the commit still fails below.
+    present = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+        timeout=HANG_TIMEOUT_SECONDS,
+    )
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=HANG_TIMEOUT_SECONDS,
+    )
+    if present.returncode != 0 and shallow.stdout.strip() == "true":
+        pytest.skip(f"baseline commit {commit} is not in this shallow checkout")
     export_root = tmp_path_factory.mktemp("nested-coverage-baseline")
     archive_path = export_root / "baseline.tar"
     with archive_path.open("wb") as archive:
@@ -1055,7 +1076,43 @@ def _complete_source_obligations(module, complete_source_module, outline):
         r"(?P<fragment>(?:\([^()\s]+\))+) \[(?P<english>(?:paragraph|"
         r"provision|sentence) [^\]]*)\])"
     )
+    # U.S. findings now name a branch beside the unit path,
+    # `paragraph (a)(1) of us/x`, so the joined `us/x(a)(1)` never reads as a
+    # corpus citation path. Rewrite that form to the bracketed English form
+    # first; the old form has no ` of ` after its labels, so it is untouched.
+    beside_unit = _re.compile(
+        r"\b(?P<labels>(?:(?:paragraph|provision) "
+        r"(?P<fragment>(?:\([^()\s]+\))+)|sentence \S+)"
+        r"(?:, (?:paragraph|provision|sentence) \S+)*)"
+        r" of (?P<citation>[^\s()\[\]`]+?)(?=[\s,;:`]|\.(?:\s|$)|$)"
+    )
+
+    def _bracketed(match):
+        fragment = match.group("fragment") or ""
+        return f"{match.group('citation')}{fragment} [{match.group('labels')}]"
+
+    # The accepted-citation note after a U.S. locator is wording, not a demand.
+    citation_note = _re.compile(
+        r" To cite this branch in `reason` or `source:`, write `[^`]+`; "
+        r"`corpus_citation_path` stays `[^`]+`\."
+    )
+
     payload = dataclasses.asdict(result)
+    # Companion-case synthesis hints are not findings and postdate the baseline.
+    payload.pop("companion_test_obligations", None)
+    # The source view's values (#1801) postdate the baseline too. They are the
+    # values behind `source_numeric_occurrence_count`, which stays compared,
+    # and every numeric-recall finding stays compared exactly.
+    payload.pop("source_numeric_occurrence_values", None)
+    # The empty-module reading (`non-computational`) postdates the baseline:
+    # this probe's module is empty by construction, so its proof or refusal
+    # is left out; every other finding is still compared exactly.
+    payload.pop("non_computational", None)
+    payload["issues"] = tuple(
+        issue
+        for issue in payload["issues"]
+        if not issue.startswith("[complete-source-unit:non-computational]")
+    )
     # The pinned baseline predates this optional branch metadata. Fill only
     # absent defaults so actual metadata values remain part of the comparison.
     for branch in payload["branches"]:
@@ -1076,7 +1133,15 @@ def _complete_source_obligations(module, complete_source_module, outline):
     payload["issues"] = tuple(
         rendered_branch.sub(
             _branch_path,
-            head.group(0) if (head := recall_head.match(issue)) is not None else issue,
+            beside_unit.sub(
+                _bracketed,
+                citation_note.sub(
+                    "",
+                    head.group(0)
+                    if (head := recall_head.match(issue)) is not None
+                    else issue,
+                ),
+            ),
         )
         for issue in payload["issues"]
     )
@@ -1107,8 +1172,174 @@ def test_generated_noncoverage_obligations_are_identical_to_main(
         "cross_references": _cross_references(vp, outline.source),
         "complete_source": _complete_source_obligations(vp, sc, outline),
     }
+    # The structural-label discharge records postdate the baseline. They are
+    # head-only audit data; they decide below which comparison applies.
+    discharges = head["complete_source"].pop("numeric_recall_discharges")
     # JSON changes tuple containers to lists on both sides without truncating
     # any source span, branch, finding, or numeric occurrence count.
-    assert json.loads(json.dumps(head)) == baseline_worker.request(
-        "noncoverage", outline
+    head = json.loads(json.dumps(head))
+    baseline = baseline_worker.request("noncoverage", outline)
+    released = [
+        record
+        for record in discharges
+        if record["rule"] != structural_labels.RULE_DIGIT_JOINER
+    ]
+    if not released:
+        assert head == baseline
+        return
+    _assert_only_structural_labels_released(head, baseline, released)
+
+
+_RECALL_VALUE = re.compile(
+    r"^\[complete-source-unit:numeric-recall\] Authoritative corpus numeric "
+    r"value (?P<value>\S+) has no named scalar representation\."
+)
+
+
+def _assert_only_structural_labels_released(head, baseline, released):
+    """A generated outline has no source here to locate a release by position.
+
+    The generator never releases a structural label (its citations are U.S.
+    statute paths). Should one ever do so, refuse it: the outline belongs in
+    `STRUCTURAL_LABEL_RELEASES`, whose test checks the release by position.
+    """
+
+    raise AssertionError(
+        "A generated outline released a structural label; add it to "
+        f"STRUCTURAL_LABEL_RELEASES: {released}"
+    )
+
+
+STRUCTURAL_LABEL_RELEASES = [
+    pytest.param(
+        Outline(
+            "The notice is adequate when: 1) It is in writing; 2) It names the "
+            "action; and 3) It gives a contact. The fee is $25.\n",
+            "us-zz/regulation/agency/chapter-9/block-4",
+            (),
+            (),
+            (),
+        ),
+        [25.0],
+        id="list-ordinal",
+    ),
+    pytest.param(
+        # The note's volume is 45 too; the fee 45 stays demanded.
+        Outline(
+            "The fee is $45.\n45 Pa.B. 1234 (July 1, 2015).\n",
+            "us-pa/regulation/agency/chapter-9/block-4",
+            (),
+            (),
+            (),
+        ),
+        [45.0],
+        id="register-history",
+    ),
+    pytest.param(
+        Outline(
+            "Count it per DSSM 9025, 9026 or 9026.4. Pay $40.\n",
+            "us-de/regulation/title-16/9000-food-stamp-program/9046",
+            (),
+            (),
+            (),
+        ),
+        [40.0],
+        id="section-label",
+    ),
+]
+
+
+@pytest.mark.parametrize(("outline", "kept"), STRUCTURAL_LABEL_RELEASES)
+def test_structural_label_releases_drop_only_released_positions(
+    baseline_worker, outline, kept
+):
+    head = {
+        "segments": vp._top_level_source_subparagraph_segments(outline.source),
+        "cross_references": _cross_references(vp, outline.source),
+        "complete_source": _complete_source_obligations(vp, sc, outline),
+    }
+    discharges = head["complete_source"].pop("numeric_recall_discharges")
+    head = json.loads(json.dumps(head))
+    baseline = baseline_worker.request("noncoverage", outline)
+    released = [
+        record
+        for record in discharges
+        if record["rule"] != structural_labels.RULE_DIGIT_JOINER
+    ]
+    assert released
+    _assert_structural_label_releases_by_position(
+        head, baseline, released, outline.source
+    )
+    # The quantities outside every released span keep their findings.
+    demanded = {
+        float(match.group("value"))
+        for issue in head["complete_source"]["issues"]
+        if (match := _RECALL_VALUE.match(issue)) is not None
+    }
+    assert demanded == set(kept)
+
+
+def _assert_structural_label_releases_by_position(head, baseline, released, source):
+    """Head drops exactly the numeric-recall demands inside released spans.
+
+    Each released record names the source span that a structural label rule
+    (`numeric_recall_structural_labels`) proved. The record is checked against
+    the source itself, and the demands are located by position with an
+    independent read of the source inventory, never by value: a value that
+    also occurs outside every released span keeps its finding. Everything
+    else stays exact: segments, cross-references, branches, every other
+    finding and the covered count.
+    """
+
+    assert head["segments"] == baseline["segments"]
+    assert head["cross_references"] == baseline["cross_references"]
+    head_source = head["complete_source"]
+    base_source = baseline["complete_source"]
+    assert head_source.keys() == base_source.keys()
+    counts = (
+        "source_numeric_occurrence_count",
+        "covered_source_numeric_occurrence_count",
+        "missing_source_numeric_occurrence_count",
+    )
+    for key in head_source.keys() - {"issues", *counts}:
+        assert head_source[key] == base_source[key], key
+    # Records carry positions in the stripped source; move them to the raw
+    # source, and check each record's text and nesting there.
+    lead = len(source) - len(source.lstrip())
+    spans = []
+    for record in released:
+        assert record["rule"] in structural_labels.STRUCTURAL_LABEL_RULES, record
+        matched_start, matched_end = (lead + p for p in record["matched"])
+        span_start, span_end = (lead + p for p in record["span"])
+        assert source[matched_start:matched_end] == record["text"], record
+        assert matched_start <= span_start < span_end <= matched_end, record
+        spans.append((span_start, span_end))
+
+    def inside(occurrence):
+        return any(
+            start <= occurrence.start and occurrence.end <= end for start, end in spans
+        )
+
+    inventory = vp.extract_typed_numeric_inventory_occurrences_from_text(source)
+    released_count = sum(1 for occurrence in inventory if inside(occurrence))
+    assert released_count, released
+    # A value loses its finding only when every occurrence of it is released.
+    released_only = {
+        float(occurrence.value) for occurrence in inventory if inside(occurrence)
+    } - {float(occurrence.value) for occurrence in inventory if not inside(occurrence)}
+    expected_issues = [
+        issue
+        for issue in base_source["issues"]
+        if (match := _RECALL_VALUE.match(issue)) is None
+        or float(match.group("value")) not in released_only
+    ]
+    assert list(head_source["issues"]) == expected_issues
+    for key in (
+        "source_numeric_occurrence_count",
+        "missing_source_numeric_occurrence_count",
+    ):
+        assert head_source[key] == base_source[key] - released_count, key
+    assert (
+        head_source["covered_source_numeric_occurrence_count"]
+        == base_source["covered_source_numeric_occurrence_count"]
     )

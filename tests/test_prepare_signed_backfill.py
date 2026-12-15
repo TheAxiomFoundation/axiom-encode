@@ -49,6 +49,7 @@ from scripts.prepare_signed_backfill import (
 from scripts.prepare_signed_backfill import (
     main as prepare_signed_backfill_main,
 )
+from tests.environment_assertions import hides_environment
 
 
 def _legacy_index_shrink_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -1255,6 +1256,24 @@ def _write_signed_change(repo: Path) -> tuple[Path, Path]:
         encoding="utf-8",
     )
     return rule, manifest
+
+
+def test_stage_entrypoint_checks_reviewed_repair_receipt(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _, manifest = _write_signed_change(repo)
+    payload = json.loads(manifest.read_text())
+    payload["tool"] = "axiom-encode apply-reviewed-repair"
+    manifest.write_text(json.dumps(payload))
+
+    script = Path(__file__).resolve().parents[1] / "scripts/prepare_signed_backfill.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "stage", str(repo)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert result.stderr.strip() == "error: reviewed patch receipt fields are not exact"
+    assert not _git(repo, "diff", "--cached", "--name-only")
 
 
 def _retired_inventory_replacement_repo(
@@ -4367,13 +4386,29 @@ def test_validate_rulespec_base_rejects_non_main_pr_for_main_ancestor(
         )
 
 
+def test_validate_rulespec_base_admits_plumbing_only_main_advance(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    recorded_base = _add_origin_main(repo)
+    (repo / "README.md").write_text("advanced\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "advance main")
+    _git(
+        repo, "update-ref", "refs/remotes/origin/main", _git(repo, "rev-parse", "HEAD")
+    )
+    _git(repo, "checkout", "--detach", recorded_base)
+
+    assert validate_rulespec_base(repo, "us", recorded_base, open_pr=True) == "main"
+
+
 def test_validate_rulespec_base_rejects_stale_main_pr_base(
     tmp_path: Path,
 ) -> None:
     repo = _repo(tmp_path)
     stale_base = _add_origin_main(repo)
-    (repo / "README.md").write_text("advanced\n", encoding="utf-8")
-    _git(repo, "add", "README.md")
+    (repo / "known-validation-gaps.yaml").write_text("waivers: []\n", encoding="utf-8")
+    _git(repo, "add", "known-validation-gaps.yaml")
     _git(repo, "commit", "-m", "advance main")
     advanced_base = _git(repo, "rev-parse", "HEAD")
     _git(
@@ -4432,7 +4467,7 @@ def test_validate_rulespec_base_accepts_exact_reviewed_head_artifact_only(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     assert (
@@ -4459,7 +4494,7 @@ def test_validate_rulespec_base_accepts_exact_reviewed_protected_branch_tip(
     monkeypatch.setattr("scripts.prepare_signed_backfill._git", fake_git)
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     assert (
@@ -4525,7 +4560,7 @@ def test_validate_rulespec_base_accepts_each_reviewed_protected_branch_tip(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     assert (
@@ -4602,7 +4637,7 @@ def test_validate_rulespec_base_rejects_reviewed_head_branch_cross_pairs(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     with pytest.raises(ValueError, match="artifact-only"):
@@ -4664,7 +4699,7 @@ def test_validate_rulespec_base_rejects_stale_reviewed_protected_branch_tip(
     monkeypatch.setattr("scripts.prepare_signed_backfill._git", fake_git)
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     with pytest.raises(ValueError, match="exact pull request base branch tip"):
@@ -4690,7 +4725,7 @@ def test_validate_rulespec_base_refuses_retired_nz_reviewed_candidate(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     for open_pr, branch in ((True, "nzhub/wep-s75e"), (False, None)):
@@ -4729,7 +4764,7 @@ def test_validate_rulespec_base_rejects_nz_reviewed_candidate_other_pairs(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     with pytest.raises(ValueError, match=message):
@@ -4758,7 +4793,7 @@ def test_validate_rulespec_base_rejects_stale_reviewed_candidate_branch_tip(
     monkeypatch.setattr("scripts.prepare_signed_backfill._git", fake_git)
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     with pytest.raises(ValueError, match="exact pull request base branch tip"):
@@ -4783,7 +4818,7 @@ def test_validate_rulespec_base_rejects_unapproved_reviewed_pr_branch(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     with pytest.raises(ValueError, match="artifact-only"):
@@ -4818,7 +4853,7 @@ def test_validate_rulespec_base_rejects_retired_reviewed_head(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
 
     with pytest.raises(ValueError, match="neither on main nor an approved"):
@@ -4989,7 +5024,7 @@ def test_reviewed_head_rejects_country_or_full_sha_mismatch(
     )
     monkeypatch.setattr(
         "scripts.prepare_signed_backfill.subprocess.run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1),
+        hides_environment(lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1)),
     )
     with pytest.raises(
         ValueError, match="neither on main nor an approved reviewed head"

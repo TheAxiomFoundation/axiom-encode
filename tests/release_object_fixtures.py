@@ -48,6 +48,7 @@ def write_test_release_object(
     unmaterialized_scopes: Sequence[tuple[str, str, str]] = (),
     unmaterialized_sources_per_scope: int = 1,
     byte_count_overrides: Mapping[str, int] | None = None,
+    created_at: str = "2026-07-10T00:00:00Z",
 ) -> str:
     """Write a production-shaped signed release object and return its identity.
 
@@ -157,7 +158,7 @@ def write_test_release_object(
     }
     content = {
         "release": name,
-        "created_at": "2026-07-10T00:00:00Z",
+        "created_at": created_at,
         "selector_sha256": _canonical_sha256(selector),
         "corpus_base": "data/corpus",
         "git": {
