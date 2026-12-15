@@ -87,6 +87,14 @@ def test_text_that_states_no_condition_has_no_cue(text):
         ("An individual who may be subject to sanction is ineligible.", ["subject to"]),
         ("Households that may be subject to sanction are ineligible.", ["subject to"]),
         (
+            "An individual who also may be subject to sanction loses eligibility.",
+            ["subject to"],
+        ),
+        (
+            "A household that is or may be subject to sanction receives no allotment.",
+            ["subject to"],
+        ),
+        (
             "A member who may be subject to disqualification loses eligibility.",
             ["subject to"],
         ),

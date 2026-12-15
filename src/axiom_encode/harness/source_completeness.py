@@ -41431,7 +41431,9 @@ _SUBJECT_TO_PREDICATE_LEAD = re.compile(
     flags=re.IGNORECASE,
 )
 _SUBJECT_TO_RELATIVE_LEAD = re.compile(
-    r"\b(?:who|whom|whose|which|that)\s+$",
+    r"\b(?:who|whom|whose|which|that)\s+"
+    r"(?:(?:also|then|otherwise|thereby|thereafter|subsequently|not)\s+|"
+    r"(?:is|are|was|were|has|have)\s+(?:or|and)\s+)?$",
     flags=re.IGNORECASE,
 )
 _SUBJECT_TO_FINITE_VERB = re.compile(
@@ -41507,7 +41509,7 @@ def _is_concessive_condition_cue(
         return (
             re.match(
                 r"\s+(?:the\s+fact\s+that\b|that\s+(?:the|a|an|any|each|every|"
-                r"no|such|some|all|he|she|it|they|we|you|there)\b)",
+                r"no|such|some|all|he|she|it|they|we|you|there)\b(?!\s*,))",
                 source_text[match.end() : match.end() + 40],
                 flags=re.IGNORECASE,
             )
