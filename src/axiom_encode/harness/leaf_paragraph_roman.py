@@ -1,0 +1,137 @@
+"""Roman items directly under the root of a leaf CFR paragraph unit.
+
+A leaf unit such as ``us/regulation/7/273/4/c/3`` holds the text of paragraph
+(c)(3) only. Its body starts at its own marker ``(3)`` and holds no ``(c)``
+heading and no sibling paragraph, so a reader that looks for an ancestor
+heading or a sequence of root markers in the text finds neither. The unit's
+own corpus citation path supplies what the text omits: it proves that the
+body's first marker is paragraph (x)(N) of the section.
+
+This module states one positive structural rule on that proof. In a body
+whose first marker is the unit's own paragraph number, a run of line-leading
+markers that opens with ``(i)`` directly after the root and continues with
+``(ii)``, ``(iii)``, ... at one indent, in sequence, is the roman level of
+paragraph (x)(N). Uppercase markers ``(A)``, ``(B)``, ... in sequence after
+an item are that item's own children. Any other marker ends the run. A run
+needs at least ``(i)`` and ``(ii)``: a lone ``(i)`` stays what the other
+readers make of it.
+
+Paths are relative to the unit, as the flat reader already gives ``(i)``:
+a roman item is ``(label,)`` and its uppercase child is ``(label, letter)``.
+
+Nothing else opens the rule: not a word in the text, not a section-level or
+statute path, and not a body that starts at another marker.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+# us/regulation/<title>/<part>/<section>/<paragraph letter>/<paragraph number>
+_LEAF_PARAGRAPH_UNIT = re.compile(
+    r"us/regulation/\d+/\d+/\d+/(?P<alpha>[a-z])/(?P<paragraph>[1-9]\d*)"
+)
+_LINE_MARKER = re.compile(
+    r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=[ \t]|$)"
+)
+_ROMAN_NUMERALS = (
+    (1000, "m"),
+    (900, "cm"),
+    (500, "d"),
+    (400, "cd"),
+    (100, "c"),
+    (90, "xc"),
+    (50, "l"),
+    (40, "xl"),
+    (10, "x"),
+    (9, "ix"),
+    (5, "v"),
+    (4, "iv"),
+    (1, "i"),
+)
+_MAX_ROMAN_ITEMS = 60
+
+
+@dataclass(frozen=True)
+class LeafRomanItem:
+    """One roman item of the root paragraph of a leaf unit."""
+
+    line_start: int
+    marker_start: int
+    marker_end: int
+    label: str
+    path: tuple[str, ...]
+
+
+def _roman(value: int) -> str:
+    rendered = []
+    remainder = value
+    for number, numeral in _ROMAN_NUMERALS:
+        count, remainder = divmod(remainder, number)
+        rendered.append(numeral * count)
+    return "".join(rendered)
+
+
+def leaf_paragraph_unit_chain(corpus_citation_path: str) -> tuple[str, str] | None:
+    """Return ``(letter, number)`` of a leaf CFR paragraph unit, else ``None``."""
+
+    if not isinstance(corpus_citation_path, str):
+        return None
+    match = _LEAF_PARAGRAPH_UNIT.fullmatch(corpus_citation_path)
+    if match is None:
+        return None
+    return match.group("alpha"), match.group("paragraph")
+
+
+def leaf_paragraph_roman_items(
+    text: str,
+    corpus_citation_path: str,
+    *,
+    start: int = 0,
+    end: int | None = None,
+) -> tuple[LeafRomanItem, ...]:
+    """Return the roman items of a leaf unit's root paragraph in ``text[start:end]``.
+
+    Offsets are offsets of ``text``. The result is empty unless every part of
+    the rule in the module docstring holds.
+    """
+
+    chain = leaf_paragraph_unit_chain(corpus_citation_path)
+    if chain is None or not isinstance(text, str):
+        return ()
+    stop = len(text) if end is None else end
+    markers = list(_LINE_MARKER.finditer(text, start, stop))
+    if len(markers) < 3:
+        return ()
+    root = markers[0]
+    if text[start : root.start("label") - 1].strip() or root.group("label") != chain[1]:
+        return ()
+    items: list[LeafRomanItem] = []
+    roman_count = 0
+    child_count = 0
+    item_indent: str | None = None
+    for marker in markers[1:]:
+        label = marker.group("label")
+        if roman_count < _MAX_ROMAN_ITEMS and label == _roman(roman_count + 1):
+            if item_indent is not None and marker.group("indent") != item_indent:
+                break
+            item_indent = marker.group("indent")
+            roman_count += 1
+            child_count = 0
+            path: tuple[str, ...] = (label,)
+        elif roman_count and child_count < 26 and label == chr(ord("A") + child_count):
+            child_count += 1
+            path = (_roman(roman_count), label.lower())
+        else:
+            break
+        items.append(
+            LeafRomanItem(
+                marker.start(),
+                marker.start("label") - 1,
+                marker.end("label") + 1,
+                label,
+                path,
+            )
+        )
+    return tuple(items) if roman_count >= 2 else ()
