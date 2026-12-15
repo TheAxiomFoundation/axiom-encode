@@ -1,0 +1,1 @@
+`version_provenance` reads versions containing digit-like characters such as `²` as nonnumeric, matching the `--apply` guard and the provisioner. The provisioner preserves whitespace in Git paths when checking for unversioned changes. Property tests check that all three copies of the rule agree on generated histories with consistently formatted version files.

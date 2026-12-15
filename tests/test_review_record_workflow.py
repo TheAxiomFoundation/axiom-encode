@@ -21,6 +21,7 @@ import yaml
 
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as admission
+from tests.environment_assertions import Names
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/targeted-signed-reencode.yml"
@@ -139,7 +140,7 @@ def run_promotion_fragment(payload: dict, switch: str | None):
         'queue_operation command "${promotion_args[@]}"',
     )
     environment = {
-        **os.environ,
+        "PATH": os.environ.get("PATH", os.defpath),
         "RULESPEC_CHECKOUT": "/work/rulespec-us",
         "REPLACE_RULESPEC_PATH": "us/statutes/7/2015/a.yaml",
         "CITATION": "us/statute/7/2015/a",
@@ -149,7 +150,6 @@ def run_promotion_fragment(payload: dict, switch: str | None):
         "RUNNER_TEMP": "/runner/temp",
         "atomic_source_payload": json.dumps(payload),
     }
-    environment.pop("REVIEW_RECORD_REQUIRED", None)
     if switch is not None:
         environment["REVIEW_RECORD_REQUIRED"] = switch
     return subprocess.run(
@@ -160,7 +160,7 @@ def run_promotion_fragment(payload: dict, switch: str | None):
         ],
         capture_output=True,
         text=True,
-        env=environment,
+        env=Names(environment),
     )
 
 
@@ -304,12 +304,14 @@ def test_the_switch_does_not_depend_on_the_spelling_of_the_key(source, tmp_path)
         ],
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "DISPATCH_JSON": json.dumps({"source_bundle_json": source}),
-            "GITHUB_OUTPUT": str(output),
-            "GITHUB_STEP_SUMMARY": str(summary),
-        },
+        env=Names(
+            {
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "DISPATCH_JSON": json.dumps({"source_bundle_json": source}),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+        ),
     )
     assert completed.returncode == 0, completed.stderr
     assert output.read_text() == "required=true\n"
@@ -332,12 +334,14 @@ def test_every_other_run_states_that_the_switch_is_off(source, tmp_path):
             "switch",
         ],
         check=True,
-        env={
-            **os.environ,
-            "DISPATCH_JSON": json.dumps({"source_bundle_json": source}),
-            "GITHUB_OUTPUT": str(output),
-            "GITHUB_STEP_SUMMARY": str(summary),
-        },
+        env=Names(
+            {
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "DISPATCH_JSON": json.dumps({"source_bundle_json": source}),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+        ),
     )
     assert output.read_text() == "required=false\n"
     assert summary.read_text() == "Review record required: no\n"
@@ -368,17 +372,19 @@ def lane_body(tmp_path: Path, summary: str | None, switch: str | None = None):
         directory.mkdir()
         (directory / "candidate-review-records.md").write_text(summary)
     environment = {
-        **{k: v for k, v in os.environ.items() if k != "REVIEW_RECORD_REQUIRED"},
+        "PATH": os.environ.get("PATH", os.defpath),
         "RUNNER_TEMP": str(tmp_path),
     }
     prepared = subprocess.run(
         ["bash", "-c", "set -euo pipefail\n" + prepare + "\nfi\n"],
         capture_output=True,
         text=True,
-        env={
-            **environment,
-            **({} if switch is None else {"REVIEW_RECORD_REQUIRED": switch}),
-        },
+        env=Names(
+            {
+                **environment,
+                **({} if switch is None else {"REVIEW_RECORD_REQUIRED": switch}),
+            }
+        ),
     )
     if prepared.returncode != 0:
         return None
@@ -392,7 +398,7 @@ def lane_body(tmp_path: Path, summary: str | None, switch: str | None = None):
         ],
         capture_output=True,
         text=True,
-        env=environment,
+        env=Names(environment),
     )
     return completed.stdout if completed.returncode == 0 else None
 
@@ -411,7 +417,12 @@ def test_the_token_step_stops_when_the_prepared_text_is_missing(tmp_path):
             ["bash", "-c", 'set -euo pipefail\nbody="x"\n' + publish + "\necho done\n"],
             capture_output=True,
             text=True,
-            env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
+            env=Names(
+                {
+                    "PATH": os.environ.get("PATH", os.defpath),
+                    "RUNNER_TEMP": str(tmp_path),
+                }
+            ),
         )
         assert completed.returncode != 0 and "done" not in completed.stdout
 
@@ -486,7 +497,13 @@ def test_the_artifact_holds_the_read_document_only_when_required(tmp_path, requi
     subprocess.run(
         ["bash", "-c", "set -euo pipefail\n" + script + "\nfi\n"],
         check=True,
-        env={**os.environ, "RUNNER_TEMP": str(tmp_path), "artifact": str(artifact)},
+        env=Names(
+            {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "RUNNER_TEMP": str(tmp_path),
+                "artifact": str(artifact),
+            }
+        ),
     )
     names = sorted(path.name for path in artifact.iterdir())
     assert names == (

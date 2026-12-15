@@ -71,6 +71,8 @@ from typing import Any, Iterable
 
 import yaml
 
+from axiom_encode.formula_tokens import formula_identifiers
+
 SCHEMA = "axiom-encode/replacement-check/v1"
 RECORD_SCHEMA = "axiom-encode/replacement-behavior-change/v1"
 # Rule keys that are not part of a rule's interface or definition. Every
@@ -261,6 +263,13 @@ def _formula_identifiers(rules: dict[str, dict[str, Any]]) -> set[str]:
     """Identifiers in rule bodies (versions and relation blocks).
 
     Over-inclusive on purpose; callers intersect it with known rule names.
+    A ``formula`` string is read with the engine's lexer
+    (:func:`axiom_encode.formula_tokens.formula_identifiers`): a comment is
+    skipped before quotes are matched, so an apostrophe in a comment no
+    longer hides the code after it, and a path ``foo/bar`` is one token as in
+    the engine. Every other string keeps the plain identifier scan, so a
+    qualified reference such as ``us:module#name`` in a relation block still
+    yields ``name``.
     """
 
     names: set[str] = set()
@@ -275,8 +284,13 @@ def _formula_identifiers(rules: dict[str, dict[str, Any]]) -> set[str]:
         for version in versions:
             if isinstance(version, dict):
                 parts.append({k: v for k, v in version.items() if k not in _DATE_KEYS})
-        for text in _strings(parts):
-            names.update(_IDENTIFIER.findall(_STRING_LITERAL.sub(" ", text)))
+        for part in parts:
+            formula = part.get("formula") if isinstance(part, dict) else None
+            if isinstance(formula, str):
+                names.update(formula_identifiers(formula))
+                part = {k: v for k, v in part.items() if k != "formula"}
+            for text in _strings(part):
+                names.update(_IDENTIFIER.findall(_STRING_LITERAL.sub(" ", text)))
     return names
 
 

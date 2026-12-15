@@ -178,7 +178,7 @@ def versions_at(repo: Path, ref: str) -> dict[str, str | None]:
 
 def _numeric(version: str) -> tuple[int, ...] | None:
     parts = version.split(".")
-    if not parts or any(not part.isdigit() for part in parts):
+    if not parts or any(not part.isdecimal() for part in parts):
         return None
     return tuple(int(part) for part in parts)
 
@@ -513,16 +513,17 @@ def main_history_changes(
     hand-picked versions. The ``--apply`` guard and the provisioner apply the
     same two rules.
 
-    1. The head declares a version below one that main already declared, for
-       example a merge that kept a pull request's older hand bump. Its number
-       may already name another state: the version files need a bump.
+    1. The head declares a version below the highest numeric declaration on
+       main's first-parent line, for example a merge that kept a pull request's
+       older hand bump. Its number may already name another state, so the
+       version files need a bump.
     2. Main first reached this version at another commit than ``bump``, for
        example the bump workflow's commit when a merged branch carries its own
        hand bump to the same number. Encoder changes after that commit run
        under a number that already names the commit's state.
 
-    A head version that is not numeric reads as below every numeric one, so
-    rule 1 asks for a bump.
+    A nonnumeric head is below every numeric declaration, so rule 1 asks for
+    a bump when main's first-parent line contains a numeric declaration.
     """
     changed: set[str] = set()
     history = first_parent_versions(repo, ref, environment)
@@ -650,8 +651,8 @@ def bump(repo: Path, ref: str = "HEAD") -> str:
     current = versions_at(repo, ref)["pyproject"]
     if not current:
         raise ValueError(f"pyproject.toml declares no version at {ref}")
-    # One more than the highest version main has ever declared, so a merge
-    # that lowered the version never makes the bump reissue a used number.
+    # One more than the highest numeric version on main's first-parent line,
+    # so a merge that lowered the version never makes us reissue a used number.
     highest = _highest([current, *(v for _, v in first_parent_versions(repo, ref))])
     version = next_version(highest or current)
     _replace_once(repo / "pyproject.toml", _PYPROJECT_VERSION, version)
