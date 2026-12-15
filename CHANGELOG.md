@@ -1,3 +1,7 @@
+## 0.2.2447
+
+- Bind CFR citations as deferral dependencies (#2572)
+
 ## 0.2.2446
 
 - Report grid judge errors and clarify judge response types (#2569)
