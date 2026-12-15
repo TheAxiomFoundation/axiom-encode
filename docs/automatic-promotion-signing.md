@@ -330,10 +330,10 @@ most two runs an hour and 48 a day. A landing moves `main`, so the real rate
 is lower. The number of runs is not the limit. The limit is one run against
 one address: a hosted runner shares its address with other jobs, and a
 harness run with one read left fails on the first read that another job
-spends. Four of 63 owner-basis runs failed on HTTP 403 with 22 reads left, so
-the address was not ours alone. Not measured: the value of
-`x-ratelimit-remaining` on the first read of those four runs. Log it in each
-run; it tells how often the address starts below 60.
+spends. Four of 63 owner-basis runs of two recent batches failed on HTTP 403.
+Not measured: the number of units of those four runs, and the value of
+`x-ratelimit-remaining` on their first read. Log that value in each run; it
+tells whether a run spent its own budget or the address started below 60.
 
 **Is a bounded retry with groups of up to six units enough?** For the owner
 basis, mostly: a group of six spends 58 reads for six units in place of 228,
