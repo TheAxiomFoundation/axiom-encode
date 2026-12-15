@@ -77,10 +77,11 @@ def build_prompt(provision_text: str, case_grid: Any, *, suite_name: str | None)
         f"{provision_text}\n\n"
         "=== CASE GRID (JSON list of cases) ===\n"
         f"{_grid_view(case_grid)}\n\n"
-        "Return JSON: confidence (0..1) and gaps[]. Each gap: region (short "
-        "name, e.g. '35% credit band'), boundary (the specific edge, if any), "
-        "clause_ref (provision locus), suggested_case (an input dict that would "
-        "land in the region), explanation."
+        "Return JSON with confidence (0..1) and gaps. The value of gaps must "
+        "be a list of objects, one per untested region. For each gap, include "
+        "region (short name, e.g. '35% credit band'), boundary (the specific "
+        "edge, if any), clause_ref (provision locus), suggested_case (an input "
+        "dict that would land in the region), and explanation."
     )
 
 

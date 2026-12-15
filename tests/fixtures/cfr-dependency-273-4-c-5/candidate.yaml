@@ -1,0 +1,77 @@
+format: rulespec/v1
+module:
+  summary: |-
+    Until the alien provides information or verification necessary to carry out the provisions of paragraph (c)(2) of this section, the sponsored alien is ineligible.
+    If the same sponsor is responsible for the entire household, the entire household is ineligible until such time as the household provides the needed sponsor information or verification.
+  source_verification:
+    corpus_citation_path: us/regulation/7/273/4/c/5
+    source_sha256: 9589e4874ac6360df07a4f13feb618ff63a720d79498763b47f192cae9db3941
+  proof_validation:
+    required: true
+  deferred_outputs:
+    - output: us:regulations/7-cfr/273/4/c/5#remaining_members_eligibility_determination
+      reason: us/regulation/7/273/4(c)(5) requires determining the eligibility of remaining household members; an agency eligibility-determination workflow is unavailable.
+    - output: us:regulations/7-cfr/273/4/c/5#remaining_members_income_and_resource_treatment
+      reason: Cannot be computed until 7 CFR 273.11(c) is encoded.
+    - output: us:regulations/7-cfr/273/4/c/5#other_adult_members_verification_responsibility
+      reason: us/regulation/7/273/4(c)(5) makes other adult household members responsible for providing information or verification when the sponsored alien refuses to cooperate; a household information-request and submission workflow under § 273.2(d) is unavailable.
+    - output: us:regulations/7-cfr/273/4/c/5#subsequently_received_verification_processing
+      reason: us/regulation/7/273/4(c)(5) requires subsequently received information or verification to be processed as a reported household membership change; a change-processing workflow applying the timeliness standards of § 273.12 or § 273.21 is unavailable.
+    - output: us:regulations/7-cfr/273/4/c/5#agency_verification_assistance
+      reason: us/regulation/7/273/4(c)(5) requires the State agency to assist aliens in obtaining verification; an agency verification-assistance workflow under § 273.2(f)(5) is unavailable.
+inputs:
+  - name: is_sponsored_alien
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: necessary_information_or_verification_provided
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: same_sponsor_responsible_for_entire_household
+    entity: Household
+    dtype: Boolean
+    period: Month
+  - name: needed_sponsor_information_or_verification_provided
+    entity: Household
+    dtype: Boolean
+    period: Month
+rules:
+  - name: sponsored_alien_ineligible_awaiting_verification
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Month
+    source: us/regulation/7/273/4(c)(5)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us/regulation/7/273/4/c/5
+              excerpt: Until the alien provides information or verification necessary to carry out the provisions of paragraph (c)(2) of this section, the sponsored alien is ineligible.
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          is_sponsored_alien
+          and not necessary_information_or_verification_provided
+  - name: entire_household_ineligible_awaiting_sponsor_verification
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: us/regulation/7/273/4(c)(5)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us/regulation/7/273/4/c/5
+              excerpt: If the same sponsor is responsible for the entire household, the entire household is ineligible until such time as the household provides the needed sponsor information or verification.
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          same_sponsor_responsible_for_entire_household
+          and not needed_sponsor_information_or_verification_provided
