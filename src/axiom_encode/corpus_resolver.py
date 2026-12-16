@@ -2804,6 +2804,7 @@ def _slice_us_legal_hierarchy(
     target_ordinal: int | None = None
     rejected_target_seen = False
     ambiguous_unassigned_before_target = False
+    recovered_letter = False
     provisional_levels: set[int] = set()
     ambiguous_deep_advancing_level: int | None = None
     last_structural_end: int | None = None
@@ -2915,7 +2916,18 @@ def _slice_us_legal_hierarchy(
                         "Malformed duplicate or backward legal marker sequence"
                     )
             continue
-        level, kind, ordinal = assigned
+        successor = None
+        if document_class == "statute" and directly_structural and has_strong_boundary:
+            successor = _statute_letter_successor(
+                first_scope,
+                marker_matches,
+                marker_index,
+                stack,
+                assigned,
+                delimiter_enclosed_starts,
+                evidence_budget,
+            )
+        level, kind, ordinal = successor or assigned
         potential_ambiguous_advancing = (
             target_start is not None
             and target_level is not None
@@ -2951,6 +2963,19 @@ def _slice_us_legal_hierarchy(
             delimiter_enclosed_starts=delimiter_enclosed_starts,
         )
         if not marker_is_structural:
+            if (
+                recovered_letter
+                and target_level is not None
+                and level <= target_level
+                and has_strong_boundary
+                and not directly_structural
+                and match.start("marker") not in delimiter_enclosed_starts
+            ):
+                # A closing prose parenthesis can veto a line-start sibling.
+                # Keep explicit references rejected by the later cue check.
+                raise CorpusSourceSliceError(
+                    "Uncertain ending marker after statute letter recovery"
+                )
             if candidate_path == fragments and (
                 (directly_structural and has_strong_boundary) or has_preceding_heading
             ):
@@ -2969,6 +2994,20 @@ def _slice_us_legal_hierarchy(
                 stack.append((kind, token, ordinal))
                 provisional_levels.add(level)
             continue
+        if successor is not None and target_start is None:
+            recovered_letter = True
+        if (
+            recovered_letter
+            and target_level is not None
+            and level <= target_level
+            and len(marker_kind_ordinals) > 1
+            and ordinal > stack[level][2] + 1
+        ):
+            # An (I) after (D) is more likely a Roman child whose parent was
+            # missed than the ninth letter, so it cannot prove an ending.
+            raise CorpusSourceSliceError(
+                "Uncertain ending marker after statute letter recovery"
+            )
         stack = stack[:level]
         provisional_levels = {
             provisional_level
@@ -3037,6 +3076,10 @@ def _slice_us_legal_hierarchy(
             raise CorpusSourceSliceError(
                 "Ambiguous advancing legal marker below provisional scope"
             )
+        if recovered_letter:
+            # Only an unbounded slice needs proof that open prose did not
+            # hide its ending. A later malformed paragraph is irrelevant.
+            _delimiter_enclosed_marker_starts(first_scope, (), check_end=True)
         return first_scope[target_start:]
     return None
 
@@ -3086,6 +3129,58 @@ def _marker_begins_roman_sequence(
         next_match.start("marker"),
         delimiter_enclosed_starts=delimiter_enclosed_starts,
     )
+
+
+def _statute_letter_successor(
+    text: str,
+    matches: tuple[re.Match[str], ...],
+    index: int,
+    stack: list[tuple[str, str, int]],
+    assigned: tuple[int, str, int],
+    delimiter_enclosed_starts: AbstractSet[int],
+    evidence_budget: _HierarchyEvidenceBudget,
+) -> tuple[int, str, int] | None:
+    """Prefer the next letter only when neither neighbor supports a Roman run."""
+
+    level, kind, ordinal = assigned
+    token = matches[index].group("token")
+    if (
+        len(token) != 1
+        or kind not in {"lower_roman", "upper_roman"}
+        or level == len(stack)
+        or ordinal == stack[level][2] + 1
+    ):
+        return None
+    alpha_kind = "lower_alpha" if kind == "lower_roman" else "upper_alpha"
+    alpha_ordinal = dict(_legal_marker_kind_ordinals(token))[alpha_kind]
+    for ancestor in range(level - 1, -1, -1):
+        parent_kind, _, previous = stack[ancestor]
+        if parent_kind != alpha_kind or alpha_ordinal != previous + 1:
+            continue
+        # A skipped (v) followed by (vi) is still Roman. Ignore inline and
+        # wrapped references, but count a line-start (vi) after closed prose.
+        for later in range(index + 1, len(matches)):
+            evidence_budget.consume()
+            match = matches[later]
+            start = match.start("marker")
+            if (
+                start in delimiter_enclosed_starts
+                or not _parenthetical_marker_has_strong_boundary(text, start)
+            ):
+                continue
+            if not _parenthetical_marker_has_paragraph_boundary(
+                text, start
+            ) and _marker_follows_explicit_reference_cue(
+                text, start, context_start=matches[index].end("marker")
+            ):
+                continue
+            ordinals = dict(_legal_marker_kind_ordinals(match.group("token")))
+            if ordinals.get(kind) == ordinal + 1:
+                return None
+            if ordinals:
+                break
+        return ancestor, alpha_kind, alpha_ordinal
+    return None
 
 
 def _assign_legal_marker_level(
@@ -3761,6 +3856,27 @@ def _has_following_structural_sibling(
             ):
                 return False
             continue
+        if (
+            document_class == "statute"
+            and directly_structural
+            and _parenthetical_marker_has_strong_boundary(
+                text, later_match.start("marker")
+            )
+        ):
+            # Inline evidence cannot cross the same letter boundary that
+            # ends a slice in the main walk.
+            later_assigned = (
+                _statute_letter_successor(
+                    text,
+                    marker_matches,
+                    later_index,
+                    scan_stack,
+                    later_assigned,
+                    delimiter_enclosed_starts,
+                    evidence_budget,
+                )
+                or later_assigned
+            )
         later_level, later_kind, later_ordinal = later_assigned
         if later_level > assigned_level:
             if has_provisional_evidence:
@@ -4106,6 +4222,8 @@ def _parenthetical_marker_is_structural(
 def _delimiter_enclosed_marker_starts(
     text: str,
     marker_starts: Iterable[int],
+    *,
+    check_end: bool = False,
 ) -> frozenset[int]:
     """Replay delimiter state once and identify enclosed marker offsets.
 
@@ -4113,7 +4231,8 @@ def _delimiter_enclosed_marker_starts(
     parent provision. Replaying from byte zero for each marker would be
     quadratic, while a fixed look-behind window forgets long quotations. This
     single forward pass retains balanced quote/bracket state with bounded
-    memory and records only the supplied marker positions.
+    memory and records only the supplied marker positions. With check_end,
+    also require the delimiters to balance through the end of the text.
     """
 
     starts_list: list[int] = []
@@ -4136,9 +4255,9 @@ def _delimiter_enclosed_marker_starts(
             starts_list.append(marker_start)
         previous_start = marker_start
     starts = tuple(starts_list)
-    if not starts:
+    if not starts and not check_end:
         return frozenset()
-    if starts[0] < 0 or starts[-1] >= len(text):
+    if starts and (starts[0] < 0 or starts[-1] >= len(text)):
         raise CorpusSourceSliceError("Marker offset is outside corpus source text")
 
     # Each frame is ``(opening token, closing token, opening offset,
@@ -4377,7 +4496,7 @@ def _delimiter_enclosed_marker_starts(
             if (malformed_delimiters or delimiter_stack) and not editorial_bracket_only:
                 enclosed.add(index)
             marker_index += 1
-        if marker_index >= len(starts) and index >= starts[-1]:
+        if not check_end and marker_index >= len(starts) and index >= starts[-1]:
             break
 
         following = text[index + 1] if index + 1 < len(text) else ""
@@ -4544,6 +4663,10 @@ def _delimiter_enclosed_marker_starts(
 
         index += 1
 
+    if check_end and (delimiter_stack or malformed_delimiters):
+        raise CorpusSourceSliceError(
+            "Unbalanced delimiters after statute letter recovery"
+        )
     return frozenset(enclosed)
 
 
