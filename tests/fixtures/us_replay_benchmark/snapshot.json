@@ -2,12 +2,13 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 70,
+  "cases": 71,
   "clean": 20,
-  "issues": 2754,
+  "issues": 2755,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
    "complete-source-unit:deferral": 186,
+   "complete-source-unit:effective-date": 1,
    "complete-source-unit:formula-output": 791,
    "complete-source-unit:numeric-recall": 418,
    "complete-source-unit:schedule-n-evidence": 19,
@@ -3175,6 +3176,18 @@
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 16 at ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit]. Exact source computation (characters 1481:1569): `Line 7: Line 5 multiplied by the percentage from line 6 Physical activity tax credit = ^`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2025-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 19 at ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit]. Exact source computation (characters 1693:1803): `Line 9: Line 7 plus line 8 Enter this amount online 47900of your return. Newfoundland and Labrador credits = ^`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2025-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit] [change]: `If the total of this credit is more than the amount of taxes you have to pay, you may get a refund for the difference.`; ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit] [change]: `Physical activity tax credit If applicable, complete the following table and include all of your family's eligible physical activity expenses.`; ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit] [change]: `If you need more space, attach an additional sheet of paper.`."
+   ]
+  },
+  "local-poms-si-00520-011-b10-counterfactual-if-20261215": {
+   "citation": "us/manual/ssa/poms/si/00520.011/block-10",
+   "control": false,
+   "issues": 1,
+   "rules": {
+    "complete-source-unit:effective-date": 1
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:effective-date] `rules[].versions[].effective_from` is `2026-10-01` in 4 version(s) (rules `child_age_limit`, `institutional_payment_limit`, `medicaid_care_cost_share_threshold`, `oss_amount_for_child_limited_due_to_private_insurance`), but the source unit prints no date and nothing in its own evidence supports that start: the corpus `source_as_of` is unavailable (source_attestation is missing), so there is no snapshot date and no evidence floor to equal, it is not the corpus `expression_date`, and no `effective_period` proof atom of the same rule prints it. A date copied from a neighbouring module is not support. Permitted start dates: a date printed in the unit text; a date printed in the evidence text of a proof atom of the same rule with `kind: effective_period` (a date quoted by any other proof atom is not support); the `0001-01-01` scaffold."
    ]
   },
   "local-retirement-transfer-form-20261113": {

@@ -46123,22 +46123,44 @@ def _source_exception_condition_text(text: str) -> str:
     notwithstanding_tail = _louisiana_notwithstanding_reference_tail(clause)
     if notwithstanding_tail is not None:
         return notwithstanding_tail
-    markers = _source_exception_or_applicability_matches(clause)
+    non_conditional_spans = _non_conditional_if_spans(clause)
+    markers = tuple(
+        match
+        for match in _source_exception_or_applicability_matches(clause)
+        if not _inside_spans(match.start(), non_conditional_spans)
+    )
     marker = next(iter(markers), None)
     if marker is None:
+        # Every cue lies in an "if" that states no condition of its own
+        # (`_non_conditional_if_spans`): the whole clause stays the
+        # condition region, as for an isolated ``(or, if greater, ...)``.
         return clause
     suffix = clause[marker.start() :]
     if _source_qualification_exception_idiom(clause, marker):
         return clause
-    unless_cue = re.search(r"\bunless\b", suffix, flags=re.IGNORECASE)
+    unless_cue = next(
+        (
+            cue
+            for cue in re.finditer(r"\bunless\b", suffix, flags=re.IGNORECASE)
+            if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
+        ),
+        None,
+    )
     if unless_cue is not None:
         return suffix[unless_cue.start() :]
-    condition_cue = re.search(
-        r"\b(?:vorausgesetzt\s*,?\s+dass|"
-        r"unter\s+der\s+voraussetzung\s*,?\s+dass|"
-        r"wenn|falls|sofern|soweit|when|if|bei|ohne|mangels)\b",
-        suffix,
-        flags=re.IGNORECASE,
+    condition_cue = next(
+        (
+            cue
+            for cue in re.finditer(
+                r"\b(?:vorausgesetzt\s*,?\s+dass|"
+                r"unter\s+der\s+voraussetzung\s*,?\s+dass|"
+                r"wenn|falls|sofern|soweit|when|if|bei|ohne|mangels)\b",
+                suffix,
+                flags=re.IGNORECASE,
+            )
+            if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
+        ),
+        None,
     )
     if condition_cue is not None:
         return suffix[condition_cue.start() :]
@@ -46174,6 +46196,92 @@ def _source_exception_condition_text(text: str) -> str:
     if preposed is not None:
         return preposed.group("condition")
     return suffix
+
+
+# An elliptical "if" that picks one of two stated alternatives: "the date of
+# release or, if earlier, the date he reaches age 22". The cue is followed by
+# one comparative adjective and the end of the parenthetical; the clause it
+# reduces is "if <that alternative> is <comparative>". The list holds the
+# comparative adjectives and adverbs English uses for this ellipsis; it is
+# grammar, closed and short, not a list of topics.
+_ELLIPTICAL_ALTERNATIVE_IF = re.compile(
+    r"\s+(?P<word>earlier|later|sooner|greater|larger|smaller|higher|lower|"
+    r"less|lesser|more|fewer)\s*[,)]",
+    flags=re.IGNORECASE,
+)
+_ELLIPTICAL_ALTERNATIVE_IF_LEAD = re.compile(
+    r"\bor\s*,?\s*\(?\s*$",
+    flags=re.IGNORECASE,
+)
+# A counterfactual "if" inside a relative clause on a hypothetical value:
+# "the amount that would apply to them if they were not subject to ...". The
+# subjunctive "were" (or "had been") with "that/which ... would" before it in
+# the same sentence states what the value would be in another world, not a
+# condition the case must meet.
+_COUNTERFACTUAL_IF_TAIL = re.compile(
+    r"\s+(?:[A-Za-z][A-Za-z’'-]*\s+){0,3}[A-Za-z][A-Za-z’'-]*\s+"
+    r"(?:were|had\s+been)\b",
+    flags=re.IGNORECASE,
+)
+_COUNTERFACTUAL_IF_LEAD = re.compile(
+    r"\b(?:that|which)\s+would\b[^.;:!?,]{0,120}$",
+    flags=re.IGNORECASE,
+)
+
+
+# The hypothetical's own clause ends at a comma, a sentence or clause end, the
+# next condition cue, or the main clause's finite verb (a closed class of
+# auxiliaries and copulas), so a real condition after it keeps its cue.
+_COUNTERFACTUAL_IF_END = re.compile(
+    r"[,;:!?]|\.(?:\s|$)|\b(?:if|unless|when|whenever|provided)\b|"
+    r"\s(?=(?:is|are|was|shall|must|may|will|does|do|has|have)\b)",
+    flags=re.IGNORECASE,
+)
+
+
+def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Spans of English "if" cues in ``text`` that state no condition.
+
+    Two closed grammatical forms qualify:
+
+    - an elliptical alternative, ``or, if earlier, <alternative>``: the "if"
+      picks between two stated values (as ``(or, if greater, ...)`` does).
+      Its span is the cue and the comparative word;
+    - a counterfactual inside a relative clause, ``that would ... if <subject>
+      were|had been ...``: it describes a hypothetical value. Its span runs
+      to the end of the hypothetical's own clause (the next comma, sentence
+      or clause end, or condition cue), so a cue inside it ("if they were not
+      subject to the limit") is not a condition either, and a real condition
+      after it keeps its cue.
+
+    The unparenthesized "or, if greater," reads the whole clause as its
+    region; only the parenthesized form binds a witness to the operand
+    comparison (`_source_has_greater_alternative_condition`).
+
+    A clause whose only cues lie in these spans keeps its whole text as the
+    condition region (`_source_exception_condition_text`), so the pair
+    obligation itself never disappears.
+    """
+
+    spans: list[tuple[int, int]] = []
+    for cue in re.finditer(r"\bif\b", text, flags=re.IGNORECASE):
+        tail = text[cue.end() : cue.end() + 160]
+        lead = text[max(0, cue.start() - 400) : cue.start()]
+        elliptical = _ELLIPTICAL_ALTERNATIVE_IF.match(tail)
+        if elliptical is not None and _ELLIPTICAL_ALTERNATIVE_IF_LEAD.search(lead):
+            spans.append((cue.start(), cue.end() + elliptical.end("word")))
+            continue
+        counterfactual = _COUNTERFACTUAL_IF_TAIL.match(tail)
+        if counterfactual is not None and _COUNTERFACTUAL_IF_LEAD.search(lead):
+            clause_end = _COUNTERFACTUAL_IF_END.search(
+                text, cue.end() + counterfactual.end()
+            )
+            spans.append((cue.start(), clause_end.start() if clause_end else len(text)))
+    return tuple(spans)
+
+
+def _inside_spans(position: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in spans)
 
 
 def _source_qualification_exception_idiom(

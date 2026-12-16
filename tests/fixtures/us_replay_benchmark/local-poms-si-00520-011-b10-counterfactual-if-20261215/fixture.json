@@ -1,0 +1,32 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-poms-si-00520-011-b10-counterfactual-if-20261215",
+  "citation": "us/manual/ssa/poms/si/00520.011/block-10",
+  "module_path": "policies/ssa/poms/si/00520.011/block-10.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "6b8b9a34a398575f050d90d554d57d114c110418",
+  "encoder_tree": "3639386cd47c82445586c13b69e94cb99cec26e7",
+  "encoder_version": "0.2.2446",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/poms-si-00520-011-b10-counterfactual-if/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/poms-si-00520-011-b10-counterfactual-if/candidate.test.yaml",
+    "source.txt": "tests/fixtures/poms-si-00520-011-b10-counterfactual-if/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:effective-date",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.yaml": "74f993e6ba8b5607e3581af6ba9f365c6d8fd6782548d83d3f5db2561501445f",
+    "candidate.test.yaml": "133f7fa65891e90c8c87bb46ec264b503e02df76cb4360153231aa5d5c48cbf4",
+    "source.txt": "245f52040aa33441361040bad41244d276f03451fba6b74277c3ff1da1a8c999",
+    "issues.json": "5a677338d296f42382d8070d26ae4794dd304900531dcdb396cff620fa05c7e1"
+  }
+}
