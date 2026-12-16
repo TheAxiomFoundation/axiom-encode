@@ -25,6 +25,37 @@ The v2 schema is `axiom-encode/retired-source-metadata-migration-plan/v2`;
 its receipt uses `axiom-encode/retired-source-metadata-migration-receipt/v2`.
 V1 receipts are replayed under v1 semantics and remain byte-identical.
 
+- Plan/receipt v3 additionally migrate a plural citation list that has no
+  unique ancestor (owner decision of 2026-12-02 and 2026-12-16). The first
+  listed path becomes the one `corpus_citation_path`. No listed path is lost:
+  each one is kept in `upstream_source_check.checked_paths`. An existing
+  three-field record keeps its status and rationale and gets the missing paths
+  appended in listed order. A module without a record gets one with the fixed
+  status `plural_citation_history` and a fixed rationale. A singular citation
+  beside the plural list is admitted only when it equals the first listed
+  path. A list with one unique ancestor keeps the v1 rule. The indentless
+  block list (`    - path`) is admitted as well as the indented one.
+- V3 refuses to remove a `values` history that the module does not restate:
+  each removed entry must name exactly one `kind: parameter` rule of the same
+  module, and one version of that rule must state the same value. A table
+  compares as a whole. V1 and v2 keep their behaviour and only record the
+  removed history.
+- V3 states the neutrality proof twice: the whole document must equal the
+  expected structure, and everything outside `module.source_verification`
+  must equal the base.
+- On the signed path, the new primary path of each migrated plural list must
+  resolve in the bound corpus release, or the command refuses.
+
+The v3 schema is `axiom-encode/retired-source-metadata-migration-plan/v3`; its
+receipt uses `axiom-encode/retired-source-metadata-migration-receipt/v3` and
+records `added_checked_paths` and `created_upstream_source_check` for each
+primary. V1 and v2 receipts replay unchanged.
+
+Still refused under v3: a plural list with a `source_sha256` (the aggregate
+identity is ambiguous), repeated or non-canonical listed paths, a flow-style
+or commented `checked_paths` list, and a record that is not exactly `status`,
+`checked_paths` and `rationale`.
+
 Other metadata, executable rules, source proofs, dates, and companion files
 remain unchanged. The existing complete proof-pin cascade updates affected
 import hashes and records each change. Replay reconstructs the entire change

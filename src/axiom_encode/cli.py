@@ -593,6 +593,9 @@ from .retired_source_metadata import (
     load_plan_bytes as load_retired_source_metadata_plan_bytes,
 )
 from .retired_source_metadata import (
+    require_primaries_resolve as require_retired_source_metadata_primaries_resolve,
+)
+from .retired_source_metadata import (
     verify_migration_replay as verify_retired_source_metadata_replay,
 )
 from .retry_feedback import (
@@ -27138,6 +27141,15 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             local_release.content_sha256,
             local_release.selector_sha256,
         )
+        try:
+            require_retired_source_metadata_primaries_resolve(
+                migration,
+                lambda citation: resolve_local_corpus_source(citation, local_release),
+            )
+        except RetiredSourceMetadataError as exc:
+            raise SystemExit(
+                f"Cannot bind migrated citations to the corpus release: {exc}"
+            ) from exc
         waiver_sha256 = verify_rulespec_validation_waiver_set(repo_path)
         expected_identity = _current_guard_encoder_execution_identity()
         provenance = _require_clean_axiom_encode_git_provenance()

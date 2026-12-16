@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import datetime
+import decimal
 import hashlib
 import json
 import re
@@ -37,7 +38,27 @@ PLAN_SCHEMA: Final = "axiom-encode/retired-source-metadata-migration-plan/v1"
 RECEIPT_SCHEMA: Final = "axiom-encode/retired-source-metadata-migration-receipt/v1"
 PLAN_SCHEMA_V2: Final = "axiom-encode/retired-source-metadata-migration-plan/v2"
 RECEIPT_SCHEMA_V2: Final = "axiom-encode/retired-source-metadata-migration-receipt/v2"
-PLAN_SCHEMAS: Final = (PLAN_SCHEMA, PLAN_SCHEMA_V2)
+# v3 adds the decided shape for plural citation lists that have no single
+# ancestor ("Option A"): the first listed path becomes the one
+# ``corpus_citation_path`` and every listed path is kept in
+# ``upstream_source_check.checked_paths``. It also refuses to drop a ``values``
+# history that disagrees with the module's own parameter rules.
+PLAN_SCHEMA_V3: Final = "axiom-encode/retired-source-metadata-migration-plan/v3"
+RECEIPT_SCHEMA_V3: Final = "axiom-encode/retired-source-metadata-migration-receipt/v3"
+PLAN_SCHEMAS: Final = (PLAN_SCHEMA, PLAN_SCHEMA_V2, PLAN_SCHEMA_V3)
+_URL_PLAN_SCHEMAS: Final = (PLAN_SCHEMA_V2, PLAN_SCHEMA_V3)
+RECEIPT_SCHEMA_BY_PLAN: Final = {
+    PLAN_SCHEMA: RECEIPT_SCHEMA,
+    PLAN_SCHEMA_V2: RECEIPT_SCHEMA_V2,
+    PLAN_SCHEMA_V3: RECEIPT_SCHEMA_V3,
+}
+# The record written when a plural list is migrated and the module has no
+# ``upstream_source_check`` of its own. The engine requires all three fields.
+PLURAL_HISTORY_STATUS: Final = "plural_citation_history"
+PLURAL_HISTORY_RATIONALE: Final = (
+    "The removed plural corpus_citation_paths field listed these paths and "
+    "the first listed path is the primary citation"
+)
 MIGRATION_TOOL: Final = "axiom-encode migrate-retired-source-metadata"
 RECEIPT_DIR: Final = Path(".axiom") / "retired-source-metadata-migrations"
 _GIT_OBJECT = re.compile(r"[0-9a-f]{40}")
@@ -73,6 +94,8 @@ class SourceMetadataRewrite:
     corpus_citation_path: str | None
     removed_source_urls: tuple[str, ...] | None = None
     removed_source_urls_yaml: str | None = None
+    added_checked_paths: tuple[str, ...] | None = None
+    created_upstream_source_check: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,6 +421,108 @@ def _history(value: object) -> object:
     )
 
 
+_NUMERIC_LITERAL = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
+
+
+def _same_removed_value(removed: object, candidate: object) -> bool:
+    """True when a parameter version states exactly the removed value."""
+
+    if isinstance(removed, bool) or isinstance(candidate, bool):
+        return removed is candidate
+    if isinstance(removed, (int, float)):
+        if isinstance(candidate, str) and _NUMERIC_LITERAL.fullmatch(candidate.strip()):
+            candidate = decimal.Decimal(candidate.strip())
+        if isinstance(candidate, (int, float, decimal.Decimal)):
+            try:
+                return decimal.Decimal(str(removed)) == decimal.Decimal(str(candidate))
+            except decimal.InvalidOperation:
+                return False
+        return False
+    try:
+        return _typed_structure(removed) == _typed_structure(candidate)
+    except RetiredSourceMetadataError:
+        return False
+
+
+def require_values_match_parameters(
+    payload: Mapping[str, object], values: Mapping[object, object]
+) -> None:
+    """Refuse to drop a ``values`` history that its module does not restate.
+
+    Each removed entry must name a ``kind: parameter`` rule of the same module,
+    and one version of that rule must state the same value (``values``,
+    ``value``, or a formula that is one numeric literal). A table compares as a
+    whole: a missing row is a difference.
+    """
+
+    rules = payload.get("rules")
+    by_name: dict[object, list[Mapping[str, object]]] = {}
+    for rule in rules if isinstance(rules, list) else ():
+        if isinstance(rule, dict) and rule.get("kind") == "parameter":
+            by_name.setdefault(rule.get("name"), []).append(rule)
+    for name, removed in values.items():
+        owners = by_name.get(name, [])
+        if len(owners) != 1:
+            raise RetiredSourceMetadataError(
+                f"removed values entry {name!r} does not name exactly one "
+                "parameter rule of the module"
+            )
+        versions = owners[0].get("versions")
+        candidates = [
+            version[key]
+            for version in (versions if isinstance(versions, list) else ())
+            if isinstance(version, dict)
+            for key in ("values", "value", "formula")
+            if key in version
+        ]
+        if not any(_same_removed_value(removed, item) for item in candidates):
+            raise RetiredSourceMetadataError(
+                f"removed values entry {name!r} differs from its parameter rule"
+            )
+
+
+def _checked_paths_insertion(
+    text: str, upstream_node: Node, missing: tuple[str, ...]
+) -> tuple[int, int, str]:
+    """Return the edit that appends ``missing`` to a canonical block list."""
+
+    error = "upstream_source_check.checked_paths does not have canonical block YAML"
+    if not isinstance(upstream_node, MappingNode) or upstream_node.flow_style:
+        raise RetiredSourceMetadataError(error)
+    key, value = _fields(upstream_node).get("checked_paths", (None, None))
+    if (
+        key is None
+        or key.style is not None
+        or not isinstance(value, SequenceNode)
+        or value.flow_style
+        or not value.value
+    ):
+        raise RetiredSourceMetadataError(error)
+    columns = set()
+    for item in value.value:
+        line_start = text.rfind("\n", 0, item.start_mark.index) + 1
+        prefix = text[line_start : item.start_mark.index]
+        if (
+            not isinstance(item, ScalarNode)
+            or item.style is not None
+            or item.start_mark.line != item.end_mark.line
+            or prefix != " " * (len(prefix) - 2) + "- "
+            or text[item.start_mark.index : item.end_mark.index] != item.value
+        ):
+            raise RetiredSourceMetadataError(error)
+        columns.add(len(prefix) - 2)
+    last = value.value[-1]
+    newline = text.find("\n", last.end_mark.index)
+    if len(columns) != 1 or newline < 0 or text[last.end_mark.index : newline].strip():
+        raise RetiredSourceMetadataError(error)
+    indent = " " * columns.pop()
+    return (
+        newline + 1,
+        newline + 1,
+        "".join(f"{indent}- {item}\n" for item in missing),
+    )
+
+
 def rewrite_source_metadata(
     raw: bytes, *, plan_schema: str = PLAN_SCHEMA
 ) -> SourceMetadataRewrite:
@@ -405,7 +530,8 @@ def rewrite_source_metadata(
 
     if plan_schema not in PLAN_SCHEMAS:
         raise RetiredSourceMetadataError("migration plan schema_version is unsupported")
-    allow_urls = plan_schema == PLAN_SCHEMA_V2
+    allow_urls = plan_schema in _URL_PLAN_SCHEMAS
+    option_a = plan_schema == PLAN_SCHEMA_V3
     text, payload, root = _yaml(raw)
     module = payload.get("module")
     verification = (
@@ -450,6 +576,8 @@ def rewrite_source_metadata(
     ancestor = None
     removed_urls = None
     removed_urls_yaml = None
+    added_checked = None
+    created_upstream = False
     if allow_urls and "source_urls" in verification:
         citation = verification.get("corpus_citation_path")
         if not isinstance(citation, str) or not citation.strip():
@@ -497,12 +625,15 @@ def rewrite_source_metadata(
             raise RetiredSourceMetadataError(
                 "source_verification.values must be a non-empty mapping"
             )
+        if option_a:
+            require_values_match_parameters(payload, values)
         start, end = _block_span(text, *fields["values"], field="values")
         values_yaml = text[start:end]
         edits.append((start, end, ""))
         del expected_verification["values"]
     if "corpus_citation_paths" in verification:
-        if "corpus_citation_path" in verification:
+        mixed = "corpus_citation_path" in verification
+        if mixed and not option_a:
             raise RetiredSourceMetadataError(
                 "source_verification mixes singular and plural citation fields"
             )
@@ -520,11 +651,11 @@ def rewrite_source_metadata(
             for item in paths
             if all(item == other or other.startswith(item + "/") for other in paths)
         ]
-        if len(candidates) != 1:
+        single_ancestor = len(candidates) == 1 and not mixed
+        if not single_ancestor and not option_a:
             raise RetiredSourceMetadataError(
                 "plural citations do not have exactly one ancestor; " + _SHAPE_DECISION
             )
-        ancestor = candidates[0]
         if any(
             any(character in item for character in "\r\n#'\"") or item.strip() != item
             for item in raw_paths
@@ -533,7 +664,9 @@ def rewrite_source_metadata(
                 "corpus_citation_paths must use canonical plain YAML scalars"
             )
         upstream = verification.get("upstream_source_check")
-        if "upstream_source_check" in verification:
+        has_upstream = "upstream_source_check" in verification
+        checked: tuple[str, ...] = ()
+        if has_upstream:
             if not isinstance(upstream, dict):
                 raise RetiredSourceMetadataError(
                     "upstream_source_check is inconsistent with plural citation history"
@@ -542,32 +675,110 @@ def rewrite_source_metadata(
                 upstream.get("checked_paths"),
                 label="upstream_source_check.checked_paths",
             )
-            if ancestor not in checked or not set(paths).issubset(checked):
-                raise RetiredSourceMetadataError(
-                    "upstream_source_check is inconsistent with plural citation history"
-                )
         start, end = _block_span(
             text, *fields["corpus_citation_paths"], field="corpus_citation_paths"
         )
-        block = "    corpus_citation_paths:\n" + "".join(
-            f"      - {item}\n" for item in raw_paths
+        # v3 also admits the indentless block list ("    - item"), the form
+        # most modules on main carry; both are the same block sequence.
+        item_indents = ("      ", "    ") if option_a else ("      ",)
+        item_indent = next(
+            (
+                indent
+                for indent in item_indents
+                if text[start:end]
+                == "    corpus_citation_paths:\n"
+                + "".join(f"{indent}- {item}\n" for item in raw_paths)
+            ),
+            None,
         )
-        if text[start:end] != block:
+        if item_indent is None:
             raise RetiredSourceMetadataError(
                 "corpus_citation_paths does not have exact canonical block YAML"
             )
-        edits.append((start, end, f"    corpus_citation_path: {ancestor}\n"))
+        replacement = ""
+        if single_ancestor:
+            ancestor = candidates[0]
+            if has_upstream and (
+                ancestor not in checked or not set(paths).issubset(checked)
+            ):
+                raise RetiredSourceMetadataError(
+                    "upstream_source_check is inconsistent with plural citation history"
+                )
+        else:
+            # Option A: the first listed path is the primary citation and no
+            # listed path is lost; each one is kept in checked_paths.
+            if list(raw_paths) != list(paths) or len(set(paths)) != len(paths):
+                raise RetiredSourceMetadataError(
+                    "corpus_citation_paths must list distinct canonical paths"
+                )
+            ancestor = paths[0]
+            if mixed and verification["corpus_citation_path"] != ancestor:
+                raise RetiredSourceMetadataError(
+                    "the singular citation is not the first listed plural path"
+                )
+            if has_upstream:
+                if (
+                    set(upstream) != {"status", "checked_paths", "rationale"}
+                    or not isinstance(upstream["status"], str)
+                    or not isinstance(upstream["rationale"], str)
+                ):
+                    raise RetiredSourceMetadataError(
+                        "upstream_source_check is not the exact three-field record"
+                    )
+                missing = tuple(item for item in paths if item not in checked)
+                if missing:
+                    edits.append(
+                        _checked_paths_insertion(
+                            text, fields["upstream_source_check"][1], missing
+                        )
+                    )
+                    expected_verification["upstream_source_check"]["checked_paths"] = [
+                        *upstream["checked_paths"],
+                        *missing,
+                    ]
+                added_checked = missing
+            else:
+                replacement = (
+                    "    upstream_source_check:\n"
+                    f"      status: {PLURAL_HISTORY_STATUS}\n"
+                    "      checked_paths:\n"
+                    + "".join(f"  {item_indent}- {item}\n" for item in paths)
+                    + f"      rationale: {PLURAL_HISTORY_RATIONALE}\n"
+                )
+                expected_verification["upstream_source_check"] = {
+                    "status": PLURAL_HISTORY_STATUS,
+                    "checked_paths": list(paths),
+                    "rationale": PLURAL_HISTORY_RATIONALE,
+                }
+                added_checked = tuple(paths)
+                created_upstream = True
+        if not mixed:
+            replacement = f"    corpus_citation_path: {ancestor}\n" + replacement
+        edits.append((start, end, replacement))
         removed_paths = tuple(raw_paths)
         del expected_verification["corpus_citation_paths"]
         expected_verification["corpus_citation_path"] = ancestor
     updated = text
-    for start, end, replacement in sorted(edits, reverse=True):
+    # Edits never overlap: each one is a whole block or an insertion point
+    # inside a different block of source_verification.
+    ordered = sorted(edits)
+    if any(left[1] > right[0] for left, right in zip(ordered, ordered[1:])):
+        raise RetiredSourceMetadataError("migration edits overlap")
+    for start, end, replacement in reversed(ordered):
         updated = updated[:start] + replacement + updated[end:]
     after = updated.encode("utf-8")
     _, actual, _ = _yaml(after)
     if _typed_structure(actual) != _typed_structure(expected):
         raise RetiredSourceMetadataError(
             "migration changed unrelated RuleSpec structure"
+        )
+    if option_a and _typed_structure(
+        _without_source_verification(actual)
+    ) != _typed_structure(_without_source_verification(payload)):
+        # A second, independent statement of the same proof: rules, tests,
+        # parameters and every other module field equal the base exactly.
+        raise RetiredSourceMetadataError(
+            "migration changed RuleSpec content outside source_verification"
         )
     return SourceMetadataRewrite(
         after,
@@ -577,7 +788,43 @@ def rewrite_source_metadata(
         ancestor,
         removed_urls,
         removed_urls_yaml,
+        added_checked,
+        created_upstream,
     )
+
+
+def _without_source_verification(payload: Mapping[str, object]) -> dict[str, object]:
+    result = dict(payload)
+    module = result.get("module")
+    if isinstance(module, dict):
+        result["module"] = {
+            key: value for key, value in module.items() if key != "source_verification"
+        }
+    return result
+
+
+def require_primaries_resolve(
+    migration: "RetiredSourceMetadataMigration", resolve
+) -> None:
+    """Refuse a migrated plural list whose new primary path does not resolve.
+
+    ``resolve`` reads one citation path from the bound corpus release and
+    raises when the release has no such provision. Only a path this migration
+    promoted from a plural list is checked: an unchanged singular citation is
+    the validator's subject, as before.
+    """
+
+    for record in migration.receipt["primaries"]:
+        primary = record.get("corpus_citation_path")
+        if record.get("removed_corpus_citation_paths") is None or primary is None:
+            continue
+        try:
+            resolve(primary)
+        except (OSError, ValueError, RuntimeError, LookupError) as exc:
+            raise RetiredSourceMetadataError(
+                f"{record['path']}: primary citation {primary} does not resolve "
+                f"in the bound corpus release: {exc}"
+            ) from exc
 
 
 def _atomic_path(path: str) -> bool:
@@ -776,7 +1023,14 @@ def build_migration(
                 "corpus_citation_path": rewrite.corpus_citation_path,
             }
         )
-        if plan.payload["schema_version"] == PLAN_SCHEMA_V2:
+        if plan.payload["schema_version"] == PLAN_SCHEMA_V3:
+            primary_records[-1].update(
+                added_checked_paths=list(rewrite.added_checked_paths)
+                if rewrite.added_checked_paths is not None
+                else None,
+                created_upstream_source_check=rewrite.created_upstream_source_check,
+            )
+        if plan.payload["schema_version"] in _URL_PLAN_SCHEMAS:
             primary_records[-1].update(
                 removed_source_urls=list(rewrite.removed_source_urls)
                 if rewrite.removed_source_urls is not None
@@ -808,9 +1062,7 @@ def build_migration(
             "prior owners must cover every migrated file exactly"
         )
     receipt = {
-        "schema_version": RECEIPT_SCHEMA_V2
-        if plan.payload["schema_version"] == PLAN_SCHEMA_V2
-        else RECEIPT_SCHEMA,
+        "schema_version": RECEIPT_SCHEMA_BY_PLAN[plan.payload["schema_version"]],
         "base_commit": plan.base_commit,
         "base_tree": base_tree,
         "plan": dict(plan.payload),
@@ -874,7 +1126,7 @@ def verify_migration_replay(
     if (
         not isinstance(receipt, dict)
         or set(receipt) != keys
-        or receipt.get("schema_version") not in (RECEIPT_SCHEMA, RECEIPT_SCHEMA_V2)
+        or receipt.get("schema_version") not in RECEIPT_SCHEMA_BY_PLAN.values()
     ):
         raise RetiredSourceMetadataError(
             "migration receipt has an unsupported exact schema"
@@ -882,6 +1134,13 @@ def verify_migration_replay(
     if not isinstance(receipt["plan"], dict):
         raise RetiredSourceMetadataError("migration receipt plan is not an object")
     plan = load_plan_bytes(canonical_json_bytes(receipt["plan"]))
+    if (
+        RECEIPT_SCHEMA_BY_PLAN[plan.payload["schema_version"]]
+        != receipt["schema_version"]
+    ):
+        raise RetiredSourceMetadataError(
+            "migration receipt schema does not match its plan schema"
+        )
     migration = build_migration(
         plan,
         base_tree=receipt["base_tree"],

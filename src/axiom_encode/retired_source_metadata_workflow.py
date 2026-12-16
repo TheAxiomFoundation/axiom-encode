@@ -18,6 +18,7 @@ from typing import Mapping
 
 PLAN_SCHEMA = "axiom-encode/retired-source-metadata-migration-plan/v1"
 PLAN_SCHEMA_V2 = "axiom-encode/retired-source-metadata-migration-plan/v2"
+PLAN_SCHEMA_V3 = "axiom-encode/retired-source-metadata-migration-plan/v3"
 CHANGES_SCHEMA = "axiom-encode/retired-source-metadata-migration-changes/v1"
 RECEIPT_ROOT = Path(".axiom/retired-source-metadata-migrations")
 MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -69,6 +70,7 @@ def resolve_request(
     if not isinstance(payload, dict) or payload.get("schema_version") not in (
         PLAN_SCHEMA,
         PLAN_SCHEMA_V2,
+        PLAN_SCHEMA_V3,
     ):
         return None
     plan = load_plan_bytes(source_bundle_json.encode("utf-8"))
