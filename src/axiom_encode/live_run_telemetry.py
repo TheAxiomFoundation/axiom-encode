@@ -143,11 +143,13 @@ carries only what `promotion_telemetry_citation` returns: the citation when
 it is an exact canonical corpus citation path (the parser of
 `axiom_encode.corpus_resolver.require_canonical_corpus_citation_path`) and
 each of its segments is a plain token (letters, digits and ``_ . : -``,
-starting with a letter or a digit), and the fixed marker
-``invalid-citation`` for anything else. The parser alone accepts a segment
-with spaces, so the token rule is what keeps an option value or other free
-text given as ``--citation`` out of the row; the cost is that the few real
-citations with a space in a segment also show as ``invalid-citation``. Text
+starting with a letter or a digit). Input that the parser refuses is sent
+as the fixed marker ``invalid-citation``. A path that the parser accepts
+but that fails the token rule is sent as the fixed marker
+``citation-not-plain-tokens``. The parser alone accepts a segment with
+spaces, so the token rule is what keeps an option value or other free text
+given as ``--citation`` out of the row; the cost is that the few real
+citations with a space in a segment show as that second marker. Text
 that has the shape of a citation cannot be told from one before the
 command's checks run. Those checks are unchanged. A canonical citation
 is still bounded to `PROMOTION_CITATION_MAX_LENGTH` characters (the ingest
@@ -232,6 +234,7 @@ PROMOTION_START_TIMEOUT_SECONDS = 3.0
 PROMOTION_CITATION_MAX_LENGTH = 300
 PROMOTION_CITATION_TRUNCATED_MARKER = "...[truncated]"
 PROMOTION_CITATION_INVALID_MARKER = "invalid-citation"
+PROMOTION_CITATION_NOT_PLAIN_MARKER = "citation-not-plain-tokens"
 # What a promotion row may carry beyond the canonical parser's own rules:
 # a jurisdiction, then segments of letters, digits and ``_ . : -`` that start
 # with a letter or a digit. No whitespace and no leading ``-`` or ``.``.
@@ -762,8 +765,10 @@ def promotion_telemetry_citation(citation: object) -> str:
     """The citation a promotion row may carry, decided before any check ran.
 
     An exact canonical corpus citation path whose segments are plain tokens
-    is returned (bounded); anything else becomes
-    `PROMOTION_CITATION_INVALID_MARKER`. The row is opened before the command
+    is returned (bounded). Input the canonical parser refuses becomes
+    `PROMOTION_CITATION_INVALID_MARKER`; a path the parser accepts but whose
+    segments are not plain tokens becomes
+    `PROMOTION_CITATION_NOT_PLAIN_MARKER`. The row is opened before the command
     validates its arguments and the table is readable, so unparsed input must
     not reach it. Never raises.
     """
@@ -773,8 +778,10 @@ def promotion_telemetry_citation(citation: object) -> str:
         if not isinstance(citation, str):
             return PROMOTION_CITATION_INVALID_MARKER
         canonical = require_canonical_corpus_citation_path(citation)
-        if canonical != citation or not _PROMOTION_CITATION_RE.fullmatch(canonical):
+        if canonical != citation:
             return PROMOTION_CITATION_INVALID_MARKER
+        if not _PROMOTION_CITATION_RE.fullmatch(canonical):
+            return PROMOTION_CITATION_NOT_PLAIN_MARKER
         return bounded_promotion_citation(canonical)
     except Exception:
         return PROMOTION_CITATION_INVALID_MARKER
@@ -803,10 +810,13 @@ class _PromotionRow(LiveRunTelemetry):
 class PromotionLiveRun:
     """Live row of one ``promote-reviewed-candidate`` invocation.
 
-    Wraps `LiveRunTelemetry` and never changes the command: no telemetry
-    error leaves this class, an exception from the command always propagates
-    unchanged, and the command never waits more than
-    `PROMOTION_START_TIMEOUT_SECONDS` for the row to open.
+    Wraps `LiveRunTelemetry` and does not change the command: no telemetry
+    ``Exception`` leaves this class, an exception from the command always
+    propagates unchanged, and the command never waits more than
+    `PROMOTION_START_TIMEOUT_SECONDS` for the row to open. One limit, the
+    same as for ``encode``: the terminal update runs on the main thread, so
+    a ``BaseException`` that is not an ``Exception`` (an interrupt, an exit)
+    arriving inside it propagates and replaces the command's result.
     """
 
     def __init__(self, *, citation: str, encoder_version: str):

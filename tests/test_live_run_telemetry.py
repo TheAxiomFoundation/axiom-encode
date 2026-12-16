@@ -1216,12 +1216,24 @@ _REJECTED_CITATIONS = [
     "US/statute/7/2015/f",
     "26 USC 21",
     "us/policies/secret token=abc",
-    # The canonical parser accepts these; the token rule does not.
-    "us/statute/7/2015/f --corpus-path /Users/someone/corpus",
-    "us/statute/7/2015/secret token",
+    # Only the canonical parser refuses these; the token rule accepts them.
+    "us/Users/someone/secret.txt",
+    "us/home/someone/notes",
+    "us/statute/" + "a" * 5000,
+    "us/statute/ghp_AAAA",
     "us/statute/7/-rf",
     "us/statute/7/.hidden",
+    "us/statute/7/key=value",
+    "us/statute/7/someone@example.invalid",
     "",
+]
+
+# The canonical parser accepts these; only the token rule keeps them out.
+_NOT_PLAIN_CITATIONS = [
+    "us/statute/7/2015/f --corpus-path /Users/someone/corpus",
+    "us/statute/7/2015/secret token",
+    "us/statute/7/password hunter2",
+    "us/statute/42/1437c\u20131",
 ]
 
 
@@ -1384,8 +1396,53 @@ class TestPromotionLiveRun:
         assert payloads[0]["op"] == "start"
         assert payloads[0]["citation"] == "invalid-citation"
         sent = json.dumps(payloads)
-        for fragment in ("someone", "secret", "USC", "/Users", ".."):
+        for fragment in ("someone", "secret", "USC", "Users", "..", "ghp_", "aaaa"):
             assert fragment not in sent
+
+    @pytest.mark.parametrize("transport", ["ingest", "direct"])
+    @pytest.mark.parametrize("citation", _NOT_PLAIN_CITATIONS)
+    def test_citation_with_free_text_segments_never_reaches_the_row(
+        self, monkeypatch, transport, citation
+    ):
+        from axiom_encode.corpus_resolver import require_canonical_corpus_citation_path
+
+        # The premise: the parser alone would let it through.
+        assert require_canonical_corpus_citation_path(citation) == citation
+        _clear_github_env(monkeypatch)
+        client, table = _mock_client()
+        if transport == "ingest":
+            _ingest_env(monkeypatch)
+        else:
+            _configured_env(monkeypatch)
+        with (
+            _mock_urlopen() as urlopen_mock,
+            patch(
+                "axiom_encode.supabase_sync.get_supabase_client", return_value=client
+            ),
+        ):
+            with PromotionLiveRun(citation=citation, encoder_version="1.2.3"):
+                pass
+        if transport == "ingest":
+            sent = _ingest_payloads(urlopen_mock)
+            assert sent[0]["citation"] == "citation-not-plain-tokens"
+        else:
+            sent = [table.insert.call_args[0][0]]
+            assert sent[0]["citation"] == "citation-not-plain-tokens"
+        text = json.dumps(sent, default=str)
+        for fragment in ("someone", "secret", "corpus-path", "hunter2", "1437c"):
+            assert fragment not in text
+
+    def test_only_the_parser_refuses_some_rejected_citations(self):
+        # Without these inputs a test of the parser step could pass on the
+        # token rule alone.
+        pattern = live_run_telemetry._PROMOTION_CITATION_RE
+        accepted_by_tokens = [c for c in _REJECTED_CITATIONS if pattern.fullmatch(c)]
+        assert len(accepted_by_tokens) >= 4
+        for citation in accepted_by_tokens:
+            assert (
+                live_run_telemetry.promotion_telemetry_citation(citation)
+                == "invalid-citation"
+            )
 
     @pytest.mark.parametrize("citation", _REJECTED_CITATIONS)
     def test_unparsed_citation_never_reaches_the_direct_row(
@@ -1430,7 +1487,7 @@ class TestPromotionLiveRun:
         assert require_canonical_corpus_citation_path(citation) == citation
         assert (
             live_run_telemetry.promotion_telemetry_citation(citation)
-            == "invalid-citation"
+            == "citation-not-plain-tokens"
         )
 
     def test_citation_parser_failure_becomes_the_marker(self):
@@ -1530,6 +1587,21 @@ class TestPromotionLiveRun:
                     report_promotion_stage("validation")
             # Inside the mock: a sender that survived would post after it.
             _assert_no_live_senders()
+
+    def test_shutdown_from_the_heartbeat_thread_does_not_join_itself(self):
+        run = LiveRunTelemetry(
+            citation="us/statute/26/32",
+            backend="codex",
+            model="gpt-5.5",
+            encoder_version="0.1.0",
+            enabled=False,
+        )
+        # As if the heartbeat thread itself ran the shutdown: joining the
+        # current thread raises RuntimeError.
+        run._thread = threading.current_thread()
+        run._shutdown()
+        assert run._finished is True
+        assert run._stop.is_set()
 
     def test_failed_finish_stops_the_heartbeat_and_sends_nothing_later(
         self, monkeypatch
@@ -2134,7 +2206,7 @@ class TestPromoteReviewedCandidateCommand:
         [
             "../../home/someone/private/notes.yaml",
             "/Users/someone/rulespec-us/us/statutes/7/2015/f.yaml",
-            "us/statute/7/2015/f --corpus-path /Users/someone/corpus",
+            "us/Users/someone/secret.txt",
         ],
     )
     def test_command_never_sends_a_citation_it_would_refuse(
@@ -2172,6 +2244,36 @@ class TestPromoteReviewedCandidateCommand:
                 default=str,
             )
         assert "someone" not in sent and "/Users" not in sent
+
+    @pytest.mark.parametrize("case", ["signed", "invalid"])
+    def test_raising_stage_callback_never_changes_validation(
+        self, tmp_path, monkeypatch, case
+    ):
+        from axiom_encode import cli
+
+        monkeypatch.delenv("AXIOM_ENCODE_TELEMETRY", raising=False)
+        plain_events = []
+        plain = _run_promotion_command(
+            tmp_path / "plain", case=case, events=plain_events
+        )
+        called = []
+
+        def boom():
+            called.append(True)
+            raise OSError("telemetry callback broke")
+
+        broken_events = []
+        with patch.object(cli, "_report_promotion_validation_stage", boom):
+            broken = _run_promotion_command(
+                tmp_path / "broken", case=case, events=broken_events
+            )
+        assert called == [True]
+        _assert_promotion_result(case, broken)
+        assert type(broken[0]) is type(plain[0])
+        assert str(broken[0]) == str(plain[0])
+        assert broken[1:] == plain[1:]
+        assert broken_events == plain_events
+        assert "resolve" in broken_events
 
     def test_command_without_telemetry_refuses_the_same_citation_the_same_way(
         self, tmp_path, monkeypatch

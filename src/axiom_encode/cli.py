@@ -13083,7 +13083,11 @@ def _validate_reviewed_candidate_unit(
         local_corpus_release,
     )
     if on_source_resolved is not None:
-        on_source_resolved()
+        try:
+            on_source_resolved()
+        except Exception:
+            # Telemetry only: a failing callback never aborts validation.
+            pass
     normalized_source = source_unit.body.replace("\r\n", "\n").replace("\r", "\n")
     source_attestation = {
         **source_unit.source_attestation,
