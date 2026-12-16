@@ -43756,6 +43756,7 @@ def _unwitnessed_exception_branches(
                 asserted_by_rule=row_allocation.assertions,
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
+                source_branches=source_branches,
             )
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
@@ -46249,6 +46250,72 @@ def _prefix_cue_misses_a_name_word(wording: str, selector_name: str) -> bool:
     )
 
 
+def _negation_the_reader_reads_past(wording: str, selector_name: str) -> bool:
+    """Whether a negation in reach of the name's words has no effect on the reader.
+
+    The reader applies a cue to one of the name's words, or reads a "does ...
+    not" or "fails to" before the selector's verb. When it does neither, it
+    reads the words as they stand, so any negation beside them
+    (``_list_negation_spans``) is one it read past: "Lacks a social security
+    number", "Owes no tax", "Paid to a person not consenting" and "Paid to a
+    person whose consent was not given". Any negation before the last of the
+    name's words counts, and any after it through the end of its clause
+    (``_excerpt_clause_end``). These don't count:
+
+    - one of the name's own words, such as "disqualified" for
+      ``disqualified_person``;
+    - a "non" that joins some other word, as in "a nonprofit employer" for
+      ``employer``;
+    - the "No." of a number, as in "Form No. 5";
+    - the "not" of a contrast that repeats the preposition before the name's
+      last word, as in "Subject to withholding, not to tax".
+    """
+
+    collapsed = _collapse_text(wording)
+    text = collapsed.lower()
+    name = _normalized_selector_name(selector_name)
+    if (
+        _source_age_relative_deviation_predicate(text, name) is not None
+        or _source_impairment_expectation_predicate(text, name) is not None
+        or _source_selector_has_explicitly_negated_action(text, name)
+        or _source_selector_has_failed_action(text, name)
+    ):
+        return False
+    readings = _source_selector_concept_readings(text, name)
+    if not readings or any(negated for _match, _inherent, negated in readings):
+        return False
+    last = readings[-1][0]
+    # The clause's end needs the capitals, and the spans index the lower case.
+    limit = (
+        _excerpt_clause_end(collapsed, last.end())
+        if len(text) == len(collapsed)
+        else len(text)
+    )
+    contrast = re.match(r"\s*,\s*(not)\s+(to|from|by|for|in|on)\b", text[last.end() :])
+    contrasted = (
+        last.end() + contrast.start(1)
+        if contrast and text[: last.start()].endswith(f" {contrast[2]} ")
+        else None
+    )
+    name_words = [match.span() for match, _inherent, _negated in readings]
+
+    def counts(start: int, end: int) -> bool:
+        if start >= limit or start == contrasted:
+            return False
+        if any(start < word_end and word < end for word, word_end in name_words):
+            return False
+        if text[start:end] == "no" and text.startswith(".", end):
+            return False
+        if text[start:end].rstrip("-") == "non":
+            return any(
+                len(token) >= 4 and text.startswith(token, end)
+                for token in name.split("_")
+            )
+        return True
+
+    return any(counts(*span) for span in _list_negation_spans(text))
+
+
 def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
     """The selector value that one cited item needs, if its wording settles it.
 
@@ -46278,6 +46345,10 @@ def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
       them, or another predicate starts between them
       (``_prefix_cue_misses_a_name_word``), as in "Not, in the agency's
       view, subject to withholding";
+    - the reader applies no negation, though the wording holds one before the
+      name's words or after them in their clause
+      (``_negation_the_reader_reads_past``), as in "Lacks a social security
+      number" and "consent was not given";
     - a lead-in that comes before some of the excerpt holds a negation of any
       kind the other checks know (``_list_negation_spans``), as "(1) Not
       received from any of the following:" and "(1) Ineligible for any of
@@ -46295,6 +46366,7 @@ def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
         or _UNREAD_LIST_ITEM_NEGATOR.search(item.wording)
         or _list_item_negation_count(item.wording, selector_name) > 1
         or _prefix_cue_misses_a_name_word(item.wording, selector_name)
+        or _negation_the_reader_reads_past(item.wording, selector_name)
         or any(_list_negation_spans(lead_in) for lead_in in item.lead_ins)
     ):
         return None

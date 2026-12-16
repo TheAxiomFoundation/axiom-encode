@@ -885,6 +885,28 @@ def test_cited_item_selectors_pair_the_list_chapeau():
     assert not _chapeau_is_unpaired(_issues(doc, cases))
 
 
+@settings(deadline=None)
+@given(
+    toggle=st.sampled_from(
+        ((APPROVED_INPUT, APPROVED), (NOT_FINISHED_INPUT, NOT_FINISHED))
+    ),
+    cited=st.sampled_from((APPROVED, NOT_FINISHED)),
+)
+def test_sole_row_pair_requires_the_toggled_item_to_be_cited(
+    toggle: tuple[str, str], cited: str
+):
+    selector, item = toggle
+    doc, cases = _toggle_one(
+        selector, [_atom(CHAPEAU_EXCERPT), _atom(cited)], ITEM_REFS
+    )
+    for case in cases:
+        # Only row allocation can replay these cases. No flat inputs remain.
+        case["tables"] = {"Person": [case.pop("input")]}
+        case["output"] = {key: [value] for key, value in case["output"].items()}
+
+    assert _chapeau_is_unpaired(_issues(doc, cases)) == (cited != item)
+
+
 def test_cited_item_selectors_pair_a_nested_list_chapeau():
     doc, cases = _nested_material(pair_an_item=True)
 
@@ -1728,25 +1750,60 @@ def test_items_take_their_value_from_the_shared_reader(item: str, selector: str)
     ) == {False}
 
 
+# Each item needs its selector false. The reader has no cue for "lacks", "isn't"
+# or "free of", and it reads "missing" as negative only in a selector's own
+# name. It reads only the name's words of four letters or more, so "no" scopes
+# nothing it reads in "Owes no tax", and only forms that start with a whole word
+# of the name, so it reads "person" and not "consenting" for `person_consents`.
+NEGATION_READ_PAST_ITEMS = (
+    ("Lacks a social security number", "has_social_security_number"),
+    ("Isn't reported to the agency", "reported_to_agency"),
+    ("Paid free of withholding", "paid_with_withholding"),
+    ("Owes no tax", "owes_tax"),
+    ("Paid when a certificate is missing", "certificate"),
+    ("Paid to a person not consenting", "person_consents"),
+    ("Paid to a non-resident alien", "resident_alien"),
+)
+
+
+@pytest.mark.parametrize(("item", "selector"), NEGATION_READ_PAST_ITEMS)
+def test_a_negation_the_reader_reads_past_gives_no_value(item: str, selector: str):
+    # The reader alone reads each item as positive, the opposite of what it says.
+    assert (
+        completeness_module._source_exception_selector_wording_value(item, selector)
+        is True
+    )
+    assert completeness_module._list_item_negation_count(item, selector) == 1
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
+
+
+@pytest.mark.parametrize("excluded_when", (False, True), ids=("inverted", "faithful"))
+@pytest.mark.parametrize(("item", "selector"), NEGATION_READ_PAST_ITEMS)
+def test_a_negation_the_reader_reads_past_pairs_neither_encoding(
+    item: str, selector: str, excluded_when: bool
+):
+    assert not _pairs(selector, item, _item_source(item), excluded_when=excluded_when)
+
+
 @pytest.mark.parametrize(
     ("item", "selector"),
     (
-        ("Lacks a social security number", "has_social_security_number"),
-        ("Isn't reported to the agency", "reported_to_agency"),
-        ("Paid free of withholding", "paid_with_withholding"),
-        ("Owes no tax", "owes_tax"),
-        ("Paid when a certificate is missing", "certificate"),
-        ("Paid to a person not consenting", "person_consents"),
+        # A negation in another clause, before or after "and" or ";".
+        ("Paid where consent exists and no fee applies", "consent"),
+        ("Reported to the agency; not withheld", "reported_to_agency"),
+        # The "not" of a contrast, with words after it.
+        ("Subject to withholding, not to tax", "subject_to_withholding"),
+        # "non" before a word that isn't the name's.
+        ("Paid by a nonprofit employer", "paid_by_employer"),
+        # A number, and one of the name's own words.
+        ("Reported on Form No. 5", "reported_on_form"),
+        ("Disqualified by the agency", "disqualified"),
+        ("Work that is not finished", "not_finished"),
     ),
 )
-def test_negations_the_reader_misses_without_a_listed_negator(item: str, selector: str):
-    # A known limit: the reader has no cue for "lacks", "isn't" or "free of",
-    # and it reads "missing" as negative only in a selector's own name. It
-    # reads only the name's words of four letters or more, so "no" scopes
-    # nothing it reads in "Owes no tax", and only forms that start with a
-    # whole word of the name, so it reads "person" and not "consenting" for
-    # `person_consents`. None of these items holds a listed negator or a
-    # second negation, so each still reads as positive.
+def test_a_negation_that_scopes_other_words_keeps_the_items_value(
+    item: str, selector: str
+):
     assert completeness_module._list_item_values(selector, _items(item)) == (
         (item, True),
     )
@@ -2886,23 +2943,27 @@ def test_a_negation_after_a_conjunction_in_the_excerpts_clause_does_not_count():
     assert not _pairs("consent", excerpt, source, excluded_when=False)
 
 
-def test_a_cue_after_the_names_words_in_a_whole_item_reads_as_positive():
-    # A known limit: the reader reads "not" before a name's words, and "is
-    # not present" right after one of them, but no other "not" after them. So
-    # the whole item reads as positive for `consent`, though it needs it false,
-    # and the inverted encoding pairs the chapeau. Main reads the same words
-    # the same way when they stand in the chapeau. An excerpt that stops before
-    # the "not" gives no value.
-    item = "Paid to a person whose consent was not given"
+@pytest.mark.parametrize(
+    ("selector", "excerpt", "tail"),
+    (
+        ("consent", "Paid to a person whose consent", "was not given"),
+        (
+            "consent_to_treatment",
+            "Paid when consent to treatment",
+            "was not given to the clinic",
+        ),
+    ),
+)
+def test_an_unplaced_cue_after_the_names_words_pairs_neither_encoding(
+    selector: str, excerpt: str, tail: str
+):
+    item = f"{excerpt} {tail}"
     source = _item_source(item)
 
-    assert completeness_module._list_item_values("consent", _items(item)) == (
-        (item, True),
-    )
-    assert _pairs("consent", item, source, excluded_when=True)
-    assert not _pairs(
-        "consent", "Paid to a person whose consent", source, excluded_when=True
-    )
+    assert not _pairs(selector, item, source, excluded_when=True)
+    assert not _pairs(selector, item, source, excluded_when=False)
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
+    assert not _pairs(selector, excerpt, source, excluded_when=True)
 
 
 def test_an_excerpt_before_a_negation_that_scopes_other_words_gives_no_value():
@@ -4163,6 +4224,50 @@ def test_an_item_with_a_cue_and_an_uncombined_negation_gives_no_value(
         )
         == ()
     )
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    words=st.lists(st.sampled_from(_NONCE_WORDS), min_size=1, max_size=3, unique=True),
+    name_is_negative=st.booleans(),
+    tail=st.sampled_from(
+        ("was not given", "isn't recorded", "is no longer valid", "was refused")
+    ),
+)
+def test_an_unplaced_negation_after_the_selectors_words_gives_no_value(
+    words: list[str], name_is_negative: bool, tail: str
+):
+    selector = "_".join(("not", *words) if name_is_negative else words)
+    item = f"Paid when {' '.join(words)} {tail}"
+
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
+
+
+@settings(max_examples=150, deadline=None)
+@given(
+    words=st.lists(st.sampled_from(_NONCE_WORDS), min_size=1, max_size=3, unique=True),
+    frame=st.sampled_from(
+        (
+            "Paid to a person who lacks {}",
+            "Paid to a person who lacked {}",
+            "Paid to a person refused {}",
+            "Paid free of {}",
+            "Paid to a person unable to show {}",
+            "Isn't paid with {}",
+            "Paid when {} is missing",
+            "Paid when {} wasn't given",
+            "Paid when {} was not given",
+            "Paid when {} was refused",
+            "Paid when {}, in the agency's view, is not valid",
+        )
+    ),
+)
+def test_no_negation_beside_the_names_words_reads_as_positive(
+    words: list[str], frame: str
+):
+    item = frame.format(" ".join(words))
+
+    assert completeness_module._list_item_values("_".join(words), _items(item)) == ()
 
 
 _POSTPOSED_CUES = (
