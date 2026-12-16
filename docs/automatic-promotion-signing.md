@@ -310,7 +310,15 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   asks the gate about at most five candidates, looks at no more than 30
   pull requests on the `main` head and dispatches at most one. That is
   about 120 reads a pass in the normal worst case and 266 at the bounds
-  (`6 + 30 x 7 + 5 x 10`), so under 1,000 an hour at two passes.
+  with one page for each list of the gate (`6 + 30 x 7 + 5 x 10`), so under
+  1,000 an hour at two passes. Other workflows of the repository use the
+  same 1,000. The base commit of a pull request does not move when `main`
+  moves (checked on the RuleSpec repository on 16 December: 3 of 91 open
+  pull requests were on the `main` head, and the oldest still named a base
+  of July), so the first filter costs no read. Before the switches are
+  turned, a dry run against the live API must show the run list as read:
+  the pass skips every candidate when the count that GitHub states for the
+  filtered list differs from the runs it lists.
   The plan is a pass every 30 minutes; the workflow has no schedule
   until the activation change adds one.
 - Only one candidate can be signed for one `main` head, because the admission
@@ -412,14 +420,12 @@ does this lane shorten, and by how much.
 **Reported for the batches of 14 and 15 December (owner-dispatch basis).**
 63 signed runs (22 and 41); about 22 minutes for a group of four; 4 of the
 63 runs (6%) failed on the anonymous GitHub rate limit. The numbers below
-read a run as one unit and a group as four runs signed together, so about
-5.5 minutes of signing for a unit. To confirm with the batch owner: if a
-run held four units, every unit count below is four times larger and the
-comparison between the two lanes stays the same.
+read a run as one unit and a group as four runs dispatched together (the
+batch owner confirmed this), so about 5.5 minutes of signing for a unit.
 
 **Not measured.** The wait for a person in those batches (from a candidate
 that is ready to its dispatch, and from the start of a run to the approval
-of its environment), the length of a run of one unit, and the length of the
+of its environment) and the length of the
 steps after the signature (the lane pull request, CI of the candidate, the
 merge queue).
 
@@ -428,9 +434,9 @@ merge queue).
 | Review of the candidate | a person or an agent | one trusted review, no person |
 | Dispatch | an enrolled owner, by hand | a pass every 30 minutes |
 | Approval of the signing environment | a person, where the basis asks one | none |
-| Signing | about 22 minutes for four units | one unit a run; not measured |
+| Signing | about 22 minutes for four runs side by side | one run of one unit at a time |
 | Units an hour | about 11, in groups of four with no gap | at most 2 (one dispatch a pass) |
-| Units for one `main` head | up to six in one run (the limit of the basis, not an observed run) | one |
+| Units for one `main` head | four in the batches, as one group of runs (the basis allows six in one run) | one |
 | After the signature | unchanged | unchanged |
 
 **Result.** The automatic lane removes the wait for a person. It does not

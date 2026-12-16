@@ -30,7 +30,7 @@ SINCE = "2026-12-01T10:00:00Z"
 CORPUS = "1" * 40
 ENGINE = "2" * 40
 PULLS = (
-    f"{ROOT}/pulls?state=open&base=main&sort=created&direction=asc&per_page=100&page=1"
+    f"{ROOT}/pulls?state=open&base=main&sort=updated&direction=desc&per_page=100&page=1"
 )
 MAIN = ROOT + "/git/ref/heads/main"
 FILES = f"{ROOT}/pulls/42/files?per_page=100"
@@ -400,6 +400,9 @@ def test_candidates_are_the_oldest_ready_pull_requests_of_the_repository() -> No
     assert dispatcher.candidates({"number": 1}, REPOSITORY, world.BASE) == ()
     assert dispatcher.candidates(pulls, REPOSITORY, None) == ()
     assert dispatcher.candidates([pull(15)], REPOSITORY, None) == ()
+    empty = pull(16, base={"ref": "main", "sha": "", "repo": {"full_name": REPOSITORY}})
+    assert dispatcher.candidates([empty], REPOSITORY, "") == ()
+    assert dispatcher.MAX_SCANNED == 30 and dispatcher.MAX_INSPECTED == 5
     many = [pull(n) for n in range(1, 60)]
     assert (
         len(dispatcher.candidates(many, REPOSITORY, world.BASE))
@@ -486,7 +489,8 @@ def test_the_pull_request_list_is_read_in_bounded_pages(
     for page in range(1, 9):
         live[PULLS.removesuffix("1") + str(page)] = full
     outcome, seen, sent = run(live)
-    assert sent == [] and outcome.notes == ("no candidate",)
+    assert sent == [] and len(outcome.notes) == 1
+    assert "the oldest changes were not read" in outcome.notes[0]
     assert len(seen) == 1 + dispatcher.MAX_PULL_PAGES
     live[PULLS] = {"message": "no"}
     outcome, _seen, sent = run(live)
@@ -573,8 +577,14 @@ def test_the_run_list_is_read_in_bounded_pages() -> None:
     assert dispatcher.read_runs(lambda _p: twice, SINCE) is None
     no_id = {"total_count": 1, "workflow_runs": [{"name": "x"}]}
     assert dispatcher.read_runs(lambda _p: no_id, SINCE) is None
-    long = {"total_count": 101, "workflow_runs": [{"id": i} for i in range(101)]}
-    assert dispatcher.read_runs(lambda _p: long, SINCE) is None
+    yes = {"total_count": True, "workflow_runs": [{"id": 1}]}
+    assert dispatcher.read_runs(lambda _p: yes, SINCE) is None
+
+    def too_long(path: str) -> dict:
+        size = 101 if path.endswith("&page=1") else 0
+        return {"total_count": 101, "workflow_runs": [{"id": i} for i in range(size)]}
+
+    assert dispatcher.read_runs(too_long, SINCE) is None
 
 
 def test_an_unread_run_list_skips_the_candidate(opened_dispatcher, live) -> None:
@@ -624,7 +634,11 @@ def test_first_trusted_status_time(opened_dispatcher) -> None:
     bot = {"id": world.PUBLISHER_ID, "login": world.PUBLISHER, "type": "Bot"}
     for creator in (stranger, renamed, bot, None):
         assert first([status(SINCE, creator=creator)]) is None
-    assert first([status(SINCE)] * dispatcher.PER_PAGE) is None
+    others = [status(SINCE, context="ci/other")] * (dispatcher.PER_PAGE - 1)
+    assert first([status(SINCE)] + others[:-1]) == SINCE
+    assert first([status(SINCE)] + others) is None  # the page may not be complete
+    # Two trusted statuses never pass, also when one has no readable time.
+    assert first([status(SINCE), status("soon")]) is None
     assert first([status(SINCE, state="failure")]) is None
     other = status(later, context="ci/other", state="failure")
     assert first([status(SINCE), other]) == SINCE

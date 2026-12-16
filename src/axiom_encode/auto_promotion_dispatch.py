@@ -77,7 +77,6 @@ class Candidate:
     head: str
     branch: str
     body: object
-    base: object = None
 
 
 @dataclass(frozen=True)
@@ -115,7 +114,11 @@ def candidates(
     head and base in ``repository``. This only saves reads: the gate judges
     each of these facts again.
     """
-    if type(pulls) is not list or type(main_head) is not str:
+    if (
+        type(pulls) is not list
+        or type(main_head) is not str
+        or not _SHA1.fullmatch(main_head)
+    ):
         return ()
     found: list[Candidate] = []
     for pull in pulls:
@@ -138,11 +141,7 @@ def candidates(
             or _field(pull, "head", "repo", "full_name") != repository
         ):
             continue
-        found.append(
-            Candidate(
-                number, head, branch, _field(pull, "body"), _field(pull, "base", "sha")
-            )
-        )
+        found.append(Candidate(number, head, branch, _field(pull, "body")))
     found.sort(key=lambda candidate: candidate.number)
     return tuple(found[:MAX_SCANNED])
 
@@ -212,23 +211,23 @@ def first_trusted_status_time(entries: object) -> str | None:
     if type(entries) is not list or len(entries) >= PER_PAGE:
         return None
     publishers = auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS
-    times = []
-    states = set()
+    trusted = []
     for entry in entries:
         creator = _field(entry, "creator", "id")
-        created = _field(entry, "created_at")
         if (
             _field(entry, "context") == auto_promotion_gate.REVIEW_STATUS_CONTEXT
             and type(creator) is int
             and creator in publishers
             and _field(entry, "creator", "login") == publishers[creator]
             and _field(entry, "creator", "type") == "User"
-            and type(created) is str
-            and _TIME.fullmatch(created)
         ):
-            times.append(created)
-            states.add(_field(entry, "state"))
-    return times[0] if len(times) == 1 and states == {"success"} else None
+            trusted.append(entry)
+    if len(trusted) != 1 or _field(trusted[0], "state") != "success":
+        return None
+    created = _field(trusted[0], "created_at")
+    if type(created) is not str or not _TIME.fullmatch(created):
+        return None
+    return created
 
 
 def read_runs(fetch: Fetch, since: str) -> list | None:
@@ -433,8 +432,12 @@ def run_pass(
         pulls: list = []
         for page in range(1, MAX_PULL_PAGES + 1):
             listed = fetch(
-                f"/repos/{repository}/pulls?state=open&base=main&sort=created"
-                f"&direction=asc&per_page={PER_PAGE}&page={page}"
+                # Newest change first: a candidate on the current ``main``
+                # head was pushed after the last landing, so a long list of
+                # old pull requests cannot push it off the pages that are
+                # read. ``candidates`` puts them in order of age.
+                f"/repos/{repository}/pulls?state=open&base=main&sort=updated"
+                f"&direction=desc&per_page={PER_PAGE}&page={page}"
             )
             if type(listed) is not list:
                 raise ValueError("not a list")
@@ -444,6 +447,10 @@ def run_pass(
     except Exception as exc:  # noqa: BLE001 - a failed read ends the pass
         return Outcome(None, (f"the open pull requests were not read: {exc}",))
     notes: list[str] = []
+    if len(pulls) >= MAX_PULL_PAGES * PER_PAGE:
+        notes.append(
+            f"more than {len(pulls)} open pull requests: the oldest changes were not read"
+        )
     asked = 0
     for candidate in candidates(pulls, repository, main_head):
         if asked >= MAX_INSPECTED:
