@@ -300,9 +300,27 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   stops at a fixed number of pages and refuses beyond it.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
-  pass reads one list of pull requests and about six requests for each
-  candidate that it inspects; it inspects at most five and dispatches at most
-  one. It runs every 30 minutes.
+  pass reads the `main` head and the list of open pull requests (1 to 5
+  pages). A pull request that is not on that head costs no more read. For
+  each of the others it reads the files and the statuses (2 reads; one that
+  is not one new unit with exactly one trusted status, a `success`, ends
+  there), then the list of earlier bot runs (1 to 5 pages; an earlier run
+  ends there), the facts of the gate (`7 + 2k` with one page for each list)
+  and the toolchain pins: about 13 reads for a candidate of one unit. It
+  asks the gate about at most five candidates, looks at no more than 30
+  pull requests on the `main` head and dispatches at most one. That is
+  about 120 reads a pass in the normal worst case and 266 at the bounds
+  with one page for each list of the gate (`6 + 30 x 7 + 5 x 10`), so under
+  1,000 an hour at two passes. Other workflows of the repository use the
+  same 1,000. The base commit of a pull request does not move when `main`
+  moves (checked on the RuleSpec repository on 16 December: 3 of 91 open
+  pull requests were on the `main` head, and the oldest still named a base
+  of July), so the first filter costs no read. Before the switches are
+  turned, a dry run against the live API must show the run list as read:
+  the pass skips every candidate when the count that GitHub states for the
+  filtered list differs from the runs it lists.
+  The plan is a pass every 30 minutes; the workflow has no schedule
+  until the activation change adds one.
 - Only one candidate can be signed for one `main` head, because the admission
   requires the current head. A landing moves `main`; every other candidate
   then needs a merge of `main` and its status again (published from the
@@ -394,6 +412,62 @@ provisioner exists so that no earlier job is trusted for them.
 `x-ratelimit-reset` of the first and the last read of each admission. The
 data decides whether step 4 is needed.
 
+### What automatic signing changes for the SNAP path
+
+The question: which part of the path from a candidate to a landed module
+does this lane shorten, and by how much.
+
+**Reported for the batches of 14 and 15 December (owner-dispatch basis).**
+63 signed runs (22 and 41); about 22 minutes for a group of four; 4 of the
+63 runs (6%) failed on the anonymous GitHub rate limit. The numbers below
+read a run as one unit and a group as four runs dispatched together (the
+batch owner confirmed this), so about 5.5 minutes of signing for a unit.
+
+**Not measured.** The wait for a person in those batches (from a candidate
+that is ready to its dispatch, and from the start of a run to the approval
+of its environment) and the length of the
+steps after the signature (the lane pull request, CI of the candidate, the
+merge queue).
+
+| Step of the path | Today | Automatic lane as built |
+| --- | --- | --- |
+| Review of the candidate | a person or an agent | one trusted review, no person |
+| Dispatch | an enrolled owner, by hand | a pass every 30 minutes |
+| Approval of the signing environment | a person, where the basis asks one | none |
+| Signing | about 22 minutes for four runs side by side | one run of one unit at a time |
+| Units an hour | about 11, in groups of four with no gap | at most 2 (one dispatch a pass) |
+| Units for one `main` head | four in the batches, as one group of runs (the basis allows six in one run) | one |
+| After the signature | unchanged | unchanged |
+
+**Result.** The automatic lane removes the wait for a person. It does not
+make signing faster, and for a batch it is slower: 63 units took about 5.8
+hours of signing in groups of four, and take at least 31.5 hours at one
+unit in 30 minutes. Each landing also moves `main`, so every other
+candidate then needs a merge of `main` and its status again. For SNAP tier 1
+the grouped owner-dispatch lane with a merge train is the faster path while
+a person can dispatch. The automatic lane adds the hours when no person is
+there, at 2 units an hour at most.
+
+**What would make it shorten the SNAP path, in order of gain.**
+
+1. Groups in the harness basis. Today `HARNESS_MAX_UNITS = 1` because of the
+   read budget (`51 + 8k`). Steps 1 and 2 of the read-budget recommendation
+   remove the term in `k`; a group of six then signs in one run.
+2. The rate-limit failures: 4 of 63 runs, about one in each 16. A
+   harness run has one read to spare where an owner run has 22, so the same
+   fix (the bounded retry, then fewer reads) is a precondition here and a
+   gain for the owner lane now.
+3. A dispatch that does not wait for a landing between candidates: sign each
+   candidate of a train on the same `main` head, then land the train. The
+   gate refuses a second run for one head today, not a second candidate for
+   one `main` head; the merge-queue fact and the order of landings need a
+   design before this is turned on.
+
+**Recommendation for the SNAP priority.** Do not wait for this lane. Land
+the retry and the read reduction first: they shorten the owner lane now and
+are the precondition of harness groups. Turn the automatic lane on for
+single units after the canaries, as cover for unattended hours.
+
 ### Rollback
 
 One action, effective at once, each sufficient alone: disable the dispatcher
@@ -426,7 +500,22 @@ review-fix cycle.
    bundle. The caller passes the gate side
    (`auto_promotion_admission.py`: `decide` and `status_unchanged`) as
    `harness_gate`. Without it the `harness` basis refuses.
-4. The dispatcher workflow and script, and the wiring of the signing
+4. The dispatcher: `auto_promotion_dispatch.py` (what one pass decides, with
+   no network call of its own), `scripts/auto_promotion_dispatcher.py` (the
+   reads and the one dispatch, with the workflow token) and a workflow with
+   no schedule. It has its own switch, `DISPATCHER_ENABLED`, and does nothing
+   unless that switch, the gate's and the admission's are all on. It changes
+   no signing-lane file, so its merge does not close signing. Its count of
+   earlier automatic runs is the bot runs of the signing workflow for the
+   citation since the first trusted status of the head. A branch workflow
+   can raise it (denial only). An account with write access can lower it by
+   deleting a run; the pass then starts one more run, which admits nothing
+   by itself. The signing side must keep its own count, and that count must
+   leave out the run that asks. One run for one head: a run that failed (6%
+   failed on the rate limit in the December batches) and a queue re-encode
+   of the same citation by the bot count too, and that head then waits for
+   a person or for a new head with a new review.
+5. The wiring of the signing
    workflow: a job with no secret that calls `signing_environment_name` and gives
    the name to the signing job; the callers of the admission supply the
    `HarnessContext` (encoder head covered by a bump, signing version, earlier
@@ -453,7 +542,7 @@ review-fix cycle.
      The import also runs the package's `__init__` as root, which is a
      reason to move the five gate modules out of the package's import chain
      first.
-   - The merge guard bundle has no gate. The guard retarget (step 5) must
+   - The merge guard bundle has no gate. The guard retarget (step 6) must
      decide how the guard judges a `harness` admission: with the gate
      modules in the bundle (the reader of the facts needs a YAML parser,
      which `-S` excludes), or from the signed admission record alone.
@@ -480,7 +569,7 @@ review-fix cycle.
      queue branch only for an entry that it builds. An entry that lands
      moves `main`, which every revalidation reads. An authenticated read of
      the queue entries replaces the proxy when one exists.
-5. The merge guard, retargeted to harness evidence (on #2286).
+6. The merge guard, retargeted to harness evidence (on #2286).
 
 ## Activation checklist
 
@@ -498,7 +587,7 @@ request does them.
 3. Revoke the unused RuleSpec repository secrets (the bulk token first).
 4. Decide R2 or R1. For R2, name the review publisher; the enrolment is a
    reviewed change of `TRUSTED_REVIEW_PUBLISHERS`.
-5. Merge #2508 and #2509, then pull requests 1 to 4, then a version bump.
+5. Merge #2508 and #2509, then pull requests 1 to 5, then a version bump.
    Raise `REVIEW_MIN_ENCODER_VERSION` to the version that contains #2508.
 6. The automatic environment: branch `main` only, no required reviewer, the
    signing key and a token that can open the lane pull request.
@@ -507,8 +596,10 @@ request does them.
    supervisor is provisioned), then a candidate with a failed review, then one
    real unit.
 8. Turn the switches in one reviewed change: `AUTO_PROMOTION_ENABLED` in the
-   gate and `HARNESS_ADMISSION_ENABLED` in the admission (a signing-lane
-   file, so with a version bump). Watch the first ten runs.
+   gate, `HARNESS_ADMISSION_ENABLED` in the admission (a signing-lane
+   file, so with a version bump) and `DISPATCHER_ENABLED` in the dispatcher,
+   and add the schedule to the dispatcher workflow. Watch the first ten
+   runs.
 
 ## The trigger case: rulespec-us#3556
 
