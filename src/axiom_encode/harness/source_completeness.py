@@ -90,6 +90,7 @@ from axiom_encode.harness.measurement_role_evidence import (
 )
 from axiom_encode.harness.non_computational import (
     NonComputationalProof,
+    SiblingHeadings,
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
@@ -8697,6 +8698,7 @@ def analyze_complete_source_unit(
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8707,7 +8709,11 @@ def analyze_complete_source_unit(
 
     ``unit_heading`` is the unit's heading in the bound corpus release; the
     structural proof of an empty module's claim reads it
-    (`harness/non_computational.py`). ``None`` proves only a blank page.
+    (`harness/non_computational.py`). Without it and without siblings only
+    a blank page is proven.
+    ``sibling_headings`` are the headings of the unit's siblings in that
+    release (or a callable that loads them); a navigation list is proven only
+    against them.
     """
 
     with (
@@ -8769,6 +8775,7 @@ def analyze_complete_source_unit(
                 source_text,
                 corpus_citation_path=corpus_citation_path,
                 unit_heading=unit_heading,
+                sibling_headings=sibling_headings,
             )
             if empty_claim_issues or non_computational is not None:
                 analysis = replace(
@@ -41581,6 +41588,8 @@ def _source_exception_or_applicability_matches(
         )
         if match.span() != header_cue
         and not _is_concessive_condition_cue(source_text, match)
+        and not _is_cross_reference_pointer_cue(source_text, match)
+        and not _is_subject_to_predicate_consequence(source_text, match)
         and not _is_english_verb_falls(match)
         and not _is_uk_reference_title_cue(source_text, match)
         and not _is_coordinated_parenthetical_if_any_cue(
@@ -41698,6 +41707,118 @@ def _is_coordinated_parenthetical_if_any_cue(
     ):
         return False
     return True
+
+
+def _is_cross_reference_pointer_cue(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Exclude the noun "exceptions" in an imperative "See ..." pointer.
+
+    "See EXCEPTIONS on previous page." points the reader to exceptions
+    stated on another page; the sentence states no condition. Only the plural
+    noun in a sentence that is just the imperative "See" (or "See also"), the
+    noun, and optionally a page location ("on previous page", "on page") qualifies.
+    A pointer to a provision, a label or a number ("See the exceptions in
+    paragraph (c).", "See exceptions under section 5.") and "except",
+    "except that" and "exception to" keep their cue.
+    """
+
+    if source_text[match.start() : match.end() + 1].lower() != "exceptions":
+        return False
+    sentence_start = max(
+        (source_text.rfind(mark, 0, match.start()) for mark in ".;:\n"),
+        default=-1,
+    )
+    sentence_end_match = re.compile(r"[.;:\n]").search(source_text, match.end())
+    sentence_end = (
+        sentence_end_match.start() if sentence_end_match else len(source_text)
+    )
+    sentence = source_text[sentence_start + 1 : sentence_end]
+    return (
+        re.fullmatch(
+            r"\s*See\s+(?:also\s+)?(?:the\s+)?[A-Za-z]+"
+            r"(?:\s+(?:on|in|at)\s+(?:the\s+)?(?:[A-Za-z]+\s+){0,2}pages?)?\s*",
+            sentence,
+            flags=re.IGNORECASE,
+        )
+        is not None
+    )
+
+
+# A modal "be subject to" predicate that ends its sentence with the outcome
+# itself: "may be subject to a sanction.", "shall not be subject to
+# administrative or judicial review.". The object has no determiner that
+# points back, no number (digits or a numeral word), no section mark and no
+# parenthesized label, so it cannot name another rule or a limit ("subject to
+# the limit in (b)", "subject to paragraph (c)", "subject to a limit of $500",
+# "subject to more than one program" keep their cue). A "subject to" without a
+# modal before "be" states a status that can be a condition ("while the alien
+# is subject to deeming", "if an individual is subject to E&T") and keeps its
+# cue, and so does a modal predicate inside a relative clause ("an individual
+# who may be subject to sanction is ineligible"). The word lists are closed
+# grammatical classes: the English modal auxiliaries, the relative pronouns,
+# the finite auxiliaries and copulas, the pointing determiners and pronouns,
+# and the numerals.
+_SUBJECT_TO_PREDICATE_LEAD = re.compile(
+    r"\b(?:shall|may|must|will|would|should|can|could|might)\s+(?:not\s+)?be\s+$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_RELATIVE_LEAD = re.compile(
+    r"\b(?:who|whom|whose|which|that)\s+"
+    r"(?:(?:also|then|otherwise|thereby|thereafter|subsequently|not)\s+|"
+    r"(?:is|are|was|were|has|have)\s+(?:or|and)\s+)?$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_FINITE_VERB = re.compile(
+    r"\b(?:is|are|was|were|be|has|have|had|does|do|did|shall|may|must|will|"
+    r"would|should|can|could|might)\b",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_REFERENCE_OBJECT = re.compile(
+    r"\b(?:the|this|that|these|those|such|its|their|his|her|which|whose|"
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"(?:thir|four|fif|six|seven|eigh|nine)teen|"
+    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|"
+    r"hundred|thousand|million|billion|half|quarter|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b"
+    r"|\d|§|\(",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_subject_to_predicate_consequence(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Whether a "subject to" cue is the modal predicate that states the outcome."""
+
+    if not re.fullmatch(r"subject\s+to", match.group(0), flags=re.IGNORECASE):
+        return False
+    lead = _SUBJECT_TO_PREDICATE_LEAD.search(
+        source_text[max(0, match.start() - 40) : match.start()]
+    )
+    if lead is None:
+        return False
+    lead_start = max(0, match.start() - 40) + lead.start()
+    if _SUBJECT_TO_RELATIVE_LEAD.search(
+        source_text[max(0, lead_start - 60) : lead_start]
+    ):
+        return False
+    sentence_end = re.compile(r"[.;:!?](?:\s|$)|$").search(source_text, match.end())
+    phrase = source_text[match.end() : sentence_end.start()]
+    # The object runs to the end of the sentence: any comma or further clause
+    # may carry a condition or a reference, so the cue stays.
+    if not phrase.strip() or re.search(r"[,\n]", phrase):
+        return False
+    if (
+        _EXCEPTION_LANGUAGE.search(phrase)
+        or _APPLICABILITY_LANGUAGE.search(phrase)
+        or _SUBJECT_TO_FINITE_VERB.search(phrase)
+    ):
+        # A further cue or a finite verb: the object does not end the clause.
+        return False
+    return _SUBJECT_TO_REFERENCE_OBJECT.search(phrase) is None
 
 
 def _is_concessive_condition_cue(

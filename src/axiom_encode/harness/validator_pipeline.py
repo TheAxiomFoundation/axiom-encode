@@ -217,7 +217,7 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
-from .non_computational import corpus_unit_heading
+from .non_computational import corpus_sibling_headings, corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -25041,13 +25041,17 @@ _INDIVIDUAL_TAX_CREDIT_RESIDUAL_PERSON_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
-    r"\bhead(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
-    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)household\b",
+    r"\bheads?(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
+    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)households?\b",
     flags=re.IGNORECASE,
 )
+# The unit noun, singular or plural: "Budgetary units ... are eligible" states
+# the same unit scope as "The budgetary unit is eligible".
+# A possessive before "members" (`households' members`) names the members.
+_UNIT_POSSESSIVE = r"(?:['’]s?)?"
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
-    r"(?:\bhousehold\b(?!\s+members?\b)|"
-    r"\bbudgetary\s+unit\b(?!\s+(?:members?|participants?)\b))"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|"
+    rf"\bbudgetary\s+units?\b(?!{_UNIT_POSSESSIVE}\s+(?:members?|participants?)\b))"
 )
 _UNIT_SCOPE_SOURCE_PATTERN = re.compile(
     r"(?:"
@@ -25065,13 +25069,18 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
         "household",
         re.compile(_HOUSEHOLD_UNIT_SOURCE_TOKEN, flags=re.IGNORECASE),
     ),
+    # Plural nouns too, so a sentence that names two unit kinds in the
+    # plural stays mixed instead of reading as households alone.
     (
         "snapunit",
-        re.compile(r"\b(?:snap|food\s+assistance)\s+unit\b", flags=re.IGNORECASE),
+        re.compile(r"\b(?:snap|food\s+assistance)\s+units?\b", flags=re.IGNORECASE),
     ),
-    ("taxunit", re.compile(r"\b(?:tax|filing)\s+unit\b", flags=re.IGNORECASE)),
-    ("family", re.compile(r"\bfamily\b(?!\s+members?\b)", flags=re.IGNORECASE)),
-    ("spmunit", re.compile(r"\bspm\s+unit\b", flags=re.IGNORECASE)),
+    ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
+    (
+        "family",
+        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
+    ),
+    ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
 _FEDERAL_TAX_HOUSEHOLD_INCOME_TAXUNIT_CONTEXT_PATTERN = re.compile(
     r"\bhousehold\s+income\b[\s\S]{0,240}\b"
@@ -25184,13 +25193,26 @@ _SHARED_STATUTORY_RATE_SECTION_PREFIX_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
-    r"(?:\bhousehold\b(?!\s+members?\b)|\bbudgetary\s+unit\b)"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|\bbudgetary\s+units?\b)"
     r"[\s\S]{0,180}\b(?:each|every|all|no|an?)\s+"
     r"(?:(?:household|budgetary\s+unit)\s+)?(?:members?|participants?)\b"
     r"|"
     r"\b(?:individuals?|persons?|clients?|participants?|recipients?)\b"
     r"[\s\S]{0,80}\b(?:resid(?:e|es|ing)|liv(?:e|es|ing))\s+with\s+"
-    r"(?:(?:a|the)\s+)?household\b",
+    r"(?:(?:a|the)\s+)?household\b"
+    # A bare person noun that opens a sentence or clause and is qualified by
+    # the unit ("Members of households that ...", "Individuals in the
+    # budgetary unit"). Anchored at the start of the text, after sentence
+    # punctuation or after a blank line (not at a wrapped line), optionally
+    # after a quote or a list marker, so "the number of persons in the
+    # household" inside a unit sentence keeps its unit reading.
+    r"|"
+    r"(?:\A|(?<=[.;:!?])\s|\n[ \t]*\n)\s*"
+    # An opening quote or parenthesis, and a list marker: "(1)", "a.", "2)".
+    r"(?:[\"“'‘(]\s*)?(?:(?:\(\w{1,4}\)|\w{1,4}[.)])\s+)?"
+    r"(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
+    r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
@@ -25295,10 +25317,22 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
+# Program names that contain a unit noun but name no unit.
+_UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
+    r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _mask_household_filing_statuses(text: str) -> str:
-    """Hide filing-status phrases without changing classification distances."""
-    return _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(
-        lambda match: " " * len(match.group(0)), text
+    """Hide filing-status phrases and unit-noun program names.
+
+    The replacement keeps classification distances unchanged.
+    """
+    blank = lambda match: " " * len(match.group(0))  # noqa: E731
+    return _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(
+        blank, _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(blank, text)
     )
 
 
@@ -39180,6 +39214,11 @@ class ValidatorPipeline:
                 corpus_citation_path
             ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            sibling_headings=functools.partial(
+                corpus_sibling_headings,
+                corpus_citation_path,
+                self.local_corpus_release,
+            ),
         )
         return completeness
 
