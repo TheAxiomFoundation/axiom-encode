@@ -99,6 +99,80 @@ def test_a_leading_number_that_is_not_the_units_designator_is_not_excluded(
     assert classify(body, heading).status != uc.EXCLUDED
 
 
+@pytest.mark.parametrize(
+    "body, heading",
+    [
+        # the heading shows the number as a value, after its words
+        ("65 Repealed.", "Age 65"),
+        ("2750 Reserved", "Resource limit 2750"),
+        ("10-1-2025 Repealed.", "Repealed 10-1-2025"),
+        # a money amount is not a designator, also when the heading is that amount
+        ("$50 Reserved", "$50"),
+        ("$50 Reserved", "$50 Reserved"),
+        ("2,750 Reserved", "2,750"),
+        ("30% Reserved", "30%"),
+    ],
+)
+def test_a_value_before_the_marker_is_never_a_designator(body, heading):
+    record = classify(body, heading)
+    assert (record.status, record.unit_class) == (uc.ENCODE, None)
+
+
+def test_a_word_with_a_period_is_not_a_lettered_marker():
+    record = uc.classify_unit(
+        "us-xx/manual/agency/strikers/block-1",
+        "Strikers. Repealed.",
+        heading="Strikers. Repealed.",
+    )
+    assert record.status != uc.EXCLUDED
+    # one letter with a period is a marker when the heading opens with it
+    assert classify("B. Reserved", "B. Reserved").status == uc.EXCLUDED
+
+
+@pytest.mark.parametrize(
+    "path", ["tw/statute/x/5", "uk/legislation/x/5", "ca-on/regulation/x/5"]
+)
+def test_a_reserved_marker_is_read_on_a_us_path_only(path):
+    assert uc.classify_unit(path, "Repealed.").status == uc.ENCODE
+    assert uc.classify_unit("us/statute/12/1841/m", "[Repealed]").status == (
+        uc.EXCLUDED
+    )
+
+
+# -- authority_note: a named authority is a known one ----------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Statutory Authority: 7 C.F.R. 273.12 .",
+        "Statutory Authority: Food Stamp Act of 1977, 7 U.S.C. 2011 et seq ; "
+        "7 C.F.R. 271 et seq ; Code of Ala. 1975 , § 38-2-6(17) .",
+        "Statutory Authority: Southeast Region Office, Food and Nutrition Service "
+        "Interpretation; Code of Ala. 1975 , § 38-2-6 .",
+    ],
+)
+def test_an_authority_note_with_known_authorities_is_excluded(line):
+    record = classify("Author: Jane Q. Smith\n" + line, "Notes")
+    assert facts(record) == (uc.EXCLUDED, "authority_note", None)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Statutory Authority: Limit Is Doubled Act of 2025 .",
+        "Statutory Authority: Food Stamp Act of 1977, 7 U.S.C. 2011 ; "
+        "Strikers Are Ineligible Act of 2025 .",
+        "Statutory Authority: Southeast Region Office, Households and Strikers "
+        "and Students Interpretation .",
+        "Statutory Authority: Northern Region Office, Food and Nutrition Service "
+        "Interpretation .",
+    ],
+)
+def test_an_authority_named_in_words_that_is_not_known_is_not_excluded(line):
+    assert classify(line, "Notes").status == uc.ENCODE
+
+
 HEADER = (
     "Georgia Division of Family and Children Services SNAP Policy Manual "
     "Policy Title: {title} Effective Date: May 2024 Chapter: 3600 "
@@ -113,6 +187,70 @@ def test_a_document_header_with_its_own_title_is_excluded():
         "3616 Child Support Deduction | SNAP",
     )
     assert facts(record) == (uc.EXCLUDED, "document_header", None)
+
+
+def test_a_document_header_record_keeps_the_effective_date():
+    heading = "3616 Child Support Deduction | SNAP"
+    body = HEADER.format(title="Child Support Deduction")
+    record = classify(body, heading)
+    assert record.effective_date == "2024-05"
+    assert record.to_dict()["effective_date"] == "2024-05"
+    later = classify(body.replace("May 2024", "October 2025"), heading)
+    assert later.effective_date == "2025-10"
+    # the date is a proof input: a record of another date is another record
+    assert later.proof_inputs_sha256 != record.proof_inputs_sha256
+    assert classify("(Reserved)", "x").to_dict()["effective_date"] is None
+
+
+@pytest.mark.parametrize("date", ["May 3024", "May 0024", "May 1824"])
+def test_a_document_header_without_a_strict_date_is_not_excluded(date):
+    body = HEADER.format(title="Child Support Deduction").replace("May 2024", date)
+    record = classify(body, "3616 Child Support Deduction | SNAP")
+    assert facts(record) == (uc.ENCODE, None, None)
+    assert record.effective_date is None
+    assert uc.header_effective_date(body) is None
+
+
+def test_the_header_date_is_read_from_its_own_field_only():
+    body = HEADER.format(title="Child Support Deduction")
+    assert uc.header_effective_date(body) == "2024-05"
+    assert uc.header_effective_date("Effective Date: May 2024") is None
+    twice = body + " Effective Date: June 2024 Chapter: 3600"
+    assert uc.header_effective_date(twice) is None
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Limit Rises 10/1/2025",  # a date inside the title
+        "Limit Rises in 2025",  # a year
+        "Three Month Time Limit",  # a number word
+        "Double Allotment",
+    ],
+)
+def test_a_document_header_whose_title_prints_a_value_is_not_excluded(title):
+    record = classify(HEADER.format(title=title), f"3616 {title} | SNAP")
+    assert facts(record) == (uc.ENCODE, None, None)
+
+
+@pytest.mark.parametrize(
+    "unit_class, effective",
+    [
+        ("document_header", None),  # the header's date is not optional
+        ("document_header", "May 2024"),
+        ("document_header", "2024-13"),
+        ("reserved_section", "2024-05"),  # no other class has a date
+    ],
+)
+def test_the_effective_date_belongs_to_a_document_header_record(unit_class, effective):
+    with pytest.raises(ValueError):
+        uc.UnitClassification(
+            PATH, "0" * 64, uc.EXCLUDED, unit_class, "r", True, effective_date=effective
+        )
+    with pytest.raises(ValueError):
+        uc.UnitClassification(
+            PATH, "0" * 64, uc.ENCODE, None, "r", True, effective_date="2024-05"
+        )
 
 
 @pytest.mark.parametrize(
@@ -277,6 +415,39 @@ def test_a_title_that_is_not_the_named_heading_is_never_excluded(body):
     assert record.suspected_class == "citation_list"
 
 
+@pytest.mark.parametrize(
+    "item, heading",
+    [
+        # each title is the heading of the unit its designator names
+        ("SI 00835.200 The One-Third Reduction Provision", None),
+        (
+            "SI 09999.001 Trusts established on or after 1/1/2000 are countable "
+            "resources",
+            "POMS SI 09999.001: Trusts established on or after 1/1/2000 are "
+            "countable resources",
+        ),
+        (
+            "SI 09999.002 The resource limit is two thousand dollars",
+            "a. The resource limit is two thousand dollars",
+        ),
+        ("SI 09999.003 Payment in dollars", "POMS SI 09999.003: Payment in dollars"),
+        ("SI 09999.004 Form A5 Diary", "POMS SI 09999.004: Form A5 Diary"),
+    ],
+)
+def test_a_title_that_prints_a_value_is_never_excluded(item, heading):
+    known = dict(RELEASE_HEADINGS)
+    if heading:
+        known[item[:12]] = [heading]
+    record = references("• " + item, headings=lambda key: known.get(key, ()))
+    assert facts(record) == (uc.ENCODE, None, "citation_list")
+    # the same shape without a value is proven
+    known["SI 09999.009"] = ["POMS SI 09999.009: Gift card is income"]
+    plain = references(
+        "• SI 09999.009 Gift card is income", headings=lambda key: known.get(key, ())
+    )
+    assert plain.status == uc.EXCLUDED
+
+
 def test_an_unfound_title_with_a_value_goes_to_encode():
     record = references(
         "• SI 01120.201 Trusts established on or after 1/1/2000 are countable resources"
@@ -307,6 +478,25 @@ def test_a_lead_in_line_does_not_decide_the_class():
     assert references(lead_in + "• SI 01130.601 Accounts are excluded").status != (
         uc.EXCLUDED
     )
+
+
+# -- navigation_list ---------------------------------------------------------------
+
+NAVIGATION = "See the following for more information:\n• Coal\n• Oil\n• Water"
+
+
+def test_a_navigation_list_of_sibling_headings_is_excluded():
+    record = classify(NAVIGATION, "Utility Types", ["Coal", "Oil", "Water", "Wood"])
+    assert facts(record) == (uc.EXCLUDED, "navigation_list", None)
+
+
+@pytest.mark.parametrize(
+    "item", ["Two Month Limit", "Limit Rises 10/1/2025", "Double Allotment"]
+)
+def test_a_navigation_item_that_prints_a_value_is_not_excluded(item):
+    body = NAVIGATION.replace("Oil", item)
+    record = classify(body, "Utility Types", ["Coal", item, "Water"])
+    assert facts(record) == (uc.ENCODE, None, None)
 
 
 # -- reused proof forms -----------------------------------------------------------
@@ -434,6 +624,19 @@ def test_value_signal_is_wide(body):
     assert uc.has_value_signal(body)
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "The allowance is stated in dollars.",
+        "Round to whole cents.",
+        "A dollar amount.",
+    ],
+)
+def test_money_words_are_a_value_signal(body):
+    assert uc.has_value_signal(body)
+    assert classify(body, "Purpose").status == uc.ENCODE
+
+
 def test_text_without_a_value_has_no_value_signal():
     assert not uc.has_value_signal("See the following for more information")
 
@@ -550,31 +753,115 @@ def test_classify_rows_uses_scope_headings_and_bodyless_rows(tmp_path):
             "body": None,
         },
         {
+            "citation_path": "us/manual/ssa/poms/si/01130.601/block-1",
+            "heading": "A. Policy",
+            "body": "A dedicated account is an excluded resource.",
+        },
+        {
             "citation_path": "us/manual/ssa/poms/si/02000.001/block-1",
             "heading": "Other",
             "body": "Other",
         },
     ]
     path = _write(tmp_path, rows)
+    scope = ["us/manual/ssa/poms/si/01130.600", "us/manual/ssa/poms/si/01130.601"]
     records = uc.classify_rows(
         list(uc.read_provision_rows([path])),
-        scope_prefixes=["us/manual/ssa/poms/si/01130.600"],
+        scope_prefixes=scope,
         headings=uc.read_headings([path]),
     )
     assert [(r.citation_path.rsplit("/", 1)[1], r.status) for r in records] == [
         ("block-14", uc.EXCLUDED),
         ("block-2", uc.ENCODE),
+        ("block-1", uc.ENCODE),
     ]
     summary = uc.summarize(records)
-    assert summary["units"] == 2
+    assert summary["units"] == 3
     assert summary["excluded_by_class"] == {"reference_list": 1}
     assert summary["needs_decision_by_suspected_class"] == {}
     # without the bodyless row's heading there is no proof
     unproven = uc.classify_rows(
         list(uc.read_provision_rows([path])),
-        scope_prefixes=["us/manual/ssa/poms/si/01130.600"],
+        scope_prefixes=scope,
     )
     assert unproven[0].status == uc.NEEDS_DECISION
+
+
+def _reference_rows(
+    *, named_body, named_heading="POMS SI 01130.601: Dedicated accounts"
+):
+    return [
+        uc.CorpusRow(
+            "us/manual/ssa/poms/si/01130.600/block-14",
+            "E. References",
+            "• SI 01130.601 Dedicated accounts",
+        ),
+        *(
+            [
+                uc.CorpusRow(
+                    "us/manual/ssa/poms/si/01130.601/block-1", "A. Policy", named_body
+                )
+            ]
+            if named_body
+            else []
+        ),
+    ], {"us/manual/ssa/poms/si/01130.601": named_heading}
+
+
+def test_a_pointer_to_a_unit_without_body_text_is_not_excluded():
+    rows, headings = _reference_rows(named_body="A dedicated account is excluded.")
+    assert uc.classify_rows(rows, headings=headings)[0].status == uc.EXCLUDED
+    # the release holds the heading of the named section and no text under it
+    rows, headings = _reference_rows(named_body=None)
+    record = uc.classify_rows(rows, headings=headings)[0]
+    assert facts(record) == (uc.NEEDS_DECISION, None, "citation_list")
+
+
+def test_a_title_proven_by_a_unit_heading_needs_that_unit_to_have_text():
+    section = "us/manual/ssa/poms/si/01130.601"
+    references_row = uc.CorpusRow(
+        "us/manual/ssa/poms/si/01130.600/block-14",
+        "E. References",
+        "• SI 01130.601 Dedicated accounts",
+    )
+    other = uc.CorpusRow(f"{section}/block-2", "B. Procedure", "Verify the account.")
+    headings = {section: "POMS SI 01130.601: Accounts"}
+    named = uc.CorpusRow(
+        f"{section}/block-1", "A. Dedicated accounts", "The account is excluded."
+    )
+    proven = uc.classify_rows([references_row, named, other], headings=headings)
+    assert proven[0].status == uc.EXCLUDED
+    # the unit whose heading is the title has no text; its section has
+    bodyless = {**headings, f"{section}/block-1": "A. Dedicated accounts"}
+    record = uc.classify_rows([references_row, other], headings=bodyless)[0]
+    assert facts(record) == (uc.NEEDS_DECISION, None, "citation_list")
+
+
+def test_a_pointer_to_a_unit_outside_the_scope_is_not_excluded():
+    rows, headings = _reference_rows(named_body="A dedicated account is excluded.")
+    both = ["us/manual/ssa/poms/si/01130.600", "us/manual/ssa/poms/si/01130.601"]
+    assert (
+        uc.classify_rows(rows, scope_prefixes=both, headings=headings)[0].status
+        == uc.EXCLUDED
+    )
+    # the named section gets no record in this document: no proof
+    record = uc.classify_rows(rows, scope_prefixes=both[:1], headings=headings)[0]
+    assert facts(record) == (uc.NEEDS_DECISION, None, "citation_list")
+
+
+def test_a_navigation_item_must_name_a_sibling_in_scope():
+    parent = "us-xx/manual/agency/handbook/utilities"
+    rows = [
+        uc.CorpusRow(f"{parent}/block-1", "Utility Types", NAVIGATION),
+        uc.CorpusRow(f"{parent}/block-2", "Coal", "Coal is an allowable expense."),
+        uc.CorpusRow(f"{parent}/block-3", "Oil", "Oil is an allowable expense."),
+        uc.CorpusRow(f"{parent}/block-4", "Water", "Water is an allowable expense."),
+    ]
+    assert uc.classify_rows(rows)[0].status == uc.EXCLUDED
+    assert uc.classify_rows(rows, scope_prefixes=[parent])[0].status == uc.EXCLUDED
+    # only the list itself is in scope: its siblings get no record here
+    alone = uc.classify_rows(rows, scope_prefixes=[f"{parent}/block-1"])
+    assert [record.status for record in alone] == [uc.ENCODE]
 
 
 def test_summary_never_counts_a_decision_as_a_class():

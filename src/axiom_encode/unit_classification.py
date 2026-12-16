@@ -34,6 +34,23 @@ Two things are deliberately NOT structural proofs here:
   order) of the unit that its designator names. A title that is not found
   can restate a rule, so the unit goes to a decision or to ``encode``.
 
+Three more limits hold for every structural class:
+
+- A title that prints a value (a digit, a number word, a money or rate
+  mark) is never furniture: a reference list, a navigation list or a
+  document header with such a title is not excluded.
+- A pointer is furniture only when the unit it names is in the release with
+  body text and inside the scope of the classified documents, so that the
+  named unit gets a record of its own.
+- A document header is excluded only with its effective date parsed into
+  the record (``effective_date``): the header is often the only statement
+  of the date from which the other units of the document apply.
+
+A reserved or repealed marker is read on a US citation path only, like the
+reused forms. Its limit: a heading that opens with a number is taken as the
+unit's designator, so ``65 Repealed.`` under a heading ``65 ...`` is a
+marker; a number anywhere else in the heading is not a designator.
+
 A record binds the unit's citation path, the sha256 of its body text, the
 sha256 of its heading, the sha256 of the release headings that the proof
 read, and :data:`RULES_VERSION`. A change of the text, of a heading the
@@ -62,8 +79,10 @@ from axiom_encode.harness.non_computational import (
     _DESIGNATOR_TITLE_SEPARATOR,
     _DESIGNATORS,
     _GEORGIA_HEADER,
+    _MONTH,
     _REFERENCE_LEAD_IN,
     _TITLE,
+    _is_us_citation_path,
     _lines,
     _ordered_title_words,
     prove_non_computational,
@@ -71,7 +90,7 @@ from axiom_encode.harness.non_computational import (
 
 SCHEMA = "axiom-encode/unit-classification/v1"
 #: Version of the rules in this file. A record made by other rules is void.
-RULES_VERSION = "2"
+RULES_VERSION = "3"
 
 ENCODE = "encode"
 EXCLUDED = "excluded"
@@ -131,6 +150,8 @@ class UnitClassification:
     suspected_class: str | None = None
     heading_sha256: str | None = None
     proof_inputs_sha256: str | None = None
+    #: ``YYYY-MM`` of a document header; set for that class and no other.
+    effective_date: str | None = None
 
     def __post_init__(self) -> None:
         if self.status == EXCLUDED:
@@ -140,6 +161,10 @@ class UnitClassification:
                 )
             if self.suspected_class is not None:
                 raise ValueError("an excluded unit has no suspected class")
+            if self.unit_class == "document_header" and not (
+                self.effective_date and _YEAR_MONTH.fullmatch(self.effective_date)
+            ):
+                raise ValueError("a document header record keeps its effective date")
         elif self.status in (ENCODE, NEEDS_DECISION):
             if self.unit_class is not None:
                 raise ValueError(f"{self.status} carries no class")
@@ -149,6 +174,8 @@ class UnitClassification:
                 raise ValueError("needs_decision names a judgment class")
         else:
             raise ValueError(f"unknown status {self.status!r}")
+        if self.effective_date is not None and self.unit_class != "document_header":
+            raise ValueError("only a document header record has an effective date")
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -164,7 +191,11 @@ class UnitClassification:
             "value_signal": self.value_signal,
             "suspected_class": self.suspected_class,
             "items": self.items,
+            "effective_date": self.effective_date,
         }
+
+
+_YEAR_MONTH = re.compile(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])")
 
 
 def source_sha256(body: str) -> str:
@@ -260,19 +291,33 @@ def _designator_key(token: str) -> str:
     return token.strip("\u00a7().[]:").casefold()
 
 
+def _heading_lead_designators(heading: str) -> list[str]:
+    """The designators a heading opens with, before its first word."""
+
+    lead: list[str] = []
+    for part in heading.split():
+        if not _is_designator(part):
+            break
+        lead.append(_designator_key(part))
+    return lead
+
+
 def _names_this_unit(token: str, citation_path: str, heading: str | None) -> bool:
     """Whether a leading designator is the unit's own, per the release.
 
-    It is a token of the unit's corpus heading, or it stands in the unit's
-    citation path between separators (``452-2`` in ``.../452-452-2-.../``,
-    ``1435`` in ``.../keesm1435/``). A number that the release does not hold
-    for this unit is not a designator: it can be a value.
+    It is one of the designators that the unit's corpus heading opens with
+    (``605-3`` and ``A.`` in ``605-3 A. Reserved``), or it stands in the
+    unit's citation path between separators (``452-2`` in
+    ``.../452-452-2-.../``, ``1435`` in ``.../keesm1435/``). A number that
+    the release does not hold for this unit in one of these two places is
+    not a designator: it can be a value (``65`` in ``Age 65``, ``2750`` in
+    ``Resource limit 2750``, a date after the heading's words).
     """
 
     key = _designator_key(token)
     if not key:
         return False
-    if heading and key in {_designator_key(part) for part in heading.split()}:
+    if heading and key in _heading_lead_designators(heading):
         return True
     before = r"(?<![0-9])" if key[0].isdigit() else r"(?<![0-9a-z])"
     return (
@@ -288,9 +333,12 @@ def _reserved_section(body: str, citation_path: str, heading: str | None) -> int
     else, and each designator must be the unit's own in the release. A
     heading in words before the marker (``Strikers are ineligible:
     Repealed.``) is not a designator, so that text has no proof: the words
-    stay visible to an encode or a decision.
+    stay visible to an encode or a decision. Read on a US citation path
+    only: the marker words are English.
     """
 
+    if not _is_us_citation_path(citation_path):
+        return 0
     tokens = _normalized(body).split(" ")
     lead = 0
     while lead < len(tokens) - 1 and _is_designator(tokens[lead]):
@@ -320,6 +368,77 @@ def _header_title_is_the_heading(body: str, heading: str | None) -> bool:
         words[start : start + len(title)] == title
         for start in range(len(words) - len(title) + 1)
     )
+
+
+_MONTH_NUMBER = {
+    name: number
+    for number, name in enumerate(
+        (
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ),
+        start=1,
+    )
+}
+_HEADER_EFFECTIVE_DATE = re.compile(
+    rf" Effective Date: (?P<month>{_MONTH}) (?P<year>(?:19|20)\d{{2}}) Chapter: "
+)
+
+
+def header_effective_date(body: str) -> str | None:
+    """``YYYY-MM`` of a document header's one effective date, or ``None``.
+
+    Strict: the header's own field, a month name and a four-digit year of
+    this or the last century, exactly once.
+    """
+
+    found = _HEADER_EFFECTIVE_DATE.findall(_normalized(body))
+    if len(found) != 1:
+        return None
+    month, year = found[0]
+    return f"{year}-{_MONTH_NUMBER[month]:02d}"
+
+
+def _header_title(body: str) -> str | None:
+    match = _GEORGIA_HEADER.fullmatch(_normalized(body))
+    return match.group("title") if match is not None else None
+
+
+# An authority note may name a statute or an agency interpretation in words.
+# Words are accepted only from these closed tables: a name that is not here
+# can state anything (``Limit Is Doubled Act of 2025``).
+_NAMED_AUTHORITY = re.compile(
+    r"(?:[A-Z][a-z]+[ ]){1,4}Act[ ]of[ ]\d{4}"
+    r"|(?:[A-Z][a-z]+[ ]){1,3}Office,[ ](?:[A-Z][a-z]+[ ]|and[ ]){1,6}Interpretation"
+)
+_KNOWN_ACTS = frozenset({"Food Stamp Act of 1977", "Food and Nutrition Act of 2008"})
+_KNOWN_INTERPRETATION = re.compile(
+    r"(?:Northeast|Mid-Atlantic|Southeast|Midwest|Southwest|Mountain Plains|Western)"
+    r" Region Office, Food and Nutrition Service Interpretation"
+)
+
+
+def _authority_names_are_known(body: str) -> bool:
+    """Whether every authority that the note names in words is a known one."""
+
+    for line in body.splitlines():
+        line = _normalized(line)
+        if not line.startswith("Statutory Authority: "):
+            continue
+        for name in _NAMED_AUTHORITY.findall(line):
+            if name not in _KNOWN_ACTS and not _KNOWN_INTERPRETATION.fullmatch(name):
+                return False
+    return True
 
 
 # One reference item: titles first, each with its designators; or designators
@@ -392,8 +511,11 @@ def reference_titles_proof(
     """The proof that every title of a reference list is a release heading.
 
     Each title must be the corpus heading, or its leading words in order, of
-    a unit that one of its own designators names. An item of designators
-    alone has no title to prove. Returns the item count and the headings
+    a unit that one of its own designators names, and ``reference_headings``
+    gives only headings of units that are in the release with body text and
+    in scope (see :func:`manual_reference_headings`). A title that prints a
+    value is never proven. An item of designators alone has no title to
+    prove. Returns the item count and the headings
     read (for the record), or ``None`` when any title is not found: a title
     that the release does not hold can restate a rule.
     """
@@ -417,6 +539,8 @@ def reference_titles_proof(
                 return None
             words = _ordered_title_words(title)
             if not words:
+                return None
+            if has_value_signal(title):
                 return None
             found = False
             for designator in designators:
@@ -562,7 +686,10 @@ def classify_unit(
 
     ``reference_headings`` maps a manual designator (``SI 00830.500``) to the
     release headings of that section and of its units; a reference list is
-    proven only through it.
+    proven only through it. ``sibling_headings`` and ``reference_headings``
+    must hold only units that are in the release with body text and inside
+    the scope of the classified documents: :func:`classify_rows` builds both
+    that way.
     """
 
     digest = source_sha256(body)
@@ -571,7 +698,16 @@ def classify_unit(
     readable = is_readable(body) and (heading is None or is_readable(heading))
     siblings = sorted(sibling_headings or ())
 
-    def record(status, unit_class, reason, *, items=0, suspected=None, inputs=None):
+    def record(
+        status,
+        unit_class,
+        reason,
+        *,
+        items=0,
+        suspected=None,
+        inputs=None,
+        effective=None,
+    ):
         return UnitClassification(
             citation_path,
             digest,
@@ -583,6 +719,7 @@ def classify_unit(
             suspected,
             heading_digest,
             _sha256_json(inputs) if inputs is not None else None,
+            effective,
         )
 
     if readable:
@@ -602,13 +739,14 @@ def classify_unit(
                     items=titles[0],
                     inputs={"heading": heading, "reference_headings": titles[1]},
                 )
-            # A title that the release does not hold can restate a rule.
+            # A title that the release does not hold, or that prints a
+            # value, can restate a rule.
             if has_value_signal(_without_designators(body)):
                 return record(
                     ENCODE,
                     None,
-                    "A reference title is not a heading of the release and "
-                    "prints a value: encode.",
+                    "A reference title is not proven as the heading of the unit "
+                    "it names, and the unit prints a value: encode.",
                     suspected="citation_list",
                 )
             return record(
@@ -624,13 +762,34 @@ def classify_unit(
             and not _header_title_is_the_heading(body, heading)
         ):
             proof = None
+        effective = None
+        if proof is not None and proof.kind == "document_header":
+            # The header is the statement of the document's effective date:
+            # no parsed date in the record, no exclusion. A title that
+            # prints a value is not furniture either.
+            effective = header_effective_date(body)
+            if effective is None or has_value_signal(_header_title(body) or ""):
+                proof = None
+        if proof is not None and proof.kind == "navigation_list" and value:
+            # A pointer whose title prints a value is not furniture.
+            proof = None
+        if (
+            proof is not None
+            and proof.kind == "authority_note"
+            and not _authority_names_are_known(body)
+        ):
+            proof = None
         if proof is not None and proof.kind in STRUCTURAL_CLASSES:
+            inputs = {"heading": heading, "sibling_headings": siblings}
+            if effective is not None:
+                inputs["effective_date"] = effective
             return record(
                 EXCLUDED,
                 proof.kind,
                 _REASONS[proof.kind],
                 items=proof.items,
-                inputs={"heading": heading, "sibling_headings": siblings},
+                inputs=inputs,
+                effective=effective,
             )
         if _reserved_section(body, citation_path, heading):
             return record(
@@ -714,12 +873,21 @@ def _parent(citation_path: str) -> str:
     return citation_path.rsplit("/", 1)[0] if "/" in citation_path else ""
 
 
-def manual_reference_headings(headings: Mapping[str, str]) -> ReferenceHeadings:
-    """Headings of an SSA POMS section and of its units, by designator."""
+def manual_reference_headings(
+    headings: Mapping[str, str], *, names_a_unit: Callable[[str], bool]
+) -> ReferenceHeadings:
+    """Headings of an SSA POMS section and of its units, by designator.
+
+    ``names_a_unit`` says whether a citation path is a unit that a pointer
+    may name: in the release with body text (its own or of a unit under it)
+    and inside the scope of the classified documents. A heading of any other
+    row proves no title.
+    """
 
     children: dict[str, list[str]] = {}
     for citation_path, heading in headings.items():
-        children.setdefault(_parent(citation_path), []).append(heading)
+        if names_a_unit(citation_path):
+            children.setdefault(_parent(citation_path), []).append(heading)
 
     def lookup(designator: str) -> Sequence[str]:
         match = _SECTION_OF_DESIGNATOR.fullmatch(designator)
@@ -729,7 +897,7 @@ def manual_reference_headings(headings: Mapping[str, str]) -> ReferenceHeadings:
             f"us/manual/ssa/poms/{match.group('part').lower()}/{match.group('section')}"
         )
         found = list(children.get(path, ()))
-        if path in headings:
+        if path in headings and names_a_unit(path):
             found.append(headings[path])
         return found
 
@@ -747,7 +915,9 @@ def classify_rows(
     Sibling headings are the headings of the other rows under the same parent
     path in the same row set. ``headings`` holds the heading of every row of
     the release, also of rows without a body; a reference list is proven
-    against it. Two rows with one citation path and different text have no
+    against the headings of units that have body text and are in scope, and
+    a navigation list against sibling rows in scope (every row here has a
+    body). Two rows with one citation path and different text have no
     single record: that is refused. An exact duplicate is read once.
     """
 
@@ -768,7 +938,6 @@ def classify_rows(
     for row in rows:
         if row.heading:
             known.setdefault(row.citation_path, row.heading)
-    lookup = manual_reference_headings(known)
 
     def in_scope(citation_path: str) -> bool:
         if not scope_prefixes:
@@ -778,6 +947,19 @@ def classify_rows(
             for prefix in scope_prefixes
         )
 
+    # A path has text when a row with a body is at it or under it.
+    with_text: set[str] = set()
+    for row in rows:
+        path = row.citation_path
+        while path and path not in with_text:
+            with_text.add(path)
+            path = _parent(path)
+
+    def names_a_unit(citation_path: str) -> bool:
+        return citation_path in with_text and in_scope(citation_path)
+
+    lookup = manual_reference_headings(known, names_a_unit=names_a_unit)
+
     result: list[UnitClassification] = []
     for row in rows:
         if not in_scope(row.citation_path):
@@ -785,7 +967,9 @@ def classify_rows(
         siblings = [
             other.heading
             for other in by_parent[_parent(row.citation_path)]
-            if other.citation_path != row.citation_path and other.heading
+            if other.citation_path != row.citation_path
+            and other.heading
+            and in_scope(other.citation_path)
         ]
         result.append(
             classify_unit(
