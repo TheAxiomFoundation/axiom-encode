@@ -33,28 +33,59 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   appended in listed order. A module without a record gets one with the fixed
   status `plural_citation_history` and a fixed rationale. A singular citation
   beside the plural list is admitted only when it equals the first listed
-  path. A list with one unique ancestor keeps the v1 rule. The indentless
-  block list (`    - path`) is admitted as well as the indented one.
+  path. The indentless block list (`    - path`) is admitted as well as the
+  indented one.
+- A list with one path that is the ancestor of every other listed path takes
+  that ancestor as its `corpus_citation_path`, as under v1. Under v3 the child
+  paths are kept in `checked_paths` by the same rules. V1 and v2 drop them
+  when the module has no record.
+- A list without such an ancestor spans units. V3 then requires that the
+  first listed path is a unit that the module's own rules cite: at least one
+  `corpus_citation_path` binding under `rules` must equal it. A module whose
+  rules cite no unit, or cite only other listed units, is refused. Its primary
+  citation needs a reviewed decision; the tool does not choose one. The
+  receipt records the units that the rules cite (`rule_cited_paths`).
 - V3 refuses to remove a `values` history that the module does not restate:
   each removed entry must name exactly one `kind: parameter` rule of the same
-  module, and one version of that rule must state the same value. A table
-  compares as a whole. V1 and v2 keep their behaviour and only record the
-  removed history.
-- V3 states the neutrality proof twice: the whole document must equal the
-  expected structure, and everything outside `module.source_verification`
-  must equal the base.
-- On the signed path, the new primary path of each migrated plural list must
-  resolve in the bound corpus release, or the command refuses.
+  module. A removed entry carries no date, so it is compared with the latest
+  version of that rule only (the one greatest `effective_from`). An earlier
+  version never satisfies the proof. A table compares as a whole. A number
+  matches only a number or a formula that is one ASCII numeric literal; a
+  null never matches. The receipt records the matched date for each entry
+  (`removed_values_versions`). A `values` block that contains a comment or a
+  `#` character is refused.
+- V1 and v2 remove a `values` history with no proof: they record the removed
+  mapping and its text in the receipt and compare nothing with the module's
+  rules. Use v3 for every new plan. V1 and v2 stay accepted so that landed
+  receipts replay.
+- V3 states the neutrality proof twice, by two methods that share no parsed
+  object. First, the constructed document must equal the expected structure.
+  Second, both byte strings are composed again as YAML nodes, and every node
+  outside `module.source_verification` must have the same tags, order and
+  scalar text as the base.
+- On the signed path, each primary path that v3 promotes from a plural list
+  must be its own exact row in the bound corpus release. The resolver's
+  parent-row lookup is off: a path that only a parent row contains is
+  refused. The receipt records the release (name, content digest, selector
+  digest) and, for each promoted primary, the resolved path, the row id and
+  the stored body digest (`corpus_binding`). A replay has no corpus, so the
+  guard checks the shape and coverage of this record and that it is present;
+  the receipt identity and the signed manifests bind its bytes. A dry run has
+  no corpus and writes `corpus_binding: null`; the guard refuses a signed
+  manifest that binds such a receipt.
 
 The v3 schema is `axiom-encode/retired-source-metadata-migration-plan/v3`; its
-receipt uses `axiom-encode/retired-source-metadata-migration-receipt/v3` and
-records `added_checked_paths` and `created_upstream_source_check` for each
-primary. V1 and v2 receipts replay unchanged.
+receipt uses `axiom-encode/retired-source-metadata-migration-receipt/v3`. The
+receipt has the top-level field `corpus_binding` and records
+`added_checked_paths`, `created_upstream_source_check`,
+`removed_values_versions` and `rule_cited_paths` for each primary. V1 and v2
+receipts replay unchanged.
 
 Still refused under v3: a plural list with a `source_sha256` (the aggregate
 identity is ambiguous), repeated or non-canonical listed paths, a flow-style
-or commented `checked_paths` list, and a record that is not exactly `status`,
-`checked_paths` and `rationale`.
+`checked_paths` list, a `checked_paths` list with a comment after any item or
+a comment or blank line between two items, and a record that is not exactly
+`status`, `checked_paths` and `rationale` with string status and rationale.
 
 ## Owner states (plan v3)
 
