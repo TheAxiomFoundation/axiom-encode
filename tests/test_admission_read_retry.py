@@ -560,3 +560,70 @@ def _read_all(raw):
     response = http.client.HTTPResponse(_Wire(raw), method="GET")
     response.begin()
     return response.read(admission._RETRY_ERROR_BODY_BYTES)
+
+
+# --- the short retry to a stated reset needs a usable clock -------------------
+
+
+def _near_reset(date_offset, reset_in=20):
+    """A primary-limit answer whose reset is ``reset_in`` after its ``Date``;
+    the ``Date`` differs from the local clock by ``date_offset``."""
+    server_now = NOW + date_offset
+    return http_error(
+        403,
+        "rate limit exceeded",
+        {
+            "Date": email.utils.formatdate(server_now, usegmt=True),
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": str(int(server_now) + reset_in),
+        },
+        LIMIT_BODY,
+    )
+
+
+@pytest.mark.parametrize("date_offset", [-300, -60, 0, 60, 300])
+def test_a_near_reset_is_retried_when_the_answer_date_fits_the_clock(
+    monkeypatch, date_offset
+):
+    world = World(monkeypatch, [_near_reset(date_offset), Response([1])])
+    assert admission.github_json(PATH) == [1]
+    assert world.sleeps == [23.0]
+
+
+@pytest.mark.parametrize("date_offset", [-7200, -1800, -301, 301, 1800, 7200])
+def test_a_near_reset_is_not_retried_when_the_answer_date_does_not_fit(
+    monkeypatch, capsys, date_offset
+):
+    """Review nit: the wait of the short retry is the distance from the
+    answer's ``Date`` to its reset. With a ``Date`` that disagrees with the
+    runner clock that distance says nothing about the true window: no wait
+    is computed and the read fails closed."""
+    world = World(monkeypatch, [_near_reset(date_offset), Response({"never": 1})])
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        admission.github_json(PATH)
+    assert caught.value.code == 403
+    assert world.sleeps == [] and len(world.requests) == 1
+    assert "Date does not fit the local clock" in capsys.readouterr().err
+
+
+def test_a_retry_after_wait_does_not_depend_on_the_answer_date(monkeypatch):
+    """``Retry-After`` is a duration: the clock rule does not apply to it."""
+    error = http_error(
+        429,
+        "Too Many Requests",
+        {"Retry-After": "7", "Date": email.utils.formatdate(NOW - 7200, usegmt=True)},
+    )
+    world = World(monkeypatch, [error, Response([1])])
+    assert admission.github_json(PATH) == [1]
+    assert world.sleeps == [7.0]
+
+
+def test_a_backoff_does_not_depend_on_the_answer_date(monkeypatch):
+    error = http_error(
+        503,
+        "Service Unavailable",
+        {"Date": email.utils.formatdate(NOW - 7200, usegmt=True)},
+    )
+    world = World(monkeypatch, [error, Response([1])])
+    assert admission.github_json(PATH) == [1]
+    assert world.sleeps == [2.0]

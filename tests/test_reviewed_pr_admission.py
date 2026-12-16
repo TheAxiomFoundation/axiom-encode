@@ -2124,19 +2124,144 @@ def _budget_left(start, *, reset_in=1800):
     return headers_for
 
 
-def test_the_reads_after_the_preflight_are_24_plus_2k():
-    """1 review-record read, the provisioner's admission, three revalidations."""
+def test_the_reads_after_the_preflight_are_23_plus_2k_and_one_for_records():
+    """The provisioner's admission and three revalidations; one more read
+    when the run reads its review records."""
+    after = admission_module.reads_after_preflight
     for units in range(1, admission_module.MAX_PROMOTION_UNITS + 1):
-        after = admission_module.reads_after_preflight(units)
-        assert after == 1 + (11 + 2 * units) + 3 * 4 == 24 + 2 * units
+        assert after(units, review_records=False) == (11 + 2 * units) + 3 * 4
+        assert after(units, review_records=False) == 23 + 2 * units
+        assert after(units, review_records=True) == 24 + 2 * units
         # With the preflight admission: the reads of one whole run.
-        assert (11 + 2 * units) + after == 35 + 4 * units
+        assert (11 + 2 * units) + after(units, review_records=False) == 34 + 4 * units
+        assert (11 + 2 * units) + after(units, review_records=True) == 35 + 4 * units
     assert 35 + 4 * admission_module.MAX_PROMOTION_UNITS == 59
     assert 59 <= admission_module.ANONYMOUS_REQUESTS_PER_HOUR
     assert 35 + 4 * (admission_module.MAX_PROMOTION_UNITS + 1) > 60
     for bad in (0, -1, True, "1", 1.0, None):
         with pytest.raises(AdmissionError, match="unit count"):
-            admission_module.reads_after_preflight(bad)
+            after(bad, review_records=True)
+    for bad in (None, 1, 0, "true", "yes"):
+        with pytest.raises(AdmissionError, match="review-record mode"):
+            after(1, review_records=bad)
+    with pytest.raises(TypeError):
+        after(1)
+
+
+@pytest.mark.parametrize(
+    "records, left, waits",
+    [
+        # No review records: the rest of a one-unit job takes 25 reads.
+        (False, 25, False),
+        (False, 24, True),
+        # With review records it takes 26.
+        (True, 26, False),
+        (True, 25, True),
+    ],
+)
+def test_the_reserve_is_exact_for_the_mode_of_the_run(
+    api, monkeypatch, records, left, waits
+):
+    """Review nit: the reserve counted the review-record read also for a run
+    that reads no review records, so 25 left at one unit waited an hour for
+    nothing."""
+    reserve = admission_module.reads_after_preflight(1, review_records=records)
+    # Read i leaves ``left + 12 - i``: the last read (i = 12) leaves ``left``.
+    world = _BudgetWorld(api, monkeypatch, _budget_left(left + 12))
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=reserve)
+    assert world.sleeps == ([1810.0] if waits else [])
+
+
+def _budget_at(world, left, *, reset_in=1800, date_offset=None):
+    """Every answer: ``left`` requests, a reset ``reset_in`` after the clock
+    of the world at that read, and (optionally) a ``Date`` that differs from
+    that clock by ``date_offset`` seconds."""
+    import email.utils
+
+    def headers_for(index):
+        headers = {
+            "X-RateLimit-Remaining": str(left),
+            "X-RateLimit-Reset": str(int(world.clock) + reset_in),
+        }
+        if date_offset is not None:
+            headers["Date"] = email.utils.formatdate(
+                world.clock + date_offset, usegmt=True
+            )
+        return headers
+
+    world.headers_for = headers_for
+    return world
+
+
+def test_after_a_reset_wait_a_low_budget_gets_no_second_wait(api, monkeypatch):
+    """The preflight waited for a used-up budget. The pass after the wait
+    passes, its last read leaves too little, and the reset it states is
+    near and waitable: the one wait of the process is used, so no second
+    wait starts and the pass is the admission."""
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    world = _budget_at(_BudgetWorld(api, monkeypatch, None, limited={3}), 3)
+    assert (
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+        == expected
+    )
+    assert world.sleeps == [3010.0]
+    assert len(world.requests) == 4 + VERIFY_READS
+    assert admission_module._reset_waits.started == 1
+
+
+def test_after_a_reserve_wait_a_budget_that_is_still_low_is_used(api, monkeypatch):
+    """The reserve wait was taken; the pass after it leaves too little again
+    (other users of the address), with a new reset that could be waited for.
+    No second wait: the later pass is the admission."""
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    world = _budget_at(_BudgetWorld(api, monkeypatch, None), 3)
+    assert (
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+        == expected
+    )
+    assert world.sleeps == [1810.0]
+    assert len(world.requests) == 2 * VERIFY_READS
+    assert admission_module._reset_waits.started == 1
+
+
+@pytest.mark.parametrize("date_offset", [-300, -60, 0, 60, 300])
+def test_the_reserve_wait_is_taken_when_the_answer_date_fits_the_clock(
+    api, monkeypatch, date_offset
+):
+    world = _budget_at(_BudgetWorld(api, monkeypatch, None), 3, date_offset=date_offset)
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert world.sleeps == [1810.0]
+
+
+@pytest.mark.parametrize("date_offset", [-7200, -1800, -301, 301, 1800, 7200])
+def test_the_reserve_wait_is_not_taken_when_the_answer_date_does_not_fit(
+    api, monkeypatch, date_offset
+):
+    """Review nit: the same clock rule as for a refused read. The reset is a
+    time of the server's clock; when that clock disagrees with the runner
+    clock by more than 300 seconds, no wait is computed."""
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    world = _budget_at(_BudgetWorld(api, monkeypatch, None), 3, date_offset=date_offset)
+    assert (
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+        == expected
+    )
+    assert world.sleeps == [] and len(world.requests) == VERIFY_READS
+    assert admission_module._reset_waits.started == 0
+
+
+@pytest.mark.parametrize("date", ["not a date", "Wed, 21 Oct 2037 07:28:00", ""])
+def test_a_reserve_answer_without_a_usable_date_is_measured_by_the_local_clock(
+    api, monkeypatch, date
+):
+    world = _BudgetWorld(api, monkeypatch, None)
+    world.headers_for = lambda index: {
+        "X-RateLimit-Remaining": "3",
+        "X-RateLimit-Reset": str(int(world.clock) + 1800),
+        "Date": date,
+    }
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert world.sleeps == [1810.0]
 
 
 def test_a_preflight_with_too_little_budget_left_waits_and_reads_again(
@@ -2147,7 +2272,7 @@ def test_a_preflight_with_too_little_budget_left_waits_and_reads_again(
     expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
     # Read i leaves 37 - i: the last read (i = 12) leaves 25.
     world = _BudgetWorld(api, monkeypatch, _budget_left(37))
-    reserve = admission_module.reads_after_preflight(1)
+    reserve = admission_module.reads_after_preflight(1, review_records=True)
     assert reserve == 26
     assert (
         verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=reserve)
@@ -2291,7 +2416,7 @@ def test_a_fetch_of_the_caller_gives_no_budget_to_reserve_on(api, monkeypatch):
     decision that reads through another fetch."""
     world = _BudgetWorld(api, monkeypatch, _budget_left(13))
     verify_reviewed_pr(SELECTOR)
-    assert admission_module._read_budget.last == (1, 1_765_001_800)
+    assert admission_module._read_budget.last == (1, 1_765_001_800, None)
     verify_reviewed_pr(
         SELECTOR, fetch=api.__getitem__, may_wait_for_reset=True, reserve_reads=26
     )

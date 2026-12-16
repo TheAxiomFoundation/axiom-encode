@@ -145,7 +145,10 @@ def main():
             reserve_reads=admission.reads_after_preflight(
                 len(selector.unit_selectors())
                 if isinstance(selector, admission.BatchPromotionSelector)
-                else 1
+                else 1,
+                # The same parsed value the review-record switch step reads.
+                review_records=transaction.get("promotion_review_record_required")
+                is True,
             ),
         )
         with args.selector.open("x") as stream:

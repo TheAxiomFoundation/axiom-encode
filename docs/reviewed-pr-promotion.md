@@ -318,7 +318,8 @@ signing key, and none after a signed commit exists.
   still waited for.
 - The answer's clock must be usable. A `Date` more than 300 seconds from the
   runner clock, or a reset more than 300 seconds before the answer's `Date`,
-  fails at once: no wait is computed from such an answer.
+  fails at once: no wait is computed from such an answer. The `Date` rule
+  also holds for the short retry to a near reset: that read is not retried.
 - One process waits for the reset once. After that wait, every primary-limit
   answer in the process fails at once, also when its reset is near.
 - After the wait the read is not repeated in place. All reads of the admission
@@ -328,11 +329,16 @@ signing key, and none after a signed commit exists.
   during the wait (a moved head or main, a closed pull request, a veto, an
   ended run) is refused by the same rules as without a wait.
 - The preflight also waits before the budget is used up. When its admission
-  passed but its last read left fewer than `24 + 2k` requests (the reads the
-  rest of the job takes: 1 review-record read, `11 + 2k` of the provisioner,
-  12 of three revalidations), it waits for the stated reset, as the one wait
-  of the job, and takes its admission again. The budget numbers decide only
-  whether to wait; the admission is decided by reads taken after the wait.
+  passed but its last read left fewer requests than the rest of the job takes
+  (`11 + 2k` of the provisioner and 12 of three revalidations: `23 + 2k`;
+  `24 + 2k` when the run reads its review records), it waits for the stated
+  reset, as the one wait of the job, and takes its admission again. The
+  budget numbers decide only whether to wait; the admission is decided by
+  reads taken after the wait. The remaining count describes one runner
+  address at one moment, and other users of that address spend it too: the
+  reserve is advice for when to wait, not a promise that the later reads
+  succeed. The same clock rule holds: when the `Date` of that last answer is
+  more than 300 seconds from the runner clock, the preflight does not wait.
 - No credential is sent, before or after the wait.
 - One decision is open at a time in a process. A second one, on another
   thread or in another loaded copy of the file, is refused.

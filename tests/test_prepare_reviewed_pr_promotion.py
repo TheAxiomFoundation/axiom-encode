@@ -126,7 +126,8 @@ def dispatch():
     }
 
 
-def test_prepare_derives_only_selector(script, monkeypatch, tmp_path):
+@pytest.mark.parametrize("records", [False, True])
+def test_prepare_derives_only_selector(script, monkeypatch, tmp_path, records):
     calls, switches = [], []
 
     def verify(selector, **switch):
@@ -147,15 +148,23 @@ def test_prepare_derives_only_selector(script, monkeypatch, tmp_path):
     monkeypatch.setattr(
         script.subprocess, "check_output", hides_environment(lambda *a, **kw: "a" * 40)
     )
-    monkeypatch.setenv("DISPATCH_JSON", json.dumps(dispatch()))
+    inputs = dispatch()
+    if records:
+        wrapper = json.loads(inputs["source_bundle_json"])
+        wrapper["require_review_record"] = True
+        inputs["source_bundle_json"] = json.dumps(wrapper)
+    monkeypatch.setenv("DISPATCH_JSON", json.dumps(inputs))
     script.main()
     selector = json.loads((tmp_path / "selector.json").read_text())
     assert set(selector) == set(admission.PromotionSelector.__dataclass_fields__)
     assert selector["pr"] == 42 and selector["run_id"] == "12345"
     assert calls == [admission.selector_from_payload(selector)]
     # The preflight is the one process of the job that may wait for the
-    # reset, and it reserves the 26 reads the rest of a one-unit job takes.
-    assert switches == [{"may_wait_for_reset": True, "reserve_reads": 26}]
+    # reset. It reserves the reads the rest of a one-unit job takes: 25, and
+    # 26 when the run reads its review records.
+    assert switches == [
+        {"may_wait_for_reset": True, "reserve_reads": 26 if records else 25}
+    ]
     assert (tmp_path / "output").read_text() == "enabled=true\n"
 
 

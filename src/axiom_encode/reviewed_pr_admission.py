@@ -13,6 +13,7 @@ import hashlib
 import http.client
 import io
 import json
+import math
 import random
 import re
 import sys
@@ -92,8 +93,9 @@ MULTI_UNIT_PROMOTION_ENABLED: Final[bool] = True
 # six units). These are the counts of a run in which no read slept. An
 # admission in which a read slept (a short retry, or the preflight's wait for
 # the reset) is read again from its first read: 11 + 2k more reads. The
-# preflight waits for the reset when its last read left fewer than the
-# 24 + 2k reads of the rest of the job (``reads_after_preflight``).
+# preflight waits for the reset when its last read left fewer than the reads
+# of the rest of the job (``reads_after_preflight``): 23 + 2k, or 24 + 2k
+# when the run reads its review records.
 # ``tests/test_multi_unit_promotion_admission.py`` pins the arithmetic.
 MAX_PROMOTION_UNITS: Final[int] = 6
 ANONYMOUS_REQUESTS_PER_HOUR: Final = 60
@@ -221,7 +223,8 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 #
 # The preflight also waits BEFORE the budget is used up when its admission
 # passed but the budget left is too small for the reads the rest of the job
-# still takes (``reserve_reads``; ``reads_after_preflight``): it waits for the
+# still takes (``reserve_reads``; ``reads_after_preflight``: ``23 + 2k``, and
+# one more when the run reads its review records): it waits for the
 # stated reset, as the one wait of the job, and takes its admission again.
 # The later processes then start with a fresh budget instead of failing in
 # the middle of the job. The budget headers decide only whether to wait: the
@@ -280,8 +283,9 @@ _decision_open = False
 # started with and what its last decision left. It is a log line only: no
 # check reads it. A ``fetch`` that does not go through this copy's
 # ``github_json`` keeps nothing, and nothing is written. ``last`` keeps the
-# same two headers of the newest read as numbers, only for the preflight's
-# decision to wait for the reset before the rest of its job.
+# same two headers of the newest read as numbers, with the ``Date`` of that
+# answer, only for the preflight's decision to wait for the reset before the
+# rest of its job.
 _read_budget = threading.local()
 _BUDGET_HEADERS: Final = ("X-RateLimit-Remaining", "X-RateLimit-Reset")
 
@@ -382,6 +386,32 @@ def _answer_time(error: urllib.error.HTTPError) -> float:
     return time.time()
 
 
+def _clock_fits(answered: float) -> bool:
+    """Whether an answer's ``Date`` is near the local clock.
+
+    Every wait that is computed from a stated reset needs it: the wait for
+    the reset, the short retry to a near reset and the preflight's wait
+    before the rest of its job. An answer without a usable ``Date`` has the
+    local clock as its time and fits.
+    """
+    return abs(answered - time.time()) <= _RESET_WAIT_MAX_CLOCK_SKEW_SECONDS
+
+
+def _response_time(headers: object) -> float | None:
+    """The ``Date`` of a 200 answer as epoch seconds, or None when unusable."""
+    try:
+        value = headers.get("Date") if headers is not None else None  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - an unreadable header is no date
+        return None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = email.utils.parsedate_to_datetime(value.strip())
+        return parsed.timestamp() if parsed.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _with_kept_body(
     error: urllib.error.HTTPError,
 ) -> tuple[urllib.error.HTTPError, bytes]:
@@ -421,7 +451,12 @@ def _is_rate_limit_response(error: urllib.error.HTTPError, body: bytes) -> bool:
 def _retry_wait_seconds(
     error: urllib.error.HTTPError, body: bytes, attempt: int
 ) -> float | None:
-    """Seconds to wait before the next attempt, or None when not retryable."""
+    """Seconds to wait before the next attempt, or None when not retryable.
+
+    ``math.inf`` when the wait would be the distance to a stated reset and
+    the answer's ``Date`` does not fit the local clock: no bound holds it,
+    so the read is not retried.
+    """
     rate_limited = _is_rate_limit_response(error, body)
     if not rate_limited and error.code not in _RETRY_SERVER_STATUSES:
         return None
@@ -432,7 +467,12 @@ def _retry_wait_seconds(
     if rate_limited:
         reset = _header_seconds(error, "X-RateLimit-Reset")
         if reset is not None:
-            distance = max(0.0, reset - _answer_time(error))
+            answered = _answer_time(error)
+            if not _clock_fits(answered):
+                # No wait is computed from an answer whose clock disagrees
+                # with the runner clock: the read is not retried.
+                return math.inf
+            distance = max(0.0, reset - answered)
             return distance + _RETRY_RESET_MARGIN_SECONDS + jitter
     return _RETRY_BASE_BACKOFF_SECONDS * 2 ** (attempt - 1) + jitter
 
@@ -465,7 +505,7 @@ def _reset_wait_seconds(error: urllib.error.HTTPError) -> float | None:
         raise AdmissionError("rate-limit answer states no reset")
     answered = _answer_time(error)
     if (
-        abs(answered - time.time()) > _RESET_WAIT_MAX_CLOCK_SKEW_SECONDS
+        not _clock_fits(answered)
         or reset < answered - _RESET_WAIT_MAX_CLOCK_SKEW_SECONDS
     ):
         return None
@@ -498,7 +538,7 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         raw = response.read(MAX_RESPONSE_BYTES + 1)
         headers = getattr(response, "headers", None)
         _read_budget.value = _budget_text(headers)
-        _read_budget.last = _budget_numbers(headers)
+        _read_budget.last = (*_budget_numbers(headers), _response_time(headers))
         return raw
 
 
@@ -542,6 +582,11 @@ def github_json(path: str) -> object:
             elif primary and _reset_waits.started:
                 decision = (
                     "the reset was already waited for once in this process, not retried"
+                )
+            elif wait == math.inf:
+                decision = (
+                    "the answer's Date does not fit the local clock, no wait "
+                    "is computed from its reset, not retried"
                 )
             elif (
                 primary
@@ -1354,8 +1399,13 @@ def _reserve_wait_seconds(reserve_reads: int) -> float | None:
     Decided from the budget headers of the last read of the pass, by the
     local clock. None when no wait is taken: nothing to reserve, the one
     wait of the process is used, the budget is not stated as plain digits,
-    enough requests are left, the stated reset already passed, or the wait
-    is beyond ``_RESET_WAIT_MAX_SECONDS``.
+    enough requests are left, the answer's ``Date`` does not fit the local
+    clock, the stated reset already passed, or the wait is beyond
+    ``_RESET_WAIT_MAX_SECONDS``.
+
+    The count describes the budget of one runner address at one moment, and
+    other users of that address spend it too. The reserve is advice for when
+    to wait, not a promise that the later reads succeed.
     """
     if (
         not isinstance(reserve_reads, int)
@@ -1367,8 +1417,12 @@ def _reserve_wait_seconds(reserve_reads: int) -> float | None:
     last = getattr(_read_budget, "last", None)
     if last is None:
         return None
-    remaining, reset = last
+    remaining, reset, answered = last
     if remaining is None or reset is None or remaining >= reserve_reads:
+        return None
+    if answered is not None and not _clock_fits(answered):
+        # The same rule as for a refused read: no wait is computed from an
+        # answer whose clock disagrees with the runner clock.
         return None
     distance = reset - time.time()
     if distance <= 0:
@@ -1378,15 +1432,18 @@ def _reserve_wait_seconds(reserve_reads: int) -> float | None:
     return wait if wait <= _RESET_WAIT_MAX_SECONDS else None
 
 
-def reads_after_preflight(units: int) -> int:
+def reads_after_preflight(units: int, *, review_records: bool) -> int:
     """Reads one signing job still takes after its preflight admission.
 
-    One review-record read, the root provisioner's admission (``11 + 2k``)
-    and three revalidations of four reads: ``24 + 2k``.
+    The root provisioner's admission (``11 + 2k``) and three revalidations
+    of four reads: ``23 + 2k``. A run that reads its review records
+    (``review_records`` exactly ``True``) takes one read more: ``24 + 2k``.
     """
     if not isinstance(units, int) or isinstance(units, bool) or units < 1:
         raise AdmissionError("unit count must be a positive integer")
-    return 1 + (11 + 2 * units) + 3 * 4
+    if not isinstance(review_records, bool):
+        raise AdmissionError("review-record mode must be true or false")
+    return (1 if review_records else 0) + (11 + 2 * units) + 3 * 4
 
 
 def github_json_single_read(path: str) -> object:
