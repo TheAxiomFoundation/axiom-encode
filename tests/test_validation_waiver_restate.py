@@ -487,7 +487,7 @@ def _cli(
     extra: list[str] | None = None,
 ):
     reports = tmp_path / "reports"
-    reports.mkdir()
+    reports.mkdir(parents=True)
     for index, record in enumerate(records):
         _report(
             reports,
@@ -800,10 +800,16 @@ def test_every_deleted_text_is_recorded_so_a_wide_delete_is_visible():
         [_record("us/statutes/a.yaml", old, [measured])],
         _transforms(wide),
     )
-    assert plan.deleted_text == {"also": {"; also rule `q` is unsupported": 1}}
+    assert plan.deleted_text == {
+        "also": {"; also rule `q` is unsupported": ("us/statutes/a.yaml",)}
+    }
     document = json.loads(deleted_text_document(plan))
     assert document["transforms"]["also"] == [
-        {"text": "; also rule `q` is unsupported", "restated_records": 1}
+        {
+            "text": "; also rule `q` is unsupported",
+            "restated_records": 1,
+            "paths": ["us/statutes/a.yaml"],
+        }
     ]
 
 
@@ -821,7 +827,13 @@ def test_a_deletion_with_a_line_break_needs_the_multiline_declaration():
     )
     with pytest.raises(RestateRefused, match="line break"):
         _run(ledger, [record], _transforms(spanning))
-    plan, _ = _run(ledger, [record], _transforms(dict(spanning, multiline=True)))
+    plan, _ = _run(
+        ledger,
+        [record],
+        _transforms(
+            dict(spanning, multiline=True, ends_with=" that states what it proves.")
+        ),
+    )
     assert len(plan.restated) == 1
     dotted = dict(TRANSFORM, delete=" The excerpt .*$")
     plan, _ = _run(ledger, [record], _transforms(dotted))
@@ -849,7 +861,9 @@ def test_an_approved_text_that_already_carries_the_suffix():
     plan, _ = _run(ledger, [_record("us/statutes/a.yaml", old, [approved])])
     assert plan.same == ("us/statutes/a.yaml",) and not plan.restated
     plan, _ = _run(ledger, [_record("us/statutes/a.yaml", old, [approved + HINT])])
-    assert len(plan.restated) == 1 and plan.deleted_text["excerpt-hint"] == {HINT: 1}
+    assert len(plan.restated) == 1 and plan.deleted_text["excerpt-hint"] == {
+        HINT: ("us/statutes/a.yaml",)
+    }
 
 
 def test_outcome_shape_and_pass_state_are_checked_before_any_restate():
@@ -910,6 +924,7 @@ def test_run_identity_binding(tmp_path):
     )
     assert len(load_audit_records(files, run)) == 2
     # A re-run of some legs gives mixed attempts: accepted and reported.
+    assert len(run.pop("report_sha256")) == 2
     assert run == {"identity": _identity(), "attempts": ["1", "2"]}
 
     cases = {
@@ -1030,7 +1045,7 @@ def test_cli_writes_input_digests_run_identity_and_the_deleted_text_file(
         assert digest in summary
     assert "- run run_id: `7`" in summary and "axiom-encode version" in summary
     assert json.loads(deleted)["transforms"]["excerpt-hint"] == [
-        {"text": HINT, "restated_records": 1}
+        {"text": HINT, "restated_records": 1, "paths": ["us/statutes/a.yaml"]}
     ]
     assert not list(tmp_path.glob(".*.tmp"))
     assert json.loads(capsys.readouterr().out)["run_identity"]["run_id"] == "7"
@@ -1052,3 +1067,134 @@ def test_cli_refuses_reports_of_an_unexpected_run(monkeypatch, tmp_path, capsys)
         not (tmp_path / "out.yaml").exists()
         and not (tmp_path / "deleted.json").exists()
     )
+
+
+# --- confirm round -----------------------------------------------------------
+
+FIXED_END = " that states what it proves."
+
+
+def test_a_multiline_transform_must_declare_its_fixed_end():
+    with pytest.raises(RestateRefused, match="must declare ends_with"):
+        parse_transforms(_transforms(dict(TRANSFORM, multiline=True)))
+    for bad in (
+        {"ends_with": " "},
+        {"ends_with": 3},
+        {"max_deleted_chars": 0},
+        {"max_deleted_chars": True},
+        {"max_deleted_chars": "9"},
+    ):
+        with pytest.raises(
+            RestateRefused, match="ends_with must be|max_deleted_chars must be"
+        ):
+            parse_transforms(_transforms(dict(TRANSFORM, **bad)))
+
+
+def test_a_multiline_delete_cannot_eat_a_finding_after_the_fixed_end():
+    """The reviewer's probe: hint, a quoted span over lines, then a new finding."""
+    old = _fp([OLD_A])
+    hint = " The excerpt must be an exact span of `x\ny`" + FIXED_END
+    hidden = "\nSource scope mismatch: rule `b` cites `src/zzz`."
+    ledger = _ledger(_entry("us/statutes/a.yaml", old))
+    record = _record("us/statutes/a.yaml", old, [OLD_A + hint + hidden])
+    wide = dict(
+        TRANSFORM,
+        delete=r" The excerpt must be an exact span of .*$",
+        multiline=True,
+        ends_with=FIXED_END,
+    )
+    with pytest.raises(
+        RestateRefused, match="does not end with its declared ends_with"
+    ):
+        _run(ledger, [record], _transforms(wide))
+    # The same declaration restates the honest message.
+    plan, _ = _run(
+        ledger, [_record("us/statutes/a.yaml", old, [OLD_A + hint])], _transforms(wide)
+    )
+    assert len(plan.restated) == 1
+
+
+def test_max_deleted_chars_bounds_a_deletion():
+    old = _fp([OLD_A])
+    ledger = _ledger(_entry("us/statutes/a.yaml", old))
+    record = _record("us/statutes/a.yaml", old, [OLD_A + HINT])
+    with pytest.raises(RestateRefused, match="above its declared max_deleted_chars"):
+        _run(
+            ledger,
+            [record],
+            _transforms(dict(TRANSFORM, max_deleted_chars=len(HINT) - 1)),
+        )
+    plan, _ = _run(
+        ledger, [record], _transforms(dict(TRANSFORM, max_deleted_chars=len(HINT)))
+    )
+    assert len(plan.restated) == 1
+
+
+@pytest.mark.parametrize(
+    "separator", ["\u2028", "\u2029", "\x0b", "\x0c", "\x85", "\r", "\x1e"]
+)
+def test_every_line_or_paragraph_separator_counts_as_a_line_break(separator):
+    old = _fp([OLD_A])
+    measured = (
+        OLD_A
+        + " The excerpt must be an exact span of `x"
+        + separator
+        + "y`"
+        + FIXED_END
+    )
+    declared = dict(
+        TRANSFORM,
+        delete=r" The excerpt must be an exact span of `[^`]*` that states what it proves\.$",
+    )
+    with pytest.raises(RestateRefused, match="line break"):
+        _run(
+            _ledger(_entry("us/statutes/a.yaml", old)),
+            [_record("us/statutes/a.yaml", old, [measured])],
+            _transforms(declared),
+        )
+
+
+def test_cli_names_a_missing_verifier_and_can_require_one(
+    monkeypatch, tmp_path, capsys
+):
+    old = _fp([OLD_A])
+    ledger = _ledger(_entry("us/statutes/a.yaml", old))
+    records = [_record("us/statutes/a.yaml", old, [OLD_A + HINT])]
+    assert (
+        _cli(monkeypatch, tmp_path / "a", ledger, records, _transforms()) == EXIT_PROVEN
+    )
+    summary = (tmp_path / "a/summary.md").read_text()
+    assert (
+        "- verifier: not named" in summary and "- tested commit: not named" in summary
+    )
+    capsys.readouterr()
+    code = _cli(
+        monkeypatch,
+        tmp_path / "b",
+        ledger,
+        records,
+        _transforms(),
+        extra=["--expect-verifier-ref", "c" * 40],
+    )
+    assert code == EXIT_REFUSED and "expected verifier ref" in capsys.readouterr().err
+
+
+def test_cli_writes_nothing_when_one_output_path_is_a_directory(
+    monkeypatch, tmp_path, capsys
+):
+    old = _fp([OLD_A])
+    tmp_path.mkdir(exist_ok=True)
+    (tmp_path / "summary.md").mkdir()
+    code = _cli(
+        monkeypatch,
+        tmp_path,
+        _ledger(_entry("us/statutes/a.yaml", old)),
+        [_record("us/statutes/a.yaml", old, [OLD_A + HINT])],
+        _transforms(),
+    )
+    assert code == EXIT_REFUSED and "is a directory" in capsys.readouterr().err
+    assert (
+        not (tmp_path / "out.yaml").exists()
+        and not (tmp_path / "deleted.json").exists()
+    )
+    assert not list(tmp_path.glob(".*.tmp"))

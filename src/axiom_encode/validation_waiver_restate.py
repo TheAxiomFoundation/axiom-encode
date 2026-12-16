@@ -34,16 +34,21 @@ appends to it (``delete``, a regular expression). A transform can only delete
 one piece of text at the END of a message of its family, judged on the
 message as the verifier wrote it, without a line break unless it declares
 ``multiline``; at most one transform may touch a message. It writes no words.
-A declaration can still be wrong (a ``delete`` wide enough to eat a second
-finding appended to a message), so every declaration is printed in the proof
-summary, and EVERY distinct deleted text is written to the deleted-text file:
-a reviewer reads what was removed, not only the pattern.
+A transform may declare ``ends_with`` (literal text every deletion must end
+with) and ``max_deleted_chars``; a ``multiline`` transform MUST declare
+``ends_with``, because nothing else bounds a deletion that may cross lines: it
+names the fixed sentence the verifier's addition ends with, and its pattern
+must end with that sentence, never with ``.*$``. A declaration can still be
+wrong (a ``delete`` wide enough to eat a second finding appended to a
+message), so every declaration is printed in the proof summary, and EVERY
+distinct deleted text is written to the deleted-text file with the paths of
+the records that hold it: a reviewer reads what was removed, and where.
 
-Proof for one record (the v1 hash-equality proof): the measured failure, with
+Evidence for one record (the v1 hash-equality check): the measured failure, with
 the declared text deleted, must hash to the active fingerprint of the ledger.
 The hash covers every validator, every finding and the companion-test result,
 so an added finding, a removed finding or any other changed text makes the
-proof fail. Such a record is not restated. It is listed for a single approval.
+check fail. Such a record is not restated. It is listed for a single approval.
 
 The run as a whole is refused, and nothing is written, when
 
@@ -106,7 +111,11 @@ from axiom_encode.validation_waivers import (
 
 TRANSFORMS_SCHEMA = "axiom-encode/waiver-restate-transforms/v1"
 TRANSFORM_KEYS = frozenset({"name", "reference", "applies_to", "delete"})
-TRANSFORM_OPTIONAL_KEYS = frozenset({"multiline"})
+TRANSFORM_OPTIONAL_KEYS = frozenset({"multiline", "ends_with", "max_deleted_chars"})
+# Every character that ends a line or a paragraph: the line boundaries of
+# str.splitlines, which include the verifier's paragraph separators
+# (harness/proof_validator.py _PARAGRAPH_SEPARATOR_PATTERN).
+LINE_BREAK_RE = re.compile("[\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 MAX_INPUT_BYTES = 256_000_000
 MAX_LISTED = 50
@@ -129,6 +138,10 @@ class Transform:
     delete: re.Pattern[str]
     # Whether a deletion may hold a line break (declared, off by default).
     multiline: bool = False
+    # Literal text every deletion must end with (required with multiline).
+    ends_with: str | None = None
+    # Longest deletion allowed, in characters (optional bound).
+    max_deleted_chars: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,8 +160,9 @@ class RestatePlan:
     left: tuple[tuple[str, str], ...]
     # Restated records in which each transform deleted text.
     deletions: Mapping[str, int]
-    # transform name -> distinct deleted text -> restated records that hold it.
-    deleted_text: Mapping[str, Mapping[str, int]]
+    # transform name -> distinct deleted text -> paths of the restated records
+    # that hold it.
+    deleted_text: Mapping[str, Mapping[str, tuple[str, ...]]]
 
 
 def fingerprint_canonical_outcome(outcome: Mapping[str, Any]) -> str:
@@ -201,7 +215,8 @@ def parse_transforms(raw: bytes) -> tuple[Transform, ...]:
             raise RestateRefused(
                 "each transform has exactly the keys "
                 + ", ".join(sorted(TRANSFORM_KEYS))
-                + " and the optional boolean multiline"
+                + " and the optional multiline (boolean), ends_with (text) and "
+                "max_deleted_chars (whole number)"
             )
         name = item["name"]
         if not isinstance(name, str) or not NAME_RE.fullmatch(name) or name in seen:
@@ -222,7 +237,28 @@ def parse_transforms(raw: bytes) -> tuple[Transform, ...]:
         delete = _compile(item["delete"], name=name, multiline=multiline)
         if delete.search("") is not None:
             raise RestateRefused(f"transform {name}: delete can match the empty string")
-        transforms.append(Transform(name, reference, applies_to, delete, multiline))
+        ends_with = item.get("ends_with")
+        if ends_with is not None and (
+            not isinstance(ends_with, str) or not ends_with.strip()
+        ):
+            raise RestateRefused(f"transform {name}: ends_with must be literal text")
+        if multiline and ends_with is None:
+            # A multi-line deletion is bounded by nothing but its pattern, so
+            # the fixed text the verifier's addition ends with must be named.
+            raise RestateRefused(
+                f"transform {name}: a multiline transform must declare ends_with, "
+                "the literal text every deletion ends with"
+            )
+        limit = item.get("max_deleted_chars")
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0
+        ):
+            raise RestateRefused(
+                f"transform {name}: max_deleted_chars must be a whole number above 0"
+            )
+        transforms.append(
+            Transform(name, reference, applies_to, delete, multiline, ends_with, limit)
+        )
     return tuple(transforms)
 
 
@@ -353,10 +389,25 @@ def remove_declared_text(
                 f"piece of text at the end of the message: {text[:200]!r}"
             )
         removed = text[matches[0].start() :]
-        if not transform.multiline and ("\n" in removed or "\r" in removed):
+        if not transform.multiline and LINE_BREAK_RE.search(removed) is not None:
             raise RestateRefused(
                 f"{path}: transform {transform.name} deletes text with a line "
                 "break and does not declare multiline"
+            )
+        if transform.ends_with is not None and not removed.endswith(
+            transform.ends_with
+        ):
+            raise RestateRefused(
+                f"{path}: transform {transform.name} deletes text that does not "
+                f"end with its declared ends_with: {removed[-200:]!r}"
+            )
+        if (
+            transform.max_deleted_chars is not None
+            and len(removed) > transform.max_deleted_chars
+        ):
+            raise RestateRefused(
+                f"{path}: transform {transform.name} deletes {len(removed)} "
+                f"characters, above its declared max_deleted_chars"
             )
         reduced = text[: matches[0].start()]
         if not reduced.strip() or len(reduced) < len(transform.applies_to):
@@ -453,7 +504,8 @@ def load_audit_records(
     """Read active-waiver records of the reports of ONE audit run.
 
     ``run``, when given, receives ``identity`` (the agreed run identity, or
-    None) and ``attempts`` (the distinct run attempts the directories name).
+    None), ``attempts`` (the distinct run attempts the directories name) and
+    ``report_sha256`` (the sha256 of each report's bytes as parsed).
 
     The reports must describe one run: the same root, ledger name and scope;
     either one unpartitioned report, or one report for each partition of one
@@ -471,6 +523,7 @@ def load_audit_records(
     identities: set[tuple[Any, ...] | None] = set()
     identity: dict[str, str] | None = None
     attempts: set[str] = set()
+    report_sha256: list[str] = []
     partitions: dict[int, str] = {}
     partition_keys: set[Any] = set()
     result_total = 0
@@ -478,6 +531,7 @@ def load_audit_records(
         if file.stat().st_size > MAX_INPUT_BYTES:
             raise RestateRefused(f"{file.name}: report exceeds {MAX_INPUT_BYTES} bytes")
         raw = file.read_bytes()
+        report_sha256.append(hashlib.sha256(raw).hexdigest())
         try:
             report = json.loads(raw.decode("utf-8"))
         except (UnicodeError, json.JSONDecodeError) as error:
@@ -586,6 +640,7 @@ def load_audit_records(
             }
         )
         run["attempts"] = sorted(attempts)
+        run["report_sha256"] = report_sha256
     return records
 
 
@@ -613,7 +668,7 @@ def plan_restate(
     retired: list[str] = []
     left: list[tuple[str, str]] = []
     deletions: dict[str, int] = {transform.name: 0 for transform in transforms}
-    deleted_text: dict[str, dict[str, int]] = {t.name: {} for t in transforms}
+    deleted_text: dict[str, dict[str, list[str]]] = {t.name: {} for t in transforms}
     for path in active:
         entry = ledger.entries[path]
         record = records[path]
@@ -680,14 +735,17 @@ def plan_restate(
         for name, texts in deleted.items():
             deletions[name] += 1
             for text in texts:
-                deleted_text[name][text] = deleted_text[name].get(text, 0) + 1
+                deleted_text[name].setdefault(text, []).append(path)
     return RestatePlan(
         tuple(same),
         tuple(restated),
         tuple(retired),
         tuple(left),
         deletions,
-        deleted_text,
+        {
+            name: {text: tuple(paths) for text, paths in texts.items()}
+            for name, texts in deleted_text.items()
+        },
     )
 
 
@@ -857,6 +915,12 @@ def proof_summary(
         )
     else:
         lines += [f"- run {key}: `{identity[key]}`" for key in sorted(identity)]
+        for key, label in (
+            ("verifier_ref", "verifier"),
+            ("github_sha", "tested commit"),
+        ):
+            if key not in identity:
+                lines.append(f"- {label}: not named")
         lines.append(
             "- run attempts: "
             + (", ".join(inputs.get("attempts") or []) or "not named")
@@ -873,6 +937,8 @@ def proof_summary(
             f"  - applies_to (literal prefix): `{transform.applies_to}`",
             f"  - delete: `{transform.delete.pattern}`",
             f"  - multiline: {'yes' if transform.multiline else 'no'}",
+            f"  - ends_with: {transform.ends_with!r}",
+            f"  - max_deleted_chars: {transform.max_deleted_chars}",
         ]
     lines += ["", "## Left for single approval", ""]
     lines += [f"- `{path}`: {why}" for path, why in plan.left] or ["- none"]
@@ -892,8 +958,8 @@ def deleted_text_document(plan: RestatePlan) -> bytes:
         "schema": "axiom-encode/waiver-restate-deleted-text/v1",
         "transforms": {
             name: [
-                {"text": text, "restated_records": count}
-                for text, count in sorted(texts.items())
+                {"text": text, "restated_records": len(paths), "paths": list(paths)}
+                for text, paths in sorted(texts.items())
             ]
             for name, texts in sorted(plan.deleted_text.items())
         },
@@ -949,11 +1015,21 @@ def add_restate_arguments(parser: argparse.ArgumentParser) -> None:
         "--expect-head-sha",
         help="Refuse unless every report directory names this head commit",
     )
+    parser.add_argument(
+        "--expect-verifier-ref",
+        help="Refuse unless every report directory names this verifier commit",
+    )
 
 
 def _write_all(outputs: Sequence[tuple[Path, bytes]]) -> None:
     """Write every output or none: temporary files first, then the renames."""
     staged: list[tuple[Path, Path]] = []
+    for target, _data in outputs:
+        # A rename onto a directory fails after earlier renames were done.
+        if target.is_dir() or not target.parent.is_dir():
+            raise RestateRefused(
+                f"{target.name}: an output path is a directory or has no directory"
+            )
     try:
         for target, data in outputs:
             temporary = target.with_name(f".{target.name}.restate-{os.getpid()}.tmp")
@@ -995,6 +1071,7 @@ def run_restate(args: argparse.Namespace) -> int:
         for option, key in (
             (args.expect_run_id, "run_id"),
             (args.expect_head_sha, "head_sha"),
+            (args.expect_verifier_ref, "verifier_ref"),
         ):
             if option is not None and (identity is None or identity.get(key) != option):
                 raise RestateRefused(
@@ -1004,9 +1081,8 @@ def run_restate(args: argparse.Namespace) -> int:
         plan, out_raw = restate(ledger_raw, records, transforms)
         deleted_raw = deleted_text_document(plan)
         ledger_sha256 = hashlib.sha256(out_raw).hexdigest()
-        report_digests = sorted(
-            hashlib.sha256(file.read_bytes()).hexdigest() for file in report_files
-        )
+        # The digests of the bytes that were parsed, not of a second read.
+        report_digests = sorted(run["report_sha256"])
         summary = proof_summary(
             plan,
             transforms,
