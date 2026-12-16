@@ -54,6 +54,17 @@ release objects' signatures, and from them:
    has an identical twin in the other. Each failed condition is refused with
    a ``SuccessorRefusal`` code. Components must still be byte-identical.
 
+6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
+   opened for the protected base pin A. A manifest attested to another
+   release R is classified against R instead when R's signed object is in
+   the corpus tree and verifies with the same keyring, R was signed before A,
+   the selector files at the axiom-corpus commit that A's object signs lead
+   from A to R by declared predecessors and have the two signed selector
+   digests (``corpus_selector_lineage``; description prose only, the
+   lineage baseline file is not read, so a succession recorded only there
+   ends the chain), and the protected base commit holds the manifest byte for
+   byte. Rules 1 to 5 then apply between R and B unchanged.
+
 Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
 (the guard accepts nothing else). Without both corpora the classifier checks
 rules 1 to 3 only: it does not compare the unit object, the derived probe
@@ -2594,8 +2605,14 @@ def _earlier_release(
     corpus_root = Path(carry.target.root)
     keys = list(carry.keys)
     try:
-        release_file = corpus_root / "releases" / name / f"{content_sha256}.json"
-        if release_file.is_symlink() or not release_file.is_file():
+        releases = corpus_root / "releases"
+        release_file = releases / name / f"{content_sha256}.json"
+        if (
+            releases.is_symlink()
+            or (releases / name).is_symlink()
+            or release_file.is_symlink()
+            or not release_file.is_file()
+        ):
             return settle(f"no release object for the earlier release {name}")
         if release_file.stat().st_size > _MAX_RELEASE_OBJECT_BYTES:
             return settle("the earlier release object is too large")
@@ -2723,6 +2740,9 @@ def guard_carry_accepts(
                 attested, view_a = found
                 earlier_name = attested.name
         if refusal is not None:
+            # Keep why: the release itself may have been proven while the
+            # manifest was not the protected base's.
+            carry.report.setdefault("refused_reason", {})[manifest_label] = refusal
             verdict = CarryVerdict(
                 CarryStatus.NOT_IN_LINEAGE,
                 ("not attested to the base pin", refusal),

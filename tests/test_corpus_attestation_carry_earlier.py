@@ -474,20 +474,82 @@ def test_attestation_with_another_selector_digest_is_refused(world):
 
 
 def test_attestation_naming_the_new_pin_or_no_release_is_refused(world):
-    for mutate in (
-        lambda a: a.update(
-            corpus_release="rel-b",
-            corpus_release_content_sha256=world["new"].content_sha256,
+    new_pin = "the attestation names the new pin"
+    no_identity = "the attestation names no release identity"
+    for mutate, reason in (
+        (
+            lambda a: a.update(
+                corpus_release="rel-b",
+                corpus_release_content_sha256=world["new"].content_sha256,
+            ),
+            new_pin,
         ),
-        lambda a: a.update(corpus_release="../rel-r"),
-        lambda a: a.update(corpus_release_content_sha256="xyz"),
-        lambda a: a.pop("corpus_release"),
+        (lambda a: a.update(corpus_release="../rel-r"), no_identity),
+        (lambda a: a.update(corpus_release_content_sha256="xyz"), no_identity),
+        (lambda a: a.pop("corpus_release"), no_identity),
     ):
         holder = json.loads(json.dumps(world["holder"]))
         mutate(holder["source_attestation"])
         carry, report = _open(world)
         assert _accepts(carry, world, holder) is False
         assert report["carried"] == []
+        assert report["refused_reason"][LABEL] == reason
+        if reason == new_pin:
+            assert _only(report["earlier_refused"]) == new_pin
+
+
+def _attest(world, release) -> None:
+    world["holder"]["source_attestation"] = _attestation(release)
+    (world["repo"] / LABEL).write_text(json.dumps(world["holder"]))
+    world["base_files"][LABEL] = (world["repo"] / LABEL).read_bytes()
+
+
+def test_a_validly_signed_object_stored_at_another_object_s_path_is_refused(world):
+    """Same name and scopes, another signed time: another digest, R's file name."""
+    corpus, original = world["corpus"], world["earlier"]
+    other = _local(corpus, "rel-r", [UNIT], "2026-05-01T00:00:00Z")
+    assert other.content_sha256 != original.content_sha256
+    Path(original.release_object_path).write_bytes(
+        Path(other.release_object_path).read_bytes()
+    )
+    _report, why = _refusal(world)
+    assert why == "the earlier release object names another release"
+
+
+def test_an_attestation_to_the_base_pin_s_name_with_another_digest_is_refused(world):
+    """A second signed object named like the base pin is not an earlier release."""
+    twin = _local(world["corpus"], "rel-a", [UNIT], EARLIER)
+    assert twin.content_sha256 != world["old"].content_sha256
+    _attest(world, twin)
+    carry, report = _open(world)
+    assert _accepts(carry, world) is False
+    assert report["carried"] == []
+    assert _only(report["earlier_refused"]) == (
+        "not in the selector lineage of the base pin: the earlier release is "
+        "the base pin"
+    )
+
+
+def test_a_provisions_file_that_is_not_the_signed_bytes_is_refused(world):
+    """The resolver checks each provisions file against the signed inventory."""
+    corpus = world["corpus"]
+    file = corpus / "data/corpus/provisions" / UNIT[0] / UNIT[1] / f"{UNIT[2]}.jsonl"
+    file.write_bytes(file.read_bytes().replace(b"unit words", b"unit w0rds"))
+    carry, report = _open(world)
+    assert _accepts(carry, world) is False
+    assert report["carried"] == []
+
+
+def test_the_reason_is_kept_when_the_base_manifest_check_refuses(world):
+    world["base_files"][LABEL] = world["base_files"][LABEL] + b"\n"
+    carry, report = _open(world)
+    assert _accepts(carry, world) is False
+    assert (
+        report["refused_reason"][LABEL]
+        == "the manifest differs from the protected base"
+    )
+    # The release itself was proven; only this manifest is refused.
+    assert _only(report["earlier_releases"])["release"] == "rel-r"
 
 
 def test_the_number_of_earlier_releases_in_one_run_is_bounded(world):
