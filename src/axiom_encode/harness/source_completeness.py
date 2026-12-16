@@ -1795,6 +1795,163 @@ _TITLE_FIRST_USC_DEFERRAL_DEPENDENCY = re.compile(
     r"(?P<tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*)",
     flags=re.IGNORECASE,
 )
+# A CFR section citation in a deferral reason or in the deferred branch's own
+# text, read by one closed grammar (`_cfr_dependency_citations`). Its identity
+# is title + part + section; paragraph fragments, written in parentheses or as
+# path segments, must be equal on both sides, as for a U.S.C. citation. A
+# part-only form (`§ 273`, `7 CFR part 273`), a `§§` list, a lettered or
+# hyphenated section and a range endpoint are not read.
+# Possessive, so a range guard that fails after the whole tail cannot pass
+# after a shorter one.
+_CFR_CITATION_TAIL = r"(?P<cfr_tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*+)"
+_CFR_CITATION_END = (
+    "(?![A-Za-z0-9_]|[.\\-\u2010-\u2015\u2212]\\d)"
+    "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*(?:§\\s*)?\\d)"
+)
+# A citation followed by `of title 8`, `in title 8`, `under the Act` or `of
+# Title 8` names another instrument and is not read; `of this title`
+# (`chapter`, `subchapter`, `part`) keeps it in the CFR. Fail-closed: `in the
+# month` after a citation also stops it.
+_CFR_NO_OTHER_INSTRUMENT = (
+    r"(?!\s*,?\s*(?:of|in|under)\s+"
+    r"(?!this\s+(?:title|chapter|subchapter|part)\b)(?:title\b|the\b|[A-Z]))"
+)
+_CFR_DISPLAY_CITATION = re.compile(
+    r"\b(?P<cfr_title>\d+)\s+C\.?\s?F\.?\s?R\.?\s*(?:§\s*)?"
+    r"(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
+    + _CFR_CITATION_TAIL
+    + _CFR_CITATION_END
+    + _CFR_NO_OTHER_INSTRUMENT
+)
+# The section sign takes the unit's title, so it is read only where no other
+# instrument can follow it: at the citation's end, or before `of this title`
+# (`chapter`, `subchapter`, `part`). `§ 999.9(b) of title 8` is not read.
+_CFR_SECTION_SIGN_CITATION = re.compile(
+    r"(?<![§\w])§\s*(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
+    + _CFR_CITATION_TAIL
+    + _CFR_CITATION_END
+    + _CFR_NO_OTHER_INSTRUMENT
+)
+# Any title reads the section-sign form where only a citation's span is used.
+_CFR_SPAN_ONLY_TITLE = "0"
+_CFR_PATH_CITATION = re.compile(
+    r"(?<![A-Za-z0-9_:/-])us/regulation/(?P<cfr_title>\d+)/(?P<cfr_part>\d+)/"
+    r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*+)"
+    + _CFR_CITATION_TAIL
+    + r"(?![A-Za-z0-9_/#\-])(?!\.[A-Za-z0-9])"
+    + "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*"
+    + "(?:§\\s*|us/regulation/)?\\d)"
+)
+_CFR_UNIT_CITATION_PATH = re.compile(
+    r"us/regulation/(?P<title>\d+)/(?P<part>\d+)/(?P<section>\d+)(?:/[a-z0-9]+)*"
+)
+
+
+@dataclass(frozen=True)
+class _CfrCitation:
+    """One CFR section citation read by the closed grammar."""
+
+    match: re.Match[str]
+    title: str
+    part: str
+    section: str
+    fragments: tuple[str, ...]
+
+    @property
+    def identity(self) -> tuple[str, str, str]:
+        return self.title, self.part, self.section
+
+
+def _cfr_unit_identity(corpus_citation_path: str) -> tuple[str, str, str] | None:
+    """Return title, part and section of a CFR section or paragraph unit."""
+
+    match = _CFR_UNIT_CITATION_PATH.fullmatch(corpus_citation_path.strip("/"))
+    if match is None:
+        return None
+    return (
+        str(int(match.group("title"))),
+        str(int(match.group("part"))),
+        str(int(match.group("section"))),
+    )
+
+
+_CFR_TITLE_MARKER = re.compile(
+    r"\b(?P<title>\d+)\s+C\.?\s?F\.?\s?R\b|\btitle\s+(?P<word_title>\d+)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _cfr_section_sign_names_another_title(
+    text: str, end: int, *, unit_title: str
+) -> bool:
+    """Whether the clause after a section-sign citation names another CFR title.
+
+    The section sign borrows the unit's title, so it is not read when the rest
+    of its clause (up to `.`, `;` or a line end; a dot between digits does not
+    end it) names a title other than the unit's: `§ 999.9(b) of 8 CFR`,
+    `§ 999.9(b) (8 CFR)`, `§ 999.9(b) in title 8`.
+    """
+
+    tail = re.sub(r"(?<=\d)\.(?=\d)", " ", text[end:])
+    tail = re.sub(r"\bC\.\s?F\.\s?R\.", "CFR", tail)
+    tail = re.split(r"[.;\n]", tail, maxsplit=1)[0]
+    for marker in _CFR_TITLE_MARKER.finditer(tail):
+        named = marker.group("title") or marker.group("word_title")
+        if str(int(named)) != str(int(unit_title)):
+            return True
+    return False
+
+
+def _cfr_dependency_citations(
+    text: str, *, unit_title: str | None
+) -> tuple[_CfrCitation, ...]:
+    """Read every CFR section citation of the closed grammar in ``text``.
+
+    The section-sign form takes its title from the unit and is read only in a
+    CFR unit (``unit_title``).
+    """
+
+    citations: list[_CfrCitation] = []
+    patterns = [_CFR_DISPLAY_CITATION, _CFR_PATH_CITATION]
+    if unit_title is not None:
+        patterns.append(_CFR_SECTION_SIGN_CITATION)
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            groups = match.groupdict()
+            title = groups.get("cfr_title") or unit_title
+            if title is None:
+                continue
+            if (
+                pattern is _CFR_SECTION_SIGN_CITATION
+                and _cfr_section_sign_names_another_title(
+                    text, match.end(), unit_title=title
+                )
+            ):
+                continue
+            fragments = tuple(
+                part.lower()
+                for part in (groups.get("cfr_path_tail") or "").split("/")
+                if part
+            ) + tuple(
+                fragment.lower()
+                for fragment in re.findall(
+                    r"\(\s*([A-Za-z0-9]+)\s*\)", groups.get("cfr_tail") or ""
+                )
+            )
+            citations.append(
+                _CfrCitation(
+                    match,
+                    str(int(title)),
+                    str(int(match.group("cfr_part"))),
+                    match.group("cfr_section"),
+                    fragments,
+                )
+            )
+    return tuple(
+        sorted(citations, key=lambda item: (item.match.start(), item.match.end()))
+    )
+
+
 _RELATIVE_USC_DEFERRAL_DEPENDENCY = re.compile(
     r"\bsections?\s+"
     r"(?P<section>\d+[a-z0-9]*(?:[-\u2010\u2011\u2012\u2013\u2014\u2015"
@@ -12301,11 +12458,43 @@ def _source_clause_links_dependency(
     *,
     reference_start: int,
     reference_end: int,
+    allow_definitional_link: bool = False,
 ) -> bool:
-    """Require syntax that makes the cited provision operative or required."""
+    """Require syntax that makes the cited provision operative or required.
+
+    With ``allow_definitional_link``, a term defined by the cited provision
+    links it too: ``as defined in`` (or ``at``, ``by``) stands right before the
+    citation, and the citation closes the defining phrase: the mark that opened
+    it (a parenthesis or a comma) follows the citation, or, for a phrase with no
+    opening mark, the clause ends there. The scope negation that
+    already resets ``in accordance with`` (`_source_link_scope_has_unreset_negation`,
+    for example ``other than`` or ``except``) resets it too.
+    """
 
     before = clause[:reference_start]
     after = clause[reference_end:]
+    if allow_definitional_link:
+        definitional_link = re.search(
+            r"\bas\s+defined\s+(?:in|at|by)\s*$", before, flags=re.IGNORECASE
+        )
+        opening = (
+            before[: definitional_link.start()].rstrip()[-1:]
+            if (definitional_link is not None)
+            else ""
+        )
+        # The phrase closes with the mark that opened it: `(as defined in X)`
+        # or `, as defined in X,`; an unopened phrase must end the clause.
+        closing = {"(": r"\s*\).*", ",": r"\s*,.*|\s*[.;]?\s*"}.get(
+            opening, r"\s*[.;]?\s*"
+        )
+        if (
+            definitional_link is not None
+            and re.fullmatch(closing, after, flags=re.DOTALL)
+            and not _source_link_scope_has_unreset_negation(
+                before[: definitional_link.start()]
+            )
+        ):
+            return True
     # A clause that only points to the provision states nothing of its own:
     # `(1) For exclusion of ... , see section 106.` The pointer is the whole
     # clause, from its (optional) label to the citation's end.
@@ -12428,23 +12617,79 @@ def _source_scope_cites_usc_dependency(
             or _usc_dependency_fragments(reference) != fragments
         ):
             continue
-        clause_start = (
-            max(
-                source_scope_text.rfind(separator, 0, reference.start())
-                for separator in (".", ";", "\n")
-            )
-            + 1
+        clause_start, clause_end = _source_reference_clause_bounds(
+            source_scope_text, reference.start(), reference.end()
         )
-        following_stops = [
-            position
-            for separator in (".", ";", "\n")
-            if (position := source_scope_text.find(separator, reference.end())) >= 0
-        ]
-        clause_end = min(following_stops, default=len(source_scope_text))
         if _source_clause_links_dependency(
             source_scope_text[clause_start:clause_end],
             reference_start=reference.start() - clause_start,
             reference_end=reference.end() - clause_start,
+            allow_definitional_link=True,
+        ):
+            return True
+    return False
+
+
+def _source_reference_clause_bounds(
+    source_scope_text: str, start: int, end: int
+) -> tuple[int, int]:
+    """Return the clause around a source citation, cut at `.`, `;` or a line end.
+
+    The dot of another CFR section citation (``§ 999.1``), and any dot between
+    two digits, is no clause stop.
+    """
+
+    masked = list(source_scope_text)
+    for citation in _cfr_dependency_citations(
+        source_scope_text, unit_title=_CFR_SPAN_ONLY_TITLE
+    ):
+        for position in range(citation.match.start(), citation.match.end()):
+            if masked[position] in {".", ";"}:
+                masked[position] = " "
+    # A dot between two digits (`§ 999.1a`, `§§ 999.1 and 999.2`) never ends a
+    # clause, also in a citation the grammar does not read.
+    text = re.sub(r"(?<=\d)\.(?=\d)", " ", "".join(masked))
+    clause_start = (
+        max(text.rfind(separator, 0, start) for separator in (".", ";", "\n")) + 1
+    )
+    following_stops = [
+        position
+        for separator in (".", ";", "\n")
+        if (position := text.find(separator, end)) >= 0
+    ]
+    return clause_start, min(following_stops, default=len(source_scope_text))
+
+
+def _source_scope_cites_cfr_dependency(
+    source_scope_text: str,
+    *,
+    dependency: _CfrCitation,
+    unit_title: str | None,
+) -> bool:
+    """Return whether an operative source clause cites the same CFR provision.
+
+    The same clause rule as `_source_scope_cites_usc_dependency`: the source
+    citation has the dependency's title, part, section and fragments, and its
+    clause links it with dependency or definitional syntax.
+    """
+
+    for reference in _cfr_dependency_citations(
+        source_scope_text, unit_title=unit_title
+    ):
+        if (
+            reference.identity != dependency.identity
+            or reference.fragments != dependency.fragments
+        ):
+            continue
+        match = reference.match
+        clause_start, clause_end = _source_reference_clause_bounds(
+            source_scope_text, match.start(), match.end()
+        )
+        if _source_clause_links_dependency(
+            source_scope_text[clause_start:clause_end],
+            reference_start=match.start() - clause_start,
+            reference_end=match.end() - clause_start,
+            allow_definitional_link=True,
         ):
             return True
     return False
@@ -14363,6 +14608,27 @@ def _reason_dependency_is_source_bound(
         ):
             return True
 
+    # CFR dependencies bind as U.S.C. dependencies do. In a CFR unit, a `§`
+    # citation and a `us/regulation/` path are read only here: the generic
+    # loop below would key them on their first number (the part or title).
+    cfr_unit = _cfr_unit_identity(corpus_citation_path)
+    cfr_unit_title = cfr_unit[0] if cfr_unit is not None else None
+    cfr_dependencies = _cfr_dependency_citations(reason, unit_title=cfr_unit_title)
+    for citation in cfr_dependencies:
+        if citation.identity == cfr_unit or not _reason_match_names_missing_dependency(
+            reason,
+            citation.match,
+            source_scope_text=source_scope_text,
+            current_usc_title=(current_citation.title if current_citation else None),
+        ):
+            continue
+        if _source_scope_cites_cfr_dependency(
+            source_scope_text,
+            dependency=citation,
+            unit_title=cfr_unit_title,
+        ):
+            return True
+
     for match in louisiana_dependencies:
         if not _reason_match_names_missing_dependency(
             reason,
@@ -14391,9 +14657,18 @@ def _reason_dependency_is_source_bound(
         if any(
             dependency.start() <= match.start() and match.end() <= dependency.end()
             for dependency in usc_dependencies
+        ) or any(
+            citation.match.start() <= match.start()
+            and match.end() <= citation.match.end()
+            for citation in cfr_dependencies
         ):
             continue
         dependency = match.group(0).strip()
+        if cfr_unit is not None and (
+            dependency.startswith("§")
+            or dependency.lower().startswith("us/regulation/")
+        ):
+            continue
         if not _reason_match_names_missing_dependency(
             reason,
             match,
@@ -17101,6 +17376,14 @@ def _reason_clause_bounds(
     for dependency in (
         *_qualified_usc_dependencies(reason),
         *_qualified_louisiana_rs_dependencies(reason),
+        # A CFR section's dot is no clause stop. Any title reads the
+        # section-sign form here: only the citation's span matters.
+        *(
+            citation.match
+            for citation in _cfr_dependency_citations(
+                reason, unit_title=_CFR_SPAN_ONLY_TITLE
+            )
+        ),
     ):
         for position in range(dependency.start(), dependency.end()):
             if masked[position] in {".", ";"}:
@@ -17276,6 +17559,12 @@ def _reason_reference_introduction_is_bounded(bridge: str) -> bool:
     dependencies = (
         *_qualified_usc_dependencies(bridge),
         *_PRECISE_DEFERRAL_DEPENDENCY.finditer(bridge),
+        *(
+            citation.match
+            for citation in _cfr_dependency_citations(
+                bridge, unit_title=_CFR_SPAN_ONLY_TITLE
+            )
+        ),
     )
     if not dependencies:
         return False
