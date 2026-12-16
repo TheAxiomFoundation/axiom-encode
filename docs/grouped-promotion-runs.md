@@ -65,9 +65,12 @@ pull request into its `main`.
   canonical path of its citation; a module and a companion that are regular
   files (mode `100644`).
 - **No unit of a group:** imports another unit of the group; is needed by a
-  module that is on `main`; is a sibling of another unit when the two export
-  the same rule name (pass 2 refuses that). Units that depend on each other
-  go in separate candidates, in order.
+  module that is on `main`; holds an executable rule that another unit of
+  the group also holds with the same name and the same values or formula
+  (pass 2 refuses that as an upstream placement violation; a shared rule
+  name alone is not refused, as a local check of two such pairs showed on
+  16 December). Units that depend on each other go in separate candidates,
+  in order.
 - **Byte equality:** the two files of a unit are byte-identical to the files
   that were reviewed. A unit keeps its review when it moves from its own
   branch into a group branch: the record binds the two file hashes, and

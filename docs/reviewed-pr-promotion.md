@@ -584,8 +584,9 @@ head and a merge.
    batch. With an import, the refusal is the early one and names both files.
    Nothing is signed.
 3. A batch that must be **refused in pass 2**: every unit is valid alone, and
-   one is refused beside another (for example two sibling modules that export
-   the same rule name, or a parent that opens an exception list beside its
+   one is refused beside another (for example two modules that hold the same
+   executable rule, with the same name and the same values or formula, or a
+   parent that opens an exception list beside its
    child exception). The error says `with the other units of the batch
    present`. Nothing is signed.
 
