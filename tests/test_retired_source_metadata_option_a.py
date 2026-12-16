@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,10 +16,13 @@ from axiom_encode.retired_source_metadata import (
     PLURAL_HISTORY_STATUS,
     RECEIPT_SCHEMA_V3,
     RetiredSourceMetadataError,
+    bind_primaries_to_corpus,
     build_migration,
     load_plan_bytes,
-    require_primaries_resolve,
+    require_corpus_binding,
+    require_values_match_parameters,
     rewrite_source_metadata,
+    rule_cited_paths,
     verify_migration_replay,
 )
 
@@ -33,6 +37,12 @@ RULES = """rules:
   - name: example_rate
     kind: parameter
     dtype: Rate
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            source:
+              corpus_citation_path: us/regulation/7/273/7
     versions:
       - effective_from: '2025-01-01'
         formula: '0.20'
@@ -54,7 +64,15 @@ RULES = """rules:
 """
 
 
-def _module(block: str, *, rules: str = "rules: []\n") -> bytes:
+# The smallest module whose rules bind the first listed unit.
+CITES_FIRST = (
+    "rules:\n  - name: cited_rule\n    kind: derived\n    metadata:\n"
+    "      proof:\n        atoms:\n          - source:\n"
+    f"              corpus_citation_path: {FIRST}\n"
+)
+
+
+def _module(block: str, *, rules: str = CITES_FIRST) -> bytes:
     return (
         "format: rulespec/v1\nmodule:\n  summary: Keep this exact string.\n"
         "  source_verification:\n" + block + rules
@@ -145,11 +163,66 @@ def test_a_record_that_already_keeps_every_path_is_left_unchanged():
     assert upstream.encode() in rewrite.after
 
 
-def test_a_single_ancestor_list_keeps_the_earlier_rule():
+@pytest.mark.parametrize("schema", [PLAN_SCHEMA, PLAN_SCHEMA_V2])
+def test_earlier_schemas_keep_the_single_ancestor_rule(schema):
     before = _module(_plural(FIRST + "/a", FIRST))
-    rewrite = rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    rewrite = rewrite_source_metadata(before, plan_schema=schema)
     assert _verification(rewrite.after) == {"corpus_citation_path": FIRST}
     assert rewrite.added_checked_paths is None
+
+
+# The two shapes on rulespec-us main that have one ancestor of every path:
+# us/statutes/26/57.yaml and us/statutes/26/63/c/6.yaml.
+SECTION_57 = ("us/statute/26/57/a", "us/statute/26/57/a/5/A", "us/statute/26/57/a/5/C")
+SECTION_63 = (
+    "us/statute/26/63/c/6",
+    "us/statute/26/63/c/6/A",
+    "us/statute/26/63/c/6/B",
+    "us/statute/26/63/c/6/C",
+    "us/statute/26/63/c/6/D",
+)
+
+
+@pytest.mark.parametrize("paths", [SECTION_57, SECTION_63])
+@pytest.mark.parametrize("cited", [0, -1])
+def test_a_single_ancestor_list_keeps_every_child_path(paths, cited):
+    """v3 loses no listed path, also when one path is the ancestor of all."""
+
+    rules = CITES_FIRST.replace(FIRST, paths[cited])
+    before = _module(_plural(*paths, indent="    "), rules=rules)
+    rewrite = rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    assert _verification(rewrite.after) == {
+        "corpus_citation_path": paths[0],
+        "upstream_source_check": {
+            "status": PLURAL_HISTORY_STATUS,
+            "checked_paths": list(paths),
+            "rationale": PLURAL_HISTORY_RATIONALE,
+        },
+    }
+    assert rewrite.added_checked_paths == paths
+
+
+def test_a_single_ancestor_that_is_not_listed_first_is_the_primary():
+    before = _module(_plural(FIRST + "/a", FIRST, FIRST + "/b"))
+    rewrite = rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    verification = _verification(rewrite.after)
+    assert verification["corpus_citation_path"] == FIRST
+    assert verification["upstream_source_check"]["checked_paths"] == [
+        FIRST + "/a",
+        FIRST,
+        FIRST + "/b",
+    ]
+
+
+def test_a_single_ancestor_list_appends_children_to_an_existing_record():
+    upstream = UPSTREAM.replace(SECOND, FIRST)
+    before = _module(_plural(FIRST, FIRST + "/a") + upstream)
+    rewrite = rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    assert _verification(rewrite.after)["upstream_source_check"]["checked_paths"] == [
+        FIRST,
+        FIRST + "/a",
+    ]
+    assert rewrite.added_checked_paths == (FIRST + "/a",)
 
 
 def test_singular_and_plural_together_need_the_singular_to_be_first():
@@ -216,9 +289,9 @@ def test_values_that_restate_the_parameter_rules_are_removed():
 @pytest.mark.parametrize(
     ("table", "rate", "message"),
     [
-        ("        1: 100\n        2: 201\n", "0.2", "differs from its parameter"),
-        ("        1: 100\n", "0.2", "differs from its parameter"),
-        ("        1: 100\n        2: 200\n", "0.25", "differs from its parameter"),
+        ("        1: 100\n        2: 201\n", "0.2", "differs from the latest version"),
+        ("        1: 100\n", "0.2", "differs from the latest version"),
+        ("        1: 100\n        2: 200\n", "0.25", "differs from the latest version"),
     ],
 )
 def test_a_removed_number_without_a_matching_parameter_is_refused(table, rate, message):
@@ -291,6 +364,7 @@ def test_v3_receipt_records_the_decision_and_replays_exactly():
         )
     relabelled = json.loads(migration.receipt_bytes)
     relabelled["schema_version"] = relabelled["schema_version"].replace("/v3", "/v2")
+    del relabelled["corpus_binding"]
     with pytest.raises(RetiredSourceMetadataError, match="does not match its plan"):
         verify_migration_replay(
             (
@@ -313,27 +387,479 @@ def _v3_migration(before: bytes):
     return build_migration(plan, base_tree=TREE, base_files={PRIMARY: before})
 
 
+def _resolved(citation: str, *, row: str | None = None, sliced: bool = False):
+    return SimpleNamespace(
+        citation_path=row or citation,
+        row=SimpleNamespace(citation_path=row or citation, record_id="record-1"),
+        slice_required=sliced,
+        stored_body_sha256="c" * 64,
+    )
+
+
+RELEASE = {
+    "release_name": "test-release",
+    "release_content_sha256": "d" * 64,
+    "release_selector_sha256": "e" * 64,
+}
+
+
+def _bound(before: bytes, resolve=_resolved):
+    unbound = _v3_migration(before)
+    binding = bind_primaries_to_corpus(unbound, resolve, **RELEASE)
+    return (
+        build_migration(
+            unbound.plan,
+            base_tree=TREE,
+            base_files={PRIMARY: before},
+            corpus_binding=binding,
+        ),
+        binding,
+    )
+
+
+def test_the_receipt_records_the_release_and_the_exact_row_of_the_primary():
+    before = _module(_plural(FIRST, SECOND))
+    migration, binding = _bound(before)
+    assert migration.receipt["corpus_binding"] == {
+        **RELEASE,
+        "primaries": [
+            {
+                "path": PRIMARY,
+                "corpus_citation_path": FIRST,
+                "resolved_corpus_citation_path": FIRST,
+                "record_id": "record-1",
+                "source_sha256": "c" * 64,
+            }
+        ],
+    }
+    require_corpus_binding(migration)
+    replay = verify_migration_replay(
+        migration.receipt_bytes, base_files={PRIMARY: before}
+    )
+    assert replay.receipt_bytes == migration.receipt_bytes
+    assert _v3_migration(before).receipt["corpus_binding"] is None
+    assert _v3_migration(before).receipt_relative != migration.receipt_relative
+
+
+def test_a_signed_v3_receipt_without_a_corpus_binding_is_refused():
+    with pytest.raises(RetiredSourceMetadataError, match="no corpus release binding"):
+        require_corpus_binding(_v3_migration(_module(_plural(FIRST, SECOND))))
+
+
 def test_a_first_path_that_does_not_resolve_in_the_release_is_refused():
-    migration = _v3_migration(_module(_plural(FIRST, SECOND)))
-    seen = []
-
-    def resolves(citation: str) -> None:
-        seen.append(citation)
-
-    require_primaries_resolve(migration, resolves)
-    assert seen == [FIRST]
-
-    def missing(citation: str) -> None:
+    def missing(citation: str):
         raise LookupError(f"no provision row for {citation}")
 
     with pytest.raises(RetiredSourceMetadataError, match="does not resolve"):
-        require_primaries_resolve(migration, missing)
+        _bound(_module(_plural(FIRST, SECOND)), missing)
 
 
-def test_an_unchanged_singular_citation_is_not_resolved_by_the_migration():
+@pytest.mark.parametrize(
+    "resolve",
+    [
+        lambda citation: _resolved(citation, row=citation.rsplit("/", 1)[0]),
+        lambda citation: _resolved(citation, sliced=True),
+        lambda citation: SimpleNamespace(
+            citation_path=citation.rsplit("/", 1)[0],
+            row=SimpleNamespace(citation_path=citation, record_id="r"),
+            slice_required=False,
+            stored_body_sha256="c" * 64,
+        ),
+        lambda citation: SimpleNamespace(
+            citation_path=citation,
+            row=SimpleNamespace(
+                citation_path=citation.rsplit("/", 1)[0], record_id="r"
+            ),
+            slice_required=False,
+            stored_body_sha256="c" * 64,
+        ),
+    ],
+    ids=["parent-row", "sliced-parent", "resolved-as-parent", "row-of-parent"],
+)
+def test_a_primary_that_only_a_parent_row_contains_is_refused(resolve):
+    """The resolver's parent-row fallback does not bind a promoted primary."""
+
+    with pytest.raises(RetiredSourceMetadataError, match="no exact row of its own"):
+        _bound(_module(_plural(FIRST, SECOND)), resolve)
+
+
+def test_an_unchanged_singular_citation_is_not_bound_by_the_migration():
     before = _module(_values("        1: 100\n        2: 200\n"), rules=RULES)
 
-    def missing(citation: str) -> None:
+    def missing(citation: str):
         raise LookupError(citation)
 
-    require_primaries_resolve(_v3_migration(before), missing)
+    migration, binding = _bound(before, missing)
+    assert binding["primaries"] == []
+    require_corpus_binding(migration)
+
+
+def _reserialized(receipt: dict) -> bytes:
+    receipt = dict(receipt)
+    receipt.pop("identity_sha256", None)
+    from axiom_encode.retired_source_metadata import (
+        canonical_json_bytes,
+        receipt_identity_sha256,
+    )
+
+    receipt["identity_sha256"] = receipt_identity_sha256(receipt)
+    return canonical_json_bytes(receipt) + b"\n"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda binding: binding["primaries"][0].update(
+                resolved_corpus_citation_path="us/regulation/7/273"
+            ),
+            "not bound to its own exact corpus row",
+        ),
+        (lambda binding: binding["primaries"].clear(), "exactly the promoted"),
+        (
+            lambda binding: binding["primaries"][0].update(corpus_citation_path=SECOND),
+            "not bound to its own|exactly the promoted",
+        ),
+        (lambda binding: binding.update(extra="x"), "exact schema"),
+        (lambda binding: binding.update(release_content_sha256="D" * 64), "exact"),
+        (lambda binding: binding["primaries"][0].pop("record_id"), "exact schema"),
+        (
+            lambda binding: binding["primaries"][0].update(source_sha256="short"),
+            "exact schema",
+        ),
+    ],
+)
+def test_a_receipt_with_a_changed_corpus_binding_does_not_replay(change, message):
+    before = _module(_plural(FIRST, SECOND))
+    migration, _ = _bound(before)
+    forged = json.loads(migration.receipt_bytes)
+    change(forged["corpus_binding"])
+    with pytest.raises(RetiredSourceMetadataError, match=message):
+        verify_migration_replay(_reserialized(forged), base_files={PRIMARY: before})
+
+
+def test_a_v3_receipt_must_carry_the_corpus_binding_field():
+    before = _module(_plural(FIRST, SECOND))
+    forged = json.loads(_v3_migration(before).receipt_bytes)
+    del forged["corpus_binding"]
+    with pytest.raises(RetiredSourceMetadataError, match="unsupported exact schema"):
+        verify_migration_replay(_reserialized(forged), base_files={PRIMARY: before})
+
+
+def test_an_earlier_plan_schema_takes_no_corpus_binding():
+    before = _module(_plural(FIRST, FIRST + "/a"))
+    plan = load_plan_bytes(
+        json.dumps(
+            {
+                "schema_version": PLAN_SCHEMA_V2,
+                "base_commit": BASE,
+                "modules": [PRIMARY],
+            }
+        ).encode()
+    )
+    assert (
+        "corpus_binding"
+        not in build_migration(
+            plan, base_tree=TREE, base_files={PRIMARY: before}
+        ).receipt
+    )
+    with pytest.raises(
+        RetiredSourceMetadataError, match="needs migration plan schema v3"
+    ):
+        build_migration(
+            plan,
+            base_tree=TREE,
+            base_files={PRIMARY: before},
+            corpus_binding={**RELEASE, "primaries": []},
+        )
+
+
+# ---- the primary must be a unit that the module's own rules cite ----
+
+
+def test_the_rules_of_a_module_name_the_units_they_cite():
+    payload = yaml.safe_load(_module(_plural(FIRST, SECOND), rules=RULES))
+    assert rule_cited_paths(payload) == (FIRST,)
+    payload["module"]["source_verification"]["corpus_citation_path"] = SECOND
+    assert rule_cited_paths(payload) == (FIRST,)
+
+
+@pytest.mark.parametrize(
+    "rules",
+    ["rules: []\n", CITES_FIRST.replace(FIRST, SECOND)],
+    ids=["rules-cite-no-unit", "rules-cite-only-the-second-unit"],
+)
+def test_a_list_that_spans_units_needs_rules_that_cite_the_first_path(rules):
+    before = _module(_plural(FIRST, SECOND), rules=rules)
+    with pytest.raises(RetiredSourceMetadataError, match="needs a reviewed decision"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    mixed = _module(
+        f"    corpus_citation_path: {FIRST}\n" + _plural(FIRST, SECOND), rules=rules
+    )
+    with pytest.raises(RetiredSourceMetadataError, match="needs a reviewed decision"):
+        rewrite_source_metadata(mixed, plan_schema=PLAN_SCHEMA_V3)
+
+
+def test_rules_that_cite_several_listed_units_keep_the_first_as_primary():
+    rules = CITES_FIRST + CITES_FIRST.replace(FIRST, SECOND).replace("rules:\n", "")
+    before = _module(_plural(FIRST, SECOND), rules=rules)
+    rewrite = rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    assert rewrite.corpus_citation_path == FIRST
+    assert rewrite.rule_cited_paths == (FIRST, SECOND)
+    (record,) = _v3_migration(before).receipt["primaries"]
+    assert record["rule_cited_paths"] == [FIRST, SECOND]
+
+
+def test_a_singular_citation_beside_a_list_with_one_ancestor_stays_the_primary():
+    """The module's own singular field wins over the ancestor of the list."""
+
+    child = FIRST + "/a"
+    block = f"    corpus_citation_path: {child}\n" + _plural(child, FIRST)
+    before = _module(block, rules=CITES_FIRST.replace(FIRST, child))
+    rewrite = rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    assert rewrite.corpus_citation_path == child
+    assert _verification(rewrite.after)["upstream_source_check"]["checked_paths"] == [
+        child,
+        FIRST,
+    ]
+
+
+# ---- the values proof compares the latest version only ----
+
+TWO_VERSIONS = RULES.replace(
+    "      - effective_from: '2025-01-01'\n        formula: '0.20'\n",
+    "      - effective_from: '2025-01-01'\n        formula: '0.20'\n"
+    "      - effective_from: '2024-01-01'\n        formula: '0.15'\n",
+)
+
+
+def _rate_only(rate: str) -> str:
+    return (
+        f"    corpus_citation_path: {FIRST}\n    values:\n      example_rate: {rate}\n"
+    )
+
+
+def test_a_removed_value_must_restate_the_latest_version_not_an_earlier_one():
+    assert TWO_VERSIONS != RULES
+    latest = _module(_rate_only("0.2"), rules=TWO_VERSIONS)
+    rewrite = rewrite_source_metadata(latest, plan_schema=PLAN_SCHEMA_V3)
+    assert rewrite.removed_values_versions == {"example_rate": "2025-01-01"}
+    (record,) = _v3_migration(latest).receipt["primaries"]
+    assert record["removed_values_versions"] == {"example_rate": "2025-01-01"}
+    earlier = _module(_rate_only("0.15"), rules=TWO_VERSIONS)
+    with pytest.raises(
+        RetiredSourceMetadataError, match=r"latest version \(2025-01-01\)"
+    ):
+        rewrite_source_metadata(earlier, plan_schema=PLAN_SCHEMA_V3)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            "      - effective_from: '2024-01-01'\n        formula: '0.15'\n",
+            "      - effective_from: '2025-01-01'\n        formula: '0.15'\n",
+            "exactly one latest version",
+        ),
+        (
+            "      - effective_from: '2024-01-01'\n        formula: '0.15'\n",
+            "      - formula: '0.15'\n",
+            "without an ISO effective_from",
+        ),
+        (
+            "      - effective_from: '2024-01-01'\n        formula: '0.15'\n",
+            "      - effective_from: 'latest'\n        formula: '0.15'\n",
+            "without an ISO effective_from",
+        ),
+    ],
+)
+def test_a_parameter_without_one_dated_latest_version_is_refused(old, new, message):
+    assert old in TWO_VERSIONS
+    before = _module(_rate_only("0.2"), rules=TWO_VERSIONS.replace(old, new))
+    with pytest.raises(RetiredSourceMetadataError, match=message):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+
+
+def test_a_parameter_without_versions_is_refused():
+    rules = "rules:\n  - name: example_rate\n    kind: parameter\n"
+    with pytest.raises(RetiredSourceMetadataError, match="exactly one latest version"):
+        rewrite_source_metadata(
+            _module(_rate_only("0.2"), rules=rules), plan_schema=PLAN_SCHEMA_V3
+        )
+
+
+def test_two_parameter_rules_with_the_removed_name_are_refused():
+    """Mutation: "exactly one" weakened to "at least one"."""
+
+    duplicate = (
+        RULES + "  - name: example_rate\n    kind: parameter\n    versions:\n"
+        "      - effective_from: '2026-01-01'\n        formula: '0.30'\n"
+    )
+    before = _module(_rate_only("0.2"), rules=duplicate)
+    with pytest.raises(RetiredSourceMetadataError, match="exactly one parameter rule"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+
+
+@pytest.mark.parametrize(
+    ("formula", "removed"),
+    [
+        ("'０.２'", "0.2"),  # full-width digits
+        ("'٠.٢'", "0.2"),  # Arabic-Indic digits
+        ("null", "null"),
+        ("~", "~"),
+    ],
+)
+def test_only_an_ascii_number_restates_a_removed_number(formula, removed):
+    rules = RULES.replace("formula: '0.20'", f"formula: {formula}")
+    assert rules != RULES
+    before = _module(_rate_only(removed), rules=rules)
+    with pytest.raises(RetiredSourceMetadataError, match="differs from the latest"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+
+
+def test_the_values_proof_returns_the_matched_dates():
+    payload = yaml.safe_load(_module(_rate_only("0.2"), rules=TWO_VERSIONS))
+    assert require_values_match_parameters(payload, {"example_rate": 0.2}) == {
+        "example_rate": "2025-01-01"
+    }
+
+
+def test_a_comment_inside_a_removed_values_block_is_refused():
+    block = _values("        1: 100\n        # checked by hand\n        2: 200\n")
+    with pytest.raises(RetiredSourceMetadataError, match="contains a comment"):
+        rewrite_source_metadata(_module(block, rules=RULES), plan_schema=PLAN_SCHEMA_V3)
+    # The earlier schemas record the block text and prove nothing about it.
+    assert "# checked by hand" in (
+        rewrite_source_metadata(
+            _module(block, rules=RULES), plan_schema=PLAN_SCHEMA
+        ).removed_values_yaml
+    )
+
+
+# ---- checked_paths: no comment anywhere in the list ----
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        f"      - {SECOND} # first item\n      - {THIRD}\n",
+        f"      - {SECOND}\n      # between items\n      - {THIRD}\n",
+        f"      - {SECOND}\n\n      - {THIRD}\n",
+        f"      - {SECOND}\n      - {THIRD} # last item\n",
+    ],
+    ids=["first-item", "own-line", "blank-line", "last-item"],
+)
+def test_a_comment_or_gap_in_checked_paths_is_refused(items):
+    block = (
+        _plural(FIRST, SECOND, THIRD)
+        + "    upstream_source_check:\n      status: x\n      checked_paths:\n"
+        + items
+        + "      rationale: y\n"
+    )
+    with pytest.raises(RetiredSourceMetadataError, match="canonical block YAML"):
+        rewrite_source_metadata(_module(block), plan_schema=PLAN_SCHEMA_V3)
+
+
+# ---- one test for each mutation that survived the first review ----
+
+
+@pytest.mark.parametrize("field", ["status", "rationale"])
+@pytest.mark.parametrize("value", ["[a, b]", "{a: b}", "1", "true", "~"])
+def test_status_and_rationale_of_an_existing_record_must_be_strings(field, value):
+    upstream = (
+        "    upstream_source_check:\n      status: x\n      checked_paths:\n"
+        f"      - {SECOND}\n      rationale: y\n"
+    ).replace(f"{field}: {'x' if field == 'status' else 'y'}", f"{field}: {value}")
+    before = _module(_plural(FIRST, SECOND) + upstream)
+    with pytest.raises(RetiredSourceMetadataError, match="exact three-field record"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+
+
+def test_the_written_record_uses_the_decided_status_and_rationale_text():
+    assert PLURAL_HISTORY_STATUS == "plural_citation_history"
+    assert PLURAL_HISTORY_RATIONALE == (
+        "The removed plural corpus_citation_paths field listed these paths and "
+        "the first listed path is the primary citation"
+    )
+    after = rewrite_source_metadata(
+        _module(_plural(FIRST, SECOND)), plan_schema=PLAN_SCHEMA_V3
+    ).after.decode()
+    assert (
+        "    upstream_source_check:\n"
+        "      status: plural_citation_history\n"
+        "      checked_paths:\n"
+        f"        - {FIRST}\n        - {SECOND}\n"
+        f"      rationale: {PLURAL_HISTORY_RATIONALE}\n"
+    ) in after
+
+
+def test_overlapping_edits_are_refused_before_any_byte_changes(monkeypatch):
+    from axiom_encode import retired_source_metadata as module
+
+    before = _module(_plural(FIRST, SECOND, THIRD) + UPSTREAM)
+    start = before.decode().index("    corpus_citation_paths:") + 4
+    monkeypatch.setattr(
+        module, "_checked_paths_insertion", lambda *_: (start, start + 8, "")
+    )
+    with pytest.raises(RetiredSourceMetadataError, match="migration edits overlap"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+
+
+def test_the_second_proof_holds_without_the_first(monkeypatch):
+    """The node proof shares no parsed object with the constructor proof.
+
+    The constructor proof is switched off and one edit is widened to delete the
+    next line of the module. The node proof alone must refuse the result.
+    """
+
+    from axiom_encode import retired_source_metadata as module
+
+    before = (
+        "format: rulespec/v1\nmodule:\n  source_verification:\n"
+        + _plural(FIRST, SECOND, THIRD)
+        + UPSTREAM
+        + "  summary: Keep this exact string.\n"
+        + CITES_FIRST
+    ).encode()
+    assert rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3).after
+    line = "  summary: Keep this exact string.\n"
+    start = before.decode().index(line)
+    monkeypatch.setattr(
+        module, "_checked_paths_insertion", lambda *_: (start, start + len(line), "")
+    )
+    with pytest.raises(RetiredSourceMetadataError, match="unrelated RuleSpec"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    monkeypatch.setattr(module, "_typed_structure", lambda value: None)
+    with pytest.raises(RetiredSourceMetadataError, match="outside source_verification"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+
+
+def test_the_second_proof_sees_a_changed_scalar_that_loads_to_the_same_value(
+    monkeypatch,
+):
+    """``0.20`` and ``0.2`` construct the same number; the node proof differs."""
+
+    from axiom_encode import retired_source_metadata as module
+
+    assert module._shape_outside_source_verification(
+        b"module:\n  a: 0.20\n"
+    ) != module._shape_outside_source_verification(b"module:\n  a: 0.2\n")
+    assert module._shape_outside_source_verification(
+        b"module:\n  source_verification:\n    a: 1\n  b: 2\n"
+    ) == module._shape_outside_source_verification(
+        b"module:\n  b: 2\n  source_verification: {}\n"
+    )
+
+
+def test_a_removed_boolean_restates_only_the_same_boolean():
+    """Mutation: the boolean guard of the value comparison removed."""
+
+    rules = RULES.replace("formula: '0.20'", "value: true")
+    assert rules != RULES
+    before = _module(_rate_only("true"), rules=rules)
+    assert rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3).removed_values
+    for removed in ("false", "1", "'true'"):
+        with pytest.raises(RetiredSourceMetadataError, match="differs from the latest"):
+            rewrite_source_metadata(
+                _module(_rate_only(removed), rules=rules), plan_schema=PLAN_SCHEMA_V3
+            )

@@ -584,6 +584,9 @@ from .retired_source_metadata import (
     RetiredSourceMetadataError,
 )
 from .retired_source_metadata import (
+    bind_primaries_to_corpus as bind_retired_source_metadata_primaries_to_corpus,
+)
+from .retired_source_metadata import (
     build_migration as build_retired_source_metadata_migration,
 )
 from .retired_source_metadata import (
@@ -593,7 +596,7 @@ from .retired_source_metadata import (
     load_plan_bytes as load_retired_source_metadata_plan_bytes,
 )
 from .retired_source_metadata import (
-    require_primaries_resolve as require_retired_source_metadata_primaries_resolve,
+    require_corpus_binding as require_retired_source_metadata_corpus_binding,
 )
 from .retired_source_metadata import (
     verify_migration_replay as verify_retired_source_metadata_replay,
@@ -26791,6 +26794,7 @@ def retired_source_metadata_change_set(
         "receipt_path": receipt_relative.as_posix(),
         "receipt_sha256": migration.receipt_sha256,
     }
+    require_retired_source_metadata_corpus_binding(migration)
     for item in migration.files:
         live = read_bounded_regular_file(
             repo_path,
@@ -26878,6 +26882,7 @@ def _retired_source_metadata_manifest_issues(
             raise RetiredSourceMetadataError(
                 "receipt digest does not match manifest binding"
             )
+        require_retired_source_metadata_corpus_binding(migration)
         entries = _retired_source_metadata_manifest_entries(migration, base_files)
         expected = entries.get(Path(manifest_label))
         if expected is None or payload.get("applied_files") != expected:
@@ -27142,11 +27147,28 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             local_release.selector_sha256,
         )
         try:
-            require_retired_source_metadata_primaries_resolve(
-                migration,
-                lambda citation: resolve_local_corpus_source(citation, local_release),
-            )
-        except RetiredSourceMetadataError as exc:
+            if "corpus_binding" in migration.receipt:
+                # Each promoted primary must be its own exact row: the
+                # resolver's parent-row fallback is off, and the receipt
+                # records the release and the row that the path is bound to.
+                migration = build_retired_source_metadata_migration(
+                    plan,
+                    base_tree=tree,
+                    base_files=base_files,
+                    prior_manifests=_retired_source_metadata_owner_bindings(owners),
+                    corpus_binding=bind_retired_source_metadata_primaries_to_corpus(
+                        migration,
+                        lambda citation: resolve_local_corpus_source(
+                            citation, local_release, _exact_only=True
+                        ),
+                        release_name=local_release.name,
+                        release_content_sha256=local_release.content_sha256,
+                        release_selector_sha256=local_release.selector_sha256,
+                    ),
+                )
+                planned = {item.path: item.after for item in migration.files}
+                planned[migration.receipt_relative] = migration.receipt_bytes
+        except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             raise SystemExit(
                 f"Cannot bind migrated citations to the corpus release: {exc}"
             ) from exc

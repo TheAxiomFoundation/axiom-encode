@@ -96,6 +96,8 @@ class SourceMetadataRewrite:
     removed_source_urls_yaml: str | None = None
     added_checked_paths: tuple[str, ...] | None = None
     created_upstream_source_check: bool = False
+    removed_values_versions: Mapping[str, str] | None = None
+    rule_cited_paths: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,12 +423,17 @@ def _history(value: object) -> object:
     )
 
 
-_NUMERIC_LITERAL = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
+# ASCII digits only: ``\d`` also matches digits of other scripts.
+_NUMERIC_LITERAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _same_removed_value(removed: object, candidate: object) -> bool:
     """True when a parameter version states exactly the removed value."""
 
+    if removed is None or candidate is None:
+        # A null states no value, so it cannot restate one.
+        return False
     if isinstance(removed, bool) or isinstance(candidate, bool):
         return removed is candidate
     if isinstance(removed, (int, float)):
@@ -444,15 +451,44 @@ def _same_removed_value(removed: object, candidate: object) -> bool:
         return False
 
 
+def _latest_version(versions: object, *, name: object) -> tuple[str, Mapping]:
+    """Return the version with the one greatest ``effective_from`` date."""
+
+    dated: list[tuple[str, Mapping]] = []
+    for version in versions if isinstance(versions, list) else ():
+        start = version.get("effective_from") if isinstance(version, dict) else None
+        if isinstance(start, datetime.datetime):
+            start = None
+        elif isinstance(start, datetime.date):
+            start = start.isoformat()
+        if not isinstance(start, str) or _ISO_DATE.fullmatch(start) is None:
+            raise RetiredSourceMetadataError(
+                f"parameter rule {name!r} has a version without an ISO "
+                "effective_from date"
+            )
+        dated.append((start, version))
+    latest = max((start for start, _ in dated), default=None)
+    matches = [version for start, version in dated if start == latest]
+    if len(matches) != 1:
+        raise RetiredSourceMetadataError(
+            f"parameter rule {name!r} does not have exactly one latest version"
+        )
+    return latest, matches[0]
+
+
 def require_values_match_parameters(
     payload: Mapping[str, object], values: Mapping[object, object]
-) -> None:
+) -> dict[str, str]:
     """Refuse to drop a ``values`` history that its module does not restate.
 
-    Each removed entry must name a ``kind: parameter`` rule of the same module,
-    and one version of that rule must state the same value (``values``,
-    ``value``, or a formula that is one numeric literal). A table compares as a
-    whole: a missing row is a difference.
+    Each removed entry must name exactly one ``kind: parameter`` rule of the
+    same module. A removed entry carries no date, so it is compared with the
+    LATEST version of that rule only (the one greatest ``effective_from``):
+    that version must state the same value (``values``, ``value``, or a formula
+    that is one numeric literal). An earlier version never satisfies the
+    proof. A table compares as a whole: a missing row is a difference.
+
+    Returns the matched ``effective_from`` date for each removed entry.
     """
 
     rules = payload.get("rules")
@@ -460,25 +496,93 @@ def require_values_match_parameters(
     for rule in rules if isinstance(rules, list) else ():
         if isinstance(rule, dict) and rule.get("kind") == "parameter":
             by_name.setdefault(rule.get("name"), []).append(rule)
+    matched: dict[str, str] = {}
     for name, removed in values.items():
         owners = by_name.get(name, [])
-        if len(owners) != 1:
+        if not isinstance(name, str) or len(owners) != 1:
             raise RetiredSourceMetadataError(
                 f"removed values entry {name!r} does not name exactly one "
                 "parameter rule of the module"
             )
-        versions = owners[0].get("versions")
+        effective_from, latest = _latest_version(owners[0].get("versions"), name=name)
         candidates = [
-            version[key]
-            for version in (versions if isinstance(versions, list) else ())
-            if isinstance(version, dict)
-            for key in ("values", "value", "formula")
-            if key in version
+            latest[key] for key in ("values", "value", "formula") if key in latest
         ]
         if not any(_same_removed_value(removed, item) for item in candidates):
             raise RetiredSourceMetadataError(
-                f"removed values entry {name!r} differs from its parameter rule"
+                f"removed values entry {name!r} differs from the latest version "
+                f"({effective_from}) of its parameter rule"
             )
+        matched[name] = effective_from
+    return matched
+
+
+def rule_cited_paths(payload: Mapping[str, object]) -> tuple[str, ...]:
+    """Return every ``corpus_citation_path`` the module's rules bind.
+
+    Rules name their source units in proof and source bindings. The walk reads
+    every mapping under ``rules`` and no other part of the module.
+    """
+
+    found: set[str] = set()
+    pending: list[object] = [payload.get("rules")]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "corpus_citation_path" and isinstance(item, str):
+                    found.add(item)
+                pending.append(item)
+        elif isinstance(value, (list, tuple)):
+            pending.extend(value)
+    return tuple(sorted(found))
+
+
+def _node_shape(node: Node) -> object:
+    """A constructor-free statement of one YAML node: tags and scalar text."""
+
+    if isinstance(node, ScalarNode):
+        return (node.tag, node.value)
+    if isinstance(node, SequenceNode):
+        return (node.tag, [_node_shape(item) for item in node.value])
+    if isinstance(node, MappingNode):
+        return (
+            node.tag,
+            [(_node_shape(key), _node_shape(item)) for key, item in node.value],
+        )
+    raise RetiredSourceMetadataError("RuleSpec has an unsupported YAML node")
+
+
+def _shape_outside_source_verification(raw: bytes) -> object:
+    """Parse ``raw`` on its own and drop only ``module.source_verification``."""
+
+    try:
+        root = yaml.compose(raw.decode("utf-8"), Loader=yaml.SafeLoader)
+    except (UnicodeError, yaml.YAMLError, RecursionError) as exc:
+        raise RetiredSourceMetadataError("RuleSpec is not valid YAML") from exc
+    if not isinstance(root, MappingNode):
+        raise RetiredSourceMetadataError("RuleSpec root is not a mapping")
+    entries = []
+    for key, item in root.value:
+        shape = _node_shape(item)
+        if (
+            isinstance(key, ScalarNode)
+            and key.value == "module"
+            and isinstance(item, MappingNode)
+        ):
+            shape = (
+                item.tag,
+                [
+                    (_node_shape(inner_key), _node_shape(inner))
+                    for inner_key, inner in item.value
+                    if not (
+                        isinstance(inner_key, ScalarNode)
+                        and inner_key.value == "source_verification"
+                    )
+                ],
+            )
+        entries.append((_node_shape(key), shape))
+    return entries
 
 
 def _checked_paths_insertion(
@@ -511,9 +615,19 @@ def _checked_paths_insertion(
         ):
             raise RetiredSourceMetadataError(error)
         columns.add(len(prefix) - 2)
+        # No comment or other text may follow an item on its line.
+        line_end = text.find("\n", item.end_mark.index)
+        if line_end < 0 or text[item.end_mark.index : line_end].strip():
+            raise RetiredSourceMetadataError(error)
+    # No comment or blank line may stand between two items.
+    if any(
+        right.start_mark.line != left.start_mark.line + 1
+        for left, right in zip(value.value, value.value[1:])
+    ):
+        raise RetiredSourceMetadataError(error)
     last = value.value[-1]
     newline = text.find("\n", last.end_mark.index)
-    if len(columns) != 1 or newline < 0 or text[last.end_mark.index : newline].strip():
+    if len(columns) != 1:
         raise RetiredSourceMetadataError(error)
     indent = " " * columns.pop()
     return (
@@ -572,6 +686,8 @@ def rewrite_source_metadata(
     edits: list[tuple[int, int, str]] = []
     values = None
     values_yaml = None
+    values_versions = None
+    cited = None
     removed_paths = None
     ancestor = None
     removed_urls = None
@@ -626,9 +742,14 @@ def rewrite_source_metadata(
                 "source_verification.values must be a non-empty mapping"
             )
         if option_a:
-            require_values_match_parameters(payload, values)
+            values_versions = require_values_match_parameters(payload, values)
         start, end = _block_span(text, *fields["values"], field="values")
         values_yaml = text[start:end]
+        if option_a and "#" in values_yaml:
+            # A comment is not part of the parsed history the proof compares.
+            raise RetiredSourceMetadataError(
+                "source_verification.values contains a comment or a '#' character"
+            )
         edits.append((start, end, ""))
         del expected_verification["values"]
     if "corpus_citation_paths" in verification:
@@ -696,7 +817,7 @@ def rewrite_source_metadata(
                 "corpus_citation_paths does not have exact canonical block YAML"
             )
         replacement = ""
-        if single_ancestor:
+        if single_ancestor and not option_a:
             ancestor = candidates[0]
             if has_upstream and (
                 ancestor not in checked or not set(paths).issubset(checked)
@@ -705,16 +826,28 @@ def rewrite_source_metadata(
                     "upstream_source_check is inconsistent with plural citation history"
                 )
         else:
-            # Option A: the first listed path is the primary citation and no
-            # listed path is lost; each one is kept in checked_paths.
+            # Option A: no listed path is lost; each one is kept in
+            # checked_paths. A list with one ancestor of all its paths takes
+            # that ancestor as the primary citation. Any other list spans
+            # units and takes its first listed path.
             if list(raw_paths) != list(paths) or len(set(paths)) != len(paths):
                 raise RetiredSourceMetadataError(
                     "corpus_citation_paths must list distinct canonical paths"
                 )
-            ancestor = paths[0]
+            ancestor = candidates[0] if single_ancestor else paths[0]
             if mixed and verification["corpus_citation_path"] != ancestor:
                 raise RetiredSourceMetadataError(
                     "the singular citation is not the first listed plural path"
+                )
+            cited = rule_cited_paths(payload)
+            if not single_ancestor and ancestor not in cited:
+                # The list spans units, so the primary must be a unit that the
+                # module's own rules bind. Without that evidence the choice of
+                # a primary needs a reviewed decision.
+                raise RetiredSourceMetadataError(
+                    "the first listed plural path is not a unit that the "
+                    "module's rules cite; the primary citation needs a reviewed "
+                    "decision"
                 )
             if has_upstream:
                 if (
@@ -772,11 +905,13 @@ def rewrite_source_metadata(
         raise RetiredSourceMetadataError(
             "migration changed unrelated RuleSpec structure"
         )
-    if option_a and _typed_structure(
-        _without_source_verification(actual)
-    ) != _typed_structure(_without_source_verification(payload)):
-        # A second, independent statement of the same proof: rules, tests,
-        # parameters and every other module field equal the base exactly.
+    if option_a and _shape_outside_source_verification(
+        after
+    ) != _shape_outside_source_verification(raw):
+        # A second proof that shares no parsed object with the first one: both
+        # byte strings are composed again, and every node outside
+        # module.source_verification (rules, parameters, tests, every other
+        # module field) must have the same tags, order and scalar text.
         raise RetiredSourceMetadataError(
             "migration changed RuleSpec content outside source_verification"
         )
@@ -790,41 +925,156 @@ def rewrite_source_metadata(
         removed_urls_yaml,
         added_checked,
         created_upstream,
+        values_versions,
+        cited,
     )
 
 
-def _without_source_verification(payload: Mapping[str, object]) -> dict[str, object]:
-    result = dict(payload)
-    module = result.get("module")
-    if isinstance(module, dict):
-        result["module"] = {
-            key: value for key, value in module.items() if key != "source_verification"
-        }
-    return result
+_BINDING_KEYS: Final = frozenset(
+    {
+        "release_name",
+        "release_content_sha256",
+        "release_selector_sha256",
+        "primaries",
+    }
+)
+_BINDING_PRIMARY_KEYS: Final = frozenset(
+    {
+        "path",
+        "corpus_citation_path",
+        "resolved_corpus_citation_path",
+        "record_id",
+        "source_sha256",
+    }
+)
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
-def require_primaries_resolve(
-    migration: "RetiredSourceMetadataMigration", resolve
-) -> None:
-    """Refuse a migrated plural list whose new primary path does not resolve.
+def _promoted_primaries(
+    primary_records: list[dict[str, object]],
+) -> list[tuple[str, str]]:
+    """Return ``(module path, citation)`` for each primary a plural list gave."""
+
+    return [
+        (record["path"], record["corpus_citation_path"])
+        for record in primary_records
+        if record.get("removed_corpus_citation_paths") is not None
+    ]
+
+
+def _validated_corpus_binding(
+    binding: object, primary_records: list[dict[str, object]]
+) -> dict[str, object]:
+    """Require the exact binding shape for exactly the promoted primaries."""
+
+    error = "migration corpus binding does not have the exact schema"
+    if (
+        not isinstance(binding, dict)
+        or set(binding) != _BINDING_KEYS
+        or not isinstance(binding["release_name"], str)
+        or not binding["release_name"]
+        or not isinstance(binding["primaries"], list)
+        or any(
+            not isinstance(binding[key], str)
+            or _SHA256_HEX.fullmatch(binding[key]) is None
+            for key in ("release_content_sha256", "release_selector_sha256")
+        )
+    ):
+        raise RetiredSourceMetadataError(error)
+    for record in binding["primaries"]:
+        if (
+            not isinstance(record, dict)
+            or set(record) != _BINDING_PRIMARY_KEYS
+            or any(not isinstance(value, str) or not value for value in record.values())
+            or _SHA256_HEX.fullmatch(record["source_sha256"]) is None
+        ):
+            raise RetiredSourceMetadataError(error)
+        if record["resolved_corpus_citation_path"] != record["corpus_citation_path"]:
+            raise RetiredSourceMetadataError(
+                f"{record['path']}: primary citation "
+                f"{record['corpus_citation_path']} is not bound to its own "
+                "exact corpus row"
+            )
+    if [
+        (record["path"], record["corpus_citation_path"])
+        for record in binding["primaries"]
+    ] != _promoted_primaries(primary_records):
+        raise RetiredSourceMetadataError(
+            "migration corpus binding does not cover exactly the promoted primaries"
+        )
+    return {
+        **{key: binding[key] for key in sorted(_BINDING_KEYS - {"primaries"})},
+        "primaries": [dict(record) for record in binding["primaries"]],
+    }
+
+
+def bind_primaries_to_corpus(
+    migration: "RetiredSourceMetadataMigration",
+    resolve,
+    *,
+    release_name: str,
+    release_content_sha256: str,
+    release_selector_sha256: str,
+) -> dict[str, object]:
+    """Bind each promoted primary path to its own exact row of one release.
 
     ``resolve`` reads one citation path from the bound corpus release and
-    raises when the release has no such provision. Only a path this migration
-    promoted from a plural list is checked: an unchanged singular citation is
-    the validator's subject, as before.
+    raises when the release has no such provision. The row it returns must be
+    the row of the requested path itself: a parent row that only contains the
+    requested unit is refused. Only a path this migration promoted from a
+    plural list is bound: an unchanged singular citation is the validator's
+    subject, as before.
     """
 
-    for record in migration.receipt["primaries"]:
-        primary = record.get("corpus_citation_path")
-        if record.get("removed_corpus_citation_paths") is None or primary is None:
-            continue
+    records = []
+    for path, primary in _promoted_primaries(list(migration.receipt["primaries"])):
         try:
-            resolve(primary)
+            resolved = resolve(primary)
         except (OSError, ValueError, RuntimeError, LookupError) as exc:
             raise RetiredSourceMetadataError(
-                f"{record['path']}: primary citation {primary} does not resolve "
+                f"{path}: primary citation {primary} does not resolve "
                 f"in the bound corpus release: {exc}"
             ) from exc
+        row = getattr(resolved, "row", None)
+        if (
+            getattr(resolved, "citation_path", None) != primary
+            or getattr(row, "citation_path", None) != primary
+            or getattr(resolved, "slice_required", True) is not False
+        ):
+            raise RetiredSourceMetadataError(
+                f"{path}: primary citation {primary} has no exact row of its "
+                "own in the bound corpus release"
+            )
+        records.append(
+            {
+                "path": path,
+                "corpus_citation_path": primary,
+                "resolved_corpus_citation_path": resolved.citation_path,
+                "record_id": row.record_id,
+                "source_sha256": resolved.stored_body_sha256,
+            }
+        )
+    return _validated_corpus_binding(
+        {
+            "release_name": release_name,
+            "release_content_sha256": release_content_sha256,
+            "release_selector_sha256": release_selector_sha256,
+            "primaries": records,
+        },
+        list(migration.receipt["primaries"]),
+    )
+
+
+def require_corpus_binding(migration: "RetiredSourceMetadataMigration") -> None:
+    """Refuse a v3 receipt that a signed manifest binds with no corpus binding."""
+
+    if (
+        migration.receipt["schema_version"] == RECEIPT_SCHEMA_V3
+        and migration.receipt.get("corpus_binding") is None
+    ):
+        raise RetiredSourceMetadataError(
+            "migration receipt has no corpus release binding"
+        )
 
 
 def _atomic_path(path: str) -> bool:
@@ -979,8 +1229,14 @@ def build_migration(
     base_tree: str,
     base_files: Mapping[str, bytes],
     prior_manifests: Mapping[str, Mapping[str, str]] | None = None,
+    corpus_binding: Mapping[str, object] | None = None,
 ) -> RetiredSourceMetadataMigration:
-    """Plan primaries, leaves-first fixed-point pins, and their durable receipt."""
+    """Plan primaries, leaves-first fixed-point pins, and their durable receipt.
+
+    ``corpus_binding`` is recorded authority, not a recomputed fact: a replay
+    has no corpus. Its shape and its coverage of the promoted primaries are
+    checked here; the signed manifest and the receipt identity bind its bytes.
+    """
 
     if not isinstance(base_tree, str) or _GIT_OBJECT.fullmatch(base_tree) is None:
         raise RetiredSourceMetadataError("base_tree must be a full Git tree object ID")
@@ -1029,6 +1285,12 @@ def build_migration(
                 if rewrite.added_checked_paths is not None
                 else None,
                 created_upstream_source_check=rewrite.created_upstream_source_check,
+                removed_values_versions=dict(rewrite.removed_values_versions)
+                if rewrite.removed_values_versions is not None
+                else None,
+                rule_cited_paths=list(rewrite.rule_cited_paths)
+                if rewrite.rule_cited_paths is not None
+                else None,
             )
         if plan.payload["schema_version"] in _URL_PLAN_SCHEMAS:
             primary_records[-1].update(
@@ -1084,6 +1346,16 @@ def build_migration(
         ],
         "cascade_rewrites": list(cascade),
     }
+    if plan.payload["schema_version"] == PLAN_SCHEMA_V3:
+        receipt["corpus_binding"] = (
+            _validated_corpus_binding(corpus_binding, primary_records)
+            if corpus_binding is not None
+            else None
+        )
+    elif corpus_binding is not None:
+        raise RetiredSourceMetadataError(
+            "a corpus binding needs migration plan schema v3"
+        )
     identity = receipt_identity_sha256(receipt)
     receipt["identity_sha256"] = identity
     raw = canonical_json_bytes(receipt) + b"\n"
@@ -1123,6 +1395,8 @@ def verify_migration_replay(
         "files",
         "cascade_rewrites",
     }
+    if isinstance(receipt, dict) and receipt.get("schema_version") == RECEIPT_SCHEMA_V3:
+        keys.add("corpus_binding")
     if (
         not isinstance(receipt, dict)
         or set(receipt) != keys
@@ -1146,6 +1420,7 @@ def verify_migration_replay(
         base_tree=receipt["base_tree"],
         base_files=base_files,
         prior_manifests=prior_manifests,
+        corpus_binding=receipt.get("corpus_binding"),
     )
     if migration.receipt_bytes != receipt_raw:
         raise RetiredSourceMetadataError(

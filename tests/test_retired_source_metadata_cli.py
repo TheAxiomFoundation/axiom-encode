@@ -1251,3 +1251,172 @@ def test_receipt_postcheck_failure_rolls_back_every_file(checkout, monkeypatch):
     assert repository_bytes(checkout.repo) == before
     assert not (checkout.repo / RECEIPT_DIR).exists()
     assert not (checkout.repo / ".axiom/.apply-transaction").exists()
+
+
+V3_MODULE = "us/statutes/26/30.yaml"
+
+
+def v3_checkout(checkout, verification: str):
+    """Add one owned module and plan its schema v3 migration."""
+
+    from axiom_encode.retired_source_metadata import PLAN_SCHEMA_V3
+
+    repo = checkout.repo
+    release = cli.load_rulespec_local_corpus_release(repo, checkout.args.corpus_path)
+    fixtures = _GuardFixtures()
+    fixtures.source_attestation = resolve_corpus_source_unit(
+        "us/statute/26/1", release
+    ).source_attestation
+    fixtures.source_attestation["generation_input_sha256"] = (
+        fixtures.source_attestation["resolved_text_sha256"]
+    )
+    fixtures.source_attestation["rulespec_root"] = "rulespec-us/us"
+    verification = verification.replace(
+        "SOURCE_SHA256", fixtures.source_attestation["source_sha256"]
+    )
+    (repo / V3_MODULE).write_text(
+        "format: rulespec/v1\nmodule:\n  source_verification:\n" + verification
+    )
+    payload = fixtures._model_manifest(
+        [
+            {
+                "path": V3_MODULE,
+                "sha256": hashlib.sha256((repo / V3_MODULE).read_bytes()).hexdigest(),
+            }
+        ]
+    )
+    cli._sign_applied_encoding_manifest(payload, BROKER)
+    owner = repo / cli._applied_encoding_manifest_path(Path(V3_MODULE))
+    owner.parent.mkdir(parents=True, exist_ok=True)
+    owner.write_text(json.dumps(payload) + "\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "v3 base")
+    checkout.base = checkout.generator_base = git(repo, "rev-parse", "HEAD")
+    checkout.args.plan.write_text(
+        json.dumps(
+            {
+                "schema_version": PLAN_SCHEMA_V3,
+                "base_commit": checkout.base,
+                "modules": [V3_MODULE],
+            }
+        )
+    )
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    return release
+
+
+V3_VALUES = """    corpus_citation_path: us/statute/26/1
+    source_sha256: SOURCE_SHA256
+    values:
+      rate: 0.2
+rules:
+  - name: rate
+    kind: parameter
+    versions:
+      - effective_from: '2025-01-01'
+        formula: '0.20'
+"""
+V3_PLURAL = """    corpus_citation_paths:
+      - us/statute/26/1/a
+      - us/statute/26/2
+rules:
+  - name: cited_rule
+    kind: derived
+    metadata:
+      proof:
+        atoms:
+          - source:
+              corpus_citation_path: us/statute/26/1/a
+"""
+
+
+def test_signed_v3_migration_records_the_corpus_release_in_the_receipt(
+    checkout, capsys
+):
+    """The command binds the release; the guard admits the bound receipt."""
+
+    release = v3_checkout(checkout, V3_VALUES)
+    report = migrate(checkout, capsys)
+    receipt = json.loads((checkout.repo / report["receipt_path"]).read_bytes())
+    assert receipt["corpus_binding"] == {
+        "release_name": release.name,
+        "release_content_sha256": release.content_sha256,
+        "release_selector_sha256": release.selector_sha256,
+        "primaries": [],
+    }
+    assert receipt["primaries"][0]["removed_values_versions"] == {"rate": "2025-01-01"}
+    assert guard(checkout, changed(report)) == []
+
+
+def test_guard_refuses_a_signed_v3_receipt_without_a_corpus_binding(
+    checkout, capsys, monkeypatch
+):
+    """A manifest may not bind a v3 receipt that names no corpus release."""
+
+    v3_checkout(checkout, V3_VALUES)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            cli,
+            "bind_retired_source_metadata_primaries_to_corpus",
+            lambda *_, **__: None,
+        )
+        patch.setattr(
+            cli, "require_retired_source_metadata_corpus_binding", lambda _: None
+        )
+        report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    issues = guard(checkout, changed(report))
+    assert any("no corpus release binding" in issue for issue in issues), issues
+    with pytest.raises(RetiredSourceMetadataError, match="no corpus release binding"):
+        cli.retired_source_metadata_change_set(
+            checkout.repo, Path(report["receipt_path"])
+        )
+    # Each of the two readers refuses on its own.
+    (manifest_path,) = report["manifest_paths"]
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    assert any(
+        "no corpus release binding" in issue
+        for issue in cli._retired_source_metadata_manifest_issues(
+            json.loads((checkout.repo / manifest_path).read_bytes()),
+            repo_path=checkout.repo,
+            manifest_label=manifest_path,
+        )
+    )
+
+
+def test_signed_v3_migration_resolves_a_promoted_primary_as_an_exact_row(
+    checkout, monkeypatch
+):
+    """The command asks the resolver for the exact row and refuses a miss.
+
+    A generator-owned module cannot hold a plural list, so the owner lookup is
+    replaced here. The owner rules are not the subject of this test.
+    """
+
+    v3_checkout(checkout, V3_PLURAL)
+    owner_path = cli._applied_encoding_manifest_path(Path(V3_MODULE))
+    owner_raw = (checkout.repo / owner_path).read_bytes()
+    monkeypatch.setattr(
+        cli,
+        "_retired_source_metadata_prior_owners",
+        lambda *_, **__: {
+            V3_MODULE: {
+                "path": owner_path.as_posix(),
+                "sha256": hashlib.sha256(owner_raw).hexdigest(),
+                "manifest": json.loads(owner_raw),
+            }
+        },
+    )
+    calls = []
+    resolve = cli.resolve_local_corpus_source
+
+    def recorded(citation, release, **options):
+        calls.append((citation, options))
+        return resolve(citation, release, **options)
+
+    monkeypatch.setattr(cli, "resolve_local_corpus_source", recorded)
+    before = repository_bytes(checkout.repo)
+    with pytest.raises(SystemExit, match="Cannot bind migrated citations"):
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    assert calls == [("us/statute/26/1/a", {"_exact_only": True})]
+    assert repository_bytes(checkout.repo) == before
