@@ -551,6 +551,9 @@ an import that the resolver refuses as unsafe each stop the batch.
 
 ### The hosted canary
 
+The operator's design for grouped runs of the owner lane, with the canary
+of the first grouped run, is in `docs/grouped-promotion-runs.md`.
+
 The switch went on with items 3 to 5 below open. This section is the state of
 this document's commit; the canary's result is added here when it has run.
 
