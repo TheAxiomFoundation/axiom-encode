@@ -99,6 +99,74 @@ The guard reads the manifest of an earlier migration at the protected base as
 an ordinary predecessor, so a later plan may change a file that an earlier
 plan already migrated; the head must cover every claim of that predecessor.
 
+## Waiver ledger transition (plan v3)
+
+A migrated module that has an active record in `known-validation-gaps.yaml`
+fails in another way after the migration, or passes. The waiver audit then
+refuses the unchanged ledger. A v3 plan may therefore carry one
+`waiver_transition` section. The transaction then also writes the ledger and
+the `validation_waiver_set_sha256` line of `.axiom/toolchain.toml`. Both
+postimages are computed from the base blobs; no ledger bytes are supplied.
+
+```json
+"waiver_transition": {
+  "schema": "axiom-encode/migration-waiver-transition/v1",
+  "base_ledger_sha256": "<sha256 of the base ledger>",
+  "operations": [
+    {"path": "...", "operation": "retire", "base_fingerprint": "sha256:...",
+     "post_fingerprint": null, "base_outcome": null, "post_outcome": null,
+     "removed_findings": []}
+  ]
+}
+```
+
+One operation per changed file that has a waiver, sorted by path:
+
+- `retire`: the file passes after the migration. The entry is removed. Only an
+  entry with an active record and no pending record can be retired.
+- `reduce`: the file still fails and no finding is new. The plan carries the
+  canonical base outcome and post outcome. The base outcome must hash to the
+  base active fingerprint, the post outcome to the new fingerprint, and each
+  post finding must be a base finding of the same validator, counted with
+  multiplicity (companion failures the same). Only the fingerprint line of the
+  active record changes; owner, issue, expiry and a pending record stay.
+  `removed_findings` must equal the difference of the two outcomes.
+- `consume`: the post fingerprint equals the pending record that the owner
+  staged on the protected base in a waiver-only pull request. The entry
+  becomes that record. An expired pending record is refused.
+
+Anything else refuses the whole plan: a finding that the base outcome does not
+hold (a changed value in a finding is a new finding), a validator that did not
+fail on the base, a base fingerprint that is not the ledger's active record, an
+operation for a path that the migration does not change, a section on a v1 or
+v2 plan, or a section whose `base_ledger_sha256` is not the base ledger.
+
+The plan is part of the receipt, so the receipt binds every operation, both
+fingerprints, both outcomes and the removed findings. The signed manifests bind
+the digest of the computed ledger.
+
+Before the lane keeps the transaction it validates every migrated file on the
+installed tree (`--axiom-rules-engine-path` is required): a file with an active
+record in the computed ledger must fail with exactly that fingerprint, and
+every other migrated file must pass. A `retire` of a file that still fails, a
+fingerprint that is not the observed failure, and a waived file that the plan
+does not name all roll the transaction back.
+
+`guard-generated` and `validation-waivers audit` admit the ledger change only
+in the change that introduces the receipt, and only when the ledger equals,
+byte for byte, the base ledger with the receipt's operations applied. A ledger
+line for any other path, a changed owner, issue or expiry, a ledger without
+the toolchain digest, and a second ledger change that points at a landed
+receipt are refused. The audit then compares every changed record with the
+failure that it observes itself.
+
+To build the section: run the plan with `--dry-run` in a scratch checkout, run
+`validation-waivers fingerprint --json` on the changed files of the base and
+of the scratch tree, and pass both results to
+`validation_waiver_migration.build_waiver_transition`. Measure with the
+verifier that repository CI runs; a fingerprint from another verifier is
+refused by the audit.
+
 Other metadata, executable rules, source proofs, dates, and companion files
 remain unchanged. The existing complete proof-pin cascade updates affected
 import hashes and records each change. Replay reconstructs the entire change
