@@ -1,13 +1,22 @@
 """Codex CLI helper behavior."""
 
 import json
+import signal
+import subprocess
 from types import SimpleNamespace
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
-from axiom_encode.codex_cli import with_codex_model_availability_hint
+from axiom_encode.codex_cli import (
+    CODEX_SHUTDOWN_GRACE_SECONDS,
+    stop_codex_process,
+    with_codex_model_availability_hint,
+)
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import _extract_codex_text_output
+from tests.environment_assertions import hides_environment
 
 # Verbatim shape of the 400 ChatGPT-account Codex returned for gpt-6-luna on
 # 2026-09-24 (codex-cli 0.153.3).
@@ -16,6 +25,45 @@ CHATGPT_REJECTION = (
     '"message":"The \'gpt-6-luna\' model is not supported when using Codex '
     'with a ChatGPT account."}}'
 )
+
+
+@settings(database=None)
+@given(returncode=st.integers(min_value=-31, max_value=255))
+@example(returncode=0)
+@example(returncode=-signal.SIGKILL)
+def test_stop_codex_process_reports_sigkill_from_reaped_status(returncode):
+    calls = []
+
+    class FakeProcess:
+        def __init__(self):
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def send_signal(self, signum):
+            calls.append(("signal", signum))
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["codex"], timeout)
+            return self.returncode
+
+        def kill(self):
+            calls.append(("kill", None))
+            # In the exit race, kill() observes the natural exit status.
+            self.returncode = returncode
+
+    fallback_kill = stop_codex_process(FakeProcess())
+
+    assert fallback_kill is (returncode == -signal.SIGKILL)
+    assert calls == [
+        ("signal", signal.SIGINT),
+        ("wait", CODEX_SHUTDOWN_GRACE_SECONDS),
+        ("kill", None),
+        ("wait", None),
+    ]
 
 
 def test_hint_leaves_absent_and_unrelated_errors_alone():
@@ -54,6 +102,7 @@ def test_codex_reviewer_defaults_to_the_encoder_model(monkeypatch):
     monkeypatch.setattr(validator_pipeline, "resolve_codex_cli", lambda: "codex")
     seen = {}
 
+    @hides_environment
     def fake_run(cmd, **kwargs):
         seen["cmd"] = cmd
         return SimpleNamespace(output="", returncode=0)
@@ -71,6 +120,7 @@ def test_only_the_codex_reviewer_receives_the_supervisor_codex_home(monkeypatch)
     monkeypatch.setattr(validator_pipeline, "resolve_codex_cli", lambda: "codex")
     calls = []
 
+    @hides_environment
     def fake_run(cmd, **kwargs):
         calls.append((cmd, kwargs))
         return SimpleNamespace(output="", returncode=0)

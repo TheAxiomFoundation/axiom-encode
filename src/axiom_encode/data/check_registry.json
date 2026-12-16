@@ -1,6 +1,30 @@
 {
   "checks": [
     {
+      "category": "admission:non-computational-module",
+      "cause": "encoder_output",
+      "fix": "Do not apply or promote the module. Record the unit as `non_computational` in the run summary and the queue ledger; encode it only if a later source states a rule.",
+      "gate": "workflow",
+      "id": "admission:non-computational-module",
+      "requires": "A module offered for apply, reviewed-candidate promotion or a review record has at least one rule or a `module.deferred_outputs` entry.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:non_computational_admission_refusal",
+      "title": "A module that encodes nothing cannot land",
+      "why": "A non-computational unit is its own outcome, never a pass: a landed empty module would count as encoded law and hide the unit from the coverage that it does not have."
+    },
+    {
+      "category": "admission:zero-rule-module",
+      "cause": "encoder_output",
+      "fix": "Do not apply or promote the module. Keep the unit in the queue as `deferred_only` and encode it when the deferred dependency exists, or encode the rules the unit states with the dependency as an input.",
+      "gate": "workflow",
+      "id": "admission:zero-rule-module/deferred-only",
+      "requires": "A module offered for apply, reviewed-candidate promotion (new or replacement) or a review record has at least one rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:zero_rule_admission_refusal",
+      "title": "A module that only defers outputs cannot land",
+      "why": "A deferral-only module encodes no rule: a new signing of it would count as encoded law. Deferral-only modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
+    },
+    {
       "category": "apply-plan:validation-binding",
       "cause": "validator",
       "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
@@ -11,6 +35,78 @@
       "site": "axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
       "title": "Apply plan cannot be bound to validated artifacts",
       "why": "Review findings must be evaluated on the same bytes that apply installs."
+    },
+    {
+      "category": "apply:landing-path-retired",
+      "cause": "infra",
+      "fix": "Run encode without --apply, and land the validated candidate through a reviewed pull request and promote-reviewed-candidate.",
+      "gate": "workflow",
+      "id": "apply:landing-path-retired",
+      "requires": "A new or changed module is written and signed only by the reviewed-candidate promotion lane, the protected signing runtime, or an apply that requires a passed review record (--require-review).",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_landing_path_refusal",
+      "title": "encode --apply is retired as a landing path",
+      "why": "An unreviewed local apply signs bytes that no reviewer read; units land through the local queue and the reviewed promotion lane."
+    },
+    {
+      "category": "apply:test-expectation",
+      "cause": "encoder_output",
+      "fix": "Check the rule and the expected value against the source text and correct the one that is wrong. The encoder does not copy the engine's output into a test.",
+      "gate": "overlay",
+      "id": "apply:test-expectation/engine-mismatch",
+      "requires": "Every companion test output equals the value that the engine computes for its inputs, without a rewrite of the expected value.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+      "title": "A test's expected value differs from the engine output",
+      "why": "An expected value overwritten with the engine's own output is a tautology: it cannot fail, and it hides a wrong rule or a wrong test."
+    },
+    {
+      "category": "apply:test-input",
+      "cause": "encoder_output",
+      "fix": "Write the test input with the type that the rule declares. The encoder does not replace a test input with a type default.",
+      "gate": "overlay",
+      "id": "apply:test-input/wrong-type",
+      "requires": "Every companion test input has the type that the rule declares.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+      "title": "A test input has the wrong type",
+      "why": "A wrong-typed input replaced by a type default changes what the model's test asserts, and can make it vacuous."
+    },
+    {
+      "category": "compile:import",
+      "cause": "encoder_output",
+      "fix": "Remove the import and its proof import atoms. Declare each needed quantity as an input whose name equals the imported name, so that the module that states it fills it by name.",
+      "gate": "compile",
+      "id": "compile:import/ancestor-module",
+      "requires": "A module for a sub-unit (such as a paragraph) does not import the module of a unit that contains it.",
+      "severity": "important",
+      "site": "axiom_encode/harness/import_load_guard.py:ancestor_import_issues",
+      "title": "Generated module imports the module of its own ancestor unit",
+      "why": "The sub-unit modules replace the ancestor module; a sub-unit that reads from it keeps the module it replaces and makes a cycle when the ancestor becomes a composition of its sub-units."
+    },
+    {
+      "category": "compile:import",
+      "cause": "encoder_output",
+      "fix": "Declare the listed name exactly, with the listed entity, dtype and period.",
+      "gate": "compile",
+      "id": "compile:import/name-fill-mismatch",
+      "requires": "After an import refusal, each refused name is declared in the module as an input (never as a rule of the same name) with the entity, dtype and period of one same-name rule of the refused module, and a rule of the module reads it.",
+      "severity": "important",
+      "site": "axiom_encode/harness/import_load_guard.py:name_fill_issues",
+      "title": "A refused import name is not declared with the refused rule's shape",
+      "why": "A misspelled or reshaped name becomes an input that nothing fills; the module then reads a free value instead of the rule it replaced."
+    },
+    {
+      "category": "compile:import",
+      "cause": "encoder_output",
+      "fix": "Remove the import and its proof import atoms. Declare each needed quantity as an input whose name equals the imported name, so that a loadable module that states it fills it by name.",
+      "gate": "compile",
+      "id": "compile:import/target-does-not-load",
+      "requires": "Each module that a generated module imports loads on the pinned Axiom rules engine.",
+      "severity": "important",
+      "site": "axiom_encode/harness/import_load_guard.py:unloadable_import_issues",
+      "title": "Generated module imports a module that does not load",
+      "why": "The engine loads the imports of a module with the module, so no module that imports a module that does not load can compile."
     },
     {
       "category": "compile:rules-engine",
@@ -143,6 +239,18 @@
       "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
       "title": "Source unit states a computation but has no principal output",
       "why": "A parameter-only module cannot compute what the source states."
+    },
+    {
+      "category": "complete-source-unit:non-computational",
+      "cause": "encoder_output",
+      "fix": "Encode every rule the unit states, or list each operative branch that cannot be encoded in `module.deferred_outputs` with a reason that names the exact missing dependency. Do not invent a rule the source does not state.",
+      "gate": "ci",
+      "id": "complete-source-unit:non-computational/unproven",
+      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note, or a navigation list whose every item names a sibling unit's corpus heading.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:non_computational_unit_issues",
+      "title": "Empty module for a unit that is not a recognized non-computational form",
+      "why": "An empty module encodes no law. Without structural proof the validator cannot tell a unit with nothing to compute from a unit whose rule the encoder left out, so an unproven empty module would let a hard unit escape by emitting nothing."
     },
     {
       "category": "complete-source-unit:numeric-recall",
@@ -1396,6 +1504,66 @@
     {
       "category": "manifest:reviewed-replacement",
       "cause": "encoder_output",
+      "fix": "Do not edit pins by hand. Put exactly the derived pin rewrites in the candidate, keep every imported name's meaning, or give the pinner its own reviewed unit; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-cascade",
+      "requires": "Every module that pins a changed file is in the cascade or holds only a recorded pre-existing stale pin, and each refreshed pinner differs from its base bytes only in the hash values that the cascade derives.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:derive_cascade",
+      "title": "Reviewed replacement pin cascade is not the derived, complete cascade",
+      "why": "A proof-import pin certifies that the pinner's proof was checked against exact bytes of the module it imports from. A pin refreshed without that module keeping the meaning of every imported name would make the pinner's proof claim false while CI reports it as current."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Keep every value a pinner can reach unchanged, or give the pinner its own reviewed unit; when the base stub cannot be built or does not compile, replace the modules it depends on first.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-engine",
+      "requires": "Every importer of the cascade compiles, with the validation engine, to the same artifact on the candidate tree and on the same tree with the base primary (its retired source metadata removed) in place of the replacement.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:base_stub",
+      "title": "A pinner compiles differently against the replacement than against its base",
+      "why": "The YAML comparison models YAML, not the engine; the engine flattens imports and merges duplicate parameters. Only the engine can say that a pinner still computes the same thing."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Give the pinner its own reviewed unit (a fresh encode), or ask the owner to decide PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-owner-class",
+      "requires": "Every pinner has an owner manifest, and each one the pin refresh supersedes counts as generated, unless the owner decision PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is on.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:owner_class_issues",
+      "title": "A pin refresh would supersede an owner that is not a generator owner",
+      "why": "A hash-only pin refresh does not re-encode its pinner. Superseding a manual or deterministic owner with it would change who vouches for the pinner's content without any encode or owner consent."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit pins by hand. Put exactly the derived pin rewrites in the candidate, keep every imported name's meaning, or give the pinner its own reviewed unit; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-refresh",
+      "requires": "The pin-refresh binding is exact, its base pinner bytes plus its recorded rewrites give the signed bytes, and the replacement receipt of the same transaction lists the pinner with the same digests.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:pin_refresh_issues",
+      "title": "A pin-refresh manifest does not replay to its pinner's bytes",
+      "why": "A proof-import pin certifies that the pinner's proof was checked against exact bytes of the module it imports from. A pin refreshed without that module keeping the meaning of every imported name would make the pinner's proof claim false while CI reports it as current."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit pins by hand. Put exactly the derived pin rewrites in the candidate, keep every imported name's meaning, or give the pinner its own reviewed unit; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-semantics",
+      "requires": "Every name a pinner imports from a changed file exists on both sides with the same kind, type, unit, indexing, definitions and dates.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:semantic_issues",
+      "title": "A pinned name changes meaning in a reviewed replacement",
+      "why": "A proof-import pin certifies that the pinner's proof was checked against exact bytes of the module it imports from. A pin refreshed without that module keeping the meaning of every imported name would make the pinner's proof claim false while CI reports it as current."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
       "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/shape",
@@ -1550,6 +1718,18 @@
       "why": "A candidate is promoted and signed as the bytes it is. Without the attested source pin the protected binding check refuses it, after the signing approval, and a pin that names another source would bind the rule to text it was not encoded from."
     },
     {
+      "category": "tests:relation-record",
+      "cause": "encoder_output",
+      "fix": "Write each member field as `<module>#input.<name>: <value>`, with the input name that the module's formula reads.",
+      "gate": "tests",
+      "id": "tests:relation-record/field-not-input",
+      "requires": "Each field of a member record in a relation or table test input is an input reference (`<module>#input.<name>`), a relation reference, or a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a row is a mapping, not a bare value; a bare friendly name is left to the test runner.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_relation_record_field_issues",
+      "title": "A relation or table member record has a field that is not an input",
+      "why": "A misspelled field, a rule name or a bare value does not bind the member's fact; the engine refuses a rule name, and an inferred input name would be a fact that the model never wrote."
+    },
+    {
       "category": "tests:scoped-execution",
       "cause": "encoder_output",
       "fix": "Correct the companion's factual cases and matching positive/refusal pairs, then rerun the whole module with the authenticated source and pinned engine. Keep failed records instead of borrowing older results.",
@@ -1572,6 +1752,30 @@
       "site": "axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
       "title": "Expected refusal has no authenticated execution context",
       "why": "An expected-error label alone cannot prove that a source restriction rejected the intended principal computation."
+    },
+    {
+      "category": "tests:table-cell",
+      "cause": "encoder_output",
+      "fix": "Assign the table's index input in the case and expect the one cell value, or assert the derived rule that reads the table instead.",
+      "gate": "tests",
+      "id": "tests:table-cell/unevaluable",
+      "requires": "A companion output that names a local `indexed_by` parameter expects one cell (a scalar) in a case that assigns the table's index input.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues",
+      "title": "A companion case asserts a table parameter the test runner cannot evaluate",
+      "why": "The runner reads one table cell at the index the case assigns. Staging used to delete every such assertion without a record; a whole-table value or a missing or derived index cannot be checked."
+    },
+    {
+      "category": "tests:value",
+      "cause": "encoder_output",
+      "fix": "Expect one value per output; assert one table cell per case.",
+      "gate": "tests",
+      "id": "tests:value/not-scalar",
+      "requires": "Each expected output of a companion case is one value: a number, date, text or judgment.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
+      "title": "A companion case expects something other than one value",
+      "why": "The runner compares one value per output (or one per row for a row-ordered list); a mapping such as a whole table, or a null, cannot be compared and used to stop the run with an untyped error."
     },
     {
       "category": "validation-waivers:corpus-release-repin",

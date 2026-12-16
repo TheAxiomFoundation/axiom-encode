@@ -39,6 +39,7 @@ from tests.test_cli import (
 )
 
 RULE = "us/regulations/example.yaml"
+COMPANION = "us/regulations/example.test.yaml"
 MANIFEST = ".axiom/encoding-manifests/us/regulations/example.json"
 OTHER_MANIFEST = ".axiom/encoding-manifests/us/regulations/example-copy.json"
 HISTORICAL_ROOT_MANIFEST = ".axiom/encoding-manifests/regulations/example.json"
@@ -63,6 +64,7 @@ class _GuardFixtures:
         *,
         generated_at: str | None = None,
         manifest: str = MANIFEST,
+        additional_files: tuple[str, ...] = (),
     ) -> bytes:
         rule = repo / RULE
         self._source_backed_rule(rule)
@@ -73,7 +75,10 @@ class _GuardFixtures:
             "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
             "backend": "codex",
             "source_attestation": self._attestation(),
-            "applied_files": [{"path": RULE, "sha256": _sha256_file(rule)}],
+            "applied_files": [
+                {"path": path, "sha256": _sha256_file(repo / path)}
+                for path in (RULE, *additional_files)
+            ],
         }
         if generated_at is not None:
             unsigned["generated_at"] = generated_at
@@ -529,6 +534,72 @@ SUPERSEDE = (
     "generated_at is not later than the owner's; restoring an older signed "
     "owner needs a fresh signature"
 )
+
+
+class TestRetainedCompanion(_GuardFixtures):
+    @pytest.mark.parametrize(
+        ("signed_at", "list_companion", "companion_only_owner", "expected"),
+        [
+            pytest.param(T3, True, False, [], id="fresh-signature"),
+            pytest.param(
+                T1,
+                True,
+                False,
+                [f"{MANIFEST} " + SUPERSEDE.format(owner=MANIFEST)],
+                id="older-signature",
+            ),
+            pytest.param(
+                T3,
+                False,
+                False,
+                [f"{COMPANION} loses verified provenance from a changed base receipt"],
+                id="omitted-companion",
+            ),
+            pytest.param(
+                T1,
+                True,
+                True,
+                [
+                    f"{MANIFEST} " + SUPERSEDE.format(owner=OTHER_MANIFEST),
+                    f"{MANIFEST} " + SUPERSEDE.format(owner=MANIFEST),
+                ],
+                id="older-signature-companion-only-base-owner",
+            ),
+        ],
+    )
+    def test_reencode_with_retained_companion(
+        self, tmp_path, signed_at, list_companion, companion_only_owner, expected
+    ):
+        companion = tmp_path / COMPANION
+        companion.parent.mkdir(parents=True)
+        companion_bytes = b"[]\n"
+        companion.write_bytes(companion_bytes)
+        base_manifest = self._pair(
+            tmp_path, "base", generated_at=T2, additional_files=(COMPANION,)
+        )
+        other_owner = tmp_path / OTHER_MANIFEST
+        if companion_only_owner:
+            # This base owner overlaps the re-encode only through the companion.
+            payload = json.loads(base_manifest)
+            payload["applied_files"] = [
+                {"path": COMPANION, "sha256": _sha256_file(companion)}
+            ]
+            _sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+            other_owner.write_text(json.dumps(payload) + "\n")
+        main = self._commit(tmp_path, "base with a signed rule and companion")
+
+        self._pair(
+            tmp_path,
+            "re-encode",
+            generated_at=signed_at,
+            additional_files=(COMPANION,) if list_companion else (),
+        )
+        changed = [RULE, MANIFEST]
+        if companion_only_owner:
+            other_owner.unlink()
+            changed.append(OTHER_MANIFEST)
+        assert companion.read_bytes() == companion_bytes
+        assert self._guard(tmp_path, main, changed) == expected
 
 
 class TestOwnerIndexAndSingleOwner(_GuardFixtures):

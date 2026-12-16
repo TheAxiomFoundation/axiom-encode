@@ -14,13 +14,11 @@ from axiom_encode import entrypoint, runtime_attestation, signing_broker, signin
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-
-
-def _subprocess_env() -> dict[str, str]:
-    env = dict(os.environ)
-    existing = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{SRC}{os.pathsep}{existing}" if existing else str(SRC)
-    return env
+SUBPROCESS_ENV = {
+    "PATH": os.environ.get("PATH", ""),
+    "PYTHONPATH": str(SRC),
+    "PYTHONDONTWRITEBYTECODE": "1",
+}
 
 
 def _write_valid_attestation(
@@ -59,7 +57,7 @@ def test_runtime_attestation_loads_without_importing_cli(tmp_path: Path) -> None
     )
     proc = subprocess.run(
         [sys.executable, "-c", script],
-        env=_subprocess_env(),
+        env=SUBPROCESS_ENV,
         capture_output=True,
         text=True,
         check=False,
@@ -120,7 +118,7 @@ def test_entrypoint_dispatches_signing_commands_without_importing_cli(
     )
     proc = subprocess.run(
         [sys.executable, "-c", script],
-        env=_subprocess_env(),
+        env=SUBPROCESS_ENV,
         capture_output=True,
         text=True,
         check=False,
@@ -158,7 +156,7 @@ def test_entrypoint_executes_engine_bind_and_admission_registry_without_importin
         )
         proc = subprocess.run(
             [sys.executable, "-c", script],
-            env=_subprocess_env(),
+            env=SUBPROCESS_ENV,
             capture_output=True,
             text=True,
             check=False,
@@ -284,7 +282,7 @@ def test_entrypoint_executes_stage_signed_backfill_without_importing_cli(
     )
     proc = subprocess.run(
         [sys.executable, "-c", script],
-        env=_subprocess_env(),
+        env=SUBPROCESS_ENV,
         capture_output=True,
         text=True,
         check=False,

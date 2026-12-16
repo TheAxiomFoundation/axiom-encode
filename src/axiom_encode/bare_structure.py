@@ -763,7 +763,22 @@ _NZ_COMPLETE_REGULATION = re.compile(
 def nz_example_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
-    """Locate NZ worked examples using their heading and the bare root sequence."""
+    """Locate NZ worked examples using their heading and the bare root sequence.
+
+    Coverage starts at an accepted Example heading and ends only at the next
+    label continuing the root sequence or at the end of the unit (consecutive
+    Example headings split that coverage into separate spans). Unlabelled text
+    after the heading belongs to the example. This relies on the NZ drafting
+    convention that an example ends its provision: even an apparently
+    operative unlabelled sentence loses obligations that the pre-round-1
+    validator would have kept. The only in-example end marker is a line
+    starting ``Note: This example ``; later nonempty text other than a number
+    label, a new Example heading or another such marker voids all spans.
+
+    A bare ``Example`` heading could be the subject of a definition: when the
+    next line starts with any word in ``_PREDICATE`` (ignoring case), or with
+    ``represents``, ``denotes`` or ``equals``, it voids all spans.
+    """
     if not corpus_citation_path.startswith("nz/") or "Example" not in text:
         return ()
     lines = text.splitlines(keepends=True)

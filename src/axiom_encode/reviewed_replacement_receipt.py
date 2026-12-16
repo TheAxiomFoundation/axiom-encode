@@ -338,8 +338,14 @@ def build_binding(
     generator: Mapping[str, str],
     axiom_encode_version: str,
     axiom_encode_commit: str,
+    pin_cascade: Mapping[str, object] | None = None,
 ) -> dict:
-    """The ``reviewed_replacement`` field of one replacement manifest."""
+    """The ``reviewed_replacement`` field of one replacement manifest.
+
+    ``pin_cascade`` (``reviewed_replacement_pin_cascade.cascade_record``) is
+    added only for a replacement whose primary other modules pin, and only
+    while the pin cascade switch is on; without it the field is exactly v2.
+    """
     _require_enabled()
     binding = {
         "schema": BINDING_SCHEMA,
@@ -382,6 +388,8 @@ def build_binding(
             "axiom_encode_commit": axiom_encode_commit,
         },
     }
+    if pin_cascade is not None:
+        binding["pin_cascade"] = json.loads(json.dumps(pin_cascade))
     problems = _shape_issues(binding)
     if problems:
         raise ReceiptError("; ".join(problems))
@@ -410,9 +418,23 @@ def _safe_repo_path(value: object) -> bool:
     )
 
 
+def _pin_cascade_admitted(binding: object) -> bool:
+    """A ``pin_cascade`` key is part of the shape only with its switch on."""
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+
+    return (
+        isinstance(binding, dict)
+        and "pin_cascade" in binding
+        and pin_cascade.readers_enabled()
+    )
+
+
 def _shape_issues(binding: object) -> list[str]:
     """The field's own shape; no payload, base or head."""
-    if not isinstance(binding, dict) or set(binding) != _BINDING_KEYS:
+    keys = _BINDING_KEYS | (
+        {"pin_cascade"} if _pin_cascade_admitted(binding) else frozenset()
+    )
+    if not isinstance(binding, dict) or set(binding) != keys:
         return [
             ValidationIssue(
                 "reviewed_replacement does not have the exact v1 fields",
@@ -687,6 +709,56 @@ def _shape_issues(binding: object) -> list[str]:
             )
 
     issues.extend(_whole_tree_issues(binding["cross_jurisdiction"]))
+    if "pin_cascade" in binding:
+        from . import reviewed_replacement_pin_cascade as pin_cascade
+
+        record = binding["pin_cascade"]
+        issues.extend(
+            ValidationIssue(str(item), check=CHECK_RECEIPT_SHAPE)
+            for item in pin_cascade.cascade_record_issues(
+                record, "reviewed_replacement"
+            )
+        )
+        engine = record.get("engine_gate") if isinstance(record, dict) else None
+        whole_tools = (
+            binding["cross_jurisdiction"].get("tools")
+            if isinstance(binding["cross_jurisdiction"], dict)
+            else None
+        )
+        if isinstance(engine, dict) and (
+            not isinstance(whole_tools, dict)
+            or not isinstance(whole_tools.get("validation_engine"), dict)
+            or engine.get("validation_engine_commit")
+            != whole_tools["validation_engine"].get("commit")
+        ):
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement pin_cascade engine_gate names another "
+                    "validation engine than the whole-tree validation",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
+        if isinstance(record, dict) and isinstance(record.get("owners"), list):
+            # A pinner's owner census can never name the primary's own
+            # owner paths, and no pinner is the primary or its companion.
+            primary_paths = set(layouts) | {primary, companion_path(primary)}
+            for item in record["owners"]:
+                if not isinstance(item, dict):
+                    continue
+                named = {item.get("pinner_path")} | {
+                    owner.get("path")
+                    for key in ("superseded_manifests", "ignored_at_position")
+                    for owner in item.get(key) or []
+                    if isinstance(owner, dict)
+                }
+                if named & primary_paths:
+                    issues.append(
+                        ValidationIssue(
+                            "reviewed_replacement pin_cascade names the primary "
+                            "or one of its owner paths",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
+                    )
 
     generator = binding["generator"]
     if (
@@ -1017,10 +1089,17 @@ def install_paths(binding: Mapping[str, object]) -> frozenset[str]:
     primary = str(binding["rulespec_path"])
     predecessor = binding["predecessor"]
     assert isinstance(predecessor, dict)
-    return frozenset(
-        {owner_layout_paths(primary)[0]}
-        | {owner["path"] for owner in predecessor["superseded_manifests"]}
-    )
+    paths = {owner_layout_paths(primary)[0]} | {
+        owner["path"] for owner in predecessor["superseded_manifests"]
+    }
+    if "pin_cascade" in binding:
+        # Each refreshed pinner's canonical owner (written) and its
+        # superseded owners (deleted); the pinner files themselves are in
+        # the candidate tree and stay bound.
+        from . import reviewed_replacement_pin_cascade as pin_cascade
+
+        paths |= pin_cascade.install_paths(binding["pin_cascade"])
+    return frozenset(paths)
 
 
 def read_set(listing: bytes, install: frozenset[str]) -> dict:
@@ -1144,6 +1223,103 @@ def base_issues(
                 check=CHECK_RECEIPT_BASE,
             )
         )
+    record = binding.get("pin_cascade")
+    if isinstance(record, dict):
+        # Replay what the engine gate stubbed, without an engine: the stub
+        # steps of the base primary and of each stubbed neighbour follow from
+        # their bytes at the base.
+        from . import reviewed_replacement_pin_cascade as pin_cascade
+
+        engine = record["engine_gate"]
+        # The engine the gate ran must be the one the base pins.
+        toolchain, faults = read_base(".axiom/workflow-toolchain.toml")
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+            for fault in faults
+        )
+        if not faults:
+            issues.extend(
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement {item}",
+                    check=CHECK_RECEIPT_BASE,
+                )
+                for item in pin_cascade.engine_commit_issues(
+                    {"commit": engine["validation_engine_commit"]}, toolchain
+                )
+            )
+        expected_stubs = [(primary, list(engine["stub_steps"]))] + [
+            (item["path"], list(item["steps"])) for item in engine["environment"]
+        ]
+        for path, steps in expected_stubs:
+            raw, faults = read_base(path)
+            issues.extend(
+                ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+                for fault in faults
+            )
+            if faults:
+                continue
+            try:
+                replayed = (
+                    None if raw is None else list(pin_cascade.base_stub(raw, path)[1])
+                )
+            except pin_cascade.PinCascadeError:
+                replayed = None
+            if replayed != steps:
+                issues.append(
+                    ValidationIssue(
+                        f"{manifest_label} reviewed_replacement engine gate stub "
+                        f"steps of {path} do not replay from its base bytes",
+                        check=CHECK_RECEIPT_BASE,
+                    )
+                )
+        befores = {item["path"]: item["before_sha256"] for item in record["pinners"]}
+        for item in record["owners"]:
+            pinner = item["pinner_path"]
+            for path, expected, label in (
+                (pinner, befores.get(pinner), "pinner"),
+                (companion_path(pinner), item["companion_sha256"], "pinner companion"),
+            ):
+                raw, faults = read_base(path)
+                issues.extend(
+                    ValidationIssue(
+                        f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE
+                    )
+                    for fault in faults
+                )
+                if not faults and (None if raw is None else _digest(raw)) != expected:
+                    issues.append(
+                        ValidationIssue(
+                            f"{manifest_label} reviewed_replacement {label} digest "
+                            f"differs from the bytes of {path} at the base",
+                            check=CHECK_RECEIPT_BASE,
+                        )
+                    )
+            recorded_pinner = {
+                owner["path"]: owner["sha256"]
+                for owner in [
+                    *item["superseded_manifests"],
+                    *item["ignored_at_position"],
+                ]
+            }
+            pinner_census: dict[str, str] = {}
+            for path in owner_layout_paths(pinner):
+                raw, faults = read_base(path)
+                issues.extend(
+                    ValidationIssue(
+                        f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE
+                    )
+                    for fault in faults
+                )
+                if raw is not None:
+                    pinner_census[path] = _digest(raw)
+            if pinner_census != recorded_pinner:
+                issues.append(
+                    ValidationIssue(
+                        f"{manifest_label} reviewed_replacement superseded owners of "
+                        f"pinner {pinner} differ from the base census",
+                        check=CHECK_RECEIPT_BASE,
+                    )
+                )
     whole = binding["cross_jurisdiction"]
     assert isinstance(whole, dict)
     try:

@@ -79,11 +79,13 @@ from axiom_encode.checks import (
     declare_check,
     map_issue_text,
     partition_by_enforcement,
+    retype,
 )
 from axiom_encode.codex_cli import (
     codex_auth_secrets,
     redact_codex_auth_secrets,
     resolve_codex_cli,
+    stop_codex_process,
     with_codex_model_availability_hint,
 )
 from axiom_encode.companion_entities import (
@@ -215,6 +217,7 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
+from .non_computational import corpus_sibling_headings, corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -320,6 +323,45 @@ CHECK_SCOPED_REFUSAL_CONTEXT = declare_check(
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
 )
+CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
+    "tests:table-cell/unevaluable",
+    title="A companion case asserts a table parameter the test runner cannot evaluate",
+    requires=(
+        "A companion output that names a local `indexed_by` parameter expects "
+        "one cell (a scalar) in a case that assigns the table's index input."
+    ),
+    why=(
+        "The runner reads one table cell at the index the case assigns. Staging "
+        "used to delete every such assertion without a record; a whole-table "
+        "value or a missing or derived index cannot be checked."
+    ),
+    fix=(
+        "Assign the table's index input in the case and expect the one cell "
+        "value, or assert the derived rule that reads the table instead."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
+CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
+    "tests:value/not-scalar",
+    title="A companion case expects something other than one value",
+    requires=(
+        "Each expected output of a companion case is one value: a number, "
+        "date, text or judgment."
+    ),
+    why=(
+        "The runner compares one value per output (or one per row for a "
+        "row-ordered list); a mapping such as a whole table, or a null, cannot "
+        "be compared and used to stop the run with an untyped error."
+    ),
+    fix="Expect one value per output; assert one table cell per case.",
+    cause="encoder_output",
+    gate="tests",
+    site="axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
+)
 CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     "tests:scoped-execution/incomplete",
     title="Scoped execution records or refusal pairs are incomplete",
@@ -339,6 +381,32 @@ CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     cause="encoder_output",
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
+)
+
+CHECK_RELATION_RECORD_FIELD_NOT_INPUT = declare_check(
+    "tests:relation-record/field-not-input",
+    title="A relation or table member record has a field that is not an input",
+    requires=(
+        "Each field of a member record in a relation or table test input is an "
+        "input reference (`<module>#input.<name>`), a relation reference, or "
+        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a "
+        "row is a mapping, not a bare value; a bare friendly name is left to "
+        "the test runner."
+    ),
+    why=(
+        "A misspelled field, a rule name or a bare value does not bind the "
+        "member's fact; the engine refuses a rule name, and an inferred input "
+        "name would be a fact that the model never wrote."
+    ),
+    fix=(
+        "Write each member field as `<module>#input.<name>: <value>`, with the "
+        "input name that the module's formula reads."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_relation_record_field_issues"
+    ),
 )
 
 CHECK_RULES_ENGINE_COMPILE_FAILED = declare_check(
@@ -725,8 +793,8 @@ def review_call_issue_text(index: int, total: int, issue: str) -> str:
     return f"[review call {index} of {total}] {issue}"
 
 
-# The reviewer CLI one thread last started, as (backend, model). A review
-# record names its reviewer from this; nothing reads it to decide a verdict.
+# Metadata for the reviewer CLI one thread last started. A review record
+# uses it to identify its reviewer and record any Codex fallback kill.
 _REVIEWER_CLI_STARTED = threading.local()
 
 
@@ -734,6 +802,7 @@ def _note_reviewer_cli_started(backend: str | None, model: str | None) -> None:
     _REVIEWER_CLI_STARTED.identity = (
         None if backend is None else (backend, str(model or ""))
     )
+    _REVIEWER_CLI_STARTED.codex_fallback_kill = False
 
 
 def _reviewer_cli_started() -> tuple[str, str] | None:
@@ -1034,6 +1103,7 @@ def _run_codex_reviewer_cli(
                 # signing supervisor only its captured, isolated home is
                 # forwarded; the sandbox above keeps the review read-only.
                 include_supervisor_codex_home=True,
+                is_codex=True,
             )
         else:
             result = _run_subprocess_with_idle_timeout(
@@ -1043,6 +1113,7 @@ def _run_codex_reviewer_cli(
                 cwd=cwd,
                 env=local_environment,
                 env_is_final=True,
+                is_codex=True,
             )
         secrets |= codex_auth_secrets(codex_home)
         # The event stream of a run that exits 0 is stdout alone: a log line
@@ -1052,7 +1123,10 @@ def _run_codex_reviewer_cli(
         stream = result.output if result.returncode != 0 or stdout is None else stdout
         text = _extract_codex_text_output(redact_codex_auth_secrets(stream, secrets))
         return redact_codex_auth_secrets(text, secrets), result.returncode
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        _REVIEWER_CLI_STARTED.codex_fallback_kill = getattr(
+            exc, "codex_fallback_kill", False
+        )
         return f"Timeout after {timeout}s", 1
     except FileNotFoundError:
         _note_reviewer_cli_started(None, None)
@@ -1094,6 +1168,7 @@ def _run_subprocess_with_idle_timeout(
     env: Mapping[str, str] | None = None,
     include_supervisor_codex_home: bool = False,
     env_is_final: bool = False,
+    is_codex: bool = False,
     poll_interval: float = 0.5,
 ) -> _SubprocessRunResult:
     """Run a subprocess, aborting if it stops emitting output for too long.
@@ -1152,24 +1227,29 @@ def _run_subprocess_with_idle_timeout(
                     values.append((1, stat.st_size, stat.st_mtime_ns))
                 return values[0], values[1]
 
+            def _stop_for_timeout(seconds: int) -> subprocess.TimeoutExpired:
+                error = subprocess.TimeoutExpired(cmd, seconds)
+                if is_codex:
+                    error.codex_fallback_kill = stop_codex_process(process)
+                else:
+                    process.kill()
+                    process.wait()
+                return error
+
             while True:
                 if process.poll() is not None:
                     break
 
                 now = time.time()
                 if now - start > timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, timeout)
+                    raise _stop_for_timeout(timeout)
 
                 snapshot = _snapshot()
                 if snapshot != last_snapshot:
                     last_snapshot = snapshot
                     last_activity = now
                 elif idle_timeout >= 0 and now - last_activity >= idle_timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, idle_timeout)
+                    raise _stop_for_timeout(idle_timeout)
 
                 time.sleep(poll_interval)
 
@@ -10278,17 +10358,6 @@ _CARDINAL_WORD_SEQUENCE = (
     )
     + r"))?"
 )
-_DATE_DECOMPOSITION_CUE_TOKENS = {
-    "date",
-    "birthday",
-    "anniversary",
-    "cutoff",
-    "effective",
-    "calendar",
-    "commencement",
-    "start",
-    "end",
-}
 
 
 @dataclass(frozen=True)
@@ -10899,28 +10968,6 @@ def _relative_source_fragment_to_usc_citation(
     if match:
         return f"{default_title} USC {default_section}{match.group('tail')}"
     return None
-
-
-def _source_metadata_sets_target_symbol(
-    source_metadata: dict[str, object] | None, symbol_name: str
-) -> bool:
-    """Return whether source metadata declares a `sets` relation for the symbol."""
-    if not isinstance(source_metadata, dict):
-        return False
-    relations = source_metadata.get("relations")
-    if not isinstance(relations, list):
-        return False
-
-    for relation in relations:
-        if not isinstance(relation, dict):
-            continue
-        if str(relation.get("relation", "")).lower() != "sets":
-            continue
-        target = str(relation.get("target", ""))
-        _, _, target_symbol = target.partition("#")
-        if target_symbol == symbol_name:
-            return True
-    return False
 
 
 def _source_metadata_jurisdiction(
@@ -14985,7 +15032,40 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
         tracked = tracked.sub(pattern, _blank_match)
-    return tracked
+    return _blank_orphaned_digit_joiners(tracked, text)
+
+
+# A dash that touches a digit on each side in the source (`888-1`, `1-99`)
+# joins two digit groups: a label or a range, never a minus sign.
+_DIGIT_JOINER_DASHES = frozenset("-\u2010\u2011\u2012\u2013\u2212")
+
+
+def _blank_orphaned_digit_joiners(tracked: _TrackedText, source: str) -> _TrackedText:
+    """Blank a digit joiner whose left digits a cleaning mask removed.
+
+    With its left digit group blanked (`FS 888-1` read as a reference), the
+    joiner would read as the sign of the digits after it (`-1`). The joiner
+    is not a sign, so it becomes a space; the digits after it keep their
+    reading. A joiner whose left digit survives is left alone.
+    """
+
+    characters = list(tracked.text)
+    changed = False
+    for index, character in enumerate(characters):
+        if character not in _DIGIT_JOINER_DASHES:
+            continue
+        origin = tracked.offsets[index]
+        if origin is None or not 0 < origin < len(source) - 1:
+            continue
+        if not ("0" <= source[origin - 1] <= "9" and "0" <= source[origin + 1] <= "9"):
+            continue
+        if index and "0" <= characters[index - 1] <= "9":
+            continue
+        characters[index] = " "
+        changed = True
+    if not changed:
+        return tracked
+    return _TrackedText("".join(characters), list(tracked.offsets))
 
 
 def _restate_schedule_size_cap_in_place(match: re.Match[str]) -> str:
@@ -21050,149 +21130,6 @@ def _single_version_effective_from(rule: dict[str, Any]) -> str | None:
     return str(effective_from) if effective_from is not None else None
 
 
-def repair_unsupported_chained_conditionals(content: str) -> tuple[str, list[str]]:
-    """Rewrite generated multiline `elif`/`else if` formulas into expressions."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_then_conditional_formula(formula)
-            repaired = _repair_python_ternary_formula(repaired)
-            repaired = _repair_else_if_formula(repaired)
-            if repaired == formula:
-                continue
-            if _formula_has_unsupported_chained_conditional(repaired):
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-def repair_formula_let_bindings(content: str) -> tuple[str, list[str]]:
-    """Inline simple generated formula-local assignments."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_formula_let_binding_text(formula)
-            if repaired == formula:
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-_FORMULA_LET_BINDING_PATTERN = re.compile(
-    r"^(?P<indent>\s*)(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?![=>])\s*(?P<expr>.*)$"
-)
-
-
-def _repair_formula_let_binding_text(formula: str) -> str:
-    lines = formula.splitlines()
-    if not any(_FORMULA_LET_BINDING_PATTERN.match(line) for line in lines):
-        return formula
-
-    replacements: dict[str, str] = {}
-    repaired_lines: list[str] = []
-    changed = False
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        match = _FORMULA_LET_BINDING_PATTERN.match(line)
-        if match is None:
-            repaired_lines.append(
-                _replace_formula_let_binding_names(line, replacements)
-            )
-            index += 1
-            continue
-
-        name = match.group("name")
-        indent = len(match.group("indent"))
-        expr_parts: list[str] = []
-        inline_expr = match.group("expr").strip()
-        if inline_expr:
-            expr_parts.append(inline_expr)
-            index += 1
-        else:
-            index += 1
-            while index < len(lines):
-                continuation = lines[index]
-                if continuation.strip() == "":
-                    index += 1
-                    continue
-                continuation_indent = len(continuation) - len(continuation.lstrip(" "))
-                if continuation_indent <= indent:
-                    break
-                expr_parts.append(continuation.strip())
-                index += 1
-
-        if not expr_parts:
-            repaired_lines.append(line)
-            continue
-
-        expression = " ".join(expr_parts)
-        expression = _replace_formula_let_binding_names(expression, replacements)
-        replacements[name] = f"({expression})"
-        changed = True
-
-    if not changed:
-        return formula
-    return "\n".join(repaired_lines)
-
-
-def _replace_formula_let_binding_names(line: str, replacements: dict[str, str]) -> str:
-    repaired = line
-    for name, expression in replacements.items():
-        repaired = re.sub(rf"\b{re.escape(name)}\b", expression, repaired)
-    return repaired
-
-
 def repair_source_table_open_ended_bound_sentinels(
     content: str,
     *,
@@ -22409,49 +22346,6 @@ def _repair_else_if_formula(formula: str) -> str:
     for condition, result in reversed(branches[:-1]):
         tail = f"if {condition}: {result} else: {tail}"
     return tail
-
-
-def _repair_then_conditional_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    match = re.fullmatch(
-        r"if\s+(?P<condition>.+?)\s+then:\s+"
-        r"(?P<true_result>.+?)\s+else:\s+(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    false_result = match["false_result"].strip()
-    if re.match(r"(?:if|elif|else\b)", true_result) or re.match(
-        r"(?:elif|else\b)", false_result
-    ):
-        return formula
-    return f"if {match['condition'].strip()}: {true_result} else: {false_result}"
-
-
-def _repair_python_ternary_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    if compact.startswith("if "):
-        return formula
-    match = re.fullmatch(
-        r"(?P<true_result>.+?)\s+if\s+(?P<condition>.+?)\s+else\s+"
-        r"(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    condition = match["condition"].strip()
-    false_result = match["false_result"].strip()
-    if not true_result or not condition or not false_result:
-        return formula
-    if re.search(r"\b(?:if|else)\b", true_result) or re.search(
-        r"\b(?:if|else)\b", false_result
-    ):
-        return formula
-    return f"if {condition}: {true_result} else: {false_result}"
 
 
 def _parse_multiline_else_if_formula(
@@ -23903,7 +23797,9 @@ def find_missing_derived_companion_output_issues(
             continue
         issues.append(
             "Derived rule missing companion output coverage: "
-            f"`{target}` is not asserted by the companion `.test.yaml` file."
+            f"`{target}` is not asserted by the companion `.test.yaml` file. "
+            f"Add a companion case whose `output` asserts `{target}` with the "
+            "value that the source text gives for the case's inputs."
         )
 
     return issues
@@ -23971,7 +23867,9 @@ def find_judgment_positive_companion_output_issues(
         issues.append(
             "Judgment rule missing positive companion output coverage: "
             f"`{target}` is not asserted as `holds` by the companion "
-            "`.test.yaml` file."
+            "`.test.yaml` file. Add a companion case whose inputs meet the "
+            f"conditions that the source text states for `{target}` and whose "
+            "`output` asserts it as `holds`."
         )
 
     return issues
@@ -25143,13 +25041,17 @@ _INDIVIDUAL_TAX_CREDIT_RESIDUAL_PERSON_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
-    r"\bhead(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
-    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)household\b",
+    r"\bheads?(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
+    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)households?\b",
     flags=re.IGNORECASE,
 )
+# The unit noun, singular or plural: "Budgetary units ... are eligible" states
+# the same unit scope as "The budgetary unit is eligible".
+# A possessive before "members" (`households' members`) names the members.
+_UNIT_POSSESSIVE = r"(?:['’]s?)?"
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
-    r"(?:\bhousehold\b(?!\s+members?\b)|"
-    r"\bbudgetary\s+unit\b(?!\s+(?:members?|participants?)\b))"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|"
+    rf"\bbudgetary\s+units?\b(?!{_UNIT_POSSESSIVE}\s+(?:members?|participants?)\b))"
 )
 _UNIT_SCOPE_SOURCE_PATTERN = re.compile(
     r"(?:"
@@ -25167,13 +25069,18 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
         "household",
         re.compile(_HOUSEHOLD_UNIT_SOURCE_TOKEN, flags=re.IGNORECASE),
     ),
+    # Plural nouns too, so a sentence that names two unit kinds in the
+    # plural stays mixed instead of reading as households alone.
     (
         "snapunit",
-        re.compile(r"\b(?:snap|food\s+assistance)\s+unit\b", flags=re.IGNORECASE),
+        re.compile(r"\b(?:snap|food\s+assistance)\s+units?\b", flags=re.IGNORECASE),
     ),
-    ("taxunit", re.compile(r"\b(?:tax|filing)\s+unit\b", flags=re.IGNORECASE)),
-    ("family", re.compile(r"\bfamily\b(?!\s+members?\b)", flags=re.IGNORECASE)),
-    ("spmunit", re.compile(r"\bspm\s+unit\b", flags=re.IGNORECASE)),
+    ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
+    (
+        "family",
+        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
+    ),
+    ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
 _FEDERAL_TAX_HOUSEHOLD_INCOME_TAXUNIT_CONTEXT_PATTERN = re.compile(
     r"\bhousehold\s+income\b[\s\S]{0,240}\b"
@@ -25286,13 +25193,26 @@ _SHARED_STATUTORY_RATE_SECTION_PREFIX_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
-    r"(?:\bhousehold\b(?!\s+members?\b)|\bbudgetary\s+unit\b)"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|\bbudgetary\s+units?\b)"
     r"[\s\S]{0,180}\b(?:each|every|all|no|an?)\s+"
     r"(?:(?:household|budgetary\s+unit)\s+)?(?:members?|participants?)\b"
     r"|"
     r"\b(?:individuals?|persons?|clients?|participants?|recipients?)\b"
     r"[\s\S]{0,80}\b(?:resid(?:e|es|ing)|liv(?:e|es|ing))\s+with\s+"
-    r"(?:(?:a|the)\s+)?household\b",
+    r"(?:(?:a|the)\s+)?household\b"
+    # A bare person noun that opens a sentence or clause and is qualified by
+    # the unit ("Members of households that ...", "Individuals in the
+    # budgetary unit"). Anchored at the start of the text, after sentence
+    # punctuation or after a blank line (not at a wrapped line), optionally
+    # after a quote or a list marker, so "the number of persons in the
+    # household" inside a unit sentence keeps its unit reading.
+    r"|"
+    r"(?:\A|(?<=[.;:!?])\s|\n[ \t]*\n)\s*"
+    # An opening quote or parenthesis, and a list marker: "(1)", "a.", "2)".
+    r"(?:[\"“'‘(]\s*)?(?:(?:\(\w{1,4}\)|\w{1,4}[.)])\s+)?"
+    r"(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
+    r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
@@ -25397,10 +25317,22 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
+# Program names that contain a unit noun but name no unit.
+_UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
+    r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _mask_household_filing_statuses(text: str) -> str:
-    """Hide filing-status phrases without changing classification distances."""
-    return _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(
-        lambda match: " " * len(match.group(0)), text
+    """Hide filing-status phrases and unit-noun program names.
+
+    The replacement keeps classification distances unchanged.
+    """
+    blank = lambda match: " " * len(match.group(0))  # noqa: E731
+    return _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(
+        blank, _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(blank, text)
     )
 
 
@@ -26885,8 +26817,8 @@ def _deferred_output_module_target(
     """Return the copied corpus class root and this module's own deferral target.
 
     The target comes from `module.source_verification.corpus_citation_path`,
-    as the complete-source prompt renders it, so it carries no branch segment
-    that the source does not print.
+    as `evals._complete_source_deferral_anchor` derives it, so it carries no
+    branch segment that the source does not print.
     """
 
     root = output.partition(":")[2].partition("/")[0]
@@ -28185,6 +28117,84 @@ def _rulespec_import_item_symbol_names(import_item: str) -> set[str]:
     return {fragment}
 
 
+def find_indexed_table_output_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse an assertion of a local table parameter that cannot be evaluated.
+
+    The test runner evaluates a `kind: parameter` rule with `indexed_by` at
+    the index the case assigns as an input, and compares one cell. An
+    expected mapping or list (the whole table), or a case without the index
+    input (a missing or derived index), cannot be checked.
+    """
+    if not isinstance(test_cases, list):
+        return []
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return []
+    tables: dict[str, str] = {}
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if str(rule.get("kind") or "").strip().lower() != "parameter":
+            continue
+        indexed_by = rule.get("indexed_by")
+        name = str(rule.get("name") or "").strip()
+        if name and indexed_by:
+            # As the runner reads it: one index name, or a list of them.
+            tables[name] = (
+                [str(indexed_by)]
+                if isinstance(indexed_by, str)
+                else [str(item) for item in indexed_by]
+            )
+    if not tables:
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict) or not isinstance(case.get("output"), dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        for key, expected in case["output"].items():
+            table = str(key).rsplit("#", 1)[-1].strip()
+            if table not in tables:
+                continue
+            index_names = tables[table]
+            case_input = (
+                case.get("input") if isinstance(case.get("input"), dict) else {}
+            )
+            if isinstance(expected, (dict, list)):
+                problem = "expects a mapping or list (the whole table), not one cell"
+            elif len(index_names) != 1:
+                problem = (
+                    "the table has more than one index ("
+                    + ", ".join(f"`{name}`" for name in index_names)
+                    + "), which the test runner does not read"
+                )
+            elif (
+                ValidatorPipeline._rulespec_test_input_value(case_input, index_names[0])
+                is None
+            ):
+                problem = f"does not assign the table's index input `{index_names[0]}`"
+            else:
+                continue
+            issues.append(
+                ValidationIssue(
+                    f"Test case `{case_name}` asserts table parameter `{key}` but "
+                    f"{problem}. Assign the index input and expect the one cell "
+                    "value, or assert the derived rule that reads the table.",
+                    check=CHECK_TABLE_CELL_UNEVALUABLE,
+                    subject=IssueSubject(field=f"{case_name} output {key}"),
+                    expected="one cell at an assigned index",
+                    found=problem,
+                )
+            )
+    return issues
+
+
 def _rulespec_indexed_by_names(indexed_by: Any) -> set[str]:
     if isinstance(indexed_by, str):
         return {indexed_by.strip()} if indexed_by.strip() else set()
@@ -28227,6 +28237,112 @@ def _match_fragment_has_named_arm(fragment: str) -> bool:
         for part in re.split(r";", fragment)
         if part.strip()
     )
+
+
+def _entity_snake_case(value: str) -> str:
+    """Convert a PascalCase/CamelCase label to snake_case."""
+    value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
+    value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+    return value.replace("-", "_").lower()
+
+
+def _table_row_id_keys(table_entity: str) -> frozenset[str]:
+    """Row keys that the test runner reads as a table row's entity id."""
+    return frozenset({"id", "entity_id", f"{_entity_snake_case(str(table_entity))}_id"})
+
+
+def _relation_record_field_is_allowed(
+    field: object, id_keys: frozenset[str] = frozenset({"id", "entity_id"})
+) -> bool:
+    """A referenced member field binds a fact only as an input or relation.
+
+    A field with a module reference (`<module>#...`) must name an input or a
+    relation: `#imput.x` or `#<rule>` binds nothing (the engine refuses a
+    dataset input that names a derived rule or a parameter,
+    `DerivedRuleDatasetInput`, `ParameterDatasetInput`). A bare friendly name
+    (`snap_member_is_elderly_or_disabled`) is left to the test runner: it
+    refuses one in a module with legal ids and names the exact legal id to
+    use, and it binds one in a module without legal ids.
+    """
+    text = str(field)
+    if text in id_keys or "#" not in text:
+        return True
+    return text.rsplit("#", 1)[-1].startswith(("input.", "relation."))
+
+
+def find_relation_record_field_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse member-record fields that name no input or relation."""
+    del content  # The field test needs no module facts.
+    if not isinstance(test_cases, list):
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        # (label, rows, row id keys, member rows): relation lists keep
+        # `id`/`entity_id`; table rows also accept `<entity>_id`, as the test
+        # runner does. A bare value in a relation or table list is refused.
+        record_lists: list[tuple[str, list[Any], frozenset[str], bool]] = []
+        inputs = case.get("input")
+        if isinstance(inputs, dict):
+            for key, value in inputs.items():
+                if isinstance(value, list):
+                    record_lists.append(
+                        (
+                            str(key),
+                            value,
+                            frozenset({"id", "entity_id"}),
+                            str(key).rsplit("#", 1)[-1].startswith("relation."),
+                        )
+                    )
+                elif isinstance(value, dict):
+                    record_lists.extend(
+                        (f"{key}/{table}", rows, _table_row_id_keys(str(table)), True)
+                        for table, rows in value.items()
+                        if isinstance(rows, list)
+                    )
+        tables = case.get("tables")
+        if isinstance(tables, dict):
+            record_lists.extend(
+                (f"tables/{table}", rows, _table_row_id_keys(str(table)), True)
+                for table, rows in tables.items()
+                if isinstance(rows, list)
+            )
+        for list_key, items, id_keys, member_rows in record_lists:
+            for item_index, item in enumerate(items, 1):
+                if not isinstance(item, dict):
+                    if member_rows:
+                        issues.append(
+                            ValidationIssue(
+                                f"Test case `{case_name}` record #{item_index} of "
+                                f"`{list_key}` is a bare value ({item!r}), not a "
+                                "member record. Write the member as "
+                                "`- <module>#input.<name>: <value>`, naming the "
+                                "input that the value sets.",
+                                check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                            )
+                        )
+                    continue
+                bad = [
+                    str(field)
+                    for field in item
+                    if not _relation_record_field_is_allowed(field, id_keys)
+                ]
+                if bad:
+                    issues.append(
+                        ValidationIssue(
+                            f"Test case `{case_name}` record #{item_index} of "
+                            f"`{list_key}` has field(s) "
+                            f"{', '.join(f'`{field}`' for field in bad)} that name "
+                            "no input. Write each member field as "
+                            "`<module>#input.<name>: <value>`.",
+                            check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                        )
+                    )
+    return issues
 
 
 def find_tax_filing_status_test_input_issues(test_cases: Any) -> list[str]:
@@ -29728,9 +29844,10 @@ def find_zero_branch_test_coverage_issues(
             continue
         issues.append(
             "Zero branch test coverage missing: "
-            f"`{name}` has a formula branch that returns 0, but no companion test "
-            "asserts that output is zero. Add a case that exercises the zero branch "
-            "rather than only above-threshold positive cases."
+            f"`{name}` can be zero, but no companion test asserts that output "
+            "is zero. Add a case for a situation in which the source text gives "
+            f"no amount for `{name}`; take its inputs from that situation and "
+            "assert 0."
         )
     return issues
 
@@ -33033,7 +33150,7 @@ def find_missing_same_section_subsection_import_issues(
         flags=re.IGNORECASE,
     ):
         return []
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -33927,7 +34044,7 @@ def find_child_fragment_reencoding_issues(
     except ValueError:
         return []
 
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -34336,6 +34453,76 @@ def _statute_path_parts_for_file(
     return _statute_path_parts_from_relative_parts(relative_parts)
 
 
+_YAML_STRING_TAG = "tag:yaml.org,2002:str"
+
+
+def _strict_top_level_import_strings(content: str) -> list[str]:
+    """Return the import strings written in place in the top-level mapping.
+
+    The rules engine does not apply YAML merge keys, so a loaded payload can
+    show an ``imports`` list that the engine never sees. This reader works on
+    the event and node level and credits nothing for the whole file unless the
+    file is one document with no alias and no explicit tag, whose top-level
+    mapping has no merge key and exactly one ``imports`` key, valued by a
+    sequence of string scalars.
+    """
+
+    try:
+        events = list(yaml.parse(content, Loader=yaml.SafeLoader))
+        documents = list(yaml.compose_all(content, Loader=yaml.SafeLoader))
+    except (yaml.YAMLError, TypeError, ValueError):
+        return []
+    for event in events:
+        if isinstance(event, yaml.AliasEvent):
+            return []
+        if isinstance(event, yaml.NodeEvent) and event.tag is not None:
+            return []
+    if len(documents) != 1 or not isinstance(documents[0], yaml.MappingNode):
+        return []
+    import_values: list[yaml.Node] = []
+    for key_node, value_node in documents[0].value:
+        # A non-scalar key has a list value, so neither comparison matches it.
+        if key_node.value == "<<":
+            return []
+        if key_node.value == "imports":
+            import_values.append(value_node)
+    if len(import_values) != 1 or not isinstance(import_values[0], yaml.SequenceNode):
+        return []
+    items: list[str] = []
+    for item_node in import_values[0].value:
+        if (
+            not isinstance(item_node, yaml.ScalarNode)
+            or item_node.tag != _YAML_STRING_TAG
+        ):
+            return []
+        items.append(item_node.value)
+    return items
+
+
+def _engine_import_items(content: str) -> list[str]:
+    """Return the import items that may excuse a finding.
+
+    A check that lets an import excuse a finding must not read more than the
+    rules engine loads: the whitespace-free string items written in place
+    under the one top-level ``imports`` key. The line readers below also
+    match ``imports:`` text in a block scalar or under ``module:``; they stay
+    in use only where an extra item can add a finding and never remove one.
+
+    An item counts only when the line reader read it too. The engine list
+    alone also holds shapes the line reader never read (a flow sequence, a
+    quoted ``imports`` key, an item after a comment line), and credit for
+    those would let a file pass that failed before. The result is never
+    wider than the line reader's.
+    """
+
+    line_items = set(_extract_import_items_from_content(content))
+    return [
+        item
+        for item in _strict_top_level_import_strings(content)
+        if item and not any(char.isspace() for char in item) and item in line_items
+    ]
+
+
 def _extract_import_items_from_content(content: str) -> list[str]:
     """Extract raw import references from an imports block."""
     items: list[str] = []
@@ -34381,7 +34568,7 @@ def _extract_import_items_from_content(content: str) -> list[str]:
 def _extract_import_paths_from_content(content: str) -> list[str]:
     """Extract import file references from an imports block."""
     paths: list[str] = []
-    for item in _extract_import_items_from_content(content):
+    for item in _engine_import_items(content):
         import_target = item.split("#", 1)[0].strip()
         if import_target:
             paths.append(import_target)
@@ -37940,6 +38127,7 @@ class ValidationResult:
     companion_actuals: RuleSpecCompanionActuals | None = field(
         default=None, repr=False, compare=False
     )
+    codex_fallback_kill: bool = False
 
 
 def _normalize_validation_staging_text(
@@ -38938,6 +39126,10 @@ class ValidatorPipeline:
         }
         if all(type(value) is int for value in recall.values()):
             self._complete_source_unit_recall = recall
+        discharges = getattr(completeness, "numeric_recall_discharges", ())
+        if isinstance(discharges, tuple) and discharges:
+            # Each number a structural label rule discharged, for audit.
+            self._complete_source_unit_discharges = [dict(item) for item in discharges]
         return list(completeness.issues)
 
     def _complete_source_unit_analysis(
@@ -39045,8 +39237,24 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            sibling_headings=functools.partial(
+                corpus_sibling_headings,
+                corpus_citation_path,
+                self.local_corpus_release,
+            ),
         )
         return completeness
+
+    def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
+        """The unit's heading in the bound corpus release, or ``None``.
+
+        Resolver-owned: the structural proof of an empty module reads it
+        (`harness/non_computational.py`); without a release nothing but a
+        blank page can be proven.
+        """
+
+        return corpus_unit_heading(corpus_citation_path, self.local_corpus_release)
 
     def _complete_source_start_date_evidence(
         self, corpus_citation_path: str
@@ -39191,15 +39399,24 @@ class ValidatorPipeline:
             return ()
         try:
             source_root = self._validation_source_root(rules_file)
-            import_items = self._extract_import_items(rules_file.read_text())
+            # Typed credit reads the engine's import list only: the string
+            # items written in place under the one top-level ``imports`` key.
+            # A line reader also matches ``imports:`` text in a block scalar
+            # or under ``module:``, which the engine never loads.
+            import_items = _strict_top_level_import_strings(rules_file.read_text())
         except (OSError, ValueError, UnsafeRulespecContextPath):
             return ()
         bindings: list[ResolvedImportedExport] = []
         snapshots: dict[Path, str] = {}
         for import_item in import_items:
             _target, separator, imported_symbol = import_item.rpartition("#")
-            imported_symbol = imported_symbol.strip()
-            if not separator or not imported_symbol:
+            if (
+                not separator
+                or not imported_symbol
+                or any(char.isspace() for char in import_item)
+            ):
+                # The engine takes the item as written; a quoted item with
+                # whitespace is not a reference it can load.
                 continue
             try:
                 dependency = _resolve_rulespec_import_file_static(
@@ -39381,6 +39598,7 @@ class ValidatorPipeline:
         )
         ci_start = time.time()
         self._complete_source_unit_recall = None
+        self._complete_source_unit_discharges = None
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
@@ -39393,6 +39611,10 @@ class ValidatorPipeline:
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(
                 self._complete_source_unit_recall
+            )
+        if self._complete_source_unit_discharges:
+            results["ci"].details["numeric_recall_discharges"] = list(
+                self._complete_source_unit_discharges
             )
         ci_advisory_records = advisory_issue_records(
             getattr(results["ci"], "advisory_issues", None) or ()
@@ -40213,9 +40435,7 @@ class ValidatorPipeline:
 
     def _snake_case(self, value: str) -> str:
         """Convert a PascalCase/CamelCase label to snake_case."""
-        value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
-        value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
-        return value.replace("-", "_").lower()
+        return _entity_snake_case(value)
 
     def _related_entity_from_relation(self, relation_name: str) -> str:
         """Infer a readable related-entity label for relation test inputs."""
@@ -40478,11 +40698,7 @@ class ValidatorPipeline:
                     raise ValueError(
                         f"tables.{table_entity} must be a list of row mappings"
                     )
-                row_id_keys = {
-                    "id",
-                    "entity_id",
-                    f"{self._snake_case(table_entity)}_id",
-                }
+                row_id_keys = _table_row_id_keys(table_entity)
                 for row_index, row in enumerate(rows, 1):
                     if not isinstance(row, dict):
                         raise ValueError(
@@ -40830,7 +41046,8 @@ class ValidatorPipeline:
                     period=period,
                 )
                 if mismatch:
-                    return f"{mismatch} (row #{row_index})"
+                    # Keep the typed fields of a typed row mismatch.
+                    return retype(mismatch, f"{mismatch} (row #{row_index})")
             return None
 
         if isinstance(actual_output, list):
@@ -40876,7 +41093,18 @@ class ValidatorPipeline:
             expected_numeric_text = expected_value.strip()
             if re.fullmatch(r"-?(?:\d+(?:\.\d*)?|\.\d+)", expected_numeric_text):
                 expected_value = Decimal(expected_numeric_text)
-        expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        try:
+            expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        except ValueError:
+            return ValidationIssue(
+                f"Test case `{case_name}` output `{output_name}` expects "
+                f"{expected_value!r} (a {type(expected_value).__name__}), not one "
+                "value. Expect one number, date, text or judgment per output.",
+                check=CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR,
+                subject=IssueSubject(field=f"{case_name} output {output_name}"),
+                expected="one scalar value",
+                found=type(expected_value).__name__,
+            )
         if not self._rulespec_scalar_values_equal(actual_scalar, expected_scalar):
             mismatch = (
                 f"Test case `{case_name}` output `{output_name}` expected "
@@ -41516,6 +41744,17 @@ class ValidatorPipeline:
             clear_private(execution_capture)
         return issues
 
+    def _strict_layout_checks(self, rules_file: Path) -> bool:
+        """Whether repository-layout checks (companion coverage among them) run."""
+
+        return (
+            _strict_rules_repo_layout_checks_enabled(
+                policy_repo_path=self.policy_repo_path,
+                rules_file=rules_file,
+            )
+            and self.enforce_repository_layout
+        )
+
     def _companion_test_payload_issues(
         self,
         content: str,
@@ -41529,6 +41768,7 @@ class ValidatorPipeline:
         """Static companion-case checks that gate executing the test file."""
 
         issues: list[str] = []
+        issues.extend(find_indexed_table_output_issues(content, payload))
         if strict_layout_checks:
             issues.extend(
                 find_missing_derived_companion_output_issues(
@@ -41558,6 +41798,7 @@ class ValidatorPipeline:
                     content, payload, execution_capture=execution_capture
                 )
             )
+        issues.extend(find_relation_record_field_issues(content, payload))
         issues.extend(find_tax_filing_status_test_input_issues(payload))
         issues.extend(find_exception_test_coverage_issues(content, payload))
         issues.extend(find_zero_branch_test_coverage_issues(content, payload))
@@ -41980,13 +42221,7 @@ class ValidatorPipeline:
                 policy_repo_path=self.policy_repo_path,
             )
         )
-        strict_layout_checks = (
-            _strict_rules_repo_layout_checks_enabled(
-                policy_repo_path=self.policy_repo_path,
-                rules_file=rules_file,
-            )
-            and self.enforce_repository_layout
-        )
+        strict_layout_checks = self._strict_layout_checks(rules_file)
         if strict_layout_checks:
             issues.extend(find_rule_source_metadata_issues(content))
 
@@ -42325,7 +42560,7 @@ class ValidatorPipeline:
         """Extract import file references from an imports block."""
         return [
             self._normalize_rulespec_import_path(item)
-            for item in self._extract_import_items(content)
+            for item in _engine_import_items(content)
             if item.split("#", 1)[0].strip()
         ]
 
@@ -42452,7 +42687,7 @@ class ValidatorPipeline:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         issues: list[str] = []
         seen: set[tuple[str, str]] = set()
         for block in self._extract_definition_blocks(content):
@@ -42610,7 +42845,7 @@ class ValidatorPipeline:
         if not title:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         local_blocks = {
             str(block["name"]): block
             for block in self._extract_definition_blocks(content)
@@ -42760,7 +42995,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         import_paths = {
             self._normalize_rulespec_import_path(import_item)
             for import_item in import_items
@@ -43183,7 +43418,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         imports_by_fragment = {
             self._import_item_fragment(import_item): import_item
             for import_item in import_items
@@ -43723,61 +43958,6 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_placeholder_fact_variables(self, rulespec_file: Path) -> list[str]:
-        """Flag local factual predicates encoded as constant/deferred placeholders."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            if block["imports"]:
-                continue
-
-            status = str(block["status"] or "").lower()
-            constant_boolean = bool(block["constant_boolean"])
-            if not (constant_boolean or status == "deferred"):
-                continue
-            if _source_metadata_sets_target_symbol(self.source_metadata, block["name"]):
-                continue
-
-            issues.append(
-                "Placeholder fact variable: "
-                f"{block['name']} line {block['line']} is a source-stated factual predicate "
-                f"but is encoded as {'a constant boolean' if constant_boolean else '`status: deferred`'}; "
-                "expose it as a plain fact-shaped input or import a canonical definition instead"
-            )
-        return issues
-
-    def _check_except_where_carve_out_logic(self, rulespec_file: Path) -> list[str]:
-        """Flag carve-out branches that incorrectly treat the exception as satisfaction."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not re.search(
-            r"\bexcept where\b.+\bapplies\b",
-            source_text,
-            flags=re.IGNORECASE | re.DOTALL,
-        ):
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            for line_number, expression in self._iter_true_on_applies_patterns(
-                block["body_lines"]
-            ):
-                issues.append(
-                    "Carve-out logic inverted: "
-                    f"{block['name']} line {line_number} treats `{expression}` as automatically satisfied "
-                    "when an `except where ... applies` carve-out should displace this slice"
-                )
-        return issues
-
     def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
@@ -43812,7 +43992,7 @@ class ValidatorPipeline:
         """Return scalar values for source-backed parameters imported by this file."""
         source_root = self._validation_source_root(rulespec_file)
         values: dict[str, set[str]] = {}
-        for item in self._extract_import_items(content):
+        for item in _engine_import_items(content):
             base, separator, symbol = item.partition("#")
             if not separator:
                 continue
@@ -43840,142 +44020,6 @@ class ValidatorPipeline:
             if symbol in imported_values:
                 values.setdefault(symbol, set()).update(imported_values[symbol])
         return values
-
-    def _check_decomposed_date_scalars(self, rulespec_file: Path) -> list[str]:
-        """Flag numeric year/month/day scalars derived from non-substantive date references."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not (
-            GROUNDING_DATE_PATTERN.search(source_text)
-            or _MONTH_NAME_PATTERN.search(source_text)
-        ):
-            return []
-
-        issues: list[str] = []
-        for occurrence in extract_named_scalar_occurrences(content):
-            tokens = set(occurrence.name.lower().split("_"))
-            if not (_DATE_DECOMPOSITION_CUE_TOKENS & tokens):
-                continue
-            if (
-                "year" in tokens
-                and occurrence.value.is_integer()
-                and 1900 <= occurrence.value <= 2100
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar year "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "month" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 12
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar month "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "day" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 31
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar day "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-        return issues
-
-    def _check_branch_specific_output_names(self, rulespec_file: Path) -> list[str]:
-        """Flag branch leaves whose principal output name drops the deepest branch token."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        expected_branch = self._extract_expected_branch_token(source_text)
-        if expected_branch is None:
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal_name = str(blocks[-1]["name"]).lower()
-        if self._name_contains_branch_token(principal_name, expected_branch):
-            return []
-
-        return [
-            "Branch-specific output name missing: "
-            f"source text targets branch ({expected_branch}), but the principal output "
-            f"`{principal_name}` does not encode that deepest branch token"
-        ]
-
-    def _check_function_style_variable_calls(self, rulespec_file: Path) -> list[str]:
-        """Flag variable references that incorrectly use function-call syntax."""
-        content = rulespec_file.read_text()
-        defined_symbols = set(self._extract_defined_symbols(content))
-        if not defined_symbols:
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            for offset, line in enumerate(block["body_lines"], start=1):
-                stripped = line.strip()
-                if not stripped or stripped.endswith(":"):
-                    continue
-                for symbol in defined_symbols:
-                    if symbol == block["name"]:
-                        continue
-                    if re.search(rf"\b{re.escape(symbol)}\s*\(", stripped):
-                        issues.append(
-                            "Function-style variable reference: "
-                            f"{block['name']} line {block['line'] + offset} calls `{symbol}(...)`; "
-                            "reference RuleSpec variables by bare name instead of function-call syntax"
-                        )
-        return issues
-
-    def _check_exclusion_list_principal_outputs(self, rulespec_file: Path) -> list[str]:
-        """Flag exclusion-list leaves whose principal output collapses to a constant."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        normalized_source = " ".join(source_text.lower().split())
-        if (
-            "except the following which is not to be treated as qualifying income"
-            not in normalized_source
-        ):
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal = blocks[-1]
-        status = str(principal["status"] or "").lower()
-        if not principal["constant_boolean"] and status != "deferred":
-            return []
-
-        principal_name = str(principal["name"])
-        detail = (
-            "a constant boolean"
-            if principal["constant_boolean"]
-            else "`status: deferred`"
-        )
-        return [
-            "Exclusion-list leaf collapsed to placeholder output: "
-            f"`{principal_name}` encodes a qualifying-income exclusion branch as {detail}; "
-            "encode either the excluded amount itself or a fact-sensitive classification that changes with the source-stated subject/input"
-        ]
 
     def _extract_definition_blocks(self, content: str) -> list[dict[str, object]]:
         """Extract simple summaries of RuleSpec rules."""
@@ -44032,52 +44076,6 @@ class ValidatorPipeline:
                 }
             )
         return blocks
-
-    def _iter_true_on_applies_patterns(
-        self, body_lines: list[str]
-    ) -> list[tuple[int, str]]:
-        """Return `(line_number_offset, condition)` pairs for `if <applies>: true` branches."""
-        findings: list[tuple[int, str]] = []
-        for index, line in enumerate(body_lines):
-            inline_match = re.search(
-                r"\bif\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*true\b",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if inline_match:
-                findings.append((index + 1, inline_match.group(1)))
-                continue
-
-            branch_match = re.match(
-                r"^\s*if\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*$",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if not branch_match:
-                continue
-            if index + 1 >= len(body_lines):
-                continue
-            next_line = body_lines[index + 1].strip().lower()
-            if next_line == "true":
-                findings.append((index + 1, branch_match.group(1)))
-        return findings
-
-    def _extract_expected_branch_token(self, source_text: str) -> str | None:
-        """Return the deepest non-numeric structural branch token from source text."""
-        tokens: list[str] = []
-        for line in source_text.splitlines():
-            stripped = line.strip()
-            if not _STRUCTURAL_SOURCE_LINE_PATTERN.match(stripped):
-                continue
-            token = stripped.strip("()[] .").lower()
-            if token.isdigit():
-                continue
-            tokens.append(token)
-        return tokens[-1] if tokens else None
-
-    def _name_contains_branch_token(self, name: str, token: str) -> bool:
-        """Return True when a definition name encodes a structural branch token."""
-        return bool(re.search(rf"(?:^|_){re.escape(token)}(?:_|$)", name))
 
     def _collect_embedded_scalar_literals(
         self,
@@ -44707,6 +44705,7 @@ Output ONLY valid JSON:
                 duration_ms=duration,
                 error=str(e),
                 prompt_sha256=prompt_sha256,
+                codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
 
     def _run_chunked_generalist_review(
@@ -44819,6 +44818,7 @@ Output ONLY valid JSON:
                 error=f"{number}: {stopped.error or 'no verdict'}",
                 prompt_sha256=prompt_sha256,
                 details={REVIEW_CALLS_DETAIL: review_calls},
+                codex_fallback_kill=stopped.codex_fallback_kill,
             )
 
         whole = stopped is None and calls_made == len(prompts)

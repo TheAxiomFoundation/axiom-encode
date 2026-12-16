@@ -118,6 +118,7 @@ from axiom_encode.yaml_serialization import (
 
 from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
+from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waivers as _validation_waivers
@@ -182,7 +183,9 @@ from .corpus_resolver import (
     validate_corpus_release_name,
 )
 from .encode_apply_checks import (
+    apply_landing_path_refusal,
     apply_plan_capture_issue,
+    apply_test_rewrite_refusals,
     review_finding_noop,
     unread_input_issue,
 )
@@ -217,11 +220,9 @@ from .generalist_review_record import (
     generalist_review_record_issues,
     review_requirement_refusal,
 )
+from .harness import import_load_guard as _import_load_guard
 from .harness.amendment_timing import amendment_timing_issues
-from .harness.dependency_stubs import (
-    UnsafeRulespecContextPath,
-    validate_rulespec_context_file,
-)
+from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
     TOKEN_USAGE_FIELDS,
     EncodingDB,
@@ -294,6 +295,15 @@ from .harness.evals import (
     summarize_readiness,
     summarize_validation_failures,
 )
+from .harness.non_computational import (
+    DEFERRED_ONLY,
+    DEFERRED_ONLY_STATUS,
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_ERROR,
+    NON_COMPUTATIONAL_STATUS,
+    non_computational_admission_refusal,
+    zero_rule_admission_refusal,
+)
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -322,6 +332,7 @@ from .harness.proof_validator import (
     find_interpretation_yaml_issues,
     find_noncanonical_corpus_citation_path_issues,
     find_plural_corpus_citation_path_issues,
+    is_typographic_excerpt_alignment,
     load_money_atom_ratchet,
     proof_source_citation_paths,
     validate_rulespec_proofs,
@@ -378,6 +389,7 @@ from .harness.validator_pipeline import (
     _rulespec_rule_formula_rule_records,
     _rulespec_target_is_descendant_of,
     _safe_load_unique_keys,
+    _table_row_id_keys,
     extract_embedded_source_text,
     extract_typed_numeric_occurrences_from_text,
     find_interval_table_reencoding_candidates,
@@ -701,6 +713,12 @@ APPLIED_ENCODING_SIGNATURE_ALGORITHM = "ed25519-domain-v1"
 APPLIED_ENCODING_DELETED_MARKER = "deleted"
 APPLIED_ENCODING_MODEL_TOOL = "axiom-encode encode --apply"
 APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL = "axiom-encode promote-reviewed-candidate"
+# The owner manifest of one pinner whose proof-import pins a reviewed
+# replacement refreshed (reviewed_replacement_pin_cascade). Read only while
+# the pin cascade switch and the three replacement switches are on.
+APPLIED_ENCODING_PIN_REFRESH_TOOL = (
+    "axiom-encode promote-reviewed-candidate pin-refresh"
+)
 APPLIED_ENCODING_RETIRE_TOOL = "axiom-encode retire"
 APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL = "axiom-encode retire-unreceipted"
 APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR = Path(
@@ -816,6 +834,32 @@ _MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS = (
 _REVIEWED_CANDIDATE_PER_FILE_WAIVER_MANIFEST_FIELDS = (
     _REVIEWED_CANDIDATE_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0]
 ) | _PER_FILE_WAIVER_FIELD_SWAP[1]
+# A pin refresh (switched off): the provenance, waiver and signature fields of
+# a promotion, the pinner's applied files, and the replay binding instead of
+# a source attestation and a validation execution (the bytes are derived; the
+# whole-tree validation of the replacement covered them).
+_PIN_REFRESH_MANIFEST_FIELDS = frozenset(
+    {
+        "schema_version",
+        "generated_at",
+        "tool",
+        "axiom_encode_version",
+        "axiom_encode_git",
+        "run_id",
+        VALIDATION_WAIVER_SET_SHA256_FIELD,
+        "applied_files",
+        _pin_cascade.PIN_REFRESH_FIELD,
+        "signature",
+    }
+)
+_PIN_REFRESH_FIELD_NAME = _pin_cascade.PIN_REFRESH_FIELD
+_PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS = (
+    _PIN_REFRESH_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0]
+) | _PER_FILE_WAIVER_FIELD_SWAP[1]
+_PIN_REFRESH_SCHEMA_VARIANTS = (
+    _PIN_REFRESH_MANIFEST_FIELDS,
+    _PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS,
+)
 # Generalist review record (#2146): the model contracts, in either waiver
 # shape, plus the record of the encode's one model review. A verifier older than #2146
 # rejects the field, so the writer emits it only for a target whose protected
@@ -1199,6 +1243,37 @@ for _model_fields in (
         | {"repair_companion_preservation"},
     )
 del _model_fields
+# The pin-refresh schemas are admitted only while the pin cascade readers are
+# on, so the retirement scan recognizes them only then
+# (``_unreceipted_retirement_field_classes``); switched off, an unknown
+# shape scans every value, as on main. The binding names the pinner and its
+# superseded owners, so it is scanned like the applied files; ``run_id`` is
+# descriptive, as in a promotion manifest.
+_PIN_REFRESH_SCAN_CLASSES = {
+    _PIN_REFRESH_MANIFEST_FIELDS: (
+        frozenset({"run_id"}),
+        _UNRECEIPTED_RETIREMENT_COMMON_SCANNED_FIELDS
+        | {"applied_files", _PIN_REFRESH_FIELD_NAME},
+    ),
+    _PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS: (
+        frozenset({"run_id"}),
+        (_UNRECEIPTED_RETIREMENT_COMMON_SCANNED_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0])
+        | _PER_FILE_WAIVER_FIELD_SWAP[1]
+        | {"applied_files", _PIN_REFRESH_FIELD_NAME},
+    ),
+}
+
+
+def _unreceipted_retirement_field_classes() -> Mapping[frozenset, tuple]:
+    """The retirement scan's field classes, with the switch-gated schemas."""
+    if _pin_cascade.readers_enabled():
+        return {
+            **_UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES,
+            **_PIN_REFRESH_SCAN_CLASSES,
+        }
+    return _UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+
+
 _UNRECEIPTED_RETIREMENT_NESTED_RECEIPT_FIELDS = frozenset(
     {
         "retired_manifest",
@@ -4107,9 +4182,11 @@ def main():
         "--apply",
         action="store_true",
         help=(
-            "After successful validation, install the generated RuleSpec and "
-            "companion test into the policy repo path. This is the non-manual "
-            "path for updating live RuleSpec files."
+            "After successful validation, install and sign the generated "
+            "RuleSpec and companion test in the policy repo path. Retired as a "
+            "landing path (apply:landing-path-retired): outside the protected "
+            "signing runtime it is refused unless --require-review is set. "
+            "Units land through reviewed-candidate promotion."
         ),
     )
     encode_parser.add_argument(
@@ -7628,7 +7705,7 @@ def _execute_rulespec_test_case(
                 )
                 return failures
             resolved_rows: list[tuple[list[str], dict]] = []
-            row_id_keys = {"id", "entity_id", f"{_snake_case(table_entity)}_id"}
+            row_id_keys = _table_row_id_keys(table_entity)
             for row_index, row in enumerate(rows, 1):
                 if not isinstance(row, dict):
                     failures.append(
@@ -12038,6 +12115,52 @@ def _trusted_reviewed_replacement_admission() -> dict:
     return live
 
 
+def _reviewed_replacement_full_cascade(
+    base_tree: Path,
+    *,
+    primary: str,
+    new_primary: bytes,
+    record: Mapping,
+    head_bytes: Callable[[str], bytes],
+):
+    """The pin cascade derived from the complete base tree, or refuse.
+
+    The admission derived the cascade from the PR's own changed modules; it
+    could not see a pinner the PR leaves out. Here every module of the base
+    tree (materialized from Git objects) is read: the derived pinners must
+    equal the recorded ones field for field, each candidate pinner must hold
+    exactly its derived bytes, and the semantic guard runs again over every
+    importer, pre-existing stale ones included. Returns the cascade and what
+    the guard compared.
+    """
+    root = Path(base_tree)
+    files: dict[str, bytes] = {}
+    for current, _directories, names in os.walk(root, followlinks=False):
+        for name in names:
+            relative = (Path(current) / name).relative_to(root).as_posix()
+            if _pin_cascade.is_module_path(relative):
+                files[relative] = (Path(current) / name).read_bytes()
+    try:
+        cascade, guarded = _pin_cascade.admit_cascade(files, primary, new_primary)
+    except _pin_cascade.PinCascadeError as exc:
+        raise ValueError(f"pin cascade refused: {exc}") from exc
+    if not _pin_cascade.record_matches(record, cascade):
+        raise ValueError(
+            "the pin cascade derived from the whole base tree differs from the "
+            "admitted cascade (a pinner is missing, extra or different)"
+        )
+    if [item["pinner_path"] for item in record["owners"]] != [
+        item.path for item in cascade.pinners
+    ]:
+        raise ValueError("admitted pinner owner census does not name the pinners")
+    for pinner in cascade.pinners:
+        if head_bytes(pinner.path) != pinner.after:
+            raise ValueError(
+                f"the candidate bytes of {pinner.path} are not its derived pin refresh"
+            )
+    return cascade, guarded
+
+
 def _cmd_promote_reviewed_replacement(args) -> None:
     """Validate, sign and install one reviewed same-path replacement.
 
@@ -12226,8 +12349,18 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     # base commit, the old primary and companion digests, and the full owner
     # census (evidence only). Each must equal what this run reads from Git.
     predecessor = record.get("predecessor")
-    if record.get("schema") != replacement_admission.RECORD_SCHEMA or (
-        not isinstance(predecessor, dict)
+    # v3 (a derived pin cascade) only with the pin cascade switch on; a v2
+    # record carries none, and the lane keeps refusing a pinned primary.
+    cascade_mode = (
+        record.get("schema") == replacement_admission.RECORD_SCHEMA_V3
+        and _pin_cascade.enabled()
+        and isinstance(record.get("pin_cascade"), dict)
+    )
+    if (
+        record.get("schema") != replacement_admission.RECORD_SCHEMA and not cascade_mode
+    ) or (
+        ("pin_cascade" in record) is not cascade_mode
+        or not isinstance(predecessor, dict)
         or set(predecessor)
         != {
             "base_commit",
@@ -12288,6 +12421,80 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         b" D " + os.fsencode(path.relative_to(repo_path).as_posix())
         for path in deleted_owners
     }
+    # The pinners of the cascade (v3 only): each one's owner census from Git,
+    # exactly as recorded, its companion unchanged, and its owner manifests
+    # unchanged by the candidate. Derivation from the full base tree follows.
+    pinner_census: dict[str, dict[str, bytes]] = {}
+    if cascade_mode:
+        for item in record["pin_cascade"]["owners"]:
+            pinner = str(item["pinner_path"])
+            pinner_layouts = _replacement_receipt.owner_layout_paths(pinner)
+            found: dict[str, bytes] = {}
+            for path in pinner_layouts:
+                raw = blob(base, path)
+                if raw is None:
+                    continue
+                if blob("HEAD", path) != raw:
+                    raise ValueError(f"candidate changes owner manifest {path}")
+                found[path] = raw
+            recorded_pinner = sorted(
+                (owner["path"], owner["layout"], owner["sha256"])
+                for owner in [
+                    *item["superseded_manifests"],
+                    *item["ignored_at_position"],
+                ]
+            )
+            actual_pinner = sorted(
+                (
+                    path,
+                    _replacement_receipt.LAYOUTS[pinner_layouts.index(path)],
+                    digest(raw),
+                )
+                for path, raw in found.items()
+            )
+            if recorded_pinner != actual_pinner:
+                raise ValueError(
+                    f"admitted owner census of pinner {pinner} differs from the base"
+                )
+            for owner in item["superseded_manifests"]:
+                if owner["owner_class"] != _pin_cascade.owner_class(
+                    found.get(owner["path"], b"")
+                ):
+                    raise ValueError(
+                        f"admitted owner class of {owner['path']} differs from "
+                        "its bytes at the base"
+                    )
+            # The owner decision is read again at signing: it may have changed.
+            refused = _pin_cascade.owner_class_issues(
+                pinner, item["superseded_manifests"]
+            )
+            if refused:
+                raise ValueError("; ".join(str(issue) for issue in refused))
+            if pinner_layouts[0] in {
+                entry["path"] for entry in item["ignored_at_position"]
+            }:
+                raise ValueError(
+                    f"the canonical owner position of pinner {pinner} holds a "
+                    "manifest of another module"
+                )
+            companion_raw = blob(base, _replacement_receipt.companion_path(pinner))
+            if (
+                digest(companion_raw) != item["companion_sha256"]
+                or blob("HEAD", _replacement_receipt.companion_path(pinner))
+                != companion_raw
+            ):
+                raise ValueError(f"the companion of pinner {pinner} differs")
+            pinner_census[pinner] = found
+            ignored_pinner = {entry["path"] for entry in item["ignored_at_position"]}
+            expected_records.add(
+                (b" M " if pinner_layouts[0] in found else b"?? ")
+                + os.fsencode(pinner_layouts[0])
+            )
+            expected_records.update(
+                b" D " + os.fsencode(path)
+                for path in found
+                if path not in ignored_pinner and path != pinner_layouts[0]
+            )
 
     def checkout_status(*, exclude_transaction: bool) -> set[bytes]:
         records = {
@@ -12324,6 +12531,18 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         _materialize_reviewed_replacement_base(
             repo_path, base, base_tree, full_tree=True
         )
+        cascade = None
+        guarded: list = []
+        if cascade_mode:
+            cascade, guarded = _reviewed_replacement_full_cascade(
+                base_tree,
+                primary=primary.as_posix(),
+                new_primary=new[primary],
+                record=record["pin_cascade"],
+                head_bytes=lambda path: head_bytes(
+                    Path(path), label="reviewed candidate pinner"
+                ),
+            )
         record_file = None
         if behavior_record is not None:
             record_file = Path(temporary) / "behavior-change-record.json"
@@ -12363,16 +12582,50 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             raise ValueError("materialized candidate differs from the reviewed bytes")
         # Every tree entry is bound except the exact paths the install
         # writes (the canonical owner) or deletes (the superseded owners).
-        install = frozenset({layouts[0], *superseded})
+        pinner_superseded = {
+            pinner: {
+                path: raw
+                for path, raw in found.items()
+                if path
+                not in {
+                    entry["path"]
+                    for item in record["pin_cascade"]["owners"]
+                    if item["pinner_path"] == pinner
+                    for entry in item["ignored_at_position"]
+                }
+            }
+            for pinner, found in pinner_census.items()
+        }
+        install = frozenset(
+            {layouts[0], *superseded}
+            | {
+                path
+                for pinner, owners in pinner_superseded.items()
+                for path in (
+                    _replacement_receipt.owner_layout_paths(pinner)[0],
+                    *owners,
+                )
+            }
+        )
         # Validate the tree that installation produces: the superseded owners
         # are deleted and the canonical owner exists. Its signed bytes cannot
         # be known before signing, so validation holds a placeholder there;
         # the reference scan proves that no unit reads any install path.
-        for path in superseded:
+        for path in [
+            *superseded,
+            *(path for owners in pinner_superseded.values() for path in owners),
+        ]:
             (candidate_tree / path).unlink()
-        canonical_placeholder = candidate_tree / layouts[0]
-        canonical_placeholder.parent.mkdir(parents=True, exist_ok=True)
-        canonical_placeholder.write_bytes(_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER)
+        for path in [
+            layouts[0],
+            *(
+                _replacement_receipt.owner_layout_paths(pinner)[0]
+                for pinner in pinner_superseded
+            ),
+        ]:
+            canonical_placeholder = candidate_tree / path
+            canonical_placeholder.parent.mkdir(parents=True, exist_ok=True)
+            canonical_placeholder.write_bytes(_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER)
         base_read_set = _replacement_receipt.read_set(
             git_output("ls-tree", "-r", "-l", "-z", "--full-tree", base), install
         )
@@ -12381,12 +12634,35 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             install,
         )
         declared = _universe.declared_changes(report)
+        if cascade is not None:
+            # A name a pinner imports may not be declared as changed: the
+            # declaration is the replacement's own statement that the pin's
+            # certificate no longer holds.
+            declared_refusals = _pin_cascade.declared_name_issues(
+                guarded, primary.as_posix(), declared
+            )
+            if declared_refusals:
+                raise ValueError(
+                    "pin cascade refused: "
+                    + "; ".join(str(item) for item in declared_refusals)
+                )
         tools = _reviewed_replacement_universe_tools(
             repo_path=repo_path,
             jurisdiction=jurisdiction,
             axiom_rules_path=axiom_rules_path,
             axiom_compose_path=axiom_compose_path,
         )
+        if cascade is not None:
+            # The engine gate means what the pinned validation engine means.
+            engine_refusals = _pin_cascade.engine_commit_issues(
+                tools.identities.get("validation_engine", {}),
+                blob(base, ".axiom/workflow-toolchain.toml"),
+            )
+            if engine_refusals:
+                raise ValueError(
+                    "pin cascade refused: "
+                    + "; ".join(str(item) for item in engine_refusals)
+                )
         try:
             whole_tree = _universe.validate_replacement(
                 tools,
@@ -12395,6 +12671,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 primary=primary.as_posix(),
                 declared=declared,
                 workers=max(1, os.cpu_count() or 1),
+                **({"pin_cascade": cascade} if cascade is not None else {}),
             )
         except (_universe.UniverseError, OSError) as exc:
             raise ValueError(f"whole-tree validation refused: {exc}") from exc
@@ -12465,6 +12742,26 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     payload[VALIDATION_WAIVER_SET_SHA256_FIELD] = (
                         verify_rulespec_validation_waiver_set(repo_path)
                     )
+                pin_owner_entries = [
+                    _pin_cascade.owner_entry(
+                        item["pinner_path"],
+                        companion_sha256=item["companion_sha256"],
+                        superseded_manifests=[
+                            {
+                                "path": owner["path"],
+                                "sha256": owner["sha256"],
+                                "layout": owner["layout"],
+                                "evidence": owner["evidence"],
+                                "owner_class": owner["owner_class"],
+                            }
+                            for owner in item["superseded_manifests"]
+                        ],
+                        ignored_at_position=item["ignored_at_position"],
+                    )
+                    for item in (
+                        record["pin_cascade"]["owners"] if cascade_mode else []
+                    )
+                ]
                 payload[_replacement_receipt.BINDING_FIELD] = (
                     _replacement_receipt.build_binding(
                         repository=selector.repository,
@@ -12510,6 +12807,22 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         generator=generator,
                         axiom_encode_version=__version__,
                         axiom_encode_commit=str(axiom_encode_git.get("commit")),
+                        **(
+                            {
+                                "pin_cascade": _pin_cascade.cascade_record(
+                                    cascade,
+                                    guarded,
+                                    owners=pin_owner_entries,
+                                    neutral=whole_tree["pin_cascade"]["neutral"],
+                                    engine_gate=_pin_cascade.engine_gate_record(
+                                        whole_tree["pin_cascade"]["engine_gate"],
+                                        tools.identities["validation_engine"]["commit"],
+                                    ),
+                                )
+                            }
+                            if cascade is not None
+                            else {}
+                        ),
                     )
                 )
                 # Validation may take time: the PR must still be what was admitted.
@@ -12524,8 +12837,72 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 manifest_bytes = (
                     json.dumps(payload, indent=2, sort_keys=True) + "\n"
                 ).encode("utf-8")
+                # One signed pin-refresh manifest per pinner, at its canonical
+                # owner path. Nothing is written before every signature exists.
+                pinner_manifests: dict[str, bytes] = {}
+                for owner in pin_owner_entries:
+                    pinner = owner["pinner_path"]
+                    refreshed = cascade.pinner(pinner)
+                    applied = [{"path": pinner, "sha256": refreshed.after_sha256}]
+                    if owner["companion_sha256"] is not None:
+                        applied.append(
+                            {
+                                "path": _replacement_receipt.companion_path(pinner),
+                                "sha256": owner["companion_sha256"],
+                            }
+                        )
+                    refresh_payload: dict[str, object] = {
+                        "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
+                        "generated_at": payload["generated_at"],
+                        "tool": APPLIED_ENCODING_PIN_REFRESH_TOOL,
+                        "axiom_encode_version": __version__,
+                        "axiom_encode_git": axiom_encode_git,
+                        "run_id": args.run_id,
+                        "applied_files": applied,
+                    }
+                    if VALIDATION_WAIVER_BINDINGS_FIELD in payload:
+                        refresh_payload[VALIDATION_WAIVER_BINDINGS_FIELD] = (
+                            _build_applied_manifest_file_waiver_bindings(
+                                repo_path,
+                                covered_paths={item["path"] for item in applied},
+                                validated_waiver_set_sha256=(
+                                    validated_waiver_set_sha256
+                                ),
+                            )
+                        )
+                    else:
+                        refresh_payload[VALIDATION_WAIVER_SET_SHA256_FIELD] = payload[
+                            VALIDATION_WAIVER_SET_SHA256_FIELD
+                        ]
+                    refresh_payload[_pin_cascade.PIN_REFRESH_FIELD] = (
+                        _pin_cascade.build_pin_refresh_binding(
+                            repository=selector.repository,
+                            pr=selector.pr,
+                            base_commit=base,
+                            candidate_commit=reviewed_ref,
+                            replacement_path=primary.as_posix(),
+                            pinner=refreshed.record(),
+                            companion_sha256=owner["companion_sha256"],
+                            superseded_manifests=owner["superseded_manifests"],
+                            ignored_at_position=owner["ignored_at_position"],
+                            axiom_encode_version=__version__,
+                            axiom_encode_commit=str(axiom_encode_git.get("commit")),
+                        )
+                    )
+                    _sign_applied_encoding_manifest(refresh_payload, signing_broker)
+                    pinner_manifests[pinner] = (
+                        json.dumps(refresh_payload, indent=2, sort_keys=True) + "\n"
+                    ).encode("utf-8")
 
                 def require_unchanged_reviewed_head() -> None:
+                    for pinner in pinner_manifests:
+                        if (
+                            head_bytes(Path(pinner), label="reviewed candidate pinner")
+                            != cascade.pinner(pinner).after
+                        ):
+                            raise RuntimeError(
+                                "reviewed candidate pinner changed after validation"
+                            )
                     for relative, expected in new.items():
                         if (
                             head_bytes(relative, label="reviewed candidate file")
@@ -12556,9 +12933,35 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             ),
                         )
                     )
+                    pinner_paths = [
+                        _replacement_receipt.owner_layout_paths(pinner)[0]
+                        for pinner in pinner_manifests
+                    ]
+                    for pinner_manifest in pinner_paths:
+                        refreshed_payload, _p, _d, refreshed_issues = (
+                            _load_verified_applied_encoding_manifest_payload(
+                                repo_path,
+                                pinner_manifest,
+                                roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
+                                signing_broker=signing_broker,
+                                expected_waiver_set_sha256=payload.get(
+                                    VALIDATION_WAIVER_SET_SHA256_FIELD,
+                                    validated_waiver_set_sha256,
+                                ),
+                                local_corpus_release=local_corpus_release,
+                                expected_encoder_identity=(
+                                    _current_guard_encoder_execution_identity()
+                                ),
+                            )
+                        )
+                        if refreshed_payload is None:
+                            issues = list(issues) + [
+                                f"{pinner_manifest} failed verification"
+                            ]
+                        issues = list(issues) + list(refreshed_issues)
                     issues = list(issues) + _guard_reviewed_replacement_issues(
                         repo_path,
-                        changed=[relative_manifest],
+                        changed=[relative_manifest, *pinner_paths],
                         base_ref=base,
                         head_ref="HEAD",
                         base_tree_cache={},
@@ -12576,9 +12979,27 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             "owner manifests"
                         )
 
+                pinner_writes = []
+                pinner_deletions = []
+                pinner_originals: dict[Path, str | None] = {}
+                for pinner, refresh_bytes in pinner_manifests.items():
+                    pinner_canonical = _replacement_receipt.owner_layout_paths(pinner)[
+                        0
+                    ]
+                    found = pinner_census[pinner]
+                    pinner_writes.append((repo_path / pinner_canonical, refresh_bytes))
+                    pinner_originals[repo_path / pinner_canonical] = digest(
+                        found.get(pinner_canonical)
+                    )
+                    for path in pinner_superseded[pinner]:
+                        if path == pinner_canonical:
+                            continue
+                        pinner_deletions.append(repo_path / path)
+                        pinner_originals[repo_path / path] = digest(found[path])
                 _install_apply_transaction(
                     [(canonical_manifest, manifest_bytes)]
-                    + [(path, None) for path in deleted_owners],
+                    + pinner_writes
+                    + [(path, None) for path in [*deleted_owners, *pinner_deletions]],
                     checkout_root=repo_path,
                     expected_originals={
                         canonical_manifest: digest(census.get(layouts[0])),
@@ -12586,10 +13007,13 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             path: digest(census[path.relative_to(repo_path).as_posix()])
                             for path in deleted_owners
                         },
+                        **pinner_originals,
                     },
                     pre_install_check=require_unchanged_reviewed_head,
                     post_install_check=verify_installed_manifest,
-                    historical_manifest_deletions=frozenset(deleted_owners),
+                    historical_manifest_deletions=frozenset(
+                        [*deleted_owners, *pinner_deletions]
+                    ),
                 )
 
     if checkout_status(exclude_transaction=False) != expected_records:
@@ -12642,6 +13066,12 @@ def _validate_reviewed_candidate_unit(
     one) it runs one pass, as before.
     """
 
+    refusal = zero_rule_admission_refusal(before[rulespec_relative])
+    if refusal is not None:
+        # Before any validation, review or signature: a module with zero
+        # rules (non_computational or deferred_only) never enters either
+        # promotion lane, new module or replacement.
+        raise ValueError(refusal)
     rulespec_file = repo_path / rulespec_relative
     companion_file = repo_path / companion_relative
     _verifications, rulespec_root = _manifest_primary_source_verifications(
@@ -15034,6 +15464,11 @@ def _review_record_unit_bytes(
             "the module and its companion test must be regular files committed "
             f"at HEAD: {relative.as_posix()}"
         ) from exc
+    refusal = zero_rule_admission_refusal(members[0])
+    if refusal is not None:
+        # A review record admits a unit for landing; a module with zero rules
+        # is never one, so neither a record nor a verification is made for it.
+        raise ValueError(refusal)
     return citation, relative, members[0], members[1], head
 
 
@@ -28756,6 +29191,23 @@ def _guard_reviewed_replacement_issues(
         except (UnicodeError, ValueError, RecursionError):
             continue  # Not JSON: the ordinary head verification refuses it.
         if (
+            isinstance(payload, dict)
+            and _pin_cascade.PIN_REFRESH_FIELD in payload
+            and _pin_cascade.readers_enabled()
+        ):
+            issues.extend(
+                _guard_pin_refresh_issues(
+                    raw,
+                    repo_root=repo_root,
+                    manifest_path=manifest_path,
+                    changed=changed,
+                    base_ref=base_ref,
+                    read_head=read_head,
+                    read_base=read_base,
+                )
+            )
+            continue
+        if (
             not isinstance(payload, dict)
             or _replacement_receipt.BINDING_FIELD not in payload
         ):
@@ -28830,6 +29282,161 @@ def _guard_reviewed_replacement_issues(
                 read_head=read_head,
                 head_read_set=lambda: tree_read_set(
                     head_ref, _replacement_receipt.install_paths(binding)
+                ),
+            )
+        )
+    return issues
+
+
+def _pin_refresh_receipt_binding(repo_path: Path, path: str) -> dict | None:
+    """The ``reviewed_replacement`` binding of the head manifest at ``path``."""
+    relative = Path(path)
+    if _is_unambiguously_absent_repo_path(Path(repo_path), relative):
+        return None
+    try:
+        raw = read_bounded_regular_file(
+            Path(repo_path),
+            Path(repo_path) / relative,
+            label="reviewed replacement receipt",
+            max_bytes=1024 * 1024,
+        )
+        payload = _replacement_receipt.strict_loads(raw)
+    except (OSError, UnsafeCorpusPathError, UnicodeError, ValueError, RecursionError):
+        return None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    ):
+        return None
+    binding = payload.get(_replacement_receipt.BINDING_FIELD)
+    return binding if isinstance(binding, dict) else None
+
+
+def _pin_refresh_manifest_issues(
+    repo_path: Path,
+    payload: Mapping[str, object],
+    *,
+    manifest_bytes: bytes,
+    manifest_label: str,
+) -> list[str]:
+    """The verified loader's checks of one pin-refresh manifest.
+
+    Only called while the pin cascade switch is on. Strict JSON, then
+    ``reviewed_replacement_pin_cascade.pin_refresh_issues``: the binding is
+    exact, at the pinner's canonical owner path, its applied files are the
+    pinner and its companion, the replacement receipt in the head lists the
+    pinner with the same digests and rewrites, and the pinner's bytes at the
+    recorded base replay through the rewrites to the signed digest.
+    """
+    repo_root = Path(repo_path)
+    issues: list[str] = []
+    try:
+        _replacement_receipt.strict_loads(manifest_bytes)
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        issues.append(
+            ValidationIssue(
+                f"{manifest_label} is not strict JSON: {exc}",
+                check=_pin_cascade.CHECK_PIN_REFRESH,
+            )
+        )
+
+    def read_head(path: str) -> tuple[bytes | None, list[str]]:
+        relative = Path(path)
+        if _is_unambiguously_absent_repo_path(repo_root, relative):
+            return None, []
+        try:
+            return (
+                read_bounded_regular_file(
+                    repo_root,
+                    repo_root / relative,
+                    label="pin refresh head file",
+                    max_bytes=10 * 1024 * 1024,
+                ),
+                [],
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return None, [f"cannot read {path} in the head safely"]
+
+    def read_recorded_base(commit: str, path: str) -> tuple[bytes | None, list[str]]:
+        return _guard_base_receipt_bytes(
+            repo_root, commit, Path(path), max_bytes=10 * 1024 * 1024
+        )
+
+    issues.extend(
+        _pin_cascade.pin_refresh_issues(
+            payload,
+            manifest_label=manifest_label,
+            manifest_path=manifest_label,
+            read_head=read_head,
+            read_recorded_base=read_recorded_base,
+        )
+    )
+    return issues
+
+
+def _guard_pin_refresh_issues(
+    raw: bytes,
+    *,
+    repo_root: Path,
+    manifest_path: str,
+    changed: Sequence[str],
+    base_ref: str | None,
+    read_head,
+    read_base,
+) -> list[str]:
+    """The guard's checks of one pin-refresh manifest in the head.
+
+    Persistently: no other owner layout names the pinner. For a manifest
+    this change installs: the pinner's owner census at the guard's base is
+    the recorded superseded and ignored owners, and the replacement receipt
+    in the head lists the pinner with the same digests and rewrites. The
+    replay and the signature are the verified loader's.
+    """
+    try:
+        payload = _replacement_receipt.strict_loads(raw)
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        return [
+            ValidationIssue(
+                f"{manifest_path} is not strict JSON: {exc}",
+                check=_pin_cascade.CHECK_PIN_REFRESH,
+            )
+        ]
+    if payload.get("tool") != APPLIED_ENCODING_PIN_REFRESH_TOOL:
+        return [
+            ValidationIssue(
+                f"{manifest_path} carries a pin refresh on another tool",
+                check=_pin_cascade.CHECK_PIN_REFRESH,
+            )
+        ]
+    binding = payload.get(_pin_cascade.PIN_REFRESH_FIELD)
+    shape = _pin_cascade.pin_refresh_shape_issues(binding)
+    if shape:
+        return [
+            ValidationIssue(
+                f"{manifest_path} {issue}", check=_pin_cascade.CHECK_PIN_REFRESH
+            )
+            for issue in shape
+        ]
+    issues = list(
+        _pin_cascade.pin_refresh_persistent_issues(
+            binding,
+            manifest_label=manifest_path,
+            manifest_path=manifest_path,
+            read_head=read_head,
+        )
+    )
+    if manifest_path in changed and base_ref is not None:
+        issues.extend(
+            _pin_cascade.pin_refresh_base_issues(
+                binding, manifest_label=manifest_path, read_base=read_base
+            )
+        )
+        issues.extend(
+            _pin_cascade.pin_refresh_receipt_issues(
+                binding,
+                manifest_label=manifest_path,
+                read_receipt_binding=lambda path: _pin_refresh_receipt_binding(
+                    repo_root, path
                 ),
             )
         )
@@ -28954,14 +29561,11 @@ def _unreceipted_retirement_manifest_strings(
     pending: list[tuple[object, bool]] = [(payload, True)]
     strings: set[str] = set()
     nonfinite_count = 0
+    field_classes = _unreceipted_retirement_field_classes()
     while pending:
         item, receipt_position = pending.pop()
         if isinstance(item, dict):
-            classes = (
-                _UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES.get(frozenset(item))
-                if receipt_position
-                else None
-            )
+            classes = field_classes.get(frozenset(item)) if receipt_position else None
             for key, value in item.items():
                 if classes is not None and key in classes[0] and isinstance(value, str):
                     continue
@@ -29780,6 +30384,12 @@ def _guard_changed_manifest_coverage_issues(
             for base_path in _replacement_receipt.superseded_claims(
                 payload, replacement_bases
             ):
+                replacement_claimants[base_path].append(manifest_path)
+                claimants.append(manifest_path)
+        if _pin_cascade.readers_enabled():
+            # A pin refresh supersedes its pinner's recorded owners the same
+            # way, and is fully verified below before it authenticates them.
+            for base_path in _pin_cascade.superseded_claims(payload, replacement_bases):
                 replacement_claimants[base_path].append(manifest_path)
                 claimants.append(manifest_path)
         entries = payload.get("applied_files")
@@ -32042,6 +32652,10 @@ def _generated_provenance_gate_issues(
             continue
         if any(record["is_generated"] for record in records):
             continue
+        if _pin_cascade.readers_enabled() and all(
+            _pin_refresh_owner_satisfies_provenance(record) for record in records
+        ):
+            continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
         manifests = ", ".join(sorted({str(record["manifest"]) for record in records}))
         issues.append(
@@ -32330,9 +32944,16 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
 
     if depth >= 32:
         return False
+    tool = payload.get("tool")
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL or _PIN_REFRESH_FIELD_NAME in payload:
+        # A pin refresh is its own owner kind, never a generator owner: it
+        # re-encoded nothing. Gates that need a generator owner (the
+        # retired-source-metadata and path migrations, the census) refuse
+        # it; the protected-content gate reads it through
+        # ``_pin_refresh_owner_satisfies_provenance``.
+        return False
     if _normalized_manifest_backend(payload) in APPLIED_ENCODING_GENERATED_BACKENDS:
         return True
-    tool = payload.get("tool")
     for expected_tool, field in (
         (APPLIED_ENCODING_PATH_MIGRATION_TOOL, "migrated_manifest"),
         (APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL, "replacement_manifest"),
@@ -32407,6 +33028,13 @@ def _manifest_coverage_by_file(
             continue
         backend = _normalized_manifest_backend(payload)
         is_generated = _applied_manifest_counts_as_generated(payload)
+        refresh = payload.get(_PIN_REFRESH_FIELD_NAME)
+        pin_refresh_prior = (
+            refresh.get("prior_owner_class")
+            if payload.get("tool") == APPLIED_ENCODING_PIN_REFRESH_TOOL
+            and isinstance(refresh, dict)
+            else None
+        )
         applied_files = payload.get("applied_files")
         if not isinstance(applied_files, list):
             continue
@@ -32424,9 +33052,27 @@ def _manifest_coverage_by_file(
                     "manifest": Path(manifest_path).as_posix(),
                     "backend": backend,
                     "is_generated": is_generated,
+                    "pin_refresh_prior": pin_refresh_prior,
                 }
             )
     return dict(result)
+
+
+def _pin_refresh_owner_satisfies_provenance(record: Mapping[str, object]) -> bool:
+    """Whether a pin-refresh owner record passes the protected-content gate.
+
+    Only with the pin cascade readers on. A pin refresh is not a generator
+    owner; it passes only when every owner it superseded counted as generated
+    (``prior_owner_class == "generated"``), or when the owner decision
+    ``PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER`` is on.
+    """
+    prior = record.get("pin_refresh_prior")
+    if prior is None or not _pin_cascade.readers_enabled():
+        return False
+    return (
+        prior == _pin_cascade.OWNER_GENERATED
+        or _pin_cascade.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is True
+    )
 
 
 def _canonical_rulespec_root_identity_for_path(
@@ -32462,6 +33108,9 @@ def _applied_manifest_source_attestation_issues(
         APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
         RETIRED_SOURCE_METADATA_TOOL,
     }:
+        return []
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+        # Derived bytes: the replay binding is the provenance.
         return []
     backend = _normalized_manifest_backend(payload)
     attestation_claimed = "source_attestation" in payload
@@ -33337,6 +33986,38 @@ def _applied_manifest_tool_execution_issues(
         return issues
     if backend is None:
         applied_files = payload.get("applied_files")
+        if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+            if (
+                not isinstance(applied_files, list)
+                or not applied_files
+                or any(
+                    not isinstance(item, dict) or set(item) != {"path", "sha256"}
+                    for item in applied_files
+                )
+            ):
+                issues.append(
+                    ValidationIssue(
+                        f"{manifest_label} pin refresh has malformed file entries",
+                        check=_pin_cascade.CHECK_PIN_REFRESH,
+                    )
+                )
+            if any(
+                field in payload
+                for field in (
+                    "source_attestation",
+                    "validation_execution",
+                    "deterministic_execution",
+                )
+            ):
+                issues.append(
+                    ValidationIssue(
+                        f"{manifest_label} pin refresh may claim only "
+                        "receipt-bound replay",
+                        check=_pin_cascade.CHECK_PIN_REFRESH,
+                    )
+                )
+            check_producer("pin refresh")
+            return issues
         if tool == APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL:
             reasons: list[str] = []
             if (
@@ -33621,6 +34302,15 @@ def _applied_manifest_exact_schema_issues(
         expected_fields = _RETIRED_SOURCE_METADATA_MANIFEST_FIELDS
         expected_item_fields = _MODEL_APPLIED_FILE_FIELDS
         contract = "retired source metadata migration"
+    elif (
+        backend is None
+        and tool == APPLIED_ENCODING_PIN_REFRESH_TOOL
+        and not v6
+        and _pin_cascade.readers_enabled()
+    ):
+        expected_fields = _PIN_REFRESH_MANIFEST_FIELDS
+        expected_item_fields = _MODEL_APPLIED_FILE_FIELDS
+        contract = "pin refresh"
     else:
         return []
 
@@ -33660,9 +34350,13 @@ def _applied_manifest_exact_schema_issues(
                 )
             )
     present_codex_fields = set(payload) & codex_fields
-    variants = _APPLIED_MANIFEST_SCHEMA_VARIANTS[
-        "codex model" if backend == "codex" else contract
-    ]
+    variants = (
+        _PIN_REFRESH_SCHEMA_VARIANTS
+        if contract == "pin refresh"
+        else _APPLIED_MANIFEST_SCHEMA_VARIANTS[
+            "codex model" if backend == "codex" else contract
+        ]
+    )
     if v6:
         # v6_admissible already proved the promotion tool and no backend.
         issues.extend(
@@ -33687,6 +34381,7 @@ def _applied_manifest_exact_schema_issues(
         if VALIDATION_WAIVER_BINDINGS_FIELD in payload and contract in {
             "model",
             "reviewed candidate promotion",
+            "pin refresh",
         }:
             expected_fields = (
                 expected_fields - _PER_FILE_WAIVER_FIELD_SWAP[0]
@@ -37366,6 +38061,15 @@ def _load_verified_applied_encoding_manifest_payload(
                     check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
                 )
             )
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+        issues.extend(
+            _pin_refresh_manifest_issues(
+                repo_path,
+                payload,
+                manifest_bytes=manifest_bytes,
+                manifest_label=manifest_label,
+            )
+        )
     if expected_encoder_identity is None:
         try:
             expected_encoder_identity = _current_guard_encoder_execution_identity()
@@ -39121,7 +39825,14 @@ def cmd_encode(args):
             "encode --apply --backend claude-api is unavailable for signed "
             "encoding until the encoding rule changes"
         )
-    _encode_requires_review(args)
+    landing_refusal = apply_landing_path_refusal(
+        apply=getattr(args, "apply", False) is True,
+        require_review=_encode_requires_review(args),
+        trusted_runtime=_encode_apply_in_protected_signing_runtime(),
+    )
+    if landing_refusal is not None:
+        # Before any model call, checkout read or signing-key isolation.
+        raise ValueError(landing_refusal)
     check_replacement_trial_request(args)
     local_roots = _local_verification_encode_roots(args)
     if local_roots is None:
@@ -39133,6 +39844,15 @@ def cmd_encode(args):
         eval_public_key=local_roots.eval_public_key,
     ):
         return _cmd_encode_under_current_trust(args)
+
+
+def _encode_apply_in_protected_signing_runtime() -> bool:
+    """Whether this encode runs under the protected signing supervisor.
+
+    The marker alone is not trusted: every signed step under it loads and
+    validates the runtime attestation, and fails closed without one.
+    """
+    return os.environ.get(_TRUSTED_RUNTIME_ENV) == "1"
 
 
 def _encode_requires_review(args) -> bool:
@@ -39583,7 +40303,16 @@ def _capture_validation_retry_candidate(
         if test_file.exists() or test_file.is_symlink()
         else None
     )
-    return ValidationRetryCandidate(rulespec=rulespec, tests=tests)
+    records = getattr(result, "pipeline_repairs", None)
+    return ValidationRetryCandidate(
+        rulespec=rulespec,
+        tests=tests,
+        pipeline_repairs=tuple(
+            dict(record)
+            for record in (records if isinstance(records, list) else ())
+            if isinstance(record, Mapping) and record.get("file") == output_file.name
+        ),
+    )
 
 
 def _resolve_final_rejected_candidate_destination(raw_destination: object) -> Path:
@@ -39804,6 +40533,9 @@ def _load_initial_validation_retry_candidate(
     return ValidationRetryCandidate(
         rulespec=rulespec_bytes.decode("utf-8", errors="strict"),
         tests=tests_bytes.decode("utf-8", errors="strict"),
+        # The earlier command's repair record is not stored with the
+        # candidate: unknown, not "none".
+        pipeline_repairs=None,
     )
 
 
@@ -40252,6 +40984,17 @@ def _encode_validation_retry_feedback(
         feedback.append(item)
         feedback_chars += len(item)
 
+    # The import-guard requirements of every prior attempt come first, ahead of
+    # the cap: an attempt that met them and failed elsewhere must not free the
+    # next one from them (`import_load_guard.required_name_fills`).
+    # Only the materialized full issue lists are read, each to the same bound
+    # as a preserved failed candidate.
+    for prior in prior_attempts:
+        prior_issues = getattr(prior, "full_validation_issues", None)
+        if isinstance(prior_issues, (list, tuple)):
+            for issue in prior_issues[:_FAILED_ENCODE_CANDIDATE_MAX_ISSUES]:
+                if getattr(issue, "check", None) in _import_load_guard.FILL_CHECKS:
+                    add(issue)
     failed_attempt = _best_validation_retry_attempt(prior_attempts)
     assert failed_attempt is not None
     add(failed_attempt.error)
@@ -40334,6 +41077,7 @@ def _encode_validation_retry_context(
             candidate.tests,
             tuple(sorted(initial_rule_names - current_rule_names)),
             tuple(sorted(initial_test_names - current_test_names)),
+            pipeline_repairs=candidate.pipeline_repairs,
         )
     return _encode_validation_retry_feedback(prior_attempts), candidate
 
@@ -43877,11 +44621,18 @@ def _run_encode_attempts_with_retries(
         encode_succeeded = (
             execution.apply_passed if apply_requested else execution.result.success
         )
+        # A non_computational unit ends normally: the run completed, and the
+        # outcome status (not the live status) says it encoded nothing.
+        ended_non_computational = outcome.get("outcome") == NON_COMPUTATIONAL
         live_run.finish(
-            "completed" if encode_succeeded else "failed",
+            "completed" if encode_succeeded or ended_non_computational else "failed",
             run_id=logged_run.id,
             outcome_status=outcome.get("status"),
-            error_rule=None if encode_succeeded else first_typed_check_id(logged_run),
+            error_rule=(
+                None
+                if encode_succeeded or ended_non_computational
+                else first_typed_check_id(logged_run)
+            ),
         )
         if apply_requested:
             sys.exit(0 if execution.apply_passed else 1)
@@ -44729,7 +45480,21 @@ def _run_encode_attempt(
             _REPLACED_MODULE_SUMMARY_ATTR,
             _replaced_module_summary(replacement_target),
         )
-        if not _can_attempt_apply(result):
+        # A proven non_computational unit is refused before any apply work;
+        # every other candidate that encodes nothing is refused after the
+        # apply-time repairs, before review and signing (below).
+        non_computational_refusal = (
+            _encode_apply_non_computational_refusal(result)
+            if _encode_result_non_computational(result) is not None
+            else None
+        )
+        if non_computational_refusal is not None:
+            detail = non_computational_refusal
+            outcome["status"] = "apply_blocked_non_computational"
+            outcome["apply_error"] = detail
+            outcome["final_success"] = False
+            print("  apply=blocked_non_computational")
+        elif not _can_attempt_apply(result):
             detail = str(getattr(result, "error", None) or "generation failed")
             outcome["status"] = "apply_blocked_generation"
             outcome["apply_error"] = detail
@@ -45196,37 +45961,6 @@ def _run_encode_attempt(
                     print(
                         "  apply=auto_repaired_missing_data_relations:"
                         + ",".join(repaired_missing_relations)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-            if not can_apply:
-                repaired_scalar_rows: list[str] = []
-                while not can_apply:
-                    repaired_batch = (
-                        _try_repair_generated_scalar_relation_rows_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_batch:
-                        break
-                    repaired_scalar_rows.extend(repaired_batch)
-                    outcome["auto_repaired_scalar_relation_rows"] = repaired_scalar_rows
-                    print(
-                        "  apply=auto_repaired_scalar_relation_rows:"
-                        + ",".join(repaired_batch)
                     )
                     can_apply, apply_issues, supplemental_files = (
                         _validate_generated_encoding_in_policy_overlay(
@@ -46895,43 +47629,6 @@ def _run_encode_attempt(
                         repaired_import_target_ref_typos
                     )
             if not can_apply:
-                repaired_type_values: list[str] = []
-                while not can_apply:
-                    repaired_refs = (
-                        _try_repair_generated_wrong_typed_test_inputs_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_refs:
-                        break
-                    repaired_type_values.extend(repaired_refs)
-                    outcome["auto_repaired_wrong_typed_test_inputs"] = (
-                        repaired_type_values
-                    )
-                    print(
-                        "  apply=auto_repaired_wrong_typed_test_inputs:"
-                        + ",".join(repaired_refs)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_type_values:
-                    outcome["auto_repaired_wrong_typed_test_inputs"] = (
-                        repaired_type_values
-                    )
-            if not can_apply:
                 repaired_computed_output_inputs: list[str] = []
                 while not can_apply:
                     repaired_refs = (
@@ -47149,49 +47846,28 @@ def _run_encode_attempt(
                         repaired_invalid_input_refs
                     )
             if not can_apply:
-                repaired_scalar_rows = list(
-                    outcome.get("auto_repaired_scalar_relation_rows") or []
-                )
                 repaired_input_cases = list(
                     outcome.get("auto_repaired_test_input_assignments") or []
                 )
                 while not can_apply:
-                    repaired_batch = (
-                        _try_repair_generated_scalar_relation_rows_for_apply(
+                    repaired_test_cases = (
+                        _try_repair_generated_test_input_assignments_for_apply(
                             result,
                             output_root=args.output,
                             policy_repo_path=policy_repo_path,
                             issues=apply_issues,
                         )
                     )
-                    if not repaired_batch:
-                        repaired_test_cases = (
-                            _try_repair_generated_test_input_assignments_for_apply(
-                                result,
-                                output_root=args.output,
-                                policy_repo_path=policy_repo_path,
-                                issues=apply_issues,
-                            )
-                        )
-                        if not repaired_test_cases:
-                            break
-                        repaired_input_cases.extend(repaired_test_cases)
-                        outcome["auto_repaired_test_input_assignments"] = (
-                            repaired_input_cases
-                        )
-                        print(
-                            "  apply=auto_repaired_test_input_assignments:"
-                            + ",".join(repaired_test_cases)
-                        )
-                    else:
-                        repaired_scalar_rows.extend(repaired_batch)
-                        outcome["auto_repaired_scalar_relation_rows"] = (
-                            repaired_scalar_rows
-                        )
-                        print(
-                            "  apply=auto_repaired_scalar_relation_rows:"
-                            + ",".join(repaired_batch)
-                        )
+                    if not repaired_test_cases:
+                        break
+                    repaired_input_cases.extend(repaired_test_cases)
+                    outcome["auto_repaired_test_input_assignments"] = (
+                        repaired_input_cases
+                    )
+                    print(
+                        "  apply=auto_repaired_test_input_assignments:"
+                        + ",".join(repaired_test_cases)
+                    )
                     can_apply, apply_issues, supplemental_files = (
                         _validate_generated_encoding_in_policy_overlay(
                             result,
@@ -47236,43 +47912,6 @@ def _run_encode_attempt(
                         )
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
-            if not can_apply:
-                repaired_output_cases: list[str] = []
-                while not can_apply:
-                    repaired_test_cases = (
-                        _try_repair_generated_imported_output_test_mismatches_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_test_cases:
-                        break
-                    repaired_output_cases.extend(repaired_test_cases)
-                    outcome["auto_repaired_imported_output_tests"] = (
-                        repaired_output_cases
-                    )
-                    print(
-                        "  apply=auto_repaired_imported_output_tests:"
-                        + ",".join(repaired_test_cases)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_output_cases:
-                    outcome["auto_repaired_imported_output_tests"] = (
-                        repaired_output_cases
-                    )
             if not can_apply:
                 repaired_positive_cases = []
                 while not can_apply:
@@ -47343,76 +47982,6 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
-                repaired_output_cases = []
-                while not can_apply:
-                    repaired_test_cases = (
-                        _try_repair_generated_auto_output_test_mismatches_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_test_cases:
-                        break
-                    repaired_output_cases.extend(repaired_test_cases)
-                    outcome["auto_repaired_auto_output_tests"] = repaired_output_cases
-                    print(
-                        "  apply=auto_repaired_auto_output_tests:"
-                        + ",".join(repaired_test_cases)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_output_cases:
-                    outcome["auto_repaired_auto_output_tests"] = repaired_output_cases
-            if not can_apply:
-                repaired_target_cases = []
-                while not can_apply:
-                    repaired_test_cases = (
-                        _try_repair_generated_conditional_vacuity_tests_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_test_cases:
-                        break
-                    repaired_target_cases.extend(repaired_test_cases)
-                    outcome["auto_repaired_conditional_vacuity_tests"] = (
-                        repaired_target_cases
-                    )
-                    print(
-                        "  apply=auto_repaired_conditional_vacuity_tests:"
-                        + ",".join(repaired_test_cases)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_target_cases:
-                    outcome["auto_repaired_conditional_vacuity_tests"] = (
-                        repaired_target_cases
-                    )
-            if not can_apply:
                 prior_repairs = outcome.get("auto_repaired_zero_branch_tests")
                 if not isinstance(prior_repairs, list):
                     prior_repairs = []
@@ -47447,6 +48016,17 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
+                # The apply path no longer rewrites a test to match the engine
+                # (expected value := engine output) or replaces a wrong-typed
+                # input with a type default: such a mismatch is a typed refusal
+                # with a hint, ahead of the validator's own messages.
+                apply_issues = [
+                    *apply_test_rewrite_refusals(
+                        apply_issues,
+                        module_path=str(getattr(result, "output_file", "") or ""),
+                    ),
+                    *apply_issues,
+                ]
                 full_validation_issues = _full_validation_issue_list(apply_issues)
                 retry_validation_issues = _finite_validation_retry_issue_snapshot(
                     apply_issues
@@ -47596,6 +48176,42 @@ def _run_encode_attempt(
                     _replace_overlay_validation_failures(outcome, apply_issues)
                     outcome["final_success"] = False
                     print(f"  apply=blocked_validation:{detail}")
+                if can_apply:
+                    # The bytes that would be signed: a module that encodes
+                    # nothing is never applied, in every mode (with or without
+                    # the complete-source gate), after every apply repair.
+                    empty_refusal = _encode_apply_non_computational_refusal(result)
+                    if empty_refusal is not None:
+                        can_apply = False
+                        blocked = (
+                            "deferred_only"
+                            if empty_refusal.startswith(
+                                "[admission:zero-rule-module/deferred-only]"
+                            )
+                            else "non_computational"
+                        )
+                        outcome["status"] = f"apply_blocked_{blocked}"
+                        outcome["apply_error"] = empty_refusal
+                        outcome["final_success"] = False
+                        print(f"  apply=blocked_{blocked}")
+                        if (
+                            blocked == "deferred_only"
+                            and review_findings_paths
+                            and replacement_target is not None
+                        ):
+                            # The reviewer-flagged module stays live with its
+                            # rules: record the finding as open (owner
+                            # decision pending), so it can be listed.
+                            outcome["open_finding"] = (
+                                _zero_rule_replacement_open_finding(
+                                    replacement_target.relative_output,
+                                    review_findings_paths,
+                                    refusal=empty_refusal,
+                                )
+                            )
+                            print(
+                                "  open_finding=" + ZERO_RULE_REPLACEMENT_OPEN_FINDING
+                            )
                 review_refusal: str | None = None
                 if can_apply:
                     review_state = _encode_generalist_review_state(
@@ -52865,62 +53481,6 @@ def _remove_stale_relation_scalar_inputs(
     return removed
 
 
-_SCALAR_RELATION_ROW_ISSUE_PATTERN = re.compile(
-    r"Test case `(?P<case>[^`]+)` input invalid: relation "
-    r"`(?P<relation>[^`]+)` item #(?P<index>\d+) must be a mapping"
-)
-
-_TEST_INPUT_ASSIGNMENT_MISSING_CASE_PATTERN = re.compile(
-    r"Test input assignment missing:\s*`(?P<case>[^`]+)`"
-)
-
-
-def _try_repair_generated_scalar_relation_rows_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Replace scalar relation rows with companion-test row mappings.
-
-    Generated tests occasionally write relation inputs as `- true` or `- 300`.
-    The engine needs each relation row to be a mapping of child facts. Prefer
-    exact row-shape validator issues, and fall back to missing-input-assignment
-    issues only when the named generated test case still contains scalar rows.
-    """
-    parsed_issues = [
-        parsed
-        for issue in issues
-        if (parsed := _parse_scalar_relation_row_issue(str(issue))) is not None
-    ]
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    if not parsed_issues:
-        parsed_issues = _scalar_relation_row_issues_from_missing_input_assignment(
-            test_file,
-            issues=issues,
-        )
-    if not parsed_issues:
-        return []
-    return _repair_scalar_relation_rows(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        parsed_issues=parsed_issues,
-        generated_anchor=_relative_output_to_anchor(
-            relative_output, policy_repo_path=policy_repo_path
-        ),
-    )
-
-
 _CHILD_NUMERIC_REENCODING_ISSUE_PATTERN = re.compile(
     r"Child fragment numeric output re-encoded: .*? in rule\(s\) "
     r"(?P<parents>.+?)\. Import and reference the child "
@@ -53157,142 +53717,6 @@ def _rewrite_child_numeric_reencoding_references(
     return value
 
 
-def _parse_scalar_relation_row_issue(
-    issue: str,
-) -> tuple[str, str, int] | None:
-    match = _SCALAR_RELATION_ROW_ISSUE_PATTERN.search(issue)
-    if match is None:
-        return None
-    return (
-        match.group("case"),
-        match.group("relation"),
-        int(match.group("index")),
-    )
-
-
-def _scalar_relation_row_issues_from_missing_input_assignment(
-    test_file: Path,
-    *,
-    issues: list[str],
-) -> list[tuple[str, str, int]]:
-    case_names = {
-        match.group("case").strip()
-        for issue in issues
-        if (match := _TEST_INPUT_ASSIGNMENT_MISSING_CASE_PATTERN.search(str(issue)))
-    }
-    if not case_names or not test_file.exists():
-        return []
-    try:
-        payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if isinstance(payload, dict) and isinstance(payload.get("cases"), list):
-        cases = payload["cases"]
-    elif isinstance(payload, list):
-        cases = payload
-    else:
-        return []
-
-    parsed_issues: list[tuple[str, str, int]] = []
-    for case in cases:
-        if not isinstance(case, dict):
-            continue
-        case_name = str(case.get("name") or "").strip()
-        if case_name not in case_names:
-            continue
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        for relation_ref, rows in inputs.items():
-            relation_key = str(relation_ref)
-            if "#relation." not in relation_key or not isinstance(rows, list):
-                continue
-            for index, row in enumerate(rows, start=1):
-                if not isinstance(row, dict):
-                    parsed_issues.append((case_name, relation_key, index))
-    return parsed_issues
-
-
-def _repair_scalar_relation_rows(
-    *,
-    rules_file: Path | None = None,
-    test_file: Path,
-    policy_repo_path: Path,
-    parsed_issues: list[tuple[str, str, int]],
-    generated_anchor: str | None = None,
-) -> list[str]:
-    if not test_file.exists():
-        return []
-    try:
-        payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(payload, list):
-        return []
-
-    repairs_by_case_relation: dict[tuple[str, str], set[int]] = defaultdict(set)
-    for case_name, relation_ref, row_index in parsed_issues:
-        repairs_by_case_relation[(case_name, relation_ref)].add(row_index)
-
-    repaired: list[str] = []
-    for case in payload:
-        if not isinstance(case, dict):
-            continue
-        case_name = str(case.get("name") or "")
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        for relation_ref, rows in list(inputs.items()):
-            relation_key = str(relation_ref)
-            repair_rows = repairs_by_case_relation.get((case_name, relation_key))
-            if not repair_rows or not isinstance(rows, list):
-                continue
-            for row_index in sorted(repair_rows):
-                list_index = row_index - 1
-                if list_index < 0 or list_index >= len(rows):
-                    continue
-                scalar_value = rows[list_index]
-                if isinstance(scalar_value, dict):
-                    continue
-                companion_replacement = _relation_row_replacement_from_companion_tests(
-                    relation_key,
-                    scalar_value,
-                    policy_repo_path=policy_repo_path,
-                )
-                generated_replacement = _relation_row_replacement_from_generated_rules(
-                    relation_key,
-                    scalar_value,
-                    rules_file=rules_file,
-                )
-                generated_owns_relation = _generated_file_defines_relation(
-                    rules_file,
-                    relation_key,
-                    generated_anchor=generated_anchor,
-                )
-                # A protected replacement can rename the relation's child input.
-                # An older companion test then has a plausible row shape whose
-                # input is no longer declared by the generated module. Prefer
-                # the generated formula's single child fact in that case.
-                if (
-                    companion_replacement is not None
-                    and generated_replacement is not None
-                    and generated_owns_relation
-                    and not generated_replacement.keys() <= companion_replacement.keys()
-                ):
-                    replacement = generated_replacement
-                else:
-                    replacement = companion_replacement or generated_replacement
-                if replacement is None:
-                    continue
-                rows[list_index] = replacement
-                repaired.append(f"{case_name}:{relation_key}[{row_index}]")
-
-    if not repaired:
-        return []
-    test_file.write_text(safe_dump_yaml(payload, sort_keys=False, allow_unicode=True))
-    return repaired
-
-
 def _repair_aca_36b_b_premium_assistance_compat(rules_file: Path) -> list[str]:
     """Normalize generated ACA 36B(b) premium-assistance shape.
 
@@ -53455,201 +53879,6 @@ def _remove_rule_proof_import(rule: dict[str, object], target: str) -> bool:
     if removed:
         proof["atoms"] = filtered_atoms
     return removed
-
-
-def _relation_row_replacement_from_companion_tests(
-    relation_ref: str,
-    scalar_value: object,
-    *,
-    policy_repo_path: Path,
-) -> dict[str, object] | None:
-    exemplar_rows = _relation_rows_from_companion_tests(
-        relation_ref,
-        policy_repo_path=policy_repo_path,
-    )
-    if not exemplar_rows:
-        return None
-    for row in exemplar_rows:
-        if _relation_row_matches_scalar_value(row, scalar_value):
-            return copy.deepcopy(row)
-    if isinstance(scalar_value, bool):
-        template = copy.deepcopy(exemplar_rows[0])
-        boolean_keys = [
-            key for key, value in template.items() if isinstance(value, bool)
-        ]
-        if len(boolean_keys) == 1:
-            template[boolean_keys[0]] = scalar_value
-            return template
-    return None
-
-
-def _relation_row_replacement_from_generated_rules(
-    relation_ref: str,
-    scalar_value: object,
-    *,
-    rules_file: Path | None,
-) -> dict[str, object] | None:
-    """Infer a relation row mapping when a generated formula uses one child fact.
-
-    Companion tests are preferred because they preserve established row shape.
-    New generated files can define a relation and immediately test it before any
-    companion exists; in that case a scalar row like `- 30000` is unambiguous
-    only when the formulas reference exactly one child fact through
-    `relation_name.child_fact` or a boolean aggregate such as
-    `count_where(relation_name, child_fact)`.
-    """
-    if rules_file is None or not rules_file.exists():
-        return None
-    relation_name = _relation_name_from_relation_ref(relation_ref)
-    if not relation_name:
-        return None
-    try:
-        payload = yaml.safe_load(rules_file.read_text()) or {}
-    except (OSError, ValueError, yaml.YAMLError):
-        return None
-    child_names = _single_relation_child_fact_names(payload, relation_name)
-    if len(child_names) != 1:
-        return None
-    relation_base = relation_ref.split("#", 1)[0].strip()
-    child_ref = f"{relation_base}#input.{next(iter(child_names))}"
-    return {child_ref: copy.deepcopy(scalar_value)}
-
-
-def _generated_file_defines_relation(
-    rules_file: Path | None,
-    relation_ref: str,
-    *,
-    generated_anchor: str | None,
-) -> bool:
-    """Whether the generated module owns the relation being repaired."""
-    if rules_file is None or not rules_file.exists():
-        return False
-    module_ref = relation_ref.split("#", 1)[0].strip()
-    if generated_anchor != module_ref:
-        return False
-    relation_name = _relation_name_from_relation_ref(relation_ref)
-    if not relation_name:
-        return False
-    try:
-        payload = yaml.safe_load(rules_file.read_text()) or {}
-    except (OSError, ValueError, yaml.YAMLError):
-        return False
-    rules = payload.get("rules") if isinstance(payload, dict) else None
-    return isinstance(rules, list) and any(
-        isinstance(rule, dict)
-        and rule.get("name") == relation_name
-        and rule.get("kind") == "data_relation"
-        for rule in rules
-    )
-
-
-def _relation_name_from_relation_ref(relation_ref: str) -> str:
-    fragment = relation_ref.split("#", 1)[1] if "#" in relation_ref else relation_ref
-    fragment = fragment.strip()
-    if fragment.startswith("relation."):
-        return fragment.removeprefix("relation.").strip()
-    return ""
-
-
-def _single_relation_child_fact_names(
-    payload: object,
-    relation_name: str,
-) -> set[str]:
-    if not isinstance(payload, dict) or not relation_name:
-        return set()
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return set()
-    escaped_relation = re.escape(relation_name)
-    child_pattern = re.compile(
-        rf"(?<![A-Za-z0-9_]){escaped_relation}\."
-        r"(?P<child>[A-Za-z_][A-Za-z0-9_]*)\b"
-    )
-    aggregate_pattern = re.compile(
-        rf"\b(?:count_where|any_where|all_where)\(\s*{escaped_relation}\s*,\s*"
-        r"(?P<child>[A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\.)"
-    )
-    child_names: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            child_names.update(
-                match.group("child") for match in child_pattern.finditer(formula)
-            )
-            child_names.update(
-                match.group("child") for match in aggregate_pattern.finditer(formula)
-            )
-    return child_names
-
-
-def _relation_row_matches_scalar_value(
-    row: dict[str, object],
-    scalar_value: object,
-) -> bool:
-    if isinstance(scalar_value, bool):
-        boolean_values = [value for value in row.values() if isinstance(value, bool)]
-        return len(boolean_values) == 1 and boolean_values[0] is scalar_value
-    return False
-
-
-def _relation_rows_from_companion_tests(
-    relation_ref: str,
-    *,
-    policy_repo_path: Path,
-) -> list[dict[str, object]]:
-    relation_test_file = _companion_test_file_for_relation_ref(
-        relation_ref,
-        policy_repo_path=policy_repo_path,
-    )
-    if relation_test_file is None or not relation_test_file.exists():
-        return []
-    try:
-        payload = yaml.safe_load(relation_test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(payload, list):
-        return []
-    rows: list[dict[str, object]] = []
-    for case in payload:
-        if not isinstance(case, dict):
-            continue
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        relation_rows = inputs.get(relation_ref)
-        if not isinstance(relation_rows, list):
-            continue
-        for row in relation_rows:
-            if isinstance(row, dict):
-                rows.append(copy.deepcopy(row))
-    return rows
-
-
-def _companion_test_file_for_relation_ref(
-    relation_ref: str,
-    *,
-    policy_repo_path: Path,
-) -> Path | None:
-    relation_base = relation_ref.split("#", 1)[0].strip().strip("/")
-    target_ref = _parse_rulespec_target(relation_base)
-    if target_ref is None:
-        return None
-    target_file = _resolve_rulespec_target_file(target_ref, policy_repo_path)
-    if target_file is None:
-        return None
-    test_file = _rulespec_test_path(target_file)
-    if not test_file.exists() and not test_file.is_symlink():
-        return None
-    return validate_rulespec_context_file(test_file, target_file.parent)
 
 
 def _split_table_row_relation_test_cases(test_file: Path) -> list[str]:
@@ -54652,6 +54881,12 @@ def _try_repair_generated_nonexact_proof_excerpts(
                 )
             if exact_excerpt is None or exact_excerpt == excerpt:
                 continue
+            if not is_typographic_excerpt_alignment(excerpt, exact_excerpt):
+                # A wider, narrower, re-cased or other span is a proof the
+                # model did not write. The excerpt stays as written and
+                # `proof:source-evidence/not-found` refuses it; its message
+                # names the nearest exact span for the model to choose.
+                continue
             source["excerpt"] = exact_excerpt
             repaired.append(f"{rule_name}[{atom_index}]")
 
@@ -54660,6 +54895,41 @@ def _try_repair_generated_nonexact_proof_excerpts(
     if not _install_generated_yaml_payload(rules_file, payload):
         return []
     return repaired
+
+
+def _nearest_exact_proof_excerpt(
+    *,
+    source_text: str,
+    excerpt: str,
+    citation_path: str,
+    rule_source: object = None,
+) -> str | None:
+    """The exact source span nearest to an excerpt the source does not print.
+
+    Only for the hint of a refusal: the model chooses whether to quote it.
+    With ``rule_source`` the search stays inside the rule's declared
+    subsection and the span shares at least one number with the excerpt;
+    otherwise it holds every number of the excerpt (as the former re-anchoring
+    required, so the hint names the span that repair would have stored).
+    """
+    text = source_text
+    if rule_source is not None:
+        text = _declared_rule_subsection_source_text(
+            source_text, rule_source=rule_source
+        )
+        if not text:
+            return None
+    nearest = align_proof_excerpt(
+        source_text=text, excerpt=excerpt
+    ) or _closest_exact_source_excerpt(
+        source_text=text,
+        excerpt=excerpt,
+        numeric_profile=_numeric_profile_for_citation_path(citation_path),
+        require_all_query_numbers=rule_source is None,
+    )
+    if nearest is None or nearest.strip() == excerpt.strip():
+        return None
+    return nearest
 
 
 def _reanchor_legacy_exact_dependent_proof_excerpts(
@@ -63659,155 +63929,6 @@ def _try_repair_generated_invalid_test_inputs_for_apply(
     return [*repaired_2739_refs, *removed_refs]
 
 
-def _try_repair_generated_wrong_typed_test_inputs_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Normalize generated-test input values whose scalar type is clearly wrong."""
-    if not _issues_mention_test_input_type_mismatch(issues):
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    if not rules_file.exists() or not test_file.exists():
-        return []
-
-    try:
-        rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(rules_payload, dict) or not isinstance(test_payload, list):
-        return []
-
-    target_base = _relative_output_to_anchor(
-        relative_output,
-        policy_repo_path=policy_repo_path,
-    )
-    repaired: list[str] = []
-    for case in test_payload:
-        if not isinstance(case, dict):
-            continue
-        case_name = str(case.get("name") or "<unnamed>")
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        repaired.extend(
-            _repair_wrong_typed_test_input_values(
-                inputs,
-                case_name=case_name,
-                target_base=target_base,
-                rules_payload=rules_payload,
-            )
-        )
-
-    if not repaired:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired
-
-
-def _issues_mention_test_input_type_mismatch(issues: list[str]) -> bool:
-    patterns = (
-        r"\btype mismatch\b",
-        r"\bnot numeric\b",
-        r"\bexpected (?:numeric|number|money|boolean|judgment)\b",
-        r"\bmust be (?:numeric|a number|money|boolean|a boolean)\b",
-    )
-    return any(
-        re.search(pattern, str(issue), re.IGNORECASE)
-        for issue in issues
-        for pattern in patterns
-    )
-
-
-def _repair_wrong_typed_test_input_values(
-    value: object,
-    *,
-    case_name: str,
-    target_base: str,
-    rules_payload: dict[str, object],
-) -> list[str]:
-    if isinstance(value, list):
-        repaired: list[str] = []
-        for item in value:
-            repaired.extend(
-                _repair_wrong_typed_test_input_values(
-                    item,
-                    case_name=case_name,
-                    target_base=target_base,
-                    rules_payload=rules_payload,
-                )
-            )
-        return repaired
-    if not isinstance(value, dict):
-        return []
-
-    repaired = []
-    for key, current in list(value.items()):
-        key_text = str(key)
-        if key_text.startswith(f"{target_base}#input."):
-            input_name = key_text.split("#input.", 1)[1].strip()
-            replacement = _wrong_typed_test_input_replacement(
-                input_name,
-                current,
-                rules_payload=rules_payload,
-            )
-            if replacement is not None:
-                value[key] = replacement
-                repaired.append(f"{case_name}:{key_text}")
-        nested = value.get(key)
-        if isinstance(nested, (dict, list)):
-            repaired.extend(
-                _repair_wrong_typed_test_input_values(
-                    nested,
-                    case_name=case_name,
-                    target_base=target_base,
-                    rules_payload=rules_payload,
-                )
-            )
-    return repaired
-
-
-def _wrong_typed_test_input_replacement(
-    input_name: str,
-    value: object,
-    *,
-    rules_payload: dict[str, object],
-) -> object | None:
-    expected = _default_generated_test_input_value(
-        input_name,
-        rules_payload=rules_payload,
-    )
-    if isinstance(expected, bool):
-        if isinstance(value, bool):
-            return None
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return expected
-        return None
-    if isinstance(expected, (int, float)) and not isinstance(expected, bool):
-        if isinstance(value, bool):
-            return expected
-        return None
-    if isinstance(expected, str):
-        if isinstance(value, bool):
-            return expected
-        return None
-    return None
-
-
 def _try_repair_generated_target_prefix_typos_for_apply(
     result,
     *,
@@ -64464,332 +64585,6 @@ def _fill_missing_test_input_assignments(
     return repaired_cases
 
 
-def _try_repair_generated_imported_output_test_mismatches_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Update generated expected outputs when imported inputs drive actual values."""
-    if not issues:
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    repaired_positive_imports = _repair_positive_imported_judgment_composition_tests(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-    if repaired_positive_imports:
-        return repaired_positive_imports
-    return _repair_imported_output_test_mismatches(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-
-
-def _try_repair_generated_auto_output_test_mismatches_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Update expectations for deterministic auto-generated output tests."""
-    if not issues:
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    return _repair_auto_output_test_mismatches(
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-
-
-def _try_repair_generated_conditional_vacuity_tests_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Update expectations when a generated formula is vacuously true."""
-    if not issues:
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    return _repair_conditional_vacuity_test_mismatches(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-
-
-def _repair_positive_imported_judgment_composition_tests(
-    *,
-    rules_file: Path,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not rules_file.exists() or not test_file.exists() or not issues:
-        return []
-
-    try:
-        rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(rules_payload, dict) or not isinstance(test_payload, list):
-        return []
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    rules_by_name = _rules_by_name_from_payload(rules_payload)
-    imported_refs_by_name = _imported_output_refs_by_name(rules_file)
-    if not imported_refs_by_name:
-        return []
-
-    positive_mismatches: dict[str, set[str]] = defaultdict(set)
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            continue
-        case_name, output_ref, actual_value = parsed
-        if actual_value != "not_holds":
-            continue
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            continue
-        output_name = output_ref.rsplit("#", 1)[-1]
-        rule = rules_by_name.get(output_name)
-        if not isinstance(rule, dict):
-            continue
-        if not _generated_rule_is_imported_judgment_composition(
-            rule,
-            payload=rules_payload,
-        ):
-            continue
-        positive_mismatches[case_name].add(output_ref)
-    if not positive_mismatches:
-        return []
-
-    changed = False
-    repairs: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        output_refs = positive_mismatches.get(case_name)
-        if not output_refs:
-            continue
-        inputs = test_case.get("input")
-        outputs = test_case.get("output")
-        if not isinstance(inputs, dict) or not isinstance(outputs, dict):
-            continue
-        for output_ref in sorted(output_refs):
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                continue
-            if _normalized_generated_test_scalar(outputs[output_key]) != "holds":
-                continue
-            output_name = output_ref.rsplit("#", 1)[-1]
-            rule = rules_by_name.get(output_name)
-            if not isinstance(rule, dict):
-                continue
-            branch = _best_imported_judgment_branch_for_test_case(
-                rule=rule,
-                imported_refs_by_name=imported_refs_by_name,
-                inputs=inputs,
-                policy_repo_path=policy_repo_path,
-            )
-            if not branch:
-                continue
-            branch_repairs = _harmonize_imported_judgment_branch_inputs(
-                inputs,
-                branch=branch,
-                case_name=case_name,
-                policy_repo_path=policy_repo_path,
-            )
-            if branch_repairs is None:
-                return []
-            if not branch_repairs:
-                continue
-            repairs.extend(branch_repairs)
-            changed = True
-
-    if not changed:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repairs
-
-
-def _harmonize_imported_judgment_branch_inputs(
-    inputs: dict[object, object],
-    *,
-    branch: tuple[str, ...],
-    case_name: str,
-    policy_repo_path: Path,
-) -> list[str] | None:
-    """Make a generated positive test satisfy an imported Judgment branch.
-
-    Imported Judgment outputs are computed by the producer RuleSpec file. A
-    generated consumer test therefore has to set the producer's factual inputs,
-    not assign the imported output directly.
-    """
-    desired_by_fragment: dict[str, tuple[str, object]] = {}
-    direct_imported_keys: list[object] = []
-
-    for imported_ref in branch:
-        direct_key = _matching_mapping_key_by_rulespec_ref(inputs, imported_ref)
-        if direct_key is not None:
-            if _normalized_generated_test_scalar(inputs[direct_key]) != "holds":
-                return None
-            direct_imported_keys.append(direct_key)
-
-        producer_inputs = _producer_test_inputs_for_output_value(
-            imported_ref,
-            "holds",
-            policy_repo_path=policy_repo_path,
-        )
-        if not producer_inputs:
-            return None
-        for producer_ref, producer_value in producer_inputs.items():
-            producer_ref_text = str(producer_ref)
-            fragment = _rulespec_test_key_fragment(producer_ref_text)
-            existing = desired_by_fragment.get(fragment)
-            if existing is not None and not _generated_test_values_equal(
-                existing[1],
-                producer_value,
-            ):
-                return None
-            desired_by_fragment[fragment] = (
-                producer_ref_text,
-                copy.deepcopy(producer_value),
-            )
-
-    repairs: list[str] = []
-    for direct_key in direct_imported_keys:
-        if direct_key in inputs:
-            del inputs[direct_key]
-            repairs.append(f"test:{case_name}:remove:{direct_key}")
-
-    for fragment, (producer_ref, desired_value) in sorted(desired_by_fragment.items()):
-        matching_keys = [
-            key for key in list(inputs) if _rulespec_test_key_fragment(key) == fragment
-        ]
-        exact_key = _matching_mapping_key_by_rulespec_ref(inputs, producer_ref)
-        if exact_key is None:
-            inputs[producer_ref] = copy.deepcopy(desired_value)
-            repairs.append(f"test:{case_name}:{producer_ref}")
-            matching_keys.append(producer_ref)
-            exact_key = producer_ref
-        for key in matching_keys:
-            if not _generated_test_values_equal(inputs[key], desired_value):
-                inputs[key] = copy.deepcopy(desired_value)
-                repairs.append(f"test:{case_name}:{key}={fragment}")
-
-    return repairs
-
-
-def _best_imported_judgment_branch_for_test_case(
-    *,
-    rule: dict[str, object],
-    imported_refs_by_name: dict[str, str],
-    inputs: dict[object, object],
-    policy_repo_path: Path,
-) -> tuple[str, ...]:
-    branches = _imported_judgment_positive_branches_for_rule(
-        rule,
-        imported_refs_by_name=imported_refs_by_name,
-    )
-    best_branch: tuple[str, ...] = ()
-    best_score = 0
-    for branch in branches:
-        score = _imported_judgment_branch_test_score(
-            branch,
-            inputs=inputs,
-            policy_repo_path=policy_repo_path,
-        )
-        if score > best_score:
-            best_score = score
-            best_branch = branch
-    return best_branch
-
-
-def _imported_judgment_positive_branches_for_rule(
-    rule: dict[str, object],
-    *,
-    imported_refs_by_name: dict[str, str],
-) -> list[tuple[str, ...]]:
-    versions = rule.get("versions")
-    if not isinstance(versions, list):
-        return []
-    imported_names = set(imported_refs_by_name)
-    branches: list[tuple[str, ...]] = []
-    for version in versions:
-        if not isinstance(version, dict):
-            continue
-        formula = version.get("formula")
-        if not isinstance(formula, str) or not formula.strip():
-            continue
-        for raw_branch in _split_top_level_boolean_operator(formula, "or"):
-            branch = _strip_balanced_outer_parentheses(raw_branch)
-            if re.search(r"\bnot\b", branch):
-                continue
-            branch_names: list[str] = []
-            for raw_part in _split_top_level_boolean_operator(branch, "and"):
-                part = _strip_balanced_outer_parentheses(raw_part)
-                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part):
-                    branch_names = []
-                    break
-                if part not in imported_names:
-                    branch_names = []
-                    break
-                branch_names.append(part)
-            if not branch_names:
-                continue
-            branches.append(tuple(imported_refs_by_name[name] for name in branch_names))
-    return branches
-
-
 def _split_top_level_boolean_operator(expression: str, operator: str) -> list[str]:
     normalized_operator = operator.strip().lower()
     if normalized_operator not in {"and", "or"}:
@@ -64832,408 +64627,6 @@ def _strip_balanced_outer_parentheses(expression: str) -> str:
             break
         stripped = stripped[1:-1].strip()
     return stripped
-
-
-def _imported_judgment_branch_test_score(
-    branch: tuple[str, ...],
-    *,
-    inputs: dict[object, object],
-    policy_repo_path: Path,
-) -> int:
-    score = 0
-    for imported_ref in branch:
-        direct_key = _matching_mapping_key_by_rulespec_ref(inputs, imported_ref)
-        if direct_key is not None:
-            if _normalized_generated_test_scalar(inputs[direct_key]) != "holds":
-                return -1
-            score += 100
-            continue
-        producer_inputs = _producer_test_inputs_for_output_value(
-            imported_ref,
-            "holds",
-            policy_repo_path=policy_repo_path,
-        )
-        if not producer_inputs:
-            continue
-        matched = 0
-        for producer_ref, producer_value in producer_inputs.items():
-            input_key = _matching_mapping_key_by_rulespec_ref(
-                inputs,
-                str(producer_ref),
-            )
-            if input_key is None:
-                continue
-            if not _generated_test_values_equal(inputs[input_key], producer_value):
-                return -1
-            matched += 1
-        score += matched
-    return score
-
-
-def _repair_imported_output_test_mismatches(
-    *,
-    rules_file: Path | None = None,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not test_file.exists():
-        return []
-
-    try:
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, yaml.YAMLError):
-        return []
-    if not isinstance(test_payload, list):
-        return []
-
-    imported_composition_rules: set[str] = set()
-    if rules_file is not None and rules_file.exists():
-        try:
-            rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        except (OSError, ValueError, yaml.YAMLError):
-            rules_payload = {}
-        if isinstance(rules_payload, dict):
-            for name, rule in _rules_by_name_from_payload(rules_payload).items():
-                if _generated_rule_is_imported_judgment_composition(
-                    rule,
-                    payload=rules_payload,
-                ):
-                    imported_composition_rules.add(name)
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    repairs_by_case: dict[str, dict[str, object]] = {}
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            return []
-        case_name, output_ref, actual_value = parsed
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            return []
-        if re.search(r"\b(?:threshold|boundary)\b", case_name, flags=re.IGNORECASE):
-            return []
-        repairs_by_case.setdefault(case_name, {})[output_ref] = actual_value
-    if not repairs_by_case:
-        return []
-
-    repaired_cases: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        replacements = repairs_by_case.get(case_name)
-        if not replacements:
-            continue
-        if case_name.startswith("auto_positive_"):
-            continue
-        inputs = test_case.get("input")
-        if not _test_case_has_imported_inputs(inputs, target_anchor=anchor):
-            return []
-        outputs = test_case.get("output")
-        if not isinstance(outputs, dict):
-            return []
-        changed = False
-        for output_ref, actual_value in replacements.items():
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                return []
-            output_name = output_ref.rsplit("#", 1)[-1]
-            if (
-                output_name in imported_composition_rules
-                and actual_value == "not_holds"
-                and _normalized_generated_test_scalar(outputs[output_key]) == "holds"
-            ):
-                return []
-            if outputs[output_key] != actual_value:
-                outputs[output_key] = actual_value
-                changed = True
-        if changed:
-            repaired_cases.append(case_name)
-
-    if not repaired_cases:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired_cases
-
-
-def _repair_auto_output_test_mismatches(
-    *,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not test_file.exists():
-        return []
-
-    try:
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, yaml.YAMLError):
-        return []
-    if not isinstance(test_payload, list):
-        return []
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    repairs_by_case: dict[str, dict[str, object]] = {}
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            continue
-        case_name, output_ref, actual_value = parsed
-        if not case_name.startswith(("auto_output_", "auto_zero_")):
-            continue
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            continue
-        repairs_by_case.setdefault(case_name, {})[output_ref] = actual_value
-    if not repairs_by_case:
-        return []
-
-    repaired_cases: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        replacements = repairs_by_case.get(case_name)
-        if not replacements:
-            continue
-        outputs = test_case.get("output")
-        if not isinstance(outputs, dict):
-            return []
-        changed = False
-        for output_ref, actual_value in replacements.items():
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                return []
-            if outputs[output_key] != actual_value:
-                outputs[output_key] = actual_value
-                changed = True
-        if changed:
-            repaired_cases.append(case_name)
-
-    if not repaired_cases:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired_cases
-
-
-def _repair_conditional_vacuity_test_mismatches(
-    *,
-    rules_file: Path,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not rules_file.exists() or not test_file.exists():
-        return []
-
-    try:
-        rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, yaml.YAMLError):
-        return []
-    if not isinstance(rules_payload, dict) or not isinstance(test_payload, list):
-        return []
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    output_formula_guards = _rule_negated_or_guards_by_name(rules_payload)
-    if not output_formula_guards:
-        return []
-
-    repairs_by_case: dict[str, dict[str, object]] = {}
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            continue
-        case_name, output_ref, actual_value = parsed
-        if case_name.startswith(("auto_output_", "auto_positive_")):
-            continue
-        if re.search(r"\b(?:threshold|boundary)\b", case_name, flags=re.IGNORECASE):
-            continue
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            continue
-        if _normalized_generated_test_scalar(actual_value) != "holds":
-            continue
-        rule_name = _rulespec_test_key_fragment(output_ref)
-        if rule_name not in output_formula_guards:
-            continue
-        repairs_by_case.setdefault(case_name, {})[output_ref] = actual_value
-    if not repairs_by_case:
-        return []
-
-    repaired_cases: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        replacements = repairs_by_case.get(case_name)
-        if not replacements:
-            continue
-        inputs = test_case.get("input")
-        outputs = test_case.get("output")
-        if not isinstance(inputs, dict) or not isinstance(outputs, dict):
-            return []
-
-        changed = False
-        for output_ref, actual_value in replacements.items():
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                return []
-            if _normalized_generated_test_scalar(outputs[output_key]) != "not_holds":
-                continue
-            rule_name = _rulespec_test_key_fragment(output_ref)
-            guards = output_formula_guards.get(rule_name, set())
-            if not any(
-                _test_input_sets_guard_false(inputs, anchor=anchor, guard=guard)
-                for guard in guards
-            ):
-                continue
-            outputs[output_key] = actual_value
-            changed = True
-        if changed:
-            repaired_cases.append(case_name)
-
-    if not repaired_cases:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired_cases
-
-
-def _rule_negated_or_guards_by_name(
-    rules_payload: dict[str, object],
-) -> dict[str, set[str]]:
-    rules = rules_payload.get("rules")
-    if not isinstance(rules, list):
-        return {}
-
-    guards_by_rule: dict[str, set[str]] = {}
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        rule_name = str(rule.get("name") or "").strip()
-        if not rule_name:
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        guards: set[str] = set()
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if isinstance(formula, str):
-                guards.update(_formula_negated_or_guards(formula))
-        if guards:
-            guards_by_rule[rule_name] = guards
-    return guards_by_rule
-
-
-def _formula_negated_or_guards(formula: str) -> set[str]:
-    normalized = " ".join(formula.split())
-    match = re.match(
-        r"^\s*(?:\(\s*)*not\s+(?P<guard>[A-Za-z_][A-Za-z0-9_]*)"
-        r"\s*(?:\)\s*)*or\b",
-        normalized,
-    )
-    if not match:
-        return set()
-    return {match["guard"]}
-
-
-def _test_input_sets_guard_false(
-    inputs: dict[object, object],
-    *,
-    anchor: str,
-    guard: str,
-) -> bool:
-    target_fragment = f"input.{guard}"
-    for key, value in inputs.items():
-        key_text = str(key)
-        if "#" in key_text and not _rulespec_ref_matches_base(key_text, anchor):
-            continue
-        if _rulespec_test_key_fragment(key_text) != target_fragment:
-            continue
-        if _is_boolean_test_value(value, False):
-            return True
-    return False
-
-
-def _parse_generated_test_output_mismatch(
-    issue: str,
-) -> tuple[str, str, object] | None:
-    match = re.search(
-        r"Test case\s+(?:`(?P<case_quoted>[^`]+)`|(?P<case>[^\s`]+))\s+"
-        r"output\s+`?(?P<output>[^\s`]+)`?\s+"
-        r"expected\s+\w+\s+.+?,\s+got\s+"
-        r"(?P<kind>\w+)\s+(?P<value>-?(?:\d+(?:\.\d+)?|true|false))\.?$",
-        issue,
-        flags=re.IGNORECASE,
-    )
-    if match:
-        try:
-            value = _rulespec_mismatch_actual_value(match["kind"], match["value"])
-        except (InvalidOperation, ValueError):
-            return None
-        case = (match["case_quoted"] or match["case"]).strip()
-        return case, match["output"].strip(), value
-
-    judgment_match = re.search(
-        r"Test case\s+(?:`(?P<case_quoted>[^`]+)`|(?P<case>[^\s`]+))\s+"
-        r"output\s+`?(?P<output>[^\s`]+)`?\s+"
-        r"expected\s+\w+,\s+got\s+(?P<value>holds|not_holds)\.?$",
-        issue,
-        flags=re.IGNORECASE,
-    )
-    if judgment_match:
-        case = (judgment_match["case_quoted"] or judgment_match["case"]).strip()
-        return (
-            case,
-            judgment_match["output"].strip(),
-            judgment_match["value"].strip().lower(),
-        )
-    return None
-
-
-def _rulespec_mismatch_actual_value(kind: str, raw_value: str) -> object:
-    value = raw_value.strip()
-    normalized_kind = kind.strip().lower()
-    if normalized_kind == "integer":
-        return int(value)
-    if normalized_kind == "decimal":
-        decimal = Decimal(value)
-        return (
-            int(decimal) if decimal == decimal.to_integral_value() else float(decimal)
-        )
-    if normalized_kind == "boolean":
-        lowered = value.lower()
-        if lowered in {"true", "false"}:
-            return lowered == "true"
-    raise ValueError(f"unsupported mismatch value: {kind} {raw_value}")
-
-
-def _test_case_has_imported_inputs(inputs: object, *, target_anchor: str) -> bool:
-    if not isinstance(inputs, dict):
-        return False
-    for key in inputs:
-        key_text = str(key)
-        if "#input." not in key_text:
-            continue
-        if not _rulespec_ref_matches_base(key_text, target_anchor):
-            return True
-    return False
 
 
 def _parse_test_input_assignment_issue(issue: str) -> tuple[str, set[str]] | None:
@@ -72422,7 +71815,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 ] = target_test_path.read_text()
                 validations = validate_overlay()
                 continue
-            if target_validation is not None:
+            # Only the signed apply lane writes a zero-branch case. The
+            # admission scorer shares this check and must score the model's
+            # own tests: a pipeline-written case never decides admission.
+            if target_validation is not None and record_apply_snapshot:
                 zero_branch_issues = _zero_branch_coverage_issues_for_files(
                     rules_file=overlay_target,
                     test_file=target_test_path,
@@ -76894,6 +76290,20 @@ def _log_eval_session(
             getattr(result, "context_manifest_file", "") or ""
         ),
         "repair_manifest": str(repair_manifest) if repair_manifest else None,
+        # `pass`, `non_computational` or `fail`: an empty module with a
+        # structural proof is its own outcome, never a success.
+        "outcome": (
+            NON_COMPUTATIONAL
+            if _encode_result_non_computational(result) is not None
+            else DEFERRED_ONLY
+            if bool(getattr(result, "success", False))
+            and getattr(getattr(result, "metrics", None), "deferred_only", False)
+            is True
+            else "pass"
+            if bool(getattr(result, "success", False))
+            else "fail"
+        ),
+        "non_computational": _encode_result_non_computational(result),
     }
     db.log_event(
         session.id,
@@ -76916,6 +76326,73 @@ def _log_eval_session(
         )
     if end_session:
         db.end_session(session.id)
+
+
+ZERO_RULE_REPLACEMENT_OPEN_FINDING = "review-finding:zero-rule-replacement-refused"
+_OPEN_FINDING_TEXT_LIMIT = 4000
+
+
+def _zero_rule_replacement_open_finding(
+    relative_output: Path, review_findings_paths: Sequence[Path], *, refusal: str
+) -> dict[str, object]:
+    """The open finding left when a review-finding replacement is refused.
+
+    The replacement would have turned a reviewer-flagged module into a module
+    with zero rules; it does not land, so the flagged rules stay live and the
+    finding stays open. Owner decision pending: keep the flagged rules live
+    with this open finding, or allow this one replacement path.
+    """
+    findings: list[dict[str, object]] = []
+    for path in review_findings_paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            text = None
+        findings.append(
+            {
+                "file": path.name,
+                "text": None if text is None else text[:_OPEN_FINDING_TEXT_LIMIT],
+                "truncated": text is not None and len(text) > _OPEN_FINDING_TEXT_LIMIT,
+            }
+        )
+    return {
+        "kind": ZERO_RULE_REPLACEMENT_OPEN_FINDING,
+        "module": Path(relative_output).as_posix(),
+        "refusal": refusal,
+        "review_findings": findings,
+        "flagged_module_stays_live": True,
+    }
+
+
+def _encode_result_non_computational(result) -> dict[str, object] | None:
+    """The `non_computational` record of an eval result, or None."""
+    if result is None or getattr(result, "success", False) is True:
+        return None
+    if getattr(result, "error", None) != NON_COMPUTATIONAL_ERROR:
+        return None
+    record = getattr(getattr(result, "metrics", None), "non_computational", None)
+    return dict(record) if isinstance(record, dict) else None
+
+
+def _encode_apply_non_computational_refusal(result) -> str | None:
+    """The apply refusal of an empty module, read from the candidate bytes.
+
+    Independent of the eval verdict: an empty module is refused whether or
+    not the complete-source gate ran. A candidate file that cannot be read is
+    left to the apply checks that follow.
+    """
+    if _encode_result_non_computational(result) is not None:
+        return non_computational_admission_refusal(
+            Path(str(getattr(result, "output_file", "") or "")).read_bytes()
+        ) or str(NON_COMPUTATIONAL_ERROR)
+    output_file = str(getattr(result, "output_file", "") or "")
+    if not output_file:
+        return None
+    try:
+        raw = Path(output_file).read_bytes()
+    except OSError:
+        return None
+    return zero_rule_admission_refusal(raw)
 
 
 def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
@@ -76941,7 +76418,42 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         # entry for a repair in an earlier attempt or an earlier command.
         outcome["auto_repaired_unquoted_source_scalars"] = list(quoted_source_scalars)
         outcome["generated_output_repaired_by_encoder"] = True
+    pipeline_repairs = getattr(result, "pipeline_repairs", None)
+    if isinstance(pipeline_repairs, list):
+        # Every deterministic step that changed the model's module or test
+        # bytes in this attempt (name, phase, file, before/after sha256,
+        # count). Recorded only; nothing reads it to decide an outcome. A
+        # kept module with unknown earlier repairs makes the count unknown.
+        outcome["pipeline_repair_count"] = (
+            None
+            if any(
+                isinstance(item, Mapping)
+                and item.get("repair") == "earlier_repairs_unknown"
+                for item in pipeline_repairs
+            )
+            else len(pipeline_repairs)
+        )
+        if pipeline_repairs:
+            outcome["pipeline_repairs"] = [dict(item) for item in pipeline_repairs]
     metrics = getattr(result, "metrics", None)
+    non_computational = _encode_result_non_computational(result)
+    if non_computational is not None:
+        # Its own outcome: never a pass (final_success stays false) and never
+        # a refusal (no validation failure is recorded).
+        outcome["status"] = NON_COMPUTATIONAL_STATUS
+        outcome["outcome"] = NON_COMPUTATIONAL
+        outcome["non_computational"] = non_computational
+        # The gate was clean; the candidate is not a pass only because it
+        # encodes nothing.
+        outcome["standalone_validation_success"] = True
+        outcome["primary_error"] = None
+        return outcome
+    if standalone_success and getattr(metrics, "deferred_only", False) is True:
+        # Validated and never retried, but not an encoded rule: its own status
+        # and outcome, so no count reads it as a rule pass. It never lands
+        # (zero_rule_admission_refusal at apply, promotion and review record).
+        outcome["status"] = DEFERRED_ONLY_STATUS
+        outcome["outcome"] = DEFERRED_ONLY
     if metrics is not None and not standalone_success:
         try:
             labeled_issues = _eval_metric_issue_groups(metrics)
@@ -77020,7 +76532,10 @@ def _record_encode_source_binding(result, outcome: dict) -> None:
         result.success = False
         result.error = _SOURCE_UNBOUND_ERROR
         outcome["primary_error"] = _SOURCE_UNBOUND_ERROR
-    if kind != "invalid_input" or outcome["status"] == "standalone_validated":
+    if kind != "invalid_input" or outcome["status"] in {
+        "standalone_validated",
+        DEFERRED_ONLY_STATUS,
+    }:
         outcome["status"] = _SOURCE_UNBOUND_STATUS
     print(f"  outcome={outcome['status']} final_success=False source_binding=unbound")
 
@@ -77184,6 +76699,9 @@ def _write_eval_repair_manifest(result, run: EncodingRun) -> Path | None:
             "model": getattr(result, "model", ""),
             "mode": str(getattr(result, "mode", "")),
             "error": getattr(result, "error", None),
+            # Why the gate refused, so a person can see it without the run
+            # database: bounded, machine paths replaced, typed when it can be.
+            **_eval_compile_failure_record(result),
             "files": {
                 "output": str(getattr(result, "output_file", "") or ""),
                 "trace": str(getattr(result, "trace_file", "") or ""),
@@ -77210,6 +76728,49 @@ def _write_eval_repair_manifest(result, run: EncodingRun) -> Path | None:
     except OSError:
         return None
     return manifest_path
+
+
+#: Bounds of the compile reasons printed and kept in a repair manifest.
+_COMPILE_FAILURE_SHOWN_ISSUES = 5
+_COMPILE_FAILURE_DOCUMENT_BYTES = 32 * 1024
+
+
+def _eval_compile_issue_lines(result) -> list[str]:
+    """The first compile issues of a failed compile, bounded and sanitized."""
+
+    metrics = getattr(result, "metrics", None)
+    if metrics is None or getattr(metrics, "compile_pass", True):
+        return []
+    issues = [
+        issue
+        for issue in (getattr(metrics, "compile_issues", None) or [])
+        if isinstance(issue, str) and issue.strip()
+    ]
+    return [
+        _import_load_guard.sanitize_engine_detail(issue)
+        for issue in issues[:_COMPILE_FAILURE_SHOWN_ISSUES]
+    ]
+
+
+def _eval_compile_failure_record(result) -> dict[str, Any]:
+    """Repair-manifest fields for a failed compile; empty otherwise."""
+
+    lines = _eval_compile_issue_lines(result)
+    if not lines:
+        return {}
+    record: dict[str, Any] = {"compile_issues": lines}
+    document = None
+    try:
+        document = typed_issue_document(
+            [("compile", list(result.metrics.compile_issues or []))],
+            max_issues=_COMPILE_FAILURE_SHOWN_ISSUES,
+            max_bytes=_COMPILE_FAILURE_DOCUMENT_BYTES,
+        )
+    except Exception:
+        document = None
+    if document is not None:
+        record["compile_issue_document"] = _import_load_guard.sanitize_paths(document)
+    return record
 
 
 def _eval_repair_manifest_path(result) -> Path | None:
@@ -77373,6 +76934,8 @@ def _print_eval_metrics(result) -> None:
     print(
         f"  compile={'yes' if result.metrics.compile_pass else 'no'} ci={'yes' if result.metrics.ci_pass else 'no'}"
     )
+    for line in _eval_compile_issue_lines(result):
+        print(f"  compile_issue={line}")
     print(
         f"  grounded={result.metrics.grounded_numeric_count} ungrounded={result.metrics.ungrounded_numeric_count} embedded_source={'yes' if result.metrics.embedded_source_present else 'no'}"
     )
