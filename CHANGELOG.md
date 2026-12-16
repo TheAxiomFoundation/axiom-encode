@@ -1,3 +1,16 @@
+## 0.2.2449
+
+- Stop US Code paragraphs running on or being cut short (#2581)
+
+## 0.2.2448
+
+- Remove six validator checks that nothing has called since the RuleSpec migration (#2416)
+- Read typed numeric-recall imports from the top-level YAML list only (#2359)
+
+## 0.2.2447
+
+- Bind CFR citations as deferral dependencies (#2572)
+
 ## 0.2.2446
 
 - Report grid judge errors and clarify judge response types (#2569)
