@@ -1,3 +1,7 @@
+## 0.2.2449
+
+- Stop US Code paragraphs running on or being cut short (#2581)
+
 ## 0.2.2448
 
 - Remove six validator checks that nothing has called since the RuleSpec migration (#2416)
