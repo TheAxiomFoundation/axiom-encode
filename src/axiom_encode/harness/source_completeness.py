@@ -90,6 +90,7 @@ from axiom_encode.harness.measurement_role_evidence import (
 )
 from axiom_encode.harness.non_computational import (
     NonComputationalProof,
+    SiblingHeadings,
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
@@ -8697,6 +8698,7 @@ def analyze_complete_source_unit(
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8707,7 +8709,11 @@ def analyze_complete_source_unit(
 
     ``unit_heading`` is the unit's heading in the bound corpus release; the
     structural proof of an empty module's claim reads it
-    (`harness/non_computational.py`). ``None`` proves only a blank page.
+    (`harness/non_computational.py`). Without it and without siblings only
+    a blank page is proven.
+    ``sibling_headings`` are the headings of the unit's siblings in that
+    release (or a callable that loads them); a navigation list is proven only
+    against them.
     """
 
     with (
@@ -8769,6 +8775,7 @@ def analyze_complete_source_unit(
                 source_text,
                 corpus_citation_path=corpus_citation_path,
                 unit_heading=unit_heading,
+                sibling_headings=sibling_headings,
             )
             if empty_claim_issues or non_computational is not None:
                 analysis = replace(
