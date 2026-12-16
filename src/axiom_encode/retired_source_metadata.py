@@ -118,6 +118,97 @@ class RetiredSourceMetadataMigration:
     receipt_relative: Path
 
 
+LEGACY_OWNER_SCHEMA: Final = "axiom-encode/applied-rulespec/v1"
+OWNER_KIND_LEGACY: Final = "legacy"
+OWNER_KIND_ABSENT: Final = "absent"
+OWNER_KIND_MIGRATED: Final = "migrated"
+# Fields that state a lineage or a transaction of the signed v5 lane. A v1
+# manifest that carries one is not the plain historical owner this rule admits.
+_LEGACY_OWNER_FORBIDDEN_FIELDS: Final = (
+    "migrated_manifest",
+    "retired_manifest",
+    "replacement_manifest",
+    "retained_successor_manifest",
+    "prior_manifest",
+    "retired_source_metadata",
+    "reviewed_replacement_pin_refresh",
+    "legacy_migration",
+    "replacement",
+)
+
+
+def legacy_owner_manifest_issues(
+    raw: bytes, *, expected_files: Mapping[str, str] | None
+) -> tuple[dict[str, object] | None, list[str]]:
+    """Check one historical v1 owner as untrusted lineage; trust no field of it.
+
+    A v1 manifest carries an HMAC that the guard does not verify, so its tool,
+    backend and model fields prove nothing and are not read. The rule is
+    structural: strict JSON, the v1 label with the v1 signature shape, no
+    lineage field of the signed lane, and ``applied_files`` equal to the exact
+    base bytes of every file the migration manifest will cover
+    (``expected_files``; ``None`` skips only that last comparison).
+    """
+
+    def unique_object(pairs):
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    try:
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    except (ValueError, UnicodeError, RecursionError):
+        return None, ["legacy owner manifest is not strict JSON"]
+    if not isinstance(payload, dict):
+        return None, ["legacy owner manifest is not a JSON object"]
+    issues: list[str] = []
+    if payload.get("schema_version") != LEGACY_OWNER_SCHEMA:
+        issues.append("legacy owner manifest is not schema v1")
+    tool = payload.get("tool")
+    if not isinstance(tool, str) or not tool.strip():
+        issues.append("legacy owner manifest names no tool")
+    signature = payload.get("signature")
+    if (
+        not isinstance(signature, dict)
+        or signature.get("algorithm") != "hmac-sha256"
+        or not isinstance(signature.get("key_id"), str)
+        or not isinstance(signature.get("value"), str)
+    ):
+        issues.append("legacy owner manifest does not have the v1 signature shape")
+    if any(field in payload for field in _LEGACY_OWNER_FORBIDDEN_FIELDS):
+        issues.append("legacy owner manifest claims signed-lane lineage")
+    entries = payload.get("applied_files")
+    actual: dict[str, str] = {}
+    if not isinstance(entries, list) or not entries:
+        issues.append("legacy owner manifest applied_files is malformed")
+    else:
+        for index, entry in enumerate(entries):
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"path", "sha256"}
+                or not isinstance(entry.get("path"), str)
+                or not isinstance(entry.get("sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is None
+                or entry["path"] in actual
+            ):
+                issues.append(
+                    f"legacy owner manifest applied_files[{index}] is malformed"
+                )
+                continue
+            actual[entry["path"]] = entry["sha256"]
+    # ``None``: a stale record at an old owner position. It is deleted, not
+    # carried, so it must have the v1 shape but need not bind current bytes.
+    if expected_files is not None and actual != dict(expected_files):
+        issues.append(
+            "legacy owner manifest does not bind the exact base bytes of the "
+            "files it covers"
+        )
+    return (payload if not issues else None), issues
+
+
 def _sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
