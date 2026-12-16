@@ -1442,13 +1442,13 @@ def test_a_refusal_carries_its_detail_and_says_plain_block_form():
 
 def _waiting_fetch(api, monkeypatch, waits):
     """A fetch whose n-th read adds ``waits[n]`` seconds of retry sleep."""
-    monkeypatch.setattr(admission_module, "_process_waited", 0.0)
+    monkeypatch.setattr(admission_module._reset_waits, "waited", 0.0)
     requested = []
 
     def fetch(path):
         waited = waits.get(len(requested), 0.0)
         requested.append(path)
-        admission_module._process_waited += waited
+        admission_module._reset_waits.waited += waited
         return api[path]
 
     return fetch, requested
@@ -1488,9 +1488,15 @@ class _LimitedOnce:
         self.requests, self.sleeps = [], []
         module = admission_module
         monkeypatch.setattr(module.urllib.request, "build_opener", lambda *h: self)
-        monkeypatch.setattr(module.time, "sleep", self.sleeps.append)
+        self.during_sleep = None
+        monkeypatch.setattr(module.time, "sleep", self.sleep)
         monkeypatch.setattr(module, "_jitter_seconds", lambda: 0.0)
-        monkeypatch.setattr(module, "_process_waited", 0.0)
+        monkeypatch.setattr(module._reset_waits, "waited", 0.0)
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        if self.during_sleep is not None:
+            self.during_sleep()
 
     def open(self, request, timeout):
         import email.message
@@ -1520,7 +1526,7 @@ def test_a_rate_limited_read_restarts_the_real_revalidation(api, monkeypatch, ca
     world = _LimitedOnce(api, monkeypatch, {2})
     # No ``fetch``: the reads go through ``github_json`` and its own accounting.
     assert revalidate_admission(admission) == admission
-    assert world.sleeps == [30.0] and admission_module._process_waited == 30.0
+    assert world.sleeps == [30.0] and admission_module._reset_waits.waited == 30.0
     # Pass 1: four reads, one of them twice. Pass 2: the same four reads.
     assert len(world.requests) == 9
     assert world.requests[2] == world.requests[3]
@@ -1598,7 +1604,7 @@ class _ResetOnce:
         monkeypatch.setattr(module.time, "sleep", self.sleep)
         monkeypatch.setattr(module.time, "time", lambda: self.clock)
         monkeypatch.setattr(module, "_jitter_seconds", lambda: 0.0)
-        monkeypatch.setattr(module, "_process_waited", 0.0)
+        monkeypatch.setattr(module._reset_waits, "waited", 0.0)
         monkeypatch.setattr(module._reset_waits, "started", 0)
 
     def sleep(self, seconds):
@@ -1663,7 +1669,7 @@ def test_an_admission_that_waited_for_the_reset_is_read_from_the_start(
 ):
     expected, clean = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
     world = _ResetOnce(api, monkeypatch, {limited})
-    assert verify_reviewed_pr(SELECTOR) == expected
+    assert verify_reviewed_pr(SELECTOR, may_wait_for_reset=True) == expected
     assert world.sleeps == [59 * 60 + 10.0]
     # Before the wait: the reads up to the refused one. After the wait: every
     # read of the admission, from the first one. The refused read was not
@@ -1695,7 +1701,7 @@ def test_a_main_that_moved_during_the_wait_refuses_the_admission(
 
     world = _ResetOnce(api, monkeypatch, {limited}, during_wait=main_moves)
     with pytest.raises(AdmissionError, match="PR base is not the current main head"):
-        verify_reviewed_pr(SELECTOR)
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True)
     assert len(world.sleeps) == 1
     # The refusal comes from the third read of the pass after the wait.
     assert [path for waits, path in world.answered if waits == 1][-1] == MAIN_REF
@@ -1738,7 +1744,7 @@ def test_a_harmless_change_during_the_wait_is_decided_on_the_later_state_only(
         ]
 
     _ResetOnce(api, monkeypatch, {limited}, during_wait=a_comment_lands)
-    assert verify_reviewed_pr(SELECTOR) == expected
+    assert verify_reviewed_pr(SELECTOR, may_wait_for_reset=True) == expected
 
 
 @pytest.mark.parametrize("limited", range(VERIFY_READS))
@@ -1757,20 +1763,48 @@ def test_a_veto_that_lands_during_the_wait_refuses_the_admission(
 
     _ResetOnce(api, monkeypatch, {limited}, during_wait=a_veto_lands)
     with pytest.raises(AdmissionError, match="unresolved changes requested"):
-        verify_reviewed_pr(SELECTOR)
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True)
 
 
 @pytest.mark.parametrize("limited", range(REVALIDATE_READS))
-def test_a_revalidation_that_waited_for_the_reset_is_read_from_the_start(
+def test_a_revalidation_never_waits_for_the_reset(api, monkeypatch, capsys, limited):
+    """A revalidation runs in or after the signing steps: a used-up hourly
+    budget fails it at once. Only the preflight admission waits."""
+    import urllib.error
+
+    admission = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    world = _ResetOnce(api, monkeypatch, {limited})
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        revalidate_admission(admission)
+    assert caught.value.code == 403
+    assert world.sleeps == [] and len(world.requests) == limited + 1
+    assert admission_module._reset_waits.started == 0
+    assert admission_module._reset_waits.thread is None
+    assert "beyond the bound of one read, not retried" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("limited", range(VERIFY_READS))
+def test_an_admission_without_the_preflight_switch_never_waits_for_the_reset(
     api, monkeypatch, limited
 ):
-    admission = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
-    _, clean = _clean_reads(lambda f: revalidate_admission(admission, fetch=f), api)
+    """The root provisioner admits with the default: no wait for the reset."""
+    import urllib.error
+
     world = _ResetOnce(api, monkeypatch, {limited})
-    assert revalidate_admission(admission) == admission
-    assert world.sleeps == [3550.0]
-    assert world.requests == clean[: limited + 1] + clean
-    assert [path for waits, path in world.answered if waits == 1] == clean
+    with pytest.raises(urllib.error.HTTPError):
+        verify_reviewed_pr(SELECTOR)
+    assert world.sleeps == [] and len(world.requests) == limited + 1
+    assert admission_module._reset_waits.started == 0
+
+
+@pytest.mark.parametrize("value", [1, "true", "yes", None, 0])
+def test_only_the_exact_true_switch_lets_an_admission_wait(api, monkeypatch, value):
+    import urllib.error
+
+    world = _ResetOnce(api, monkeypatch, {3})
+    with pytest.raises(urllib.error.HTTPError):
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=value)
+    assert world.sleeps == []
 
 
 CHANGES_DURING_A_WAIT = {
@@ -1814,17 +1848,19 @@ CHANGES_DURING_A_WAIT = {
 @pytest.mark.parametrize(
     "change", CHANGES_DURING_A_WAIT, ids=list(CHANGES_DURING_A_WAIT)
 )
-def test_a_change_during_the_wait_refuses_the_revalidation(
+def test_a_change_during_a_retry_sleep_refuses_the_revalidation(
     api, monkeypatch, change, limited
 ):
-    """Whichever read waited, and also when the changed object was read
-    before the wait: the revalidation decides on the state after the wait."""
+    """Whichever read slept in a short retry, and also when the changed
+    object was read before the sleep: the revalidation decides on the state
+    after it."""
     admission = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
     mutate, refusal = CHANGES_DURING_A_WAIT[change]
-    world = _ResetOnce(api, monkeypatch, {limited}, during_wait=lambda: mutate(api))
+    world = _LimitedOnce(api, monkeypatch, {limited})
+    world.during_sleep = lambda: mutate(api)
     with pytest.raises(AdmissionError, match=refusal):
         revalidate_admission(admission)
-    assert len(world.sleeps) == 1
+    assert world.sleeps == [30.0]
 
 
 def test_a_second_refusal_after_the_wait_fails_the_admission(api, monkeypatch, capsys):
@@ -1833,7 +1869,7 @@ def test_a_second_refusal_after_the_wait_fails_the_admission(api, monkeypatch, c
     # Read 5 waits for the reset; the first read after the wait is refused too.
     world = _ResetOnce(api, monkeypatch, {5, 6})
     with pytest.raises(urllib.error.HTTPError) as caught:
-        verify_reviewed_pr(SELECTOR)
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True)
     assert caught.value.code == 403
     assert world.sleeps == [3550.0] and len(world.requests) == 7
     assert "already waited for once in this process" in capsys.readouterr().err
@@ -1849,19 +1885,18 @@ def test_a_reset_beyond_the_cap_fails_the_admission_without_a_wait(api, monkeypa
     assert world.sleeps == [] and len(world.requests) == 5
 
 
-def test_two_revalidations_of_one_process_wait_for_the_reset_once(api, monkeypatch):
-    """The promotion revalidates twice in one process: before the validation
-    and before the signature. Only one of them may wait for the reset."""
+def test_two_revalidations_of_one_process_never_wait_for_the_reset(api, monkeypatch):
+    """The promotion revalidates twice in one process, while the apply signer
+    holds the signing key: neither revalidation waits for the reset."""
     import urllib.error
 
     admission = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
-    # First revalidation: reads 0-1, read 2 waits, reads 3-6. Second: read 7
-    # is answered, read 8 is refused.
-    world = _ResetOnce(api, monkeypatch, {2, 8})
+    # First revalidation: reads 0-3. Second: read 4 is answered, 5 is refused.
+    world = _ResetOnce(api, monkeypatch, {5})
     assert revalidate_admission(admission) == admission
     with pytest.raises(urllib.error.HTTPError):
         revalidate_admission(admission)
-    assert world.sleeps == [3550.0] and len(world.requests) == 9
+    assert world.sleeps == [] and len(world.requests) == 6
 
 
 def test_a_fetch_of_the_caller_never_waits_for_the_reset(api, monkeypatch):
@@ -1896,16 +1931,56 @@ def test_a_fetch_of_the_caller_never_waits_for_the_reset(api, monkeypatch):
     assert admission_module._reset_waits.started == 0
 
 
-@pytest.mark.parametrize("limited", [0, 6, 12])
-def test_short_retries_do_not_restart_an_admission(api, monkeypatch, limited):
-    """As before this change: the read budget of a run (34 + 4k) holds when a
-    read of an admission is retried. Only the wait for the reset restarts."""
+@pytest.mark.parametrize("limited", range(VERIFY_READS))
+def test_a_short_retry_restarts_an_admission(api, monkeypatch, capsys, limited):
+    """No admission holds a read from before a sleep: a pass in which a read
+    slept in a short retry is dropped and all reads are taken again."""
     expected, clean = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
     world = _LimitedOnce(api, monkeypatch, {limited})
     monkeypatch.setattr(admission_module._reset_waits, "started", 0)
     assert verify_reviewed_pr(SELECTOR) == expected
     assert world.sleeps == [30.0]
-    assert len(world.requests) == VERIFY_READS + 1
+    # Pass 1: every read, one of them twice. Pass 2: every read once.
+    assert len(world.requests) == 2 * VERIFY_READS + 1
+    paths = [url.removeprefix("https://api.github.com") for url in world.requests]
+    assert paths[VERIFY_READS + 1 :] == clean
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        "GitHub admission decision: reads waited 30s; reading all of it again"
+    )
+
+
+@pytest.mark.parametrize("limited", range(3, VERIFY_READS))
+def test_a_main_that_moved_during_a_retry_sleep_refuses_the_admission(
+    api, monkeypatch, limited
+):
+    """Review finding: the main ref is the third read of an admission. A
+    later read sleeps in a short retry and main moves during the sleep. An
+    admission that went on with its earlier reads would complete on the old
+    main; the pass is dropped and the new pass refuses."""
+
+    def main_moves():
+        api[MAIN_REF] = {"object": {"sha": "9" * 40}}
+
+    world = _LimitedOnce(api, monkeypatch, {limited})
+    world.during_sleep = main_moves
+    with pytest.raises(AdmissionError, match="PR base is not the current main head"):
+        verify_reviewed_pr(SELECTOR)
+    assert world.sleeps == [30.0]
+    assert len(world.requests) == VERIFY_READS + 1 + 3
+
+
+def test_even_a_one_second_retry_restarts_an_admission(api, monkeypatch):
+    world = _LimitedOnce(api, monkeypatch, {4}, retry_after="1")
+    verify_reviewed_pr(SELECTOR)
+    assert world.sleeps == [1.0] and len(world.requests) == 2 * VERIFY_READS + 1
+
+
+def test_retry_sleeps_in_both_passes_refuse_the_admission(api, monkeypatch):
+    world = _LimitedOnce(api, monkeypatch, {2, VERIFY_READS + 5})
+    with pytest.raises(AdmissionError, match="could not be taken at one moment"):
+        verify_reviewed_pr(SELECTOR)
+    assert world.sleeps == [30.0, 30.0]
+    assert len(world.requests) == 2 * VERIFY_READS + 2
 
 
 class _BudgetWorld:
@@ -1925,7 +2000,7 @@ class _BudgetWorld:
         monkeypatch.setattr(module.time, "sleep", self.sleep)
         monkeypatch.setattr(module.time, "time", lambda: self.clock)
         monkeypatch.setattr(module, "_jitter_seconds", lambda: 0.0)
-        monkeypatch.setattr(module, "_process_waited", 0.0)
+        monkeypatch.setattr(module._reset_waits, "waited", 0.0)
         monkeypatch.setattr(module._reset_waits, "started", 0)
         monkeypatch.setattr(module._reset_waits, "thread", None)
 
@@ -2022,7 +2097,7 @@ def test_an_admission_that_starts_over_logs_its_first_read_again(
 ):
     expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
     world = _BudgetWorld(api, monkeypatch, _countdown, limited={3})
-    assert verify_reviewed_pr(SELECTOR) == expected
+    assert verify_reviewed_pr(SELECTOR, may_wait_for_reset=True) == expected
     assert world.sleeps == [3010.0] and len(world.requests) == 17
     lines = _budget_lines(capsys.readouterr().err)
     assert [line.split(": ")[0] for line in lines] == [
@@ -2032,6 +2107,228 @@ def test_an_admission_that_starts_over_logs_its_first_read_again(
     ]
     assert "remaining=59 " in lines[0] and "remaining=55 " in lines[1]
     assert "remaining=43 " in lines[2]
+
+
+# --- the preflight waits before the rest of its job runs out of requests -----
+
+
+def _budget_left(start, *, reset_in=1800):
+    """Headers of read ``i``: ``start - i`` requests left, one fixed reset."""
+
+    def headers_for(index):
+        return {
+            "X-RateLimit-Remaining": str(max(0, start - index)),
+            "X-RateLimit-Reset": str(1_765_000_000 + reset_in),
+        }
+
+    return headers_for
+
+
+def test_the_reads_after_the_preflight_are_24_plus_2k():
+    """1 review-record read, the provisioner's admission, three revalidations."""
+    for units in range(1, admission_module.MAX_PROMOTION_UNITS + 1):
+        after = admission_module.reads_after_preflight(units)
+        assert after == 1 + (11 + 2 * units) + 3 * 4 == 24 + 2 * units
+        # With the preflight admission: the reads of one whole run.
+        assert (11 + 2 * units) + after == 35 + 4 * units
+    assert 35 + 4 * admission_module.MAX_PROMOTION_UNITS == 59
+    assert 59 <= admission_module.ANONYMOUS_REQUESTS_PER_HOUR
+    assert 35 + 4 * (admission_module.MAX_PROMOTION_UNITS + 1) > 60
+    for bad in (0, -1, True, "1", 1.0, None):
+        with pytest.raises(AdmissionError, match="unit count"):
+            admission_module.reads_after_preflight(bad)
+
+
+def test_a_preflight_with_too_little_budget_left_waits_and_reads_again(
+    api, monkeypatch, capsys
+):
+    """25 requests are left after the admission and the rest of the job needs
+    26: the preflight waits for the reset, then takes its admission again."""
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    # Read i leaves 37 - i: the last read (i = 12) leaves 25.
+    world = _BudgetWorld(api, monkeypatch, _budget_left(37))
+    reserve = admission_module.reads_after_preflight(1)
+    assert reserve == 26
+    assert (
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=reserve)
+        == expected
+    )
+    assert world.sleeps == [1810.0]
+    assert len(world.requests) == 2 * VERIFY_READS
+    assert world.requests[:VERIFY_READS] == world.requests[VERIFY_READS:]
+    assert admission_module._reset_waits.started == 1
+    assert (
+        "GitHub admission decision: fewer than 26 requests are left for the "
+        "rest of the job; waiting 1810s for the stated reset, then reading "
+        "all of it again"
+    ) in capsys.readouterr().err
+
+
+def test_a_preflight_with_enough_budget_left_does_not_wait(api, monkeypatch):
+    # The last read leaves exactly 26: enough.
+    world = _BudgetWorld(api, monkeypatch, _budget_left(38))
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert world.sleeps == [] and len(world.requests) == VERIFY_READS
+    assert admission_module._reset_waits.started == 0
+
+
+def test_the_reserve_wait_decides_on_the_state_after_the_wait(api, monkeypatch):
+    """The first pass admitted; main moves during the reserve wait. The
+    admission is the later pass only, and it refuses."""
+    world = _BudgetWorld(api, monkeypatch, _budget_left(37))
+    plain_sleep = world.sleep
+
+    def sleep(seconds):
+        plain_sleep(seconds)
+        api[MAIN_REF] = {"object": {"sha": "9" * 40}}
+
+    monkeypatch.setattr(admission_module.time, "sleep", sleep)
+    with pytest.raises(AdmissionError, match="PR base is not the current main head"):
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert world.sleeps == [1810.0] and len(world.requests) == VERIFY_READS + 3
+
+
+def test_without_the_preflight_switch_a_low_budget_is_never_waited_for(
+    api, monkeypatch
+):
+    """The root provisioner: no wait, whatever is left and whatever it asks."""
+    world = _BudgetWorld(api, monkeypatch, _budget_left(13))
+    verify_reviewed_pr(SELECTOR, reserve_reads=26)
+    verify_reviewed_pr(SELECTOR)
+    assert world.sleeps == [] and admission_module._reset_waits.started == 0
+
+
+def test_the_reserve_wait_is_the_one_wait_of_the_process(api, monkeypatch):
+    """After the reserve wait the budget is low again (other users of the
+    address): no second wait; the admission of the later pass is returned."""
+    world = _BudgetWorld(api, monkeypatch, _budget_left(37))
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert len(world.sleeps) == 1 and len(world.requests) == 2 * VERIFY_READS
+    # And a used-up budget later in the process fails at once.
+    import urllib.error
+
+    world.limited = {len(world.requests) + 2}
+    with pytest.raises(urllib.error.HTTPError):
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert len(world.sleeps) == 1
+
+
+def test_a_reset_wait_for_a_used_up_budget_leaves_no_reserve_wait(api, monkeypatch):
+    world = _BudgetWorld(api, monkeypatch, _budget_left(20), limited={3})
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert world.sleeps == [3010.0]
+    assert len(world.requests) == 4 + VERIFY_READS
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-RateLimit-Remaining": "3"},
+        {"X-RateLimit-Reset": str(1_765_000_000 + 1800)},
+        {"X-RateLimit-Remaining": "x", "X-RateLimit-Reset": "1765001800"},
+        {"X-RateLimit-Remaining": "-1", "X-RateLimit-Reset": "1765001800"},
+        {"X-RateLimit-Remaining": "3", "X-RateLimit-Reset": "soon"},
+        {"X-RateLimit-Remaining": "٣", "X-RateLimit-Reset": "1765001800"},
+        # The window already ended, by the runner clock.
+        {"X-RateLimit-Remaining": "3", "X-RateLimit-Reset": "1764999000"},
+        {"X-RateLimit-Remaining": "3", "X-RateLimit-Reset": "0"},
+        # Beyond the bound of one wait (3900 s with the margin).
+        {"X-RateLimit-Remaining": "3", "X-RateLimit-Reset": str(1_765_000_000 + 3891)},
+        {"X-RateLimit-Remaining": "3", "X-RateLimit-Reset": "999999999999"},
+    ],
+    ids=[
+        "no headers",
+        "no reset",
+        "no remaining",
+        "remaining not digits",
+        "remaining negative",
+        "reset not digits",
+        "remaining non-ASCII digit",
+        "reset in the past",
+        "reset zero",
+        "reset beyond the bound",
+        "reset absurd",
+    ],
+)
+def test_a_budget_that_is_not_plainly_stated_is_never_waited_for(
+    api, monkeypatch, headers
+):
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    world = _BudgetWorld(api, monkeypatch, lambda index: headers)
+    assert (
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+        == expected
+    )
+    assert world.sleeps == [] and len(world.requests) == VERIFY_READS
+    assert admission_module._reset_waits.started == 0
+
+
+def test_the_reserve_wait_at_the_bound_is_taken(api, monkeypatch):
+    world = _BudgetWorld(
+        api,
+        monkeypatch,
+        lambda index: {
+            "X-RateLimit-Remaining": "3",
+            "X-RateLimit-Reset": str(1_765_000_000 + 3890),
+        },
+    )
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+    assert world.sleeps == [3900.0]
+
+
+@pytest.mark.parametrize("reserve", [0, -5, True, "26", 26.0, None])
+def test_a_reserve_that_is_not_a_positive_integer_reserves_nothing(
+    api, monkeypatch, reserve
+):
+    world = _BudgetWorld(api, monkeypatch, _budget_left(13))
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=reserve)
+    assert world.sleeps == []
+
+
+def test_a_fetch_of_the_caller_gives_no_budget_to_reserve_on(api, monkeypatch):
+    """The budget of an earlier ``github_json`` read is not carried into a
+    decision that reads through another fetch."""
+    world = _BudgetWorld(api, monkeypatch, _budget_left(13))
+    verify_reviewed_pr(SELECTOR)
+    assert admission_module._read_budget.last == (1, 1_765_001_800)
+    verify_reviewed_pr(
+        SELECTOR, fetch=api.__getitem__, may_wait_for_reset=True, reserve_reads=26
+    )
+    assert world.sleeps == []
+
+
+def test_a_retry_sleep_and_a_reserve_wait_fit_the_three_passes(api, monkeypatch):
+    """Pass 1 slept in a short retry, pass 2 was clean but left too little,
+    pass 3 is the admission."""
+    world = _BudgetWorld(api, monkeypatch, _budget_left(50))
+    calls = {"n": 0}
+    plain_open = world.open
+
+    def open_with_one_retry(request, timeout):
+        calls["n"] += 1
+        if calls["n"] == 5:
+            import email.message
+            import io
+            import urllib.error
+
+            headers = email.message.Message()
+            headers["Retry-After"] = "2"
+            raise urllib.error.HTTPError(
+                request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"{}")
+            )
+        return plain_open(request, timeout)
+
+    world.open = open_with_one_retry
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    assert (
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=26)
+        == expected
+    )
+    # Reads 0-12 of pass 1, 13-25 of pass 2 (leaves 50 - 25 = 25 < 26), then
+    # the reserve wait and pass 3.
+    assert world.sleeps == [2.0, 1808.0]
+    assert len(world.requests) == 3 * VERIFY_READS
 
 
 def test_a_revalidation_logs_the_budget_of_its_first_and_last_read(

@@ -63,7 +63,7 @@ class World:
         monkeypatch.setattr(admission.time, "sleep", self.sleep)
         monkeypatch.setattr(admission.time, "time", lambda: self.clock)
         monkeypatch.setattr(admission, "_jitter_seconds", lambda: jitter)
-        monkeypatch.setattr(admission, "_process_waited", 0.0)
+        monkeypatch.setattr(admission._reset_waits, "waited", 0.0)
         monkeypatch.setattr(admission._reset_waits, "started", 0)
         monkeypatch.setattr(admission._reset_waits, "thread", None)
 
@@ -104,7 +104,24 @@ def test_rate_limit_403_then_success_returns_the_later_answer(monkeypatch):
 
 
 RETRYABLE = {
-    "403 Retry-After": (403, "Forbidden", {"Retry-After": "7"}, b"{}"),
+    "403 Retry-After and remaining 0": (
+        403,
+        "Forbidden",
+        {"Retry-After": "7", "X-RateLimit-Remaining": "0"},
+        b"{}",
+    ),
+    "403 Retry-After and the secondary-limit body": (
+        403,
+        "Forbidden",
+        {"Retry-After": "7", "X-RateLimit-Remaining": "41"},
+        SECONDARY_BODY,
+    ),
+    "403 Retry-After and the secondary-limit reason": (
+        403,
+        "You have exceeded a secondary rate limit",
+        {"Retry-After": "7"},
+        b"{}",
+    ),
     "403 remaining 0 and reason": (
         403,
         "rate limit exceeded",
@@ -153,6 +170,27 @@ RAISED_AT_ONCE = {
         b'{"message":"This endpoint has a rate limit; see the documentation"}',
     ),
     "403 words in reason, no header": (403, "rate limit exceeded", {}, LIMIT_BODY),
+    # Review finding: ``Retry-After`` alone made a 403 a rate limit. A
+    # permission answer that carries one must not be read again.
+    "403 Retry-After only": (403, "Forbidden", {"Retry-After": "7"}, b"{}"),
+    "403 permission with Retry-After, remaining 40": (
+        403,
+        "Forbidden",
+        {"Retry-After": "5", "X-RateLimit-Remaining": "40"},
+        b'{"message":"Resource not accessible by integration"}',
+    ),
+    "403 policy with Retry-After, no budget header": (
+        403,
+        "Forbidden",
+        {"Retry-After": "5"},
+        POLICY_BODY,
+    ),
+    "403 primary words with Retry-After, remaining 41": (
+        403,
+        "rate limit exceeded",
+        {"Retry-After": "5", "X-RateLimit-Remaining": "41"},
+        LIMIT_BODY,
+    ),
     "403 malformed Retry-After": (403, "Forbidden", {"Retry-After": "soon"}, b"{}"),
     "403 negative Retry-After": (403, "Forbidden", {"Retry-After": "-5"}, b"{}"),
     "403 HTTP-date Retry-After": (403, "Forbidden", {"Retry-After": HTTP_DATE}, b"{}"),
@@ -300,7 +338,7 @@ def test_the_total_wait_of_one_process_is_bounded(monkeypatch, capsys):
         + [limited(), Response({"never": "read"})],
     )
     assert [admission.github_json(PATH) for _ in range(3)] == [1, 2, 3]
-    assert admission._process_waited == 870.0
+    assert admission._reset_waits.waited == 870.0
     with pytest.raises(urllib.error.HTTPError):
         admission.github_json(PATH)
     assert world.sleeps == [290.0, 290.0, 290.0]
@@ -312,9 +350,9 @@ def test_the_process_wait_may_reach_its_bound_exactly(monkeypatch):
         monkeypatch,
         [http_error(429, "Too Many Requests", {"Retry-After": "30"}), Response(1)],
     )
-    monkeypatch.setattr(admission, "_process_waited", 870.0)
+    monkeypatch.setattr(admission._reset_waits, "waited", 870.0)
     assert admission.github_json(PATH) == 1
-    assert world.sleeps == [30.0] and admission._process_waited == 900.0
+    assert world.sleeps == [30.0] and admission._reset_waits.waited == 900.0
 
 
 @pytest.mark.parametrize("value", ["-5", "1e9", "soon", "9" * 13, "", HTTP_DATE])
@@ -463,7 +501,7 @@ def real_world(monkeypatch, answers):
     sleeps = []
     monkeypatch.setattr(admission.time, "sleep", sleeps.append)
     monkeypatch.setattr(admission, "_jitter_seconds", lambda: 0.0)
-    monkeypatch.setattr(admission, "_process_waited", 0.0)
+    monkeypatch.setattr(admission._reset_waits, "waited", 0.0)
     return transport, sleeps
 
 

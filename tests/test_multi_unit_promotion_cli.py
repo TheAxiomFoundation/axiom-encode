@@ -1188,12 +1188,13 @@ def script(monkeypatch, tmp_path):
     monkeypatch.setattr(
         module.subprocess, "check_output", hides_environment(lambda *a, **kw: "a" * 40)
     )
-    module.verified = []
-    monkeypatch.setattr(
-        admission,
-        "verify_reviewed_pr",
-        lambda selector: module.verified.append(selector),
-    )
+    module.verified, module.switches = [], []
+
+    def verify(selector, **switch):
+        module.verified.append(selector)
+        module.switches.append(switch)
+
+    monkeypatch.setattr(admission, "verify_reviewed_pr", verify)
     monkeypatch.setattr(
         module,
         "load",
@@ -1235,6 +1236,12 @@ def test_the_preflight_builds_the_batch_selector_from_the_list(
     }
     # The provisioner reads the file back with the same function.
     assert script.verified == [admission.selector_from_payload(written)]
+    # The preflight may wait for the reset, and reserves the reads the rest
+    # of the job takes: 24 + 2k for the k units of the batch.
+    units = len(written["units"])
+    assert units > 1 and script.switches == [
+        {"may_wait_for_reset": True, "reserve_reads": 24 + 2 * units}
+    ]
     assert len((tmp_path / "selector.json").read_bytes()) <= 4096
     assert (tmp_path / "output").read_text() == "enabled=true\n"
 
@@ -1271,6 +1278,7 @@ def test_the_preflight_without_units_writes_the_single_selector(
     written = json.loads((tmp_path / "selector.json").read_text())
     assert set(written) == set(admission.PromotionSelector.__dataclass_fields__)
     assert script.verified == [admission.PromotionSelector(**written)]
+    assert script.switches == [{"may_wait_for_reset": True, "reserve_reads": 26}]
 
 
 def test_the_citation_input_must_be_a_unit_of_the_list(

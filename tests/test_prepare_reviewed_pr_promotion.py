@@ -127,10 +127,17 @@ def dispatch():
 
 
 def test_prepare_derives_only_selector(script, monkeypatch, tmp_path):
-    calls = []
+    calls, switches = [], []
+
+    def verify(selector, **switch):
+        calls.append(selector)
+        switches.append(switch)
+
     verifier = SimpleNamespace(
         PromotionSelector=admission.PromotionSelector,
-        verify_reviewed_pr=lambda selector: calls.append(selector),
+        BatchPromotionSelector=admission.BatchPromotionSelector,
+        reads_after_preflight=admission.reads_after_preflight,
+        verify_reviewed_pr=verify,
     )
     monkeypatch.setattr(
         script,
@@ -146,6 +153,9 @@ def test_prepare_derives_only_selector(script, monkeypatch, tmp_path):
     assert set(selector) == set(admission.PromotionSelector.__dataclass_fields__)
     assert selector["pr"] == 42 and selector["run_id"] == "12345"
     assert calls == [admission.selector_from_payload(selector)]
+    # The preflight is the one process of the job that may wait for the
+    # reset, and it reserves the 26 reads the rest of a one-unit job takes.
+    assert switches == [{"may_wait_for_reset": True, "reserve_reads": 26}]
     assert (tmp_path / "output").read_text() == "enabled=true\n"
 
 

@@ -270,9 +270,12 @@ bounded pages/responses, and no credentials in the signing runtime. API failures
 and rate limits fail closed; they never admit cached evidence. Public GitHub
 anonymous limits apply, so repeated dispatch/polling is not a retry strategy.
 One read is repeated only for a short rate limit or a transient server answer:
-429; 403 with a numeric `Retry-After`, or with `X-RateLimit-Remaining: 0`
-together with "rate limit" in the reason or body; 500/502/503/504. Every other
-403, every other status, and a timeout or connection error fail at once. The
+429; 403 with `X-RateLimit-Remaining: 0` together with "rate limit" in the
+reason or body; 403 with a numeric `Retry-After` together with
+`X-RateLimit-Remaining: 0` or with "secondary rate limit" in the reason or
+body; 500/502/503/504. Every other 403 (also a permission 403 that carries a
+`Retry-After`), every other status, and a timeout or connection error fail at
+once. The
 bounds are 4 attempts and 300 seconds of waiting for one read, and 900 seconds
 of waiting for all reads of one process. The wait is `Retry-After`, else the
 distance from the answer's `Date` to `X-RateLimit-Reset` plus a 3-second
@@ -281,16 +284,23 @@ do not wait out the hourly anonymous limit.
 Each such answer, and every 403 that is raised at once, writes one stderr line
 with the status, the decision and the rate-limit headers. A revalidation whose
 reads waited more than 5 seconds in total is read once more from the start;
-when the later pass waited that long too, the revalidation is refused.
+when the later pass waited that long too, the revalidation is refused. An
+admission is stricter: when any of its reads waited at all, the whole
+admission is read once more from the start, and when the later pass waited
+too, it is refused. So the main ref, the pull request and the reviews of an
+admission are read with no wait between them.
 Each admission and each revalidation also writes one stderr line after its
 first read and one after its last read, with `x-ratelimit-remaining` and
 `x-ratelimit-reset` of that answer, so the run log shows the budget the run
 started with and what its last decision left. No check reads these values.
 
 The hourly anonymous limit (60 requests for one runner address, shared with
-every other user of that address) is waited for once. The rule holds only
-inside an admission, a revalidation and the one read of the review records;
-every other caller of the read does not wait for the reset.
+every other user of that address) is waited for once in one job, and only by
+the preflight admission, before any signing step. The review-record read, the
+root provisioner, the revalidations of the promotion command and the
+publication recheck never wait for the reset: a used-up budget fails them at
+once. So no wait for the reset happens while the apply signer holds the
+signing key, and none after a signed commit exists.
 
 - The answer must be the primary limit: 429, or a 403 with "rate limit" in the
   reason or body, in both cases with `X-RateLimit-Remaining: 0`, a numeric
@@ -299,39 +309,46 @@ every other caller of the read does not wait for the reset.
   a 429 is not read).
 - An ordinary retry comes first: a wait to the reset (with the 3-second
   margin) that fits the bounds of one read and of the process is the retry of
-  that read. A wait that does not fit them is the wait for the reset: the
-  distance from the answer's `Date` to the reset, plus a 10-second margin and
-  the jitter. It starts only when it is at most 3900 seconds (65 minutes); a
-  reset further away fails at once, without a wait.
+  that read, while the read has attempts left. A wait that does not fit them
+  is the wait for the reset: the distance from the answer's `Date` to the
+  reset, plus a 10-second margin and the jitter. It starts only when it is at
+  most 3900 seconds (65 minutes); a reset further away fails at once, without
+  a wait. The wait for the reset does not need an attempt of the read: a
+  primary-limit answer on the fourth attempt (after three 5xx answers) is
+  still waited for.
+- The answer's clock must be usable. A `Date` more than 300 seconds from the
+  runner clock, or a reset more than 300 seconds before the answer's `Date`,
+  fails at once: no wait is computed from such an answer.
 - One process waits for the reset once. After that wait, every primary-limit
-  answer in the process fails at once, also for a caller outside a decision
-  and also when its reset is near. One process sleeps at most 80 minutes
-  (3900 + 900 seconds).
+  answer in the process fails at once, also when its reset is near.
 - After the wait the read is not repeated in place. All reads of the admission
-  or revalidation are taken again from the first one, so no decision uses a
-  read from before the wait together with a read from after it. The reads
-  before the wait are spent: such a run reads more than `34 + 4k` times. A change that
-  landed during the wait (a moved head or main, a closed pull request, a veto,
-  an ended run) is refused by the same rules as without a wait.
+  are taken again from the first one, so no admission uses a read from before
+  a wait together with a read from after it. The reads before the wait are
+  spent: such a run reads more than `35 + 4k` times. A change that landed
+  during the wait (a moved head or main, a closed pull request, a veto, an
+  ended run) is refused by the same rules as without a wait.
+- The preflight also waits before the budget is used up. When its admission
+  passed but its last read left fewer than `24 + 2k` requests (the reads the
+  rest of the job takes: 1 review-record read, `11 + 2k` of the provisioner,
+  12 of three revalidations), it waits for the stated reset, as the one wait
+  of the job, and takes its admission again. The budget numbers decide only
+  whether to wait; the admission is decided by reads taken after the wait.
 - No credential is sent, before or after the wait.
+- One decision is open at a time in a process. A second one, on another
+  thread or in another loaded copy of the file, is refused.
 
-The job has a limit of 240 minutes and up to five processes read (preflight,
-review records, provisioning, promotion, publication recheck), each with its
-own single wait. The job limit is the outer bound: a run that waits more than
-about three times is cancelled by it. No signature is in progress during a
-wait. The publication recheck waits after the signature and the local commit
-and before the push; a run that is cancelled there has pushed nothing.
-An ordinary retry in an admission (at most 300 seconds for one read, 900 for
-the process) does not restart the admission, as before; only the wait for the
-reset does. The main ref is then not read again by that admission. The wait in the promotion process happens while the apply signer of that
-step holds the signing key in memory, as it does for the whole step; the key
-is a repository secret with no expiry. No token with a lifetime is held across
-a wait: the anonymous reads use none, and the job token is valid for the job.
+The job has a limit of 240 minutes and five processes read (preflight, review
+records, provisioning, promotion, publication recheck). Only the preflight
+waits for the reset: at most 3900 seconds. Each process may also sleep at
+most 900 seconds in short retries. One job therefore sleeps at most
+3900 + 5 x 900 = 8400 seconds (140 minutes), and at most 900 seconds in any
+process after the preflight. No step of the job has its own time limit.
+No token with a lifetime is held across a wait: the anonymous reads use none,
+and the job token is valid for the job.
 A wait does not make the limit larger: when other users of the runner address
-use up the new budget first, the read after the wait is refused and the run
-fails, as before. Runs that wait for the same reset wake at the same time;
-when their reads together exceed the budget, at least one of them fails after
-its wait.
+use up the new budget first, a later read is refused and the run fails, as
+before. Runs that wait for the same reset wake at the same time; when their
+reads together exceed the budget, at least one of them fails.
 The byte-bound immutable content is fully fetched at preflight/provisioning;
 later checks reread mutable head/base/reviews rather than downloading it again.
 
@@ -941,10 +958,11 @@ The read costs one anonymous API request for the run, not one for each unit.
 With the key, a run of `k` units reads `35 + 4k` times: 39 for one unit, 59
 for six, against GitHub's limit of 60 an hour for one address. Seven units
 are refused by `MAX_PROMOTION_UNITS` before anything is read. A batch of six
-leaves one request: a second dispatch or a re-run from the same address in
-the same hour waits once for the stated reset of the limit and reads again;
-when it is refused again it fails closed, and the refusal names the limit and
-the count of a run without a wait. Nothing is cached across runs.
+leaves one request: the preflight of a second dispatch or a re-run from the
+same address in the same hour waits once for the stated reset of the limit
+and reads again; when a later read of that run is refused it fails closed,
+and the refusal names the limit and the count of a run without a wait.
+Nothing is cached across runs.
 
 ### What the gate guarantees, and what it does not
 
