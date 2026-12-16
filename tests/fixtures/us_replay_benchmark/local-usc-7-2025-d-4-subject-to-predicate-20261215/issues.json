@@ -1,0 +1,23 @@
+{
+  "id": "local-usc-7-2025-d-4-subject-to-predicate-20261215",
+  "run_id": "local-usc-7-2025-d-4-subject-to-predicate-20261215",
+  "citation": "us/statute/7/2025/d/4",
+  "module": "statutes/7/2025/d/4.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: us/statute/7/2025/d/4 [source unit] [change]: `A determination by the Secretary whether, and in what amount, to award a performance bonus payment under this subsection shall not be subject to administrative or judicial review.`."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:tests": 1
+  },
+  "error": null,
+  "seconds": 0.118
+}
