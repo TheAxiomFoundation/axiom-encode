@@ -1,3 +1,7 @@
+## 0.2.2450
+
+- Read roman-numeral items in leaf CFR paragraph units (#2575)
+
 ## 0.2.2449
 
 - Stop US Code paragraphs running on or being cut short (#2581)
