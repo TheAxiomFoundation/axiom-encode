@@ -187,6 +187,7 @@ def build_checkout(
     extra_owner: bool = False,
     old_layout: tuple[str, ...] = (),
     second_primary: bool = False,
+    rules: str = RULES,
 ):
     repo = tmp_path / "rulespec-us"
     repo.mkdir()
@@ -211,7 +212,7 @@ def build_checkout(
         f"    source_sha256: {source_sha256}\n    values:\n" + values
     )
     source.write_text(
-        "format: rulespec/v1\nmodule:\n  source_verification:\n" + block + RULES
+        "format: rulespec/v1\nmodule:\n  source_verification:\n" + block + rules
     )
     (repo / COMPANION).write_text("tests: []\n")
     importer = repo / IMPORTER
@@ -615,8 +616,8 @@ def test_a_v1_owner_that_names_a_model_backend_is_never_generator_owned(
 @pytest.mark.parametrize(
     ("primary_owner", "old_layout", "deleted", "kind"),
     [
-        ("absent", ("historical-root",), [HISTORICAL_ROOT_OWNER], "legacy"),
-        ("absent", ("jurisdiction",), [JURISDICTION_OWNER], "legacy"),
+        ("absent", ("historical-root",), [HISTORICAL_ROOT_OWNER], "old-layout"),
+        ("absent", ("jurisdiction",), [JURISDICTION_OWNER], "old-layout"),
         ("legacy", ("historical-root-stale",), [HISTORICAL_ROOT_OWNER], "legacy"),
         (
             "legacy",
@@ -836,25 +837,80 @@ def test_a_removed_number_without_an_equal_parameter_is_refused(tmp_path, monkey
     checkout = build_checkout(
         tmp_path, monkeypatch, values="      example_rate: 0.25\n"
     )
-    refused(checkout, monkeypatch, "differs from its parameter")
+    refused(checkout, monkeypatch, "differs from the latest version")
 
 
-def test_a_first_plural_path_that_does_not_resolve_is_refused(tmp_path, monkeypatch):
-    checkout = build_checkout(
+def plural_checkout(tmp_path, monkeypatch, first: str, **options):
+    """A module with a plural list whose rules cite the first listed path."""
+
+    return build_checkout(
         tmp_path,
         monkeypatch,
         citation_block=(
-            "    corpus_citation_paths:\n"
-            "      - us/statute/26/999999\n"
-            "      - us/statute/26/1\n"
+            f"    corpus_citation_paths:\n      - {first}\n      - us/statute/26/2\n"
         ),
+        rules=RULES
+        + "    metadata:\n      proof:\n        atoms:\n          - source:\n"
+        f"              corpus_citation_path: {first}\n",
+        **options,
     )
+
+
+@pytest.mark.parametrize("first", ["us/statute/26/999999", "us/statute/26/1/a"])
+def test_a_first_plural_path_without_an_exact_corpus_row_is_refused(
+    tmp_path, monkeypatch, first
+):
+    """No row at all, and a path that only the parent row ``26/1`` contains."""
+
+    checkout = plural_checkout(tmp_path, monkeypatch, first)
     before = repository_bytes(checkout.repo)
-    # The dry run needs no corpus; the signed install must resolve the primary.
+    # The dry run needs no corpus; the signed install must bind the primary.
     checkout.args.dry_run = False
     with pytest.raises(SystemExit, match="Cannot bind migrated citations"):
         cli.cmd_migrate_retired_source_metadata(checkout.args)
     assert repository_bytes(checkout.repo) == before
+
+
+@pytest.mark.parametrize("primary_owner", ["legacy", "absent"])
+def test_a_signed_plural_migration_binds_the_primary_to_its_exact_corpus_row(
+    tmp_path, monkeypatch, capsys, primary_owner
+):
+    """The whole signed path of a plural list on a module no generator owns."""
+
+    checkout = plural_checkout(
+        tmp_path, monkeypatch, "us/statute/26/1", primary_owner=primary_owner
+    )
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+    report = migrate(checkout, capsys)
+    receipt = json.loads((checkout.repo / report["receipt_path"]).read_bytes())
+    row = cli.resolve_local_corpus_source("us/statute/26/1", release)
+    assert receipt["corpus_binding"] == {
+        "release_name": release.name,
+        "release_content_sha256": release.content_sha256,
+        "release_selector_sha256": release.selector_sha256,
+        "primaries": [
+            {
+                "path": PRIMARY,
+                "corpus_citation_path": "us/statute/26/1",
+                "resolved_corpus_citation_path": "us/statute/26/1",
+                "record_id": row.row.record_id,
+                "source_sha256": row.stored_body_sha256,
+            }
+        ],
+    }
+    (primary,) = receipt["primaries"]
+    assert primary["rule_cited_paths"] == ["us/statute/26/1"]
+    assert guard(checkout, changed(report)) == []
+    # A receipt with another row for the primary is not the replayed one.
+    receipt_path = checkout.repo / report["receipt_path"]
+    receipt["corpus_binding"]["primaries"][0]["record_id"] = "another-row"
+    receipt_path.write_bytes(
+        cli.retired_source_metadata_canonical_bytes(receipt) + b"\n"
+    )
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    assert guard(checkout, changed(report))
 
 
 def test_a_path_outside_the_plan_cannot_join_the_transaction(

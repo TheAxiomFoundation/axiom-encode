@@ -124,6 +124,10 @@ LEGACY_OWNER_SCHEMA: Final = "axiom-encode/applied-rulespec/v1"
 OWNER_KIND_LEGACY: Final = "legacy"
 OWNER_KIND_ABSENT: Final = "absent"
 OWNER_KIND_MIGRATED: Final = "migrated"
+# No owner record at the canonical position; only stale records at old-layout
+# positions, which the migration deletes. Unlike ``legacy``, no record of this
+# kind is required to bind the current bytes of the module.
+OWNER_KIND_OLD_LAYOUT: Final = "old-layout"
 # Fields that state a lineage or a transaction of the signed v5 lane. A v1
 # manifest that carries one is not the plain historical owner this rule admits.
 _LEGACY_OWNER_FORBIDDEN_FIELDS: Final = (
