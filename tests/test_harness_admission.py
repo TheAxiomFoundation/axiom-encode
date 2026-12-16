@@ -844,11 +844,11 @@ HARNESS_RUN = {
 
 
 def test_switched_off_every_run_signs_in_the_reviewed_environment() -> None:
-    assert admission.signing_environment(**HARNESS_RUN) == "production-signing"
+    assert admission.signing_environment_name(**HARNESS_RUN) == "production-signing"
 
 
 def test_a_harness_run_signs_in_the_automatic_environment(opened) -> None:
-    assert admission.signing_environment(**HARNESS_RUN) == "apply-signing"
+    assert admission.signing_environment_name(**HARNESS_RUN) == "apply-signing"
     assert (
         admission.HARNESS_SIGNING_ENVIRONMENT != admission.REVIEWED_SIGNING_ENVIRONMENT
     )
@@ -875,7 +875,8 @@ def test_a_harness_run_signs_in_the_automatic_environment(opened) -> None:
 )
 def test_every_other_run_signs_in_the_reviewed_environment(opened, change) -> None:
     assert (
-        admission.signing_environment(**(HARNESS_RUN | change)) == "production-signing"
+        admission.signing_environment_name(**(HARNESS_RUN | change))
+        == "production-signing"
     )
 
 

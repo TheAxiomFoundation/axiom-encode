@@ -750,7 +750,7 @@ REVIEWED_SIGNING_ENVIRONMENT: Final = "production-signing"
 HARNESS_SIGNING_ENVIRONMENT: Final = "apply-signing"
 
 
-def signing_environment(
+def signing_environment_name(
     *, actor: object, run_attempt: object, queue_id: object, promotion: object
 ) -> str:
     """The environment of one signing run: the reviewed one unless all hold.

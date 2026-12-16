@@ -415,7 +415,7 @@ review-fix cycle.
    (`auto_promotion_facts.py`), the `harness` admission basis in
    `reviewed_pr_admission.py` behind its own switch
    (`HARNESS_ADMISSION_ENABLED`), and the rule that names the environment of
-   a run (`signing_environment`, a pure function with no caller). The
+   a run (`signing_environment_name`, a pure function with no caller). The
    admission is a signing-lane file: the merge closes signing until the next
    version bump, so it is planned with one. With the switch off the
    admission gives the same results, the same refusals and the same reads as
@@ -427,7 +427,7 @@ review-fix cycle.
    (`auto_promotion_admission.py`: `decide` and `status_unchanged`) as
    `harness_gate`. Without it the `harness` basis refuses.
 4. The dispatcher workflow and script, and the wiring of the signing
-   workflow: a job with no secret that calls `signing_environment` and gives
+   workflow: a job with no secret that calls `signing_environment_name` and gives
    the name to the signing job; the callers of the admission supply the
    `HarnessContext` (encoder head covered by a bump, signing version, earlier
    automatic runs for the head). Three things pin the literal
@@ -467,7 +467,7 @@ review-fix cycle.
      version bump.
    - `HarnessContext` must be the class of the loaded admission module, not
      the class of the package: another class is read as no context.
-   - `signing_environment` takes the run attempt as an integer;
+   - `signing_environment_name` takes the run attempt as an integer;
      `github.run_attempt` is text in a workflow expression.
    - The bot as actor carries no trust. Any account with write access can
      push a branch workflow that dispatches the signing workflow on `main`
