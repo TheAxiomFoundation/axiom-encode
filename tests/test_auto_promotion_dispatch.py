@@ -35,7 +35,7 @@ STATUSES = f"{ROOT}/commits/{HEAD}/statuses?per_page=100"
 RUNS = (
     "/repos/TheAxiomFoundation/axiom-encode/actions/workflows/"
     "targeted-signed-reencode.yml/runs?actor=github-actions%5Bbot%5D"
-    f"&event=workflow_dispatch&created=%3E%3D{SINCE}&per_page=100"
+    f"&event=workflow_dispatch&created=%3E%3D{SINCE}&per_page=100&page=1"
 )
 TOOLCHAIN = f"{ROOT}/contents/.axiom/workflow-toolchain.toml?ref={HEAD}"
 TOML = (
@@ -163,6 +163,15 @@ def test_the_workflow_has_no_schedule_and_runs_on_main_only() -> None:
     assert "permissions:\n  actions: write\n  contents: read\n" in text
     assert "secrets." not in text
     assert "default: true" in text  # a manual run is a dry run unless told
+    # Only a manual run can be a dry run: a scheduled pass has no inputs.
+    assert (
+        'if [ "$EVENT" = workflow_dispatch ] && [ "$DRY_RUN" != false ]; then' in text
+    )
+    # The token is in the environment of the pass alone, not of the install.
+    assert text.count("github.token") == 1
+    install, one_pass = text.split("- name: One pass")
+    assert "uv sync --locked" in install and "GH_TOKEN" not in install
+    assert "uv " not in one_pass
     for line in text.splitlines():
         if "uses:" in line:
             assert re.search(r"@[0-9a-f]{40} # v", line), line
@@ -268,7 +277,7 @@ def test_a_failed_read_of_a_candidate_never_dispatches(
     assert sent == [] and outcome.dispatched is None
 
 
-def test_an_earlier_automatic_run_refuses(opened_dispatcher, live) -> None:
+def test_an_earlier_automatic_run_skips_the_candidate(opened_dispatcher, live) -> None:
     live[RUNS] = {
         "total_count": 1,
         "workflow_runs": [
@@ -281,6 +290,7 @@ def test_an_earlier_automatic_run_refuses(opened_dispatcher, live) -> None:
     outcome, _seen, sent = run(live)
     assert sent == []
     assert "already started for this head" in outcome.notes[0]
+    assert world.QUEUE not in _seen  # the gate was not asked
 
 
 def test_a_run_of_another_citation_does_not_count(opened_dispatcher, live) -> None:
@@ -303,7 +313,7 @@ def test_a_status_of_a_stranger_gives_no_candidate(opened_dispatcher, live) -> N
     ]
     outcome, seen, sent = run(live)
     assert sent == [] and RUNS not in seen
-    assert "no status of an enrolled publisher" in outcome.notes[0]
+    assert "no passed review status" in outcome.notes[0]
 
 
 def test_the_gate_decides_not_the_dispatcher(opened_dispatcher, live) -> None:
@@ -352,6 +362,12 @@ def test_candidates_are_the_oldest_ready_pull_requests_of_the_repository() -> No
         pull(7, head=fork),
         pull(8, base={"ref": "dev", "repo": {"full_name": REPOSITORY}}),
         pull(True),
+        pull(0),
+        pull(-2),
+        pull(12, base={"ref": "main", "repo": {"full_name": "fork/rulespec-us"}}),
+        pull(
+            13, head={"sha": "a" * 40, "ref": "a b", "repo": {"full_name": REPOSITORY}}
+        ),
         pull(10, head={"sha": "A" * 40, "ref": "b", "repo": {"full_name": REPOSITORY}}),
         pull(
             11,
@@ -370,8 +386,6 @@ def test_a_pass_asks_the_gate_about_a_bounded_number(opened_dispatcher, live) ->
     refused = dict(live[world.PR], draft=False)
     skipped = [pull(n) for n in range(1, 4)]
     live[PULLS] = skipped + [dict(refused, number=42)] * (dispatcher.MAX_INSPECTED + 3)
-    for n in range(1, 4):
-        live[f"{ROOT}/pulls/{n}/files?per_page=100"] = []
     live[world.QUEUE] = [{"ref": "refs/heads/gh-readonly-queue/main/pr-1"}]
     outcome, _seen, sent = run(live)
     assert sent == []
@@ -407,33 +421,94 @@ def test_single_unit(record) -> None:  # noqa: F811
 
 
 def test_prior_dispatches_counts_or_is_unread() -> None:
-    def runs(*titles: str, **changes: object) -> dict:
-        listed = [{"display_title": t, "created_at": SINCE} for t in titles]
-        return {"total_count": len(listed), "workflow_runs": listed} | changes
+    def runs(*titles: str) -> list:
+        return [{"display_title": t, "created_at": SINCE} for t in titles]
 
     count = dispatcher.prior_dispatches
     assert count(runs(), "c/1", SINCE) == 0
     assert count(runs("x [a] c/1", "x [a] c/1", "x [a] c/12"), "c/1", SINCE) == 2
-    assert count(runs("x c/1", total_count=2), "c/1", SINCE) is None
-    assert count(runs("x c/1", total_count=True), "c/1", SINCE) is None
-    assert count({"workflow_runs": []}, "c/1", SINCE) is None
     assert count(None, "c/1", SINCE) is None
+    assert count({"workflow_runs": []}, "c/1", SINCE) is None
     assert count(runs(), "c/1", None) is None
     assert count(runs(), "c/1", "2026-12-01") is None
-    full = runs(*["x"] * dispatcher.PER_PAGE)
-    assert count(full, "c/1", SINCE) is None
-    bad = {
-        "total_count": 1,
-        "workflow_runs": [{"display_title": 1, "created_at": SINCE}],
-    }
-    assert count(bad, "c/1", SINCE) is None
-    early = {
-        "total_count": 1,
-        "workflow_runs": [
-            {"display_title": "x c/1", "created_at": "2026-11-30T00:00:00Z"}
-        ],
-    }
+    assert count([{"display_title": 1, "created_at": SINCE}], "c/1", SINCE) is None
+    assert count([{"display_title": "x c/1", "created_at": 5}], "c/1", SINCE) is None
+    assert (
+        count([{"display_title": "x c/1", "created_at": "soon"}], "c/1", SINCE) is None
+    )
+    early = [{"display_title": "x c/1", "created_at": "2026-11-30T00:00:00Z"}]
     assert count(early, "c/1", SINCE) == 0
+
+
+def test_the_run_list_is_read_in_bounded_pages() -> None:
+    def pages(*sizes: int, total: object = None) -> tuple[dict, list]:
+        seen: list[str] = []
+        count = sum(sizes) if total is None else total
+        state = {
+            RUNS.removesuffix("&page=1") + f"&page={n}": {
+                "total_count": count,
+                "workflow_runs": [{"n": n}] * size,
+            }
+            for n, size in enumerate(sizes, 1)
+        }
+
+        def fetch(path: str) -> object:
+            seen.append(path)
+            return state[path]
+
+        return fetch, seen
+
+    fetch, seen = pages(100, 100, 7)
+    assert len(dispatcher.read_runs(fetch, SINCE)) == 207 and len(seen) == 3
+    fetch, seen = pages(0)
+    assert dispatcher.read_runs(fetch, SINCE) == []
+    fetch, _ = pages(100, 100, 100, 100, 100, 1)
+    assert dispatcher.read_runs(fetch, SINCE) is None
+    fetch, _ = pages(100, 3, total=500)
+    assert dispatcher.read_runs(fetch, SINCE) is None
+    fetch, _ = pages(3, total=True)
+    assert dispatcher.read_runs(fetch, SINCE) is None
+    assert dispatcher.read_runs(lambda _p: {"total_count": 0}, SINCE) is None
+    assert dispatcher.read_runs(lambda _p: [], SINCE) is None
+
+
+def test_an_unread_run_list_skips_the_candidate(opened_dispatcher, live) -> None:
+    live[RUNS] = {"total_count": 9, "workflow_runs": []}
+    outcome, seen, sent = run(live)
+    assert sent == [] and world.QUEUE not in seen
+    assert "were not read" in outcome.notes[0]
+
+
+def test_a_candidate_off_the_main_head_is_skipped_unread(
+    opened_dispatcher, live
+) -> None:
+    live[world.ROOT + "/git/ref/heads/main"] = {"object": {"sha": "f" * 40}}
+    outcome, seen, sent = run(live)
+    assert sent == [] and FILES not in seen
+    assert outcome.notes == (f"#42 {HEAD[:12]}: not on the current main head",)
+    del live[world.ROOT + "/git/ref/heads/main"]
+    outcome, seen, sent = run(live)
+    assert sent == [] and "main head was not read" in outcome.notes[0]
+    live[world.ROOT + "/git/ref/heads/main"] = {"object": {}}
+    assert run(live)[2] == []
+
+
+def test_skipped_candidates_do_not_hold_the_lane(opened_dispatcher, live) -> None:
+    """Old candidates that can never pass do not use up the gate's bound."""
+    good = live[world.PR]
+    failed = "c" * 40
+    live[f"{ROOT}/pulls/7/files?per_page=100"] = live[FILES]
+    live[f"{ROOT}/commits/{failed}/statuses?per_page=100"] = [
+        dict(live[STATUSES][0], state="failure")
+    ]
+    stale = [
+        dict(good, number=n, base=dict(good["base"], sha="9" * 40)) for n in range(1, 7)
+    ]
+    failing = dict(good, number=7, head=dict(good["head"], sha=failed))
+    live[PULLS] = stale + [failing, good]
+    outcome, _seen, sent = run(live)
+    assert len(sent) == 1 and sent[0]["rulespec_ref"] == HEAD
+    assert len(outcome.notes) == 8
 
 
 def test_first_trusted_status_time(opened_dispatcher) -> None:
@@ -446,6 +521,7 @@ def test_first_trusted_status_time(opened_dispatcher) -> None:
                 "type": "User",
             },
             "created_at": created,
+            "state": "success",
         } | changes
 
     first = dispatcher.first_trusted_status_time
@@ -460,6 +536,8 @@ def test_first_trusted_status_time(opened_dispatcher) -> None:
     for creator in (stranger, renamed, bot, None):
         assert first([status(SINCE, creator=creator)]) is None
     assert first([status(SINCE)] * dispatcher.PER_PAGE) is None
+    assert first([status(SINCE, state="failure")]) is None
+    assert first([status(SINCE), status(later, state="pending")]) is None
 
 
 def test_toolchain_pins() -> None:
@@ -469,6 +547,8 @@ def test_toolchain_pins() -> None:
     assert dispatcher.toolchain_pins(b"[workflow_toolchain]\n") is None
     short = TOML.replace(CORPUS.encode(), b"1" * 39)
     assert dispatcher.toolchain_pins(short) is None
+    branch = TOML.replace(ENGINE.encode(), b"main")
+    assert dispatcher.toolchain_pins(branch) is None
 
 
 def test_dispatch_inputs_refuse_another_repository() -> None:

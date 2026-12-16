@@ -46,14 +46,25 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
 
-      - name: One pass
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ inputs.dry_run }}
+      # No token in this step: it downloads and builds packages.
+      - name: Install the locked environment
         run: |
           set -euo pipefail
           uv python install 3.13
           uv sync --locked --python 3.13
+
+      - name: One pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          # A manual run is a dry run unless it says otherwise. Any other
+          # event (a schedule, once the activation change adds one) is a real
+          # pass: it has no inputs.
           args=()
-          if [ "$DRY_RUN" != false ]; then args+=(--dry-run); fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$DRY_RUN" != false ]; then
+            args+=(--dry-run)
+          fi
           .venv/bin/python scripts/auto_promotion_dispatcher.py "${args[@]}"

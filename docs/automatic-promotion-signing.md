@@ -300,13 +300,14 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   stops at a fixed number of pages and refuses beyond it.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
-  pass reads one list of pull requests, then for each candidate its files and
-  its statuses (2 reads; a pull request that is not one new unit with a
-  trusted status ends there), then the list of earlier bot runs, the facts
-  of the gate (`7 + 2k`) and the toolchain pins: 13 reads for a candidate of
-  one unit. It asks the gate about at most five candidates, looks at no more
-  than 30 pull requests and dispatches at most one: at most 126 reads a
-  pass. The plan is a pass every 30 minutes; the workflow has no schedule
+  pass reads one list of pull requests and the `main` head, then for each
+  pull request on that head its files and its statuses (2 reads; one that
+  is not one new unit with a passed trusted status ends there), then the
+  list of earlier bot runs (1 to 5 pages; an earlier run ends there), the
+  facts of the gate (`7 + 2k` with one page for each list) and the toolchain
+  pins: about 13 reads for a candidate of one unit. It asks the gate about
+  at most five candidates, looks at no more than 30 pull requests and
+  dispatches at most one: about 120 reads a pass in the normal worst case. The plan is a pass every 30 minutes; the workflow has no schedule
   until the activation change adds one.
 - Only one candidate can be signed for one `main` head, because the admission
   requires the current head. A landing moves `main`; every other candidate
@@ -404,10 +405,13 @@ data decides whether step 4 is needed.
 The question: which part of the path from a candidate to a landed module
 does this lane shorten, and by how much.
 
-**Measured, in the batches of 14 and 15 December (owner-dispatch basis).**
-63 signed runs (22 and 41), in groups of four units; about 22 minutes for a
-group, so about 5.5 minutes of signing for a unit. 4 of the 63 runs (6%)
-failed on the anonymous GitHub rate limit.
+**Reported for the batches of 14 and 15 December (owner-dispatch basis).**
+63 signed runs (22 and 41); about 22 minutes for a group of four; 4 of the
+63 runs (6%) failed on the anonymous GitHub rate limit. The numbers below
+read a run as one unit and a group as four runs signed together, so about
+5.5 minutes of signing for a unit. To confirm with the batch owner: if a
+run held four units, every unit count below is four times larger and the
+comparison between the two lanes stays the same.
 
 **Not measured.** The wait for a person in those batches (from a candidate
 that is ready to its dispatch, and from the start of a run to the approval
@@ -439,7 +443,7 @@ there, at 2 units an hour at most.
 1. Groups in the harness basis. Today `HARNESS_MAX_UNITS = 1` because of the
    read budget (`51 + 8k`). Steps 1 and 2 of the read-budget recommendation
    remove the term in `k`; a group of six then signs in one run.
-2. The rate-limit failures. 4 of 63 runs is one lost group in each 16. A
+2. The rate-limit failures: 4 of 63 runs, about one in each 16. A
    harness run has one read to spare where an owner run has 22, so the same
    fix (the bounded retry, then fewer reads) is a precondition here and a
    gain for the owner lane now.
@@ -493,8 +497,11 @@ review-fix cycle.
    unless that switch, the gate's and the admission's are all on. It changes
    no signing-lane file, so its merge does not close signing. Its count of
    earlier automatic runs is the bot runs of the signing workflow for the
-   citation since the first trusted status of the head: too high at most,
-   and a count that a branch workflow can raise (denial only).
+   citation since the first trusted status of the head. A branch workflow
+   can raise it (denial only). An account with write access can lower it by
+   deleting a run; the pass then starts one more run, which admits nothing
+   by itself. The signing side must keep its own count, and that count must
+   leave out the run that asks.
 5. The wiring of the signing
    workflow: a job with no secret that calls `signing_environment_name` and gives
    the name to the signing job; the callers of the admission supply the
