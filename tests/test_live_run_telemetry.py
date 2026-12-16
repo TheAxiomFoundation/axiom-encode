@@ -1778,7 +1778,9 @@ def _promotion_checkout(tmp_path):
     repo = tmp_path / "rulespec-us"
     rule = repo / "us/statutes/7/2015/f.yaml"
     rule.parent.mkdir(parents=True)
-    rule.write_text("format: rulespec/v1\nrules: []\n")
+    # One rule: a module that encodes nothing is a non_computational unit,
+    # which promotion refuses at admission.
+    rule.write_text("format: rulespec/v1\nrules:\n  - name: probe_value\n")
     companion = rule.with_name("f.test.yaml")
     companion.write_text("[]\n")
     for command in (
