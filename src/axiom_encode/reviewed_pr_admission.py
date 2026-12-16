@@ -205,12 +205,13 @@ _ONE_MOMENT_MAX_PASSES: Final = 3
 # are kept in one place for the whole process: this file can be loaded more
 # than once (as the package module and by path), and every copy must see the
 # same count and the same open decision.
-_reset_waits = sys.modules.setdefault(
+# The holder is an attribute of ``sys``, not an entry of ``sys.modules``: the
+# guard bundle must load no module outside the standard library and this
+# package, and a registered holder module would be one.
+_reset_waits = sys.__dict__.setdefault(
     "_axiom_encode_admission_reset_waits",
-    types.ModuleType("_axiom_encode_admission_reset_waits"),
+    types.SimpleNamespace(started=0, thread=None),
 )
-_reset_waits.__dict__.setdefault("started", 0)
-_reset_waits.__dict__.setdefault("thread", None)
 # True only while a decision of THIS loaded copy is reading: only the copy
 # that will catch ``_ReadsRestart`` may wait and raise it.
 _decision_open = False
