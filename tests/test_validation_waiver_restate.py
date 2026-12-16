@@ -15,6 +15,7 @@ from axiom_encode.validation_waiver_restate import (
     EXIT_REFUSED,
     TRANSFORMS_SCHEMA,
     RestateRefused,
+    deleted_text_document,
     fingerprint_canonical_outcome,
     load_audit_records,
     parse_transforms,
@@ -35,7 +36,7 @@ OTHER = "Source scope mismatch: rule `a` cites `src/b`."
 TRANSFORM = {
     "name": "excerpt-hint",
     "reference": "the change that appended the excerpt hint",
-    "applies_to": "^Proof source evidence not found: ",
+    "applies_to": "Proof source evidence not found: ",
     "delete": r" The excerpt must be an exact span of `[^`]*` that states what it proves\.$",
 }
 
@@ -169,6 +170,7 @@ def test_a_record_with_one_removed_finding_is_not_restated():
     plan, out = _run(ledger, [_record("us/statutes/a.yaml", old, [OLD_A + HINT])])
 
     assert not plan.restated and out == ledger and len(plan.left) == 1
+    assert "added, removed or" in plan.left[0][1]
 
 
 def test_a_finding_changed_in_undeclared_text_is_not_restated():
@@ -178,6 +180,7 @@ def test_a_finding_changed_in_undeclared_text_is_not_restated():
     plan, out = _run(ledger, [_record("us/statutes/a.yaml", old, [changed])])
 
     assert not plan.restated and out == ledger and len(plan.left) == 1
+    assert "added, removed or" in plan.left[0][1]
 
 
 def test_a_drift_without_declared_text_is_left():
@@ -235,8 +238,9 @@ def test_a_transform_that_deletes_a_whole_message_refuses_the_run():
     "change, message",
     [
         ({"delete": "x*"}, "empty string"),
-        ({"applies_to": ".*"}, "every message"),
+        ({"applies_to": "  "}, "literal text"),
         ({"delete": "("}, "not a regular expression"),
+        ({"multiline": "yes"}, "exactly the keys"),
         ({"name": "Bad Name"}, "invalid or repeated"),
         ({"reference": " "}, "reference must name"),
         ({"replace": "new words"}, "exactly the keys"),
@@ -433,13 +437,13 @@ def test_a_transform_is_judged_on_the_measured_message_not_on_a_reduced_one():
     first = {
         "name": "one",
         "reference": "r",
-        "applies_to": "^Wrapper: ",
+        "applies_to": "Wrapper: ",
         "delete": "^Wrapper: ",
     }
     second = {
         "name": "two",
         "reference": "r",
-        "applies_to": "^Target: ",
+        "applies_to": "Target: ",
         "delete": "!$",
     }
     old = _fp(["Target: bad"])
@@ -475,7 +479,12 @@ def test_retiring_every_entry_is_refused():
 
 
 def _cli(
-    monkeypatch, tmp_path: Path, ledger: bytes, records: list[dict], transforms: bytes
+    monkeypatch,
+    tmp_path: Path,
+    ledger: bytes,
+    records: list[dict],
+    transforms: bytes,
+    extra: list[str] | None = None,
 ):
     reports = tmp_path / "reports"
     reports.mkdir()
@@ -507,6 +516,9 @@ def _cli(
             str(tmp_path / "out.yaml"),
             "--summary",
             str(tmp_path / "summary.md"),
+            "--deleted-text",
+            str(tmp_path / "deleted.json"),
+            *(extra or []),
         ],
     )
     with pytest.raises(SystemExit) as raised:
@@ -556,7 +568,7 @@ def test_cli_exits_zero_when_every_drift_is_proven(monkeypatch, tmp_path, capsys
 
 def test_cli_refusal_writes_nothing(monkeypatch, tmp_path, capsys):
     old = _fp([OLD_A])
-    wide = dict(TRANSFORM, applies_to="^Source scope mismatch")
+    wide = dict(TRANSFORM, applies_to="Source scope mismatch")
     code = _cli(
         monkeypatch,
         tmp_path,
@@ -598,6 +610,8 @@ def test_cli_refuses_an_output_path_that_is_an_audit_report(
             str(report),
             "--summary",
             str(tmp_path / "summary.md"),
+            "--deleted-text",
+            str(tmp_path / "deleted.json"),
         ],
     )
     with pytest.raises(SystemExit) as raised:
@@ -661,7 +675,7 @@ def test_a_transform_that_matches_the_companion_path_refuses_the_run():
     declared = {
         "name": "yaml-suffix",
         "reference": "r",
-        "applies_to": "^Bad input ",
+        "applies_to": "Bad input ",
         "delete": "\\.yaml$",
     }
     old = _fp(["Bad input x"])
@@ -761,6 +775,8 @@ def test_cli_refuses_an_output_that_is_a_run_identity_or_a_hard_link_to_the_ledg
                 str(out_ledger),
                 "--summary",
                 str(summary),
+                "--deleted-text",
+                str(tmp_path / "deleted.json"),
             ],
         )
         with pytest.raises(SystemExit) as raised:
@@ -769,3 +785,270 @@ def test_cli_refuses_an_output_that_is_a_run_identity_or_a_hard_link_to_the_ledg
         assert "also an input" in capsys.readouterr().err
     assert json.loads(identity.read_text())["run_id"] == "7"
     assert ledger.read_bytes() == _ledger(_entry("us/statutes/a.yaml", old))
+
+
+# --- review round by a fresh reviewer ---------------------------------------
+
+
+def test_every_deleted_text_is_recorded_so_a_wide_delete_is_visible():
+    """A declaration can be too wide; the deleted text itself is the evidence."""
+    wide = dict(TRANSFORM, name="also", delete="; also .*$")
+    old = _fp([OLD_A])
+    measured = OLD_A + "; also rule `q` is unsupported"
+    plan, _ = _run(
+        _ledger(_entry("us/statutes/a.yaml", old)),
+        [_record("us/statutes/a.yaml", old, [measured])],
+        _transforms(wide),
+    )
+    assert plan.deleted_text == {"also": {"; also rule `q` is unsupported": 1}}
+    document = json.loads(deleted_text_document(plan))
+    assert document["transforms"]["also"] == [
+        {"text": "; also rule `q` is unsupported", "restated_records": 1}
+    ]
+
+
+def test_a_deletion_with_a_line_break_needs_the_multiline_declaration():
+    old = _fp([OLD_A])
+    measured = (
+        OLD_A
+        + " The excerpt must be an exact span of `x\ny` that states what it proves."
+    )
+    ledger = _ledger(_entry("us/statutes/a.yaml", old))
+    record = _record("us/statutes/a.yaml", old, [measured])
+    spanning = dict(
+        TRANSFORM,
+        delete=r" The excerpt must be an exact span of `[^`]*` that states what it proves\.$",
+    )
+    with pytest.raises(RestateRefused, match="line break"):
+        _run(ledger, [record], _transforms(spanning))
+    plan, _ = _run(ledger, [record], _transforms(dict(spanning, multiline=True)))
+    assert len(plan.restated) == 1
+    dotted = dict(TRANSFORM, delete=" The excerpt .*$")
+    plan, _ = _run(ledger, [record], _transforms(dotted))
+    # Without multiline "." stops at the line break: no end match, no restate.
+    assert not plan.restated and len(plan.left) == 1
+
+
+def test_applies_to_is_a_literal_prefix_not_a_pattern():
+    old = _fp([OLD_A])
+    measured = OLD_A + "; also rule `q` is unsupported"
+    for prefix in ("(?s).", ".*", "^Proof source evidence not found: "):
+        declared = dict(TRANSFORM, applies_to=prefix, delete="; also .*$")
+        with pytest.raises(RestateRefused, match="outside its declared family"):
+            _run(
+                _ledger(_entry("us/statutes/a.yaml", old)),
+                [_record("us/statutes/a.yaml", old, [measured])],
+                _transforms(declared),
+            )
+
+
+def test_an_approved_text_that_already_carries_the_suffix():
+    approved = OLD_A + HINT
+    old = _fp([approved])
+    ledger = _ledger(_entry("us/statutes/a.yaml", old))
+    plan, _ = _run(ledger, [_record("us/statutes/a.yaml", old, [approved])])
+    assert plan.same == ("us/statutes/a.yaml",) and not plan.restated
+    plan, _ = _run(ledger, [_record("us/statutes/a.yaml", old, [approved + HINT])])
+    assert len(plan.restated) == 1 and plan.deleted_text["excerpt-hint"] == {HINT: 1}
+
+
+def test_outcome_shape_and_pass_state_are_checked_before_any_restate():
+    old = _fp([OLD_A])
+    ledger = _ledger(_entry("us/statutes/a.yaml", old))
+
+    extra = _record("us/statutes/a.yaml", old, [OLD_A + HINT])
+    extra["outcome"]["validate"]["validators"]["ci"]["note"] = "x"
+    extra["fingerprint"] = fingerprint_canonical_outcome(extra["outcome"])
+    with pytest.raises(RestateRefused, match="validator ci of the report outcome"):
+        _run(ledger, [extra])
+
+    failing_flag = dict(_record("us/statutes/a.yaml", old, []), passed=False)
+    with pytest.raises(RestateRefused, match="passed flag contradicts"):
+        _run(ledger, [failing_flag])
+
+    for change in ({"cases": 3}, {"passed": False}):
+        record = _record("us/statutes/a.yaml", old, [OLD_A + HINT])
+        record["outcome"]["companion"].update(change)
+        record["fingerprint"] = fingerprint_canonical_outcome(record["outcome"])
+        plan, out = _run(ledger, [record])
+        assert not plan.restated and out == ledger
+        assert "added, removed or" in plan.left[0][1]
+
+
+def _legs(tmp_path: Path, identities: list[dict | None], keys=("k0", "k1")):
+    old = _fp([OLD_A])
+    files = []
+    for index, identity in enumerate(identities):
+        files.append(
+            _report(
+                tmp_path,
+                f"leg-{index}/audit.json",
+                [_record(f"us/statutes/{'ab'[index]}.yaml", old, [OLD_A])],
+                partition=dict(_part(index), key=keys[index]),
+            )
+        )
+        if identity is not None:
+            (tmp_path / f"leg-{index}/run-identity.json").write_text(
+                json.dumps(identity)
+            )
+    return files
+
+
+def _identity(**change) -> dict:
+    base = {"repository": "o/r", "run_id": "7", "head_sha": "a" * 40}
+    return base | change
+
+
+def test_run_identity_binding(tmp_path):
+    run: dict = {}
+    files = _legs(
+        tmp_path / "ok",
+        [
+            _identity(run_attempt="1", shard="k0"),
+            _identity(run_attempt="2", shard="k1"),
+        ],
+    )
+    assert len(load_audit_records(files, run)) == 2
+    # A re-run of some legs gives mixed attempts: accepted and reported.
+    assert run == {"identity": _identity(), "attempts": ["1", "2"]}
+
+    cases = {
+        "one-only": ([_identity(), None], "not of one audit run"),
+        "wrong-shard": (
+            [_identity(shard="k1"), _identity(shard="k1")],
+            "names shard k1",
+        ),
+        "other-head": (
+            [_identity(), _identity(head_sha="b" * 40)],
+            "not of one audit run",
+        ),
+        "other-tested-commit": (
+            [_identity(github_sha="1" * 40), _identity(github_sha="2" * 40)],
+            "not of one audit run",
+        ),
+        "verifier-in-one": (
+            [_identity(verifier_ref="v"), _identity()],
+            "not of one audit run",
+        ),
+        "not-strings": ([_identity(run_id=7), _identity()], "is not a run identity"),
+    }
+    for name, (identities, message) in cases.items():
+        with pytest.raises(RestateRefused, match=message):
+            load_audit_records(_legs(tmp_path / name, identities))
+
+
+def test_a_partition_key_that_is_not_text_is_a_refusal_not_a_crash(tmp_path):
+    old = _fp([OLD_A])
+    record = _record("us/statutes/a.yaml", old, [OLD_A])
+    for key in (["k"], {"k": 1}, None, 3):
+        file = _report(
+            tmp_path, "p.json", [record], partition=dict(_part(0, 1, 1), key=key)
+        )
+        with pytest.raises(RestateRefused, match="partition record is malformed"):
+            load_audit_records([file])
+
+
+def test_the_real_audit_report_is_what_the_restate_reads(tmp_path, capsys):
+    """Contract: the report `validation-waivers audit --json` prints loads here."""
+    from unittest.mock import patch
+
+    from axiom_encode.validation_waiver_restate import plan_restate
+    from tests.test_validation_waiver_audit_cli import (
+        _audit_args,
+        _bound_corpus,
+        _metadata,
+        _waiver_set,
+    )
+    from tests.test_validation_waiver_audit_cli import _entry as audit_entry
+
+    old = _fp([OLD_A])
+    measured = _record("m.yaml", old, [OLD_A + HINT])
+    root = tmp_path / "rulespec-us"
+    root.mkdir()
+    (root / "known-validation-gaps.yaml").write_text("validate_failures: {}\n")
+    (root / "m.yaml").write_text("format: rulespec/v1\n")
+    base_file = tmp_path / "base.yaml"
+    base_file.write_text("validate_failures: {}\n")
+    changed = tmp_path / "changed.txt"
+    changed.write_text("known-validation-gaps.yaml\n")
+    ledger = _waiver_set({"m.yaml": audit_entry("m.yaml", active=_metadata(old))})
+    executed = [
+        {
+            "path": "m.yaml",
+            "passed": False,
+            "fingerprint": measured["fingerprint"],
+            "outcome": measured["outcome"],
+        }
+    ]
+    with (
+        patch.object(
+            cli._validation_waivers,
+            "load_validation_waivers",
+            side_effect=[ledger, ledger],
+        ),
+        patch.object(
+            cli._validation_waivers, "protected_base_transition_issues", return_value=()
+        ),
+        patch.object(
+            cli, "_fingerprint_validation_waiver_modules", return_value=executed
+        ),
+    ):
+        exit_code = cli._cmd_validation_waivers_audit(
+            _audit_args(root, base_file, changed, _bound_corpus(tmp_path, root))
+        )
+    assert exit_code == 1  # the audit reports the drift
+    report_file = tmp_path / "audit.json"
+    report_file.write_text(capsys.readouterr().out)
+
+    records = load_audit_records([report_file])
+    plan = plan_restate(ledger, records, parse_transforms(_transforms()))
+    assert [(item.path, item.old, item.new) for item in plan.restated] == [
+        ("m.yaml", old, measured["fingerprint"])
+    ]
+
+
+def test_cli_writes_input_digests_run_identity_and_the_deleted_text_file(
+    monkeypatch, tmp_path, capsys
+):
+    old = _fp([OLD_A])
+    ledger = _ledger(_entry("us/statutes/a.yaml", old))
+    code = _cli(
+        monkeypatch,
+        tmp_path,
+        ledger,
+        [_record("us/statutes/a.yaml", old, [OLD_A + HINT])],
+        _transforms(),
+    )
+    assert code == EXIT_PROVEN
+    summary = (tmp_path / "summary.md").read_text()
+    deleted = (tmp_path / "deleted.json").read_bytes()
+    for digest in (
+        hashlib.sha256(ledger).hexdigest(),
+        hashlib.sha256(_transforms()).hexdigest(),
+        hashlib.sha256(deleted).hexdigest(),
+    ):
+        assert digest in summary
+    assert "- run run_id: `7`" in summary and "axiom-encode version" in summary
+    assert json.loads(deleted)["transforms"]["excerpt-hint"] == [
+        {"text": HINT, "restated_records": 1}
+    ]
+    assert not list(tmp_path.glob(".*.tmp"))
+    assert json.loads(capsys.readouterr().out)["run_identity"]["run_id"] == "7"
+
+
+def test_cli_refuses_reports_of_an_unexpected_run(monkeypatch, tmp_path, capsys):
+    old = _fp([OLD_A])
+    code = _cli(
+        monkeypatch,
+        tmp_path,
+        _ledger(_entry("us/statutes/a.yaml", old)),
+        [_record("us/statutes/a.yaml", old, [OLD_A + HINT])],
+        _transforms(),
+        extra=["--expect-run-id", "8"],
+    )
+    assert code == EXIT_REFUSED
+    assert "expected run id" in capsys.readouterr().err
+    assert (
+        not (tmp_path / "out.yaml").exists()
+        and not (tmp_path / "deleted.json").exists()
+    )

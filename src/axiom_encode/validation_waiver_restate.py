@@ -1,4 +1,4 @@
-"""Restate waiver fingerprints after a verifier change that only added text.
+"""Restate waiver fingerprints after a verifier change that only appended text.
 
 A validation waiver fingerprint (``rulespec-validation-failure/v1``) hashes the
 full text of each finding. When a new verifier version appends a sentence to a
@@ -6,24 +6,38 @@ finding message, every waived module that shows that finding gets a new
 fingerprint, although its failure is the same failure. A verifier switch may
 restate such fingerprints (``verifier_restate_transition_issues``), and the
 audit of that switch then checks each restated value against what the running
-verifier observes. This command prepares that restate and proves, record by
+verifier observes. This command prepares that restate and shows, record by
 record, that nothing but declared text changed.
+
+It is a preparation tool, not a gate. The gate is the audit of the ledger
+change in CI (``validation-waivers audit --verifier-restate``), which measures
+every restated fingerprint and every removed module again. That audit accepts
+any fingerprint that equals the current failure, so a ledger edited by hand
+after this command ran also passes it. What this command adds is evidence for
+the reviewer of the ledger change: the proof summary and the deleted-text file
+name the exact input bytes, and a rerun on those bytes must give the same
+ledger digest. With crafted reports the command can restate only "approved
+failure plus a declared suffix", and a crafted pass only retires an entry
+whose module CI then requires to pass.
 
 Input:
 
 * the reports of ``validation-waivers audit --json`` that the new verifier
-  wrote against the protected-base ledger (one file for each audit partition);
+  wrote, one for each audit partition. The audit's expected fingerprints come
+  from the ledger of the commit the run tested;
 * that ledger;
 * a file of declared text transforms.
 
-A transform names one family of finding messages (``applies_to``, a regular
-expression matched at the start of a message) and the text the new verifier
+A transform names one family of finding messages (``applies_to``, the literal
+text every message of the family starts with) and the text the new verifier
 appends to it (``delete``, a regular expression). A transform can only delete
 one piece of text at the END of a message of its family, judged on the
-message as the verifier wrote it; at most one transform may touch a message.
-It writes no words. A declaration can still be wrong (a ``delete`` that eats
-identifying text at the end of a message), so every declaration is printed in
-the proof summary and is part of what a reviewer approves.
+message as the verifier wrote it, without a line break unless it declares
+``multiline``; at most one transform may touch a message. It writes no words.
+A declaration can still be wrong (a ``delete`` wide enough to eat a second
+finding appended to a message), so every declaration is printed in the proof
+summary, and EVERY distinct deleted text is written to the deleted-text file:
+a reviewer reads what was removed, not only the pattern.
 
 Proof for one record (the v1 hash-equality proof): the measured failure, with
 the declared text deleted, must hash to the active fingerprint of the ledger.
@@ -35,28 +49,33 @@ The run as a whole is refused, and nothing is written, when
 
 * a report record does not hash to its own fingerprint, is not in canonical
   order, or carries a ``passed`` flag that contradicts its hashed outcome;
-* the reports are not of one audit run (``load_audit_records``);
+* the reports are not of one audit run (``load_audit_records``), or do not
+  name the run that ``--expect-run-id`` / ``--expect-head-sha`` ask for;
 * the reports were not measured against this ledger, or do not cover every
   active record of it;
 * a transform matches a message outside its declared family, or anywhere but
-  once at the end of a message, or a whole message, or companion-test text;
-  two transforms match one message; a ``delete`` can match the empty string.
+  once at the end of a message, or a whole message, or companion-test text,
+  or deletes a line break without declaring ``multiline``; two transforms
+  match one message; a ``delete`` can match the empty string.
 
 Output: a copy of the ledger in which only proven fingerprints changed and
-active-only records of modules that now pass are removed, a proof summary, and
-the sha256 of the restated ledger (``validation_waiver_set_sha256``). The
-output ledger is accepted only if it parses to exactly the intended change and
-is a legal verifier restate of the input ledger. The command changes no input
-file and has no option that skips a check.
+active-only records of modules that now pass are removed, the proof summary
+(counts, input digests, run identity, tool version, declarations), the
+deleted-text file, and the sha256 of the restated ledger
+(``validation_waiver_set_sha256``). The output ledger is accepted only if it
+parses to exactly the intended change and is a legal verifier restate of the
+input ledger. The command changes no input file and has no option that skips
+a check. All outputs are written, or none.
 
 Limits: the proof has the resolution of the approved fingerprint and no
 more. Two failures that the old verifier reported with the same text (and so
 with the same fingerprint) stay equal here, also when the new verifier's
-appended text tells them apart. A message with changed or inserted text (not appended text) has no end deletion that
-restores the old text; its records are left for single approval. A report names no CI run, so a stale report of the same shape is
-not detected here; the audit of the restate change itself
-(``validation-waivers audit --verifier-restate``) measures every restated
-fingerprint and every removed module again and is the gate.
+appended text tells them apart. A message with changed or inserted text
+(not appended text) has no end deletion that restores the old text; its
+records are left for single approval. A report names no CI run, and the
+``run-identity.json`` beside it is written by the same job: it tells runs
+apart, it does not authenticate one. Use reports only from a run whose
+workflow file is the protected one.
 """
 
 from __future__ import annotations
@@ -87,6 +106,7 @@ from axiom_encode.validation_waivers import (
 
 TRANSFORMS_SCHEMA = "axiom-encode/waiver-restate-transforms/v1"
 TRANSFORM_KEYS = frozenset({"name", "reference", "applies_to", "delete"})
+TRANSFORM_OPTIONAL_KEYS = frozenset({"multiline"})
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 MAX_INPUT_BYTES = 256_000_000
 MAX_LISTED = 50
@@ -104,8 +124,11 @@ class RestateRefused(ValueError):
 class Transform:
     name: str
     reference: str
-    applies_to: re.Pattern[str]
+    # A literal prefix of the messages of the one family, not a pattern.
+    applies_to: str
     delete: re.Pattern[str]
+    # Whether a deletion may hold a line break (declared, off by default).
+    multiline: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +145,10 @@ class RestatePlan:
     restated: tuple[Restated, ...]
     retired: tuple[str, ...]
     left: tuple[tuple[str, str], ...]
+    # Restated records in which each transform deleted text.
     deletions: Mapping[str, int]
+    # transform name -> distinct deleted text -> restated records that hold it.
+    deleted_text: Mapping[str, Mapping[str, int]]
 
 
 def fingerprint_canonical_outcome(outcome: Mapping[str, Any]) -> str:
@@ -134,14 +160,15 @@ def fingerprint_canonical_outcome(outcome: Mapping[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
-def _compile(raw: object, *, field: str, name: str) -> re.Pattern[str]:
+def _compile(raw: object, *, name: str, multiline: bool) -> re.Pattern[str]:
     if not isinstance(raw, str) or not raw:
-        raise RestateRefused(f"transform {name}: {field} must be a non-empty string")
+        raise RestateRefused(f"transform {name}: delete must be a non-empty string")
     try:
-        return re.compile(raw, re.DOTALL)
+        # Without the declaration "." stops at a line break.
+        return re.compile(raw, re.DOTALL if multiline else 0)
     except re.error as error:
         raise RestateRefused(
-            f"transform {name}: {field} is not a regular expression: {error}"
+            f"transform {name}: delete is not a regular expression: {error}"
         ) from error
 
 
@@ -165,10 +192,16 @@ def parse_transforms(raw: bytes) -> tuple[Transform, ...]:
     transforms: list[Transform] = []
     seen: set[str] = set()
     for item in payload["transforms"]:
-        if not isinstance(item, dict) or set(item) != TRANSFORM_KEYS:
+        if (
+            not isinstance(item, dict)
+            or not TRANSFORM_KEYS <= set(item)
+            or not set(item) <= TRANSFORM_KEYS | TRANSFORM_OPTIONAL_KEYS
+            or not isinstance(item.get("multiline", False), bool)
+        ):
             raise RestateRefused(
                 "each transform has exactly the keys "
                 + ", ".join(sorted(TRANSFORM_KEYS))
+                + " and the optional boolean multiline"
             )
         name = item["name"]
         if not isinstance(name, str) or not NAME_RE.fullmatch(name) or name in seen:
@@ -179,13 +212,17 @@ def parse_transforms(raw: bytes) -> tuple[Transform, ...]:
             raise RestateRefused(
                 f"transform {name}: reference must name the change that added the text"
             )
-        applies_to = _compile(item["applies_to"], field="applies_to", name=name)
-        delete = _compile(item["delete"], field="delete", name=name)
+        applies_to = item["applies_to"]
+        if not isinstance(applies_to, str) or not applies_to.strip():
+            raise RestateRefused(
+                f"transform {name}: applies_to must be the literal text that every "
+                "message of the family starts with"
+            )
+        multiline = item.get("multiline", False)
+        delete = _compile(item["delete"], name=name, multiline=multiline)
         if delete.search("") is not None:
             raise RestateRefused(f"transform {name}: delete can match the empty string")
-        if applies_to.match("") is not None:
-            raise RestateRefused(f"transform {name}: applies_to matches every message")
-        transforms.append(Transform(name, reference, applies_to, delete))
+        transforms.append(Transform(name, reference, applies_to, delete, multiline))
     return tuple(transforms)
 
 
@@ -275,17 +312,20 @@ def remove_declared_text(
     path: str,
     outcome: Mapping[str, Any],
     transforms: Sequence[Transform],
-) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """Return the outcome with declared text deleted, and the transforms used.
+) -> tuple[dict[str, Any], dict[str, set[str]]]:
+    """Return the outcome with declared text deleted, and what was deleted.
 
-    Every transform is judged on the measured message as the verifier wrote
-    it, never on the result of another transform. A transform may delete one
-    piece of text at the end of a message of its own family, and at most one
-    transform may touch a message. Raises ``RestateRefused`` for any other
-    match: the declaration is wider than what it says.
+    The second value maps each transform that deleted text to the distinct
+    texts it deleted. Every transform is judged on the measured message as
+    the verifier wrote it, never on the result of another transform. A
+    transform may delete one piece of text at the end of a message that
+    starts with its literal ``applies_to`` prefix, without a line break
+    unless it declares ``multiline``, and at most one transform may touch a
+    message. Raises ``RestateRefused`` for any other match: the declaration
+    is wider than what it says.
     """
     result = copy.deepcopy(dict(outcome))
-    used: set[str] = set()
+    deleted: dict[str, set[str]] = {}
 
     def reduce(text: str) -> str:
         matching = [t for t in transforms if t.delete.search(text) is not None]
@@ -297,7 +337,7 @@ def remove_declared_text(
                 f"one message: {text[:200]!r}"
             )
         transform = matching[0]
-        if transform.applies_to.match(text) is None:
+        if not text.startswith(transform.applies_to):
             raise RestateRefused(
                 f"{path}: transform {transform.name} deletes text in a message "
                 f"outside its declared family: {text[:200]!r}"
@@ -312,12 +352,18 @@ def remove_declared_text(
                 f"{path}: transform {transform.name} does not delete exactly one "
                 f"piece of text at the end of the message: {text[:200]!r}"
             )
+        removed = text[matches[0].start() :]
+        if not transform.multiline and ("\n" in removed or "\r" in removed):
+            raise RestateRefused(
+                f"{path}: transform {transform.name} deletes text with a line "
+                "break and does not declare multiline"
+            )
         reduced = text[: matches[0].start()]
-        if not reduced.strip():
+        if not reduced.strip() or len(reduced) < len(transform.applies_to):
             raise RestateRefused(
                 f"{path}: transform {transform.name} deletes a whole message"
             )
-        used.add(transform.name)
+        deleted.setdefault(transform.name, set()).add(removed)
         return reduced
 
     for text in _outcome_texts(outcome):
@@ -331,7 +377,7 @@ def remove_declared_text(
         if validator["error"] is not None:
             validator["error"] = reduce(validator["error"])
         validator["issues"] = sorted(reduce(issue) for issue in validator["issues"])
-    return result, tuple(sorted(used))
+    return result, deleted
 
 
 def _report_files(inputs: Iterable[Path]) -> list[Path]:
@@ -358,50 +404,80 @@ def _report_files(inputs: Iterable[Path]) -> list[Path]:
 
 
 RUN_IDENTITY_FILE = "run-identity.json"
+# Fields that all report directories of one run must agree on. The last two
+# are optional in the file; when one directory has them, all must, equal.
 RUN_IDENTITY_KEYS = ("repository", "run_id", "head_sha")
+RUN_IDENTITY_OPTIONAL_KEYS = ("github_sha", "verifier_ref")
 
 
-def _run_identity(file: Path) -> tuple[str, ...] | None:
-    """The CI run a report directory names (``run-identity.json``), if any."""
+def _run_identity(file: Path) -> dict[str, str] | None:
+    """What the report's directory says about its CI run, if anything.
+
+    The shared validator writes ``run-identity.json`` beside the report in
+    the same job, so it is a label, not evidence: it tells reports of
+    different runs apart when nobody forged it. The gate for a restate is the
+    audit of the ledger change itself.
+    """
     identity_file = file.parent / RUN_IDENTITY_FILE
     if not identity_file.is_file():
         return None
     try:
+        if identity_file.stat().st_size > 65_536:
+            raise ValueError("too large")
         identity = json.loads(identity_file.read_bytes().decode("utf-8"))
-        values = tuple(identity[key] for key in RUN_IDENTITY_KEYS)
-    except (UnicodeError, ValueError, KeyError, TypeError) as error:
+        values = {key: identity[key] for key in RUN_IDENTITY_KEYS}
+        for key in (*RUN_IDENTITY_OPTIONAL_KEYS, "run_attempt", "shard"):
+            if key in identity:
+                values[key] = identity[key]
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         raise RestateRefused(
             f"{file.parent.name}/{RUN_IDENTITY_FILE} is not a run identity"
         ) from error
-    if not all(isinstance(value, str) and value for value in values):
+    if not all(isinstance(value, str) and value for value in values.values()):
         raise RestateRefused(
             f"{file.parent.name}/{RUN_IDENTITY_FILE} is not a run identity"
         )
     return values
 
 
-def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
+def _same_run(identity: dict[str, str] | None) -> tuple[Any, ...] | None:
+    if identity is None:
+        return None
+    keys = (*RUN_IDENTITY_KEYS, *RUN_IDENTITY_OPTIONAL_KEYS)
+    return tuple(identity.get(key) for key in keys)
+
+
+def load_audit_records(
+    files: Sequence[Path], run: dict[str, Any] | None = None
+) -> dict[str, dict[str, Any]]:
     """Read active-waiver records of the reports of ONE audit run.
+
+    ``run``, when given, receives ``identity`` (the agreed run identity, or
+    None) and ``attempts`` (the distinct run attempts the directories name).
 
     The reports must describe one run: the same root, ledger name and scope;
     either one unpartitioned report, or one report for each partition of one
     partition plan (same count and total, every index once, each report
     naming its own partition key, the results adding up to the plan's total,
     the same cost table); and, where a report
-    directory carries a ``run-identity.json``, the same repository, run and
-    head commit in all of them. A report holds no identity of its own, so
+    directory carries a ``run-identity.json``, the same repository, run,
+    head commit, tested commit and verifier in all of them, each naming the
+    shard of its own partition (a re-run of some legs gives mixed attempts;
+    they are listed, not refused). A report holds no identity of its own, so
     reports without that file are bound only by these structural checks.
     """
     records: dict[str, dict[str, Any]] = {}
     shapes: set[tuple[Any, ...]] = set()
-    identities: set[tuple[str, ...] | None] = set()
+    identities: set[tuple[Any, ...] | None] = set()
+    identity: dict[str, str] | None = None
+    attempts: set[str] = set()
     partitions: dict[int, str] = {}
     partition_keys: set[Any] = set()
     result_total = 0
     for file in files:
-        raw = file.read_bytes()
-        if len(raw) > MAX_INPUT_BYTES:
+        if file.stat().st_size > MAX_INPUT_BYTES:
             raise RestateRefused(f"{file.name}: report exceeds {MAX_INPUT_BYTES} bytes")
+        raw = file.read_bytes()
         try:
             report = json.loads(raw.decode("utf-8"))
         except (UnicodeError, json.JSONDecodeError) as error:
@@ -425,6 +501,11 @@ def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
                 or not isinstance(partition.get("count"), int)
                 or not isinstance(partition.get("total_paths"), int)
                 or not 0 <= partition["index"] < partition["count"]
+                or not isinstance(partition.get("key"), str)
+                or not (
+                    partition.get("cost_table_sha256") is None
+                    or isinstance(partition.get("cost_table_sha256"), str)
+                )
             ):
                 raise RestateRefused(f"{file.name}: the partition record is malformed")
             if partition["index"] in partitions:
@@ -440,8 +521,24 @@ def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
                 partition["total_paths"],
                 partition.get("cost_table_sha256"),
             )
-        shapes.add((report.get("root"), report.get("waivers"), plan))
-        identities.add(_run_identity(file))
+        root, waivers = report.get("root"), report.get("waivers")
+        if not isinstance(root, str) or not isinstance(waivers, str):
+            raise RestateRefused(f"{file.name}: the report names no root or ledger")
+        shapes.add((root, waivers, plan))
+        identity = _run_identity(file)
+        identities.add(_same_run(identity))
+        if identity is not None:
+            if "run_attempt" in identity:
+                attempts.add(identity["run_attempt"])
+            if (
+                partition is not None
+                and "shard" in identity
+                and identity["shard"] != partition["key"]
+            ):
+                raise RestateRefused(
+                    f"{file.name}: the run identity names shard {identity['shard']}, "
+                    f"the report is of partition {partition['key']}"
+                )
         if len(shapes) > 1 or len(identities) > 1:
             raise RestateRefused(
                 f"{file.name}: the reports are not of one audit run (root, ledger, "
@@ -480,6 +577,15 @@ def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
             )
     elif len(files) != 1:
         raise RestateRefused("more than one unpartitioned audit report was given")
+    if run is not None:
+        run["identity"] = (
+            None
+            if identity is None
+            else {
+                k: v for k, v in identity.items() if k not in ("run_attempt", "shard")
+            }
+        )
+        run["attempts"] = sorted(attempts)
     return records
 
 
@@ -507,6 +613,7 @@ def plan_restate(
     retired: list[str] = []
     left: list[tuple[str, str]] = []
     deletions: dict[str, int] = {transform.name: 0 for transform in transforms}
+    deleted_text: dict[str, dict[str, int]] = {t.name: {} for t in transforms}
     for path in active:
         entry = ledger.entries[path]
         record = records[path]
@@ -536,9 +643,8 @@ def plan_restate(
             raise RestateRefused(
                 f"{path}: the audit result's passed flag contradicts its outcome"
             )
-        reduced, used = remove_declared_text(path, outcome, transforms)
-        for name in used:
-            deletions[name] += 1
+        reduced, deleted = remove_declared_text(path, outcome, transforms)
+        used = tuple(sorted(deleted))
         if passed:
             if entry.pending is None:
                 retired.append(path)
@@ -571,8 +677,17 @@ def plan_restate(
             )
             continue
         restated.append(Restated(path, expected, measured, used))
+        for name, texts in deleted.items():
+            deletions[name] += 1
+            for text in texts:
+                deleted_text[name][text] = deleted_text[name].get(text, 0) + 1
     return RestatePlan(
-        tuple(same), tuple(restated), tuple(retired), tuple(left), deletions
+        tuple(same),
+        tuple(restated),
+        tuple(retired),
+        tuple(left),
+        deletions,
+        deleted_text,
     )
 
 
@@ -701,8 +816,16 @@ def restate(
 
 
 def proof_summary(
-    plan: RestatePlan, transforms: Sequence[Transform], *, ledger_sha256: str
+    plan: RestatePlan,
+    transforms: Sequence[Transform],
+    *,
+    ledger_sha256: str,
+    inputs: Mapping[str, Any],
 ) -> str:
+    """The proof summary. ``inputs`` binds it to the bytes the run read."""
+    from axiom_encode import __version__
+
+    identity = inputs.get("identity")
     lines = [
         "# Waiver restate: proof summary",
         "",
@@ -719,15 +842,37 @@ def proof_summary(
         "",
         f"validation_waiver_set_sha256 of the restated ledger: `{ledger_sha256}`",
         "",
-        "## Declared transforms",
+        "## Inputs (rerun the command on these bytes to get the same ledger)",
         "",
+        f"- axiom-encode version: `{__version__}`",
+        f"- input ledger sha256: `{inputs['ledger_sha256']}`",
+        f"- transforms file sha256: `{inputs['transforms_sha256']}`",
+        f"- audit reports: {inputs['report_count']}, digest `{inputs['reports_sha256']}`"
+        " (sha256 over the sorted sha256 of each report file)",
+        f"- deleted-text file sha256: `{inputs['deleted_text_sha256']}`",
     ]
+    if identity is None:
+        lines.append(
+            "- run identity: none (the reports are bound by their structure only)"
+        )
+    else:
+        lines += [f"- run {key}: `{identity[key]}`" for key in sorted(identity)]
+        lines.append(
+            "- run attempts: "
+            + (", ".join(inputs.get("attempts") or []) or "not named")
+        )
+    lines += ["", "## Declared transforms", ""]
     for transform in transforms:
+        distinct = plan.deleted_text.get(transform.name, {})
         lines += [
-            f"- `{transform.name}` ({transform.reference}): "
-            f"text deleted in {plan.deletions.get(transform.name, 0)} record(s)",
-            f"  - applies_to: `{transform.applies_to.pattern}`",
+            f"- `{transform.name}` ({transform.reference}): text deleted in "
+            f"{plan.deletions.get(transform.name, 0)} restated record(s), "
+            f"{len(distinct)} distinct deleted text(s), longest "
+            f"{max((len(text) for text in distinct), default=0)} characters "
+            "(each one is in the deleted-text file)",
+            f"  - applies_to (literal prefix): `{transform.applies_to}`",
             f"  - delete: `{transform.delete.pattern}`",
+            f"  - multiline: {'yes' if transform.multiline else 'no'}",
         ]
     lines += ["", "## Left for single approval", ""]
     lines += [f"- `{path}`: {why}" for path, why in plan.left] or ["- none"]
@@ -739,6 +884,23 @@ def proof_summary(
         for item in plan.restated
     ] or ["- none"]
     return "\n".join(lines) + "\n"
+
+
+def deleted_text_document(plan: RestatePlan) -> bytes:
+    """Every distinct text the run deleted, for review against the declarations."""
+    document = {
+        "schema": "axiom-encode/waiver-restate-deleted-text/v1",
+        "transforms": {
+            name: [
+                {"text": text, "restated_records": count}
+                for text, count in sorted(texts.items())
+            ]
+            for name, texts in sorted(plan.deleted_text.items())
+        },
+    }
+    return (
+        json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
 
 
 def add_restate_arguments(parser: argparse.ArgumentParser) -> None:
@@ -773,18 +935,47 @@ def add_restate_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--summary", type=Path, required=True, help="Where to write the proof summary"
     )
+    parser.add_argument(
+        "--deleted-text",
+        type=Path,
+        required=True,
+        help="Where to write every distinct deleted text (JSON), for review",
+    )
+    parser.add_argument(
+        "--expect-run-id",
+        help="Refuse unless every report directory names this CI run id",
+    )
+    parser.add_argument(
+        "--expect-head-sha",
+        help="Refuse unless every report directory names this head commit",
+    )
+
+
+def _write_all(outputs: Sequence[tuple[Path, bytes]]) -> None:
+    """Write every output or none: temporary files first, then the renames."""
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for target, data in outputs:
+            temporary = target.with_name(f".{target.name}.restate-{os.getpid()}.tmp")
+            temporary.write_bytes(data)
+            staged.append((temporary, target))
+        for temporary, target in staged:
+            os.replace(temporary, target)
+    finally:
+        for temporary, _target in staged:
+            if temporary.exists():
+                temporary.unlink()
 
 
 def run_restate(args: argparse.Namespace) -> int:
     try:
-        outputs = {args.out_ledger.resolve(), args.summary.resolve()}
-        inputs = {args.ledger.resolve(), args.transforms.resolve()}
-        if len(outputs) != 2 or outputs & inputs:
-            raise RestateRefused("an output path is also an input or the other output")
+        out_paths = (args.out_ledger, args.summary, args.deleted_text)
+        if len({path.resolve() for path in out_paths}) != len(out_paths):
+            raise RestateRefused("two output paths are the same file")
         report_files = _report_files(args.audit_json)
         protected = [args.ledger, args.transforms, *report_files]
         protected += [file.parent / RUN_IDENTITY_FILE for file in report_files]
-        for output in (args.out_ledger, args.summary):
+        for output in out_paths:
             for existing in protected:
                 # samefile also catches a hard link to an input.
                 if (
@@ -796,17 +987,52 @@ def run_restate(args: argparse.Namespace) -> int:
                         "an output path is also an input (ledger, transforms, "
                         "audit report or run identity)"
                     )
-        transforms = parse_transforms(args.transforms.read_bytes())
-        records = load_audit_records(report_files)
-        plan, out_raw = restate(args.ledger.read_bytes(), records, transforms)
+        transforms_raw = args.transforms.read_bytes()
+        transforms = parse_transforms(transforms_raw)
+        run: dict[str, Any] = {}
+        records = load_audit_records(report_files, run)
+        identity = run.get("identity")
+        for option, key in (
+            (args.expect_run_id, "run_id"),
+            (args.expect_head_sha, "head_sha"),
+        ):
+            if option is not None and (identity is None or identity.get(key) != option):
+                raise RestateRefused(
+                    f"the reports do not name the expected {key.replace('_', ' ')}"
+                )
+        ledger_raw = args.ledger.read_bytes()
+        plan, out_raw = restate(ledger_raw, records, transforms)
+        deleted_raw = deleted_text_document(plan)
+        ledger_sha256 = hashlib.sha256(out_raw).hexdigest()
+        report_digests = sorted(
+            hashlib.sha256(file.read_bytes()).hexdigest() for file in report_files
+        )
+        summary = proof_summary(
+            plan,
+            transforms,
+            ledger_sha256=ledger_sha256,
+            inputs={
+                "ledger_sha256": hashlib.sha256(ledger_raw).hexdigest(),
+                "transforms_sha256": hashlib.sha256(transforms_raw).hexdigest(),
+                "report_count": len(report_files),
+                "reports_sha256": hashlib.sha256(
+                    "\n".join(report_digests).encode("ascii")
+                ).hexdigest(),
+                "deleted_text_sha256": hashlib.sha256(deleted_raw).hexdigest(),
+                "identity": identity,
+                "attempts": run.get("attempts"),
+            },
+        )
+        _write_all(
+            [
+                (args.out_ledger, out_raw),
+                (args.deleted_text, deleted_raw),
+                (args.summary, summary.encode("utf-8")),
+            ]
+        )
     except (RestateRefused, OSError) as error:
         print(f"validation-waivers restate: refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
-    ledger_sha256 = hashlib.sha256(out_raw).hexdigest()
-    args.out_ledger.write_bytes(out_raw)
-    args.summary.write_text(
-        proof_summary(plan, transforms, ledger_sha256=ledger_sha256), encoding="utf-8"
-    )
     print(
         json.dumps(
             {
@@ -818,6 +1044,10 @@ def run_restate(args: argparse.Namespace) -> int:
                 ],
                 "left_count": len(plan.left),
                 "deletions": dict(plan.deletions),
+                "distinct_deleted_texts": {
+                    name: len(texts) for name, texts in plan.deleted_text.items()
+                },
+                "run_identity": identity,
                 "validation_waiver_set_sha256": ledger_sha256,
             },
             indent=2,
