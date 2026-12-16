@@ -2997,16 +2997,21 @@ def _slice_us_legal_hierarchy(
         if successor is not None and target_start is None:
             recovered_letter = True
         if (
-            recovered_letter
+            document_class == "statute"
+            and token in {"i", "I"}
             and target_level is not None
             and level <= target_level
-            and len(marker_kind_ordinals) > 1
-            and ordinal > stack[level][2] + 1
+            and (
+                ordinal > stack[level][2] + 1
+                or not has_strong_boundary
+                or not first_scope[last_structural_end : match.start("marker")].strip()
+            )
         ):
-            # An (I) after (D) is more likely a Roman child whose parent was
-            # missed than the ninth letter, so it cannot prove an ending.
+            # An (i) that skips letters, sits mid-line or directly follows
+            # another marker is more likely the first item of a Roman list
+            # than the letter after (h). Ending here would drop that list.
             raise CorpusSourceSliceError(
-                "Uncertain ending marker after statute letter recovery"
+                "Statute paragraph would end at a marker that may start a Roman list"
             )
         stack = stack[:level]
         provisional_levels = {

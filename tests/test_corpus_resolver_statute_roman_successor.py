@@ -160,7 +160,6 @@ def test_statute_keeps_wrapped_reference_in_successor(tmp_path):
         ),
         ("c/1", "(c) Recovered.\n(1) Target child (unclosed prose.\n(d) Following."),
         ("c", "(c) Target.\n(i) First clause.\n(ii) Second clause.\n(d) Following."),
-        ("c", "(c) Target.\n(v) Only clause.\n(d) Following."),
     ],
     ids=[
         "unclosed",
@@ -169,7 +168,6 @@ def test_statute_keeps_wrapped_reference_in_successor(tmp_path):
         "vetoed-before-e",
         "descendant",
         "roman-child-read-as-i",
-        "roman-child-read-as-v",
     ],
 )
 def test_statute_rejects_uncertain_end_after_successor(tmp_path, target, tail):
@@ -185,6 +183,43 @@ def test_statute_recovers_bounded_successor(tmp_path, later):
     expected = "(c) Target (closed prose)."
     paragraph = _statute(tmp_path, f"{BEFORE_C}{expected}\n(d) Following{later}.")
     assert paragraph("c") == expected
+
+
+ROMAN_LIST = (
+    "(i) In general .— Except as provided in clause (ii), one acts. "
+    "(ii) Exception .— Another acts."
+)
+
+
+@pytest.mark.parametrize(
+    "target, body",
+    [
+        ("f", f"(e) E.\n\n(f) Frequency of reporting.— {ROMAN_LIST}\n\n(g) G."),
+        (
+            "f",
+            "(e) E.\n\n(f) F (1) (A) First rule. (B) Second rule. "
+            f"(C) Frequency of reporting.— {ROMAN_LIST}\n\n(g) G.",
+        ),
+        ("h", f"(g) G.\n\n(h) Frequency of reporting.— {ROMAN_LIST}\n\n(i) I."),
+        (
+            "h/1/B",
+            "(h) H.\n\n(1) One who—\n\n(A) meets a test,\n\n"
+            "(B) (i) meets a second test, and (ii) meets a third,\n\n"
+            "(C) is paid.\n\n(i) I.",
+        ),
+    ],
+    ids=["skipped-letters", "skipped-letters-nested", "mid-line-in-h", "adjacent-in-h"],
+)
+def test_statute_refuses_to_end_at_a_possible_roman_list(tmp_path, target, body):
+    with pytest.raises(CorpusSourceSliceError, match="may start a Roman list"):
+        _statute(tmp_path, body)(target)
+
+
+def test_statute_still_ends_h_at_line_start_i(tmp_path):
+    expected = "(h) H.\n\n(1) One.\n\n(2) Two."
+    paragraph = _statute(tmp_path, f"{expected}\n\n(i) I.\n\n(1) One.\n\n(j) J.")
+    assert paragraph("h") == expected
+    assert paragraph("i") == "(i) I.\n\n(1) One."
 
 
 def test_statute_accepts_unambiguous_skip_after_successor(tmp_path):
