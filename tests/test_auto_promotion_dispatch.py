@@ -29,7 +29,10 @@ HEAD = world.HEAD
 SINCE = "2026-12-01T10:00:00Z"
 CORPUS = "1" * 40
 ENGINE = "2" * 40
-PULLS = f"{ROOT}/pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+PULLS = (
+    f"{ROOT}/pulls?state=open&base=main&sort=created&direction=asc&per_page=100&page=1"
+)
+MAIN = ROOT + "/git/ref/heads/main"
 FILES = f"{ROOT}/pulls/42/files?per_page=100"
 STATUSES = f"{ROOT}/commits/{HEAD}/statuses?per_page=100"
 RUNS = (
@@ -219,7 +222,7 @@ def test_a_pass_dispatches_the_one_admitted_candidate(opened_dispatcher, live) -
             "reviewed_candidate_promotion": True,
         },
     }
-    assert seen[0] == PULLS and seen[-1] == TOOLCHAIN
+    assert seen[:2] == [MAIN, PULLS] and seen[-1] == TOOLCHAIN
     assert outcome.notes == (f"#42 {HEAD[:12]}: dispatch",)
 
 
@@ -265,7 +268,7 @@ def test_only_a_rulespec_repository_is_read(
 def test_a_failed_list_read_ends_the_pass(opened_dispatcher, live) -> None:
     del live[PULLS]
     outcome, _seen, sent = run(live)
-    assert sent == [] and "was not read" in outcome.notes[0]
+    assert sent == [] and "were not read" in outcome.notes[0]
 
 
 @pytest.mark.parametrize("missing", [FILES, STATUSES, RUNS, TOOLCHAIN, world.QUEUE])
@@ -284,6 +287,7 @@ def test_an_earlier_automatic_run_skips_the_candidate(opened_dispatcher, live) -
             {
                 "display_title": f"Targeted signed RuleSpec re-encode [adhoc:adhoc:adhoc] {world.CITATION}",
                 "created_at": "2026-12-01T10:30:00Z",
+                "id": 1,
             }
         ],
     }
@@ -300,6 +304,7 @@ def test_a_run_of_another_citation_does_not_count(opened_dispatcher, live) -> No
             {
                 "display_title": f"Targeted signed RuleSpec re-encode [a:b:c] x{world.CITATION}",
                 "created_at": "2026-12-01T10:30:00Z",
+                "id": 1,
             }
         ],
     }
@@ -346,7 +351,7 @@ def pull(number: int, **changes: object) -> dict:
         "draft": False,
         "body": "",
         "head": {"sha": "a" * 40, "ref": "b", "repo": {"full_name": REPOSITORY}},
-        "base": {"ref": "main", "repo": {"full_name": REPOSITORY}},
+        "base": {"ref": "main", "sha": world.BASE, "repo": {"full_name": REPOSITORY}},
     }
     return value | changes
 
@@ -360,11 +365,24 @@ def test_candidates_are_the_oldest_ready_pull_requests_of_the_repository() -> No
         pull(5, draft=None),
         pull(6, state="closed"),
         pull(7, head=fork),
-        pull(8, base={"ref": "dev", "repo": {"full_name": REPOSITORY}}),
+        pull(
+            8, base={"ref": "dev", "sha": world.BASE, "repo": {"full_name": REPOSITORY}}
+        ),
+        pull(
+            14, base={"ref": "main", "sha": "9" * 40, "repo": {"full_name": REPOSITORY}}
+        ),
+        pull(15, base={"ref": "main", "repo": {"full_name": REPOSITORY}}),
         pull(True),
         pull(0),
         pull(-2),
-        pull(12, base={"ref": "main", "repo": {"full_name": "fork/rulespec-us"}}),
+        pull(
+            12,
+            base={
+                "ref": "main",
+                "sha": world.BASE,
+                "repo": {"full_name": "fork/rulespec-us"},
+            },
+        ),
         pull(
             13, head={"sha": "a" * 40, "ref": "a b", "repo": {"full_name": REPOSITORY}}
         ),
@@ -375,23 +393,104 @@ def test_candidates_are_the_oldest_ready_pull_requests_of_the_repository() -> No
         ),
         "text",
     ]
-    assert [c.number for c in dispatcher.candidates(pulls, REPOSITORY)] == [3, 9]
-    assert dispatcher.candidates({"number": 1}, REPOSITORY) == ()
+    assert [c.number for c in dispatcher.candidates(pulls, REPOSITORY, world.BASE)] == [
+        3,
+        9,
+    ]
+    assert dispatcher.candidates({"number": 1}, REPOSITORY, world.BASE) == ()
+    assert dispatcher.candidates(pulls, REPOSITORY, None) == ()
+    assert dispatcher.candidates([pull(15)], REPOSITORY, None) == ()
     many = [pull(n) for n in range(1, 60)]
-    assert len(dispatcher.candidates(many, REPOSITORY)) == dispatcher.MAX_SCANNED
+    assert (
+        len(dispatcher.candidates(many, REPOSITORY, world.BASE))
+        == dispatcher.MAX_SCANNED
+    )
 
 
 def test_a_pass_asks_the_gate_about_a_bounded_number(opened_dispatcher, live) -> None:
-    """Refused candidates stop the pass at the bound; skipped ones do not count."""
-    refused = dict(live[world.PR], draft=False)
-    skipped = [pull(n) for n in range(1, 4)]
-    live[PULLS] = skipped + [dict(refused, number=42)] * (dispatcher.MAX_INSPECTED + 3)
+    """Candidates that the gate refuses stop the pass at the bound."""
+    live[PULLS] = [live[world.PR]] * (dispatcher.MAX_INSPECTED + 3)
     live[world.QUEUE] = [{"ref": "refs/heads/gh-readonly-queue/main/pr-1"}]
     outcome, _seen, sent = run(live)
     assert sent == []
-    gate_notes = [note for note in outcome.notes if "the gate refuses" in note]
-    assert len(gate_notes) == dispatcher.MAX_INSPECTED
-    assert len(outcome.notes) == 3 + dispatcher.MAX_INSPECTED
+    assert len(outcome.notes) == dispatcher.MAX_INSPECTED
+    assert all("the gate refuses" in note for note in outcome.notes)
+
+
+def _ahead(live: dict, kind: str) -> None:
+    """Put more skipped candidates than the bound ahead of the good one."""
+    good = live[world.PR]
+    count = dispatcher.MAX_INSPECTED + 1
+    older = []
+    for n in range(1, count + 1):
+        head = f"{n:040x}"
+        older.append(dict(good, number=n, head=dict(good["head"], sha=head)))
+        files = live[FILES]
+        status = dict(live[STATUSES][0])
+        if kind == "not one unit":
+            files = files[:1]
+        elif kind == "failed review":
+            status["state"] = "failure"
+        elif kind == "no status":
+            status = None
+        elif kind == "earlier run":
+            status["created_at"] = "2026-11-01T00:00:00Z"
+        elif kind == "runs unread":
+            status["created_at"] = "2026-11-02T00:00:00Z"
+        live[f"{ROOT}/pulls/{n}/files?per_page=100"] = files
+        live[f"{ROOT}/commits/{head}/statuses?per_page=100"] = (
+            [] if status is None else [status]
+        )
+    title = f"Targeted signed RuleSpec re-encode [a:b:c] {world.CITATION}"
+    live[RUNS.replace(SINCE, "2026-11-01T00:00:00Z")] = {
+        "total_count": 1,
+        "workflow_runs": [
+            {"display_title": title, "created_at": "2026-11-05T00:00:00Z", "id": 3}
+        ],
+    }
+    live[RUNS.replace(SINCE, "2026-11-02T00:00:00Z")] = {"total_count": 4}
+    live[PULLS] = older + [good]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["not one unit", "failed review", "no status", "earlier run", "runs unread"],
+)
+def test_skipped_candidates_do_not_hold_the_lane(opened_dispatcher, live, kind) -> None:
+    """More old candidates than the bound that can never pass, then a good one."""
+    _ahead(live, kind)
+    outcome, _seen, sent = run(live)
+    assert len(sent) == 1 and sent[0]["rulespec_ref"] == HEAD
+    assert len(outcome.notes) == dispatcher.MAX_INSPECTED + 2
+    assert "the gate refuses" not in "".join(outcome.notes)
+
+
+def test_pull_requests_off_the_main_head_cost_no_read(opened_dispatcher, live) -> None:
+    """Any number of old pull requests on another base cannot stop the lane."""
+    good = live[world.PR]
+    stale = [
+        dict(good, number=n, base=dict(good["base"], sha="9" * 40))
+        for n in range(1, 101)
+    ]
+    live[PULLS] = stale
+    live[PULLS.removesuffix("1") + "2"] = stale[:59] + [good]
+    outcome, seen, sent = run(live)
+    assert len(sent) == 1 and outcome.notes == (f"#42 {HEAD[:12]}: dispatch",)
+    assert seen[:3] == [MAIN, PULLS, PULLS.removesuffix("1") + "2"]
+
+
+def test_the_pull_request_list_is_read_in_bounded_pages(
+    opened_dispatcher, live
+) -> None:
+    full = [pull(n, base={"ref": "dev"}) for n in range(100)]
+    for page in range(1, 9):
+        live[PULLS.removesuffix("1") + str(page)] = full
+    outcome, seen, sent = run(live)
+    assert sent == [] and outcome.notes == ("no candidate",)
+    assert len(seen) == 1 + dispatcher.MAX_PULL_PAGES
+    live[PULLS] = {"message": "no"}
+    outcome, _seen, sent = run(live)
+    assert sent == [] and "were not read" in outcome.notes[0]
 
 
 def test_single_unit(record) -> None:  # noqa: F811
@@ -447,7 +546,7 @@ def test_the_run_list_is_read_in_bounded_pages() -> None:
         state = {
             RUNS.removesuffix("&page=1") + f"&page={n}": {
                 "total_count": count,
-                "workflow_runs": [{"n": n}] * size,
+                "workflow_runs": [{"id": n * 1000 + i} for i in range(size)],
             }
             for n, size in enumerate(sizes, 1)
         }
@@ -470,6 +569,12 @@ def test_the_run_list_is_read_in_bounded_pages() -> None:
     assert dispatcher.read_runs(fetch, SINCE) is None
     assert dispatcher.read_runs(lambda _p: {"total_count": 0}, SINCE) is None
     assert dispatcher.read_runs(lambda _p: [], SINCE) is None
+    twice = {"total_count": 2, "workflow_runs": [{"id": 1}, {"id": 1}]}
+    assert dispatcher.read_runs(lambda _p: twice, SINCE) is None
+    no_id = {"total_count": 1, "workflow_runs": [{"name": "x"}]}
+    assert dispatcher.read_runs(lambda _p: no_id, SINCE) is None
+    long = {"total_count": 101, "workflow_runs": [{"id": i} for i in range(101)]}
+    assert dispatcher.read_runs(lambda _p: long, SINCE) is None
 
 
 def test_an_unread_run_list_skips_the_candidate(opened_dispatcher, live) -> None:
@@ -479,36 +584,17 @@ def test_an_unread_run_list_skips_the_candidate(opened_dispatcher, live) -> None
     assert "were not read" in outcome.notes[0]
 
 
-def test_a_candidate_off_the_main_head_is_skipped_unread(
-    opened_dispatcher, live
-) -> None:
-    live[world.ROOT + "/git/ref/heads/main"] = {"object": {"sha": "f" * 40}}
+def test_a_candidate_off_the_main_head_is_no_candidate(opened_dispatcher, live) -> None:
+    live[MAIN] = {"object": {"sha": "f" * 40}}
     outcome, seen, sent = run(live)
-    assert sent == [] and FILES not in seen
-    assert outcome.notes == (f"#42 {HEAD[:12]}: not on the current main head",)
-    del live[world.ROOT + "/git/ref/heads/main"]
+    assert sent == [] and seen == [MAIN, PULLS]
+    assert outcome.notes == ("no candidate",)
+    live[MAIN] = {"object": {}}
     outcome, seen, sent = run(live)
-    assert sent == [] and "main head was not read" in outcome.notes[0]
-    live[world.ROOT + "/git/ref/heads/main"] = {"object": {}}
-    assert run(live)[2] == []
-
-
-def test_skipped_candidates_do_not_hold_the_lane(opened_dispatcher, live) -> None:
-    """Old candidates that can never pass do not use up the gate's bound."""
-    good = live[world.PR]
-    failed = "c" * 40
-    live[f"{ROOT}/pulls/7/files?per_page=100"] = live[FILES]
-    live[f"{ROOT}/commits/{failed}/statuses?per_page=100"] = [
-        dict(live[STATUSES][0], state="failure")
-    ]
-    stale = [
-        dict(good, number=n, base=dict(good["base"], sha="9" * 40)) for n in range(1, 7)
-    ]
-    failing = dict(good, number=7, head=dict(good["head"], sha=failed))
-    live[PULLS] = stale + [failing, good]
-    outcome, _seen, sent = run(live)
-    assert len(sent) == 1 and sent[0]["rulespec_ref"] == HEAD
-    assert len(outcome.notes) == 8
+    assert sent == [] and outcome.notes == ("no candidate",)
+    del live[MAIN]
+    outcome, seen, sent = run(live)
+    assert sent == [] and seen == [MAIN] and "were not read" in outcome.notes[0]
 
 
 def test_first_trusted_status_time(opened_dispatcher) -> None:
@@ -526,7 +612,10 @@ def test_first_trusted_status_time(opened_dispatcher) -> None:
 
     first = dispatcher.first_trusted_status_time
     later = "2026-12-02T00:00:00Z"
-    assert first([status(later), status(SINCE)]) == SINCE
+    assert first([status(SINCE)]) == SINCE
+    # The gate takes exactly one trusted status; two never pass on this head.
+    assert first([status(later), status(SINCE)]) is None
+    assert first([status(SINCE, state="failure"), status(later)]) is None
     assert first([]) is None and first(None) is None
     assert first([status(SINCE, context="other")]) is None
     assert first([status("yesterday")]) is None
@@ -537,7 +626,8 @@ def test_first_trusted_status_time(opened_dispatcher) -> None:
         assert first([status(SINCE, creator=creator)]) is None
     assert first([status(SINCE)] * dispatcher.PER_PAGE) is None
     assert first([status(SINCE, state="failure")]) is None
-    assert first([status(SINCE), status(later, state="pending")]) is None
+    other = status(later, context="ci/other", state="failure")
+    assert first([status(SINCE), other]) == SINCE
 
 
 def test_toolchain_pins() -> None:

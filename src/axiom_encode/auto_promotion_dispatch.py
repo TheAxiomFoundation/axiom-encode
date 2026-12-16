@@ -47,10 +47,13 @@ DISPATCHER_ENABLED: Final[bool] = False
 # not count, so those cannot hold the lane: not on the current ``main`` head
 # (every other candidate after a landing), not one new unit, no trusted
 # status or one that is not ``success``, an earlier automatic run, or a run
-# list that was not read. The pass still looks at no more than
-# ``MAX_SCANNED``.
+# list that was not read. Pull requests off the ``main`` head cost no read
+# and are left out before any bound; of those on it the pass looks at no
+# more than ``MAX_SCANNED``.
 MAX_INSPECTED: Final = 5
 MAX_SCANNED: Final = 30
+# Pages of the list of open pull requests that one pass reads.
+MAX_PULL_PAGES: Final = 5
 # Pages of the run list that one candidate may cost.
 MAX_RUN_PAGES: Final = 5
 ENCODER_REPOSITORY: Final = "TheAxiomFoundation/axiom-encode"
@@ -103,13 +106,16 @@ def _field(value: object, *names: str) -> object:
     return value
 
 
-def candidates(pulls: object, repository: str) -> tuple[Candidate, ...]:
+def candidates(
+    pulls: object, repository: str, main_head: object
+) -> tuple[Candidate, ...]:
     """The pull requests that one pass inspects, oldest first.
 
-    Open, not a draft, into ``main``, with head and base in ``repository``.
-    This only saves reads: the gate judges each of these facts again.
+    Open, not a draft, into ``main`` at its current head ``main_head``, with
+    head and base in ``repository``. This only saves reads: the gate judges
+    each of these facts again.
     """
-    if type(pulls) is not list:
+    if type(pulls) is not list or type(main_head) is not str:
         return ()
     found: list[Candidate] = []
     for pull in pulls:
@@ -127,6 +133,7 @@ def candidates(pulls: object, repository: str) -> tuple[Candidate, ...]:
             or _field(pull, "state") != "open"
             or _field(pull, "draft") is not False
             or _field(pull, "base", "ref") != "main"
+            or _field(pull, "base", "sha") != main_head
             or _field(pull, "base", "repo", "full_name") != repository
             or _field(pull, "head", "repo", "full_name") != repository
         ):
@@ -198,9 +205,9 @@ def first_trusted_status_time(entries: object) -> str | None:
     """When the first status of an enrolled publisher was put on the head.
 
     ``entries`` is one complete page of the status list of the head. GitHub
-    sets the time. A head without such a status, or with one that is not
-    ``success``, has no time, and the pass skips it: the gate would refuse
-    it for as long as the head stands.
+    sets the time. Only a head with exactly one such status, a ``success``,
+    has a time. The pass skips every other head: the gate would refuse it
+    for as long as the head stands.
     """
     if type(entries) is not list or len(entries) >= PER_PAGE:
         return None
@@ -221,15 +228,17 @@ def first_trusted_status_time(entries: object) -> str | None:
         ):
             times.append(created)
             states.add(_field(entry, "state"))
-    return min(times) if times and states == {"success"} else None
+    return times[0] if len(times) == 1 and states == {"success"} else None
 
 
 def read_runs(fetch: Fetch, since: str) -> list | None:
     """Every signing run that the Actions bot started at or after ``since``.
 
     The queue dispatcher starts signing runs as the bot too, so the list
-    grows; it is read in pages. ``None`` when a page has another shape or
-    the list is longer than ``MAX_RUN_PAGES`` pages.
+    grows; it is read in pages. ``None`` when a page has another shape, the
+    list is longer than ``MAX_RUN_PAGES`` pages, or the pages do not hold
+    exactly the runs that GitHub counts (a run that starts between two reads
+    moves the pages).
     """
     listed: list = []
     for page in range(1, MAX_RUN_PAGES + 1):
@@ -248,7 +257,12 @@ def read_runs(fetch: Fetch, since: str) -> list | None:
             return None
         listed.extend(entries)
         if len(entries) < PER_PAGE:
-            return listed if total == len(listed) else None
+            ids = {_field(run, "id") for run in listed}
+            if len(ids) != len(listed) or total != len(listed):
+                return None
+            if not all(type(run_id) is int for run_id in ids):
+                return None
+            return listed
     return None
 
 
@@ -260,6 +274,10 @@ def prior_dispatches(listed: object, citation: str, since: object) -> int | None
     a bot run for the citation after that time is a run for this head or a
     later one. ``None`` when the list was not read; the pass then skips the
     candidate.
+
+    One run for one head: a run that failed, and a queue re-encode of the
+    same citation by the bot, count too. That head then waits for a person
+    or for a new head with a new review.
 
     The count is what GitHub lists now. It can be too high: any write
     account can make the bot start such a run from a branch workflow, which
@@ -342,14 +360,11 @@ def _inspect(
     fetch: Fetch,
     repository: str,
     candidate: Candidate,
-    main_head: object,
     encoder_head_versioned: object,
     signing_encoder_version: object,
 ) -> tuple[dict[str, str] | None, str, bool]:
     """The dispatch inputs or none, a note, and whether the gate was asked."""
     root = f"/repos/{repository}"
-    if type(main_head) is not str or candidate.base != main_head:
-        return None, "not on the current main head", False
     files = fetch(f"{root}/pulls/{candidate.number}/files?per_page={PER_PAGE}")
     unit = single_unit(files, candidate.body)
     if unit is None:
@@ -412,21 +427,25 @@ def run_pass(
         # Signing is closed until the version bump; a run would be refused.
         return Outcome(None, ("the encoder main head is not covered by a bump",))
     try:
-        pulls = fetch(
-            f"/repos/{repository}/pulls?state=open&base=main&sort=created"
-            f"&direction=asc&per_page={PER_PAGE}"
-        )
-    except Exception as exc:  # noqa: BLE001 - a failed read ends the pass
-        return Outcome(None, (f"the pull request list was not read: {exc}",))
-    try:
         main_head = _field(
             fetch(f"/repos/{repository}/git/ref/heads/main"), "object", "sha"
         )
+        pulls: list = []
+        for page in range(1, MAX_PULL_PAGES + 1):
+            listed = fetch(
+                f"/repos/{repository}/pulls?state=open&base=main&sort=created"
+                f"&direction=asc&per_page={PER_PAGE}&page={page}"
+            )
+            if type(listed) is not list:
+                raise ValueError("not a list")
+            pulls.extend(listed)
+            if len(listed) < PER_PAGE:
+                break
     except Exception as exc:  # noqa: BLE001 - a failed read ends the pass
-        return Outcome(None, (f"the main head was not read: {exc}",))
+        return Outcome(None, (f"the open pull requests were not read: {exc}",))
     notes: list[str] = []
     asked = 0
-    for candidate in candidates(pulls, repository):
+    for candidate in candidates(pulls, repository, main_head):
         if asked >= MAX_INSPECTED:
             break
         try:
@@ -434,7 +453,6 @@ def run_pass(
                 fetch,
                 repository,
                 candidate,
-                main_head,
                 encoder_head_versioned,
                 signing_encoder_version,
             )
