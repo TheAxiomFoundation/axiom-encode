@@ -2,34 +2,48 @@
 
 A program document is finished when every unit of it is encoded or excluded
 with a recorded reason. This module decides, without a model and without an
-encode, the part of that classification that the unit's own structure proves.
-It never decides by the absence of words.
+encode, the small part of that classification that the unit's own structure
+proves. It never decides by the absence of words, and when in doubt it does
+not exclude: ``encode`` is the default.
 
 Statuses
 
 ``excluded``
     The whole unit text parses, with nothing left over, as one structural
-    class of document furniture. Only the classes in
-    :data:`STRUCTURAL_CLASSES` can exclude a unit. Each is a positive grammar
-    over the whole text; the unit heading and the sibling headings come from
-    the corpus release, never from a model.
+    class of document furniture, and every part of the text is accounted for
+    by the grammar or by a heading of the bound corpus release. Only the
+    classes in :data:`STRUCTURAL_CLASSES` can exclude a unit.
 ``needs_decision``
     A structural signal suggests a class that structure alone cannot prove
-    (:data:`JUDGMENT_CLASSES`). The record names the suspected class for a
-    reviewed decision. This module never excludes such a unit.
+    (:data:`JUDGMENT_CLASSES`), and the unit prints no value. The record
+    names the suspected class for a reviewed decision. This module never
+    excludes such a unit, and such a record has no ``class``.
 ``encode``
-    Everything else. It is the default, and the value guard forces it: a unit
-    that prints an amount, a rate, a count or a date outside the grammar of a
-    structural class is never ``excluded`` and never ``needs_decision``.
+    Everything else. The value guard forces it: a unit with a signal that
+    prints any digit, number word, currency or rate mark, date or fraction
+    is ``encode``, never ``needs_decision``. So is a unit with a character
+    outside the alphabet that this module reads (:func:`is_readable`).
 
-A record binds the unit's citation path and the sha256 of its body text, so a
-text change voids the record. Program relevance ("a rule that no output of
-program P needs") is a different question and has no status here: it is
-decided for each program from the program's outputs, never from unit text.
+Two things are deliberately NOT structural proofs here:
 
-The structural proofs of :mod:`axiom_encode.harness.non_computational` are
-reused unchanged; this module adds two forms (``reserved_section`` and
-``heading_only``) and the record.
+- A text equal to its own corpus heading. In several ingests the heading of
+  a leaf paragraph is the paragraph's own text, so equality proves nothing.
+  ``heading_only`` is a judgment class.
+- A reference list whose titles this module cannot find. A title is
+  accounted for only when it is the corpus heading (or its leading words, in
+  order) of the unit that its designator names. A title that is not found
+  can restate a rule, so the unit goes to a decision or to ``encode``.
+
+A record binds the unit's citation path, the sha256 of its body text, the
+sha256 of its heading, the sha256 of the release headings that the proof
+read, and :data:`RULES_VERSION`. A change of the text, of a heading the
+proof read, or of these rules voids the record. Program relevance ("a rule
+that no output of program P needs") is a different question and has no
+status here: it is decided for each program from the program's outputs,
+never from unit text.
+
+A row without body text is a container (a section row that holds only a
+heading); it gets no record and is counted in the document record.
 """
 
 from __future__ import annotations
@@ -41,11 +55,23 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, Mapping, Sequence
+from typing import Callable, Iterable, Iterator, Mapping, Sequence
 
-from axiom_encode.harness.non_computational import prove_non_computational
+from axiom_encode.harness.non_computational import (
+    _DESIGNATOR,
+    _DESIGNATOR_TITLE_SEPARATOR,
+    _DESIGNATORS,
+    _GEORGIA_HEADER,
+    _REFERENCE_LEAD_IN,
+    _TITLE,
+    _lines,
+    _ordered_title_words,
+    prove_non_computational,
+)
 
 SCHEMA = "axiom-encode/unit-classification/v1"
+#: Version of the rules in this file. A record made by other rules is void.
+RULES_VERSION = "2"
 
 ENCODE = "encode"
 EXCLUDED = "excluded"
@@ -59,7 +85,6 @@ STRUCTURAL_CLASSES: tuple[str, ...] = (
     "authority_note",
     "navigation_list",
     "reserved_section",
-    "heading_only",
 )
 
 #: Classes that need a reviewed decision. A signal names one as a suspicion.
@@ -74,6 +99,7 @@ JUDGMENT_CLASSES: tuple[str, ...] = (
     "glossary",
     "form_or_screen",
     "worked_example",
+    "heading_only",
 )
 
 _REASONS: Mapping[str, str] = {
@@ -83,13 +109,17 @@ _REASONS: Mapping[str, str] = {
     "authority_note": "The unit is an authority note with citations only.",
     "navigation_list": "The unit is a list of pointers to sibling units.",
     "reserved_section": "The unit is a reserved or repealed section marker.",
-    "heading_only": "The unit text only repeats its own corpus heading.",
 }
 
 
 @dataclass(frozen=True)
 class UnitClassification:
-    """The classification of one corpus unit."""
+    """The classification of one corpus unit.
+
+    ``unit_class`` is set only for ``excluded``; a suspicion lives in
+    ``suspected_class`` alone, so a reader that tests ``class`` never counts
+    an undecided unit as classified.
+    """
 
     citation_path: str
     source_sha256: str
@@ -99,11 +129,34 @@ class UnitClassification:
     value_signal: bool
     items: int = 0
     suspected_class: str | None = None
+    heading_sha256: str | None = None
+    proof_inputs_sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.status == EXCLUDED:
+            if self.unit_class not in STRUCTURAL_CLASSES:
+                raise ValueError(
+                    f"excluded needs a structural class, not {self.unit_class!r}"
+                )
+            if self.suspected_class is not None:
+                raise ValueError("an excluded unit has no suspected class")
+        elif self.status in (ENCODE, NEEDS_DECISION):
+            if self.unit_class is not None:
+                raise ValueError(f"{self.status} carries no class")
+            if self.status == NEEDS_DECISION and (
+                self.suspected_class not in JUDGMENT_CLASSES
+            ):
+                raise ValueError("needs_decision names a judgment class")
+        else:
+            raise ValueError(f"unknown status {self.status!r}")
 
     def to_dict(self) -> dict[str, object]:
         return {
             "citation_path": self.citation_path,
             "source_sha256": self.source_sha256,
+            "heading_sha256": self.heading_sha256,
+            "proof_inputs_sha256": self.proof_inputs_sha256,
+            "rules_version": RULES_VERSION,
             "status": self.status,
             "class": self.unit_class,
             "reason": self.reason,
@@ -132,23 +185,44 @@ def _words(text: str) -> list[str]:
 
 # -- the value guard ------------------------------------------------------------
 
-_MONEY_OR_RATE = re.compile(r"[$%]|\bpercent(?:age)?\b|\bper\s?cent\b", re.IGNORECASE)
+_MONEY_OR_RATE = re.compile(
+    r"[$%\u00a2\u00a3\u20ac]|\bpercent(?:age)?\b|\bper\s?cent\b|\bdollars?\b|\bcents?\b",
+    re.IGNORECASE,
+)
 _NUMBER_WORD = re.compile(
-    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    r"twenty|thirty|forty|fifty|sixty|ninety|hundred|thousand|half|"
-    r"first|second|third)\b",
+    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+    r"hundred|thousand|million|billion|dozen|"
+    r"half|halves|quarter|quarters|thirds?|fourths?|fifths?|sixths?|tenths?|"
+    r"first|second|fourth|fifth|sixth|seventh|eighth|ninth|tenth|"
+    r"once|twice|thrice|double|triple|single|both)\b",
     re.IGNORECASE,
 )
 _DIGIT = re.compile(r"\d")
+
+#: The characters this module reads. A unit with any other character is
+#: opaque to the forms and the guard below: it is never excluded and never
+#: sent to a decision.
+_ALPHABET = re.compile(
+    r"[\x20-\x7e\t\n\r\u2022\u25aa\u25e6\u00b7\u25cf\u2013\u2014\u2018\u2019\u201c\u201d\u00a7]*"
+)
+
+
+def is_readable(text: str) -> bool:
+    """Whether every character of ``text`` is in the alphabet this module reads."""
+
+    return _ALPHABET.fullmatch(text) is not None
 
 
 def has_value_signal(body: str) -> bool:
     """Whether the unit prints something a rule could hold.
 
-    A digit, a money or rate mark, or a spelled-out number. The guard is
-    deliberately wide: it only ever moves a unit toward ``encode``. A
-    structural class that is proven first may contain digits that its own
-    grammar accounts for (a manual designator, a date in a header).
+    Any digit (so every amount, count, date and fraction), a money or rate
+    mark or word, or a spelled-out number. The guard is deliberately wide and
+    only ever moves a unit toward ``encode``. A structural class that is
+    proven first may contain digits that its own grammar accounts for (a
+    manual designator, a date in a document header).
     """
 
     return bool(
@@ -156,92 +230,234 @@ def has_value_signal(body: str) -> bool:
     )
 
 
-_FURNITURE_NUMBER = re.compile(
-    r"\(?\b\d{1,2}/(?:\d{1,2}/)?\d{2,4}\b\)?"  # a date, with or without a day
-    r"|\b(?:19|20)\d{2}\b"  # a year
-    r"|\b(?:Page|Chapter|Section|Part|Subchapter|Appendix)[ ][\dIVXivx]+(?:\.\d+)*"
-    r"(?:[ ]of[ ]\d+)?"
-)
-
-
-def prints_amount(body: str) -> bool:
-    """Whether the unit prints an amount, a rate or a count.
-
-    Narrower than :func:`has_value_signal`: dates, years and the page,
-    chapter and section numbers of document furniture are not amounts, and a
-    spelled-out number is not taken as one. It only decides whether a unit
-    with a structural signal goes to a reviewed decision or straight to
-    ``encode``; it never excludes a unit.
-    """
-
-    text = _FURNITURE_NUMBER.sub(" ", body)
-    return bool(_DIGIT.search(text) or _MONEY_OR_RATE.search(text))
-
-
 # -- added structural forms -----------------------------------------------------
 
-_RESERVED = re.compile(
-    r"[\[(]?(?:Reserved|RESERVED|Repealed|REPEALED)[\])]?\.?",
+# Case is part of the form: the marker as a title-case or upper-case word.
+_RESERVED = re.compile(r"[\[(]?(?:Reserved|RESERVED|Repealed|REPEALED)[\])]?\.?")
+# A section designator: digit groups and single letters joined by `.`, `:`
+# or `-`, with optional parenthesised parts (`10:87-3.19`, `65A-1.204`,
+# `605-3`, `385.7(a)`), or one lettered marker (`A.`, `(a)`). No word: two
+# letters in a row are never part of it.
+_DESIGNATOR_PART = r"(?:\d+[A-Za-z]?|[A-Za-z]\d*)"
+_NUMBERED_DESIGNATOR = re.compile(
+    rf"\u00a7{{0,2}}{_DESIGNATOR_PART}"
+    rf"(?:[.:\-]{_DESIGNATOR_PART}|\([0-9A-Za-z]{{1,3}}\))*\.?"
 )
+_LETTER_MARKER = re.compile(r"(?:[A-Za-z]\.|\([0-9A-Za-z]{1,3}\))")
+_MAX_DESIGNATOR_TOKENS = 3
 
 
-def _reserved_section(body: str, heading: str | None) -> int:
-    """1 when the whole text is a reserved or repealed marker, else 0.
+def _is_designator(token: str) -> bool:
+    if _LETTER_MARKER.fullmatch(token):
+        return True
+    return (
+        _NUMBERED_DESIGNATOR.fullmatch(token) is not None
+        and _DIGIT.search(token) is not None
+    )
 
-    The marker may follow the unit's own heading, repeated word for word.
+
+def _designator_key(token: str) -> str:
+    return token.strip("\u00a7().[]:").casefold()
+
+
+def _names_this_unit(token: str, citation_path: str, heading: str | None) -> bool:
+    """Whether a leading designator is the unit's own, per the release.
+
+    It is a token of the unit's corpus heading, or it stands in the unit's
+    citation path between separators (``452-2`` in ``.../452-452-2-.../``,
+    ``1435`` in ``.../keesm1435/``). A number that the release does not hold
+    for this unit is not a designator: it can be a value.
     """
 
-    text = _normalized(body)
-    if heading:
-        head = _normalized(heading)
-        if head and text.casefold().startswith(head.casefold()):
-            rest = text[len(head) :].lstrip(" .:-–—")
-            if rest:
-                text = rest
-    return 1 if _RESERVED.fullmatch(text) else 0
+    key = _designator_key(token)
+    if not key:
+        return False
+    if heading and key in {_designator_key(part) for part in heading.split()}:
+        return True
+    before = r"(?<![0-9])" if key[0].isdigit() else r"(?<![0-9a-z])"
+    return (
+        re.search(before + re.escape(key) + r"(?![0-9a-z])", citation_path.casefold())
+        is not None
+    )
 
 
-def _heading_only(body: str, heading: str | None) -> int:
-    """1 when the text is its own corpus heading and nothing else, else 0.
+def _reserved_section(body: str, citation_path: str, heading: str | None) -> int:
+    """1 when the whole text is a reserved or repealed marker, else 0.
 
-    The word sequence of the text equals the word sequence of the heading, or
-    of the heading without a leading designator that the text also lacks.
-    A text that adds one word to its heading has no proof.
+    The marker may follow at most three section designators and nothing
+    else, and each designator must be the unit's own in the release. A
+    heading in words before the marker (``Strikers are ineligible:
+    Repealed.``) is not a designator, so that text has no proof: the words
+    stay visible to an encode or a decision.
+    """
+
+    tokens = _normalized(body).split(" ")
+    lead = 0
+    while lead < len(tokens) - 1 and _is_designator(tokens[lead]):
+        lead += 1
+    if lead > _MAX_DESIGNATOR_TOKENS:
+        return 0
+    if not all(
+        _names_this_unit(token, citation_path, heading) for token in tokens[:lead]
+    ):
+        return 0
+    return 1 if _RESERVED.fullmatch(" ".join(tokens[lead:])) else 0
+
+
+def _header_title_is_the_heading(body: str, heading: str | None) -> bool:
+    """Whether a document header's policy title stands, in order, in the heading.
+
+    The reused form accepts a title whose words are a subset of the heading
+    words. Here the title's word sequence must be one run of the heading.
+    """
+
+    match = _GEORGIA_HEADER.fullmatch(_normalized(body))
+    if match is None or not heading:
+        return False
+    title = _words(match.group("title"))
+    words = _words(heading)
+    return bool(title) and any(
+        words[start : start + len(title)] == title
+        for start in range(len(words) - len(title) + 1)
+    )
+
+
+# One reference item: titles first, each with its designators; or designators
+# first and one title; or designators alone. Same pieces as the reused form.
+_ITEM_LABEL = re.compile(r"[A-Z][a-z]+:[ ]")
+_TITLE_FIRST = re.compile(
+    rf"(?P<title>{_TITLE})[ ]?,[ ](?P<designators>{_DESIGNATORS})"
+)
+_DESIGNATORS_FIRST = re.compile(
+    rf"(?P<designators>{_DESIGNATORS}){_DESIGNATOR_TITLE_SEPARATOR}(?P<title>{_TITLE})"
+)
+_DESIGNATORS_ONLY = re.compile(_DESIGNATORS)
+_ONE_DESIGNATOR = re.compile(_DESIGNATOR)
+_SECTION_OF_DESIGNATOR = re.compile(r"(?P<part>[A-Z]{2})[ ](?P<section>\d{5}\.\d{3})")
+# The designator a corpus heading opens with (`POMS SI 00830.500:`, `B.`).
+_HEADING_LEAD = re.compile(
+    r"(?:POMS[ ])?[A-Z]{2}[ ]\d{5}\.\d{3}[A-Z]?[:.]?[ ]|[A-Z0-9]{1,3}\.[ ]"
+)
+
+ReferenceHeadings = Callable[[str], Sequence[str]]
+
+
+def _reference_pairs(item: str) -> list[tuple[str | None, list[str]]] | None:
+    """(title, designators) pairs of one reference item, or None."""
+
+    text = item
+    label = _ITEM_LABEL.match(text)
+    if label:
+        text = text[label.end() :]
+    text = (
+        re.sub(r"[ ]?[.,]$", "", text) if not _ONE_DESIGNATOR.fullmatch(text) else text
+    )
+    pairs: list[tuple[str | None, list[str]]] = []
+    position = 0
+    while position < len(text):
+        match = _TITLE_FIRST.match(text, position)
+        if match is None:
+            break
+        pairs.append(
+            (match.group("title"), _ONE_DESIGNATOR.findall(match.group("designators")))
+        )
+        position = match.end()
+        if position < len(text):
+            if text[position] != " ":
+                return None
+            position += 1
+    if pairs and position >= len(text):
+        return pairs
+    match = _DESIGNATORS_FIRST.fullmatch(text)
+    if match is not None:
+        return [
+            (match.group("title"), _ONE_DESIGNATOR.findall(match.group("designators")))
+        ]
+    if _DESIGNATORS_ONLY.fullmatch(text) or _DESIGNATORS_ONLY.fullmatch(item):
+        return [(None, _ONE_DESIGNATOR.findall(item))]
+    return None
+
+
+def _heading_title_words(heading: str) -> tuple[str, ...]:
+    text = _normalized(heading)
+    lead = _HEADING_LEAD.match(text)
+    if lead:
+        text = text[lead.end() :]
+    return _ordered_title_words(text)
+
+
+def reference_titles_proof(
+    body: str, reference_headings: ReferenceHeadings | None
+) -> tuple[int, dict[str, list[str]]] | None:
+    """The proof that every title of a reference list is a release heading.
+
+    Each title must be the corpus heading, or its leading words in order, of
+    a unit that one of its own designators names. An item of designators
+    alone has no title to prove. Returns the item count and the headings
+    read (for the record), or ``None`` when any title is not found: a title
+    that the release does not hold can restate a rule.
+    """
+
+    items = _lines(body)
+    if items and _REFERENCE_LEAD_IN.fullmatch(items[0]):
+        items = items[1:]
+    if not items:
+        return None
+    read: dict[str, list[str]] = {}
+    for item in items:
+        pairs = _reference_pairs(item)
+        if pairs is None:
+            return None
+        for title, designators in pairs:
+            if not designators:
+                return None
+            if title is None:
+                continue
+            if reference_headings is None:
+                return None
+            words = _ordered_title_words(title)
+            if not words:
+                return None
+            found = False
+            for designator in designators:
+                section = _SECTION_OF_DESIGNATOR.match(designator)
+                if section is None:
+                    return None
+                key = f"{section.group('part')} {section.group('section')}"
+                if key not in read:
+                    read[key] = sorted(set(reference_headings(key)))
+                for heading in read[key]:
+                    heading_words = _heading_title_words(heading)
+                    if heading_words and heading_words[: len(words)] == words:
+                        found = True
+            if not found:
+                return None
+    return len(items), read
+
+
+def _heading_only(body: str, heading: str | None) -> bool:
+    """Whether the text is its own corpus heading and nothing else.
+
+    A SIGNAL for a reviewed decision, never a proof: in several ingests the
+    corpus heading of a leaf paragraph is the paragraph's own text. The word
+    sequence of the text equals the word sequence of the heading, or of the
+    heading without one leading designator that the text also lacks.
     """
 
     if not heading:
-        return 0
+        return False
     text_words = _words(body)
     heading_words = _words(heading)
     if not text_words or not heading_words:
-        return 0
+        return False
     if text_words == heading_words:
-        return 1
-    # The heading may carry a leading designator (`A.`, `273.9`) that the
-    # body omits, or the body may carry it and the heading omit it. Only one
-    # leading token may differ, and it must be a designator: a single letter
-    # or a token with a digit.
+        return True
     for longer, shorter in ((heading_words, text_words), (text_words, heading_words)):
         if len(longer) == len(shorter) + 1 and longer[1:] == shorter:
             lead = longer[0]
             if len(lead) == 1 or any(character.isdigit() for character in lead):
-                return 1
-    return 0
-
-
-def _title_prints_value(body: str) -> bool:
-    """Whether a heading-only text prints a value outside a leading designator.
-
-    A heading such as ``Maximum allotment $291`` states an amount; a unit
-    that repeats it is not furniture. The one leading token of a designator
-    (``273.9``, ``A.``) is not a value.
-    """
-
-    text = _normalized(body)
-    lead = re.match(r"[\w.:()-]+[ ]", text)
-    if lead and (_DIGIT.search(lead.group()) or len(lead.group().strip(". ")) == 1):
-        text = text[lead.end() :]
-    return has_value_signal(text)
+                return True
+    return False
 
 
 # -- structural signals for a reviewed decision ---------------------------------
@@ -316,22 +532,22 @@ def suspected_class(body: str, heading: str | None) -> str | None:
                 return name
         elif pattern.search(head):
             return name
+    if _heading_only(body, heading):
+        return "heading_only"
     return None
 
 
-#: The most words of one reference item for a structural exclusion. A section
-#: title is short; a longer item reads as a sentence.
-MAX_REFERENCE_ITEM_WORDS = 12
-
-
-def _long_item(body: str) -> bool:
-    return any(
-        len(re.findall(r"[A-Za-z][A-Za-z'’/-]*", line)) > MAX_REFERENCE_ITEM_WORDS
-        for line in body.splitlines()
-    )
-
-
 # -- classification -------------------------------------------------------------
+
+
+def _sha256_json(value: object) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+
+def _without_designators(body: str) -> str:
+    return _ONE_DESIGNATOR.sub(" ", body)
 
 
 def classify_unit(
@@ -340,76 +556,110 @@ def classify_unit(
     *,
     heading: str | None = None,
     sibling_headings: Sequence[str] | None = None,
+    reference_headings: ReferenceHeadings | None = None,
 ) -> UnitClassification:
-    """Classify one unit from its own text and the release's headings."""
+    """Classify one unit from its own text and the release's headings.
+
+    ``reference_headings`` maps a manual designator (``SI 00830.500``) to the
+    release headings of that section and of its units; a reference list is
+    proven only through it.
+    """
 
     digest = source_sha256(body)
+    heading_digest = source_sha256(heading) if heading is not None else None
     value = has_value_signal(body)
+    readable = is_readable(body) and (heading is None or is_readable(heading))
+    siblings = sorted(sibling_headings or ())
 
-    proof = prove_non_computational(
-        body,
-        corpus_citation_path=citation_path,
-        unit_heading=heading,
-        sibling_headings=sibling_headings,
-    )
-    if proof is not None and proof.kind == "reference_list" and _long_item(body):
-        # A reference whose title runs as long as a sentence can restate the
-        # rule of the section it points to. Structure does not prove that it
-        # states none: a reviewed decision decides.
+    def record(status, unit_class, reason, *, items=0, suspected=None, inputs=None):
         return UnitClassification(
             citation_path,
             digest,
-            NEEDS_DECISION,
-            "citation_list",
-            "A reference item is as long as a sentence; a reviewed decision "
-            "is required.",
+            status,
+            unit_class,
+            reason,
             value,
-            suspected_class="citation_list",
+            items,
+            suspected,
+            heading_digest,
+            _sha256_json(inputs) if inputs is not None else None,
         )
-    if proof is not None:
-        return UnitClassification(
-            citation_path,
-            digest,
-            EXCLUDED,
-            proof.kind,
-            _REASONS[proof.kind],
-            value,
-            proof.items,
+
+    if readable:
+        proof = prove_non_computational(
+            body,
+            corpus_citation_path=citation_path,
+            unit_heading=heading,
+            sibling_headings=siblings,
         )
-    for name, form in (
-        ("reserved_section", _reserved_section),
-        ("heading_only", _heading_only),
-    ):
-        items = form(body, heading)
-        if items and name == "heading_only" and _title_prints_value(body):
-            items = 0
-        if items:
-            return UnitClassification(
-                citation_path, digest, EXCLUDED, name, _REASONS[name], value, items
+        if proof is not None and proof.kind == "reference_list":
+            titles = reference_titles_proof(body, reference_headings)
+            if titles is not None:
+                return record(
+                    EXCLUDED,
+                    "reference_list",
+                    _REASONS["reference_list"],
+                    items=titles[0],
+                    inputs={"heading": heading, "reference_headings": titles[1]},
+                )
+            # A title that the release does not hold can restate a rule.
+            if has_value_signal(_without_designators(body)):
+                return record(
+                    ENCODE,
+                    None,
+                    "A reference title is not a heading of the release and "
+                    "prints a value: encode.",
+                    suspected="citation_list",
+                )
+            return record(
+                NEEDS_DECISION,
+                None,
+                "A reference title is not a heading of the unit its designator "
+                "names; a reviewed decision is required.",
+                suspected="citation_list",
+            )
+        if (
+            proof is not None
+            and proof.kind == "document_header"
+            and not _header_title_is_the_heading(body, heading)
+        ):
+            proof = None
+        if proof is not None and proof.kind in STRUCTURAL_CLASSES:
+            return record(
+                EXCLUDED,
+                proof.kind,
+                _REASONS[proof.kind],
+                items=proof.items,
+                inputs={"heading": heading, "sibling_headings": siblings},
+            )
+        if _reserved_section(body, citation_path, heading):
+            return record(
+                EXCLUDED,
+                "reserved_section",
+                _REASONS["reserved_section"],
+                items=1,
+                inputs={"heading": heading},
             )
 
     suspicion = suspected_class(body, heading)
-    if suspicion is not None and not prints_amount(body):
-        return UnitClassification(
-            citation_path,
-            digest,
+    if suspicion is not None and readable and not value:
+        return record(
             NEEDS_DECISION,
-            suspicion,
+            None,
             f"Structure suggests {suspicion.replace('_', ' ')}; a reviewed "
             "decision is required.",
-            value,
-            suspected_class=suspicion,
+            suspected=suspicion,
         )
-    if suspicion is not None:
+    if not readable:
+        reason = "The unit has a character this classifier does not read: encode."
+    elif suspicion is not None:
         reason = (
             f"Structure suggests {suspicion.replace('_', ' ')}, but the unit "
-            "prints an amount: encode."
+            "prints a value: encode."
         )
     else:
         reason = "No structural class is proven: encode."
-    return UnitClassification(
-        citation_path, digest, ENCODE, None, reason, value, suspected_class=suspicion
-    )
+    return record(ENCODE, None, reason, suspected=suspicion)
 
 
 # -- corpus rows ----------------------------------------------------------------
@@ -422,44 +672,103 @@ class CorpusRow:
     body: str
 
 
-def read_provision_rows(paths: Iterable[Path]) -> Iterator[CorpusRow]:
-    """Rows with body text from provisions JSONL files of a corpus checkout."""
-
+def _json_rows(paths: Iterable[Path]) -> Iterator[dict]:
     for path in paths:
         with path.open(encoding="utf-8") as handle:
             for line in handle:
                 line = line.strip()
-                if not line:
-                    continue
-                row = json.loads(line)
-                body = row.get("body")
-                citation = row.get("citation_path")
-                if not isinstance(body, str) or not body.strip():
-                    continue
-                if not isinstance(citation, str) or not citation:
-                    continue
-                heading = row.get("heading")
-                yield CorpusRow(
-                    citation, heading if isinstance(heading, str) else None, body
-                )
+                if line:
+                    row = json.loads(line)
+                    if isinstance(row, dict):
+                        yield row
+
+
+def read_provision_rows(paths: Iterable[Path]) -> Iterator[CorpusRow]:
+    """Rows with body text from provisions JSONL files of a corpus checkout."""
+
+    for row in _json_rows(paths):
+        body = row.get("body")
+        citation = row.get("citation_path")
+        if not isinstance(body, str) or not body.strip():
+            continue
+        if not isinstance(citation, str) or not citation:
+            continue
+        heading = row.get("heading")
+        yield CorpusRow(citation, heading if isinstance(heading, str) else None, body)
+
+
+def read_headings(paths: Iterable[Path]) -> dict[str, str]:
+    """The heading of every row, with or without body text."""
+
+    headings: dict[str, str] = {}
+    for row in _json_rows(paths):
+        citation = row.get("citation_path")
+        heading = row.get("heading")
+        if isinstance(citation, str) and citation and isinstance(heading, str):
+            if heading.strip():
+                headings.setdefault(citation, heading)
+    return headings
 
 
 def _parent(citation_path: str) -> str:
     return citation_path.rsplit("/", 1)[0] if "/" in citation_path else ""
 
 
+def manual_reference_headings(headings: Mapping[str, str]) -> ReferenceHeadings:
+    """Headings of an SSA POMS section and of its units, by designator."""
+
+    children: dict[str, list[str]] = {}
+    for citation_path, heading in headings.items():
+        children.setdefault(_parent(citation_path), []).append(heading)
+
+    def lookup(designator: str) -> Sequence[str]:
+        match = _SECTION_OF_DESIGNATOR.fullmatch(designator)
+        if match is None:
+            return ()
+        path = (
+            f"us/manual/ssa/poms/{match.group('part').lower()}/{match.group('section')}"
+        )
+        found = list(children.get(path, ()))
+        if path in headings:
+            found.append(headings[path])
+        return found
+
+    return lookup
+
+
 def classify_rows(
-    rows: Sequence[CorpusRow], *, scope_prefixes: Sequence[str] = ()
+    rows: Sequence[CorpusRow],
+    *,
+    scope_prefixes: Sequence[str] = (),
+    headings: Mapping[str, str] | None = None,
 ) -> list[UnitClassification]:
     """Classify every row under one of ``scope_prefixes`` (all rows if empty).
 
     Sibling headings are the headings of the other rows under the same parent
-    path in the same row set.
+    path in the same row set. ``headings`` holds the heading of every row of
+    the release, also of rows without a body; a reference list is proven
+    against it. Two rows with one citation path and different text have no
+    single record: that is refused. An exact duplicate is read once.
     """
 
+    unique: dict[str, CorpusRow] = {}
+    for row in rows:
+        seen = unique.get(row.citation_path)
+        if seen is None:
+            unique[row.citation_path] = row
+        elif seen.body != row.body or seen.heading != row.heading:
+            raise ValueError(
+                f"two rows with different text share {row.citation_path!r}"
+            )
+    rows = list(unique.values())
     by_parent: dict[str, list[CorpusRow]] = {}
     for row in rows:
         by_parent.setdefault(_parent(row.citation_path), []).append(row)
+    known = dict(headings or {})
+    for row in rows:
+        if row.heading:
+            known.setdefault(row.citation_path, row.heading)
+    lookup = manual_reference_headings(known)
 
     def in_scope(citation_path: str) -> bool:
         if not scope_prefixes:
@@ -484,6 +793,7 @@ def classify_rows(
                 row.body,
                 heading=row.heading,
                 sibling_headings=siblings,
+                reference_headings=lookup,
             )
         )
     return result
@@ -492,24 +802,37 @@ def classify_rows(
 def summarize(records: Sequence[UnitClassification]) -> dict[str, object]:
     counts: dict[str, int] = {ENCODE: 0, EXCLUDED: 0, NEEDS_DECISION: 0}
     by_class: dict[str, int] = {}
+    by_suspected: dict[str, int] = {}
     for record in records:
         counts[record.status] += 1
-        if record.unit_class is not None:
-            key = f"{record.status}:{record.unit_class}"
-            by_class[key] = by_class.get(key, 0) + 1
-    return {"units": len(records), **counts, "by_class": dict(sorted(by_class.items()))}
+        if record.status == EXCLUDED:
+            by_class[record.unit_class] = by_class.get(record.unit_class, 0) + 1
+        elif record.status == NEEDS_DECISION:
+            name = record.suspected_class
+            by_suspected[name] = by_suspected.get(name, 0) + 1
+    return {
+        "units": len(records),
+        **counts,
+        "excluded_by_class": dict(sorted(by_class.items())),
+        "needs_decision_by_suspected_class": dict(sorted(by_suspected.items())),
+    }
 
 
 def document_record(
     document: str,
     records: Sequence[UnitClassification],
     *,
-    release: str | None = None,
+    release: str,
+    rows_without_body: int = 0,
 ) -> dict[str, object]:
+    if not release or not release.strip():
+        raise ValueError("a record names its corpus release")
     return {
         "schema": SCHEMA,
+        "rules_version": RULES_VERSION,
         "document": document,
         "corpus_release": release,
+        "rows_without_body": rows_without_body,
         "summary": summarize(records),
         "units": [record.to_dict() for record in records],
     }
@@ -535,14 +858,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=[],
         help="citation-path prefix of a document in scope (repeatable)",
     )
-    parser.add_argument("--release", help="corpus release name, for the record")
+    parser.add_argument(
+        "--release", required=True, help="corpus release name, bound in the record"
+    )
     parser.add_argument("--out", type=Path, help="write the record here (JSON)")
     args = parser.parse_args(argv)
 
     rows = list(read_provision_rows(args.provisions))
-    records = classify_rows(rows, scope_prefixes=args.document)
+    headings = read_headings(args.provisions)
+    records = classify_rows(rows, scope_prefixes=args.document, headings=headings)
     name = args.document[0] if len(args.document) == 1 else ",".join(args.document)
-    record = document_record(name, records, release=args.release)
+    with_body = {row.citation_path for row in rows}
+
+    def in_scope(citation_path: str) -> bool:
+        return not args.document or any(
+            citation_path == prefix or citation_path.startswith(prefix + "/")
+            for prefix in args.document
+        )
+
+    containers = sum(1 for path in headings if path not in with_body and in_scope(path))
+    record = document_record(
+        name, records, release=args.release, rows_without_body=containers
+    )
     text = json.dumps(record, indent=2, sort_keys=True) + "\n"
     if args.out is not None:
         args.out.write_text(text, encoding="utf-8")
