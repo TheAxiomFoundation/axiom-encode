@@ -1185,6 +1185,45 @@ def _finish_payload(urlopen_mock):
     return finishes[0]
 
 
+_SENDER_THREAD_NAMES = ("live-run-heartbeat", "promotion-live-run-start")
+
+
+def _live_senders():
+    return [
+        thread
+        for thread in threading.enumerate()
+        if thread.name in _SENDER_THREAD_NAMES and thread.is_alive()
+    ]
+
+
+def _assert_no_live_senders(timeout=3.0):
+    """No telemetry thread and no registration outlives the command."""
+    deadline = time.monotonic() + timeout
+    while _live_senders() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert _live_senders() == []
+    assert live_run_telemetry._active_run is None
+    assert live_run_telemetry._active_promotion is None
+
+
+# Inputs the canonical citation parser refuses: none may reach the row.
+_REJECTED_CITATIONS = [
+    "../../home/someone/private/notes.yaml",
+    "/Users/someone/rulespec-us/us/statutes/7/2015/f.yaml",
+    "us/statute/../../secret",
+    "us/statute/7/2015/f ",
+    "US/statute/7/2015/f",
+    "26 USC 21",
+    "us/policies/secret token=abc",
+    # The canonical parser accepts these; the token rule does not.
+    "us/statute/7/2015/f --corpus-path /Users/someone/corpus",
+    "us/statute/7/2015/secret token",
+    "us/statute/7/-rf",
+    "us/statute/7/.hidden",
+    "",
+]
+
+
 class TestPromotionLiveRun:
     def _run(self):
         return PromotionLiveRun(citation="us/statute/7/2015/f", encoder_version="1.2.3")
@@ -1228,6 +1267,12 @@ class TestPromotionLiveRun:
                 "promotion_failed_post_install",
             ),
             (("validation", "unknown"), PHASE_VALIDATE, "promotion_failed_validation"),
+            # The next unit of a batch: back to admission for its source.
+            (
+                ("admission", "validation", "admission"),
+                PHASE_RESOLVE,
+                "promotion_failed_admission",
+            ),
         ],
     )
     def test_failure_names_its_stage_and_exception_class(
@@ -1309,17 +1354,93 @@ class TestPromotionLiveRun:
     def test_long_citation_is_cut_with_a_marker(self, monkeypatch):
         _ingest_env(monkeypatch)
         limit = live_run_telemetry.PROMOTION_CITATION_MAX_LENGTH
+        long_citation = "us/statute/26/" + "1" * 400
+        exact_citation = "us/statute/" + "a" * (limit - len("us/statute/"))
+        assert len(exact_citation) == limit
         with _mock_urlopen() as urlopen_mock:
-            with PromotionLiveRun(citation="c" * 5012, encoder_version="1.2.3"):
+            with PromotionLiveRun(citation=long_citation, encoder_version="1.2.3"):
                 pass
-            with PromotionLiveRun(citation="d" * limit, encoder_version="1.2.3"):
+            with PromotionLiveRun(citation=exact_citation, encoder_version="1.2.3"):
                 pass
         long_start, exact_start = (
             p for p in _ingest_payloads(urlopen_mock) if p["op"] == "start"
         )
         assert len(long_start["citation"]) == limit
+        assert long_start["citation"].startswith("us/statute/26/1")
         assert long_start["citation"].endswith("...[truncated]")
-        assert exact_start["citation"] == "d" * limit
+        assert exact_start["citation"] == exact_citation
+
+    @pytest.mark.parametrize("citation", _REJECTED_CITATIONS)
+    def test_unparsed_citation_never_reaches_the_ingest_row(
+        self, monkeypatch, citation
+    ):
+        _ingest_env(monkeypatch)
+        with _mock_urlopen() as urlopen_mock:
+            with pytest.raises(ValueError):
+                with PromotionLiveRun(citation=citation, encoder_version="1.2.3"):
+                    raise ValueError("the command refuses it later")
+        payloads = _ingest_payloads(urlopen_mock)
+        assert payloads[0]["op"] == "start"
+        assert payloads[0]["citation"] == "invalid-citation"
+        sent = json.dumps(payloads)
+        for fragment in ("someone", "secret", "USC", "/Users", ".."):
+            assert fragment not in sent
+
+    @pytest.mark.parametrize("citation", _REJECTED_CITATIONS)
+    def test_unparsed_citation_never_reaches_the_direct_row(
+        self, monkeypatch, citation
+    ):
+        _configured_env(monkeypatch)
+        _clear_github_env(monkeypatch)
+        client, table = _mock_client()
+        with patch(
+            "axiom_encode.supabase_sync.get_supabase_client", return_value=client
+        ):
+            with PromotionLiveRun(citation=citation, encoder_version="1.2.3"):
+                pass
+        inserted = table.insert.call_args[0][0]
+        assert inserted["citation"] == "invalid-citation"
+        for call in table.update.call_args_list:
+            assert "citation" not in call.args[0]
+
+    @pytest.mark.parametrize("citation", [None, 7, b"us/statute/7/2015/f", ["x"]])
+    def test_citation_that_is_not_text_becomes_the_marker(self, citation):
+        assert (
+            live_run_telemetry.promotion_telemetry_citation(citation)
+            == "invalid-citation"
+        )
+
+    def test_canonical_citation_is_sent_unchanged(self):
+        for citation in (
+            "us/statute/7/2015/f",
+            "us-ks/statute/79-32-296",
+            "us/regulation/7/273/4",
+            "us-me/regulation/dhhs/ofi/chapter-301/block-106",
+            "us-la/statute/47:297.14",
+            "us/guidance/irs/rev-proc/2025-32/page-15",
+        ):
+            assert live_run_telemetry.promotion_telemetry_citation(citation) == citation
+
+    def test_real_citation_with_a_space_shows_as_the_marker(self):
+        # The stated cost of the token rule.
+        from axiom_encode.corpus_resolver import require_canonical_corpus_citation_path
+
+        citation = "us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.280"
+        assert require_canonical_corpus_citation_path(citation) == citation
+        assert (
+            live_run_telemetry.promotion_telemetry_citation(citation)
+            == "invalid-citation"
+        )
+
+    def test_citation_parser_failure_becomes_the_marker(self):
+        with patch(
+            "axiom_encode.corpus_resolver.require_canonical_corpus_citation_path",
+            side_effect=RuntimeError("parser broke: /private/path"),
+        ):
+            assert (
+                live_run_telemetry.promotion_telemetry_citation("us/statute/7/2015/f")
+                == "invalid-citation"
+            )
 
     def test_slow_start_does_not_hold_the_command(self, monkeypatch):
         _ingest_env(monkeypatch)
@@ -1406,7 +1527,250 @@ class TestPromotionLiveRun:
             else:
                 with self._run():
                     report_promotion_stage("validation")
-        assert live_run_telemetry._active_promotion is None
+            # Inside the mock: a sender that survived would post after it.
+            _assert_no_live_senders()
+
+    def test_failed_finish_stops_the_heartbeat_and_sends_nothing_later(
+        self, monkeypatch
+    ):
+        _ingest_env(monkeypatch)
+        monkeypatch.setattr(live_run_telemetry, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
+
+        def boom(*_args, **_kwargs):
+            raise OSError("telemetry broke")
+
+        with _mock_urlopen() as urlopen_mock:
+            with patch.object(LiveRunTelemetry, "finish", boom):
+                with self._run() as promotion:
+                    report_promotion_stage("validation")
+                    assert promotion._live._thread.is_alive()
+            _assert_no_live_senders()
+            sent = urlopen_mock.call_count
+            # Several heartbeat intervals: a surviving sender would post.
+            time.sleep(0.3)
+            assert urlopen_mock.call_count == sent
+        assert promotion._live._finished is True
+        assert promotion._live._stop.is_set()
+
+    @pytest.mark.parametrize(
+        ("raised", "outcome", "rule"),
+        [
+            (KeyboardInterrupt(), "interrupted", "exception:KeyboardInterrupt"),
+            (SystemExit(4), "exited", "exit:4"),
+        ],
+    )
+    @pytest.mark.parametrize("start_is_slow", [False, True])
+    def test_interrupt_during_the_startup_wait_closes_the_row(
+        self, monkeypatch, raised, outcome, rule, start_is_slow
+    ):
+        _ingest_env(monkeypatch)
+        marker_timeout = 0.123456
+        monkeypatch.setattr(
+            live_run_telemetry, "PROMOTION_START_TIMEOUT_SECONDS", marker_timeout
+        )
+        release = threading.Event()
+        payloads = []
+        closed = threading.Event()
+        real_wait = threading.Event.wait
+
+        def post(_self, payload):
+            if payload["op"] == "start" and start_is_slow:
+                real_wait(release, 10)
+            payloads.append(payload)
+            if payload["op"] == "finish":
+                closed.set()
+            return True
+
+        def interrupted_wait(event, timeout=None):
+            if timeout == marker_timeout:
+                if not start_is_slow:
+                    # The row opens first; the interrupt comes after it.
+                    assert real_wait(event, 5)
+                raise raised
+            return real_wait(event, timeout)
+
+        body_ran = []
+        with (
+            patch.object(LiveRunTelemetry, "_post_ingest", post),
+            patch.object(threading.Event, "wait", interrupted_wait),
+        ):
+            outer = LiveRunTelemetry(
+                citation="us/statute/26/32",
+                backend="codex",
+                model="gpt-5.5",
+                encoder_version="0.1.0",
+                enabled=False,
+            )
+            live_run_telemetry._active_run = outer
+            try:
+                with pytest.raises(type(raised)) as caught:
+                    with self._run():
+                        body_ran.append(True)
+                assert caught.value is raised
+                assert body_ran == []
+                # The registration is given back at once, also before the
+                # row has opened.
+                assert live_run_telemetry._active_promotion is None
+                if start_is_slow:
+                    assert payloads == []
+                    release.set()
+                assert real_wait(closed, 10)
+                deadline = time.monotonic() + 3
+                while (
+                    live_run_telemetry._active_run is not outer
+                    and time.monotonic() < deadline
+                ):
+                    time.sleep(0.01)
+                assert live_run_telemetry._active_run is outer
+            finally:
+                live_run_telemetry._active_run = None
+            _assert_no_live_senders()
+        ops = [p["op"] for p in payloads]
+        assert ops[0] == "start" and ops.count("start") == 1
+        assert ops.count("finish") == 1
+        finish = next(p for p in payloads if p["op"] == "finish")
+        assert finish["status"] == "failed"
+        assert finish["outcome_status"] == outcome
+        assert finish["error_rule"] == rule
+
+    def test_interrupt_in_the_body_closes_the_row_and_stops_the_heartbeat(
+        self, monkeypatch
+    ):
+        _ingest_env(monkeypatch)
+        with _mock_urlopen() as urlopen_mock:
+            with pytest.raises(KeyboardInterrupt):
+                with self._run():
+                    report_promotion_stage("validation")
+                    raise KeyboardInterrupt
+            _assert_no_live_senders()
+        finish = _finish_payload(urlopen_mock)
+        assert finish["outcome_status"] == "interrupted"
+        assert finish["error_rule"] == "exception:KeyboardInterrupt"
+        assert finish["phase"] == PHASE_VALIDATE
+
+    @pytest.mark.parametrize("later", ["encode", "promotion"])
+    def test_late_start_does_not_take_the_registration_of_a_later_run(
+        self, monkeypatch, later
+    ):
+        _ingest_env(monkeypatch)
+        monkeypatch.setattr(live_run_telemetry, "PROMOTION_START_TIMEOUT_SECONDS", 0.05)
+        release = threading.Event()
+        payloads = []
+        first_closed = threading.Event()
+        first_start = []
+
+        def post(_self, payload):
+            if payload["op"] == "start" and not first_start:
+                first_start.append(payload["id"])
+                release.wait(10)
+            payloads.append(payload)
+            if payload["op"] == "finish" and payload["id"] == first_start[0]:
+                first_closed.set()
+            return True
+
+        with patch.object(LiveRunTelemetry, "_post_ingest", post):
+            with pytest.raises(RuntimeError):
+                with self._run():
+                    raise RuntimeError("first promotion fails")
+            # The first promotion has ended; its start is still in flight.
+            assert payloads == []
+            if later == "encode":
+                second = LiveRunTelemetry(
+                    citation="us/statute/26/32",
+                    backend="codex",
+                    model="gpt-5.5",
+                    encoder_version="0.1.0",
+                )
+                second_row = second
+            else:
+                second = self._run()
+            with second:
+                if later == "promotion":
+                    second_row = second._live
+                assert live_run_telemetry._active_run is second_row
+                release.set()
+                assert first_closed.wait(10)
+                # The late start opened and closed its own row only.
+                assert live_run_telemetry._active_run is second_row
+                report_phase(PHASE_GENERATE)
+                assert second_row.phase == PHASE_GENERATE
+            _assert_no_live_senders()
+        first_ops = [p["op"] for p in payloads if p["id"] == first_start[0]]
+        assert first_ops[0] == "start" and first_ops[-1] == "finish"
+        second_finish = [
+            p for p in payloads if p["id"] == second_row.id and p["op"] == "finish"
+        ]
+        assert len(second_finish) == 1
+        assert second_finish[0]["phase"] == PHASE_GENERATE
+
+    def test_heartbeat_that_cannot_start_leaves_no_registration(self, monkeypatch):
+        _ingest_env(monkeypatch)
+        real_start = threading.Thread.start
+
+        def start(thread):
+            if thread.name == "live-run-heartbeat":
+                raise RuntimeError("can't start new thread")
+            return real_start(thread)
+
+        with (
+            _mock_urlopen() as urlopen_mock,
+            patch.object(threading.Thread, "start", start),
+        ):
+            run = LiveRunTelemetry(
+                citation="us/statute/26/32",
+                backend="codex",
+                model="gpt-5.5",
+                encoder_version="0.1.0",
+            )
+            with pytest.raises(RuntimeError, match="can't start new thread"):
+                run.__enter__()
+            assert live_run_telemetry._active_run is None
+            assert run._thread is None
+            # The promotion goes on and still reports its terminal outcome.
+            with pytest.raises(ValueError, match="refused"):
+                with self._run():
+                    report_promotion_stage("validation")
+                    assert live_run_telemetry._active_run is None
+                    raise ValueError("refused")
+            _assert_no_live_senders()
+        promotion_payloads = [
+            p for p in _ingest_payloads(urlopen_mock) if p["id"] != run.id
+        ]
+        assert [p["op"] for p in promotion_payloads] == ["start", "finish"]
+        assert promotion_payloads[1]["outcome_status"] == "promotion_failed_validation"
+        assert promotion_payloads[1]["phase"] == PHASE_VALIDATE
+
+    @pytest.mark.parametrize("fails_at", ["client", "insert"])
+    def test_failed_direct_start_prints_the_class_only(
+        self, monkeypatch, capsys, fails_at
+    ):
+        _configured_env(monkeypatch)
+        _clear_github_env(monkeypatch)
+        secret = "https://example.supabase.co/rest/v1?apikey=very-secret-value"
+        client, table = _mock_client()
+        if fails_at == "client":
+            patched = patch(
+                "axiom_encode.supabase_sync.get_supabase_client",
+                side_effect=OSError(secret),
+            )
+        else:
+            # The insert was sent; only its response could not be read.
+            table.insert.return_value.execute.side_effect = ValueError(secret)
+            patched = patch(
+                "axiom_encode.supabase_sync.get_supabase_client", return_value=client
+            )
+        with _mock_urlopen() as urlopen_mock, patched:
+            with self._run():
+                report_promotion_stage("validation")
+            _assert_no_live_senders()
+        urlopen_mock.assert_not_called()
+        table.update.assert_not_called()
+        error = capsys.readouterr().err
+        assert "very-secret-value" not in error
+        assert "example.supabase.co" not in error
+        expected = "OSError" if fails_at == "client" else "ValueError"
+        assert f"direct start failed ({expected})" in error
+        assert "a row may still have been written" in error
 
 
 def _promotion_checkout(tmp_path):
@@ -1436,12 +1800,14 @@ def _promotion_checkout(tmp_path):
     return repo, head, binding
 
 
-def _run_promotion_command(tmp_path, *, case, events=None):
+def _run_promotion_command(tmp_path, *, case, events=None, citation=None):
     """Run the real command body.
 
-    ``case`` is signed, refused, invalid, or stray (a path other than the
-    manifest appears with the install). With ``events``, the run uses a live
-    reviewed-PR admission and records its revalidations and the signature.
+    ``case`` is signed, refused, unresolved (the corpus resolver refuses the
+    unit's source), invalid, or stray (a path other than the manifest appears
+    with the install). With ``events``, the run uses a live reviewed-PR
+    admission and records its revalidations and the signature. ``citation``
+    replaces the ``--citation`` argument only.
     """
     from axiom_encode import cli
 
@@ -1477,7 +1843,7 @@ def _run_promotion_command(tmp_path, *, case, events=None):
         corpus_path=tmp_path / "axiom-corpus",
         rulespec_dependency_root=[],
         rulespec_path="us/statutes/7/2015/f.yaml",
-        citation="us/statute/7/2015/f",
+        citation="us/statute/7/2015/f" if citation is None else citation,
         reviewed_rulespec_ref=head,
         run_id="promotion-telemetry-test",
     )
@@ -1534,6 +1900,14 @@ def _run_promotion_command(tmp_path, *, case, events=None):
     source_unit = SimpleNamespace(
         body="Source text.", source_attestation={}, amendment_documents=()
     )
+
+    def resolve(*_args, **_kwargs):
+        if events is not None:
+            events.append("resolve")
+        if case == "unresolved":
+            raise ValueError("corpus source does not resolve: private/detail")
+        return source_unit
+
     with (
         patch.object(
             cli, "_promotion_reviewed_rulespec_record_root", return_value=record_root
@@ -1546,7 +1920,7 @@ def _run_promotion_command(tmp_path, *, case, events=None):
             "_manifest_primary_source_verifications",
             return_value=([], "rulespec-us/us"),
         ),
-        patch.object(cli, "resolve_corpus_source_unit", return_value=source_unit),
+        patch.object(cli, "resolve_corpus_source_unit", side_effect=resolve),
         patch.object(
             cli, "_run_generated_encoding_overlay_validation", side_effect=validate
         ),
@@ -1587,6 +1961,7 @@ def _run_promotion_command(tmp_path, *, case, events=None):
 _PROMOTION_RESULTS = {
     "signed": (type(None), 1, True),
     "refused": (ValueError, 0, False),
+    "unresolved": (ValueError, 0, False),
     "invalid": (RuntimeError, 0, False),
     # Signed and installed; only the final check failed.
     "stray": (RuntimeError, 1, True),
@@ -1608,6 +1983,15 @@ class TestPromoteReviewedCandidateCommand:
             ("signed", "completed", PHASE_APPLY, "promotion_signed", None),
             (
                 "refused",
+                "failed",
+                PHASE_RESOLVE,
+                "promotion_failed_admission",
+                "exception:ValueError",
+            ),
+            (
+                # The resolver refuses the source inside the unit's
+                # validation call: still an admission failure.
+                "unresolved",
                 "failed",
                 PHASE_RESOLVE,
                 "promotion_failed_admission",
@@ -1682,11 +2066,14 @@ class TestPromoteReviewedCandidateCommand:
             _assert_promotion_result(
                 "signed", _run_promotion_command(tmp_path, case="signed", events=events)
             )
-        # Admission revalidates, then the stages report; the second
-        # revalidation is followed at once by the signature, and the main
-        # thread touches telemetry again only after it.
+        # Admission revalidates and the unit's source resolves, then the
+        # stage moves to validation and to signing; the second revalidation
+        # is followed at once by the signature, and the main thread touches
+        # telemetry again only after it.
         assert events == [
             "revalidate",
+            "set_phase",
+            "resolve",
             "set_phase",
             "set_phase",
             "revalidate",
@@ -1695,7 +2082,9 @@ class TestPromoteReviewedCandidateCommand:
             "send",
         ]
 
-    @pytest.mark.parametrize("case", ["signed", "refused", "invalid", "stray"])
+    @pytest.mark.parametrize(
+        "case", ["signed", "refused", "unresolved", "invalid", "stray"]
+    )
     def test_nothing_is_sent_in_the_default_test_environment(
         self, tmp_path, monkeypatch, case
     ):
@@ -1708,7 +2097,9 @@ class TestPromoteReviewedCandidateCommand:
         urlopen_mock.assert_not_called()
         start_direct.assert_not_called()
 
-    @pytest.mark.parametrize("case", ["signed", "refused", "invalid", "stray"])
+    @pytest.mark.parametrize(
+        "case", ["signed", "refused", "unresolved", "invalid", "stray"]
+    )
     @pytest.mark.parametrize(
         "broken", ["__init__", "__enter__", "set_phase", "finish", "urlopen"]
     )
@@ -1730,4 +2121,66 @@ class TestPromoteReviewedCandidateCommand:
             message = _assert_promotion_result(
                 case, _run_promotion_command(tmp_path, case=case)
             )
+            # Inside the mock: a sender that survived would post after it.
+            _assert_no_live_senders()
         assert "telemetry broke" not in message
+
+    @pytest.mark.parametrize("transport", ["ingest", "direct"])
+    @pytest.mark.parametrize(
+        "citation",
+        [
+            "../../home/someone/private/notes.yaml",
+            "/Users/someone/rulespec-us/us/statutes/7/2015/f.yaml",
+            "us/statute/7/2015/f --corpus-path /Users/someone/corpus",
+        ],
+    )
+    def test_command_never_sends_a_citation_it_would_refuse(
+        self, tmp_path, monkeypatch, transport, citation
+    ):
+        _clear_github_env(monkeypatch)
+        client, table = _mock_client()
+        if transport == "ingest":
+            _ingest_env(monkeypatch)
+        else:
+            _configured_env(monkeypatch)
+        with (
+            _mock_urlopen() as urlopen_mock,
+            patch(
+                "axiom_encode.supabase_sync.get_supabase_client", return_value=client
+            ),
+        ):
+            result, signatures, manifest_written = _run_promotion_command(
+                tmp_path, case="signed", citation=citation
+            )
+            _assert_no_live_senders()
+        # The command's own check refuses the citation, as without telemetry.
+        assert type(result) is ValueError
+        assert (signatures, manifest_written) == (0, False)
+        if transport == "ingest":
+            payloads = _ingest_payloads(urlopen_mock)
+            assert payloads[0]["citation"] == "invalid-citation"
+            sent = json.dumps(payloads)
+        else:
+            urlopen_mock.assert_not_called()
+            assert table.insert.call_args[0][0]["citation"] == "invalid-citation"
+            sent = json.dumps(
+                [table.insert.call_args[0][0]]
+                + [call.args[0] for call in table.update.call_args_list],
+                default=str,
+            )
+        assert "someone" not in sent and "/Users" not in sent
+
+    def test_command_without_telemetry_refuses_the_same_citation_the_same_way(
+        self, tmp_path, monkeypatch
+    ):
+        citation = "../../home/someone/private/notes.yaml"
+        monkeypatch.delenv("AXIOM_ENCODE_TELEMETRY", raising=False)
+        off = _run_promotion_command(tmp_path / "off", case="signed", citation=citation)
+        _ingest_env(monkeypatch)
+        with _mock_urlopen():
+            on = _run_promotion_command(
+                tmp_path / "on", case="signed", citation=citation
+            )
+        assert type(off[0]) is type(on[0]) is ValueError
+        assert str(off[0]) == str(on[0])
+        assert off[1:] == on[1:] == (0, False)

@@ -504,6 +504,7 @@ from .live_run_telemetry import (
     PHASE_APPLY,
     PHASE_RESOLVE,
     PHASE_REVIEW,
+    PROMOTION_STAGE_ADMISSION,
     PROMOTION_STAGE_POST_INSTALL,
     PROMOTION_STAGE_SIGNING,
     PROMOTION_STAGE_VALIDATION,
@@ -11328,6 +11329,15 @@ def cmd_promote_reviewed_candidate(args):
         return _promote_reviewed_candidate(args)
 
 
+def _report_promotion_validation_stage() -> None:
+    """Telemetry only: the unit's source resolved; its validation starts."""
+
+    try:
+        report_promotion_stage(PROMOTION_STAGE_VALIDATION)
+    except Exception:
+        pass
+
+
 def _promote_reviewed_candidate(args):
     """The promotion itself; `cmd_promote_reviewed_candidate` adds telemetry."""
 
@@ -11611,9 +11621,12 @@ def _promote_reviewed_candidate(args):
                 repo_path,
                 corpus_path,
             )
-            report_promotion_stage(PROMOTION_STAGE_VALIDATION)
             # Every unit is validated before any payload is built or signed.
             for unit in units:
+                # Telemetry only: a unit's source is resolved inside its
+                # validation call, and source resolution is admission. The
+                # stage moves to validation when the source has resolved.
+                report_promotion_stage(PROMOTION_STAGE_ADMISSION)
                 with unit_scope(unit["target"]):
                     (
                         unit["source_attestation"],
@@ -11633,6 +11646,7 @@ def _promote_reviewed_candidate(args):
                         # of the other units: its verdict is the verdict of
                         # a single-unit promotion of it.
                         isolate_from=_promotion_batch_isolated_paths(units, unit),
+                        on_source_resolved=_report_promotion_validation_stage,
                     )
 
             # Validation of every unit is complete. The reviewer runs after it
@@ -12598,8 +12612,13 @@ def _validate_reviewed_candidate_unit(
     dependency_roots,
     isolate_from: Sequence[Path] = (),
     replacement_baseline_root: Path | None = None,
+    on_source_resolved: Callable[[], None] | None = None,
 ) -> tuple[dict, dict, str]:
     """Rerun complete-source validation of one reviewed unit's exact bytes.
+
+    ``on_source_resolved`` is telemetry only: it is called once, with no
+    argument, after the unit's corpus source has resolved and before anything
+    is validated. It takes no part in the result.
 
     Returns the unit's source attestation and validation execution: what its
     signed manifest records. It also returns the normalized source text that
@@ -12633,6 +12652,8 @@ def _validate_reviewed_candidate_unit(
         citation,
         local_corpus_release,
     )
+    if on_source_resolved is not None:
+        on_source_resolved()
     normalized_source = source_unit.body.replace("\r\n", "\n").replace("\r", "\n")
     source_attestation = {
         **source_unit.source_attestation,

@@ -84,17 +84,27 @@ ingest endpoint accepts and stores ``outcome_status`` and ``error_rule`` on
 
 Reviewed candidate promotion
 ----------------------------
-``axiom-encode promote-reviewed-candidate`` makes no model call and never
-runs ``encode``, so `PromotionLiveRun` opens its row instead. The row has the
-same columns and transports; ``backend`` is ``reviewed-candidate`` and
-``model`` is ``reviewed-candidate-promotion-v1``, fixed markers that say no
-model ran. Its stages reuse the encode phases:
+``axiom-encode promote-reviewed-candidate`` is a promotion without model
+regeneration: it never runs ``encode`` and no model writes or changes the
+candidate, so `PromotionLiveRun` opens its row instead. The row has the same
+columns and transports; ``backend`` is ``reviewed-candidate`` and ``model``
+is ``reviewed-candidate-promotion-v1``, fixed markers that say no model
+generated the RuleSpec. They do not say that no model was called: with
+``--require-review`` the command calls the generalist model reviewer once
+per unit (see ``validation`` below). Its stages reuse the encode phases:
 
 - ``admission`` (phase ``resolve``): every check before validation: the
   exact checkout, the admission record and its live revalidation, the
-  binding, the clean checkout, and source resolution.
+  binding, the clean checkout, and source resolution. Source resolution
+  runs once per unit, immediately before that unit's validation, so a
+  multi-unit promotion returns to ``admission`` for each unit: a source
+  that does not resolve is an admission failure for every unit.
 - ``validation`` (phase ``validate``): complete-source overlay validation
-  of the exact candidate bytes.
+  of the exact candidate bytes. With ``--require-review`` the generalist
+  model review of every unit also runs in this stage, after the validation
+  of all units: a review that is refused, or that cannot run, closes the
+  row ``promotion_failed_validation`` with the exception class, like a
+  validation failure. The row does not use the ``review`` phase.
 - ``signing`` (phase ``apply``): the last admission revalidation, the
   signature, and the manifest install, until the install transaction
   returns.
@@ -117,14 +127,41 @@ completes later still gets the current stage, and the terminal outcome if
 the command has ended by then. ``encode`` is unchanged: it opens its row on
 the main thread.
 
-The citation is sent before the command validates it, so the promotion row
-bounds it to `PROMOTION_CITATION_MAX_LENGTH` characters (the ingest
+An interrupt or exit that arrives during that startup wait takes the same
+completion path as one in the command body: the registration is given back,
+the row closes ``interrupted`` or ``exited`` (when its start completes, if it
+has not yet), and the interrupt is raised again unchanged.
+
+A promotion registers its row for `report_phase` only while its own context
+is open. A start that completes after the command has ended closes its own
+row and touches no registration, so it cannot switch off the reports of a
+later run in the same process. A failed close still stops the heartbeat and
+releases the registration.
+
+The citation is sent before the command validates it. The row therefore
+carries only what `promotion_telemetry_citation` returns: the citation when
+it is an exact canonical corpus citation path (the parser of
+`axiom_encode.corpus_resolver.require_canonical_corpus_citation_path`) and
+each of its segments is a plain token (letters, digits and ``_ . : -``,
+starting with a letter or a digit), and the fixed marker
+``invalid-citation`` for anything else. The parser alone accepts a segment
+with spaces, so the token rule is what keeps an option value or other free
+text given as ``--citation`` out of the row; the cost is that the few real
+citations with a space in a segment also show as ``invalid-citation``. Text
+that has the shape of a citation cannot be told from one before the
+command's checks run. Those checks are unchanged. A canonical citation
+is still bounded to `PROMOTION_CITATION_MAX_LENGTH` characters (the ingest
 endpoint's limit); a longer one is cut and ends with ``...[truncated]``.
 
 There is no fallback between transports. With credentials present the
 promotion uses the direct transport only: if that start fails, the run has
-no row. An ingest row cannot join to its workflow run, because the ingest
-endpoint drops the GitHub run fields of ``runner``.
+no usable row. A failed direct start does not prove that nothing was
+written: when the insert was committed and only its response was lost or
+malformed, a ``running`` row can exist that this process never updates; the
+dashboard shows it as a run with a stale heartbeat. The notice on stderr
+names the exception class only, never its message. An ingest row cannot
+join to its workflow run, because the ingest endpoint drops the GitHub run
+fields of ``runner``.
 """
 
 import getpass
@@ -194,6 +231,13 @@ PROMOTION_STAGE_PHASES = {
 PROMOTION_START_TIMEOUT_SECONDS = 3.0
 PROMOTION_CITATION_MAX_LENGTH = 300
 PROMOTION_CITATION_TRUNCATED_MARKER = "...[truncated]"
+PROMOTION_CITATION_INVALID_MARKER = "invalid-citation"
+# What a promotion row may carry beyond the canonical parser's own rules:
+# a jurisdiction, then segments of letters, digits and ``_ . : -`` that start
+# with a letter or a digit. No whitespace and no leading ``-`` or ``.``.
+_PROMOTION_CITATION_RE = re.compile(
+    r"[a-z]{2}(?:-[a-z]{2})?(?:/[A-Za-z0-9][A-Za-z0-9_.:-]*)+"
+)
 PROMOTION_OUTCOME_SIGNED = "promotion_signed"
 PROMOTION_OUTCOME_FAILED_PREFIX = "promotion_failed_"
 
@@ -407,6 +451,8 @@ class LiveRunTelemetry:
         self._unsent: dict = {}
         self._thread: Optional[threading.Thread] = None
         self._finished = False
+        # The start returned success: a row exists that a finish can close.
+        self._row_open = False
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -420,15 +466,21 @@ class LiveRunTelemetry:
             self._mode = "off"
             self._client = None
             return self
-        global _active_run
-        with _active_run_lock:
-            _active_run = self
-        self._thread = threading.Thread(
-            target=self._heartbeat_loop,
-            name="live-run-heartbeat",
-            daemon=True,
-        )
-        self._thread.start()
+        self._row_open = True
+        self._register()
+        try:
+            thread = threading.Thread(
+                target=self._heartbeat_loop,
+                name="live-run-heartbeat",
+                daemon=True,
+            )
+            thread.start()
+        except BaseException:
+            # No heartbeat: `report_phase` must not keep a run that no thread
+            # publishes.
+            self._unregister()
+            raise
+        self._thread = thread
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -493,15 +545,7 @@ class LiveRunTelemetry:
         """
         if self._finished:
             return
-        self._finished = True
-        global _active_run
-        with _active_run_lock:
-            if _active_run is self:
-                _active_run = None
-        self._stop.set()
-        self._wake.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
+        self._shutdown()
         # Repeat current state: a heartbeat may have taken an update but still
         # be in flight after the bounded join. It must not erase terminal state.
         fields = self._take_update(final=True)
@@ -517,6 +561,33 @@ class LiveRunTelemetry:
         self._send("finish", fields, force=True)
 
     # -- internals -----------------------------------------------------------
+
+    def _register(self) -> None:
+        """Make this run the one `report_phase` moves."""
+        global _active_run
+        with _active_run_lock:
+            _active_run = self
+
+    def _unregister(self) -> None:
+        """Release the registration, only when it is this run's own."""
+        global _active_run
+        with _active_run_lock:
+            if _active_run is self:
+                _active_run = None
+
+    def _shutdown(self) -> None:
+        """Stop the heartbeat and release the registration; sends nothing.
+
+        The part of `finish` that must also happen when the terminal update
+        itself cannot be built or sent.
+        """
+        self._finished = True
+        self._unregister()
+        self._stop.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
 
     def _take_update(self, *, final: bool = False) -> dict:
         """Unsent changes and phase, or full final state; clears the unsent set."""
@@ -579,7 +650,12 @@ class LiveRunTelemetry:
             ).execute()
             return True
         except Exception as exc:
-            print(f"live-run telemetry disabled: {exc}", file=sys.stderr)
+            # The class only: the message can carry a URL, a key or a row.
+            print(
+                "live-run telemetry disabled: direct start failed "
+                f"({type(exc).__name__}); a row may still have been written",
+                file=sys.stderr,
+            )
             return False
 
     def _send_direct(self, kind: str, fields: dict) -> None:
@@ -682,6 +758,48 @@ def bounded_promotion_citation(citation: str) -> str:
     return citation[: PROMOTION_CITATION_MAX_LENGTH - len(marker)] + marker
 
 
+def promotion_telemetry_citation(citation: object) -> str:
+    """The citation a promotion row may carry, decided before any check ran.
+
+    An exact canonical corpus citation path whose segments are plain tokens
+    is returned (bounded); anything else becomes
+    `PROMOTION_CITATION_INVALID_MARKER`. The row is opened before the command
+    validates its arguments and the table is readable, so unparsed input must
+    not reach it. Never raises.
+    """
+    try:
+        from .corpus_resolver import require_canonical_corpus_citation_path
+
+        if not isinstance(citation, str):
+            return PROMOTION_CITATION_INVALID_MARKER
+        canonical = require_canonical_corpus_citation_path(citation)
+        if canonical != citation or not _PROMOTION_CITATION_RE.fullmatch(canonical):
+            return PROMOTION_CITATION_INVALID_MARKER
+        return bounded_promotion_citation(canonical)
+    except Exception:
+        return PROMOTION_CITATION_INVALID_MARKER
+
+
+class _PromotionRow(LiveRunTelemetry):
+    """The live row of one promotion; it registers only for its own context."""
+
+    def __init__(self, owner: "PromotionLiveRun", **kwargs):
+        super().__init__(**kwargs)
+        self._owner = owner
+
+    def _register(self) -> None:
+        global _active_run
+        owner = self._owner
+        with owner._lock:
+            # A start that completes after the command ended, or after another
+            # promotion took over, belongs to no open context: registering it
+            # would take `report_phase` away from the run that is live now.
+            if owner._final is not None or _active_promotion is not owner:
+                return
+            with _active_run_lock:
+                _active_run = self
+
+
 class PromotionLiveRun:
     """Live row of one ``promote-reviewed-candidate`` invocation.
 
@@ -702,8 +820,9 @@ class PromotionLiveRun:
         self._previous_run: Optional[LiveRunTelemetry] = None
         self._live: Optional[LiveRunTelemetry] = None
         try:
-            self._live = LiveRunTelemetry(
-                citation=bounded_promotion_citation(citation),
+            self._live = _PromotionRow(
+                self,
+                citation=promotion_telemetry_citation(citation),
                 backend=PROMOTION_BACKEND,
                 model=PROMOTION_MODEL,
                 encoder_version=encoder_version,
@@ -729,6 +848,12 @@ class PromotionLiveRun:
                 returned.wait(PROMOTION_START_TIMEOUT_SECONDS)
             except Exception:
                 self._live = None
+            except BaseException as interrupt:
+                # An interrupt or exit during the startup wait leaves
+                # `__enter__`, so `__exit__` would never run: take the same
+                # completion path here, then let it propagate unchanged.
+                self.__exit__(type(interrupt), interrupt, interrupt.__traceback__)
+                raise
         return self
 
     def stage(self, stage: str) -> None:
@@ -782,8 +907,15 @@ class PromotionLiveRun:
 
     def _open(self, returned: threading.Event) -> None:
         """Open the row off the main thread; close it if the command ended."""
+        live = self._live
         try:
-            self._live.__enter__()
+            try:
+                live.__enter__()
+            except Exception:
+                # A row that opened without its heartbeat still gets its
+                # terminal outcome; without a row there is nothing to close.
+                if not getattr(live, "_row_open", False):
+                    raise
             with self._lock:
                 self._opened = True
                 final = self._final
@@ -795,12 +927,21 @@ class PromotionLiveRun:
             returned.set()
 
     def _close(self, final: dict) -> None:
+        live = self._live
         try:
-            self._live.finish(
+            live.finish(
                 final["status"],
                 outcome_status=final.get("outcome_status"),
                 error_rule=final.get("error_rule"),
             )
+        except BaseException:
+            # A failed finish must not leave the heartbeat running or the
+            # registration behind: no sender may outlive the command.
+            try:
+                live._shutdown()
+            except Exception:
+                pass
+            raise
         finally:
             self._restore_outer_run()
 
