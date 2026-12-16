@@ -1,0 +1,1 @@
+The exception-pair check no longer takes the direction of an "if" or "when" from a cross-reference such as "Except as provided in subparagraph (B)". An output named `..._prohibited` must turn on with its prohibition, and "do not apply" reads as "does not apply" does.

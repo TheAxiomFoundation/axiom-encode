@@ -1679,7 +1679,7 @@ _NEAREST_ROUNDING_LANGUAGE = re.compile(
 _EXCEPTION_LANGUAGE = re.compile(
     r"\b(?:"
     r"except(?:ion)?|unless|subject\s+to|shall\s+not\s+apply|"
-    r"does\s+not\s+apply|notwithstanding|vorbehaltlich|ausnahme|"
+    r"do(?:es)?\s+not\s+apply|notwithstanding|vorbehaltlich|ausnahme|"
     r"es\s+sei\s+denn|gilt\b[^.;]{0,80}\bnicht(?:\s*,?\s*wenn)?|"
     r"findet\s+keine\s+anwendung|soweit\s+nicht|"
     r"außer|ausgenommen|abweichend\s+von|jedoch\s+nicht|"
@@ -1729,7 +1729,7 @@ _SOURCE_ACRONYM_EXPANSIONS = {
 }
 _NEGATIVE_NONAPPLICABILITY_LANGUAGE = re.compile(
     r"\b(?:"
-    r"(?:shall|does)\s+not\s+apply|"
+    r"(?:shall|do(?:es)?)\s+not\s+apply|"
     r"(?:is|are)\s+not\s+(?:eligible|qualified|allowed|entitled)|"
     r"findet\s+keine\s+anwendung|"
     r"gilt\b[^.;]{0,80}\bnicht|"
@@ -46038,10 +46038,45 @@ def _source_qualification_exception_idiom(
     )
 
 
-def _source_exception_effect_requirement(text: str) -> str:
-    """Classify the minimum isolated effect expressly required by one clause."""
+# "Except as provided in subparagraphs (B) and (C)" and the like, through the
+# next comma. It reserves another provision and states no condition itself.
+_CROSS_REFERENCE_RESERVATION = re.compile(
+    r",?\s*\bexcept\s+as\s+(?:\w+\s+){0,3}?"
+    r"(?:provided|specified|described|authorized|permitted|required|prescribed"
+    r"|set\s+(?:forth|out))\b[^,;]*,?",
+    flags=re.IGNORECASE,
+)
+# The condition cues that state when a clause holds, as "unless" doesn't.
+_WHEN_CONDITION_CUE = re.compile(r"\b(?:if|when)\b", flags=re.IGNORECASE)
+_PROHIBITION_LANGUAGE = re.compile(
+    r"\b(?:must|may|shall)\s+not\b(?!\s+only\b)|\bcannot\b"
+    r"|\bno\s+[^,.;]{1,80}?\s(?:may|must|shall)\b|\bprohibited\b",
+    flags=re.IGNORECASE,
+)
 
-    collapsed = _collapse_text(text)
+
+def _without_cross_reference_reservation(text: str) -> str:
+    """``text`` without its reservations, when an "if" or "when" remains.
+
+    A reservation beside a condition says nothing about the condition's
+    direction. One that stands alone is the only exception the clause states,
+    so it stays.
+    """
+
+    remainder = _CROSS_REFERENCE_RESERVATION.sub(" ", text).strip()
+    return remainder if _WHEN_CONDITION_CUE.search(remainder) else text
+
+
+def _source_exception_effect_requirement(text: str) -> str:
+    """Classify the minimum isolated effect expressly required by one clause.
+
+    "prohibit" is a prohibition that an "if" or "when" condition turns on. An
+    output can state it from either side, as ``use_prohibited`` or as
+    ``use_permitted``, so only an output whose name says which side it states
+    has a direction (``_exception_witness_satisfies_requirement``).
+    """
+
+    collapsed = _without_cross_reference_reservation(_collapse_text(text))
     if _source_has_greater_alternative_condition(collapsed):
         # Selecting the greater amount is an arithmetic condition.  The
         # principal predicate can change in either direction, depending on
@@ -46153,7 +46188,7 @@ def _source_exception_effect_requirement(text: str) -> str:
         r"soweit\s+nicht|"
         r"jedoch\s+nicht|"
         r"shall\s+not\s+apply|"
-        r"does\s+not\s+apply|"
+        r"do(?:es)?\s+not\s+apply|"
         r"not\s+eligible|"
         r"ineligible|"
         r"excluded|"
@@ -46164,6 +46199,10 @@ def _source_exception_effect_requirement(text: str) -> str:
         flags=re.IGNORECASE,
     ):
         return "exclude"
+    if _WHEN_CONDITION_CUE.search(collapsed) and _PROHIBITION_LANGUAGE.search(
+        _described_output_clause(collapsed)
+    ):
+        return "prohibit"
     return "change"
 
 
@@ -46231,7 +46270,7 @@ def _source_positive_effect_matches(text: str) -> tuple[re.Match[str], ...]:
 def _source_negative_effect_matches(text: str) -> tuple[re.Match[str], ...]:
     return tuple(
         re.finditer(
-            r"\b(?:must|shall|will|may|does|is|are)\s+not\s+(?:be\s+)?"
+            r"\b(?:must|shall|will|may|do(?:es)?|is|are)\s+not\s+(?:be\s+)?"
             r"(?:apply|eligible|qualified|allowed|entitled)\b|"
             r"\bnot\s+(?:eligible|qualified|allowed|entitled)\b|"
             r"\b(?:ineligible|excluded|disqualified|unqualified)\b|"
@@ -46257,7 +46296,7 @@ def _source_negative_output_predicate_matches(
             r"\b(?:must|shall|will|is|are)\s+(?:be\s+)?"
             r"(?:classif\w*\s+as|deem\w*(?:\s+as)?|treat\w*(?:\s+as)?)\s+"
             r"(?:an?\s+)?(?:ineligible|excluded|disqualified|unqualified)\b|"
-            r"\b(?:shall|does|is|are|will)\s+not\s+(?:be\s+)?"
+            r"\b(?:shall|do(?:es)?|is|are|will)\s+not\s+(?:be\s+)?"
             r"(?:apply|eligible|qualified|allowed|entitled)\b|"
             r"\bnicht\s+berechtigt\b",
             text,
@@ -47529,6 +47568,9 @@ def _exception_witness_satisfies_requirement(
         )
     if requirement == "exclude":
         return effective_blocks or not witness.boolean_effect
+    if requirement == "prohibit" and witness.boolean_effect:
+        name = str(rule.get("name") or witness.rule_name) if rule else witness.rule_name
+        return not (witness.blocks and name.casefold().endswith("prohibited"))
     return True
 
 
