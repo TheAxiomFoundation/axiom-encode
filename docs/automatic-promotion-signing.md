@@ -300,14 +300,18 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   stops at a fixed number of pages and refuses beyond it.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
-  pass reads one list of pull requests and the `main` head, then for each
-  pull request on that head its files and its statuses (2 reads; one that
-  is not one new unit with a passed trusted status ends there), then the
-  list of earlier bot runs (1 to 5 pages; an earlier run ends there), the
-  facts of the gate (`7 + 2k` with one page for each list) and the toolchain
-  pins: about 13 reads for a candidate of one unit. It asks the gate about
-  at most five candidates, looks at no more than 30 pull requests and
-  dispatches at most one: about 120 reads a pass in the normal worst case. The plan is a pass every 30 minutes; the workflow has no schedule
+  pass reads the `main` head and the list of open pull requests (1 to 5
+  pages). A pull request that is not on that head costs no more read. For
+  each of the others it reads the files and the statuses (2 reads; one that
+  is not one new unit with exactly one trusted status, a `success`, ends
+  there), then the list of earlier bot runs (1 to 5 pages; an earlier run
+  ends there), the facts of the gate (`7 + 2k` with one page for each list)
+  and the toolchain pins: about 13 reads for a candidate of one unit. It
+  asks the gate about at most five candidates, looks at no more than 30
+  pull requests on the `main` head and dispatches at most one. That is
+  about 120 reads a pass in the normal worst case and 266 at the bounds
+  (`6 + 30 x 7 + 5 x 10`), so under 1,000 an hour at two passes.
+  The plan is a pass every 30 minutes; the workflow has no schedule
   until the activation change adds one.
 - Only one candidate can be signed for one `main` head, because the admission
   requires the current head. A landing moves `main`; every other candidate
@@ -426,7 +430,7 @@ merge queue).
 | Approval of the signing environment | a person, where the basis asks one | none |
 | Signing | about 22 minutes for four units | one unit a run; not measured |
 | Units an hour | about 11, in groups of four with no gap | at most 2 (one dispatch a pass) |
-| Units for one `main` head | up to six in one run | one |
+| Units for one `main` head | up to six in one run (the limit of the basis, not an observed run) | one |
 | After the signature | unchanged | unchanged |
 
 **Result.** The automatic lane removes the wait for a person. It does not
@@ -501,7 +505,10 @@ review-fix cycle.
    can raise it (denial only). An account with write access can lower it by
    deleting a run; the pass then starts one more run, which admits nothing
    by itself. The signing side must keep its own count, and that count must
-   leave out the run that asks.
+   leave out the run that asks. One run for one head: a run that failed (6%
+   failed on the rate limit in the December batches) and a queue re-encode
+   of the same citation by the bot count too, and that head then waits for
+   a person or for a new head with a new review.
 5. The wiring of the signing
    workflow: a job with no secret that calls `signing_environment_name` and gives
    the name to the signing job; the callers of the admission supply the

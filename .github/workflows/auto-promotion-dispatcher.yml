@@ -67,4 +67,4 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ] && [ "$DRY_RUN" != false ]; then
             args+=(--dry-run)
           fi
-          .venv/bin/python scripts/auto_promotion_dispatcher.py "${args[@]}"
+          .venv/bin/python scripts/auto_promotion_dispatcher.py ${args[@]+"${args[@]}"}
