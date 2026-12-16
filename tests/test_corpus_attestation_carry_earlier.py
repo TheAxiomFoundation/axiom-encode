@@ -123,9 +123,8 @@ def test_selector_digest_is_the_digest_a_release_object_signs(tmp_path):
     payload = json.loads(Path(release.release_object_path).read_text())
     selector = json.loads(_selector("rel-a", [UNIT], "any prose"))
     assert selector_sha256(selector) == payload["content"]["selector_sha256"]
-    assert selector_sha256({**selector, "quality_profile": "p"}) != selector_sha256(
-        selector
-    )
+    with_profile = {**selector, "quality_profile": "complete-expression-dates-v1"}
+    assert selector_sha256(with_profile) != selector_sha256(selector)
 
 
 def test_lineage_is_proven_through_intermediate_selectors():
@@ -179,6 +178,37 @@ def test_a_broken_chain_is_no_proof(mutate, message):
     mutate(files)
     with pytest.raises(LineageError, match=message):
         _prove(files, **digests)
+
+
+def test_an_earlier_release_that_leads_back_into_the_chain_is_no_proof():
+    files = _chain("rel-a", "rel-r")
+    files["manifests/releases/rel-r.json"] = _selector(
+        "rel-r", [UNIT], "Successor to rel-a."
+    )
+    with pytest.raises(LineageError, match="has a cycle"):
+        _prove(files)
+    files = _chain("rel-a", "rel-m", "rel-r")
+    files["manifests/releases/rel-r.json"] = _selector(
+        "rel-r", [UNIT], "Successor to rel-m."
+    )
+    with pytest.raises(LineageError, match="has a cycle"):
+        _prove(files)
+
+
+def test_a_malformed_intermediate_selector_is_no_proof():
+    for scope, profile in (
+        (("../outside", "statute", "v1"), None),
+        (("us", "Not A Class", "v1"), None),
+        (("us", "statute", ""), None),
+        (UNIT, "unsupported"),
+    ):
+        files = _chain("rel-a", "rel-m", "rel-r")
+        middle = json.loads(_selector("rel-m", [scope], "Successor to rel-r."))
+        if profile is not None:
+            middle["quality_profile"] = profile
+        files["manifests/releases/rel-m.json"] = json.dumps(middle).encode()
+        with pytest.raises(LineageError, match="plain primary scope|known profile"):
+            _prove(files)
 
 
 def test_a_release_of_another_line_is_no_proof():
@@ -299,13 +329,20 @@ def _accepts(carry, world, holder=None) -> bool:
         )
 
 
+def _only(mapping: dict):
+    """The one entry of a report mapping keyed by release@digest."""
+
+    assert len(mapping) == 1, mapping
+    return next(iter(mapping.values()))
+
+
 def _refusal(world, **kwargs) -> tuple[dict, str]:
     carry, report = _open(world, **kwargs)
     assert _accepts(carry, world) is False
     assert report["carried"] == []
     assert report["refused"][LABEL] == CarryStatus.NOT_IN_LINEAGE.value
     assert "carried_from_earlier_release" not in report
-    return report, report.get("earlier_refused", {}).get("rel-r", "")
+    return report, _only(report.get("earlier_refused", {}))
 
 
 def test_attestation_to_a_proven_earlier_release_is_carried(world):
@@ -313,13 +350,15 @@ def test_attestation_to_a_proven_earlier_release_is_carried(world):
     assert _accepts(carry, world) is True
     assert report["carried"] == [LABEL]
     assert report["carried_from_earlier_release"] == {LABEL: "rel-r"}
-    assert report["earlier_releases"]["rel-r"] == {
+    assert _only(report["earlier_releases"]) == {
+        "release": "rel-r",
         "content_sha256": world["earlier"].content_sha256,
         "lineage": ["rel-a", "rel-r"],
     }
     text = guard_carry_report_text(report)
     assert f"- carried from earlier release rel-r: {LABEL}" in text
-    assert "- earlier release rel-r: lineage rel-a -> rel-r" in text
+    label = "rel-r@" + world["earlier"].content_sha256[:12]
+    assert f"- earlier release {label}: lineage rel-a -> rel-r" in text
 
 
 def test_without_the_tree_reader_the_rule_admits_nothing(world):
@@ -388,7 +427,7 @@ def test_release_signed_after_the_base_pin_is_refused(tmp_path, world):
     world["base_files"][LABEL] = (world["repo"] / LABEL).read_bytes()
     carry, report = _open(world)
     assert _accepts(carry, world) is False
-    assert report["earlier_refused"]["rel-r"] == (
+    assert _only(report["earlier_refused"]) == (
         "the earlier release was not signed before the base pin"
     )
 
@@ -404,7 +443,7 @@ def test_changed_row_between_the_earlier_release_and_the_new_pin_is_refused(worl
     assert report["refused"][LABEL] != CarryStatus.CARRIED.value
     assert "carried_from_earlier_release" not in report
     # The release itself was proven; the unit comparison refused the manifest.
-    assert "rel-r" in report["earlier_releases"]
+    assert _only(report["earlier_releases"])["release"] == "rel-r"
 
 
 def test_manifest_that_differs_from_the_protected_base_is_refused(world):
@@ -468,7 +507,7 @@ def test_a_crash_while_verifying_the_earlier_release_refuses(world, monkeypatch)
     assert why == "cannot verify the earlier release: boom"
 
 
-def test_a_refused_release_is_verified_once(world, monkeypatch):
+def test_a_release_is_verified_once_whether_admitted_or_refused(world, monkeypatch):
     calls = []
     real = carry_module.prove_earlier_release
 
@@ -480,6 +519,26 @@ def test_a_refused_release_is_verified_once(world, monkeypatch):
     carry, _report = _open(world)
     assert _accepts(carry, world) is True and _accepts(carry, world) is True
     assert calls == ["rel-r"]
+
+    world["selectors"] = _chain("rel-a") | {
+        "manifests/releases/rel-r.json": world["selectors"][
+            "manifests/releases/rel-r.json"
+        ]
+    }
+    calls.clear()
+    carry, report = _open(world)
+    assert _accepts(carry, world) is False and _accepts(carry, world) is False
+    assert calls == ["rel-r"] and len(report["earlier_refused"]) == 1
+
+
+def test_the_bound_on_earlier_releases_is_reported(world):
+    carry, report = _open(world)
+    for index in range(MAX_EARLIER_RELEASES):
+        carry.earlier[(f"rel-x{index}", "0" * 64)] = "refused"
+    assert _accepts(carry, world) is False
+    assert (
+        _only(report["earlier_refused"]) == "too many earlier releases in one guard run"
+    )
 
 
 # --- the real guard, real Git objects ---------------------------------------
@@ -661,13 +720,13 @@ class TestEarlierReleaseEndToEnd:
         assert [i for i in unwrapped if i not in issues] == self._identity(unwrapped)
         assert [i for i in issues if i not in unwrapped] == []
         assert report["carried_from_earlier_release"] == {self.MANIFEST: "rel-r"}
-        assert report["earlier_releases"]["rel-r"]["lineage"] == ["rel-a", "rel-r"]
+        assert _only(report["earlier_releases"])["lineage"] == ["rel-a", "rel-r"]
 
     def test_release_that_the_base_pin_does_not_descend_from_is_refused(self, tmp_path):
         repo, corpus, base, _earlier = self._build(tmp_path, a_description="First cut.")
         issues, unwrapped, report = self._run(repo, corpus, base)
         self._assert_refused(issues, unwrapped, report)
-        assert "ends at rel-a" in report["earlier_refused"]["rel-r"]
+        assert "ends at rel-a" in _only(report["earlier_refused"])
 
     def test_changed_row_is_refused(self, tmp_path):
         repo, corpus, base, _earlier = self._build(tmp_path, new_body="changed")
@@ -690,13 +749,13 @@ class TestEarlierReleaseEndToEnd:
         Path(earlier.release_object_path).unlink()
         issues, unwrapped, report = self._run(repo, corpus, base)
         self._assert_refused(issues, unwrapped, report)
-        assert report["earlier_refused"]["rel-r"].startswith("no release object")
+        assert _only(report["earlier_refused"]).startswith("no release object")
 
     def test_corpus_without_the_signed_commit_is_refused(self, tmp_path):
         repo, corpus, base, _earlier = self._build(tmp_path, corpus_is_git=False)
         issues, unwrapped, report = self._run(repo, corpus, base)
         self._assert_refused(issues, unwrapped, report)
-        assert report["earlier_refused"]["rel-r"].startswith(
+        assert _only(report["earlier_refused"]).startswith(
             "not in the selector lineage of the base pin: cannot read"
         )
 

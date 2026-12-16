@@ -2570,14 +2570,18 @@ def _earlier_release(
     if key in carry.earlier:
         return carry.earlier[key]
 
+    label = f"{name}@{content_sha256[:12]}"
+
     def settle(result: Any) -> Any:
         carry.earlier[key] = result
         if isinstance(result, str):
-            carry.report.setdefault("earlier_refused", {})[name] = result
+            carry.report.setdefault("earlier_refused", {})[label] = result
         return result
 
     if len(carry.earlier) >= MAX_EARLIER_RELEASES:
-        return "too many earlier releases in one guard run"
+        reason = "too many earlier releases in one guard run"
+        carry.report.setdefault("earlier_refused", {})[label] = reason
+        return reason
     if key == (carry.target.name, carry.target.content_sha256):
         return settle("the attestation names the new pin")
     if (
@@ -2617,7 +2621,8 @@ def _earlier_release(
         return settle(f"not in the selector lineage of the base pin: {exc}")
     except Exception as exc:  # fail closed: keep today's refusal
         return settle(f"cannot verify the earlier release: {exc}")
-    carry.report.setdefault("earlier_releases", {})[name] = {
+    carry.report.setdefault("earlier_releases", {})[label] = {
+        "release": name,
         "content_sha256": content_sha256,
         "lineage": list(chain),
     }
@@ -2673,9 +2678,11 @@ def guard_carry_accepts(
     """Whether the active guard carry admits this manifest's attestation.
 
     False whenever no carry is active (the switch is off, or a condition of
-    ``open_guard_carry`` failed), when the attestation names another release
-    than the base pin, and for every verdict other than ``carried`` with
-    resolution checked in both materialized releases.
+    ``open_guard_carry`` failed), when the attestation names a release that is
+    neither the base pin nor a proven earlier release of its line
+    (``_earlier_release``) on a manifest the protected base holds byte for
+    byte, and for every verdict other than ``carried`` with resolution
+    checked in both materialized releases.
     """
 
     carry = _ACTIVE_GUARD_CARRY.get()

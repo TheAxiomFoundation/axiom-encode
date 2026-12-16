@@ -23,7 +23,9 @@ that A's signed object names:
 3. that selector has the digest R's object signs.
 
 The edges come from prose in a commit that A's signature binds. The two ends
-are bound to the signed objects by digest. Every failure raises
+are bound to the signed objects by digest. An intermediate selector has no
+signed digest here; it must only be a well-formed selector (known fields, plain
+scopes, the known quality profile). Every failure raises
 ``LineageError``: an unreadable commit, a missing or malformed selector, a
 layered selector, a digest that differs, a chain that ends or loops.
 
@@ -51,6 +53,13 @@ _NAME_FULL = re.compile(_NAME)
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SELECTOR_KEYS = frozenset({"name", "description", "scopes", "quality_profile"})
 _SCOPE_KEYS = frozenset({"jurisdiction", "document_class", "version"})
+# The one quality profile a signed release object may name (corpus_release).
+_QUALITY_PROFILES = frozenset({"complete-expression-dates-v1"})
+_SCOPE_FIELD = {
+    "jurisdiction": re.compile(r"[a-z]{2}(?:-[a-z0-9]+)*"),
+    "document_class": re.compile(r"[a-z][a-z0-9_-]*"),
+    "version": re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*"),
+}
 
 
 class LineageError(ValueError):
@@ -73,14 +82,17 @@ def selector_sha256(selector: dict[str, Any]) -> str:
         if (
             not isinstance(scope, dict)
             or set(scope) != _SCOPE_KEYS
-            or not all(isinstance(value, str) for value in scope.values())
+            or not all(
+                isinstance(scope[field], str) and pattern.fullmatch(scope[field])
+                for field, pattern in _SCOPE_FIELD.items()
+            )
         ):
             raise LineageError("selector scope is not a plain primary scope")
     identity: dict[str, Any] = {"name": name, "scopes": scopes}
     profile = selector.get("quality_profile")
     if profile is not None:
-        if not isinstance(profile, str):
-            raise LineageError("selector quality_profile is not a string")
+        if profile not in _QUALITY_PROFILES:
+            raise LineageError("selector quality_profile is not a known profile")
         identity["quality_profile"] = profile
     return hashlib.sha256(
         json.dumps(
@@ -169,11 +181,19 @@ def prove_earlier_release(
                 raise LineageError(
                     "the base pin's selector file does not have the signed digest"
                 )
+            predecessor = declared_predecessor(
+                current, selector.get("description"), tracked
+            )
             if current == earlier_name:
                 if digest != earlier_selector_sha256:
                     raise LineageError(
                         "the earlier release's selector file does not have the "
                         "signed digest"
+                    )
+                # The earlier release may not lead back into the chain.
+                if predecessor is not None and predecessor in chain:
+                    raise LineageError(
+                        "the selector lineage of the base pin has a cycle"
                     )
                 return tuple(chain)
             if len(chain) > MAX_EDGES:
@@ -181,9 +201,6 @@ def prove_earlier_release(
                     f"the earlier release is not within {MAX_EDGES} predecessors "
                     "of the base pin"
                 )
-            predecessor = declared_predecessor(
-                current, selector.get("description"), tracked
-            )
             if predecessor is None:
                 raise LineageError(
                     f"the selector lineage of the base pin ends at {current}"
