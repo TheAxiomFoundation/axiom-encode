@@ -1,0 +1,335 @@
+"""Read the facts of one candidate for ``auto_promotion_gate.decide``.
+
+The gate decides; this module reads. It turns live GitHub responses into one
+``auto_promotion_gate.Facts`` and never decides anything itself.
+
+Rules of the reader:
+
+- It never raises for a response. A read that fails, a response of another
+  shape and a list that is not completely read leave the fact unread
+  (``None``, or a completeness flag that is not ``True``); the gate refuses
+  every unread fact.
+- It reads the candidate at one commit, ``head``, that the caller names. A
+  pull request whose live head is another commit gives no head at all.
+- It reads through the ``fetch`` it is given (the anonymous reader of the
+  admission in a signing run). It holds no token and writes nothing.
+- Three facts are not GitHub reads of the candidate and are passed in:
+  whether the encoder main head is covered by a version bump, the version of
+  the signing encoder, and the number of earlier automatic runs for the head.
+
+See ``docs/automatic-promotion-signing.md``. Nothing here is active: the gate
+is switched off and enrols no publisher.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import re
+import urllib.parse
+from collections.abc import Callable, Sequence
+from typing import Final
+
+import yaml
+
+from . import auto_promotion_gate as gate
+from . import candidate_review_record, candidate_review_status
+
+PER_PAGE: Final = 100
+# Changed files and reviews: the admission's own bound of pages.
+MAX_PAGES: Final = 10
+MAX_FILE_BYTES: Final = 10 * 1024 * 1024
+# The branches of a merge queue of ``main``: one temporary branch for each
+# entry (``gh-readonly-queue/main/pr-<n>-<sha>``).
+MERGE_QUEUE_REF_PREFIX: Final = "heads/gh-readonly-queue/main/"
+_EXECUTABLE_KINDS: Final = frozenset({"parameter", "derived", "derived_relation"})
+_SHA1 = re.compile(r"[0-9a-f]{40}")
+_MODULE_SUFFIX: Final = ".yaml"
+_COMPANION_SUFFIX: Final = ".test.yaml"
+
+Fetch = Callable[[str], object]
+
+
+def _read(fetch: Fetch, path: str) -> object:
+    """One response, or ``None`` when the read fails."""
+
+    try:
+        return fetch(path)
+    except Exception:  # noqa: BLE001 - a read that fails is an unread fact
+        return None
+
+
+def _field(value: object, *names: str) -> object:
+    """A nested field of a JSON object, or ``None`` on any other shape."""
+
+    for name in names:
+        if type(value) is not dict:
+            return None
+        value = value.get(name)
+    return value
+
+
+def _pages(fetch: Fetch, path: str) -> tuple[list[dict], bool]:
+    """Return (entries, complete) of one paged list of JSON objects."""
+
+    entries: list[dict] = []
+    for page in range(1, MAX_PAGES + 1):
+        items = _read(fetch, f"{path}?per_page={PER_PAGE}&page={page}")
+        if type(items) is not list or len(items) > PER_PAGE:
+            return entries, False
+        for item in items:
+            if type(item) is not dict:
+                return entries, False
+            entries.append(item)
+        if len(items) < PER_PAGE:
+            return entries, True
+    return entries, False
+
+
+def companion_path(module_path: str) -> str:
+    """The companion test file of a module path."""
+
+    return module_path[: -len(_MODULE_SUFFIX)] + _COMPANION_SUFFIX
+
+
+def rule_count(raw: bytes) -> int | None:
+    """Executable rules in a module's bytes, or ``None`` when not readable.
+
+    A rule is executable when its ``kind`` is one that the engine computes
+    (the validator's ``_is_executable_rulespec_rule``). A module without a
+    rule, which the landing lanes refuse as empty or as deferral-only, counts
+    zero. Nothing of the encoder's harness is imported: the root provisioner
+    may run this.
+    """
+
+    try:
+        payload = yaml.safe_load(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001 - bytes that cannot be read are unread
+        return None
+    if type(payload) is not dict or payload.get("format") != "rulespec/v1":
+        return None
+    rules = payload.get("rules")
+    if rules is None:
+        return 0
+    if type(rules) is not list:
+        return None
+    return sum(
+        1
+        for rule in rules
+        if type(rule) is dict
+        and str(rule.get("kind") or "").strip().lower() in _EXECUTABLE_KINDS
+    )
+
+
+def _file(fetch: Fetch, repository: str, head: str, path: str) -> bytes | None:
+    """The bytes of one regular file at ``head``, or ``None``."""
+
+    blob = _read(
+        fetch,
+        f"/repos/{repository}/contents/{urllib.parse.quote(path, safe='/')}?ref={head}",
+    )
+    if (
+        type(blob) is not dict
+        or blob.get("type") != "file"
+        or blob.get("path") != path
+        or blob.get("encoding") != "base64"
+        or type(blob.get("content")) is not str
+    ):
+        return None
+    try:
+        raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
+    except ValueError:
+        return None
+    size = blob.get("size")
+    if type(size) is not int or len(raw) != size or len(raw) > MAX_FILE_BYTES:
+        return None
+    return raw
+
+
+def _unit(
+    fetch: Fetch,
+    repository: str,
+    head: str | None,
+    citation: object,
+    module_path: object,
+    records: Sequence[object] | None,
+) -> gate.Unit:
+    if (
+        type(citation) is not str
+        or type(module_path) is not str
+        or not module_path.endswith(_MODULE_SUFFIX)
+        or module_path.endswith(_COMPANION_SUFFIX)
+    ):
+        return gate.Unit(citation, module_path, None, None, None, None, None)
+    companion = companion_path(module_path)
+    module_raw = companion_raw = None
+    if head is not None:
+        module_raw = _file(fetch, repository, head, module_path)
+        companion_raw = _file(fetch, repository, head, companion)
+    record: object = None
+    if records is not None:
+        try:
+            record = candidate_review_record.select_unit_record(
+                records, citation=citation, rulespec_path=module_path
+            )
+        except Exception:  # noqa: BLE001 - no single record is an unread record
+            record = None
+    return gate.Unit(
+        citation=citation,
+        module_path=module_path,
+        companion_path=companion,
+        module_sha256=(
+            None if module_raw is None else hashlib.sha256(module_raw).hexdigest()
+        ),
+        companion_sha256=(
+            None if companion_raw is None else hashlib.sha256(companion_raw).hexdigest()
+        ),
+        rule_count=None if module_raw is None else rule_count(module_raw),
+        record=record,
+    )
+
+
+def _changes_requested(reviews: Sequence[dict]) -> bool | None:
+    """Whether any reviewer's latest decisive review requests changes.
+
+    The rule of the admission (``_decisive_reviews``): reviews in id order,
+    each reviewer's latest of approved, changes requested and dismissed. A
+    review of an unknown state or without a positive integer id of itself
+    and of its reviewer leaves the fact unread.
+    """
+
+    decisive: dict[int, str] = {}
+    keyed = []
+    for review in reviews:
+        identity = review.get("id")
+        reviewer = _field(review, "user", "id")
+        if any(type(value) is not int or value <= 0 for value in (identity, reviewer)):
+            return None
+        keyed.append((identity, reviewer, review.get("state")))
+    for _identity, reviewer, state in sorted(keyed, key=lambda item: item[0]):
+        if state in ("CHANGES_REQUESTED", "APPROVED", "DISMISSED"):
+            decisive[reviewer] = state
+        elif state not in ("COMMENTED", "PENDING"):
+            return None
+    return any(state == "CHANGES_REQUESTED" for state in decisive.values())
+
+
+def _merge_queue_entries(fetch: Fetch, repository: str) -> int | None:
+    """Entries in the merge queue of ``main``, or ``None`` when not read.
+
+    One read of the queue's temporary branches. A full page is not a
+    complete read. This is a proxy, read once: GitHub makes a branch only for
+    an entry that it is building, so an empty list is also seen just after an
+    enqueue. An entry that lands moves ``main``, and the admission refuses a
+    candidate whose base is not the ``main`` head at every revalidation.
+    """
+
+    refs = _read(
+        fetch,
+        f"/repos/{repository}/git/matching-refs/{MERGE_QUEUE_REF_PREFIX}"
+        f"?per_page={PER_PAGE}",
+    )
+    if type(refs) is not list or len(refs) >= PER_PAGE:
+        return None
+    for ref in refs:
+        name = _field(ref, "ref")
+        if type(name) is not str or not name.startswith(
+            "refs/" + MERGE_QUEUE_REF_PREFIX
+        ):
+            return None
+    return len(refs)
+
+
+def read_facts(
+    fetch: Fetch,
+    *,
+    repository: str,
+    pull_request: int,
+    head: str,
+    units: Sequence[tuple[object, object]],
+    encoder_head_versioned: object,
+    signing_encoder_version: object,
+    prior_dispatches: object,
+) -> gate.Facts:
+    """Read every fact of one candidate at ``head``.
+
+    ``units`` names the candidate's units as (citation, module path) pairs,
+    as the dispatch names them. The three last arguments are passed through
+    to the gate unchanged.
+    """
+
+    root = f"/repos/{repository}"
+    pull_path = f"{root}/pulls/{pull_request}"
+    pull = _read(fetch, pull_path)
+    if _field(pull, "number") != pull_request:
+        pull = None
+    live_head = _field(pull, "head", "sha")
+    # The candidate is read at ``head`` only. A pull request that moved has no
+    # head for the gate.
+    head_sha = (
+        head
+        if type(head) is str and _SHA1.fullmatch(head) and live_head == head
+        else None
+    )
+    base_sha = _field(pull, "base", "sha")
+    main_head = _field(_read(fetch, root + "/git/ref/heads/main"), "object", "sha")
+
+    comparison = None
+    if head_sha is not None and type(base_sha) is str and _SHA1.fullmatch(base_sha):
+        comparison = _read(fetch, f"{root}/compare/{base_sha}...{head_sha}")
+
+    files, files_complete = _pages(fetch, pull_path + "/files")
+    if _field(pull, "changed_files") != len(files):
+        files_complete = False
+
+    body = _field(pull, "body")
+    records: list[dict] | None
+    try:
+        records = candidate_review_record.extract_records("" if body is None else body)
+    except Exception:  # noqa: BLE001 - a body that cannot be read has no record
+        records = None
+    if pull is None or head_sha is None:
+        records = None
+
+    if head_sha is None:
+        statuses: tuple[gate.CommitStatus, ...] = ()
+        statuses_complete = False
+    else:
+        statuses, statuses_complete = candidate_review_status.read_statuses(
+            fetch, repository, head_sha
+        )
+
+    reviews, reviews_complete = _pages(fetch, pull_path + "/reviews")
+    changes_requested = _changes_requested(reviews) if reviews_complete else None
+    if changes_requested is None:
+        reviews_complete = False
+
+    return gate.Facts(
+        repository=repository,
+        pr_state=_field(pull, "state"),
+        pr_draft=_field(pull, "draft"),
+        head_repository=_field(pull, "head", "repo", "full_name"),
+        base_repository=_field(pull, "base", "repo", "full_name"),
+        base_ref=_field(pull, "base", "ref"),
+        base_sha=base_sha,
+        head_sha=head_sha,
+        main_head_sha=main_head,
+        compare_status=_field(comparison, "status"),
+        compare_merge_base_sha=_field(comparison, "merge_base_commit", "sha"),
+        changed_files=tuple(
+            gate.ChangedFile(item.get("filename"), item.get("status")) for item in files
+        ),
+        changed_files_complete=files_complete,
+        units=tuple(
+            _unit(fetch, repository, head_sha, citation, module_path, records)
+            for citation, module_path in units
+        ),
+        statuses=statuses,
+        statuses_complete=statuses_complete,
+        changes_requested=changes_requested,
+        reviews_complete=reviews_complete,
+        encoder_head_versioned=encoder_head_versioned,
+        signing_encoder_version=signing_encoder_version,
+        merge_queue_entries=_merge_queue_entries(fetch, repository),
+        prior_dispatches=prior_dispatches,
+    )

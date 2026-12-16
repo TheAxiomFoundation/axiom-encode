@@ -10,7 +10,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
+import sys
+import types
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -44,6 +47,29 @@ _BASIS_EVIDENCE_FIELD: Final = {
     BASIS_OWNER_APPROVAL: "approvals",
     BASIS_OWNER_DISPATCH: "dispatcher",
 }
+
+# Automatic promotion (docs/automatic-promotion-signing.md): a third basis,
+# for a run that the Actions bot started and no account approved. Off: while
+# this is not exactly ``True`` the basis does not exist, the bot is not a
+# valid dispatch actor, and nothing below asks the gate. This module never
+# imports the gate: the caller passes ``auto_promotion_admission`` as
+# ``harness_gate``, and without it the basis refuses. On, the
+# gate has its own switch (``auto_promotion_gate.AUTO_PROMOTION_ENABLED``) and
+# its own list of enrolled review publishers; both must admit.
+#   The basis is chosen by the selector's actor, never by an input: the bot's
+#   login selects ``harness``, every other login selects the owner basis in
+#   force above. A harness run must have the bot as actor and as triggering
+#   actor (numeric id, login and type ``Bot``) on attempt 1, and
+#   ``auto_promotion_gate.decide`` must admit facts read live in this call.
+HARNESS_ADMISSION_ENABLED: Final[bool] = False
+BASIS_HARNESS: Final = "harness"
+HARNESS_EVIDENCE_FIELD: Final = "harness"
+HARNESS_ACTOR_ID: Final = 41898282
+HARNESS_ACTOR_LOGIN: Final = "github-actions[bot]"
+# Anonymous reads of one harness run (GitHub allows 60 an hour for one
+# address): two admissions of ``18 + 4k`` reads (preflight and provisioner)
+# and three revalidations of 5, ``51 + 8k`` for ``k`` units. One unit is 59.
+HARNESS_MAX_UNITS: Final = 1
 # v2 added ``admission_basis`` and the per-basis evidence field.
 SCHEMA = "axiom-encode/live-reviewed-pr-admission/v2"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -147,7 +173,11 @@ class PromotionSelector:
                 or any(part in {"", ".", ".."} for part in value.split("/"))
             ):
                 raise AdmissionError("invalid candidate selector path or branch")
-        if not re.fullmatch(r"[A-Za-z0-9-]{1,39}", self.actor):
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,39}", self.actor) and not (
+            HARNESS_ADMISSION_ENABLED is True
+            and type(self.actor) is str
+            and self.actor == HARNESS_ACTOR_LOGIN
+        ):
             raise AdmissionError("invalid dispatch actor")
         if not re.fullmatch(r"[1-9][0-9]{0,19}", self.run_id):
             raise AdmissionError("invalid protected workflow run ID")
@@ -712,6 +742,187 @@ def _admission_basis() -> str:
     )
 
 
+# The environment whose secrets a signing job may take. Every run signs in
+# the reviewed environment, except a harness run while the switch is on.
+REVIEWED_SIGNING_ENVIRONMENT: Final = "production-signing"
+# No required reviewer, branch ``main`` only, named by no earlier revision of
+# the workflow (docs/automatic-promotion-signing.md, activation checklist).
+HARNESS_SIGNING_ENVIRONMENT: Final = "apply-signing"
+
+
+def signing_environment_name(
+    *, actor: object, run_attempt: object, queue_id: object, promotion: object
+) -> str:
+    """The environment of one signing run: the reviewed one unless all hold.
+
+    The automatic environment is named only when the switch is exactly
+    ``True``, the run's actor is the Actions bot, this is attempt 1, the run
+    is not a queue dispatch (``queue_id`` is the empty text) and it is a
+    reviewed-candidate promotion (``promotion`` is exactly ``True``). Every
+    other value, of any type, gives the reviewed environment. Naming the
+    environment admits nothing: the admission still decides inside the run.
+
+    No workflow calls this yet; the signing job names the reviewed
+    environment as a literal.
+    """
+    if (
+        HARNESS_ADMISSION_ENABLED is True
+        and type(actor) is str
+        and actor == HARNESS_ACTOR_LOGIN
+        and type(run_attempt) is int
+        and run_attempt == 1
+        and type(queue_id) is str
+        and queue_id == ""
+        and promotion is True
+    ):
+        return HARNESS_SIGNING_ENVIRONMENT
+    return REVIEWED_SIGNING_ENVIRONMENT
+
+
+def _harness_selected(selector: PromotionSelector | BatchPromotionSelector) -> bool:
+    """Whether this selector asks for the harness basis. Always False when off."""
+    return HARNESS_ADMISSION_ENABLED is True and selector.actor == HARNESS_ACTOR_LOGIN
+
+
+def _basis_evidence_field(basis: object) -> str | None:
+    """The evidence field of a basis that exists under the switches in force."""
+    if isinstance(basis, str) and basis in _BASIS_EVIDENCE_FIELD:
+        return _BASIS_EVIDENCE_FIELD[basis]
+    if HARNESS_ADMISSION_ENABLED is True and basis == BASIS_HARNESS:
+        return HARNESS_EVIDENCE_FIELD
+    return None
+
+
+def _harness_run(run: dict) -> dict:
+    """The live run as one first-attempt run of the Actions bot, or refuse.
+
+    Both accounts of the run must be the bot: ``actor``, whose dispatch chose
+    the inputs, and ``triggering_actor``, who started this attempt. A re-run
+    by any account is a later attempt and refuses.
+    """
+    for field in ("actor", "triggering_actor"):
+        account = _object(run.get(field), "run " + field)
+        if (
+            type(account.get("id")) is not int
+            or account["id"] != HARNESS_ACTOR_ID
+            or account.get("login") != HARNESS_ACTOR_LOGIN
+            or account.get("type") != "Bot"
+        ):
+            raise AdmissionError("harness run was not started by the Actions bot")
+    attempt = run.get("run_attempt")
+    if type(attempt) is not int or attempt != 1:
+        raise AdmissionError("harness run is not the first attempt")
+    return {"actor_id": HARNESS_ACTOR_ID, "run_attempt": 1}
+
+
+@dataclass(frozen=True)
+class HarnessContext:
+    """The facts of a harness admission that are not reads of the candidate.
+
+    The caller that provisions the signing run supplies them. Without a
+    context they are unread and the gate refuses.
+    """
+
+    # The encoder main head is covered by a version bump (exactly ``True``).
+    encoder_head_versioned: object = None
+    # The version of the signing encoder.
+    signing_encoder_version: object = None
+    # Signing runs already started for this head by the automatic lane.
+    prior_dispatches: object = None
+
+
+def _harness_decision(
+    selector: PromotionSelector | BatchPromotionSelector,
+    units: tuple[PromotionSelector, ...],
+    context: HarnessContext | None,
+    fetch: Callable[[str], object],
+    gate: object,
+) -> dict:
+    """The gate's decision on facts read now, as evidence, or refuse."""
+    limit = HARNESS_MAX_UNITS
+    if type(limit) is not int or len(units) > limit:
+        raise AdmissionError(
+            f"automatic promotion refused: {len(units)} units; the limit is {limit}"
+        )
+    context = context if type(context) is HarnessContext else HarnessContext()
+    answer = _ask_harness_gate(
+        gate,
+        "decide",
+        fetch,
+        repository=selector.repository,
+        pull_request=selector.pr,
+        head=selector.head,
+        units=tuple((unit.citation, unit.rulespec_path) for unit in units),
+        encoder_head_versioned=context.encoder_head_versioned,
+        signing_encoder_version=context.signing_encoder_version,
+        prior_dispatches=context.prior_dispatches,
+    )
+    if type(answer) is not tuple or len(answer) != 2:
+        raise AdmissionError("automatic promotion refused: no decision")
+    status, reasons = answer
+    if type(status) is not str or not status or reasons != ():
+        told = reasons if type(reasons) is tuple and reasons else ("no decision",)
+        raise AdmissionError(
+            "automatic promotion refused: " + "; ".join(str(r) for r in told)
+        )
+    return {"review_status": status}
+
+
+def _require_harness_gate(gate: object) -> None:
+    """Refuse a gate module that is absent or not beside this file.
+
+    This module imports nothing of the package (the root provisioner loads it
+    alone; the merge guard bundle holds no gate). The caller passes the gate,
+    ``auto_promotion_admission``. It must come from this file's directory: a
+    gate of another version would bring its own switch, publishers and rules.
+    It must be the imported module itself, not an object that names its file.
+    A version guard, not a security boundary.
+    """
+    if gate is None:
+        raise AdmissionError("the automatic promotion gate was not supplied")
+    own = os.path.dirname(os.path.realpath(__file__))
+    path = getattr(gate, "__file__", None)
+    if (
+        type(gate) is not types.ModuleType
+        or sys.modules.get(getattr(gate, "__name__", None)) is not gate
+        or type(path) is not str
+        or os.path.dirname(os.path.realpath(path)) != own
+        or os.path.basename(os.path.realpath(path)) != "auto_promotion_admission.py"
+    ):
+        raise AdmissionError(
+            "the automatic promotion gate is not the one of this encoder"
+        )
+
+
+def _ask_harness_gate(gate: object, question: str, *args: object, **kwargs: object):
+    """Call the gate; anything but an answer is a refusal."""
+    _require_harness_gate(gate)
+    try:
+        return getattr(gate, question)(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - no answer, no admission
+        raise AdmissionError(f"automatic promotion refused: {exc}") from exc
+
+
+def _harness_status_unchanged(
+    selector: PromotionSelector | BatchPromotionSelector,
+    evidence: dict,
+    fetch: Callable[[str], object],
+    gate: object,
+) -> bool:
+    """Read the status list again: still one trusted ``success``, the same one."""
+    return (
+        _ask_harness_gate(
+            gate,
+            "status_unchanged",
+            fetch,
+            repository=selector.repository,
+            head=selector.head,
+            review_status=evidence.get("review_status"),
+        )
+        is True
+    )
+
+
 def _enrolled_run_account(run: dict, field: str, label: str) -> tuple[int, str]:
     account = _object(run.get(field), label)
     identity = account.get("id")
@@ -750,11 +961,15 @@ def _enrolled_dispatcher(run: dict, selector: PromotionSelector) -> dict:
 
 
 def revalidate_admission(
-    expected: object, *, fetch: Callable[[str], object] = github_json
+    expected: object,
+    *,
+    fetch: Callable[[str], object] = github_json,
+    harness_gate: object = None,
 ) -> dict:
     payload = _object(expected, "provisioned admission")
     basis = payload.get("admission_basis")
-    if not isinstance(basis, str) or basis not in _BASIS_EVIDENCE_FIELD:
+    evidence_field = _basis_evidence_field(basis)
+    if evidence_field is None:
         raise AdmissionError("unknown admission basis")
     # The batch form exists only while its switch is on.
     batch = MULTI_UNIT_PROMOTION_ENABLED is True and "records" in payload
@@ -764,14 +979,17 @@ def revalidate_admission(
         "records" if batch else "record",
         "workflow_commit",
         "admission_basis",
-        _BASIS_EVIDENCE_FIELD[basis],
+        evidence_field,
     } or payload.get("schema") != (BATCH_SCHEMA if batch else SCHEMA):
         raise AdmissionError("invalid provisioned admission")
-    if basis != _admission_basis():
+    if basis != _admission_basis() and basis != BASIS_HARNESS:
         raise AdmissionError("admission basis is not the policy in force")
     selector = selector_from_payload(payload["selector"])
     if isinstance(selector, BatchPromotionSelector) is not batch:
         raise AdmissionError("invalid provisioned admission")
+    # The selector's actor chooses the basis; a record may not name another.
+    if (basis == BASIS_HARNESS) is not _harness_selected(selector):
+        raise AdmissionError("admission basis is not the policy in force")
     root = "/repos/" + selector.repository
     run = _object(
         fetch(f"/repos/TheAxiomFoundation/axiom-encode/actions/runs/{selector.run_id}"),
@@ -789,12 +1007,32 @@ def revalidate_admission(
         and _enrolled_dispatcher(run, selector) != payload["dispatcher"]
     ):
         raise AdmissionError("dispatching owner changed after provisioning")
+    if basis == BASIS_HARNESS:
+        _require_harness_gate(harness_gate)
+        harness = _object(payload[HARNESS_EVIDENCE_FIELD], "harness evidence")
+        # Compared as JSON text: ``1``, ``1.0`` and ``True`` are equal values.
+        if (
+            set(harness) != {"actor_id", "run_attempt", "review_status"}
+            or type(harness["review_status"]) is not str
+            or json.dumps(
+                {k: v for k, v in harness.items() if k != "review_status"},
+                sort_keys=True,
+            )
+            != json.dumps(_harness_run(run), sort_keys=True)
+        ):
+            raise AdmissionError("harness run changed after provisioning")
     pr_path = f"{root}/pulls/{selector.pr}"
     pr = _object(fetch(pr_path), "PR")
     base, author_id = _pr_identity(pr, selector)
     main = _object(fetch(root + "/git/ref/heads/main"), "main ref")
     reviews = _pages(fetch, pr_path + "/reviews")
-    if basis == BASIS_OWNER_DISPATCH:
+    if basis == BASIS_HARNESS:
+        # The veto and the trusted review status are read live.
+        _decisive_reviews(reviews)
+        evidence_unchanged = _harness_status_unchanged(
+            selector, harness, fetch, harness_gate
+        )
+    elif basis == BASIS_OWNER_DISPATCH:
         # No approval to compare; the veto is still read live.
         _decisive_reviews(reviews)
         evidence_unchanged = True
@@ -974,6 +1212,8 @@ def verify_reviewed_pr(
     selector: PromotionSelector | BatchPromotionSelector,
     *,
     fetch: Callable[[str], object] = github_json,
+    harness_context: HarnessContext | None = None,
+    harness_gate: object = None,
 ) -> dict:
     """Derive a module-bound admission from live GitHub state.
 
@@ -1012,10 +1252,13 @@ def verify_reviewed_pr(
         raise AdmissionError(
             "admission is not bound to the live central main signing run"
         )
-    basis = _admission_basis()
+    basis = BASIS_HARNESS if _harness_selected(selector) else _admission_basis()
     dispatcher = (
         _enrolled_dispatcher(run, selector) if basis == BASIS_OWNER_DISPATCH else None
     )
+    harness_run = _harness_run(run) if basis == BASIS_HARNESS else None
+    if basis == BASIS_HARNESS:
+        _require_harness_gate(harness_gate)
     root = "/repos/" + selector.repository
     pr_path = f"{root}/pulls/{selector.pr}"
     before = _object(fetch(pr_path), "PR")
@@ -1080,11 +1323,21 @@ def verify_reviewed_pr(
         raise AdmissionError("candidate PR changes files outside its new module scope")
 
     reviews = _pages(fetch, pr_path + "/reviews")
-    if basis == BASIS_OWNER_DISPATCH:
+    if basis == BASIS_HARNESS:
+        # No account approves; the veto still refuses. The gate decides
+        # below, after the candidate bytes were read.
+        _decisive_reviews(reviews)
+        evidence: object = harness_run
+        purpose = (
+            "Automatic promotion: a first-attempt run of the Actions bot, "
+            "admitted by auto_promotion_gate on live facts and one trusted "
+            "review status; no account approval; new-module promotion only."
+        )
+    elif basis == BASIS_OWNER_DISPATCH:
         # No approval is required; an outstanding changes-requested review
         # still refuses.
         _decisive_reviews(reviews)
-        evidence: object = dispatcher
+        evidence = dispatcher
         purpose = (
             "Enrolled signing-owner dispatch of the protected signing run; no "
             "owner approval of the RuleSpec PR; new-module promotion only."
@@ -1148,6 +1401,12 @@ def verify_reviewed_pr(
             contents[selector.rulespec_path], selector.citation
         )
 
+    if basis == BASIS_HARNESS:
+        evidence = {
+            **harness_run,  # type: ignore[dict-item]
+            **_harness_decision(selector, units, harness_context, fetch, harness_gate),
+        }
+
     # Refuse changes during the API sequence rather than carrying an old
     # approval across a new head/base. Before signing and publication, recheck
     # mutable authorization; the signer rehashes local immutable source bytes.
@@ -1181,7 +1440,7 @@ def verify_reviewed_pr(
             "workflow_commit": run["head_sha"],
             "selector": selector.payload(),
             "admission_basis": basis,
-            _BASIS_EVIDENCE_FIELD[basis]: evidence,
+            _basis_evidence_field(basis): evidence,
             "records": [record(unit) for unit in units],
         }
     return {
@@ -1189,6 +1448,6 @@ def verify_reviewed_pr(
         "workflow_commit": run["head_sha"],
         "selector": selector.__dict__,
         "admission_basis": basis,
-        _BASIS_EVIDENCE_FIELD[basis]: evidence,
+        _basis_evidence_field(basis): evidence,
         "record": record(selector),
     }
