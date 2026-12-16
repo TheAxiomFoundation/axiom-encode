@@ -69,6 +69,10 @@ from axiom_encode.harness.bound_form_operands import (
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.leaf_paragraph_roman import (
+    LeafRomanItem,
+    leaf_paragraph_roman_items,
+)
 from axiom_encode.harness.manual_locator_metadata import (
     MANUAL_CONTENTS_HEADINGS,
     MANUAL_SECTION_CAPTIONS,
@@ -4591,7 +4595,13 @@ def recognize_source_structure(
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
         return _with_display_paths(
-            _recognize_source_structure(source_text, sentence_markers=sentence_markers)
+            _recognize_source_structure(
+                source_text,
+                sentence_markers=sentence_markers,
+                leaf_roman_items=leaf_paragraph_roman_items(
+                    source_text, corpus_citation_path
+                ),
+            )
         )
     # The view has the offsets of `source_text`, so each excerpt is taken from
     # the caller's text.
@@ -4608,6 +4618,7 @@ def _recognize_source_structure(
     *,
     sentence_markers: bool,
     qualified_markers: Sequence[_OutlineMarker] | None = None,
+    leaf_roman_items: Sequence[LeafRomanItem] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     printed = recognize_printed_rows(source_text, allow_multipage=True)
     note_markers = () if printed is None else printed.note_marker_spans
@@ -4728,30 +4739,57 @@ def _recognize_source_structure(
                 )
                 paragraph_segments.append((marker.path, marker.start, end, text))
         else:
+            # In a leaf CFR paragraph unit, the unit's citation path proves
+            # the body's root, so the (i), (ii), ... run under it is its roman
+            # level and (A), (B), ... after an item are that item's children
+            # (leaf_paragraph_roman). The flat marker misses (ii) and longer
+            # labels and cannot nest (A); each item takes its run path, which
+            # keeps the unit-relative path that (i) and (v) already get here.
+            leaf_item_paths = {
+                item.marker_start: item.path for item in leaf_roman_items
+            }
+            paragraph_matches = sorted(
+                [
+                    *(
+                        (
+                            match.start(),
+                            match.start("marker"),
+                            match.group("marker"),
+                            (match.group("label").lower(),),
+                        )
+                        for match in _PARAGRAPH_MARKER.finditer(source_text)
+                        if match.start("marker") not in leaf_item_paths
+                    ),
+                    *(
+                        (
+                            item.line_start,
+                            item.marker_start,
+                            source_text[item.marker_start : item.marker_end],
+                            item.path,
+                        )
+                        for item in leaf_roman_items
+                    ),
+                ]
+            )
             paragraph_matches = [
-                match
-                for match in _PARAGRAPH_MARKER.finditer(source_text)
+                (start, marker_start, marker, path)
+                for start, marker_start, marker, path in paragraph_matches
                 if not any(
-                    a <= match.start("marker") and match.end("marker") <= b
+                    a <= marker_start and marker_start + len(marker) <= b
                     for a, b in note_markers
                 )
             ]
-            for index, match in enumerate(paragraph_matches):
-                start = match.start()
+            for index, (start, _, marker, path) in enumerate(paragraph_matches):
                 end = (
-                    paragraph_matches[index + 1].start()
+                    paragraph_matches[index + 1][0]
                     if index + 1 < len(paragraph_matches)
                     else len(source_text)
                 )
-                label = match.group("label").lower()
                 text = source_text[start:end].strip()
                 if _is_editorial_omission(text):
                     continue
-                path = (label,)
                 branches.append(
-                    SourceStructureBranch(
-                        path, "paragraph", match.group("marker"), text, start, end
-                    )
+                    SourceStructureBranch(path, "paragraph", marker, text, start, end)
                 )
                 paragraph_segments.append((path, start, end, text))
 
