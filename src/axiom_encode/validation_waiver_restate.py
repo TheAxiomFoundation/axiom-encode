@@ -49,9 +49,11 @@ output ledger is accepted only if it parses to exactly the intended change and
 is a legal verifier restate of the input ledger. The command changes no input
 file and has no option that skips a check.
 
-Limits: a message with changed or inserted text (not appended text) has no
-end deletion that restores the old text; its records are left for single
-approval. A report names no CI run, so a stale report of the same shape is
+Limits: the proof has the resolution of the approved fingerprint and no
+more. Two failures that the old verifier reported with the same text (and so
+with the same fingerprint) stay equal here, also when the new verifier's
+appended text tells them apart. A message with changed or inserted text (not appended text) has no end deletion that
+restores the old text; its records are left for single approval. A report names no CI run, so a stale report of the same shape is
 not detected here; the audit of the restate change itself
 (``validation-waivers audit --verifier-restate``) measures every restated
 fingerprint and every removed module again and is the gate.
@@ -63,12 +65,15 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from axiom_encode.validation_waivers import (
     FINGERPRINT_RE,
@@ -184,6 +189,9 @@ def parse_transforms(raw: bytes) -> tuple[Transform, ...]:
     return tuple(transforms)
 
 
+_COMPANION_KEYS = frozenset({"present", "passed", "path", "cases", "failures"})
+
+
 def _outcome_texts(outcome: Mapping[str, Any]) -> list[str]:
     """Every free text of one outcome that a deletion must not reach by accident."""
     texts: list[str] = []
@@ -191,6 +199,8 @@ def _outcome_texts(outcome: Mapping[str, Any]) -> list[str]:
         for key in ("case", "file", "message"):
             if isinstance(failure.get(key), str):
                 texts.append(failure[key])
+    if isinstance(outcome["companion"].get("path"), str):
+        texts.append(outcome["companion"]["path"])
     return texts
 
 
@@ -200,9 +210,18 @@ def _check_outcome_shape(path: str, outcome: object) -> Mapping[str, Any]:
         or set(outcome) != {"schema", "validate", "companion"}
         or outcome["schema"] != OUTCOME_SCHEMA
         or not isinstance(outcome["validate"], dict)
-        or not isinstance(outcome["validate"].get("validators"), dict)
+        or set(outcome["validate"]) != {"passed", "validators"}
+        or not isinstance(outcome["validate"]["validators"], dict)
         or not isinstance(outcome["companion"], dict)
-        or not isinstance(outcome["companion"].get("failures"), list)
+        or set(outcome["companion"]) != _COMPANION_KEYS
+        or not isinstance(outcome["companion"]["failures"], list)
+        or not isinstance(outcome["companion"]["present"], bool)
+        or isinstance(outcome["companion"]["cases"], bool)
+        or not isinstance(outcome["companion"]["cases"], int)
+        or not (
+            outcome["companion"]["path"] is None
+            or isinstance(outcome["companion"]["path"], str)
+        )
     ):
         raise RestateRefused(f"{path}: the report outcome is not {OUTCOME_SCHEMA}")
     for name, result in outcome["validate"]["validators"].items():
@@ -217,7 +236,10 @@ def _check_outcome_shape(path: str, outcome: object) -> Mapping[str, Any]:
                 f"{path}: validator {name} of the report outcome is not {OUTCOME_SCHEMA}"
             )
     failures = outcome["companion"]["failures"]
-    if not all(isinstance(item, dict) for item in failures):
+    if not all(
+        isinstance(item, dict) and set(item) == {"case", "file", "message"}
+        for item in failures
+    ):
         raise RestateRefused(f"{path}: companion failures are not {OUTCOME_SCHEMA}")
     # The audit writes issues and failures in canonical order. Another order
     # hashes to another fingerprint than the verifier computes.
@@ -281,7 +303,11 @@ def remove_declared_text(
                 f"outside its declared family: {text[:200]!r}"
             )
         matches = list(transform.delete.finditer(text))
-        if len(matches) != 1 or matches[0].end() != len(text):
+        if (
+            len(matches) != 1
+            or matches[0].end() != len(text)
+            or matches[0].start() == matches[0].end()
+        ):
             raise RestateRefused(
                 f"{path}: transform {transform.name} does not delete exactly one "
                 f"piece of text at the end of the message: {text[:200]!r}"
@@ -360,7 +386,8 @@ def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
     The reports must describe one run: the same root, ledger name and scope;
     either one unpartitioned report, or one report for each partition of one
     partition plan (same count and total, every index once, each report
-    holding results only for its own partition); and, where a report
+    naming its own partition key, the results adding up to the plan's total,
+    the same cost table); and, where a report
     directory carries a ``run-identity.json``, the same repository, run and
     head commit in all of them. A report holds no identity of its own, so
     reports without that file are bound only by these structural checks.
@@ -369,6 +396,8 @@ def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
     shapes: set[tuple[Any, ...]] = set()
     identities: set[tuple[str, ...] | None] = set()
     partitions: dict[int, str] = {}
+    partition_keys: set[Any] = set()
+    result_total = 0
     for file in files:
         raw = file.read_bytes()
         if len(raw) > MAX_INPUT_BYTES:
@@ -404,7 +433,13 @@ def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
                     f"{partitions[partition['index']]}"
                 )
             partitions[partition["index"]] = file.name
-            plan = (partition["count"], partition["total_paths"])
+            partition_keys.add(partition.get("key"))
+            result_total += len(report["results"])
+            plan = (
+                partition["count"],
+                partition["total_paths"],
+                partition.get("cost_table_sha256"),
+            )
         shapes.add((report.get("root"), report.get("waivers"), plan))
         identities.add(_run_identity(file))
         if len(shapes) > 1 or len(identities) > 1:
@@ -428,14 +463,21 @@ def load_audit_records(files: Sequence[Path]) -> dict[str, dict[str, Any]]:
             records[path] = record
     plan = next(iter(shapes))[2] if shapes else ()
     if plan:
-        count, total = plan
+        count, total, _cost_table = plan
         if sorted(partitions) != list(range(count)):
             raise RestateRefused(
                 f"the reports cover {len(partitions)} of {count} audit partitions"
             )
-        if len(files) != count:
-            raise RestateRefused("the reports are not one for each audit partition")
-        del total
+        if len(files) != count or len(partition_keys) != count:
+            raise RestateRefused(
+                "the reports are not one for each audit partition, each with its "
+                "own partition key"
+            )
+        if result_total != total:
+            raise RestateRefused(
+                f"the reports hold {result_total} results, the partition plan "
+                f"names {total} waiver paths"
+            )
     elif len(files) != 1:
         raise RestateRefused("more than one unpartitioned audit report was given")
     return records
@@ -552,11 +594,15 @@ def _entry_spans(lines: Sequence[str]) -> dict[str, tuple[int, int]]:
         boundaries.append(index)
         match = _ENTRY_KEY_RE.match(line.rstrip("\n"))
         if indent == 2 and match:
-            if match.group(1) is not None:
-                key = json.loads('"' + match.group(1) + '"')
-            else:
-                key = match.group(2) if match.group(2) is not None else match.group(3)
-            starts.append((key, index))
+            try:
+                # The key as YAML reads it (escapes of quoted scalars included).
+                parsed = yaml.safe_load(line)
+            except yaml.YAMLError:
+                continue
+            if isinstance(parsed, dict) and len(parsed) == 1:
+                key = next(iter(parsed))
+                if isinstance(key, str):
+                    starts.append((key, index))
     spans: dict[str, tuple[int, int]] = {}
     for key, start in starts:
         later = [b for b in boundaries if b > start]
@@ -592,6 +638,12 @@ def rewrite_ledger(raw: bytes, plan: RestatePlan) -> bytes:
         if path not in spans:
             raise RestateRefused(f"{path}: entry not found in the ledger text")
         start, end = spans[path]
+        # Only the entry's own lines: a comment or blank line after its last
+        # field may belong to what follows, and stays.
+        while end > start + 1 and (
+            not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#")
+        ):
+            end -= 1
         drop.update(range(start, end))
     return "".join(
         line for index, line in enumerate(lines) if index not in drop
@@ -730,8 +782,20 @@ def run_restate(args: argparse.Namespace) -> int:
         if len(outputs) != 2 or outputs & inputs:
             raise RestateRefused("an output path is also an input or the other output")
         report_files = _report_files(args.audit_json)
-        if outputs & {file.resolve() for file in report_files}:
-            raise RestateRefused("an output path is also an audit report")
+        protected = [args.ledger, args.transforms, *report_files]
+        protected += [file.parent / RUN_IDENTITY_FILE for file in report_files]
+        for output in (args.out_ledger, args.summary):
+            for existing in protected:
+                # samefile also catches a hard link to an input.
+                if (
+                    output.exists()
+                    and existing.exists()
+                    and os.path.samefile(output, existing)
+                ) or output.resolve() == existing.resolve():
+                    raise RestateRefused(
+                        "an output path is also an input (ledger, transforms, "
+                        "audit report or run identity)"
+                    )
         transforms = parse_transforms(args.transforms.read_bytes())
         records = load_audit_records(report_files)
         plan, out_raw = restate(args.ledger.read_bytes(), records, transforms)

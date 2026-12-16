@@ -604,4 +604,168 @@ def test_cli_refuses_an_output_path_that_is_an_audit_report(
         cli.main()
 
     assert raised.value.code == EXIT_REFUSED and report.read_bytes() == before
-    assert "also an audit report" in capsys.readouterr().err
+    assert "also an input" in capsys.readouterr().err
+
+
+def test_partition_reports_must_agree_on_keys_totals_and_cost_table(tmp_path):
+    old = _fp([OLD_A])
+    a = _record("us/statutes/a.yaml", old, [OLD_A])
+    b = _record("us/statutes/b.yaml", old, [OLD_A])
+    same_key = [
+        _report(tmp_path, "k/0.json", [a], partition=dict(_part(0), key="same")),
+        _report(tmp_path, "k/1.json", [b], partition=dict(_part(1), key="same")),
+    ]
+    with pytest.raises(RestateRefused, match="its own partition key"):
+        load_audit_records(same_key)
+    wrong_total = [
+        _report(tmp_path, "t/0.json", [a], partition=_part(0, total=999)),
+        _report(tmp_path, "t/1.json", [b], partition=_part(1, total=999)),
+    ]
+    with pytest.raises(RestateRefused, match="hold 2 results"):
+        load_audit_records(wrong_total)
+    cost = [
+        _report(
+            tmp_path, "c/0.json", [a], partition=dict(_part(0), cost_table_sha256="1")
+        ),
+        _report(
+            tmp_path, "c/1.json", [b], partition=dict(_part(1), cost_table_sha256="2")
+        ),
+    ]
+    with pytest.raises(RestateRefused, match="not of one audit run"):
+        load_audit_records(cost)
+
+
+def test_an_incomplete_outcome_cannot_retire_an_entry():
+    old = _fp([OLD_A])
+    ledger = _ledger(
+        _entry("us/statutes/a.yaml", old), _entry("us/statutes/b.yaml", old)
+    )
+    bare = {
+        "schema": "rulespec-validation-failure/v1",
+        "validate": {"passed": True, "validators": {}},
+        "companion": {"passed": True, "failures": []},
+    }
+    forged = {
+        "path": "us/statutes/b.yaml",
+        "kind": "active",
+        "passed": True,
+        "fingerprint": fingerprint_canonical_outcome(bare),
+        "outcome": bare,
+        "expected_fingerprint": old,
+    }
+    with pytest.raises(RestateRefused, match="is not rulespec-validation-failure/v1"):
+        _run(ledger, [_record("us/statutes/a.yaml", old, [OLD_A]), forged])
+
+
+def test_a_transform_that_matches_the_companion_path_refuses_the_run():
+    declared = {
+        "name": "yaml-suffix",
+        "reference": "r",
+        "applies_to": "^Bad input ",
+        "delete": "\\.yaml$",
+    }
+    old = _fp(["Bad input x"])
+    with pytest.raises(RestateRefused, match="companion-test text"):
+        _run(
+            _ledger(_entry("us/statutes/a.yaml", old)),
+            [_record("us/statutes/a.yaml", old, ["Bad input x.yaml"])],
+            _transforms(declared),
+        )
+
+
+def test_a_match_that_deletes_no_character_refuses_the_run():
+    empty = dict(TRANSFORM, delete="(?<=`src/a`\\.)$")
+    old = _fp([OLD_A])
+    with pytest.raises(RestateRefused, match="at the end of the message"):
+        _run(
+            _ledger(_entry("us/statutes/a.yaml", old)),
+            [_record("us/statutes/a.yaml", old, [OLD_A])],
+            _transforms(empty),
+        )
+
+
+def test_retiring_an_entry_keeps_the_comment_and_blank_line_after_it():
+    old = _fp([OLD_A])
+    note = "\n    # b keeps its separate approval\n\n"
+    ledger = _ledger(
+        _entry("us/statutes/a.yaml", old), note, _entry("us/statutes/b.yaml", old)
+    )
+    plan, out = _run(
+        ledger,
+        [
+            _record("us/statutes/a.yaml", old, []),
+            _record("us/statutes/b.yaml", old, [OLD_A]),
+        ],
+    )
+    assert plan.retired == ("us/statutes/a.yaml",)
+    assert out == ledger.replace(_entry("us/statutes/a.yaml", old).encode(), b"")
+    assert note.encode() in out
+
+
+def test_a_ledger_key_with_a_yaml_escape_is_found():
+    old = _fp([OLD_A])
+    escaped = _entry("us/statutes/a.yaml", old).replace('"us/', '"\\x75s/')
+    ledger = _ledger(escaped)
+    record = _record("us/statutes/a.yaml", old, [OLD_A + HINT])
+    plan, out = _run(ledger, [record])
+    assert [item.path for item in plan.restated] == ["us/statutes/a.yaml"]
+    assert out == ledger.replace(old.encode(), record["fingerprint"].encode())
+
+
+def test_the_proof_has_the_resolution_of_the_approved_fingerprint():
+    """Documented limit: what the old text did not tell apart stays equal."""
+    old = _fp([OLD_A])
+    adult = OLD_A + HINT.replace("`src/a`", "`src/adult`")
+    child = OLD_A + HINT.replace("`src/a`", "`src/child`")
+    for measured in (adult, child):
+        plan, _ = _run(
+            _ledger(_entry("us/statutes/a.yaml", old)),
+            [_record("us/statutes/a.yaml", old, [measured])],
+        )
+        assert len(plan.restated) == 1
+
+
+def test_cli_refuses_an_output_that_is_a_run_identity_or_a_hard_link_to_the_ledger(
+    monkeypatch, tmp_path, capsys
+):
+    old = _fp([OLD_A])
+    report = _report(
+        tmp_path, "leg/audit.json", [_record("us/statutes/a.yaml", old, [OLD_A])]
+    )
+    identity = tmp_path / "leg/run-identity.json"
+    identity.write_text(
+        json.dumps({"repository": "o/r", "run_id": "7", "head_sha": "a" * 40})
+    )
+    ledger = tmp_path / "ledger.yaml"
+    ledger.write_bytes(_ledger(_entry("us/statutes/a.yaml", old)))
+    (tmp_path / "transforms.json").write_bytes(_transforms())
+    link = tmp_path / "link.yaml"
+    link.hardlink_to(ledger)
+    for out_ledger, summary in (
+        (link, tmp_path / "s.md"),
+        (tmp_path / "o.yaml", identity),
+    ):
+        monkeypatch.setattr(
+            "sys.argv",
+            [
+                "axiom-encode",
+                "validation-waivers",
+                "restate",
+                "--audit-json",
+                str(report.parent),
+                "--ledger",
+                str(ledger),
+                "--transforms",
+                str(tmp_path / "transforms.json"),
+                "--out-ledger",
+                str(out_ledger),
+                "--summary",
+                str(summary),
+            ],
+        )
+        with pytest.raises(SystemExit) as raised:
+            cli.main()
+        assert raised.value.code == EXIT_REFUSED
+        assert "also an input" in capsys.readouterr().err
+    assert json.loads(identity.read_text())["run_id"] == "7"
+    assert ledger.read_bytes() == _ledger(_entry("us/statutes/a.yaml", old))

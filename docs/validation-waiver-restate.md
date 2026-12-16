@@ -82,7 +82,8 @@ Nothing is written when:
 ## Output
 
 - The restated ledger: only proven fingerprints change; an active-only record
-  whose module now passes is removed; every other byte stays.
+  whose module now passes is removed (its own lines only; a comment or blank
+  line after it stays); every other byte stays.
 - The proof summary: counts, the transforms with their use counts, each
   restated record with its old and new fingerprint, and the records left.
 - On standard output, JSON with the counts and
@@ -92,6 +93,11 @@ Exit status: `0` every drift is proven; `1` the outputs are written and some
 records are left for single approval; `2` the run is refused.
 
 ## Limits
+
+- The proof has the resolution of the approved fingerprint and no more. Two
+  failures that the old verifier reported with the same text, and so with the
+  same fingerprint, stay equal here, also when the appended text of the new
+  verifier tells them apart. The approval already covered both.
 
 - A message with changed or inserted text has no end deletion that restores its
   old text. Its records are left for single approval. The durable fix is a
