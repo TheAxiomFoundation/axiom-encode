@@ -1,0 +1,102 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us/manual/ssa/poms/si/00520.011/block-10
+    source_sha256: 245f52040aa33441361040bad41244d276f03451fba6b74277c3ff1da1a8c999
+  summary: |-
+    Children under age 18 who are subject to the $30 payment limit because of private health insurance payments (i.e., Medicaid alone does not pay over 50 percent of the cost of their care) will receive the Optional State Supplement (OSS) amount that would apply to them if they were not subject to the $30 payment limit.
+inputs:
+  - name: age
+    entity: Person
+    dtype: Decimal
+    period: Month
+  - name: applicable_payment_limit
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Month
+  - name: payment_limit_is_due_to_private_health_insurance_payments
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: medicaid_alone_share_of_care_cost
+    entity: Person
+    dtype: Rate
+    period: Month
+  - name: oss_amount_without_payment_limit
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Month
+rules:
+  - name: child_age_limit
+    kind: parameter
+    dtype: Decimal
+    source: POMS SI 00520.011, block-10
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us/manual/ssa/poms/si/00520.011/block-10
+              excerpt: "Children under age 18"
+    versions:
+      - effective_from: '2026-10-01'
+        formula: |-
+          18
+  - name: institutional_payment_limit
+    kind: parameter
+    dtype: Money
+    unit: USD
+    period: Month
+    source: POMS SI 00520.011, block-10
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/manual/ssa/poms/si/00520.011/block-10
+              excerpt: "$30 payment limit"
+    versions:
+      - effective_from: '2026-10-01'
+        formula: |-
+          30
+  - name: medicaid_care_cost_share_threshold
+    kind: parameter
+    dtype: Rate
+    source: POMS SI 00520.011, block-10
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us/manual/ssa/poms/si/00520.011/block-10
+              excerpt: "Medicaid alone does not pay over 50 percent of the cost of their care"
+    versions:
+      - effective_from: '2026-10-01'
+        formula: |-
+          0.50
+  - name: oss_amount_for_child_limited_due_to_private_insurance
+    kind: derived
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Month
+    source: POMS SI 00520.011, block-10
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/manual/ssa/poms/si/00520.011/block-10
+              excerpt: "Children under age 18 who are subject to the $30 payment limit because of private health insurance payments (i.e., Medicaid alone does not pay over 50 percent of the cost of their care) will receive the Optional State Supplement (OSS) amount that would apply to them if they were not subject to the $30 payment limit."
+    versions:
+      - effective_from: '2026-10-01'
+        formula: |-
+          if age < child_age_limit and applicable_payment_limit == institutional_payment_limit and payment_limit_is_due_to_private_health_insurance_payments and medicaid_alone_share_of_care_cost <= medicaid_care_cost_share_threshold: oss_amount_without_payment_limit else: 0

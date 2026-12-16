@@ -1,0 +1,1 @@
+Read the (i), (ii), ... run under the root of a leaf CFR paragraph unit (`us/regulation/T/P/S/x/N`) as its roman level, from the unit's citation path: the branch reader no longer drops (ii)-(iv), (vi) and later items or folds them into the preceding branch, and the proof scope check accepts a roman excerpt that the rule's own `source` covers.

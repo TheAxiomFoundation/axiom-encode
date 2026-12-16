@@ -1,3 +1,14 @@
+## 0.2.2451
+
+- Read no cue from text that states no condition in the exception-pair check (#2587)
+- Read plural unit nouns in the source-scope check (#2568)
+- Prove a navigation-list unit non-computational by its sibling headings (#2567)
+
+## 0.2.2450
+
+- Move the nested-branch differential baseline pin off a stale commit (#2577)
+- Read roman-numeral items in leaf CFR paragraph units (#2575)
+
 ## 0.2.2449
 
 - Stop US Code paragraphs running on or being cut short (#2581)

@@ -43,6 +43,11 @@ from .amendment_timing import (
     indexed_proof_path_issue,
     normalize_proof_location,
 )
+from .leaf_paragraph_roman import (
+    leaf_paragraph_roman_items,
+    leaf_paragraph_unit_chain,
+    rule_source_unit_scope,
+)
 
 
 @dataclass(frozen=True)
@@ -1042,6 +1047,7 @@ def _validate_source_proof_atom(
                         rule_source=rule_source,
                         label=label,
                         field=field,
+                        corpus_citation_path=citation_path,
                     )
                     if scope_issues:
                         hint = _nearest_exact_excerpt_hint(
@@ -2710,9 +2716,17 @@ def _proof_excerpt_subsection_scope_issues(
     rule_source: Any,
     label: str,
     field: str,
+    corpus_citation_path: str = "",
 ) -> list[str]:
     """Reject an explicit excerpt marker outside the rule citation."""
     if not isinstance(rule_source, str):
+        return []
+    if _leaf_paragraph_roman_excerpt_is_in_scope(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        rule_source=rule_source,
+        corpus_citation_path=corpus_citation_path,
+    ):
         return []
     scope = _rule_source_subsection_scope(rule_source)
     numeric_parent_alpha_scope = _rule_source_numeric_parent_alpha_scope(rule_source)
@@ -2924,6 +2938,140 @@ def _proof_excerpt_subsection_scope_issues(
             evidence_text=evidence_text,
         )
     ]
+
+
+def _leaf_paragraph_roman_excerpt_owner(
+    *,
+    source_text: str,
+    evidence_text: str,
+    corpus_citation_path: str,
+) -> tuple[tuple[str, ...], str, bool] | None:
+    """Return the owner chain, roman label and child flag of a roman excerpt.
+
+    The flag says whether the excerpt runs into one of the item's own
+    uppercase children.
+
+    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
+    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
+    run under that unit's root (``leaf_paragraph_roman``). The excerpt must
+    occur exactly once, as a bounded span, and the run is read only inside the
+    evidence record that holds it, so another record never lends it an owner.
+    """
+
+    chain = leaf_paragraph_unit_chain(corpus_citation_path)
+    if chain is None:
+        return None
+    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
+    if opening is None:
+        return None
+    words = re.split(r"\s+", evidence_text.strip())
+    evidence_pattern = r"\s+".join(re.escape(word) for word in words)
+    evidence_matches = [
+        match
+        for match in re.finditer(evidence_pattern, source_text)
+        if _source_evidence_span_is_bounded(
+            evidence_text=evidence_text,
+            source_text=source_text,
+            start=match.start(),
+            end=match.end(),
+        )
+    ]
+    if len(evidence_matches) != 1:
+        return None
+    evidence_start = evidence_matches[0].start()
+    evidence_end = evidence_matches[0].end()
+    record_start = source_text.rfind(
+        PROOF_EVIDENCE_SEGMENT_SEPARATOR, 0, evidence_start
+    )
+    record_start = (
+        0 if record_start < 0 else record_start + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    )
+    record_end = source_text.find(PROOF_EVIDENCE_SEGMENT_SEPARATOR, evidence_start)
+    record_end = len(source_text) if record_end < 0 else record_end
+    items = leaf_paragraph_roman_items(
+        source_text,
+        corpus_citation_path,
+        start=record_start,
+        end=record_end,
+    )
+    for index, item in enumerate(items):
+        if (
+            item.marker_start == evidence_start
+            and len(item.path) == 1
+            and item.label == opening.group("marker")
+        ):
+            # The excerpt stays inside its item and the item's own children:
+            # it ends before the next roman item of the run.
+            item_end = next(
+                (
+                    later.line_start
+                    for later in items[index + 1 :]
+                    if len(later.path) == 1
+                ),
+                record_end,
+            )
+            if evidence_end > item_end:
+                return None
+            holds_child = any(
+                len(later.path) == 2 and later.line_start < evidence_end
+                for later in items[index + 1 :]
+                if later.line_start < item_end
+            )
+            return chain, item.label, holds_child
+    return None
+
+
+def _leaf_paragraph_roman_excerpt_is_in_scope(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Admit a leaf unit's roman excerpt that the rule's own source covers.
+
+    The rule's ``source`` must cite the unit's own CFR section once and
+    nothing else, and its chains are read only after that citation
+    (`rule_source_unit_scope`).
+
+    A body that starts at its own paragraph marker holds no ancestor heading,
+    so the excerpt's owner comes from the unit's citation path. The rule's
+    ``source`` covers the excerpt when it names that roman item under the same
+    chain (``(a)(4)(ii)`` for item (ii) of unit ``.../a/4``), or when it names
+    no roman item under that chain and cites the chain itself or an ancestor
+    of it (``(a)(3)`` or ``(a)`` for an item of unit ``.../a/3``). Anything
+    else is left to the other scope rules.
+    """
+
+    unit_scope = rule_source_unit_scope(rule_source, corpus_citation_path)
+    if unit_scope is None:
+        return False
+    owner = _leaf_paragraph_roman_excerpt_owner(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if owner is None:
+        return False
+    chain, roman, holds_child = owner
+    deeper_roman_scope = _rule_source_deeper_roman_scope(unit_scope)
+    if chain in deeper_roman_scope:
+        children = deeper_roman_scope[chain]
+        if children is None or roman not in children:
+            return False
+        # A rule that cites a coordinate below the roman item, such as
+        # (c)(3)(i)(B), covers the item's lead text but none of its children.
+        return not (
+            holds_child
+            and re.search(
+                rf"\(\s*{re.escape(roman)}\s*\)\s*\(\s*[A-Za-z0-9]+\s*\)",
+                unit_scope,
+            )
+        )
+    return any(
+        len(declared) <= len(chain) and chain[: len(declared)] == declared
+        for declared in _rule_source_broad_structural_chains(unit_scope)
+    )
 
 
 def _is_roman_marker_in_declared_scope(
