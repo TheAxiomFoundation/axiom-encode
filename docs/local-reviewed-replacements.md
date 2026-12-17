@@ -595,8 +595,7 @@ value:
 - **An old rule that no old case asserts** (`unasserted_old_rule`, owner
   decision of 2026-12-17). A pair may carry one difference of this kind,
   with no key, a reason and a source span under the span rule below; it
-  stands alone on its pair. A pair `{old, module}` with no `name` declares
-  that the split removes the old rule, and a removal needs this kind.
+  stands alone on its pair.
   Nothing is inferred: an old rule with no successor and no declaration is
   a lost rule and refuses. The kind is admitted only when no old case
   asserts the old rule with a value in a valid period; with such a case the
@@ -606,21 +605,18 @@ value:
   rule; the caller runs that companion on the candidate tree, and every
   case passes. The record states the class of each pair
   (`asserted_old_rule` or `unasserted_old_rule`) and carries the old
-  definition (`before`) and the new one (`after`; none for a removed rule)
-  whole, side by side. The old cases still pass translated, an old case
-  that names a removed rule refuses, a new module or a dependent that still
-  names a removed rule refuses, and the importers' tests still give the
-  same outcome on both trees. The move map of a split with a removed rule
-  has its own schema (`.../move-map/v2`); the admission record does not
-  read it yet, so such a split has no admission record in this slice.
+  definition (`before`) and the new one (`after`) whole, side by side. The
+  old cases still pass translated, and the importers' tests still give the
+  same outcome on both trees. A rule is not removed by declaration: a pair
+  with no `name` refuses.
 
 - **Not covered.** For `unasserted_old_rule` no value and no key of the
   two rules is compared (the interface and the dates can differ); the
   reviewer reads both definitions, and only the importers' tests and the
-  whole-tree slice see a reader of the rule. A declared removal needs no
-  case on the new side, also when a new module states the amount under
-  another name; the record shows the rule as removed, and the reviewer
-  must refuse a removal that is a rename. A rule that keeps its name is its own successor, so a
+  whole-tree slice see a reader of the rule. A declared removal (an old
+  rule with no new rule) is not built and needs an owner decision: it
+  would need no case on the new side, also when a new module states the
+  amount under another name. A rule that keeps its name is its own successor, so a
   same-name rule with another definition that no old case asserts (old
   `net_step: "459"`, new `"999"`) is admitted by this proof; the whole-tree
   slice must catch it.

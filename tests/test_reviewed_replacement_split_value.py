@@ -2502,7 +2502,6 @@ def test_unasserted_old_rule_is_replaced_under_a_declared_difference(on):
         ("extra_step", P2, "added_amount"),
         ("gross_limit", P2, "separate_limit"),
     )
-    assert made.removed == ()
     assert made.witnesses == {
         "extra_step": ("asserted on the new side only", ("0:added",)),
         "gross_limit": ("asserted", ("0:one", "1:three")),
@@ -2810,12 +2809,7 @@ def test_plan_with_no_such_rule_takes_no_new_side_run(on):
     ids=["case-changes", "file-error-on-candidate", "did-not-run"],
 )
 def test_importers_must_still_pass_for_an_unasserted_rule(on, importer_outcomes, match):
-    for made in (
-        extra_plan(),
-        extra_plan(
-            pairs=[PAIRS[0], EXTRA_REMOVAL], new={P1: NEW_1, P2: NEW_2}, tests={}
-        ),
-    ):
+    for made in (extra_plan(),):
         new_side = PASS_NEW_SIDE if made.new_cases else {}
         issues = value.value_proof_issues(
             made, PASS_BASE, PASS_NEW, [IMPORTER], importer_outcomes, new_side
@@ -2827,110 +2821,38 @@ def test_importers_must_still_pass_for_an_unasserted_rule(on, importer_outcomes,
             )
 
 
-# --- A declared removal ---------------------------------------------------------
+# --- A declared removal is not approved: it refuses ------------------------------
 
 
-def removal_plan(**keys):
-    return extra_plan(
-        **{
-            "pairs": [PAIRS[0], EXTRA_REMOVAL],
-            "new": {P1: NEW_1, P2: NEW_2},
-            "tests": {},
-            **keys,
-        }
-    )
-
-
-def test_declared_removal_of_an_unasserted_rule_is_recorded(on):
-    made = removal_plan()
-    assert made.pairs == (("gross_limit", P2, "separate_limit"),)
-    assert made.removed == (("extra_step", P2),)
-    assert made.move_map.removed == ("extra_step",)
-    assert "extra_step" not in {old for old, _path, _name in made.move_map.rules}
-    assert made.witnesses["extra_step"] == ("removed", ())
-    assert made.new_cases == {}
-    record = value.value_proof_record(
-        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
-    )
-    pair = {item["old"]: item for item in record["pairs"]}["extra_step"]
-    assert pair["class"] == "unasserted_old_rule"
-    assert pair["name"] is None and pair["module"] == P2
-    assert pair["witness"] == "removed" and pair["cases"] == []
-    (stated,) = pair["differences"]
-    assert stated["before"]["versions"][0]["formula"] == "99"
-    assert stated["after"] is None
-    json.dumps(record)
-
-
-def test_removal_needs_the_class(on):
-    extra_refused(
-        "a rule is removed only under a declared difference of kind unasserted_old_rule",
-        pairs=[PAIRS[0], {"old": "extra_step", "module": P2}],
-        new={P1: NEW_1, P2: NEW_2},
-    )
-    extra_refused(
-        "a rule is removed only under a declared difference of kind unasserted_old_rule",
-        pairs=[
-            PAIRS[0],
-            {"old": "extra_step", "module": P2, "differences": [difference()]},
-        ],
-        new={P1: NEW_1, P2: NEW_2},
-    )
-
-
-def test_removal_names_a_new_module(on):
-    removal_plan()
-    extra_refused(
-        "is not a new module",
-        CHECK_SPLIT_DECLARED_PAIR,
-        pairs=[PAIRS[0], {**EXTRA_REMOVAL, "module": P3}],
-        new={P1: NEW_1, P2: NEW_2},
-    )
-
-
-def test_removal_is_refused_when_an_old_case_names_the_rule(on):
-    for stated in ("99", "null"):
-        cases = (
-            OLD_CASES
-            + (
-                f"- name: extra\n  period: 2026-01\n  output:\n    {T}#extra_step: {stated}\n"
-            ).encode()
+@pytest.mark.parametrize(
+    "pair",
+    [
+        EXTRA_REMOVAL,
+        {"old": "extra_step", "module": P2},
+        {"old": "extra_step", "module": P2, "differences": [difference()]},
+        {"old": "gross_step", "module": P2, "differences": [unasserted()]},
+    ],
+    ids=["with-the-class", "bare", "with-another-difference", "rule-with-a-successor"],
+)
+def test_declared_removal_is_refused(on, pair):
+    # A removal would need no case on the new side, also when a new module
+    # states the amount under another name.
+    for new_2, tests in ((NEW_2, {}), (NEW_2_EXTRA, {P2: NEW_CASES})):
+        error = extra_refused(
+            "names no new rule; a rule is not removed by declaration, and a split "
+            "loses no rule",
+            CHECK_SPLIT_DECLARED_PAIR,
+            pairs=[PAIRS[0], pair],
+            new={P1: NEW_1, P2: new_2},
+            tests=tests,
         )
-        with pytest.raises(
-            SplitContentError, match="asserts extra_step, a rule that the split removes"
-        ) as caught:
-            removal_plan(cases=cases)
-        typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
+        assert [issue.subject.rule for issue in error.issues] == [pair["old"]]
 
 
-def test_removed_rule_with_a_same_name_successor_is_refused(on):
-    extra_refused(
-        "that rule is its successor",
-        CHECK_SPLIT_DECLARED_PAIR,
-        pairs=[PAIRS[0], {**EXTRA_REMOVAL, "old": "gross_step"}],
-        new={P1: NEW_1, P2: NEW_2},
+def test_no_plan_and_no_map_states_a_removed_rule(on):
+    made = extra_plan()
+    assert not hasattr(made, "removed") and not hasattr(made.move_map, "removed")
+    assert made.move_map.record()["schema"] == content.MOVE_MAP_SCHEMA
+    assert {old for old, _path, _name in made.move_map.rules} == set(
+        content._names(OLD_EXTRA, OLD)[0]
     )
-
-
-def test_new_module_that_still_uses_a_removed_rule_is_refused(on):
-    new_2 = NEW_2.replace(
-        b"(size - 1) * gross_step", b"(size - 1) * gross_step + extra_step"
-    )
-    assert new_2 != NEW_2
-    with pytest.raises(
-        SplitContentError,
-        match="still uses extra_step, the old name of a rule that the split removes",
-    ) as caught:
-        removal_plan(new={P1: NEW_1, P2: new_2})
-    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
-
-
-def test_a_map_with_a_removed_rule_has_another_schema_and_digest(on):
-    made = removal_plan()
-    record = made.move_map.record()
-    assert record["removed"] == ["extra_step"]
-    assert (
-        record["schema"] == content.MOVE_MAP_REMOVAL_SCHEMA != content.MOVE_MAP_SCHEMA
-    )
-    plain = plan().move_map.record()
-    assert "removed" not in plain and plain["schema"] == content.MOVE_MAP_SCHEMA
