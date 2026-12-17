@@ -6,8 +6,8 @@
    "attempts": 0,
    "claimed_at": "2026-12-17T15:36:19Z",
    "encoder_version": "0.2.2453",
-   "heartbeat_at": "2026-12-17T15:36:19Z",
-   "lease_expires_at": "2026-12-17T16:06:19Z",
+   "heartbeat_at": "2026-12-17T15:36:24Z",
+   "lease_expires_at": "2026-12-17T16:06:24Z",
    "lease_id": "income_tax-us-nd:e4bb08e745684597959a27b55d65cfa3",
    "lease_seconds": 1800,
    "owner": {
@@ -15,15 +15,15 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261217T153617Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-17T15:36:19Z"
+   "state": "encoding",
+   "updated_at": "2026-12-17T15:36:24Z"
   },
   "us-nd/statute/57/57-38-49": {
    "attempts": 0,
    "claimed_at": "2026-12-17T15:36:19Z",
    "encoder_version": "0.2.2453",
-   "heartbeat_at": "2026-12-17T15:36:19Z",
-   "lease_expires_at": "2026-12-17T16:06:19Z",
+   "heartbeat_at": "2026-12-17T15:36:24Z",
+   "lease_expires_at": "2026-12-17T16:06:24Z",
    "lease_id": "income_tax-us-nd:6cc9bb1189b44939ba8e6555a6ff516c",
    "lease_seconds": 1800,
    "owner": {
@@ -31,8 +31,8 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261217T153617Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-17T15:36:19Z"
+   "state": "encoding",
+   "updated_at": "2026-12-17T15:36:24Z"
   }
  }
 }
