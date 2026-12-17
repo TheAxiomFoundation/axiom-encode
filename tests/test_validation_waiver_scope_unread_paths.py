@@ -1,0 +1,672 @@
+"""Repository paths that no waiver audit reads, and the trace that checks them.
+
+The incremental waiver scope classifies a few repository path classes as never
+read by an audit, so a change of one does not force the full audit. These tests
+pin the classes, the paths that stay unclassified, the conservative answer for
+compositions, and the report-only read trace that names a path of such a class
+when a real audit opens it. The executed check against the real reader is in
+``tests/test_validation_waiver_read_set_live_trace.py``.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from axiom_encode import cli
+from axiom_encode import validation_waiver_read_trace as read_trace
+from axiom_encode import validation_waiver_scope as scope
+from axiom_encode.validation_waiver_scope import (
+    _changed_path_kind,
+    audit_unread_class,
+    audit_unread_paths_read,
+    select_validation_waiver_scope,
+)
+from axiom_encode.validation_waiver_shadow import (
+    apply_read_trace,
+    compare_incremental_shadow,
+    shadow_summary_line,
+)
+from tests.test_validation_waiver_audit_cli import _audit_args
+from tests.test_validation_waiver_incremental_cli import audit_repo  # noqa: F401
+from tests.test_validation_waiver_scope import _module
+from tests.test_validation_waiver_scope_signed_pr import _composition, _signed_change
+from tests.test_validation_waiver_shadow import _selector
+
+UNREAD = (
+    "LICENSE",
+    "oracle-coverage-pending.yaml",
+    "known-source-conflicts.yaml",
+    "known-missing-money-atoms.yaml",
+    "tests/test_program_inputs.py",
+    "tests/fixtures/deep/case.yaml",
+    "bulk/us-tanf-coverage-recipe.md",
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_trace_left_active():
+    read_trace.stop()
+    yield
+    read_trace.stop()
+
+
+def _file(root: Path, relative: str, text: str = "x\n") -> str:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return relative
+
+
+@pytest.mark.parametrize("path", UNREAD)
+def test_paths_of_an_unread_class_are_classified(path: str):
+    assert audit_unread_class(path) is not None
+    assert _changed_path_kind(path) == "unread"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # A new, unknown file is never unread.
+        "new-ledger.yaml",
+        "scripts/tool.py",
+        "tools/check.py",
+        "sources/registry.yaml",
+        "license",
+        "LICENSE.txt",
+        # The class is the exact root name or a top-level tree.
+        "tests",
+        "bulk",
+        "docs/oracle-coverage-pending.yaml",
+        "us-ca/oracle-coverage-pending.yaml",
+        "us-ca/tests/test_x.py",
+        "us/bulk/recipe.md",
+        "nested/tests/test_x.py",
+        # Shared surfaces keep forcing the full audit.
+        ".axiom/tests/x.py",
+        ".github/tests/x.py",
+        "programs/tests/x.yaml",
+        "known-validation-gaps.yaml",
+        # Unsafe spellings.
+        "tests/../us/statutes/a.yaml",
+        "./LICENSE",
+        "tests//x.py",
+        " LICENSE",
+    ],
+)
+def test_every_other_path_stays_unclassified(path: str):
+    assert _changed_path_kind(path) is None
+
+
+@pytest.mark.parametrize(
+    "path", ["tests/statutes/a.yaml", "bulk/regulations/a.test.yaml"]
+)
+def test_a_module_shaped_path_in_an_unread_tree_is_not_a_module(path: str):
+    # `tests` and `bulk` are not jurisdiction names, so nothing beneath them is
+    # a module or a companion of the checkout.
+    assert scope.JURISDICTION_RE.fullmatch(path.split("/")[0]) is None
+    assert _changed_path_kind(path) == "unread"
+
+
+def _repository(root: Path) -> tuple[str, str, str]:
+    atomic = "us-az/policies/des/peer.yaml"
+    federal = "us/statutes/federal.yaml"
+    composition = "us/policies/tariff/composition.yaml"
+    _module(root, atomic)
+    _module(root, federal)
+    _composition(root, composition)
+    return atomic, federal, composition
+
+
+def test_unread_change_selects_no_atomic_waiver(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    atomic, federal, composition = _repository(root)
+    changed = {
+        _file(root, "tests/test_program_inputs.py"),
+        _file(root, "LICENSE"),
+        _file(root, "bulk/recipe.md"),
+    }
+
+    selection = select_validation_waiver_scope(
+        [atomic, federal, composition], root=root, changed_paths=changed
+    )
+
+    assert selection.scope == "incremental"
+    assert selection.fallback_reason is None
+    assert selection.paths == ()
+
+
+def test_unread_yaml_still_selects_every_composition(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    atomic, federal, composition = _repository(root)
+    pending = _file(root, "oracle-coverage-pending.yaml", "pending: []\n")
+    fixture = _file(root, "tests/fixtures/case.yml", "a: 1\n")
+
+    selection = select_validation_waiver_scope(
+        [atomic, federal, composition],
+        root=root,
+        changed_paths={pending, fixture, _file(root, "tests/test_x.py")},
+    )
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (composition,)
+    assert selection.reasons[composition] == [
+        f"composition scans changed YAML file: {pending}",
+        f"composition scans changed YAML file: {fixture}",
+    ]
+
+
+def test_train_with_the_pending_list_selects_what_its_modules_select(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    atomic, federal, composition = _repository(root)
+    sibling = "us-ca/statutes/sibling.yaml"
+    _module(root, sibling)
+    waivers = [atomic, federal, composition, sibling]
+    signed = _signed_change(root, "us-az/policies/des/block-7.yaml")
+
+    alone = select_validation_waiver_scope(waivers, root=root, changed_paths=signed)
+    train = select_validation_waiver_scope(
+        waivers,
+        root=root,
+        changed_paths=signed
+        | {_file(root, "oracle-coverage-pending.yaml", "pending: []\n")},
+    )
+
+    assert alone.scope == train.scope == "incremental"
+    assert set(alone.paths) == set(train.paths) == {atomic, composition}
+
+
+def test_an_unknown_file_beside_an_unread_one_forces_the_full_audit(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    waivers = list(_repository(root))
+    changed = {
+        _file(root, "oracle-coverage-pending.yaml", "pending: []\n"),
+        _file(root, "new-ledger.yaml", "a: 1\n"),
+    }
+
+    selection = select_validation_waiver_scope(
+        waivers, root=root, changed_paths=changed
+    )
+
+    assert selection.scope == "full"
+    assert selection.fallback_reason == (
+        "unclassified or shared validation input changed: new-ledger.yaml"
+    )
+    assert set(selection.paths) == set(waivers)
+
+
+def test_a_deleted_unread_path_forces_the_full_audit(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    waivers = list(_repository(root))
+
+    selection = select_validation_waiver_scope(
+        waivers, root=root, changed_paths={"tests/test_removed.py"}
+    )
+
+    assert selection.scope == "full"
+    assert "could not establish changed path identity" in selection.fallback_reason
+
+
+@pytest.mark.parametrize("alias", ["symlink", "hard link"])
+def test_an_aliased_unread_path_forces_the_full_audit(tmp_path: Path, alias: str):
+    root = tmp_path / "rulespec-us"
+    atomic, _federal, _composition_path = _repository(root)
+    target = root / atomic
+    link = root / "tests" / "alias.py"
+    link.parent.mkdir(parents=True)
+    if alias == "symlink":
+        link.symlink_to(target)
+    else:
+        os.link(target, link)
+
+    selection = select_validation_waiver_scope(
+        [atomic], root=root, changed_paths={"tests/alias.py"}
+    )
+
+    assert selection.scope == "full"
+
+
+def test_an_unread_path_inside_an_execution_input_forces_the_full_audit(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    atomic, _federal, _composition_path = _repository(root)
+    changed = _file(root, "tests/engine/bin")
+
+    selection = select_validation_waiver_scope(
+        [atomic],
+        root=root,
+        changed_paths={changed},
+        shared_execution_inputs=(root / "tests" / "engine",),
+    )
+
+    assert selection.scope == "full"
+    assert selection.fallback_reason == f"configured execution input changed: {changed}"
+
+
+def test_an_unread_path_that_a_read_set_holds_selects_that_waiver(
+    tmp_path: Path, monkeypatch
+):
+    """The class is a claim. A read set that names the path wins over it."""
+
+    root = tmp_path / "rulespec-us"
+    atomic, federal, _composition_path = _repository(root)
+    changed = _file(root, "tests/data.py")
+    original = scope._ReadSets.reachable_keys
+
+    def reachable_keys(self, starts, content_root, wanted):
+        keys = original(self, starts, content_root, wanted)
+        if starts and starts[0] == root.resolve() / atomic:
+            return keys | wanted
+        return keys
+
+    monkeypatch.setattr(scope._ReadSets, "reachable_keys", reachable_keys)
+
+    selection = select_validation_waiver_scope(
+        [atomic, federal], root=root, changed_paths={changed}
+    )
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (atomic,)
+    assert selection.reasons[atomic] == [f"validation reads changed path: {changed}"]
+
+
+def test_audit_unread_paths_read_names_only_unread_classes():
+    opened = {
+        "us/statutes/a.yaml",
+        "known-validation-gaps.yaml",
+        ".axiom/toolchain.toml",
+        "tests/fixtures/case.yaml",
+        "oracle-coverage-pending.yaml",
+        "README.md",
+    }
+
+    assert audit_unread_paths_read(opened) == [
+        "oracle-coverage-pending.yaml",
+        "tests/fixtures/case.yaml",
+    ]
+    assert (
+        audit_unread_paths_read(opened - set(UNREAD) - {"tests/fixtures/case.yaml"})
+        == []
+    )
+
+
+# --- the read trace -------------------------------------------------------
+
+
+def test_trace_records_opens_under_the_root_only(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    inside = root / _file(root, "tests/a.py")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x\n")
+
+    assert not read_trace.active()
+    inside.read_text()
+    read_trace.start(root)
+    assert read_trace.active()
+    assert read_trace.drain() == frozenset()
+    inside.read_text()
+    outside.read_text()
+    os.listdir(root / "tests")
+    with os.scandir(root):
+        pass
+    # A listing reads names, not content, and is not recorded.
+    assert read_trace.drain() == frozenset({"tests/a.py"})
+    assert read_trace.drain() == frozenset()
+    inside.read_text()
+    assert read_trace.stop() == frozenset({"tests/a.py"})
+    assert not read_trace.active()
+    inside.read_text()
+    assert read_trace.stop() == frozenset()
+
+
+def test_trace_follows_a_link_to_the_real_path(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    _file(root, "tests/a.py")
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+
+    read_trace.start(alias)
+    (alias / "tests" / "a.py").read_text()
+
+    assert read_trace.stop() == frozenset({"tests/a.py"})
+
+
+def test_merge_is_ignored_without_an_active_trace(tmp_path: Path):
+    read_trace.merge({"tests/a.py"})
+    assert read_trace.stop() == frozenset()
+    read_trace.start(tmp_path)
+    read_trace.merge({"tests/a.py"})
+    assert read_trace.stop() == frozenset({"tests/a.py"})
+
+
+def _worker_reads(path: str) -> frozenset[str]:
+    Path(path).read_text()
+    return read_trace.drain()
+
+
+def test_pool_arguments_make_workers_record(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    target = root / _file(root, "tests/a.py")
+
+    assert read_trace.pool_arguments() == {}
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=1, **read_trace.pool_arguments()
+    ) as pool:
+        assert pool.submit(_worker_reads, str(target)).result() == frozenset()
+    read_trace.start(root)
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=1, **read_trace.pool_arguments()
+    ) as pool:
+        assert pool.submit(_worker_reads, str(target)).result() == frozenset(
+            {"tests/a.py"}
+        )
+
+
+def test_worker_task_returns_what_it_opened(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    target = root / _file(root, "tests/a.py")
+
+    def chunk(*_args):
+        target.read_text()
+        return [{"path": "us/statutes/a.yaml"}]
+
+    def failing(*_args):
+        target.read_text()
+        raise ValueError("boom")
+
+    with patch.object(cli, "_fingerprint_waiver_chunk", side_effect=chunk):
+        assert cli._fingerprint_waiver_task().opened == frozenset()
+        read_trace.start(root)
+        task = cli._fingerprint_waiver_task()
+    assert task.opened == frozenset({"tests/a.py"})
+    assert task.rows == [{"path": "us/statutes/a.yaml"}]
+    with patch.object(cli, "_fingerprint_waiver_chunk", side_effect=failing):
+        failed = cli._fingerprint_waiver_task()
+    assert isinstance(failed.error, ValueError)
+    assert failed.opened == frozenset({"tests/a.py"})
+
+
+class _RecordingPool:
+    """In-process stand-in for ProcessPoolExecutor that keeps its arguments."""
+
+    created: list[dict] = []
+    opened_by_path: dict[str, frozenset[str]] = {}
+
+    def __init__(self, **kwargs):
+        type(self).created.append(kwargs)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def submit(self, fn, chunk, *args):
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(
+            cli._WaiverAuditTaskResult(
+                [{"path": chunk[0], "passed": False, "fingerprint": "fp"}],
+                "",
+                opened=type(self).opened_by_path.get(chunk[0], frozenset()),
+            )
+        )
+        return future
+
+
+def _run_pool(monkeypatch):
+    from tests.test_validation_waiver_audit_parallel import _release_stub
+
+    _RecordingPool.created = []
+    _RecordingPool.opened_by_path = {
+        "us/a.yaml": frozenset({"us/a.yaml"}),
+        "us/b.yaml": frozenset({"us/b.yaml", "tests/b.py"}),
+    }
+    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "2")
+    with (
+        patch.object(
+            cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
+        ),
+        patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _RecordingPool),
+    ):
+        return cli._fingerprint_validation_waiver_modules_parallel(
+            [Path("us/a.yaml"), Path("us/b.yaml")],
+            root=Path("/repo"),
+            corpus_path=Path("/corpus"),
+            axiom_rules_path=Path("/engine"),
+        )
+
+
+def test_parallel_audit_collects_what_its_workers_opened(tmp_path, monkeypatch):
+    read_trace.start(tmp_path)
+
+    rows = _run_pool(monkeypatch)
+
+    assert [row["path"] for row in rows] == ["us/a.yaml", "us/b.yaml"]
+    assert _RecordingPool.created == [
+        {
+            "max_workers": 2,
+            "initializer": read_trace.start,
+            "initargs": (os.path.realpath(tmp_path),),
+        }
+    ]
+    assert read_trace.stop() == frozenset({"us/a.yaml", "us/b.yaml", "tests/b.py"})
+
+
+def test_parallel_audit_without_a_trace_creates_the_pool_as_before(monkeypatch):
+    _run_pool(monkeypatch)
+
+    assert _RecordingPool.created == [{"max_workers": 2}]
+    assert read_trace.stop() == frozenset()
+
+
+# --- the shadow record ----------------------------------------------------
+
+
+def _agree_record():
+    report = {
+        "success": True,
+        "scope": "full",
+        "results": [{"path": "us/statutes/a.yaml", "success": True}],
+        "errors": [],
+    }
+    return compare_incremental_shadow(
+        full_report=report, selection={"scope": "incremental", "paths": []}
+    )
+
+
+def test_a_clean_trace_keeps_the_verdict():
+    record = apply_read_trace(
+        _agree_record(), {"us/statutes/a.yaml", "known-validation-gaps.yaml"}
+    )
+
+    assert record["verdict"] == "agree"
+    assert record["unsafe"] is False
+    assert record["errors"] == []
+    assert record["read_trace"] == {"paths": 2, "unread_paths_read": []}
+
+
+def test_an_unread_path_in_the_trace_makes_the_record_unsafe():
+    before = _agree_record()
+    record = apply_read_trace(
+        before, {"us/statutes/a.yaml", "tests/b.py", "oracle-coverage-pending.yaml"}
+    )
+
+    assert before["verdict"] == "agree" and before["errors"] == []
+    assert record["verdict"] == "inconclusive"
+    assert record["unsafe"] is True
+    assert record["read_trace"] == {
+        "paths": 3,
+        "unread_paths_read": ["oracle-coverage-pending.yaml", "tests/b.py"],
+    }
+    assert record["errors"] == [
+        "the audit read 2 path(s) that the incremental scope classifies as "
+        "never read, first: oracle-coverage-pending.yaml"
+    ]
+    assert "never read" in shadow_summary_line(record)
+
+
+def _run_traced_audit(
+    repo, capsys, tmp_path, *, reads=(), shadow=True, fail=False, selector_reads=()
+):
+    """Run the audit command with a fingerprint stand-in that opens ``reads``."""
+
+    changed = _file(repo.root, "tests/test_changed.py")
+    repo.changed_file.write_text(f"{changed}\n")
+    args = _audit_args(
+        repo.root, repo.base_file, repo.changed_file, repo.root / "corpus"
+    )
+    record_path = tmp_path / "shadow" / "record.json"
+    record_path.parent.mkdir(exist_ok=True)
+    if shadow:
+        args.incremental_shadow_report = record_path
+    seen: dict[str, object] = {}
+
+    def fingerprint(paths, **kwargs):
+        seen["active"] = read_trace.active()
+        seen["pool"] = read_trace.pool_arguments()
+        for path in paths:
+            (repo.root / path).read_text()
+        for relative in reads:
+            (repo.root / relative).read_text()
+        if fail:
+            raise RuntimeError("worker failed")
+        return [
+            {
+                "path": path.as_posix(),
+                "passed": False,
+                "fingerprint": repo.waivers.entries[path.as_posix()].active.fingerprint,
+                "outcome": {},
+            }
+            for path in paths
+        ]
+
+    def select(paths, **kwargs):
+        seen["active_in_selection"] = read_trace.active()
+        for relative in selector_reads:
+            (repo.root / relative).read_text()
+        return _selector(set())(paths, **kwargs)
+
+    with (
+        patch.object(
+            cli._validation_waivers,
+            "load_validation_waivers",
+            side_effect=[repo.waivers, repo.waivers],
+        ),
+        patch.object(
+            cli._validation_waivers,
+            "protected_base_transition_issues",
+            return_value=(),
+        ),
+        patch.object(
+            cli,
+            "_fingerprint_validation_waiver_modules_parallel",
+            side_effect=fingerprint,
+        ),
+        patch.object(cli, "select_validation_waiver_scope", side_effect=select),
+    ):
+        if fail:
+            with pytest.raises(RuntimeError, match="worker failed"):
+                cli._cmd_validation_waivers_audit(args)
+            code = None
+        else:
+            code = cli._cmd_validation_waivers_audit(args)
+    output = capsys.readouterr()
+    record = json.loads(record_path.read_text()) if record_path.exists() else None
+    return code, output.out, record, seen
+
+
+def test_audit_with_the_shadow_traces_and_reports_a_clean_read(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    code, _out, record, seen = _run_traced_audit(audit_repo, capsys, tmp_path)
+
+    assert code == 0
+    assert seen["active"] is True
+    assert seen["pool"] == {
+        "initializer": read_trace.start,
+        "initargs": (os.path.realpath(audit_repo.root),),
+    }
+    assert record["verdict"] == "agree"
+    assert record["unsafe"] is False
+    assert record["read_trace"] == {
+        "paths": len(audit_repo.paths),
+        "unread_paths_read": [],
+    }
+    assert not read_trace.active()
+
+
+def test_audit_that_reads_an_unread_path_writes_an_unsafe_record(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    _file(audit_repo.root, "oracle-coverage-pending.yaml", "pending: []\n")
+    plain_code, plain_out, _none, _seen = _run_traced_audit(
+        audit_repo, capsys, tmp_path, shadow=False
+    )
+    code, out, record, _seen = _run_traced_audit(
+        audit_repo, capsys, tmp_path, reads=("oracle-coverage-pending.yaml",)
+    )
+
+    # Report only: the audit's report and exit code are those of a run with no
+    # shadow and no such read.
+    assert (code, out) == (plain_code, plain_out)
+    assert record["verdict"] == "inconclusive"
+    assert record["unsafe"] is True
+    assert record["read_trace"]["unread_paths_read"] == ["oracle-coverage-pending.yaml"]
+    assert "never read" in record["errors"][-1]
+
+
+def test_audit_without_the_shadow_never_traces(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    code, _out, record, seen = _run_traced_audit(
+        audit_repo, capsys, tmp_path, shadow=False
+    )
+
+    assert code == 0
+    assert record is None
+    assert seen == {"active": False, "pool": {}}
+
+
+def test_a_failed_audit_leaves_no_trace_active(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    _code, _out, _record, seen = _run_traced_audit(
+        audit_repo, capsys, tmp_path, fail=True
+    )
+
+    assert seen["active"] is True
+    assert not read_trace.active()
+    assert read_trace.stop() == frozenset()
+
+
+def test_the_shadow_selector_is_not_part_of_the_trace(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    """The trace covers the audit's execution, not the report-only selector."""
+
+    _file(audit_repo.root, "tests/selector_reads.py")
+    code, _out, record, seen = _run_traced_audit(
+        audit_repo, capsys, tmp_path, selector_reads=("tests/selector_reads.py",)
+    )
+
+    assert code == 0
+    assert seen["active"] is True
+    assert seen["active_in_selection"] is False
+    assert record["verdict"] == "agree"
+    assert record["read_trace"]["unread_paths_read"] == []

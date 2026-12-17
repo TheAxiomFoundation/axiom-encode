@@ -140,7 +140,9 @@ def test_manifest_of_a_module_path_is_classified_as_that_module(
         ".axiom/index/provisions_to_rules.json",
         ".axiom/validation-waiver-audit-costs.json",
         "known-validation-gaps.yaml",
-        "oracle-coverage-pending.yaml",
+        # A root file of no known class. `oracle-coverage-pending.yaml` is an
+        # unread class now (tests/test_validation_waiver_scope_unread_paths.py).
+        "oracle-coverage-ceiling.yaml",
     ],
 )
 def test_other_axiom_paths_and_malformed_manifests_force_the_full_audit(

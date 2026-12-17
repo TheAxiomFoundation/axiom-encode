@@ -216,6 +216,36 @@ def compare_incremental_shadow(
     return record
 
 
+def apply_read_trace(
+    record: Mapping[str, Any], opened: Iterable[str]
+) -> dict[str, Any]:
+    """Add the audit's read trace to a record, and judge the unread classes.
+
+    ``opened`` holds the repository paths the audited partition opened or
+    listed (`validation_waiver_read_trace`). The incremental scope claims that
+    no audit reads a path of an unread class
+    (`validation_waiver_scope.audit_unread_class`). An opened path of such a
+    class disproves the claim for this tree, so the record becomes
+    ``inconclusive`` and unsafe, whatever the comparison said.
+    """
+
+    from axiom_encode.validation_waiver_scope import audit_unread_paths_read
+
+    paths = set(opened)
+    unread_read = audit_unread_paths_read(paths)
+    updated = dict(record)
+    updated["read_trace"] = {"paths": len(paths), "unread_paths_read": unread_read}
+    if unread_read:
+        updated["verdict"] = VERDICT_INCONCLUSIVE
+        updated["unsafe"] = True
+        updated["errors"] = [
+            *record.get("errors", []),
+            f"the audit read {len(unread_read)} path(s) that the incremental "
+            f"scope classifies as never read, first: {unread_read[0]}",
+        ]
+    return updated
+
+
 def shadow_summary_line(record: Mapping[str, Any]) -> str:
     """One line for a log or a job summary."""
 

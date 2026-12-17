@@ -121,6 +121,7 @@ from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_partition as _waiver_partition
+from . import validation_waiver_read_trace as _waiver_read_trace
 from . import validation_waivers as _validation_waivers
 from . import version_provenance as _version_provenance
 from .checks import (
@@ -692,6 +693,7 @@ from .validation_waiver_scope import WaiverAuditScope, select_validation_waiver_
 from .validation_waiver_shadow import (
     SHADOW_SCHEMA,
     append_shadow_summary,
+    apply_read_trace,
     compare_incremental_shadow,
     remove_stale_shadow_record,
     same_output_path,
@@ -5740,6 +5742,8 @@ class _WaiverAuditTaskResult:
     rows: list[dict[str, Any]]
     stderr: str
     error: Exception | None = None
+    # Repository paths this task opened; empty unless a read trace is active.
+    opened: frozenset[str] = frozenset()
 
 
 def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
@@ -5759,8 +5763,12 @@ def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
         # Returning the exception preserves its type/message, while the note
         # retains the worker traceback that a normal failed Future would carry.
         error.add_note(traceback.format_exc())
-        return _WaiverAuditTaskResult([], output.getvalue(), error)
-    return _WaiverAuditTaskResult(rows, output.getvalue())
+        return _WaiverAuditTaskResult(
+            [], output.getvalue(), error, opened=_waiver_read_trace.drain()
+        )
+    return _WaiverAuditTaskResult(
+        rows, output.getvalue(), opened=_waiver_read_trace.drain()
+    )
 
 
 def _wait_for_waiver_tasks(
@@ -5870,7 +5878,9 @@ def _fingerprint_validation_waiver_modules_parallel(
 
     results: list[dict[str, Any]] = []
     failures: list[tuple[tuple[int, int], Exception]] = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=workers, **_waiver_read_trace.pool_arguments()
+    ) as pool:
         unstarted = iter(start_order)
         in_flight: dict[concurrent.futures.Future, str] = {}
 
@@ -5923,6 +5933,7 @@ def _fingerprint_validation_waiver_modules_parallel(
                 progress.finish(path)
                 try:
                     task = future.result()
+                    _waiver_read_trace.merge(task.opened)
                 except Exception as error:
                     failures.append((failure_rank(path), error))
                     continue
@@ -6201,6 +6212,15 @@ def _validation_waiver_ledger_differs(
 
 
 def _cmd_validation_waivers_audit(args) -> int:
+    try:
+        return _cmd_validation_waivers_audit_traced(args)
+    finally:
+        # A read trace is active only between the start of execution and the
+        # end of the isolated rechecks. Never leave one active after a raise.
+        _waiver_read_trace.stop()
+
+
+def _cmd_validation_waivers_audit_traced(args) -> int:
     if hasattr(args, "_validation_waiver_audit_selection"):
         del args._validation_waiver_audit_selection
     if hasattr(args, "_validation_waiver_shadow_done"):
@@ -6405,6 +6425,11 @@ def _cmd_validation_waivers_audit(args) -> int:
         f"validation-waivers audit plan: {owner_text}; {len(classified)} "
         f"selected, {len(executable_paths)} to execute"
     )
+    # Report-only: with the shadow record requested, record which repository
+    # paths the audit opens, so the record can name any path that the scope
+    # claims no audit reads. The trace changes no module's execution.
+    if getattr(args, "incremental_shadow_report", None) is not None:
+        _waiver_read_trace.start(root)
     executed = (
         _fingerprint_validation_waiver_modules_parallel(
             executable_paths,
@@ -6480,6 +6505,10 @@ def _cmd_validation_waivers_audit(args) -> int:
         for result in rechecked:
             result["isolated_recheck"] = True
             executed_by_path[result["path"]] = result
+
+    # The trace ends here, before the report and before the shadow's own
+    # selector reads the checkout.
+    read_trace = _waiver_read_trace.stop() if _waiver_read_trace.active() else None
 
     results: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -6589,6 +6618,7 @@ def _cmd_validation_waivers_audit(args) -> int:
         full_report=report,
         select=lambda: _select_incremental(list(classified)),
         unavailable=shadow_unavailable,
+        read_trace=read_trace,
     )
     return 0 if report["success"] else 1
 
@@ -6672,6 +6702,7 @@ def _validation_waiver_incremental_shadow(
     full_report: dict[str, Any] | None,
     select: Callable[[], WaiverAuditScope] | None = None,
     unavailable: str | None = None,
+    read_trace: frozenset[str] | None = None,
 ) -> None:
     """Write the report-only comparison of the incremental selection.
 
@@ -6716,6 +6747,8 @@ def _validation_waiver_incremental_shadow(
             unavailable in error for error in record["errors"]
         ):
             record["errors"].append(unavailable)
+        if read_trace is not None:
+            record = apply_read_trace(record, read_trace)
     except Exception as error:
         record = {
             "schema": SHADOW_SCHEMA,

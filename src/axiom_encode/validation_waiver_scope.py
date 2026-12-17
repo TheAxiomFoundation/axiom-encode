@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -128,6 +128,48 @@ _APPLIED_MANIFEST_PARTS = (".axiom", "encoding-manifests")
 _SHARED_SURFACE_PARTS = frozenset({".axiom", ".github", RULESPEC_COMPOSITION_SPEC_ROOT})
 
 
+# Repository paths that no waiver audit reads: neither the validator nor the
+# companion run opens them for any module. Each entry is a claim about the
+# validator, and each is checked against an executed trace of the real audit
+# reader: `tests/test_validation_waiver_read_set_live_trace.py` fails when the
+# reader opens a path of one of these classes, and the incremental shadow
+# record names every such path that a hosted audit opened
+# (`validation_waiver_read_trace`). A path of no class stays unclassified and
+# forces the full audit. The composer is not traced and scans YAML files of the
+# whole checkout, so a changed YAML file of these classes still selects every
+# composition waiver.
+AUDIT_UNREAD_ROOT_FILES = frozenset(
+    {
+        "LICENSE",
+        "known-missing-money-atoms.yaml",
+        "known-source-conflicts.yaml",
+        "oracle-coverage-pending.yaml",
+    }
+)
+AUDIT_UNREAD_TREES = frozenset({"bulk", "tests"})
+_YAML_SUFFIXES = frozenset({".yaml", ".yml"})
+
+
+def audit_unread_class(path: str) -> str | None:
+    """Return the unread class of a repository-relative path, or ``None``."""
+
+    parts = PurePosixPath(path).parts
+    if len(parts) == 1 and parts[0] in AUDIT_UNREAD_ROOT_FILES:
+        return f"root file {parts[0]}"
+    if len(parts) > 1 and parts[0] in AUDIT_UNREAD_TREES:
+        return f"tree {parts[0]}/"
+    return None
+
+
+def audit_unread_paths_read(opened: Iterable[str]) -> list[str]:
+    """Return the opened paths that the scope claims no audit reads.
+
+    A non-empty answer disproves the claim for that path's class.
+    """
+
+    return sorted(path for path in set(opened) if audit_unread_class(path) is not None)
+
+
 def _applied_manifest_module(path: str) -> str | None:
     """Return the module a signed apply manifest path belongs to, if exact.
 
@@ -186,9 +228,11 @@ def _changed_path_kind(path: str) -> str | None:
         # Documentation in a jurisdiction could create an otherwise absent
         # content directory and change missing-target resolution diagnostics.
         inert_location = len(parts) == 1 or parts[0] == "docs"
-        return (
-            "inert" if inert_location and PurePosixPath(path).suffix == ".md" else None
-        )
+        if inert_location and PurePosixPath(path).suffix == ".md":
+            return "inert"
+        # A path of a class that no audit reads. Unlike inert text it is still
+        # matched against every read set, and its YAML selects compositions.
+        return "unread" if audit_unread_class(path) is not None else None
     return kind
 
 
@@ -797,6 +841,12 @@ def _waiver_selection_reasons(
             )
         elif kind == "module" and ancestor_keys[matched] & search_keys:
             selected_reasons.append(f"validation searches changed module: {label}")
+        elif kind == "unread":
+            # No traced audit reads this path. The composer is not traced and
+            # scans the YAML files of the whole checkout, so a composition
+            # keeps the conservative answer for a YAML file.
+            if composition and PurePosixPath(matched).suffix in _YAML_SUFFIXES:
+                selected_reasons.append(f"composition scans changed YAML file: {label}")
         elif composition and not module_changed:
             # Only a companion can reach this point. A program scan can read
             # targets that no module of the waiver's own closure names, so
