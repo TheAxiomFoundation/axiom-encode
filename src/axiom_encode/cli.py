@@ -2405,6 +2405,14 @@ def main():
         ),
     )
     validation_waivers_audit_parser.add_argument(
+        "--protected-base-tree-id",
+        help=(
+            "Git (SHA-1) tree id of the protected base revision. Required "
+            "with --protected-base-tree: a directory with another tree id is "
+            "refused"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
         "--scope",
         choices=("full", "incremental"),
         default="full",
@@ -6226,6 +6234,18 @@ def _validation_waiver_ledger_differs(
         return True
 
 
+def _protected_base_tree_id(args: argparse.Namespace) -> str:
+    """Return the tree id that must come with --protected-base-tree."""
+
+    value = getattr(args, "protected_base_tree_id", None)
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError(
+            "--protected-base-tree needs --protected-base-tree-id, the Git "
+            "tree id of the protected base revision (40 hexadecimal digits)"
+        )
+    return value
+
+
 def _cmd_validation_waivers_audit(args) -> int:
     try:
         return _cmd_validation_waivers_audit_traced(args)
@@ -6369,6 +6389,8 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
                     Path(base_tree),
                     ledger=Path(protected_base_path).read_bytes(),
                     waiver_path=waiver_path,
+                    tree_id=_protected_base_tree_id(args),
+                    root=root,
                 )
                 if isinstance(base_tree, (str, Path))
                 else None

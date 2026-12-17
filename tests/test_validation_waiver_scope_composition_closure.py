@@ -19,6 +19,7 @@ a file the composer refuses is one the predicate refuses.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -767,3 +768,189 @@ def test_real_composer_and_selector_agree_on_the_demo_repository(
     }
     assert not outcomes["added-module"][0]
     assert not outcomes["changed-module"][0]
+
+
+# Every kind of new tree entry that the composer's listing of the checkout
+# can meet. The composer lists by name (`rglob("*.yml")`, `rglob("*.yaml")`)
+# and reads each match, so an entry matters by its name and type, not by the
+# class the selector gives its path.
+def _write(text: str | bytes):
+    def write(path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+
+    return write
+
+
+def _link(target: str):
+    def link(path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    return link
+
+
+_MODULE = RULES.format(name="entry_rate", value="0.5")
+TREE_ENTRIES = {
+    # (changed path, how to make it, whether the composer's result changes)
+    "module-below-a-yaml-named-directory": (
+        "us-ny/statutes/dir.yaml/m.yaml",
+        _write(_MODULE),
+        True,
+    ),
+    "document-below-a-yaml-named-directory": (
+        "docs/dir.yaml/readme.md",
+        _write("text\n"),
+        True,
+    ),
+    "unread-file-below-a-yml-named-directory": (
+        "tests/dir.yml/a.py",
+        _write("x = 1\n"),
+        True,
+    ),
+    "file-named-only-by-the-ending": (
+        "us-ny/statutes/.yaml",
+        _write("- a\n"),
+        True,
+    ),
+    "document-tree-file-named-only-by-the-ending": (
+        "docs/.yml",
+        _write("- a\n"),
+        True,
+    ),
+    "test-ending-in-another-case": (
+        "us-ny/statutes/a.TEST.yaml",
+        _write("- a\n"),
+        True,
+    ),
+    "companion-ending-yml": ("us-ny/statutes/a.test.yml", _write("- a\n"), False),
+    "companion": ("us-tx/statutes/outside.test.yaml", _write("- a\n"), False),
+    "module-that-is-not-utf-8": (
+        "us-ny/statutes/bytes.yaml",
+        _write(b"format: rulespec/v1\nname: \xff\xfe\n"),
+        True,
+    ),
+    "link-to-a-module": (
+        "us-ny/statutes/link.yaml",
+        _link("../../us-tx/statutes/outside.yaml"),
+        False,
+    ),
+    "link-to-a-missing-file": (
+        "us-ny/statutes/dangling.yaml",
+        _link("nowhere.yaml"),
+        True,
+    ),
+    "directory-link-loop": ("us-ny/statutes/loop", _link("."), False),
+    "module-over-the-size-limit": (
+        "us-ny/statutes/large.yaml",
+        _write(_MODULE + "# " + "x" * scope.COMPOSER_FILE_BYTES_LIMIT + "\n"),
+        False,
+    ),
+    "name-that-is-not-utf-8": (
+        os.fsdecode(b"us-ny/statutes/\xff.yaml"),
+        _write("- a\n"),
+        True,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(TREE_ENTRIES))
+def test_real_composer_and_selector_agree_on_a_new_tree_entry(
+    real_composer: Path, tmp_path: Path, case: str
+):
+    root = _composer_repository(tmp_path)
+    base_tree = tmp_path / "base" / "rulespec-us"
+    shutil.copytree(root, base_tree)
+    waiver = "us-az/policies/demo/composition.yaml"
+    read_base = scope.protected_base_tree_reader(
+        base_tree, ledger=b"validate_failures: {}\n"
+    )
+    before = _compose(real_composer, root)
+    assert before[0] == 0 and before[1]
+    changed, make, differs = TREE_ENTRIES[case]
+    try:
+        make(root / changed)
+    except OSError:
+        pytest.skip("this filesystem cannot hold the entry")
+
+    after = _compose(real_composer, root)
+    selection = select_validation_waiver_scope(
+        [waiver], root=root, changed_paths={changed}, base_content=read_base
+    )
+
+    # The table states what the pinned composer really does with the entry.
+    assert (after != before) is differs, (after[0], before[0])
+    selected = selection.scope == "full" or waiver in selection.paths
+    assert selected or not differs, selection
+    if case in {"companion-ending-yml", "companion"}:
+        # The composer skips these names, and the selector knows it.
+        assert not scope.composer_reads(changed)
+    else:
+        assert selected, selection
+
+
+@pytest.mark.parametrize(
+    ("path", "reads"),
+    [
+        ("us/statutes/a.yaml", True),
+        ("tests/a.yml", True),
+        ("tests/.yaml", True),
+        ("docs/.YML", True),
+        ("bulk/A.YAML", True),
+        ("us/statutes/a.TEST.yaml", True),
+        ("us/statutes/a.test.YAML", True),
+        ("us/statutes/a.test.yaml", False),
+        ("us/statutes/a.test.yml", False),
+        ("us/statutes/.test.yaml", False),
+        ("us/statutes/a.yaml.md", False),
+        ("us/statutes/yaml", False),
+    ],
+)
+def test_composer_reads_is_decided_by_the_file_name(path: str, reads: bool):
+    assert scope.composer_reads(path) is reads
+
+
+def test_changed_yaml_file_named_only_by_the_ending_is_a_composer_file(
+    tmp_path: Path,
+):
+    root = _composer_repository(tmp_path)
+    waiver = "us-az/policies/demo/composition.yaml"
+    (root / "tests").mkdir()
+    (root / "tests/.yaml").write_text("- a\n", encoding="utf-8")
+
+    selection = select_validation_waiver_scope(
+        [waiver],
+        root=root,
+        changed_paths={"tests/.yaml"},
+        base_content=lambda path: b"a: 1\n",
+    )
+
+    assert selection.paths == (waiver,)
+    assert selection.reasons[waiver] == [
+        "composer cannot load changed file as a corpus file: tests/.yaml"
+    ]
+
+
+def test_changed_composer_file_over_the_size_limit_selects_a_composition(
+    tmp_path: Path,
+):
+    root = _composer_repository(tmp_path)
+    waiver = "us-az/policies/demo/composition.yaml"
+    changed = "us-tx/statutes/outside.yaml"
+    text = (root / changed).read_text(encoding="utf-8")
+    earlier = text.encode()
+
+    def select():
+        return select_validation_waiver_scope(
+            [waiver], root=root, changed_paths={changed}, base_content=lambda p: earlier
+        )
+
+    padding = scope.COMPOSER_FILE_BYTES_LIMIT - len(earlier) - 2
+    (root / changed).write_text(text + "#" + "x" * padding + "\n", encoding="utf-8")
+    assert (root / changed).stat().st_size == scope.COMPOSER_FILE_BYTES_LIMIT
+    assert select().paths == ()
+    (root / changed).write_text(text + "#x" + "x" * padding + "\n", encoding="utf-8")
+    assert select().paths == (waiver,)
+    assert select().reasons[waiver] == [
+        f"composer loads a changed file over 1048576 bytes: {changed}"
+    ]
