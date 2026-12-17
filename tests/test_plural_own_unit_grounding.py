@@ -196,9 +196,14 @@ def test_a_listed_unit_is_numeric_evidence_when_the_primary_has_no_text():
     # only numeric evidence of the module.
     texts = {PAGE_1: None, PAGE_2: "1 person $2,152; 2 persons $2,909."}
     assert issues(MIGRATED, texts) == [finding(1305), finding(1763)]
-    # Without the listed unit nothing is evidence at all.
-    (only,) = issues(module(history(PAGE_1)), texts)
-    assert only.startswith("Numeric source required: ")
+    # Without the listed unit nothing is evidence at all. A listed unit with
+    # an empty text is no evidence either.
+    for content, unit_texts in (
+        (module(history(PAGE_1)), texts),
+        (MIGRATED, {PAGE_1: None, PAGE_2: ""}),
+    ):
+        (only,) = issues(content, unit_texts)
+        assert only.startswith("Numeric source required: ")
 
 
 def test_one_listed_unit_does_not_ground_the_rule_of_another():

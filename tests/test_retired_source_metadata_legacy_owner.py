@@ -992,6 +992,63 @@ def test_a_plural_module_whose_own_unit_states_the_number_migrates(
     assert guard(checkout, changed(report)) == []
 
 
+def test_the_ci_stage_reads_listed_units_only_for_a_module_that_the_migration_wrote(
+    tmp_path, monkeypatch, capsys
+):
+    """``validate``, the encoder CI gate and the waiver audit share this stage.
+
+    The rule has one entry: ``plural_history_unit_paths``. For the module
+    before the migration, and for the importer, it gives no unit, and the
+    stage's findings are the ones of a validator with the rule taken out.
+    """
+
+    from axiom_encode.harness import validator_pipeline
+
+    checkout = own_unit_checkout(tmp_path, monkeypatch)
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+
+    def stage(relative: str):
+        return cli.static_ci_findings(
+            checkout.repo / relative,
+            policy_repo_path=checkout.repo / "us",
+            local_corpus_release=release,
+        )
+
+    real = validator_pipeline.plural_history_unit_paths
+    answers = []
+
+    def spy(payload):
+        answers.append(real(payload))
+        return answers[-1]
+
+    monkeypatch.setattr(validator_pipeline, "plural_history_unit_paths", spy)
+    with_rule = {path: stage(path) for path in (PRIMARY, IMPORTER)}
+    assert answers and set(answers) == {frozenset()}
+    monkeypatch.setattr(
+        validator_pipeline, "plural_history_unit_paths", lambda _: frozenset()
+    )
+    assert {path: stage(path) for path in (PRIMARY, IMPORTER)} == with_rule
+    # The module that the migration writes is the one that the rule reads.
+    monkeypatch.setattr(validator_pipeline, "plural_history_unit_paths", spy)
+    migrate(checkout, capsys)
+    answers.clear()
+    stage(PRIMARY)
+    assert set(answers) == {frozenset({"us/statute/26/1", "us/statute/26/2"})}
+    answers.clear()
+    stage(IMPORTER)
+    # (The importer has no number, so the check does not ask at all.)
+    assert set(answers) <= {frozenset()}
+    # No other code of the validator asks for the listed units.
+    source = Path(validator_pipeline.__file__).read_text()
+    assert source.count("plural_history_unit_paths(") == 3
+    assert source.count("listed_unit_paths=listed_unit_paths") == 2
+    for module in ("evals.py", "../cli.py", "../validation_waivers.py"):
+        other = Path(validator_pipeline.__file__).parent / module
+        assert "plural_history_unit_paths" not in other.read_text()
+
+
 def test_the_same_module_is_refused_when_no_atom_is_at_the_path_of_the_number(
     tmp_path, monkeypatch
 ):
