@@ -51,6 +51,7 @@ from axiom_encode.harness.evals import (
     GENERALIST_REVIEW_EVIDENCE_ATTR,
     EvalArtifactMetrics,
 )
+from tests.environment_assertions import hides_environment
 from tests.generalist_review_fixtures import whole_review_coverage
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
@@ -1328,6 +1329,7 @@ def test_review_prompt_and_digests_use_the_same_file_snapshot(
                 changed.write_bytes(replacement)
         return raw
 
+    @hides_environment
     def reviewer(prompt, **_kwargs):
         prompts.append(prompt)
         return '{"score": 9.0, "passed": true}', 0
@@ -1828,6 +1830,7 @@ def _requested_schema_keys(monkeypatch, tmp_path, reviewer_type):
 
     prompts = []
 
+    @hides_environment
     def reviewer(prompt, **_kwargs):
         prompts.append(prompt)
         return "{}", 0
@@ -5941,6 +5944,7 @@ def test_every_reviewer_prompt_states_the_reply_shape_once(
 ):
     prompts = []
 
+    @hides_environment
     def reviewer(prompt, **_kwargs):
         prompts.append(prompt)
         return '{"score": 9, "passed": true}', 0
@@ -6001,7 +6005,7 @@ def test_claude_run_with_stderr_noise_records_a_pass_and_a_failed_run_does_not(
     monkeypatch.setattr(
         validator_pipeline,
         "_run_subprocess_with_idle_timeout",
-        lambda *_a, **_k: next(runs),
+        hides_environment(lambda *_a, **_k: next(runs)),
     )
     monkeypatch.delenv("AXIOM_ENCODE_REVIEWER_CLI", raising=False)
     monkeypatch.setattr(
@@ -6050,8 +6054,10 @@ def _codex_record(tmp_path, monkeypatch, lines, *, stderr="", returncode=0):
     monkeypatch.setattr(
         validator_pipeline,
         "_run_subprocess_with_idle_timeout",
-        lambda *_a, **_k: validator_pipeline._SubprocessRunResult(
-            output=stdout + stderr, returncode=returncode, stdout=stdout
+        hides_environment(
+            lambda *_a, **_k: validator_pipeline._SubprocessRunResult(
+                output=stdout + stderr, returncode=returncode, stdout=stdout
+            )
         ),
     )
     rule = _candidate(tmp_path)

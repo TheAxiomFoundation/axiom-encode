@@ -74,7 +74,9 @@ def pinned_primary(citation: str) -> bytes:
         "  source_verification:\n"
         f"    corpus_citation_path: {citation}\n"
         f"    source_sha256: {PIN}\n"
-        "rules: []\n"
+        # One rule: a module that encodes nothing is a non_computational unit.
+        "rules:\n"
+        "  - name: probe_value\n"
     ).encode()
 
 

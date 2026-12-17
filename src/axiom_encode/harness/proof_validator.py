@@ -23,6 +23,7 @@ import hashlib
 import re
 import unicodedata
 from array import array
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Mapping, Sequence
@@ -30,7 +31,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from ..checks import IssueSubject, ValidationIssue, declare_check
+from ..checks import IssueSubject, ValidationIssue, declare_check, retype
 from ..corpus_resolver import (
     PROOF_EVIDENCE_SEGMENT_SEPARATOR,
     InvalidCorpusCitationError,
@@ -41,6 +42,11 @@ from .amendment_timing import (
     _proof_atoms,
     indexed_proof_path_issue,
     normalize_proof_location,
+)
+from .leaf_paragraph_roman import (
+    leaf_paragraph_roman_items,
+    leaf_paragraph_unit_chain,
+    rule_source_unit_scope,
 )
 
 
@@ -1018,7 +1024,12 @@ def _validate_source_proof_atom(
                         ValidationIssue(
                             "Proof source evidence not found: "
                             f"{label} `source.{field}` does not appear in "
-                            f"`{citation_path}`.",
+                            f"`{citation_path}`."
+                            + _nearest_exact_excerpt_hint(
+                                source_text=resolved_text,
+                                evidence_text=evidence_text,
+                                citation_path=citation_path,
+                            ),
                             check=CHECK_PROOF_EVIDENCE_NOT_FOUND,
                             subject=IssueSubject(
                                 citation=citation_path,
@@ -1030,15 +1041,26 @@ def _validate_source_proof_atom(
                         )
                     )
                 else:
-                    issues.extend(
-                        _proof_excerpt_subsection_scope_issues(
+                    scope_issues = _proof_excerpt_subsection_scope_issues(
+                        source_text=resolved_text,
+                        evidence_text=evidence_text,
+                        rule_source=rule_source,
+                        label=label,
+                        field=field,
+                        corpus_citation_path=citation_path,
+                    )
+                    if scope_issues:
+                        hint = _nearest_exact_excerpt_hint(
                             source_text=resolved_text,
                             evidence_text=evidence_text,
+                            citation_path=citation_path,
                             rule_source=rule_source,
-                            label=label,
-                            field=field,
+                            scoped=True,
                         )
-                    )
+                        scope_issues = [
+                            retype(issue, str(issue) + hint) for issue in scope_issues
+                        ]
+                    issues.extend(scope_issues)
 
     table = source.get("table")
     if kind == "table_cell":
@@ -1136,6 +1158,63 @@ HEBREW_MAQAF_WRAP_SPACE_PATTERN = re.compile(
 )
 
 
+# Longest nearest-span hint quoted in full; a longer span is quoted by its start.
+_NEAREST_EXCERPT_HINT_MAX_CHARACTERS = 600
+
+
+def _nearest_exact_excerpt_hint(
+    *,
+    source_text: str,
+    evidence_text: str,
+    citation_path: str,
+    rule_source: Any = None,
+    scoped: bool = False,
+) -> str:
+    """A refusal hint: where the excerpt must come from, and a span if safe.
+
+    The pipeline does not rewrite a proof excerpt into a span the model did
+    not quote (only a typographic alignment is stored). The hint names an
+    exact source span only when that span holds exactly the excerpt's numbers
+    (the same multiset of numeric tokens), so it cannot lead the model to a
+    wider proof with other values; when the near span holds other numbers it
+    names only the location, and without a near span there is no hint. For
+    an out-of-scope excerpt (``scoped``) the search stays inside the rule's
+    declared subsection, and without a declared subsection there is no hint.
+    A hint never changes the verdict, so any failure gives no span.
+    """
+    if scoped and not isinstance(rule_source, str):
+        return ""
+    where = f"`{citation_path}`" + (f" inside `{rule_source}`" if scoped else "")
+    location_only = (
+        f" The excerpt must be an exact span of {where} that states what it "
+        "proves; it is not re-anchored for you."
+    )
+    try:
+        # Lazy: the span search lives with the repair helpers in the CLI module,
+        # which imports this module.
+        from axiom_encode import cli
+
+        nearest = cli._nearest_exact_proof_excerpt(
+            source_text=source_text,
+            excerpt=evidence_text,
+            citation_path=citation_path,
+            rule_source=rule_source if scoped else None,
+        )
+    except Exception:  # noqa: BLE001 - a hint is advisory text only
+        return ""
+    if not nearest:
+        # No near span at all: the message stays as the check states it.
+        return ""
+    if len(nearest) > _NEAREST_EXCERPT_HINT_MAX_CHARACTERS or excerpt_numeric_tokens(
+        nearest
+    ) != excerpt_numeric_tokens(evidence_text):
+        return location_only
+    return (
+        f' The exact span of {where} with the same numbers is: "{nearest}".'
+        + location_only
+    )
+
+
 def _bind_maqaf_chain(match: "re.Match[str]") -> str:
     """The chain with the wrap space after each of its maqafs dropped, and its last maqaf."""
     return "".join(
@@ -1199,6 +1278,17 @@ def _source_contains_proof_evidence(
         ):
             return True
     return False
+
+
+def source_contains_proof_evidence(*, source_text: str, evidence_text: str) -> bool:
+    """Public name of the excerpt test proof validation applies.
+
+    Callers outside validation (the source-staleness report) use this so an
+    excerpt is judged exactly as ``proof:source-evidence/not-found`` judges it.
+    """
+    return _source_contains_proof_evidence(
+        source_text=source_text, evidence_text=evidence_text
+    )
 
 
 def _located_proof_evidence(*, source_text: str, evidence_text: str) -> tuple[str, ...]:
@@ -1308,6 +1398,100 @@ def align_proof_excerpt(*, source_text: str, excerpt: str) -> str | None:
     if not _source_contains_proof_evidence(source_text=source_text, evidence_text=form):
         return None
     return form
+
+
+# The closed set of character differences under which a stored excerpt is
+# still the model's own quotation, only printed differently. A repair may
+# replace the model's excerpt by an exact source span only when the two differ
+# by nothing else (``is_typographic_excerpt_alignment``):
+# - whitespace of any kind, in any amount, or none (line breaks, tabs, a
+#   non-breaking or narrow space): the token sequence must stay the same, and
+#   a number with its separators is one token, so no space may enter a number;
+# - an invisible format character of _TYPOGRAPHIC_EXCERPT_INVISIBLES (soft
+#   hyphen, zero-width space or joiners, word joiner, BOM, bidi controls);
+# - a hyphen or dash variant (one of _TYPOGRAPHIC_EXCERPT_DASHES);
+# - a quotation-mark variant (curly, low-9 or straight; single or double);
+# - a Latin presentation ligature (U+FB00-U+FB06) for its letters.
+# Nothing else: no letter, digit, case, sign, end mark, list marker or word may
+# be added, dropped or changed.
+_TYPOGRAPHIC_EXCERPT_DASHES = frozenset("-‐‑‒–—―−﹘﹣－")
+_TYPOGRAPHIC_EXCERPT_SINGLE_QUOTES = frozenset("'‘’‚‛")
+_TYPOGRAPHIC_EXCERPT_DOUBLE_QUOTES = frozenset('"“”„‟')
+_TYPOGRAPHIC_EXCERPT_LIGATURES = {
+    "ﬀ": "ff",
+    "ﬁ": "fi",
+    "ﬂ": "fl",
+    "ﬃ": "ffi",
+    "ﬄ": "ffl",
+    "ﬅ": "st",
+    "ﬆ": "st",
+}
+# A number with its internal separators is one token, so a space inside a
+# number ("1. 5", "$1, 500") changes the token sequence.
+# A minus sign is part of its number when it stands directly before the
+# digits and does not follow a letter or digit ("-5", "x -5"; not the range
+# "1-2"). Dash variants are mapped to "-" first, so "−5" and "–5" read as "-5".
+# "- 5" is a dash and the number 5, so "-5" and "- 5" differ, as do "1-2" and
+# "1 -2". A space between a currency or percent mark and its number ("$ 5",
+# "50 %") changes no value or sign and stays typographic.
+_EXCERPT_NUMBER_TOKEN = r"(?:(?<!\w)-)?\d+(?:[.,]\d+)*"
+_TYPOGRAPHIC_EXCERPT_WORD_PATTERN = re.compile(_EXCERPT_NUMBER_TOKEN + r"|\w+")
+_EXCERPT_NUMBER_PATTERN = re.compile(_EXCERPT_NUMBER_TOKEN)
+# Invisible format characters that carry no content: soft hyphen, zero-width
+# space/non-joiner/joiner, word joiner, byte-order mark and the bidirectional
+# controls. Other Cf characters (invisible times, invisible separator, ...)
+# can carry meaning and are compared as written.
+_TYPOGRAPHIC_EXCERPT_INVISIBLES = frozenset(
+    "\u00ad\u200b\u200c\u200d\u2060\ufeff"
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+    "\u2066\u2067\u2068\u2069"
+)
+
+
+def _typographic_excerpt_text(value: str) -> str:
+    """``value`` with the closed set of typographic variants mapped to one form.
+
+    Whitespace is kept (as one space per run) so the words stay separable.
+    """
+    characters: list[str] = []
+    for character in value:
+        if character in _TYPOGRAPHIC_EXCERPT_INVISIBLES:
+            continue
+        if character.isspace():
+            characters.append(" ")
+        elif character in _TYPOGRAPHIC_EXCERPT_DASHES:
+            characters.append("-")
+        elif character in _TYPOGRAPHIC_EXCERPT_SINGLE_QUOTES:
+            characters.append("'")
+        elif character in _TYPOGRAPHIC_EXCERPT_DOUBLE_QUOTES:
+            characters.append('"')
+        else:
+            characters.append(_TYPOGRAPHIC_EXCERPT_LIGATURES.get(character, character))
+    return "".join(characters)
+
+
+def excerpt_numeric_tokens(value: str) -> Counter[str]:
+    """The numbers of an excerpt as written (with separators), as a multiset."""
+    return Counter(_EXCERPT_NUMBER_PATTERN.findall(_typographic_excerpt_text(value)))
+
+
+def is_typographic_excerpt_alignment(excerpt: str, aligned: str) -> bool:
+    """Whether ``aligned`` is ``excerpt`` up to typography alone.
+
+    True exactly when, after the closed set of mappings above, the two texts
+    are equal once all whitespace is removed and have the same token sequence
+    (words, and numbers with their separators), so whitespace can neither
+    join nor split a word or a number. Letters, digits, case,
+    signs and all other punctuation are compared as written, so the numbers,
+    in order and with their separators, are the same too.
+    """
+    model = _typographic_excerpt_text(str(excerpt))
+    source = _typographic_excerpt_text(str(aligned))
+    if "".join(model.split()) != "".join(source.split()):
+        return False
+    return _TYPOGRAPHIC_EXCERPT_WORD_PATTERN.findall(
+        model
+    ) == _TYPOGRAPHIC_EXCERPT_WORD_PATTERN.findall(source)
 
 
 # Typographic normalization for proof evidence. A PDF, an HTML export and a
@@ -2532,9 +2716,17 @@ def _proof_excerpt_subsection_scope_issues(
     rule_source: Any,
     label: str,
     field: str,
+    corpus_citation_path: str = "",
 ) -> list[str]:
     """Reject an explicit excerpt marker outside the rule citation."""
     if not isinstance(rule_source, str):
+        return []
+    if _leaf_paragraph_roman_excerpt_is_in_scope(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        rule_source=rule_source,
+        corpus_citation_path=corpus_citation_path,
+    ):
         return []
     scope = _rule_source_subsection_scope(rule_source)
     numeric_parent_alpha_scope = _rule_source_numeric_parent_alpha_scope(rule_source)
@@ -2746,6 +2938,140 @@ def _proof_excerpt_subsection_scope_issues(
             evidence_text=evidence_text,
         )
     ]
+
+
+def _leaf_paragraph_roman_excerpt_owner(
+    *,
+    source_text: str,
+    evidence_text: str,
+    corpus_citation_path: str,
+) -> tuple[tuple[str, ...], str, bool] | None:
+    """Return the owner chain, roman label and child flag of a roman excerpt.
+
+    The flag says whether the excerpt runs into one of the item's own
+    uppercase children.
+
+    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
+    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
+    run under that unit's root (``leaf_paragraph_roman``). The excerpt must
+    occur exactly once, as a bounded span, and the run is read only inside the
+    evidence record that holds it, so another record never lends it an owner.
+    """
+
+    chain = leaf_paragraph_unit_chain(corpus_citation_path)
+    if chain is None:
+        return None
+    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
+    if opening is None:
+        return None
+    words = re.split(r"\s+", evidence_text.strip())
+    evidence_pattern = r"\s+".join(re.escape(word) for word in words)
+    evidence_matches = [
+        match
+        for match in re.finditer(evidence_pattern, source_text)
+        if _source_evidence_span_is_bounded(
+            evidence_text=evidence_text,
+            source_text=source_text,
+            start=match.start(),
+            end=match.end(),
+        )
+    ]
+    if len(evidence_matches) != 1:
+        return None
+    evidence_start = evidence_matches[0].start()
+    evidence_end = evidence_matches[0].end()
+    record_start = source_text.rfind(
+        PROOF_EVIDENCE_SEGMENT_SEPARATOR, 0, evidence_start
+    )
+    record_start = (
+        0 if record_start < 0 else record_start + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    )
+    record_end = source_text.find(PROOF_EVIDENCE_SEGMENT_SEPARATOR, evidence_start)
+    record_end = len(source_text) if record_end < 0 else record_end
+    items = leaf_paragraph_roman_items(
+        source_text,
+        corpus_citation_path,
+        start=record_start,
+        end=record_end,
+    )
+    for index, item in enumerate(items):
+        if (
+            item.marker_start == evidence_start
+            and len(item.path) == 1
+            and item.label == opening.group("marker")
+        ):
+            # The excerpt stays inside its item and the item's own children:
+            # it ends before the next roman item of the run.
+            item_end = next(
+                (
+                    later.line_start
+                    for later in items[index + 1 :]
+                    if len(later.path) == 1
+                ),
+                record_end,
+            )
+            if evidence_end > item_end:
+                return None
+            holds_child = any(
+                len(later.path) == 2 and later.line_start < evidence_end
+                for later in items[index + 1 :]
+                if later.line_start < item_end
+            )
+            return chain, item.label, holds_child
+    return None
+
+
+def _leaf_paragraph_roman_excerpt_is_in_scope(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Admit a leaf unit's roman excerpt that the rule's own source covers.
+
+    The rule's ``source`` must cite the unit's own CFR section once and
+    nothing else, and its chains are read only after that citation
+    (`rule_source_unit_scope`).
+
+    A body that starts at its own paragraph marker holds no ancestor heading,
+    so the excerpt's owner comes from the unit's citation path. The rule's
+    ``source`` covers the excerpt when it names that roman item under the same
+    chain (``(a)(4)(ii)`` for item (ii) of unit ``.../a/4``), or when it names
+    no roman item under that chain and cites the chain itself or an ancestor
+    of it (``(a)(3)`` or ``(a)`` for an item of unit ``.../a/3``). Anything
+    else is left to the other scope rules.
+    """
+
+    unit_scope = rule_source_unit_scope(rule_source, corpus_citation_path)
+    if unit_scope is None:
+        return False
+    owner = _leaf_paragraph_roman_excerpt_owner(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if owner is None:
+        return False
+    chain, roman, holds_child = owner
+    deeper_roman_scope = _rule_source_deeper_roman_scope(unit_scope)
+    if chain in deeper_roman_scope:
+        children = deeper_roman_scope[chain]
+        if children is None or roman not in children:
+            return False
+        # A rule that cites a coordinate below the roman item, such as
+        # (c)(3)(i)(B), covers the item's lead text but none of its children.
+        return not (
+            holds_child
+            and re.search(
+                rf"\(\s*{re.escape(roman)}\s*\)\s*\(\s*[A-Za-z0-9]+\s*\)",
+                unit_scope,
+            )
+        )
+    return any(
+        len(declared) <= len(chain) and chain[: len(declared)] == declared
+        for declared in _rule_source_broad_structural_chains(unit_scope)
+    )
 
 
 def _is_roman_marker_in_declared_scope(

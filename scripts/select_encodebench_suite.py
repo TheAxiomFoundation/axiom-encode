@@ -67,6 +67,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import yaml
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
@@ -212,6 +214,32 @@ def case_name(citation: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", citation.lower()).strip("_")
 
 
+def one_line(text: str) -> str:
+    """Refuse text with control characters or with space at either end.
+
+    The suite loader and the run records refuse such text later.
+    """
+    if not text or text != text.strip() or not text.isprintable():
+        raise argparse.ArgumentTypeError(
+            f"{text!r} must be printable text on one line, with no space at either end"
+        )
+    return text
+
+
+def yaml_text(text: str) -> str:
+    """Return ``text`` for the manifest, quoted only if YAML would misread it.
+
+    A suite's identity includes the hash of its manifest, so text that already reads
+    back correctly must keep its bytes.
+    """
+    try:
+        if yaml.safe_load(f"key: {text}") == {"key": text}:
+            return text
+    except Exception:  # noqa: BLE001 - PyYAML leaks many kinds for bad tags and dates
+        pass
+    return json.dumps(text, ensure_ascii=False)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--inventory", type=Path, required=True)
@@ -225,8 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--per-document-cap", type=int, default=2)
     parser.add_argument("--floor-min-size", type=int, default=100)
     parser.add_argument("--per-jurisdiction-cap", type=int, default=4)
-    parser.add_argument("--suite-name", default="EncodeBench US v0")
-    parser.add_argument("--runner", default="sol=codex:gpt-6.1-sol")
+    parser.add_argument("--suite-name", type=one_line, default="EncodeBench US v0")
+    parser.add_argument("--runner", type=one_line, default="sol=codex:gpt-6.1-sol")
     parser.add_argument("--manifest-out", type=Path, required=True)
     parser.add_argument("--holdout-out", type=Path, required=True)
     parser.add_argument("--strata-out", type=Path)
@@ -366,9 +394,9 @@ def main(argv: list[str] | None = None) -> int:
         drawn = sum(1 for u in sample if u["stratum"] == stratum)
         header.append(f"#   {'/'.join(stratum)}: {drawn} / {len(by_stratum[stratum])}")
     lines = header + [
-        f"name: {args.suite_name}",
+        f"name: {yaml_text(args.suite_name)}",
         "runners:",
-        f"  - {args.runner}",
+        f"  - {yaml_text(args.runner)}",
         "mode: cold",
         "gates:",
         f"  min_cases: {len(cases)}",

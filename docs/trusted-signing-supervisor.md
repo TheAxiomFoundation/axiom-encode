@@ -31,12 +31,19 @@ ambient capabilities must all be zero.
 Python is executed directly as:
 
 ```text
-/opt/axiom/python/bin/python3.13 -I -S \
+/opt/axiom/python/bin/python3.13 -I -S -B \
   /opt/axiom/python/lib/python3.13/site-packages/axiom_encode/_trusted_signing_bootstrap.py ...
 ```
 
+`-B` keeps the interpreter from writing bytecode from its start. `-I` makes
+Python ignore every `PYTHON*` variable, so the `PYTHONDONTWRITEBYTECODE=1` in
+the child environment reaches only child Pythons started without `-I`. A
+replacement trial (`encode --replacement-trial`) requires
+`sys.dont_write_bytecode`, so that no `__pycache__` write reaches the RuleSpec
+checkout.
+
 The protected bootstrap runs before attaching the broker descriptor. It checks
-the exact runtime/package/import roots, isolated/no-site flags, every initial
+the exact runtime/package/import roots, isolated/no-site/no-bytecode flags, every initial
 `sys.path` root, compiled and virtual-environment prefixes, `sysconfig` paths,
 the interpreter path, and the exact `axiom_encode.__file__` and package path.
 Only then does it authenticate and attach the anonymous broker socket.
@@ -66,7 +73,7 @@ ligature spelling of either name, and CPython never imports it.
   `.egg-link`, any name starting with `__editable__`, and `sitecustomize` or
   `usercustomize` with or without an extension (`.py`, `.pyc`, an extension
   module, a package directory). Path configuration reads `._pth`,
-  `pybuilddir.txt`, and `pyvenv.cfg` even under `-I -S`. `site` reads the
+  `pybuilddir.txt`, and `pyvenv.cfg` even under `-I -S -B`. `site` reads the
   `.pth` files (`__editable__*.pth` among them) and `sitecustomize` in any
   site-enabled start, such as the launcher's `-I` shebang, and `usercustomize`
   in a start that enables the user site. The supervisor also refuses
@@ -79,7 +86,7 @@ ligature spelling of either name, and CPython never imports it.
   ancestor that holds a zip file found above the root becomes `sys.prefix`.
   `sys.path` lists `<prefix>/lib/python3XY[t].zip` first even when it does
   not exist, and CPython imports from a zip file or a directory of that
-  name under `-I -S`.
+  name under `-I -S -B`.
   Above the runtime root, a directory of that name leaves `sys.prefix` alone,
   because the search looks for a file; the supervisor refuses it as a guard.
   The same name deeper in the tree is an ordinary data file.
@@ -630,7 +637,7 @@ The targeted workflow selects this mode with an exact
 repair, dependency, migration, and queue inputs must be empty. Pull-request
 publication remains limited to an allowlisted reviewed-head/base-branch pair.
 
-## Program engine (switched off)
+## Program engine
 
 rulespec-us pins two engines in `.axiom/workflow-toolchain.toml`.
 `axiom_rules_engine_ref` validates modules. `axiom_artifact_rules_engine_ref`
@@ -654,19 +661,78 @@ It records `program_rules_engine: {commit, sha256, path}` in
 `runtime-attestation.json`. Without the arguments, the attestation has no
 new member.
 
-`axiom_encode.program_engine` reads the member back. It requires the trusted
-runtime, the commit equal to the RuleSpec pin, the fixed path inside the
+`axiom_encode.program_engine` reads the member back. It reads the attestation
+once, through `axiom_encode.runtime_attestation`, the single bounded reader of
+that file (one non-blocking, no-follow descriptor of a regular file, at most
+1 MiB, identity validated and document parsed from that one read).
+
+In the package, the three readers of the attestation use that reader and do
+not reopen the file: the encoder identity
+(`cli._load_trusted_runtime_attestation`), the reviewed-PR admission in
+`promote-reviewed-candidate` (`cli._load_trusted_runtime_attestation_document`),
+and `program_engine.trusted_program_rules_engine`. A test fails if another
+package module names the file. Readers outside the package do not use it:
+
+- `scripts/prepare_reviewed_pr_promotion.py verify-publication` (workflow
+  step "Recheck live reviewed PR authorization before publication") parses
+  the file with an unbounded `json.loads(Path.read_text())`;
+- the step "Finalize signed re-encode artifact checksums" copies it with `cp`
+  into the run artifact;
+- `issue233-canada-source-diagnostic.yml` copies it with `cp` into its
+  report, and `provision-selftest.yml` reads the file it provisioned to
+  check it.
+
+`trusted_program_rules_engine` requires the trusted runtime, the commit equal to the RuleSpec pin, the fixed path inside the
 runtime prefix, and the recorded digest of the bytes there now. It rechecks
 the supervisor's rules on the engine and its directory (owner, no group or
 other write, no setuid, setgid or sticky bit, no symlink). It returns the
 path: the unprivileged encoder cannot change a root-owned file between the
-check and the exec. Nothing calls it yet.
+check and the exec. No module of the package calls it yet.
 
-`targeted-signed-reencode.yml` has the steps that read the pin, check out the
-engine (reachable from engine `main` or `release/v0.1` only, because the
-current pin is on `release/v0.1`), build and bind it, and pass it to the
-provisioner. The job variable `AXIOM_PROGRAM_ENGINE_PROVISIONING` is `off`, so
-none of these steps runs. Turning it on is a reviewed change of that line.
+`targeted-signed-reencode.yml` provisions the engine only for a lane whose
+`.axiom/workflow-toolchain.toml` declares `axiom_artifact_rules_engine_ref`:
+
+1. "Parse RuleSpec-pinned program engine reference" reads the job variable
+   `AXIOM_PROGRAM_ENGINE_PROVISIONING` once. It must be exactly `on` or `off`.
+   With `on`, a lane that does not declare the pin gets `enabled=false`; the
+   file is read exactly as the axiom-compose step reads it, so such a lane
+   fails nowhere it did not fail before. A declared pin must be a full
+   lowercase commit in a regular, unlinked file. Every later step reads this
+   step's `enabled` output, never the variable.
+2. "Fetch RuleSpec-pinned program engine" clones without a checkout,
+   checks the origin, and fetches engine `main` and `release/v0.1`. It is the
+   only program-engine step that holds the repository token, so it stays
+   inside the restricted shell grammar of token steps
+   (`tests/test_targeted_repo_token_boundary.py`).
+3. "Checkout RuleSpec-pinned program engine" runs without the token. It
+   requires the pin to be an ancestor of one of the fetched branches before
+   `git checkout --detach`. Only status 1 of `git merge-base --is-ancestor`
+   means "not an ancestor"; any other non-zero status is a git error and
+   fails the step, also when the other branch holds the pin. Each git output
+   is assigned to a variable before it is compared, so a failing `git` call
+   fails the step.
+4. "Build and bind the program engine to its RuleSpec pin" runs `engine-bind`.
+5. "Provision protected signing supervisor" passes the two provisioner
+   options only when `enabled` is `true`.
+6. "Verify the attested program engine" runs the runtime's own reader
+   (`trusted_program_rules_engine`) on the provisioned runtime and prints the
+   attested path.
+
+Any failure fails the run. `off` turns the engine off for every lane. A lane
+without the pin provisions exactly as before: no program-engine step after the
+parse step runs, and the attestation has no `program_rules_engine` member.
+
+An operator-provisioned runtime (the sudo command in "ChatGPT subscription
+generation") does not get the engine unless the operator adds it. Install
+custody stays with the operator; never automate this sudo invocation. With a
+clean `axiom-rules-engine` checkout at the RuleSpec pin, built and bound by
+`axiom-encode engine-bind --axiom-rules-engine-path <checkout> --pin <pin>`,
+add to that command:
+
+```bash
+  --program-rules-engine-binary <checkout>/target/release/axiom-rules-engine \
+  --program-rules-engine-commit <pin>
+```
 
 ## Platform hardening
 
@@ -797,11 +863,72 @@ Generation runs Codex in a temporary home whose `auth.json` symlinks or copies
 the encoder's own. A token refresh that writes through the symlink updates the
 encoder's file. A refresh that replaces the file, or any refresh of a copy,
 stays in the temporary home and is discarded with it, so the encoder's file
-keeps the older token. Under the supervisor, the encoder's file is the
-`auth.json` in the supervisor's scratch home, and at teardown the supervisor
-copies that file to the `--codex-auth-outbox` path whether or not the child
-succeeded. The outbox then receives the older token, which the provider may
-already have rotated out. The reviewer runs in the supervisor's home directly.
+keeps the older token, which the provider may already have rotated out. Under
+the supervisor, the encoder's file is the `auth.json` in the supervisor's
+scratch home. The reviewer runs in that home directly.
+
+After a launch, the supervisor validates the scratch `auth.json` once it has
+confirmed that the private group and all observed descendants have exited.
+It publishes the exact validated bytes to `--codex-auth-outbox` even if
+generation failed.
+The file must be valid JSON with unique object keys and a `tokens` object
+containing non-empty strings for `id_token`, `access_token`, and
+`refresh_token`. Failed validation or publication leaves the prior outbox
+bytes in place.
+
+The supervisor checks for SIGTERM, SIGINT, or SIGHUP one last time just before
+`command.Start()`. A signal received before that check stops startup without
+publication, even if broker initialization is waiting for a reply.
+A later signal follows the post-launch path if launch succeeds. During
+generation it stops the bootstrap. A signal received after generation ends,
+including during publication, does not change the exit status.
+
+On Linux and Darwin the supervisor checks the private session and the parent
+tree across groups. It remembers owned processes by PID and start time. This
+includes a reparented process that changed groups in the private session.
+An executable path alone cannot establish ownership. Even a sandbox helper
+can run the pinned Codex executable.
+
+The pinned Codex CLI (`rust-v0.159.0`) [detaches shell commands](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/core/src/spawn.rs#L96-L102)
+with [`setsid()` or a `setpgid()` fallback](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/utils/pty/src/process_group.rs#L51).
+[PTY commands also call `setsid()`](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/utils/pty/src/pty.rs#L662).
+This leaves a gap even in ordinary runs. A tool or its descendant in a new
+session can lose its parent before any census sees it. The supervisor may
+then have no way to link it to the generation. Codex limits this risk by
+[killing each tool group on completion, cancellation, timeout or Ctrl-C](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/core/src/exec.rs#L1035-L1152).
+On Linux it also [sets a parent-death signal for tool children](https://github.com/openai/codex/blob/rust-v0.159.0/codex-rs/core/src/spawn.rs).
+Neither measure guarantees that the supervisor observes every descendant.
+
+On Linux the supervisor sends one SIGINT through a stable process handle to
+each verified private group member running the pinned Codex executable. It
+scans again after one second and allows up to 95 more seconds for successful
+deliveries to finish. This covers both of Codex's 45-second shutdown waits.
+It also attempts graceful shutdown for pinned group members left behind when
+the bootstrap exits on its own. If delivery cannot be confirmed, the supervisor
+skips the grace wait, cleans up the private group, and returns status 4 while
+preserving the previous outbox. Live pinned members on Darwin take this path
+because Darwin has no supported identity-bound SIGINT in the supervisor.
+Further signals are ignored during shutdown. Callers should allow about
+100 seconds before resorting to SIGKILL.
+
+The supervisor freezes and inspects the private group before sending SIGKILL
+to it. This stops surviving helpers and reparented group members, including if
+the bootstrap exited on its own. It never signals an escaped process or its
+group. After the private group's SIGKILL pass, the supervisor waits up to
+one second in total for the remaining observed identities to exit. A PID
+with a different start time belongs to a different process. The supervisor
+holds the bootstrap PID through this final reconciliation, then reaps it,
+handles the outbox, removes the scratch home, and stops the broker.
+
+| Exit | Before generation launch | After generation launch |
+| --- | --- | --- |
+| **2** | Startup failed. The source credential was unused by generation. | Generation failed. The supervisor validated and published auth. |
+| **3** | A signal stopped startup. The source credential was unused by generation. | Generation was interrupted, Codex shutdown was verified clean, and the supervisor validated and published auth. |
+| **4** | | A live owned process at final reconciliation, unverified shutdown, or failed auth validation or publication leaves the previous outbox in place. If a confirmed SIGINT timed out but escalation confirmed every observed process dead, the supervisor publishes the validated on-disk auth and still reports an unclean shutdown. |
+
+Status 4 takes precedence over generation success or failure. A failed
+census or identity check always prevents publication. The apply-signer
+launcher passes the supervisor's exit status through to callers.
 
 A supervisor runs the encoder package that was provisioned into its root-owned
 runtime. The reviewer's `CODEX_HOME` and the output redaction above therefore

@@ -75,6 +75,11 @@ def rate_cell(
 def metric_gate_pass(row: Row) -> bool | None:
     if row.get("stage_infra") == "fail":
         return None  # infra rows are excluded from encoder rates
+    if row.get("non_computational") or row.get("deferred_module"):
+        # A module with no rule is never a rule pass: an empty module with a
+        # proof (``non_computational``) and a deferral-only module
+        # (``deferred_module``) are counted apart, outside the rate.
+        return None
     return bool(row.get("gate_pass"))
 
 
@@ -142,7 +147,12 @@ def stage_shares(
     """First failed stage counts per slice (non-infra rows that did not pass)."""
     shares: dict[tuple[str, ...], Counter[str]] = defaultdict(Counter)
     for row in rows:
-        if row.get("stage_infra") == "fail" or row.get("gate_pass"):
+        if (
+            row.get("stage_infra") == "fail"
+            or row.get("gate_pass")
+            or row.get("non_computational")
+            or row.get("deferred_module")
+        ):
             continue
         key = tuple(str(row.get(k)) for k in keys)
         shares[key][str(row.get("first_failed_stage") or NO_FINDING)] += 1
@@ -214,6 +224,41 @@ def render_stage_table(
     return lines
 
 
+#: Evidence level of rows that carry no ``evidence`` column, by input.
+INPUT_EVIDENCE = {
+    "eval-suite": "signed-eval-suite",
+    "queue": "queue records (unsigned)",
+}
+
+
+def evidence_levels(rows: Sequence[Row]) -> list[str]:
+    """The distinct evidence levels of the rows (shown on every report)."""
+    return sorted(
+        {
+            str(
+                r.get("evidence")
+                or INPUT_EVIDENCE.get(str(r.get("input")), r.get("input"))
+            )
+            for r in rows
+        }
+    )
+
+
+def require_unpooled_evidence(rows: Sequence[Row]) -> list[str]:
+    """Refuse rows that would pool local-unsigned with other evidence.
+
+    Unsigned local measurements never share a rate with signed or queue
+    rows; build and report them separately.
+    """
+    levels = evidence_levels(rows)
+    if "local-unsigned" in levels and len(levels) > 1:
+        raise ValueError(
+            f"Rows mix evidence levels {levels}; local-unsigned rows are never "
+            "pooled with other evidence. Report each level separately"
+        )
+    return levels
+
+
 def ops_summary_row(
     rows: Sequence[Row],
     *,
@@ -222,6 +267,7 @@ def ops_summary_row(
     min_n: int = DEFAULT_MIN_N,
 ) -> dict[str, Any]:
     """One summary row for axiom.org /ops (no new dashboard)."""
+    require_unpooled_evidence(rows)
     gate = slice_rates(rows, (), "gate_pass", min_n=min_n)
     review = slice_rates(rows, (), "record_review_pass", min_n=min_n)
     stages = stage_shares(rows, ())
@@ -231,7 +277,10 @@ def ops_summary_row(
         if counter:
             top_stage = counter.most_common(1)[0][0]
     landed = len({r.get("unit") for r in rows if r.get("record_review") == "passed"})
-    gate_passes = sum(1 for r in rows if r.get("gate_pass"))  # rows (attempts)
+    # Rule passes only: a deferral-only module is not one.
+    gate_passes = sum(
+        1 for r in rows if r.get("gate_pass") and not r.get("deferred_module")
+    )  # rows (attempts)
     calls = [
         r.get("encode_invocations")
         for r in rows
@@ -261,6 +310,7 @@ def ops_summary_row(
     return {
         "schema": "axiom-encode/encodebench-ops-row/v1",
         "suite": suite,
+        "evidence": evidence_levels(rows),
         "arm": arm,
         "rows": len(rows),
         "units": len({r.get("unit") for r in rows}),
@@ -271,6 +321,10 @@ def ops_summary_row(
         "tokens_total": sum(tokens) if tokens else None,
         "wall_hours_total": round(sum(wall) / 3600.0, 2) if wall else None,
         "gate_passes": gate_passes,
+        # Units with nothing to compute: their own bucket, outside the
+        # gate-pass rate (neither its successes nor its n).
+        "non_computational": sum(1 for r in rows if r.get("non_computational")),
+        "deferred_only": sum(1 for r in rows if r.get("deferred_module")),
         "tokens_per_gate_pass": round(sum(tokens) / gate_passes)
         if tokens and gate_passes
         else None,

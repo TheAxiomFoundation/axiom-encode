@@ -360,17 +360,29 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "Parse RuleSpec-pinned program engine reference",
         "The RuleSpec program engine pin cannot be read",
-        "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file "
-        "whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+        "`AXIOM_PROGRAM_ENGINE_PROVISIONING` is exactly `on` or `off`, and a "
+        "`.axiom/workflow-toolchain.toml` at `rulespec_ref` that declares "
+        "`axiom_artifact_rules_engine_ref` is a regular file whose value is a "
+        "full lowercase commit SHA. A lane that does not declare it skips the "
+        "program engine.",
         _SETUP_WHY,
         "Dispatch with a `rulespec_ref` whose workflow toolchain pins the "
         "program engine, or correct the pin in the RuleSpec repository.",
     ),
     (
+        "Fetch RuleSpec-pinned program engine",
+        "The program engine repository cannot be fetched",
+        "axiom-rules-engine clones without a checkout from its canonical "
+        "origin, and its `main` and `release/v0.1` branches fetch.",
+        _SETUP_WHY,
+        _READ_LOG_FIX,
+    ),
+    (
         "Checkout RuleSpec-pinned program engine",
         "The pinned program engine checkout failed",
         "axiom-rules-engine holds the pinned commit on `main` or "
-        "`release/v0.1`, and the checkout is clean at it.",
+        "`release/v0.1` before it is checked out (a git error is a "
+        "failure, not a missing commit), and the checkout is clean at it.",
         _SETUP_WHY,
         "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's "
         "`.axiom/workflow-toolchain.toml`.",
@@ -568,6 +580,18 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The signing supervisor and the trusted Python runtime build and "
         "install from the dispatched encoder commit, and that commit is "
         "admissible for signing.",
+        "Signing runs only inside a root-owned runtime built from the "
+        "reviewed encoder commit. Nothing was encoded, so the encoder output "
+        "is not at fault.",
+        _READ_LOG_FIX,
+    ),
+    (
+        "Verify the attested program engine",
+        "The protected runtime does not attest the program engine",
+        "The runtime attestation, read by its single bounded reader, records "
+        "the program engine at the RuleSpec pin, at its fixed path inside the "
+        "runtime prefix, root-owned and not writable by others, with the "
+        "digest of the installed bytes.",
         "Signing runs only inside a root-owned runtime built from the "
         "reviewed encoder commit. Nothing was encoded, so the encoder output "
         "is not at fault.",

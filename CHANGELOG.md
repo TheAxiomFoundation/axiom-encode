@@ -1,3 +1,168 @@
+## 0.2.2452
+
+- Read import credit from the engine's top-level import list (to main; replaces #2361) (#2592)
+- Read no condition from an "if" that states none in the exception-pair check (#2586)
+
+## 0.2.2451
+
+- Read no cue from text that states no condition in the exception-pair check (#2587)
+- Read plural unit nouns in the source-scope check (#2568)
+- Prove a navigation-list unit non-computational by its sibling headings (#2567)
+
+## 0.2.2450
+
+- Move the nested-branch differential baseline pin off a stale commit (#2577)
+- Read roman-numeral items in leaf CFR paragraph units (#2575)
+
+## 0.2.2449
+
+- Stop US Code paragraphs running on or being cut short (#2581)
+
+## 0.2.2448
+
+- Remove six validator checks that nothing has called since the RuleSpec migration (#2416)
+- Read typed numeric-recall imports from the top-level YAML list only (#2359)
+
+## 0.2.2447
+
+- Bind CFR citations as deferral dependencies (#2572)
+
+## 0.2.2446
+
+- Report grid judge errors and clarify judge response types (#2569)
+- Correct the CODEOWNERS header and test docstring: no review is enforced while the rule is off (#2544)
+- Handle shutdown signals in the signing supervisor without publishing unknown auth (#2563)
+
+## 0.2.2445
+
+- Report concept registry errors before calling the model (#2559)
+- Reject malformed grid and disposition judge answers (#2560)
+
+## 0.2.2444
+
+- Reject malformed findings in the statutory fidelity referee (#2553)
+
+## 0.2.2443
+
+- Quote EncodeBench suite names that YAML would misread (#2555)
+- Require a boolean for producer_missing in the concept registry (#2554)
+
+## 0.2.2442
+
+- Distinguish booleans from numbers in drift reports (#2552)
+
+## 0.2.2441
+
+- Use Receipt 0.7.0 for apply manifest checks (#2550)
+- Keep exception fields hidden on plain objects in the environment guard (#2549)
+- Test calibration with missing reviews and zero checklist items (#2548)
+- Test the citation deferred-output repair passes to the outline recognizer (#2547)
+
+## 0.2.2440
+
+- Run PR linkage and Validation effect under pull_request (GitHub blocks pull_request_target) (#2449)
+- Numeric recall: discharge proven list ordinals, register notes and section labels; a dash between digits is not a minus sign (#2534)
+
+## 0.2.2439
+
+- Add a staged one-time re-pin allowance: fingerprint, admit and change check for one named manifest (#2531)
+- Stop Codex exec with SIGINT before falling back to SIGKILL (#2530)
+
+## 0.2.2438
+
+- Show the compile error; refuse imports of a module that does not load or of the unit's own ancestor (#2519)
+
+## 0.2.2437
+
+- Carry a source attestation to a successor corpus file when unit, input and text digests are identical (#2529)
+- Record every pipeline repair in the run result (#2509)
+
+## 0.2.2436
+
+- Keep only typographic alignment of proof excerpts; refuse a re-anchored quote with a hint (#2510)
+- Deferral-only modules do not land: refuse on apply, promotion lanes and review records (#2521)
+- Retire local encode --apply as a landing path; refuse instead of overwriting expected values (#2520)
+- Keep the model's assertions and formulas in staging (#2511)
+- Stop adding pipeline-written test cases in the eval repair phase (#2508)
+- Keep failing tests from printing whole environments (#2013)
+
+## 0.2.2435
+
+- Drop the pair demand for a "subject to" inside an "other than" list (#2145)
+- Accept macron NZ Act titles in section alternatives and pin round-2 review follow-ups (#2523)
+
+## 0.2.2434
+
+- Credit equivalent sole-row companion witnesses (#2518)
+
+## 0.2.2433
+
+- Use positive NZ source evidence for paired-case validation (#2516)
+
+## 0.2.2432
+
+- Discharge proven NZ numeric recall locators (#2499)
+- Remove the scalar relation-row repair; refuse a bare row with a hint (#2505)
+
+## 0.2.2431
+
+- Add a non_computational outcome and refuse unproven empty modules (#2494)
+- Keep relation member records and String outputs when staging tests (#2497)
+
+## 0.2.2430
+
+- Refuse a replaced corpus file in the carry only for rows in a reference's lineage (#2498)
+- Retry transient corpus-fetch source failures, never wrong bytes (#2469)
+- Test the generated-file guard with retained companion manifests (#2504)
+
+## 0.2.2429
+
+- Refresh proof import pins inside a reviewed replacement (switched off) (#2484)
+- Report excerpt drift of landed modules that carry no source hash pin (#2482)
+- Keep more structural locators of State manuals out of numeric recall (#2486)
+- Stop rewriting the model's test periods (#2493)
+- Pin NZ locator and terminal-example guards (#2496)
+- Cover waiver ledger transitions in the corpus attestation carry guard (#2495)
+
+## 0.2.2428
+
+- Block no-op review-finding replacements and unread inputs before apply (#2421)
+- Discharge proven NZ example and locator obligations (#2485)
+
+## 0.2.2427
+
+- Admit verified waiver ledger transitions in corpus attestation carry (#2483)
+
+## 0.2.2426
+
+- Start the trusted Python without bytecode writes so a replacement trial can run (#2481)
+
+## 0.2.2425
+
+- Allow exact waiver transitions during corpus release re-pins (#2470)
+- Keep structural locators of US sources out of numeric recall (#2477)
+
+## 0.2.2424
+
+- Refuse rollback replay and a stale old-layout owner in guard-generated (#2413)
+- Let the guard accept a verified carried source attestation on a corpus pin move (switch off by default; stacked on #2348) (#2452)
+- Activate the program engine for lanes that declare its pin (three conditions from #2423) (#2450)
+- Read a manual or form unit's deferral at the module target, without coverage credit (fail closed) (#2465)
+- Add a dry-run check that a signed source attestation carries to a newer corpus release (C1, step 1) (#2348)
+
+## 0.2.2423
+
+- Reviewed replacement lane: receipt, guard, writer and whole-tree validation (supersedes #2408) (#2424)
+
+## 0.2.2422
+
+- EncodeBench: paired A/B from unsigned local encode records (#2454)
+
+## 0.2.2421
+
+- Drop the digest line from the committed check registry (#2460)
+- Protect entrypoint.py and extract signing CLI and runtime attestation from cli.py (#2442)
+
 ## 0.2.2420
 
 - Stop inserting unstated zero floors; convention floor demands report only (#2412)

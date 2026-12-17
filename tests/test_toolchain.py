@@ -310,6 +310,17 @@ def test_production_validator_constructors_choose_release_binding_explicitly():
         ("src/axiom_encode/cli.py", "cmd_compile"),
         ("src/axiom_encode/cli.py", "cmd_test"),
         ("src/axiom_encode/cli.py", "_rulespec_companion_test_failures"),
+        # Whole-tree replacement validation (#2424): the tools helper uses the
+        # pipeline only to resolve the bound engine binary, as cmd_compile
+        # does; the two universe callers execute companion tests and look up
+        # composition owners on a materialized tree, as cmd_test and
+        # _rulespec_companion_test_failures do. None of them reads the
+        # corpus; the primary's source-fidelity validation later in the
+        # writer binds the pinned release, and a scoped-refusal case, which
+        # needs a bound release, fails closed as a setup error.
+        ("src/axiom_encode/cli.py", "_reviewed_replacement_universe_tools"),
+        ("src/axiom_encode/reviewed_replacement_universe.py", "run_companion_tests"),
+        ("src/axiom_encode/reviewed_replacement_universe.py", "composition_owners"),
     }
 
     for path in source_paths:

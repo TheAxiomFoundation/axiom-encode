@@ -15,6 +15,7 @@ def declared_input_entities(
     *,
     resolve_reference: Callable[[str], Path | None],
     resolve_import: Callable[[str, Path], Path | None],
+    declaration_sources: dict[str, Path] | None = None,
 ) -> dict[str, str]:
     """Resolve facts from their source declarations, including imported facts.
 
@@ -22,7 +23,8 @@ def declared_input_entities(
     a consuming module's input alias, so use that module's local declaration
     first, then an unambiguous declaration in its import closure. Legacy bare
     keys use the companion module as their scope. Resolvers are supplied by
-    the caller so existing authorized-root checks remain authoritative.
+    the caller so existing authorized-root checks remain authoritative. When
+    supplied, declaration_sources records the file selected for each fact.
     """
     payloads: dict[Path, dict[str, Any]] = {}
 
@@ -55,6 +57,8 @@ def declared_input_entities(
         entity = declarations(target).get(name)
         if entity is not None:
             entities[key] = entity
+            if declaration_sources is not None:
+                declaration_sources[key] = target
         else:
             unresolved.setdefault(target, {}).setdefault(name, []).append(key)
 
@@ -83,8 +87,12 @@ def declared_input_entities(
                     "reference"
                 )
             if matches:
-                entity = next(iter(matches.values()))
+                path, entity = next(iter(matches.items()))
                 entities.update({key: entity for key in keys_by_name[name]})
+                if declaration_sources is not None:
+                    declaration_sources.update(
+                        {key: path for key in keys_by_name[name]}
+                    )
     return entities
 
 

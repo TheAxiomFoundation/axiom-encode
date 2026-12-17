@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode.checks import load_checks
+from axiom_encode.checks import ValidationIssue, load_checks
 from axiom_encode.harness import encodebench_cli
 from axiom_encode.harness.encodebench_encoder_track import (
     EncoderTrackError,
@@ -55,6 +55,7 @@ from axiom_encode.harness.encodebench_stats import (
 )
 from axiom_encode.harness.encodebench_tags import UNKNOWN, compute_tags
 from axiom_encode.harness.eval_board import EvalBoardError, load_eval_suite_results
+from axiom_encode.harness.evals import summarize_validation_failures
 from tests import test_eval_board as board_tests
 from tests.test_eval_board import (
     CASE_IDENTITIES,
@@ -241,6 +242,32 @@ def _queue_record(**overrides):
 
 def _tags(record):
     return compute_tags(record["citation"], "Benefits are $10.", programs=["snap"])
+
+
+@pytest.mark.parametrize(
+    ("check_id", "stage"),
+    [
+        ("apply-plan:validation-binding", "out_of_encoder"),
+        ("review-finding:unaddressed", "structure"),
+        ("rulespec:unread-input", "structure"),
+    ],
+)
+def test_queue_fact_locates_overlay_checks(check_id, stage):
+    check = load_checks()[check_id]
+    assert stage_for_check(check_id, gate=check.gate) == stage
+    assert stage in BLOCKING_STAGE_ORDER
+
+    issue = ValidationIssue(f"[{check.category}] Synthetic finding.", check=check)
+    telemetry = summarize_validation_failures([("overlay", [issue])])
+    key = f"overlay:{check_id}"
+    assert telemetry["validation_failure_counts"] == {key: 1}
+    assert stage_for_failure_key(key) == stage
+
+    record = _queue_record(status="apply_blocked_validation", ci="yes", **telemetry)
+    row = queue_fact(record, _tags(record))
+    assert row["unmapped_keys"] == []
+    assert row[f"stage_{stage}"] == "fail"
+    assert row["first_failed_stage"] == stage
 
 
 def test_queue_fact_locates_first_failed_stage():

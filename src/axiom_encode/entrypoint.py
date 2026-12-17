@@ -53,6 +53,24 @@ def main() -> int | None:
         from axiom_encode.core_export import run_export_core_build_spec
 
         return run_export_core_build_spec(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "corpus-attestation-carry":
+        from axiom_encode.corpus_attestation_carry import (
+            run_corpus_attestation_carry,
+        )
+
+        return run_corpus_attestation_carry(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "queue":
+        from axiom_encode.encode_queue.cli import run_queue
+
+        return run_queue(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "contributor":
+        from axiom_encode.encode_queue.kit import run_contributor
+
+        return run_contributor(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "repin-allowance":
+        from axiom_encode.repin_allowance import run_repin_allowance
+
+        return run_repin_allowance(dispatch_argv[1:])
     from axiom_encode.cli import main as cli_main
 
     return cli_main()

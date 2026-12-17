@@ -33,6 +33,7 @@ from axiom_encode.harness.encodebench_stages import (
     prevented_stages,
     prevented_stages_for_failure_key,
     report_only_stages,
+    stage_for_check,
     stage_for_failure_key,
     stage_for_message,
     stages,
@@ -44,6 +45,14 @@ from axiom_encode.harness.eval_board import (
     load_eval_suite_results,
     resolve_board_input_path,
     result_gate_pass,
+    result_is_deferred_only,
+    result_is_non_computational,
+)
+from axiom_encode.harness.non_computational import (
+    DEFERRED_ONLY,
+    DEFERRED_ONLY_STATUS,
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_STATUS,
 )
 
 FACT_SCHEMA = "axiom-encode/encodebench-fact/v1"
@@ -80,6 +89,13 @@ ADVISORY_STAGES = ("reviewer", "record_review", "oracle")
 QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "clean_candidate": "attempt",
     "deferred_module": "attempt",
+    # A gate-clean empty module with structural proof that the unit states
+    # nothing to compute: a terminal encoder result, but neither a gate pass
+    # nor a refusal; rates leave it out (``non_computational`` column).
+    "non_computational": "attempt",
+    # The runner's name for a validated deferral-only encode (status
+    # `standalone_deferred_only`), counted apart as `deferred_module` is.
+    "deferred_only": "attempt",
     "refused": "attempt",
     "timeout": "attempt",
     "unknown": "attempt",
@@ -115,6 +131,11 @@ def _first_failed(row: Mapping[str, Any]) -> str | None:
             return name
     if row.get("unmapped_keys"):
         return UNMAPPED
+    if row.get("non_computational") or (
+        row.get("deferred_module") and row.get("stage_infra") != "fail"
+    ):
+        # Its own outcome: nothing failed.
+        return None
     if not row.get("gate_pass") and row.get("stage_infra") != "fail":
         return UNLOCATED
     return None
@@ -212,6 +233,55 @@ def _mark_recorded(row: dict[str, Any], failed_stages: set[str]) -> None:
             row[f"stage_{name}"] = "fail"
 
 
+def pipeline_repair_columns(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The pipeline repair columns of one attempt.
+
+    ``pipeline_repair_count`` is the number of deterministic pipeline steps
+    (staging and eval repairs) that changed the model's module or test bytes
+    in the attempt, and ``pipeline_repairs`` their sorted distinct names. A
+    gate pass with a count above 0 needed a pipeline repair. An input that
+    did not record repairs gives ``None`` and ``[]``: not measured, not zero.
+    An eval result carries the list (``pipeline_repairs``); a queue record may
+    carry the list or only ``pipeline_repair_count``.
+    """
+    repairs = record.get("pipeline_repairs")
+    count = record.get("pipeline_repair_count")
+    if repairs is not None:
+        if not isinstance(repairs, list) or not all(
+            isinstance(item, Mapping) and isinstance(item.get("repair"), str)
+            for item in repairs
+        ):
+            raise ValueError(
+                f"Attempt {record.get('citation')!r} has malformed pipeline_repairs"
+            )
+        if (
+            count is not None
+            and count != len(repairs)
+            and not any(
+                item.get("repair") == "earlier_repairs_unknown" for item in repairs
+            )
+        ):
+            raise ValueError(
+                f"Attempt {record.get('citation')!r} has a pipeline_repair_count "
+                "that does not match its pipeline_repairs"
+            )
+        names = sorted({str(item["repair"]) for item in repairs})
+        return {
+            # A kept module whose earlier repairs are unknown: not measured.
+            "pipeline_repair_count": (
+                None if "earlier_repairs_unknown" in names else len(repairs)
+            ),
+            "pipeline_repairs": names,
+        }
+    if count is None:
+        return {"pipeline_repair_count": None, "pipeline_repairs": []}
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        raise ValueError(
+            f"Attempt {record.get('citation')!r} has a malformed pipeline_repair_count"
+        )
+    return {"pipeline_repair_count": count, "pipeline_repairs": []}
+
+
 def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
     """One fact row from one queue attempt record."""
     if record.get("schema") != QUEUE_ATTEMPT_SCHEMA:
@@ -240,7 +310,8 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         **_stage_columns(),
         "outcome": outcome,
         "gate_pass": outcome in {"clean_candidate", "deferred_module"},
-        "deferred_module": outcome == "deferred_module",
+        "deferred_module": outcome in {"deferred_module", DEFERRED_ONLY},
+        "non_computational": outcome == NON_COMPUTATIONAL,
         "failed_keys": [],
         "unmapped_keys": [],
         "reviewer": UNKNOWN,
@@ -255,6 +326,7 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         "output_tokens": record.get("output_tokens"),
         "cache_read_tokens": record.get("cache_read_tokens"),
         "wall_s": record.get("wall_s"),
+        **pipeline_repair_columns(record),
     }
     counts = record.get("validation_failure_counts")
     if counts is None:
@@ -299,7 +371,12 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
             row["stage_source_bound"] = "fail"
             _mark_recorded(row, failed_stages)
         else:
-            validation_ran = status in {"standalone_validated", "standalone_failed"}
+            validation_ran = status in {
+                "standalone_validated",
+                "standalone_failed",
+                NON_COMPUTATIONAL_STATUS,
+                DEFERRED_ONLY_STATUS,
+            }
             # An explicit compile result wins over inference from findings.
             recorded_compile = record.get("compile")
             if recorded_compile == "no":
@@ -369,158 +446,220 @@ def eval_suite_facts(
     for result in payload.get("results") or []:
         if not isinstance(result, Mapping):
             raise ValueError(f"Eval-suite payload {run!r} has a malformed row")
-        citation = str(result.get("citation") or "")
-        tags = tag_lookup(citation, result)
-        metrics = (
-            result.get("metrics")
-            if isinstance(result.get("metrics"), Mapping)
-            else None
+        rows.append(
+            eval_result_fact(
+                result,
+                tag_lookup,
+                run=run,
+                input_name="eval-suite",
+                encoder_version=encoder.get("version"),
+                encoder_commit=encoder.get("commit") or encoder.get("tree_sha256"),
+                corpus_ref=corpus.get("corpus_release"),
+                skip_reviewers=skip_reviewers,
+            )
         )
-        row: dict[str, Any] = {
-            "schema": FACT_SCHEMA,
-            "input": "eval-suite",
-            "run": run,
-            "unit": citation,
-            "attempt": 1 + int(result.get("retry_count") or 0),
-            "encoder_version": encoder.get("version"),
-            "encoder_commit": encoder.get("commit") or encoder.get("tree_sha256"),
-            "runner": result.get("runner"),
-            "backend": result.get("backend"),
-            "model": result.get("model"),
-            "corpus_ref": corpus.get("corpus_release"),
-            **{f"tag_{key}": value for key, value in tags.to_dict().items()},
-            **_stage_columns(),
-            "outcome": UNKNOWN,
-            "gate_pass": False,
-            "deferred_module": False,
-            "failed_keys": [],
-            "unmapped_keys": [],
-            "reviewer": "not_run",
-            "record_review": "not_reviewed",
-            "oracle_class": "not_measured",
-            # The case's own encode attempts (1 + its retries): a count.
-            "encode_invocations": 1 + int(result.get("retry_count") or 0),
-            "model_attempt_index": None,
-            "input_tokens": result.get("input_tokens"),
-            "output_tokens": result.get("output_tokens"),
-            "cache_read_tokens": result.get("cache_read_tokens"),
-            "wall_s": (
-                round(result["duration_ms"] / 1000.0, 3)
-                if isinstance(result.get("duration_ms"), int)
-                else None
-            ),
-        }
-        # The eval output does not separate infrastructure failures from an
-        # encoder that produced no artifact, so a timeout or an encode error
-        # is an encoder failure at the generation stage, never infra.
-        row["stage_infra"] = "pass"
-        # Artifact presence comes from the recorded evidence, not from the
-        # failure kind: an encode error can still carry a validated artifact.
-        no_artifact = not result_has_artifact(dict(result))
-        if no_artifact:
-            row["stage_generation"] = "fail"
-            row["outcome"] = (
-                "timeout"
-                if result.get("timed_out") is True
-                or result.get("failure_kind") == "timeout"
-                else "no_artifact"
-            )
-            for name in BLOCKING_STAGE_ORDER[2:]:
-                row[f"stage_{name}"] = "not_reached"
-        if not no_artifact:
-            assert metrics is not None
-            failed_stages: set[str] = set()
-            messages = [("compile", m) for m in metrics.get("compile_issues") or []]
-            messages += [("ci", m) for m in metrics.get("ci_issues") or []]
-            for gate, message in messages:
-                stage = stage_for_message(str(message))
-                key = f"{gate}:{str(message)[:80]}"
-                if stage == UNMAPPED:
-                    row["unmapped_keys"].append(key)
-                else:
-                    failed_stages.add(stage)
-                row["failed_keys"].append(key)
-            if metrics.get("compile_pass") is not True:
-                failed_stages.add("compile")
-            for count_field in (
-                "ungrounded_numeric_count",
-                "missing_source_numeric_occurrence_count",
-            ):
-                value = metrics.get(count_field)
-                if not isinstance(value, int) or isinstance(value, bool):
-                    raise ValueError(
-                        f"Eval-suite row {citation!r} has no integer {count_field}"
-                    )
-                if value > 0:
-                    failed_stages.add("values")
-            for report_field, stage_name in (
-                ("source_statement_report", "stating_text"),
-                ("importer_interface_report", "importer_interface"),
-            ):
-                for record in metrics.get(report_field) or []:
-                    if not isinstance(record, Mapping):
-                        raise ValueError(
-                            f"Eval-suite row {citation!r} has a malformed {report_field}"
-                        )
-                    failed_stages.add(stage_name)
-            _apply_validation_stages(
-                row,
-                failed_stages,
-                compile_ran=metrics.get("compile_pass") is True,
-                validation_ran=True,
-                ci_failed=metrics.get("ci_pass") is not True,
-            )
-            if (
-                metrics.get("ci_pass") is not True
-                and result.get("require_complete_source_unit") is not True
-                and row["stage_tests"] == "pass"
-            ):
-                # Outside the complete-source-unit lane a missing companion
-                # test file next to other CI findings is silent (no
-                # ``No tests found.``, no ``tests/no-suite``): the cases are
-                # not known to have run.
-                row["stage_tests"] = "not_measured"
-            for name in report_only_stages():
-                if row[f"stage_{name}"] == "not_measured":
-                    row[f"stage_{name}"] = "no_findings"
-            # A CI short circuit anywhere in the list (findings computed
-            # outside CI are appended after it) leaves every stage it
-            # prevented unmeasured; recorded failures are kept.
-            prevented: set[str] = set()
-            for message in metrics.get("ci_issues") or []:
-                prevented |= prevented_stages(str(message))
-            _unmark_prevented(row, prevented)
-            row["reviewer"] = _eval_reviewer_state(
-                metrics, skip_reviewers=skip_reviewers
-            )
-            row["stage_reviewer"] = {"pass": "pass", "fail": "fail"}.get(
-                row["reviewer"], "not_measured"
-            )
-            oracle = metrics.get("policyengine_pass")
-            if oracle is True:
-                row["stage_oracle"] = "pass"
-            elif oracle is False:
-                # A failure with no score is no comparison (zero comparable
-                # evidence, or the oracle could not run): not a verdict.
-                row["stage_oracle"] = (
-                    "fail"
-                    if metrics.get("policyengine_score") is not None
-                    else "not_measured"
-                )
-            row["gate_pass"] = result_gate_pass(dict(result))
-            if row["gate_pass"]:
-                row["outcome"] = "gate_pass"
-            elif result.get("timed_out") is True or result.get("failure_kind") in {
-                "timeout",
-                "error",
-            }:
-                # Still a headline failure; its validation results are kept.
-                row["outcome"] = "encode_error_with_artifact"
-            else:
-                row["outcome"] = "refused"
-        row["first_failed_stage"] = _first_failed(row)
-        rows.append(row)
     return rows
+
+
+def eval_result_fact(
+    result: Mapping[str, Any],
+    tag_lookup: TagLookup,
+    *,
+    run: str,
+    input_name: str,
+    encoder_version: Any,
+    encoder_commit: Any,
+    corpus_ref: Any,
+    skip_reviewers: bool,
+    check_ids: Mapping[str, Sequence[str | None]] | None = None,
+    extra: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One fact row from one eval-result-shaped row (shared by both inputs).
+
+    ``check_ids`` gives, per issue list (``compile_issues``, ``ci_issues``),
+    the declared check id of each finding when the producer recorded it; a
+    known check id places the finding before its message does.
+    """
+    citation = str(result.get("citation") or "")
+    tags = tag_lookup(citation, result)
+    metrics = (
+        result.get("metrics") if isinstance(result.get("metrics"), Mapping) else None
+    )
+    row: dict[str, Any] = {
+        "schema": FACT_SCHEMA,
+        "input": input_name,
+        "run": run,
+        "unit": citation,
+        "attempt": 1 + int(result.get("retry_count") or 0),
+        "encoder_version": encoder_version,
+        "encoder_commit": encoder_commit,
+        "runner": result.get("runner"),
+        "backend": result.get("backend"),
+        "model": result.get("model"),
+        "corpus_ref": corpus_ref,
+        **{f"tag_{key}": value for key, value in tags.to_dict().items()},
+        **_stage_columns(),
+        "outcome": UNKNOWN,
+        "gate_pass": False,
+        "deferred_module": False,
+        "non_computational": False,
+        "failed_keys": [],
+        "unmapped_keys": [],
+        "reviewer": "not_run",
+        "record_review": "not_reviewed",
+        "oracle_class": "not_measured",
+        # The case's own encode attempts (1 + its retries): a count.
+        "encode_invocations": 1 + int(result.get("retry_count") or 0),
+        "model_attempt_index": None,
+        "input_tokens": result.get("input_tokens"),
+        "output_tokens": result.get("output_tokens"),
+        "cache_read_tokens": result.get("cache_read_tokens"),
+        "wall_s": (
+            round(result["duration_ms"] / 1000.0, 3)
+            if isinstance(result.get("duration_ms"), int)
+            else None
+        ),
+        **pipeline_repair_columns(result),
+    }
+    # The eval output does not separate infrastructure failures from an
+    # encoder that produced no artifact, so a timeout or an encode error
+    # is an encoder failure at the generation stage, never infra.
+    row["stage_infra"] = "pass"
+    # Artifact presence comes from the recorded evidence, not from the
+    # failure kind: an encode error can still carry a validated artifact.
+    no_artifact = not result_has_artifact(dict(result))
+    if no_artifact:
+        row["stage_generation"] = "fail"
+        row["outcome"] = (
+            "timeout"
+            if result.get("timed_out") is True
+            or result.get("failure_kind") == "timeout"
+            else "no_artifact"
+        )
+        for name in BLOCKING_STAGE_ORDER[2:]:
+            row[f"stage_{name}"] = "not_reached"
+    if not no_artifact:
+        assert metrics is not None
+        failed_stages: set[str] = set()
+        messages: list[tuple[str, Any, str | None]] = []
+        for gate, field_name in (("compile", "compile_issues"), ("ci", "ci_issues")):
+            issues = list(metrics.get(field_name) or [])
+            checks = list((check_ids or {}).get(field_name) or [None] * len(issues))
+            if len(checks) != len(issues):
+                raise ValueError(
+                    f"Row {citation!r} has {len(checks)} check ids for "
+                    f"{len(issues)} {field_name}"
+                )
+            messages += [(gate, m, c) for m, c in zip(issues, checks)]
+        for gate, message, check in messages:
+            stage = stage_for_message(str(message))
+            if check is not None and stage_for_check(check) != UNMAPPED:
+                # A pattern for a step that did not run still wins.
+                if not prevented_stages(str(message)) and not _is_listed_pattern(
+                    str(message)
+                ):
+                    stage = stage_for_check(check)
+            key = f"{gate}:{str(message)[:80]}"
+            if stage == UNMAPPED:
+                row["unmapped_keys"].append(key)
+            else:
+                failed_stages.add(stage)
+            row["failed_keys"].append(key)
+        if metrics.get("compile_pass") is not True:
+            failed_stages.add("compile")
+        for count_field in (
+            "ungrounded_numeric_count",
+            "missing_source_numeric_occurrence_count",
+        ):
+            value = metrics.get(count_field)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(
+                    f"Eval-suite row {citation!r} has no integer {count_field}"
+                )
+            if value > 0:
+                failed_stages.add("values")
+        for report_field, stage_name in (
+            ("source_statement_report", "stating_text"),
+            ("importer_interface_report", "importer_interface"),
+        ):
+            for record in metrics.get(report_field) or []:
+                if not isinstance(record, Mapping):
+                    raise ValueError(
+                        f"Eval-suite row {citation!r} has a malformed {report_field}"
+                    )
+                failed_stages.add(stage_name)
+        _apply_validation_stages(
+            row,
+            failed_stages,
+            compile_ran=metrics.get("compile_pass") is True,
+            validation_ran=True,
+            ci_failed=metrics.get("ci_pass") is not True,
+        )
+        if (
+            metrics.get("ci_pass") is not True
+            and result.get("require_complete_source_unit") is not True
+            and result.get("companion_tests_present") is not True
+            and row["stage_tests"] == "pass"
+        ):
+            # Outside the complete-source-unit lane a missing companion
+            # test file next to other CI findings is silent (no
+            # ``No tests found.``, no ``tests/no-suite``): the cases are
+            # not known to have run. A local record that states the
+            # companion was present removes that doubt.
+            row["stage_tests"] = "not_measured"
+        for name in report_only_stages():
+            if row[f"stage_{name}"] == "not_measured":
+                row[f"stage_{name}"] = "no_findings"
+        # A CI short circuit anywhere in the list (findings computed
+        # outside CI are appended after it) leaves every stage it
+        # prevented unmeasured; recorded failures are kept.
+        prevented: set[str] = set()
+        for message in metrics.get("ci_issues") or []:
+            prevented |= prevented_stages(str(message))
+        _unmark_prevented(row, prevented)
+        row["reviewer"] = _eval_reviewer_state(metrics, skip_reviewers=skip_reviewers)
+        row["stage_reviewer"] = {"pass": "pass", "fail": "fail"}.get(
+            row["reviewer"], "not_measured"
+        )
+        oracle = metrics.get("policyengine_pass")
+        if oracle is True:
+            row["stage_oracle"] = "pass"
+        elif oracle is False:
+            # A failure with no score is no comparison (zero comparable
+            # evidence, or the oracle could not run): not a verdict.
+            row["stage_oracle"] = (
+                "fail"
+                if metrics.get("policyengine_score") is not None
+                else "not_measured"
+            )
+        row["gate_pass"] = result_gate_pass(dict(result))
+        if result_is_non_computational(dict(result)):
+            row["outcome"] = NON_COMPUTATIONAL
+            row["non_computational"] = True
+        elif result_is_deferred_only(dict(result)):
+            row["outcome"] = DEFERRED_ONLY
+            row["deferred_module"] = True
+        elif row["gate_pass"]:
+            row["outcome"] = "gate_pass"
+        elif result.get("timed_out") is True or result.get("failure_kind") in {
+            "timeout",
+            "error",
+        }:
+            # Still a headline failure; its validation results are kept.
+            row["outcome"] = "encode_error_with_artifact"
+        else:
+            row["outcome"] = "refused"
+    row["first_failed_stage"] = _first_failed(row)
+    if extra:
+        row.update(extra)
+    return row
+
+
+def _is_listed_pattern(message: str) -> bool:
+    """Whether a listed message pattern (a step that did not run) places it."""
+    from axiom_encode.harness.encodebench_stages import _message_patterns
+
+    return any(pattern.search(message) for pattern, _s, _p in _message_patterns())
 
 
 def _eval_reviewer_state(metrics: Mapping[str, Any], *, skip_reviewers: bool) -> str:

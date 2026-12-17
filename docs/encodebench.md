@@ -53,8 +53,23 @@ Prerequisites (all local):
   --locked`) or an `axiom-encode engine-bind` receipt. When no engine pin is
   declared, resolution prefers release over debug; a debug-only build still
   binds, with an unverified-binding warning.
-- A trusted supervisor attaching the signing broker (release verification
-  reads the corpus-release public key from the broker; nothing here signs).
+- A trusted supervisor attaching a signing broker that holds the
+  `eval_ed25519` capability. `eval-suite` signs its evidence with that broker
+  (`harness/eval_evidence.py`, `isolated_eval_evidence_signer`) and also
+  reads the corpus-release public key from it. The production eval key is
+  available only in the hosted signing workflow; there is no
+  verification-only mode for `eval-suite`, and no workflow runs it today.
+
+**Where `eval-suite` can run.** Only where such a broker is attached: the
+hosted signing workflow. On an owner's machine the signing supervisor
+accepts only a root-owned runtime tree and trust-roots file, and outside the
+hosted workflow the eval signer has no production key, so a local
+`eval-suite` run cannot produce evidence that `eval-board` admits. For a
+local encoder A/B, use the local path in
+[`encodebench-encoder-track.md`](encodebench-encoder-track.md#local-ab-input-unsigned):
+the `encode` command per unit, one local A/B attempt record per attempt,
+folded with `encoder-track --input local`. Its output is labelled
+`evidence: local-unsigned`.
 - Backend CLIs logged in: `codex` (ChatGPT subscription) and `claude`
   (subscription or a lane token via `CLAUDE_CODE_OAUTH_TOKEN`). The metered
   `openai:` backend is not part of the roster and needs explicit per-run
@@ -158,7 +173,9 @@ three oracle-candidate cases) should land as one revision, as
 
 To compare two encoder versions (same model, same units), slice results by
 tag and pipeline stage, or read the landing queue's attempt records the same
-way, see [`encodebench-encoder-track.md`](encodebench-encoder-track.md).
+way, see [`encodebench-encoder-track.md`](encodebench-encoder-track.md). The
+comparison reads signed `eval-suite` outputs or, for a run on an owner's
+machine, unsigned local A/B attempt records (`--input local`).
 
 ## Relation to existing instruments
 

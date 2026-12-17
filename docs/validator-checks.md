@@ -493,8 +493,12 @@ check, so it files the refusal as `unknown-prefix` and lists it in
   `axiom-encode/check-registry/v1`: `encoder_version`, `registry_sha256` and
   every check.
 - [`src/axiom_encode/data/check_registry.json`](../src/axiom_encode/data/check_registry.json)
-  is the same document without the encoder version, committed and kept in sync
-  by `tests/test_checks.py`. Regenerate it after changing a check:
+  is the same document without the encoder version and without
+  `registry_sha256`, committed and kept in sync by `tests/test_checks.py`. The
+  file has no digest line, so two PRs that each add or change a check do not
+  conflict in it; the digest is derived from the entries
+  (`registry_digest(document["checks"])`) and the test checks that it equals
+  the code's. Regenerate the file after changing a check:
 
   ```bash
   uv run python -c 'from axiom_encode.checks import committed_registry_text; print(committed_registry_text(), end="")' > src/axiom_encode/data/check_registry.json
