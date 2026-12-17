@@ -30,7 +30,9 @@ holds:
    every translated case passes on the candidate tree, with the validation
    engine. One case that differs refuses.
 3. **Each declared pair has a witness**: a case of the old companion
-   asserts the old rule. There is no other witness: equal text of the two
+   asserts the old rule with a value (a truth value, a number or text; no
+   value, a list and a mapping prove nothing) for a period that lies in a
+   version of the old rule (a case with no period proves no date). There is no other witness: equal text of the two
    rules is not one (a name in it can be another thing on the new side),
    and a rule that is only read by an asserted rule has none (a read can be
    dead). The new name is not also an input of a new module, and no module
@@ -52,9 +54,11 @@ that are not spaces and 3 word tokens, and must be text of the new module's
 source unit from token boundary to token boundary, in one normal form
 (NFKC, no zero-width character, single spaces). A number with its sign,
 currency mark, separators, decimal part, percent sign, fraction or range is
-one token, and so is a hyphenated word. An edge between two tokens that
-both hold a digit (also over one comma), or between a number and ``%``,
-``/`` or a dash, is refused, so a number written in parts is not cut (the
+one token, and so is a hyphenated word. An edge is refused when the two
+tokens at it (also over one comma) can be parts of one number: a number
+beside ``%``, ``/`` or a dash, or digits before a group of three digits, a
+fraction or a decimal tail. A span does not begin or end with such a mark.
+Two other neighbouring numbers are two numbers, as in a table row (the
 caller passes the unit text; the record binds its digest). The lane does not judge whether the span supports
 the difference: the reviewer does. Everything in 2
 to 4 still holds, so a declared interface change that also changes a value
@@ -74,6 +78,7 @@ outcomes (the result shape of
 
 from __future__ import annotations
 
+import calendar
 import datetime
 import functools
 import math
@@ -446,6 +451,9 @@ _CLOSING: Final = frozenset(".,;:!?)]}\"'\u2019\u201d\u00bb")
 _JOINS: Final = frozenset(
     {"%", "/", "\u2044", "-", "\u2010", "\u2013", "\u2014", "\u2212"}
 )
+# What can continue the number before it: a group of three digits (a
+# thousands group), a fraction, a decimal tail.
+_CONTINUES: Final = re.compile(r"\d{3}(?!\d)|\d+[/\u2044]\d|\.\d")
 
 
 def _numeric(token: str) -> bool:
@@ -499,17 +507,27 @@ class _SourceText:
             index += step
         return self.tokens[index] if 0 <= index < len(self.tokens) else ""
 
-    def _cuts_a_number(self, inside: int, step: int) -> bool:
-        """The edge after the token ``inside`` (in direction ``step``) is
-        between two parts of one number: both sides hold a digit, also over
-        one comma, or a number meets ``%``, ``/`` or a dash."""
-        near = self._token(inside, -step)
-        far = self._token(inside + step, step)
-        return _numeric(near) and (_numeric(far) or far in _JOINS)
+    def _one_number(self, left: int, right: int) -> bool:
+        """The tokens at ``left`` and ``right`` (neighbours, also over one
+        comma) can be parts of one number: a number and a mark that joins
+        (``%``, ``/``, a dash), or digits and what can continue them (a
+        group of three digits, a fraction, a decimal tail). Any other two
+        numbers are two numbers."""
+        before = self._token(left, -1)
+        after = self._token(right, 1)
+        if before in _JOINS or after in _JOINS:
+            return _numeric(before) or _numeric(after)
+        return (
+            before[-1:].isdigit()
+            and "/" not in before
+            and "\u2044" not in before
+            and _CONTINUES.match(after) is not None
+        )
 
     def holds(self, span: str) -> bool:
         """``span`` (normal form) is text of this text from a token boundary
-        to a token boundary, and no edge cuts a number."""
+        to a token boundary, no edge cuts a number, and the span does not
+        begin or end with a mark that joins."""
         start = self.text.find(span)
         while start != -1:
             first = self.starts.get(start)
@@ -517,8 +535,10 @@ class _SourceText:
             if (
                 first is not None
                 and last is not None
-                and not self._cuts_a_number(first, -1)
-                and not self._cuts_a_number(last, 1)
+                and self.tokens[first] not in _JOINS
+                and self.tokens[last] not in _JOINS
+                and not self._one_number(first - 1, first)
+                and not self._one_number(last, last + 1)
             ):
                 return True
             start = self.text.find(span, start + 1)
@@ -617,6 +637,67 @@ def _refuse_case(label: str, companion: str, message: str) -> None:
     _refuse(CHECK_SPLIT_VALUE_PROOF, f"{label}: {message}", module=companion)
 
 
+_PERIOD: Final = re.compile(r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?")
+
+
+def _days(period: object) -> tuple[datetime.date, datetime.date] | None:
+    """The first and the last day of a case period (a year, a month, a day)."""
+    if isinstance(period, datetime.datetime):
+        return None
+    if isinstance(period, datetime.date):
+        return period, period
+    if isinstance(period, int):
+        period = str(period)
+    found = _PERIOD.fullmatch(period) if type(period) is str else None
+    if found is None:
+        return None
+    year, month, day = (int(part) if part else None for part in found.groups())
+    try:
+        if day:
+            return (datetime.date(year, month, day),) * 2
+        first = datetime.date(year, month or 1, 1)
+        last_month = month or 12
+        return first, datetime.date(
+            year, last_month, calendar.monthrange(year, last_month)[1]
+        )
+    except ValueError:
+        return None
+
+
+def _proves(value: object, period: object, rule: Mapping) -> bool:
+    """A case that asserts ``value`` for the old rule is a witness: the
+    value is a truth value, a number or text that is not empty (no value,
+    a list and a mapping prove nothing), and the whole period of the case
+    lies in one version of the rule (a case with no period proves no date).
+    """
+    if not isinstance(value, (bool, int, float, str)):
+        return False
+    if isinstance(value, str) and not value.strip():
+        return False
+    days = _days(period)
+    versions = rule.get("versions")
+    if days is None or not isinstance(versions, list):
+        return False
+    for version in versions:
+        if not isinstance(version, Mapping):
+            continue
+        dates = {
+            _DATE_ALIASES.get(key, key): version[key]
+            for key in version
+            if _DATE_ALIASES.get(key, key) in ("effective_from", "effective_to")
+        }
+        start = _days(dates.get("effective_from"))
+        end = _days(dates.get("effective_to", datetime.date.max))
+        if (
+            start is not None
+            and end is not None
+            and start[0] <= days[0]
+            and days[1] <= end[1]
+        ):
+            return True
+    return False
+
+
 def _module(raw: bytes, path: str) -> tuple[dict[str, dict], tuple[str, ...]]:
     """({rule name: rule}, input names) of one module; a name is one thing."""
     rules, inputs = content._names(raw, path)
@@ -697,7 +778,8 @@ def value_plan(
                 refuse(f"the output {ref} is not a rule of the replaced module")
             path, name = successor[symbol]
             by_module.setdefault(path, {})[f"{content.target_of(path)}#{name}"] = value
-            asserted.setdefault(symbol, []).append(key)
+            if _proves(value, case.get("period"), old_rules[symbol]):
+                asserted.setdefault(symbol, []).append(key)
         own: dict[str, list[tuple[str, object]]] = {path: [] for path in by_module}
         for ref, value in inputs.items():
             symbol = ref.removeprefix(target + "#")
@@ -743,7 +825,7 @@ def value_plan(
             _split_content_issue(
                 CHECK_SPLIT_VALUE_PROOF,
                 f"the declared pair of {old} has no witness: no case of {companion} "
-                "asserts it",
+                "asserts it with a value, for a period in a version of the rule",
                 module=replaced,
                 rule=old,
             )

@@ -370,10 +370,10 @@ def test_pair_with_the_old_formula_and_a_declared_difference_needs_a_case(on):
 def test_formula_over_a_renamed_rule_needs_a_case(on):
     # The limit reads the renamed step and has an end date.
     new_2 = module(
-        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule("gross_step", "757", kind="parameter", dtype="Money"),
         rule(
             "separate_limit",
-            "2152 + max(size - 1, 0) * added_member",
+            "2152 + max(size - 1, 0) * gross_step",
             until="2026-09-30",
             **MONEY,
         ),
@@ -981,10 +981,10 @@ TEXTS = {P2: SOURCE}
 END_SPAN = "effective October 1, 2025   through\nSeptember 30, 2026"
 # Page 2 with an end date that the old rule does not have.
 NEW_2_END = module(
-    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule("gross_step", "757", kind="parameter", dtype="Money"),
     rule(
         "separate_limit",
-        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * gross_step",
         until="2026-09-30",
         **MONEY,
     ),
@@ -992,10 +992,10 @@ NEW_2_END = module(
 )
 # Page 2 with another period on the limit.
 NEW_2_PERIOD = module(
-    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule("gross_step", "757", kind="parameter", dtype="Money"),
     rule(
         "separate_limit",
-        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * gross_step",
         **{**MONEY, "period": "Year"},
     ),
     inputs=("size",),
@@ -1072,20 +1072,20 @@ def test_declared_interface_change_that_also_changes_a_value_is_refused(on):
 
 
 NEW_2_BOTH = module(
-    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule("gross_step", "757", kind="parameter", dtype="Money"),
     rule(
         "separate_limit",
-        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * gross_step",
         until="2026-09-30",
         **{**MONEY, "period": "Year"},
     ),
     inputs=("size",),
 )
 NEW_2_UNIT = module(
-    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule("gross_step", "757", kind="parameter", dtype="Money"),
     rule(
         "separate_limit",
-        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * gross_step",
         **{**MONEY, "period": "Year", "unit": "EUR"},
     ),
     inputs=("size",),
@@ -1311,7 +1311,7 @@ def _unasserted_limit(
         inputs=p1_inputs,
     )
     new_2 = module(
-        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule("gross_step", "757", kind="parameter", dtype="Money"),
         rule("separate_limit", new_formula, until="2026-09-30", **MONEY),
         *([rule("bonus", "5", kind="parameter", dtype="Money")] if bonus else []),
         inputs=inputs,
@@ -1331,7 +1331,7 @@ def _unasserted_limit(
 
 def test_unasserted_pair_with_the_old_formula_over_successors_needs_a_case(on):
     with pytest.raises(SplitContentError, match="has no witness") as caught:
-        plan(**_unasserted_limit("2152 + added_member + net_step"))
+        plan(**_unasserted_limit("2152 + gross_step + net_step"))
     typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
 
 
@@ -1340,34 +1340,34 @@ def test_unasserted_pair_with_the_old_formula_over_successors_needs_a_case(on):
     [
         # A name that was a rule is an input of a new module now.
         {
-            "new_formula": "2152 + added_member + net_step",
+            "new_formula": "2152 + gross_step + net_step",
             "inputs": ("size", "net_step"),
         },
         {
-            "new_formula": "2152 + added_member + net_step",
-            "p1_inputs": ("size", "added_member"),
+            "new_formula": "2152 + gross_step + net_step",
+            "p1_inputs": ("size", "gross_step"),
         },
         # A name that was an input of the old module is a rule now.
         {
-            "new_formula": "2152 + added_member + net_step + added_member",
-            "old_formula": "2152 + gross_step + net_step + added_member",
+            "new_formula": "2152 + gross_step + net_step + gross_step",
+            "old_formula": "2152 + gross_step + net_step + gross_step",
         },
         {
-            "new_formula": "2152 + added_member + net_step + bonus",
+            "new_formula": "2152 + gross_step + net_step + bonus",
             "old_formula": "2152 + gross_step + net_step + bonus",
             "bonus": True,
         },
         # Not compared as text: a comment, a string literal, a path token.
         {
-            "new_formula": "2152 + added_member + net_step # note",
+            "new_formula": "2152 + gross_step + net_step # note",
             "old_formula": "2152 + gross_step + net_step # note",
         },
         {
-            "new_formula": "2152 + added_member + net_step + len('x')",
+            "new_formula": "2152 + gross_step + net_step + len('x')",
             "old_formula": "2152 + gross_step + net_step + len('x')",
         },
         {
-            "new_formula": "2152 + tables/added_member + net_step",
+            "new_formula": "2152 + tables/gross_step + net_step",
             "old_formula": "2152 + tables/gross_step + net_step",
         },
     ],
@@ -1379,10 +1379,10 @@ def test_equal_text_that_may_read_another_thing_is_no_witness(on, arguments):
 
 
 def test_pair_with_no_formula_and_no_values_has_no_definition_witness(on):
-    arguments = _unasserted_limit("2152 + added_member + net_step")
+    arguments = _unasserted_limit("2152 + gross_step + net_step")
 
     def strip(raw: bytes) -> bytes:
-        for name in (b"gross_step", b"added_member"):
+        for name in (b"gross_step", b"gross_step"):
             raw = raw.replace(
                 b'        formula: "2152 + ' + name + b' + net_step"\n', b""
             )
@@ -1516,11 +1516,6 @@ SPANS_REFUSED = {
         NOT_TEXT,
     ),
     # An edge does not cut a number that is written in parts.
-    "ends-before-a-group-of-four-digits": (
-        "the net limit is 1",
-        "the net limit is 1 3050 dollars",
-        NOT_TEXT,
-    ),
     "ends-before-a-comma-and-a-group": (
         "the net limit is 1",
         "the net limit is 1, 305 dollars",
@@ -1559,16 +1554,6 @@ SPANS_REFUSED = {
     "ends-inside-a-glued-vulgar-fraction": (
         "the interest rate is 1",
         "the interest rate is 1\u00bd percent",
-        NOT_TEXT,
-    ),
-    "ends-before-a-second-decimal-group": (
-        "the net limit is 1 305",
-        "the net limit is 1 305 50 dollars",
-        NOT_TEXT,
-    ),
-    "ends-before-a-year": (
-        "effective through September 30",
-        "effective through September 30, 2026 only",
         NOT_TEXT,
     ),
     "ends-before-a-spaced-percent-sign": (
@@ -1629,6 +1614,52 @@ SPANS_REFUSED = {
     "starts-after-a-double-quote-mark-before-a-number": (
         "5 dollars per month",
         'adjust by "5 dollars per month',
+        NOT_TEXT,
+    ),
+    "ends-before-a-group-of-other-digits": (
+        "the net limit is \u0661",
+        "the net limit is \u0661 \u0663\u0660\u0665 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-a-decimal-tail": (
+        "the net rate is 1",
+        "the net rate is 1 .5 percent",
+        NOT_TEXT,
+    ),
+    "ends-before-a-group-with-a-decimal-part": (
+        "the net limit is 1",
+        "the net limit is 1 305.50 dollars",
+        NOT_TEXT,
+    ),
+    "starts-with-a-fraction-after-an-integer": (
+        "1/2 percent of the income",
+        "the rate is 1 1/2 percent of the income",
+        NOT_TEXT,
+    ),
+    # A span does not begin or end with a mark that joins.
+    "ends-with-a-dash": (
+        "households of size 1 \u2013",
+        "households of size 1 \u2013 2 persons",
+        NOT_TEXT,
+    ),
+    "ends-with-a-dash-after-a-word": (
+        "the households of size -",
+        "the households of size - two persons",
+        NOT_TEXT,
+    ),
+    "starts-with-a-percent-sign": (
+        "% of the net income",
+        "deduct ten % of the net income",
+        NOT_TEXT,
+    ),
+    "starts-with-a-slash": (
+        "/ 2 of the shelter cost",
+        "deduct 1 / 2 of the shelter cost",
+        NOT_TEXT,
+    ),
+    "table-label-before-its-cell": (
+        "Maximum allotment for size 1",
+        "Maximum allotment for size 1 291 size 2 535",
         NOT_TEXT,
     ),
     # Refused though the two numbers are not one (stated in the document).
@@ -1737,6 +1768,63 @@ SPANS_HELD = {
         "the net limit is 1,305",
         "the net limit is 1,305",
     ),
+    "number-before-a-group-of-four-digits": (
+        "the net limit is 1",
+        "the net limit is 1 3050 dollars",
+    ),
+    "number-before-a-second-decimal-group": (
+        "the net limit is 1 305",
+        "the net limit is 1 305 50 dollars",
+    ),
+    "number-before-a-year": (
+        "effective through September 30",
+        "effective through September 30, 2026 only",
+    ),
+    # Two neighbouring numbers that are two numbers: a table row.
+    "table-row-before-the-next-row": (
+        "Net income size 1 $1,305",
+        "Net income size 1 $1,305 2 $1,763",
+    ),
+    "amount-before-a-footnote-mark": (
+        "the net limit is $1,305",
+        "the net limit is $1,305 [1] per month",
+    ),
+    "amount-before-a-spaced-footnote-number": (
+        "the net limit is $1,305",
+        "the net limit is $1,305 \u00b9 per month",
+    ),
+    "number-before-a-semicolon-and-a-number": (
+        "the net rate is 1",
+        "the net rate is 1; 305 percent",
+    ),
+    "number-before-a-sentence-end-and-a-number": (
+        "the net rate is 1",
+        "the net rate is 1.\n305 percent",
+    ),
+    "number-before-a-number-in-brackets": (
+        "the net limit is 1",
+        "the net limit is 1 (305) dollars",
+    ),
+    "number-before-a-plus-sign": (
+        "the net limit is 1",
+        "the net limit is 1 + 305 dollars",
+    ),
+    "number-before-a-times-sign": (
+        "multiply the base by 2",
+        "multiply the base by 2 x 305 members",
+    ),
+    "fraction-before-a-fraction": (
+        "the two rates are 1/2",
+        "the two rates are 1/2 3/4 of income",
+    ),
+    "vulgar-fraction-before-a-vulgar-fraction": (
+        "the two rates are \u00bd",
+        "the two rates are \u00bd \u00be of income",
+    ),
+    "percent-before-a-group": (
+        "the two rates are 10%",
+        "the two rates are 10% 305 of income",
+    ),
     "group-at-the-start-of-the-text": (
         "305 households get the limit",
         "305 households get the limit of 12",
@@ -1826,7 +1914,7 @@ def _unasserted(
     arguments = {
         "old": old_head.encode() + old.replace(line, old_body.encode()),
         "cases": (
-            f"- name: one\n  input:\n    {T}#input.size: 1\n"
+            f"- name: one\n  period: 2026-01\n  input:\n    {T}#input.size: 1\n"
             f"  output:\n    {T}#net_limit: 1305\n"
         ).encode(),
         "new": {
@@ -1860,7 +1948,8 @@ def _needs_a_case(arguments):
         (
             "gross_limit",
             "the declared pair of gross_limit has no witness: no case of "
-            f"{OLD_TEST} asserts it",
+            f"{OLD_TEST} asserts it with a value, for a period in a version of "
+            "the rule",
         )
     ]
     # The same pair with a case that asserts it is planned.
@@ -2201,3 +2290,93 @@ def test_module_with_a_rule_and_an_input_of_one_name_is_refused(on, side):
             "is not one thing",
         )
     ]
+
+
+# --- A case that proves nothing is no witness (review round 7) ------------------
+
+
+def _asserting(value="2157", period="2026-01", until=None):
+    arguments = _unasserted()
+    if until:
+        for key, path in (("old", None), ("new", P2)):
+            raw = arguments[key] if path is None else arguments[key][path]
+            line = b'        formula: "2152 + 5"\n'
+            assert raw.count(line) == 1
+            raw = raw.replace(
+                line, f"        effective_to: '{until}'\n".encode() + line
+            )
+            if path is None:
+                arguments[key] = raw
+            else:
+                arguments[key][path] = raw
+    head = "- name: two\n" + (f"  period: {period}\n" if period else "")
+    arguments["cases"] += (
+        f"{head}  input:\n    {T}#input.size: 1\n"
+        f"  output:\n    {T}#gross_limit: {value}\n"
+    ).encode()
+    return arguments
+
+
+NO_PROOF = {
+    "no-value": _asserting("null"),
+    "tilde": _asserting("~"),
+    "empty-list": _asserting("[]"),
+    "empty-mapping": _asserting("{}"),
+    "empty-text": _asserting("''"),
+    "blank-text": _asserting("'  '"),
+    "list": _asserting("[2157]"),
+    "mapping-with-a-tolerance": _asserting("{value: 2157, tolerance: 1000000}"),
+    "no-period": _asserting(period=None),
+    "period-with-no-value": _asserting(period="null"),
+    "period-before-the-version": _asserting(period="1900-01"),
+    "month-before-the-first-day": _asserting(period="2025-09"),
+    "year-that-starts-before-the-version": _asserting(period="2025"),
+    "day-before-the-version": _asserting(period="2025-09-30"),
+    "month-after-the-end": _asserting(period="2026-10", until="2026-09-30"),
+    "year-that-ends-after-the-end": _asserting(period="2026", until="2026-09-30"),
+    "month-that-ends-after-the-end": _asserting(period="2026-09", until="2026-09-15"),
+    "period-that-is-no-date": _asserting(period="2026-13"),
+    "period-in-another-form": _asserting(period="2026-Q1"),
+    "period-that-is-a-truth-value": _asserting(period="true"),
+    "period-that-is-a-time": _asserting(period="2026-01-01T00:00:00"),
+    "end-date-that-is-no-date": _asserting(until="never"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NO_PROOF))
+def test_case_that_proves_nothing_is_no_witness(on, name):
+    with pytest.raises(SplitContentError) as caught:
+        plan(**NO_PROOF[name])
+    typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
+    assert [str(issue) for issue in caught.value.issues] == [
+        f"the declared pair of gross_limit has no witness: no case of {OLD_TEST} "
+        "asserts it with a value, for a period in a version of the rule"
+    ]
+
+
+PROOF = {
+    "number": _asserting(),
+    "zero": _asserting("0"),
+    "decimal": _asserting("2157.5"),
+    "truth-value": _asserting("false"),
+    "text": _asserting("'2157'"),
+    "first-month": _asserting(period="2025-10"),
+    "first-day": _asserting(period="2025-10-01"),
+    "whole-year": _asserting(period="2026"),
+    "last-month": _asserting(period="2026-09", until="2026-09-30"),
+    "last-day": _asserting(period="2026-09-30", until="2026-09-30"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PROOF))
+def test_case_with_a_value_at_a_date_of_the_rule_is_a_witness(on, name):
+    assert plan(**PROOF[name]).witnesses == {"gross_limit": ("asserted", ("1:two",))}
+
+
+def test_one_proving_case_beside_one_that_proves_nothing_is_the_witness(on):
+    arguments = _asserting("null")
+    arguments["cases"] += (
+        f"- name: three\n  period: 2026-02\n  input:\n    {T}#input.size: 1\n"
+        f"  output:\n    {T}#gross_limit: 2157\n"
+    ).encode()
+    assert plan(**arguments).witnesses == {"gross_limit": ("asserted", ("2:three",))}

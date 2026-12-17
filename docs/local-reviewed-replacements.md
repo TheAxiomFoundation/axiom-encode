@@ -579,8 +579,12 @@ value:
   the same outcome on both trees, case by case, with no file error. One case
   that differs refuses. A case with relation tables or another key than
   `name`, `period`, `input`, `output` is not translated and refuses.
-- **Witness.** A case of the old companion asserts the old rule. There is no
-  other witness. Equal text of the two rules is not one: a name in it can be
+- **Witness.** A case of the old companion asserts the old rule. The case
+  must prove something: its expected value for the rule is a truth value, a
+  number or text (no value, a list and a mapping are no witness), and its
+  whole period lies in one version of the old rule (a case with no period,
+  or with a period before the first date or after the end date, is no
+  witness). There is no other witness. Equal text of the two rules is not one: a name in it can be
   another thing on the new side (a read rule with another definition, an
   input with another declaration, another import or module field). A rule
   that is only read by an asserted rule has no witness. A pair that no old
@@ -606,11 +610,17 @@ value:
   part, percent sign, fraction or range (`$1,305`, `.5`, `10%`, `1/2`,
   `1-2`) is one token, and so is a hyphenated word; a quote mark before a
   digit stays with the number. An edge is also refused when it cuts a number
-  that is written in parts: the token inside the edge and the token outside
-  it (over one comma) both hold a digit (`1 305`, `1, 305`, `1 1/2`,
-  `1 ½`), or a number meets `%`, `/` or a dash (`10 %`, `1 / 2`, `- 5`).
-  This also refuses some honest spans, such as `household size 1` before
-  `305 dollars` or a day before its year; choose a span that ends on a word.
+  that is written in parts. That holds only when the token outside the edge
+  can continue the number inside it (also over one comma): a group of
+  exactly three digits (`1 305`, `1, 305`), a fraction after an integer
+  (`1 1/2`, `1 ½`), a decimal tail (`1 .5`), or a number beside `%`, `/` or
+  a dash (`10 %`, `1 / 2`, `1 – 2`, `- 5`). A span does not begin or end
+  with `%`, `/` or a dash. Two other neighbouring numbers are two numbers,
+  so a table row is a span: `Net income size 1 $1,305` before `2 $1,763`,
+  and `$1,305` before a footnote mark `[1]`. A `;`, a full stop at a line
+  end, `(`, `+` and `x` between two numbers separate them. A span that ends
+  on a row label before a cell of three digits (`Maximum allotment for size
+  1` before `291`) is refused: the span must include the cell.
   Not checked, and a duty of the reviewer: a magnitude word after a number
   (`$1 million`, `5 thousand 2 hundred`), a span across two provisions, a
   span of a heading only, and a span that cuts a phrase at a stop word. The
