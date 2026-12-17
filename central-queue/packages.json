@@ -33,12 +33,16 @@
   {
    "added_at": "2026-12-17T18:42:09Z",
    "added_by": "PavelMakarchuk",
+   "assigned_to": "hua7450",
    "id": "income_tax-us-pa",
    "jurisdiction": "us-pa",
    "note": "",
+   "one_attempt": true,
    "program": "income_tax",
    "rank": 3,
    "status": "active",
+   "status_at": "2026-12-17T18:42:23Z",
+   "status_by": "PavelMakarchuk",
    "unblock": ""
   }
  ],
