@@ -1,0 +1,21 @@
+{
+  "id": "local-pa-section-307-7-39f3e383",
+  "run_id": "local-pa-section-307-7-39f3e383",
+  "citation": "us-pa/statute/act-1971-2/article-3/section-307.7",
+  "module": "us-pa/statutes/act-1971-2/article-3/section-307/7.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "issues": [
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 307.7 has no named scalar representation. `module.summary` is not consulted. First source location of 307.7: character (code point) offsets 141:146 in source.txt, us-pa/statute/act-1971-2/article-3/section-307.7 [source unit]: `(307.7 added Dec. 23, 1983, P.L.370, No.90)`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "Source numeric value 307.7 appears 1 time(s), but only 0 named scalar definition(s) with that value were found."
+  ],
+  "rules": {
+    "complete-source-unit:numeric-recall": 1,
+    "numeric-occurrence": 1
+  },
+  "error": null
+}

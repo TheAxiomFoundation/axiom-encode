@@ -1,0 +1,43 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us-pa/statute/act-1971-2/article-3/section-307.21
+    source_sha256: cb3a237c559a1bae6131c3e7f2b069044880782ef9d99eed5c6d3c4bbfff0dd6
+  summary: |-
+    Unless subject to tax under Article IV, an unincorporated entity that has a single owner shall be disregarded as an entity separate from its owner.
+inputs:
+  - name: is_unincorporated
+    entity: Business
+    dtype: Boolean
+    period: Year
+  - name: has_single_owner
+    entity: Business
+    dtype: Boolean
+    period: Year
+  - name: subject_to_tax_under_article_iv
+    entity: Business
+    dtype: Boolean
+    period: Year
+rules:
+  - name: disregarded_as_separate_from_owner
+    kind: derived
+    entity: Business
+    dtype: Judgment
+    period: Year
+    source: Act 1971-2, Article III, section 307.21
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-pa/statute/act-1971-2/article-3/section-307.21
+              excerpt: Unless subject to tax under Article IV, an unincorporated entity that has a single owner shall be disregarded as an entity separate from its owner.
+    versions:
+      - effective_from: '2001-06-22'
+        formula: |-
+          is_unincorporated
+          and has_single_owner
+          and not subject_to_tax_under_article_iv

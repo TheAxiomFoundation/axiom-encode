@@ -1,0 +1,20 @@
+- name: same_taxable_year
+  period:
+    period_kind: tax_year
+    start: '2025-01-01'
+    end: '2025-12-31'
+  input:
+    us-pa:statutes/act-1971-2/article-3/section-307/7#input.pennsylvania_s_corporation_taxable_year: 2025-01-01/2025-12-31
+    us-pa:statutes/act-1971-2/article-3/section-307/7#input.federal_income_tax_taxable_year: 2025-01-01/2025-12-31
+  output:
+    us-pa:statutes/act-1971-2/article-3/section-307/7#pennsylvania_s_corporation_taxable_year_compliant: holds
+- name: different_taxable_year
+  period:
+    period_kind: tax_year
+    start: '2025-01-01'
+    end: '2025-12-31'
+  input:
+    us-pa:statutes/act-1971-2/article-3/section-307/7#input.pennsylvania_s_corporation_taxable_year: 2025-07-01/2026-06-30
+    us-pa:statutes/act-1971-2/article-3/section-307/7#input.federal_income_tax_taxable_year: 2025-01-01/2025-12-31
+  output:
+    us-pa:statutes/act-1971-2/article-3/section-307/7#pennsylvania_s_corporation_taxable_year_compliant: not_holds

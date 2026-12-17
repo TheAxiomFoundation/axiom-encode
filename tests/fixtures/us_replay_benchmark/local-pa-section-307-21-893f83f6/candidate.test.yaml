@@ -1,0 +1,44 @@
+- name: single_owner_unincorporated_entity
+  period:
+    period_kind: tax_year
+    start: '2025-01-01'
+    end: '2025-12-31'
+  input:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.is_unincorporated: true
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.has_single_owner: true
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.subject_to_tax_under_article_iv: false
+  output:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#disregarded_as_separate_from_owner: holds
+- name: incorporated_entity
+  period:
+    period_kind: tax_year
+    start: '2025-01-01'
+    end: '2025-12-31'
+  input:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.is_unincorporated: false
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.has_single_owner: true
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.subject_to_tax_under_article_iv: false
+  output:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#disregarded_as_separate_from_owner: not_holds
+- name: entity_without_single_owner
+  period:
+    period_kind: tax_year
+    start: '2025-01-01'
+    end: '2025-12-31'
+  input:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.is_unincorporated: true
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.has_single_owner: false
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.subject_to_tax_under_article_iv: false
+  output:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#disregarded_as_separate_from_owner: not_holds
+- name: article_iv_tax_exception
+  period:
+    period_kind: tax_year
+    start: '2025-01-01'
+    end: '2025-12-31'
+  input:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.is_unincorporated: true
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.has_single_owner: true
+    us-pa:statutes/act-1971-2/article-3/section-307/21#input.subject_to_tax_under_article_iv: true
+  output:
+    us-pa:statutes/act-1971-2/article-3/section-307/21#disregarded_as_separate_from_owner: not_holds

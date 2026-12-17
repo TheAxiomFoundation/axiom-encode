@@ -1,0 +1,21 @@
+{
+  "id": "local-pa-section-307-21-893f83f6",
+  "run_id": "local-pa-section-307-21-893f83f6",
+  "citation": "us-pa/statute/act-1971-2/article-3/section-307.21",
+  "module": "us-pa/statutes/act-1971-2/article-3/section-307/21.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "issues": [
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 307.21 has no named scalar representation. `module.summary` is not consulted. First source location of 307.21: character (code point) offsets 149:155 in source.txt, us-pa/statute/act-1971-2/article-3/section-307.21 [source unit]: `(307.21 added June 22, 2001, P.L.353, No.23)`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "Source numeric value 307.21 appears 1 time(s), but only 0 named scalar definition(s) with that value were found."
+  ],
+  "rules": {
+    "complete-source-unit:numeric-recall": 1,
+    "numeric-occurrence": 1
+  },
+  "error": null
+}

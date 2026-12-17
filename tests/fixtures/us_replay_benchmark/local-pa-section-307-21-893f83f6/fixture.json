@@ -1,0 +1,35 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-pa-section-307-21-893f83f6",
+  "citation": "us-pa/statute/act-1971-2/article-3/section-307.21",
+  "module_path": "us-pa/statutes/act-1971-2/article-3/section-307/21.yaml",
+  "policy_prefix": "us-pa",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "76182602f3d82523a7ae9b62104416804824f91d",
+  "encoder_tree": "869e5bc62b20c04ca805f7531913406162d0c501",
+  "encoder_version": "0.2.2454",
+  "local_run_id": "893f83f6",
+  "source_url": "https://www.legis.state.pa.us/WU01/LI/LI/US/HTM/1971/0/0002..HTM",
+  "corpus_ref": "7822462a7bb07222decc2896a86650f1208ca354",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/local-pa-section-307-21-893f83f6/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/local-pa-section-307-21-893f83f6/candidate.test.yaml",
+    "source.txt": "tests/fixtures/local-pa-section-307-21-893f83f6/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:numeric-recall",
+    "numeric-occurrence"
+  ],
+  "files": {
+    "candidate.yaml": "7383a592a6756fd26cbfd17fbb519ac1be86e5ac5743c2daf660684a89f760dc",
+    "candidate.test.yaml": "8bc599ff63848164a4a372f1d2a9af8357e75291b5584595103563f6770aa73a",
+    "source.txt": "cb3a237c559a1bae6131c3e7f2b069044880782ef9d99eed5c6d3c4bbfff0dd6",
+    "issues.json": "57f251765fa4db428c5fe0431d70c983b980ee8829a7a986682ed86e3f5e1ead"
+  }
+}
