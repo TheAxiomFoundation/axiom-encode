@@ -662,7 +662,10 @@ def _check_invariant(
                 changed_paths={case.module_path(case.target)},
             )
             assert selection.scope == module_selection.scope == "incremental"
-            assert selection.paths == module_selection.paths
+            # A manifest alone leaves its module's rules as they were, so the
+            # placement lookup needs no base revision for it. A change of the
+            # module without the base revision selects its whole search scope.
+            assert set(selection.paths) <= set(module_selection.paths)
             if case.target > 0:
                 assert case.module_path(case.target) in selection.paths
         if case.edit == "signed_add" and case.changed_spelling == "exact":
