@@ -101,7 +101,12 @@ changed paths are relative to, and `--protected-base-tree-id` gives the Git
 
 - a tree without a tree id of 40 hexadecimal digits;
 - a directory whose Git tree id is not that id (files, executable bits and
-  symbolic links as Git stores them);
+  symbolic links as Git stores them). An entry named `.git` directly in the
+  directory is not counted, so both forms work: a tree written from the
+  objects of the revision with no `.git` (what the shared workflow writes),
+  and a checkout of the revision whose files are the committed bytes. A
+  checkout that a line-ending rule or a filter changed has another id and is
+  refused;
 - a tree that is the audited checkout, is inside it, or holds it. The head
   checkout given as its own base would make every added path "exist at the
   base";

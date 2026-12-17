@@ -326,6 +326,9 @@ def git_tree_id(tree: Path) -> str:
 
     Regular files, their executable bit and symbolic links are read as Git
     stores them. A directory that holds no file has no entry, as in Git.
+    An entry named `.git` directly in the directory is not part of the tree:
+    Git never stores one, so a checkout has the tree id of its commit when
+    its files are the committed bytes.
     """
 
     def blob(data: bytes) -> bytes:
@@ -333,11 +336,13 @@ def git_tree_id(tree: Path) -> str:
             b"blob %d\0" % len(data) + data, usedforsecurity=False
         ).digest()
 
-    def walk(directory: Path) -> bytes | None:
+    def walk(directory: Path, top: bool = False) -> bytes | None:
         entries: list[tuple[bytes, bytes, bytes, bytes]] = []
         with os.scandir(directory) as scan:
             children = list(scan)
         for child in children:
+            if top and child.name == ".git":
+                continue
             name = os.fsencode(child.name)
             mode = os.lstat(child.path).st_mode
             if stat.S_ISLNK(mode):
@@ -365,7 +370,7 @@ def git_tree_id(tree: Path) -> str:
             b"tree %d\0" % len(body) + body, usedforsecurity=False
         ).digest()
 
-    digest = walk(Path(tree))
+    digest = walk(Path(tree), True)
     if digest is None:
         digest = hashlib.sha1(b"tree 0\0", usedforsecurity=False).digest()  # noqa: S324
     return digest.hex()
