@@ -30651,11 +30651,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + "["
-                + _source_exception_effect_requirement(
-                    branch.text, source_text=source_text, start=branch.start
-                )
-                + "]: `"
+                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -45906,19 +45902,7 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-
-    def satisfies_effect(witness: _ExceptionWitness) -> bool:
-        requirement = _source_exception_effect_requirement(
-            branch.text,
-            source_text=source_text,
-            start=branch.start,
-            output_name=witness.rule_name,
-            selector_name=witness.selector_name,
-        )
-        return _exception_witness_satisfies_requirement(
-            witness, requirement, rule=principal_rules[witness.rule_name]
-        )
-
+    requirement = _source_exception_effect_requirement(branch.text)
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -45974,7 +45958,9 @@ def _exception_witnesses_for_branch(
         if (
             context is not None
             and witness.active_value == context.active_value
-            and satisfies_effect(witness)
+            and _exception_witness_satisfies_requirement(
+                witness, requirement, rule=principal_rules[witness.rule_name]
+            )
         ):
             residence_witnesses.add(witness)
     # Recognized but unresolved residence statements cannot escape through a
@@ -46064,7 +46050,11 @@ def _exception_witnesses_for_branch(
                     asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
                 )
             )
-            and satisfies_effect(witness)
+            and _exception_witness_satisfies_requirement(
+                witness,
+                requirement,
+                rule=principal_rules[witness.rule_name],
+            )
         }
     )
 
@@ -46315,107 +46305,44 @@ def _source_qualification_exception_idiom(
     )
 
 
-# Whole sentences only. A reservation is never removed from the text passed
-# to the general classifier. The two statutory frames have a lettered lead
-# and internal coordination, so they are deliberately closed forms.
-_PARAGRAPH_NUMBER = r"\([0-9]+\)"
-_BARE_PARAGRAPHS = (
-    rf"(?:paragraph {_PARAGRAPH_NUMBER}|paragraphs {_PARAGRAPH_NUMBER}"
-    rf"(?: (?:and|through) {_PARAGRAPH_NUMBER}|(?:, {_PARAGRAPH_NUMBER})+"
-    rf"(?:,? and {_PARAGRAPH_NUMBER})?))"
-)
-_DIRECTION_NOUN = (
-    r"(?!(?:if|when|no|not|never|neither|nor|none|nothing|nobody|without|"
-    r"ban(?:s|ned|ning)?|prohibit\w*|can|cannot|could|may|might|must|ought|"
-    r"shall|should|will|would)\b)[a-z]+"
-)
-_STATUTORY_LEAD = r"except as provided in subparagraphs \(b\) and \(c\), "
-_HEARING_CONDITION = r"(?:if|when) the household requests a fair hearing"
-_PLURAL_LIFT = r"subparagraphs \(a\) and \(b\) do not apply"
-
-# Each pattern owns one output and one affirmative selector. The short form
-# binds single nouns in fixed positions, never words pooled across predicates.
-_DIRECTION_SHAPES = (
-    (
-        re.compile(
-            rf"except as provided in {_BARE_PARAGRAPHS}, (?:if|when) "
-            rf"the (?P<authority>{_DIRECTION_NOUN}) approves the "
-            rf"(?P<request>{_DIRECTION_NOUN}), the {_DIRECTION_NOUN} "
-            rf"may not use the (?P<object>{_DIRECTION_NOUN})"
-        ),
-        r"\g<object>_use_prohibited",
-        r"\g<authority>_approves_\g<request>",
-        "prohibit",
-    ),
-    (
-        re.compile(
-            _STATUTORY_LEAD
-            + r"a public housing agency may not use any of the amounts allocated "
-            r"for the agency from the capital fund or operating fund for the purpose "
-            r"of constructing any public housing unit, if such construction would "
-            r"result in a net increase from the number of public housing units owned, "
-            r"assisted, or operated by the public housing agency on october 1, 1999, "
-            r"including any public housing units demolished as part of any "
-            r"revitalization effort"
-        ),
-        "new_construction_use_prohibited",
-        "construction_would_result_in_net_increase_in_units",
-        "prohibit",
-    ),
-    (
-        re.compile(
-            _STATUTORY_LEAD
-            + r"if the secretary asserts a financial claim against or establishes a "
-            r"liability amount with respect to a state agency under paragraph \(1\), "
-            r"the state may seek administrative and judicial review of the action "
-            r"pursuant to section 2023 of this title"
-        ),
-        "state_may_seek_review",
-        "secretary_asserts_financial_claim_or_establishes_liability_amount",
-        "change",
-    ),
-    (
-        re.compile(
-            rf"(?:{_HEARING_CONDITION}, {_PLURAL_LIFT}|{_PLURAL_LIFT} {_HEARING_CONDITION})"
-        ),
-        "benefit_reduction_prohibited",
-        "household_requests_fair_hearing",
-        "exclude",
-    ),
+_REFERENCE_UNIT = r"(?:(?:sub)?(?:paragraph|clause|section)|part|chapter|title)"
+_REFERENCE_LABEL = r"(?:\d+[a-z]?(?:\([a-z0-9]+\))*|(?:\([a-z0-9]+\))+)"
+_BARE_REFERENCE_LEAD = re.compile(
+    r"except as (?:otherwise )?provided (?:in|by|under) "
+    rf"{_REFERENCE_UNIT}s? {_REFERENCE_LABEL}"
+    # Consume the entire list. Never backtrack to an earlier comma if the
+    # final citation has a qualifier such as "for members".
+    rf"(?:(?:, *(?:(?:and|or) )?| (?:and|or|through) )"
+    rf"(?:{_REFERENCE_UNIT}s? )?{_REFERENCE_LABEL})*+"
+    rf"(?: of this {_REFERENCE_UNIT})? *, *",
+    flags=re.IGNORECASE,
 )
 
 
-def _source_exception_effect_requirement(
-    text: str,
-    *,
-    source_text: str = "",
-    start: int = 0,
-    output_name: str = "",
-    selector_name: str = "",
-) -> str:
-    """Classify the complete clause, keeping its original effect on any mismatch."""
+def _source_exception_effect_requirement(text: str) -> str:
+    """Classify the minimum isolated effect expressly required by one clause."""
 
     collapsed = _collapse_text(text)
-    sentence = collapsed.casefold().removesuffix(".")
-    for pattern, output, selector, effect in _DIRECTION_SHAPES:
-        match = pattern.fullmatch(sentence)
-        if match is None:
-            continue
-        # Source clauses can also split at a semicolon or a second cue.
-        # A matching fragment must not acquire a direction of its own.
-        before = source_text[:start].rstrip()
-        if before and not before.endswith((".", "!", "?")):
-            break
-        if not collapsed.endswith(".") and source_text[start + len(text) :].strip():
-            break
-        # Diagnostics have no witness. A pair has to match both names.
-        if not (output_name or selector_name) or (
-            output_name == match.expand(output)
-            and selector_name == match.expand(selector)
-        ):
-            return effect
-        break
-    return _clause_effect_requirement(collapsed)
+    requirement = _clause_effect_requirement(collapsed)
+    if requirement != "exclude":
+        return requirement
+    lead = _BARE_REFERENCE_LEAD.match(collapsed)
+    if lead is None:
+        return requirement
+    remainder = collapsed[lead.end() :]
+    if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
+        r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
+    ):
+        return requirement
+    non_conditions = _non_conditional_if_spans(remainder)
+    if any(
+        cue.group().lower() in {"if", "when"}
+        and not _inside_spans(cue.start(), non_conditions)
+        for cue in _source_exception_or_applicability_matches(remainder)
+    ) and _clause_effect_requirement(remainder) in {"change", "enable"}:
+        # A citation alone cannot select a direction. Keep both toggles valid.
+        return "change"
+    return requirement
 
 
 def _clause_effect_requirement(collapsed: str) -> str:
@@ -47906,9 +47833,6 @@ def _exception_witness_satisfies_requirement(
         )
     if requirement == "exclude":
         return effective_blocks or not witness.boolean_effect
-    if requirement == "prohibit" and witness.boolean_effect:
-        name = str(rule.get("name") or witness.rule_name) if rule else witness.rule_name
-        return not (witness.blocks and name.casefold().endswith("prohibited"))
     return True
 
 
