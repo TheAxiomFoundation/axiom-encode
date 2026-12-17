@@ -2511,6 +2511,18 @@ def main():
         help="Output the paths as a JSON array",
     )
 
+    from .validation_waiver_restate import add_restate_arguments
+
+    add_restate_arguments(
+        validation_waivers_subparsers.add_parser(
+            "restate",
+            help=(
+                "Restate fingerprints that drifted only by declared verifier "
+                "text, with a hash-equality proof for each record"
+            ),
+        )
+    )
+
     proof_validate_parser = subparsers.add_parser(
         "proof-validate",
         help="Validate explicit RuleSpec proof trees without reviewers or oracles",
@@ -6805,6 +6817,10 @@ def cmd_validation_waivers(args) -> None:
             exit_code = _cmd_validation_waivers_active_paths(args)
         elif command == "audit-costs":
             exit_code = _cmd_validation_waivers_audit_costs(args)
+        elif command == "restate":
+            from .validation_waiver_restate import run_restate
+
+            exit_code = run_restate(args)
         else:
             raise ValueError(f"unknown validation-waivers command: {command}")
     except Exception as error:
