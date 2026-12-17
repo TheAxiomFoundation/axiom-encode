@@ -275,6 +275,10 @@ One operation per changed file that has a waiver, sorted by path:
   only this: the post findings are a strict subset of the base findings. A
   person still approves two things: the rulespec pull request that carries
   the migration and its ledger, and the bump of the verifier pin.
+  The owner approved this rule on 2026-12-17, on the condition that the
+  subset proof refuses the outcome shapes above and compares the companion
+  cases. Known limit: nobody checks that a removed finding was removed for a
+  correct reason.
 - `consume`: the post fingerprint equals the pending record that the owner
   staged on the protected base in a waiver-only pull request. The entry
   becomes that record. An expired pending record is refused.
