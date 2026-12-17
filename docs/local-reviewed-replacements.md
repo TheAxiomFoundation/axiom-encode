@@ -444,20 +444,16 @@ Everything is derived from bytes. The candidate declares nothing.
   check of the signing run, as for a new module.
 - **Move map** (`manifest:reviewed-replacement/split-move-map`). Each rule of
   the replaced module has exactly one successor: the new rule of the same
-  name, or, when no new module states that name, the one new rule with an
-  equal definition (every key of the rule except name, source, summary and
-  proof, with the type of each key and scalar; nothing is normalized, so
-  `1` and `"1"` are two keys and another spelling of a date or number is
-  another definition). That is a rename, and the map records the new module
-  and the new name. A definition is compared only when every rule that its
-  formulas read is mapped, and the mapped names are substituted in formulas
-  outside string literals, so the rules that read nothing are mapped first
-  and then their readers. A table with another value at one key, another
-  type, date or formula is not equal: the old rule then has no successor and
-  is a lost rule. A new module that still uses the old name of a renamed
-  rule, under any key, refuses. The successor is one new rule for one old rule: two new rules with
-  the definition, or one new rule that two old rules could take, give no
-  derived successor. No rule name is stated by two new modules. Each input
+  name. No rename is derived. A new rule with an equal definition under
+  another name is not a successor: equal text can be another thing in
+  another module (other imports or inputs, another module field, a read
+  rule with another definition). An old rule that no new module states by
+  name is a lost rule, and the split refuses. A rename exists only as a
+  declared pair that a case of the old module proves (the value proof); the
+  admission of this slice declares none, so it admits no rename. With a
+  declared rename, a new module that still uses the old name of the renamed
+  rule, under any key, refuses, and one new rule is the successor of one
+  old rule. No rule name is stated by two new modules. Each input
   that the replaced module or a new module declares is mapped to the new
   modules that declare it (a module can read an input that it does not
   declare). A same-name successor is not
