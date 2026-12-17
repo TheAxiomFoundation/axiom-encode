@@ -39,7 +39,7 @@ the full audit.
 | companion | `<module>.test.yaml` next to an existing `rulespec/v1` module | selects the waivers that read it |
 | manifest | `.axiom/encoding-manifests/<module path>.json`, where `<module path>.yaml` is a module path and that module exists as a `rulespec/v1` file | selects exactly what a change of that module selects |
 | inert | `*.md` at the repository root or under `docs/` | selects nothing |
-| unread | a path of a class that no audit reads (see "Paths that no audit reads") | selects no atomic waiver; a YAML file selects every composition waiver |
+| unread | a path of a class that no audit reads (see "Paths that no audit reads") | if the path existed at the base: selects no atomic waiver, and a YAML file selects every composition waiver; otherwise full audit |
 | anything else | see below | full audit |
 
 A signed encoder pull request adds a module, its companion and its applied
@@ -87,7 +87,21 @@ The scope names their classes in `validation_waiver_scope.py`:
   `known-source-conflicts.yaml` and `known-missing-money-atoms.yaml`;
 - every path under the top-level trees `tests/` and `bulk/`.
 
-A changed path of such a class does not force the full audit. It is still
+A changed path of such a class does not force the full audit when the audit
+is given the base revision (`--protected-base-tree`) and the path existed
+there. An added path of such a class forces the full audit, and so does every
+path of such a class when the base revision is not given. The reason is the
+limit of the traces below: they record a file that is opened, not a test of
+whether a path exists. A path that existed before and exists now gives every
+such test its earlier answer; an added path does not.
+
+`--protected-base-tree` names a complete checkout of the revision that the
+changed paths are relative to. The audit refuses a tree whose
+`known-validation-gaps.yaml` is not, byte for byte, the `--protected-base`
+file, and a symbolic link or a non-regular file at a path it reads there. No
+workflow passes the option yet.
+
+A changed path that existed at the base is still
 matched against every waiver's read set, so a waiver whose closure names it is
 selected. A YAML file of such a class selects every composition waiver: the
 composer scans the YAML files of the whole checkout and is not traced.
@@ -109,10 +123,14 @@ Two executed traces check it:
   path of an unread class makes the record `inconclusive` and unsafe.
 
 Limits of both traces: the engine child process and the composer are not
-traced; a path that is only examined with `stat` and a directory that is only
-listed are not recorded. A listing reads names, and names change only when a
-path is added or deleted; a deleted path and a symbolic link force the full
-audit.
+traced; a path that is only examined with `stat` or tested for existence, and
+a directory that is only listed, are not recorded. A listing and an existence
+test read names and file types, and those change only when a path is added,
+deleted or replaced by another file type. The scope forces the full audit for
+each of these: an added path of an unread class, a deleted path, a symbolic
+link, and a path that is not a regular file. What stays unproven is a
+validator that reads the size or the modification time of such a path without
+opening it; no code of the validator does that today.
 
 Everything else stays unclassified. A new file at the repository root, a new
 top-level tree, the same file names inside a jurisdiction or under `docs/`, and

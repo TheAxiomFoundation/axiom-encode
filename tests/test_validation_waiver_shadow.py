@@ -1072,6 +1072,7 @@ def test_other_spellings_of_the_root_and_inputs_are_refused(
 @pytest.mark.parametrize(
     "name",
     [
+        "protected_base_tree",
         "corpus_path",
         "axiom_rules_path",
         "axiom_compose_path",

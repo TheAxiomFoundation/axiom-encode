@@ -113,6 +113,16 @@ def test_a_module_shaped_path_in_an_unread_tree_is_not_a_module(path: str):
     assert _changed_path_kind(path) == "unread"
 
 
+def _existed(path: str) -> bytes | None:
+    """Every changed path existed at the base."""
+    return b"earlier\n"
+
+
+def _select(*args, **kwargs):
+    kwargs.setdefault("base_content", _existed)
+    return select_validation_waiver_scope(*args, **kwargs)
+
+
 def _repository(root: Path) -> tuple[str, str, str]:
     atomic = "us-az/policies/des/peer.yaml"
     federal = "us/statutes/federal.yaml"
@@ -132,7 +142,7 @@ def test_unread_change_selects_no_atomic_waiver(tmp_path: Path):
         _file(root, "bulk/recipe.md"),
     }
 
-    selection = select_validation_waiver_scope(
+    selection = _select(
         [atomic, federal, composition], root=root, changed_paths=changed
     )
 
@@ -147,7 +157,7 @@ def test_unread_yaml_still_selects_every_composition(tmp_path: Path):
     pending = _file(root, "oracle-coverage-pending.yaml", "pending: []\n")
     fixture = _file(root, "tests/fixtures/case.yml", "a: 1\n")
 
-    selection = select_validation_waiver_scope(
+    selection = _select(
         [atomic, federal, composition],
         root=root,
         changed_paths={pending, fixture, _file(root, "tests/test_x.py")},
@@ -169,8 +179,8 @@ def test_train_with_the_pending_list_selects_what_its_modules_select(tmp_path: P
     waivers = [atomic, federal, composition, sibling]
     signed = _signed_change(root, "us-az/policies/des/block-7.yaml")
 
-    alone = select_validation_waiver_scope(waivers, root=root, changed_paths=signed)
-    train = select_validation_waiver_scope(
+    alone = _select(waivers, root=root, changed_paths=signed)
+    train = _select(
         waivers,
         root=root,
         changed_paths=signed
@@ -189,9 +199,7 @@ def test_an_unknown_file_beside_an_unread_one_forces_the_full_audit(tmp_path: Pa
         _file(root, "new-ledger.yaml", "a: 1\n"),
     }
 
-    selection = select_validation_waiver_scope(
-        waivers, root=root, changed_paths=changed
-    )
+    selection = _select(waivers, root=root, changed_paths=changed)
 
     assert selection.scope == "full"
     assert selection.fallback_reason == (
@@ -204,9 +212,7 @@ def test_a_deleted_unread_path_forces_the_full_audit(tmp_path: Path):
     root = tmp_path / "rulespec-us"
     waivers = list(_repository(root))
 
-    selection = select_validation_waiver_scope(
-        waivers, root=root, changed_paths={"tests/test_removed.py"}
-    )
+    selection = _select(waivers, root=root, changed_paths={"tests/test_removed.py"})
 
     assert selection.scope == "full"
     assert "could not establish changed path identity" in selection.fallback_reason
@@ -224,9 +230,7 @@ def test_an_aliased_unread_path_forces_the_full_audit(tmp_path: Path, alias: str
     else:
         os.link(target, link)
 
-    selection = select_validation_waiver_scope(
-        [atomic], root=root, changed_paths={"tests/alias.py"}
-    )
+    selection = _select([atomic], root=root, changed_paths={"tests/alias.py"})
 
     assert selection.scope == "full"
 
@@ -238,7 +242,7 @@ def test_an_unread_path_inside_an_execution_input_forces_the_full_audit(
     atomic, _federal, _composition_path = _repository(root)
     changed = _file(root, "tests/engine/bin")
 
-    selection = select_validation_waiver_scope(
+    selection = _select(
         [atomic],
         root=root,
         changed_paths={changed},
@@ -267,9 +271,7 @@ def test_an_unread_path_that_a_read_set_holds_selects_that_waiver(
 
     monkeypatch.setattr(scope._ReadSets, "reachable_keys", reachable_keys)
 
-    selection = select_validation_waiver_scope(
-        [atomic, federal], root=root, changed_paths={changed}
-    )
+    selection = _select([atomic, federal], root=root, changed_paths={changed})
 
     assert selection.scope == "incremental"
     assert selection.paths == (atomic,)
@@ -670,3 +672,265 @@ def test_the_shadow_selector_is_not_part_of_the_trace(
     assert seen["active_in_selection"] is False
     assert record["verdict"] == "agree"
     assert record["read_trace"]["unread_paths_read"] == []
+
+
+# An unread path narrows the audit only when the base revision proves that the
+# path existed. The read trace does not see an existence test, and an added
+# path changes the answer of one.
+
+
+def test_unread_change_without_a_base_revision_forces_the_full_audit(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    atomic, federal, composition = _repository(root)
+    changed = {_file(root, "oracle-coverage-pending.yaml", "pending: []\n")}
+
+    selection = select_validation_waiver_scope(
+        [atomic, federal, composition], root=root, changed_paths=changed
+    )
+
+    assert selection.scope == "full"
+    assert selection.paths == tuple(sorted([atomic, federal, composition]))
+    assert selection.fallback_reason == (
+        "path of a class that no audit reads changed, and the base revision "
+        "was not given: oracle-coverage-pending.yaml"
+    )
+
+
+@pytest.mark.parametrize("path", UNREAD)
+def test_an_added_unread_path_forces_the_full_audit(tmp_path: Path, path: str):
+    root = tmp_path / "rulespec-us"
+    atomic, federal, composition = _repository(root)
+    changed = {_file(root, path)}
+    asked: list[str] = []
+
+    def absent(relative: str) -> bytes | None:
+        asked.append(relative)
+        return None
+
+    selection = select_validation_waiver_scope(
+        [atomic, federal, composition],
+        root=root,
+        changed_paths=changed,
+        base_content=absent,
+    )
+
+    assert asked == [path]
+    assert selection.scope == "full"
+    assert selection.fallback_reason == (
+        f"path of a class that no audit reads was added: {path}"
+    )
+
+
+def test_one_added_unread_path_among_earlier_ones_forces_the_full_audit(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    atomic, federal, composition = _repository(root)
+    earlier = _file(root, "tests/earlier.py")
+    added = _file(root, "tests/new.py")
+
+    selection = select_validation_waiver_scope(
+        [atomic],
+        root=root,
+        changed_paths={earlier, added},
+        base_content=lambda path: b"x\n" if path == earlier else None,
+    )
+    only_earlier = select_validation_waiver_scope(
+        [atomic],
+        root=root,
+        changed_paths={earlier},
+        base_content=lambda path: b"x\n" if path == earlier else None,
+    )
+
+    assert selection.scope == "full"
+    assert only_earlier.scope == "incremental"
+    assert only_earlier.paths == ()
+
+
+def test_a_base_reader_that_refuses_a_path_forces_the_full_audit(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    atomic, _federal, _composition_path = _repository(root)
+    changed = {_file(root, "tests/a.py")}
+
+    def refuse(relative: str) -> bytes | None:
+        raise ValueError(f"protected base path is not a regular file: {relative}")
+
+    selection = select_validation_waiver_scope(
+        [atomic], root=root, changed_paths=changed, base_content=refuse
+    )
+
+    assert selection.scope == "full"
+    assert selection.fallback_reason == (
+        "protected base path is not a regular file: tests/a.py"
+    )
+
+
+def test_the_base_is_not_asked_about_a_module_or_a_document(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    atomic, _federal, _composition_path = _repository(root)
+    _file(root, "README.md")
+
+    def never(relative: str) -> bytes | None:
+        raise AssertionError(relative)
+
+    selection = select_validation_waiver_scope(
+        [atomic],
+        root=root,
+        changed_paths={atomic, "README.md"},
+        base_content=never,
+    )
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (atomic,)
+
+
+LEDGER = b"validate_failures: {}\n"
+
+
+def _base_tree(tmp_path: Path) -> Path:
+    tree = tmp_path / "base-tree"
+    _file(tree, "known-validation-gaps.yaml", LEDGER.decode())
+    _file(tree, "tests/a.py", "earlier\n")
+    _file(tree, "LICENSE", "text\n")
+    return tree
+
+
+def test_base_tree_reader_returns_bytes_and_none_for_an_absent_path(tmp_path: Path):
+    read = scope.protected_base_tree_reader(_base_tree(tmp_path), ledger=LEDGER)
+
+    assert read("tests/a.py") == b"earlier\n"
+    assert read("tests/absent.py") is None
+    assert read("absent/tree/file.py") is None
+    # A file at the base where the head has a directory: no such path.
+    assert read("LICENSE/inside.py") is None
+
+
+def test_base_tree_reader_refuses_a_tree_of_another_revision(tmp_path: Path):
+    tree = _base_tree(tmp_path)
+
+    with pytest.raises(ValueError, match="does not hold the protected base ledger"):
+        scope.protected_base_tree_reader(tree, ledger=b"validate_failures: {x: 1}\n")
+    (tree / "known-validation-gaps.yaml").unlink()
+    with pytest.raises(ValueError, match="does not hold the protected base ledger"):
+        scope.protected_base_tree_reader(tree, ledger=LEDGER)
+
+
+def test_base_tree_reader_refuses_links_and_other_file_types(tmp_path: Path):
+    tree = _base_tree(tmp_path)
+    (tree / "tests" / "link.py").symlink_to(tree / "tests" / "a.py")
+    (tree / "bulk").symlink_to(tree / "tests")
+    (tree / "tests" / "directory.py").mkdir()
+    read = scope.protected_base_tree_reader(tree, ledger=LEDGER)
+
+    for path in ("tests/link.py", "bulk/a.py", "tests/directory.py"):
+        with pytest.raises(ValueError, match="not a regular file"):
+            read(path)
+    for path in ("", "/etc/passwd", "tests/../LICENSE", "./LICENSE"):
+        with pytest.raises(ValueError, match="not canonical"):
+            read(path)
+
+
+def test_base_tree_reader_refuses_a_missing_or_linked_tree(tmp_path: Path):
+    tree = _base_tree(tmp_path)
+    link = tmp_path / "linked-tree"
+    link.symlink_to(tree)
+
+    for candidate in (tmp_path / "missing", link, tree / "LICENSE"):
+        with pytest.raises(ValueError, match="not a directory"):
+            scope.protected_base_tree_reader(candidate, ledger=LEDGER)
+
+
+def _incremental_audit(repo, capsys, tmp_path, *, tree):
+    changed = _file(repo.root, "tests/test_changed.py")
+    repo.changed_file.write_text(f"{changed}\n")
+    args = _audit_args(
+        repo.root, repo.base_file, repo.changed_file, repo.root / "corpus"
+    )
+    args.scope = "incremental"
+    if tree is not None:
+        args.protected_base_tree = tree
+    executed: list[str] = []
+
+    def fingerprint(paths, **kwargs):
+        executed.extend(path.as_posix() for path in paths)
+        return [
+            {
+                "path": path.as_posix(),
+                "passed": False,
+                "fingerprint": repo.waivers.entries[path.as_posix()].active.fingerprint,
+                "outcome": {},
+            }
+            for path in paths
+        ]
+
+    with (
+        patch.object(
+            cli._validation_waivers,
+            "load_validation_waivers",
+            side_effect=[repo.waivers, repo.waivers],
+        ),
+        patch.object(
+            cli._validation_waivers,
+            "protected_base_transition_issues",
+            return_value=(),
+        ),
+        patch.object(
+            cli,
+            "_fingerprint_validation_waiver_modules_parallel",
+            side_effect=fingerprint,
+        ),
+    ):
+        code = cli._cmd_validation_waivers_audit(args)
+    return code, json.loads(capsys.readouterr().out), executed
+
+
+def test_audit_command_narrows_an_unread_change_only_with_the_base_tree(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    tree = tmp_path / "base-tree"
+    _file(tree, "known-validation-gaps.yaml", audit_repo.base_file.read_text())
+    _file(tree, "tests/test_changed.py", "earlier\n")
+
+    code, report, executed = _incremental_audit(audit_repo, capsys, tmp_path, tree=tree)
+    assert code == 0
+    assert report["scope"] == "incremental"
+    assert executed == []
+
+    code, report, executed = _incremental_audit(audit_repo, capsys, tmp_path, tree=None)
+    assert code == 0
+    assert report["scope"] == "full"
+    assert executed == list(audit_repo.paths)
+
+    (tree / "tests" / "test_changed.py").unlink()
+    code, report, executed = _incremental_audit(audit_repo, capsys, tmp_path, tree=tree)
+    assert code == 0
+    assert report["scope"] == "full"
+    assert "was added: tests/test_changed.py" in report["fallback_reason"]
+    assert executed == list(audit_repo.paths)
+
+
+def test_audit_command_refuses_a_base_tree_of_another_revision(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    tree = tmp_path / "base-tree"
+    _file(tree, "known-validation-gaps.yaml", "validate_failures: {other: 1}\n")
+
+    with pytest.raises(ValueError, match="does not hold the protected base ledger"):
+        _incremental_audit(audit_repo, capsys, tmp_path, tree=tree)
+
+
+def test_an_unread_yaml_suffix_in_another_case_still_selects_a_composition(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    atomic, _federal, composition = _repository(root)
+    changed = {_file(root, "tests/fixtures/CASE.YAML", "a: 1\n")}
+
+    selection = _select([atomic, composition], root=root, changed_paths=changed)
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (composition,)

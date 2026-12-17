@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -234,6 +234,61 @@ def _changed_path_kind(path: str) -> str | None:
         # matched against every read set, and its YAML selects compositions.
         return "unread" if audit_unread_class(path) is not None else None
     return kind
+
+
+def protected_base_tree_reader(
+    tree: Path, *, ledger: bytes, waiver_path: str = DEFAULT_WAIVER_PATH
+) -> Callable[[str], bytes | None]:
+    """Return a reader of the files of the protected base revision.
+
+    ``tree`` is a complete checkout of the revision that the changed paths
+    are relative to. Its waiver ledger must be, byte for byte, the protected
+    base ledger of the audit: a tree of another revision is refused. The
+    reader returns a file's bytes, or ``None`` when the base has no such
+    path. It refuses a symbolic link and anything that is not a regular file.
+    """
+
+    tree = Path(os.path.abspath(tree))
+    if tree.is_symlink() or not tree.is_dir():
+        raise ValueError(f"protected base tree is not a directory: {tree}")
+
+    def read(relative: str) -> bytes | None:
+        parts = PurePosixPath(relative).parts
+        if (
+            not parts
+            or PurePosixPath(relative).as_posix() != relative
+            or PurePosixPath(relative).is_absolute()
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"protected base path is not canonical: {relative}")
+        current = tree
+        for index, part in enumerate(parts):
+            current = current / part
+            mode = None
+            try:
+                mode = os.lstat(current).st_mode
+            except FileNotFoundError:
+                return None
+            except NotADirectoryError:
+                return None
+            last = index == len(parts) - 1
+            if stat.S_ISLNK(mode) or not (
+                stat.S_ISREG(mode) if last else stat.S_ISDIR(mode)
+            ):
+                if not last and stat.S_ISREG(mode):
+                    # A file where the head has a directory: no such path.
+                    return None
+                raise ValueError(
+                    f"protected base path is not a regular file: {relative}"
+                )
+        return current.read_bytes()
+
+    if read(waiver_path) != ledger:
+        raise ValueError(
+            "protected base tree does not hold the protected base ledger: "
+            f"{waiver_path}"
+        )
+    return read
 
 
 def _require_plain_changed_path(root: Path, relative: str) -> None:
@@ -845,7 +900,7 @@ def _waiver_selection_reasons(
             # No traced audit reads this path. The composer is not traced and
             # scans the YAML files of the whole checkout, so a composition
             # keeps the conservative answer for a YAML file.
-            if composition and PurePosixPath(matched).suffix in _YAML_SUFFIXES:
+            if composition and PurePosixPath(matched).suffix.lower() in _YAML_SUFFIXES:
                 selected_reasons.append(f"composition scans changed YAML file: {label}")
         elif composition and not module_changed:
             # Only a companion can reach this point. A program scan can read
@@ -865,8 +920,15 @@ def select_validation_waiver_scope(
     changed_paths: set[str],
     rulespec_dependency_roots: Sequence[Path] = (),
     shared_execution_inputs: Sequence[Path] = (),
+    base_content: Callable[[str], bytes | None] | None = None,
 ) -> WaiverAuditScope:
     """Select only when every changed path has a proven dependency class.
+
+    ``base_content`` returns the bytes that a repository path had at the
+    revision the changed paths are relative to, or ``None`` when the path did
+    not exist there. A path of an unread class narrows the audit only when
+    this proves that the path existed at the base: validation can test whether
+    a path exists without opening it, and an added path changes that answer.
 
     ``paths`` may be one partition of the ledger: each waiver is decided from
     its own read set and the changed paths, never from another waiver, so a
@@ -940,6 +1002,19 @@ def select_validation_waiver_scope(
                 # A deleted path no longer proves which physical file its
                 # spelling denoted. Its old aliases may affect any waiver.
                 return full(f"could not establish changed path identity: {changed}")
+            if kind == "unread":
+                # No audit opens this path, but the read trace does not see
+                # an existence test. Only a path that existed before and
+                # exists now gives every such test its earlier answer.
+                if base_content is None:
+                    return full(
+                        "path of a class that no audit reads changed, and the "
+                        f"base revision was not given: {changed}"
+                    )
+                if base_content(changed) is None:
+                    return full(
+                        f"path of a class that no audit reads was added: {changed}"
+                    )
             if kind in {"companion", "manifest"}:
                 _require_plain_changed_path(root, module_relative)
                 if not (root / module_relative).is_file():

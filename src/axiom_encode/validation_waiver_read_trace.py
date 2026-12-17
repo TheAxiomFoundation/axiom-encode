@@ -11,10 +11,12 @@ The trace is report-only. It is active only when the audit was asked for the
 incremental shadow record. It never changes what a module computes.
 
 Limits: the engine child process and the composer are not traced. A path that
-is only examined with `stat`, and a directory that is only listed, are not
-recorded: checkout admission lists every directory of the checkout, and a
-listing reads names, which change only when a path is added or deleted. The
-scope forces the full audit for a deleted path and for a symbolic link.
+is only examined with `stat` or tested for existence, and a directory that is
+only listed, are not recorded: checkout admission lists every directory of the
+checkout. A listing and an existence test read names and file types, which
+change only when a path is added, deleted or replaced by another file type.
+The scope forces the full audit for an added path of an unread class, for a
+deleted path, for a symbolic link and for a path that is not a regular file.
 """
 
 from __future__ import annotations
