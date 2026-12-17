@@ -21,6 +21,7 @@ from hypothesis import strategies as st
 
 import axiom_encode.cli as cli
 from axiom_encode import __version__
+from axiom_encode.corpus_resolver import CorpusResolutionError
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA,
@@ -1685,6 +1686,106 @@ def test_signed_v3_migration_compares_the_whole_static_ci_stage(
     )
 
 
+EXCEPTION_BODY = "A person is eligible unless the person is excluded.\n"
+V3_EXCEPTION = """    corpus_citation_paths:
+      - us/statute/26/1
+      - us/statute/26/2
+rules:
+  - name: person_is_eligible
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Year
+    source: 26 USC 1
+    metadata:
+      proof:
+        atoms:
+          - source:
+              corpus_citation_path: us/statute/26/1
+    versions:
+      - effective_from: '2025-01-01'
+        formula: not person_exclusion_applies
+"""
+V3_COMPANION = V3_MODULE.removesuffix(".yaml") + ".test.yaml"
+POSITIVE_CASE = """- name: eligible
+  period: 2025
+  input:
+    us:statutes/26/30#input.person_exclusion_applies: false
+  output:
+    us:statutes/26/30#person_is_eligible: holds
+"""
+EXCEPTION_FINDING = "Exception test coverage missing: `person_is_eligible`"
+
+
+def _exception_checkout(checkout, tmp_path, monkeypatch):
+    (checkout.repo / V3_COMPANION).write_text(POSITIVE_CASE)
+    release = _bind_test_corpus_release(
+        checkout.repo, tmp_path / "corpus-2", body=EXCEPTION_BODY
+    )
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: release)
+    v3_checkout(checkout, V3_EXCEPTION)
+    _plural_owner(checkout, monkeypatch)
+    return release
+
+
+def test_signed_v3_migration_refuses_a_module_that_gains_a_companion_case_finding(
+    checkout, tmp_path, monkeypatch
+):
+    """The known-bad module of review round 3: a check of the companion cases.
+
+    The rule negates an exception that the text of the first listed unit
+    states ("unless"), and the companion file has one positive case. The
+    exception coverage check reads the module source text, which a plural
+    list does not give: silent on the base bytes, one finding on the migrated
+    bytes. ``validate`` runs that check only when the module compiles; the
+    comparison has no artifact and must run it all the same.
+    """
+
+    from axiom_encode.harness import validator_pipeline
+
+    release = _exception_checkout(checkout, tmp_path, monkeypatch)
+    base = cli.static_ci_findings(
+        checkout.repo / V3_MODULE,
+        policy_repo_path=checkout.repo / "us",
+        local_corpus_release=release,
+    )
+    assert not any(EXCEPTION_FINDING in item["message"] for item in base)
+    seen = _spy_on_the_comparison(monkeypatch)
+    monkeypatch.setattr(
+        validator_pipeline,
+        "run_rulespec_compile",
+        raising(AssertionError("the comparison must not run the rules engine")),
+    )
+    before = repository_bytes(checkout.repo)
+    with pytest.raises(SystemExit) as refusal:
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    message = str(refusal.value)
+    assert V3_MODULE + ": the migration changes the module's validator findings" in (
+        message
+    )
+    assert "1 gained, 0 gone" in message and "checks: untyped" in message
+    assert EXCEPTION_FINDING + " negates `person_exclusion_applies`" in message
+    assert seen["refusal"] in message and "report" not in seen
+    assert repository_bytes(checkout.repo) == before
+
+
+def test_validate_runs_no_companion_case_check_without_a_compiled_artifact():
+    """Only the comparison runs the case checks with no artifact.
+
+    In ``validate`` a module that does not compile is blocked by the compile
+    finding, and its cases are checked when it compiles.
+    """
+
+    from axiom_encode.harness import validator_pipeline
+
+    assert (
+        validator_pipeline.ValidatorPipeline._uncompiled_companion_test_payload_issues(
+            object(), "", [{}], rules_file=Path("x.yaml"), strict_layout_checks=True
+        )
+        == []
+    )
+
+
 def test_static_ci_findings_raise_when_the_stage_does_not_run(checkout):
     """A module that the stage cannot read is an error, never a clean list."""
 
@@ -1697,12 +1798,17 @@ def test_static_ci_findings_raise_when_the_stage_does_not_run(checkout):
         cli.static_ci_findings(
             broken, policy_repo_path=checkout.repo / "us", local_corpus_release=release
         )
-    with pytest.raises(Exception, match="LocalCorpusRelease"):
-        cli.static_ci_findings(
-            checkout.repo / PRIMARY,
-            policy_repo_path=checkout.repo / "us",
-            local_corpus_release=None,
-        )
+    # The release is checked before any work: a path or a mapping is refused.
+    for not_a_release in (None, checkout.args.corpus_path, {"name": "release"}):
+        with pytest.raises(
+            CorpusResolutionError,
+            match="^static CI findings require a bound LocalCorpusRelease$",
+        ):
+            cli.static_ci_findings(
+                checkout.repo / PRIMARY,
+                policy_repo_path=checkout.repo / "us",
+                local_corpus_release=not_a_release,
+            )
     findings = cli.static_ci_findings(
         checkout.repo / PRIMARY,
         policy_repo_path=checkout.repo / "us",
@@ -1714,6 +1820,186 @@ def test_static_ci_findings_raise_when_the_stage_does_not_run(checkout):
     )
     # The stand-in compile finding is not a finding of the module.
     assert not any("rules engine" in item["message"] for item in findings)
+
+
+def test_static_ci_findings_keep_every_kind_of_finding_and_its_typed_fields(
+    checkout, monkeypatch
+):
+    """Each list of the stage's result is in the findings, with its fields."""
+
+    from axiom_encode.checks import IssueSubject, ValidationIssue
+    from axiom_encode.harness import validator_pipeline as vp
+
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+    stand_in = vp._rules_engine_compile_failed_issue(vp._STATIC_CI_NO_ENGINE, PRIMARY)
+    typed = ValidationIssue(
+        "Rule `rate` cites a unit that the release does not hold.",
+        check=vp.CHECK_RULES_ENGINE_COMPILE_CRASHED,
+        subject=IssueSubject(module=PRIMARY, line=7),
+        expected="a unit of the release",
+        found="none",
+    )
+    advisory = ValidationIssue(
+        "Rule `rate` could quote its text.",
+        check=vp.CHECK_RULES_ENGINE_COMPILE_CRASHED,
+        subject=IssueSubject(module=PRIMARY, line=9),
+        expected="an excerpt",
+        found="none",
+    )
+    statement = {
+        "check": "proof:source-evidence/excerpt-required",
+        "subject": {"rule": "rate"},
+        "expected": "verbatim excerpt of the module unit",
+        "message": "Rule `rate` quotes no text. ",
+        "message_sha256": "abc123",
+    }
+    interface = {
+        "check": "import:interface/changed",
+        "subject": {"rule": "other"},
+        "expected": "one interface",
+        "message": "Importer reads `rate`.",
+    }
+    details = {
+        "source_statement_report": [statement],
+        "importer_interface_report": [interface, ["not", "a", "record"]],
+        "source_statement_report_truncated": {"kept": 1, "total": 3},
+        "source_statement_report_error": "report stopped",
+    }
+
+    def result(*_):
+        return vp.ValidationResult(
+            validator_name="ci",
+            passed=False,
+            issues=[stand_in, typed, "An untyped finding."],
+            details=details,
+            advisory_issues=[advisory],
+        )
+
+    monkeypatch.setattr(vp._StaticCiPipeline, "_run_ci", result)
+    findings = cli.static_ci_findings(
+        checkout.repo / PRIMARY,
+        policy_repo_path=checkout.repo / "us",
+        local_corpus_release=release,
+    )
+    subject = {"module": PRIMARY, "line": 7}
+    assert typed.subject.to_dict() == subject
+    assert findings == [
+        {
+            "mode": "blocking",
+            "check": vp.CHECK_RULES_ENGINE_COMPILE_CRASHED.id,
+            "subject": subject,
+            "expected": "a unit of the release",
+            "message": str(typed),
+        },
+        {
+            "mode": "blocking",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": "An untyped finding.",
+        },
+        {
+            "mode": "advisory",
+            "check": vp.CHECK_RULES_ENGINE_COMPILE_CRASHED.id,
+            "subject": {"module": PRIMARY, "line": 9},
+            "expected": "an excerpt",
+            "message": str(advisory),
+        },
+        {
+            "mode": "report",
+            "check": "proof:source-evidence/excerpt-required",
+            "subject": {"rule": "rate"},
+            "expected": "verbatim excerpt of the module unit",
+            "message": "Rule `rate` quotes no text. abc123",
+        },
+        {
+            "mode": "report",
+            "check": "import:interface/changed",
+            "subject": {"rule": "other"},
+            "expected": "one interface",
+            "message": "Importer reads `rate`.",
+        },
+        {
+            "mode": "report",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": '["not", "a", "record"]',
+        },
+        {
+            "mode": "report",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": 'source_statement_report_truncated: {"kept": 1, "total": 3}',
+        },
+        {
+            "mode": "report",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": 'source_statement_report_error: "report stopped"',
+        },
+    ]
+    # Each kind is a finding of the comparison: gained, it refuses the plan.
+    from axiom_encode.retired_source_metadata import finding_changes
+
+    for index in range(len(findings)):
+        gained, removed = finding_changes(
+            findings[:index] + findings[index + 1 :], findings
+        )
+        assert [item["message"] for item in gained] == [findings[index]["message"]]
+        assert removed == []
+
+
+def test_the_scratch_root_is_cut_from_every_finding_message(checkout, monkeypatch):
+    """Two copies of the checkout must give one message for one finding."""
+
+    from axiom_encode.retired_source_metadata import build_migration, load_plan_bytes
+
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+    commit, tree = cli._rulespec_migration_base_identity(checkout.repo)
+    migration = build_migration(
+        load_plan_bytes(checkout.args.plan.read_bytes()),
+        base_tree=tree,
+        base_files=cli._retired_source_metadata_base_files(checkout.repo, commit),
+    )
+    seen = []
+
+    def fake(module, *, policy_repo_path, local_corpus_release):
+        seen.append((module, policy_repo_path))
+        assert local_corpus_release is release
+        return [
+            {
+                "mode": "blocking",
+                "check": None,
+                "subject": {},
+                "expected": None,
+                "message": f"{module} does not parse (root {policy_repo_path}).",
+            }
+        ]
+
+    monkeypatch.setattr(cli, "static_ci_findings", fake)
+    with cli._retired_source_metadata_finding_trees(
+        checkout.repo, migration, release
+    ) as findings:
+        before, after = findings(PRIMARY, "before"), findings(PRIMARY, "after")
+        roots = [module.parents[len(Path(PRIMARY).parts) - 1] for module, _ in seen]
+        assert roots[0] != roots[1] and all(root.is_dir() for root in roots)
+        assert (roots[1] / PRIMARY).read_bytes() != (
+            checkout.repo / PRIMARY
+        ).read_bytes()
+        assert (roots[0] / PRIMARY).read_bytes() == (
+            checkout.repo / PRIMARY
+        ).read_bytes()
+    assert before == after
+    assert [item["message"] for item in before] == [
+        f"<checkout>/{PRIMARY} does not parse (root <checkout>/us)."
+    ]
 
 
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "plan-v1"])

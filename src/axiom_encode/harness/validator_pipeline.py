@@ -41741,6 +41741,23 @@ class ValidatorPipeline:
         issues.extend(find_zero_branch_test_coverage_issues(content, payload))
         return issues
 
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        """Companion-case checks of a module that has no compiled artifact.
+
+        ``validate`` runs none: the compile failure already blocks the module,
+        and the cases are checked when it compiles. The static CI comparison
+        replaces this, because it never has an artifact.
+        """
+
+        return []
+
     def _rulespec_companion_input_entities(
         self,
         rules_file: Path,
@@ -42233,6 +42250,15 @@ class ValidatorPipeline:
                             if observed_suite is not None:
                                 observed_suite.finish(case_issues)
                             issues.extend(case_issues)
+                elif isinstance(payload, list):
+                    issues.extend(
+                        self._uncompiled_companion_test_payload_issues(
+                            content,
+                            payload,
+                            rules_file=rules_file,
+                            strict_layout_checks=strict_layout_checks,
+                        )
+                    )
         elif not issues and not self._is_nonassertable_rulespec_artifact(rules_file):
             issues.append("No tests found.")
 
@@ -49460,9 +49486,11 @@ class _StaticCiPipeline(ValidatorPipeline):
 
     ``_run_rulespec_ci_impl`` stays the one list of CI checks: this class only
     replaces the compile call with a fixed refusal and takes no execution
-    snapshot. With no compiled artifact the companion tests are not executed.
-    Every check of the stage that reads the module, its source text, its
-    proofs or its imports runs as it does in ``validate``.
+    snapshot. With no compiled artifact the companion tests are not executed;
+    the static checks of the companion cases, which ``validate`` runs before
+    it executes them, run here on the cases as written. Every check of the
+    stage that reads the module, its source text, its proofs or its imports
+    runs as it does in ``validate``.
     """
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
@@ -49474,6 +49502,25 @@ class _StaticCiPipeline(ValidatorPipeline):
         output_path: Path,
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
         return subprocess.CompletedProcess([], 1, "", _STATIC_CI_NO_ENGINE), None
+
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        # These checks read the module and its source text beside the cases
+        # (exception coverage, zero branches, derived outputs), so one primary
+        # can change their result. No case is executed: with no artifact the
+        # input-assignment check takes its conservative static form.
+        return self._companion_test_payload_issues(
+            content,
+            payload,
+            rules_file=rules_file,
+            strict_layout_checks=strict_layout_checks,
+        )
 
 
 def static_ci_findings(
@@ -49489,8 +49536,9 @@ def static_ci_findings(
     record, in the order the stage gives them: ``mode`` (``blocking``,
     ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
     for an untyped issue), ``subject`` and ``expected`` (the typed fields that
-    a fingerprint is made of) and ``message``. The compile finding and the
-    findings of executed companion tests are not in the list: this function
+    a fingerprint is made of) and ``message``. The static checks of the
+    companion cases are in the list. The compile finding and the findings of
+    executed companion tests are not: this function
     runs no engine, no oracle and no model.
 
     An error of the stage is raised, never turned into a finding, so a caller
