@@ -68,6 +68,7 @@
     "convention:nonnegative-floor/income-base-demanded": "structure",
     "convention:nonnegative-floor/taxable-income-demanded": "structure",
     "deferred-outputs/target-not-absolute": "structure",
+    "guard:owner/legacy-v1-shape": "out_of_encoder",
     "guard:owner/old-layout": "out_of_encoder",
     "guard:owner/rollback": "out_of_encoder",
     "guard:owner/single-signed": "out_of_encoder",
