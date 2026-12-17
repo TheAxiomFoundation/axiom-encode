@@ -403,24 +403,6 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
             )
 
     edits: list[_Edit] = []
-    # A matching, already supplied digest can still look numeric to the
-    # admission reader. Use the same quoting rule as a freshly inserted pin.
-    if (
-        pin_entry is not None
-        and pin_entry[1].style is None
-        and text[pin_entry[1].start_mark.index : pin_entry[1].end_mark.index] == pin
-    ):
-        rendered = _render_scalar(pin)
-        if rendered != pin:
-            scalar = pin_entry[1]
-            edits.append(
-                _Edit(
-                    "quote_source_sha256",
-                    scalar.start_mark.index,
-                    scalar.end_mark.index,
-                    rendered,
-                )
-            )
     if path_entry is not None:
         path_key, path_value = path_entry
         label = f"module.{_BLOCK}.{_PATH_KEY}"
@@ -475,7 +457,7 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
     if pin_entry is None:
         inserted += f"{block_indent}{pin_line}{newline}"
         name += f"+{_PIN_KEY}"
-    return [*edits, _Edit(name, position, position, inserted)]
+    return [_Edit(name, position, position, inserted)]
 
 
 def _expected_document(text: str, requested: str, pin: str) -> object:

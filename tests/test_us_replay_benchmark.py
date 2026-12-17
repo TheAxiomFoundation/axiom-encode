@@ -120,7 +120,9 @@ LEAF_ROMAN_FIXTURE_ALLOWANCE = 64 * 1024
 # condition has its own one-block allowance; the shared budget is full.
 COUNTERFACTUAL_IF_FIXTURE = "local-poms-si-00520-011-b10-counterfactual-if-20261215"
 COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE = 64 * 1024
-# The public local-ut-earned-income-credit-e551d1f4 diagnostic has a separate 64 KiB cap.
+# The first-line entry of a US manual section page that numeric recall refused.
+SECTION_ENTRY_FIXTURE = "local-us-ar-snap-manual-page-412-section-entry-20261217"
+SECTION_ENTRY_FIXTURE_ALLOWANCE = 64 * 1024
 UT_EARNED_CREDIT_FIXTURE = "local-ut-earned-income-credit-e551d1f4"
 UT_EARNED_CREDIT_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
@@ -131,9 +133,10 @@ MAX_FIXTURE_BYTES = (
     + SCHEDULE_N_FIXTURE_ALLOWANCE
     + FLAT_ROMAN_FIXTURE_ALLOWANCE
     + USC_1396A_XX_FIXTURE_ALLOWANCE
+    + UT_EARNED_CREDIT_FIXTURE_ALLOWANCE
     + LEAF_ROMAN_FIXTURE_ALLOWANCE
     + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
-    + UT_EARNED_CREDIT_FIXTURE_ALLOWANCE
+    + SECTION_ENTRY_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -400,6 +403,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE == (
         (counterfactual_if_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    section_entry_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / SECTION_ENTRY_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < section_entry_bytes <= SECTION_ENTRY_FIXTURE_ALLOWANCE
+    assert SECTION_ENTRY_FIXTURE_ALLOWANCE == (
+        (section_entry_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -408,9 +420,10 @@ def test_fixtures_carry_provenance_and_stay_small():
         - schedule_n_bytes
         - flat_roman_bytes
         - usc_1396a_xx_bytes
-        - leaf_roman_bytes
         - ut_earned_credit_bytes
+        - leaf_roman_bytes
         - counterfactual_if_bytes
+        - section_entry_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
