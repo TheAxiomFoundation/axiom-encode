@@ -474,6 +474,18 @@ temporary file created exclusively in the same directory, then renamed. When
 the write fails, a record of this schema left at the path by an earlier run
 is removed, and no other file. A workflow should still use a fresh path per
 run, for example under `$RUNNER_TEMP`.
+The selection of the shadow runs after the audit, in a child process, with a
+hard deadline (`--incremental-shadow-deadline-seconds`, default 120, at most
+600). An exit request, a crash or exhausted memory ends only the child, and a
+child that still runs at the deadline is killed; each gives an `inconclusive`
+record. The rest of the shadow contains every failure except a keyboard
+interrupt. So the shadow cannot change the audit's exit code, and it adds at
+most the deadline to the audit's time. The read trace is a second cost: with
+the shadow on, every file open of the audit and of its workers also resolves
+the path (about 60 microseconds for one open, measured on one machine). No
+hosted timing exists yet; `selection_seconds` in the record gives the first
+number, and the trace cost needs a comparison of leg times.
+
 `--incremental-shadow-summary` requires `--incremental-shadow-report` and a
 different file (by identity when both exist, otherwise by resolved path
 without case).
