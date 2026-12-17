@@ -1,3 +1,7 @@
+## 0.2.2457
+
+- Migrate plural citation lists with the decided shape (plan schema v3) (#2594)
+
 ## 0.2.2456
 
 - Read a person noun qualified by the unit as no unit subject (#2621)
