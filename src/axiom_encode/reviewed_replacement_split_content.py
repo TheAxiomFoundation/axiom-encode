@@ -680,6 +680,22 @@ def move_map_sha256(record: Mapping) -> str:
 def derive_move_map(replaced: str, old_raw: bytes, new: Mapping[str, bytes]) -> MoveMap:
     """The move map of a split, or refuse with every lost and doubled rule."""
     _require_enabled()
+    return _derive_move_map(replaced, old_raw, new, {})
+
+
+def _derive_move_map(
+    replaced: str,
+    old_raw: bytes,
+    new: Mapping[str, bytes],
+    declared_pairs: Mapping[str, tuple[str, str]],
+) -> MoveMap:
+    """``derive_move_map`` with successors that are declared, not derived.
+
+    ``declared_pairs`` maps an old rule to (new module, new name). Only the
+    value proof passes one: it checks
+    each pair first, and a map with a declared pair admits nothing until the
+    values are proven. Every other caller passes none.
+    """
     _require_files({replaced: old_raw} if isinstance(replaced, str) else None, new)
     if not all(
         path.startswith(split.child_prefix(replaced))
@@ -732,10 +748,17 @@ def derive_move_map(replaced: str, old_raw: bytes, new: Mapping[str, bytes]) -> 
     successor: dict[str, tuple[str, str]] = {
         name: (stated[name][0], name) for name in old_rules if name in stated
     }
+    for name in sorted(declared_pairs):
+        # Checked by the caller: an old rule with no same-name successor and
+        # a new rule that is not the same-name successor of an old rule.
+        if name in successor or declared_pairs[name] not in free:
+            _malformed()
+        successor[name] = declared_pairs[name]
+        del free[declared_pairs[name]]
     wanted = {
         name: _definition(old_rules[name], f"{replaced}#{name}", {})
         for name in old_rules
-        if name not in stated
+        if name not in successor
     }
     # A definition is compared only when each rule that it reads is mapped:
     # an old rule reads old rules, a new rule reads new rules, and a name

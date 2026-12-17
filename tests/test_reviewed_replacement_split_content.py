@@ -375,6 +375,11 @@ def test_nothing_imports_the_module():
     for path in [*(root / "src").rglob("*.py"), *(root / "scripts").rglob("*.py")]:
         if path.name == name + ".py":
             continue
+        if path.name == "reviewed_replacement_split_value.py":
+            # The inactive value proof. Each of its public entry points
+            # refuses first unless both switches are on
+            # (tests/test_reviewed_replacement_split_value.py).
+            continue
         text = path.read_text()
         if path == root / "src" / "axiom_encode" / "checks.py":
             # The check registry loads every module that declares a check.

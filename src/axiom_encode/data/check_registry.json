@@ -1588,6 +1588,18 @@
     {
       "category": "manifest:reviewed-replacement",
       "cause": "encoder_output",
+      "fix": "Declare only a pair whose rules differ in the shape of the formula or of the values. A change of interface or of dates is a behaviour change and is declared as one.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/split-declared-pair",
+      "requires": "Each declared pair names an old rule with no same-name successor and one rule of one new module, the pairs are one to one, and both rules have an equal interface and equal version dates.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_split_value.py:value_plan",
+      "title": "A declared rename pair of a split cannot be compared",
+      "why": "A re-encode writes a rule in another shape. Its successor is not derived, so it is declared, and a declared pair is trusted only as far as the old module's cases and the importers' tests give the same values on both trees."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
       "fix": "Encode the missing paragraph, or keep the replaced module until every rule has a new module; state each rule in one module only.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/split-move-map",
@@ -1644,6 +1656,18 @@
       "site": "axiom_encode/reviewed_replacement_split_content.py:source_pins",
       "title": "A module of a split is not bound to a paragraph of the replaced unit",
       "why": "A split deletes signed rules from main and lands their replacements under one signature. What moves where must follow from the bytes, so that no rule is lost, doubled or re-pointed by a claim of the candidate."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Encode the new module so that it gives the old module's values on the old module's cases, or declare the difference as a behaviour change.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/split-value-proof",
+      "requires": "Every case of the old module's companion test passes on the base tree and, translated by the move map, on the candidate tree; each declared pair is reached by a case; and every importer's test gives the same outcome on both trees.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_split_value.py:value_proof_issues",
+      "title": "A declared rename pair of a split is not proven by value",
+      "why": "A re-encode writes a rule in another shape. Its successor is not derived, so it is declared, and a declared pair is trusted only as far as the old module's cases and the importers' tests give the same values on both trees."
     },
     {
       "category": "manifest:reviewed-replacement",

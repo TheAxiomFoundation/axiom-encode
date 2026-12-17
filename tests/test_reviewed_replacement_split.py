@@ -231,13 +231,17 @@ def test_nothing_imports_the_module():
         if path.name == "reviewed_replacement_split.py":
             continue
         text = path.read_text()
-        if path.name == "reviewed_replacement_split_content.py":
-            # The inactive content slice. Each of its public entry points
+        if path.name in (
+            "reviewed_replacement_split_content.py",
+            "reviewed_replacement_split_value.py",
+        ):
+            # The inactive content slices. Each of their public entry points
             # refuses first unless ``enabled()`` here is true
             # (tests/test_reviewed_replacement_split_content.py).
             continue
-        # The content module's name contains this module's name.
+        # The names of the content modules contain this module's name.
         text = text.replace("reviewed_replacement_split_content", "")
+        text = text.replace("reviewed_replacement_split_value", "")
         if path == root / "src" / "axiom_encode" / "checks.py":
             # The check registry loads every module that declares a check.
             assert text.count("reviewed_replacement_split") == 1

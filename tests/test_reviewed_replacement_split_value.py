@@ -1,0 +1,701 @@
+"""Proof by value for a declared rename pair of a reviewed replacement split.
+
+The module is inactive. Tests turn both switches on only through the ``on``
+fixture; everything else runs with the shipped values. No test runs an
+engine: the module is pure, and the outcomes of the runs are its input.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from axiom_encode import reviewed_replacement_admission as rra
+from axiom_encode import reviewed_replacement_split as split
+from axiom_encode import reviewed_replacement_split_content as content
+from axiom_encode import reviewed_replacement_split_value as value
+from axiom_encode.checks import ValidationIssue, load_checks
+from axiom_encode.harness.encodebench_stages import stage_for_check
+from axiom_encode.reviewed_replacement_split_content import (
+    CHECK_SPLIT_ADMISSION,
+    CHECK_SPLIT_MOVE_MAP,
+    SplitContentError,
+)
+from axiom_encode.reviewed_replacement_split_value import (
+    CHECK_SPLIT_DECLARED_PAIR,
+    CHECK_SPLIT_VALUE_PROOF,
+)
+
+OLD = "us/policies/usda/snap/standards.yaml"
+OLD_TEST = "us/policies/usda/snap/standards.test.yaml"
+P1 = "us/policies/usda/snap/standards/page-1.yaml"
+P2 = "us/policies/usda/snap/standards/page-2.yaml"
+T = "us:policies/usda/snap/standards"
+IMPORTER = "us/regulations/7-cfr/273/9.yaml"
+
+
+def rule(name, formula, *, kind="derived", until=None, **keys) -> str:
+    lines = [f"  - name: {name}", f"    kind: {kind}"]
+    lines += [f"    {key}: {item}" for key, item in keys.items()]
+    lines += ["    versions:", "      - effective_from: '2025-10-01'"]
+    if until:
+        lines.append(f"        effective_until: '{until}'")
+    lines.append(f"        formula: {json.dumps(formula)}")
+    return "\n".join(lines)
+
+
+def module(*rules: str, inputs=()) -> bytes:
+    lines = ["format: rulespec/v1", "rules:", *rules]
+    if inputs:
+        lines.append("inputs:")
+        for name in inputs:
+            lines += [f"  - name: {name}", "    dtype: Count"]
+    return ("\n".join(lines) + "\n").encode()
+
+
+MONEY = {"entity": "Household", "dtype": "Money", "unit": "USD", "period": "Month"}
+OLD_MODULE = module(
+    rule("net_step", "459", kind="parameter", dtype="Money"),
+    rule("net_limit", "1305 + max(size - 1, 0) * net_step", **MONEY),
+    rule("gross_step", "757", kind="parameter", dtype="Money"),
+    rule("gross_limit", "2152 + max(size - 1, 0) * gross_step", **MONEY),
+)
+# Page 1 keeps the names. Page 2 renames both rules; the step is equal by
+# definition (a static rename), the limit has another formula shape.
+NEW_1 = module(
+    rule("net_step", "459", kind="parameter", dtype="Money"),
+    rule("net_limit", "1305 + max(size - 1, 0) * net_step", **MONEY),
+    inputs=("size",),
+)
+NEW_2 = module(
+    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule(
+        "separate_limit",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        **MONEY,
+    ),
+    inputs=("size",),
+)
+PAIRS = [{"old": "gross_limit", "module": P2, "name": "separate_limit"}]
+OLD_CASES = (
+    "- name: one\n"
+    "  period: 2026-01\n"
+    "  input:\n"
+    f"    {T}#input.size: 1\n"
+    "  output:\n"
+    f"    {T}#net_limit: 1305\n"
+    f"    {T}#gross_limit: 2152\n"
+    "- name: three\n"
+    "  period: 2026-01\n"
+    "  input:\n"
+    f"    {T}#input.size: 3\n"
+    "    us:statutes/7/2014#input.elderly: true\n"
+    "  output:\n"
+    f"    {T}#gross_limit: 3666\n"
+).encode()
+PASS_BASE = {"file_error": None, "cases": {"0:one": "pass", "1:three": "pass"}}
+PASS_NEW = {
+    P1: {"file_error": None, "cases": {"0:one": "pass"}},
+    P2: {"file_error": None, "cases": {"0:one": "pass", "1:three": "pass"}},
+}
+PASS_IMPORTERS = {
+    IMPORTER: {
+        "base": {"file_error": None, "cases": {"a": "pass", "b": "fail"}},
+        "candidate": {"file_error": None, "cases": {"a": "pass", "b": "fail"}},
+    }
+}
+
+
+@pytest.fixture
+def on(monkeypatch):
+    monkeypatch.setattr(split, "REPLACEMENT_SPLIT_ENABLED", True)
+    monkeypatch.setattr(rra, "REVIEWED_REPLACEMENT_ENABLED", True)
+
+
+def plan(old=OLD_MODULE, cases=OLD_CASES, new=None, pairs=PAIRS):
+    return value.value_plan(
+        OLD, old, cases, {P1: NEW_1, P2: NEW_2} if new is None else new, pairs
+    )
+
+
+def typed(error: SplitContentError, check) -> SplitContentError:
+    assert error.issues
+    for issue in error.issues:
+        assert isinstance(issue, ValidationIssue)
+        assert issue.check == check.id, str(issue)
+    return error
+
+
+def refused(match: str, check, **arguments) -> SplitContentError:
+    with pytest.raises(SplitContentError, match=match) as caught:
+        plan(**arguments)
+    return typed(caught.value, check)
+
+
+def proof_issues(base=PASS_BASE, new=PASS_NEW, required=(IMPORTER,), importers=None):
+    return value.value_proof_issues(
+        plan(), base, new, required, PASS_IMPORTERS if importers is None else importers
+    )
+
+
+# --- Switch ---------------------------------------------------------------------
+
+
+class _Unreadable:
+    def __getattribute__(self, name):
+        raise AssertionError("an argument was read with the switch off")
+
+
+def _entry_points():
+    x = _Unreadable()
+    return {
+        "value_plan": lambda: value.value_plan(x, x, x, x, x),
+        "value_proof_issues": lambda: value.value_proof_issues(x, x, x, x, x),
+        "value_proof_record": lambda: value.value_proof_record(x, x, x, x, x),
+    }
+
+
+def test_the_entry_points_are_the_public_functions():
+    public = {
+        name
+        for name, item in vars(value).items()
+        if inspect.isfunction(item)
+        and item.__module__ == value.__name__
+        and not name.startswith("_")
+    }
+    assert public == set(_entry_points())
+
+
+@pytest.mark.parametrize("name", sorted(_entry_points()))
+@pytest.mark.parametrize(
+    "own,lane", [(False, False), (True, False), (False, True), (1, True)]
+)
+def test_switch_not_exactly_true_refuses_without_reading(monkeypatch, name, own, lane):
+    monkeypatch.setattr(split, "REPLACEMENT_SPLIT_ENABLED", own)
+    monkeypatch.setattr(rra, "REVIEWED_REPLACEMENT_ENABLED", lane)
+    with pytest.raises(SplitContentError, match="switched off") as caught:
+        _entry_points()[name]()
+    typed(caught.value, CHECK_SPLIT_ADMISSION)
+
+
+def test_shipped_switches_refuse_a_valid_plan():
+    assert split.REPLACEMENT_SPLIT_ENABLED is False
+    assert rra.REVIEWED_REPLACEMENT_ENABLED is False
+    with pytest.raises(SplitContentError, match="switched off"):
+        plan()
+
+
+def test_every_entry_point_checks_the_switch_before_anything_else():
+    for name in _entry_points():
+        source = inspect.getsource(getattr(value, name))
+        body = source.split('"""', 2)[2]
+        assert body.lstrip().splitlines()[0] == "content._require_enabled()", name
+
+
+def test_nothing_imports_the_module():
+    name = "reviewed_replacement_split_value"
+    root = Path(value.__file__).resolve().parents[2]
+    for path in [*(root / "src").rglob("*.py"), *(root / "scripts").rglob("*.py")]:
+        if path.name == name + ".py":
+            continue
+        text = path.read_text()
+        if path == root / "src" / "axiom_encode" / "checks.py":
+            assert text.count(name) == 1
+            assert f'    "axiom_encode.{name}",\n' in text
+            continue
+        assert name not in text, path
+    for path in (root / ".github" / "workflows").glob("*.y*ml"):
+        assert name not in path.read_text(), path
+
+
+def test_the_static_derivation_takes_no_declared_pair():
+    source = inspect.getsource(content.derive_move_map)
+    assert "_derive_move_map(replaced, old_raw, new, {})" in source
+    root = Path(value.__file__).resolve().parent
+    callers = [
+        path.name
+        for path in root.rglob("*.py")
+        if "_derive_move_map(" in path.read_text()
+    ]
+    assert sorted(callers) == [
+        "reviewed_replacement_split_content.py",
+        "reviewed_replacement_split_value.py",
+    ]
+
+
+def test_checks_are_declared_and_staged():
+    for check in (CHECK_SPLIT_DECLARED_PAIR, CHECK_SPLIT_VALUE_PROOF):
+        assert load_checks()[check.id] == check
+        assert stage_for_check(check.id) == "out_of_encoder"
+        assert inspect.isfunction(getattr(value, check.site.split(":")[1]))
+
+
+def test_the_document_states_the_contract():
+    text = (
+        Path(value.__file__).resolve().parents[2]
+        / "docs/local-reviewed-replacements.md"
+    ).read_text()
+    section = text.split("## Split value proof (inactive)", 1)[1].split("\n## ")[0]
+    for check in (CHECK_SPLIT_DECLARED_PAIR, CHECK_SPLIT_VALUE_PROOF):
+        assert f"`{check.id}`" in section
+    assert f"`{value.VALUE_PROOF_SCHEMA}`" in section
+    assert "`REPLACEMENT_SPLIT_ENABLED`" in section
+
+
+# --- Plan -----------------------------------------------------------------------
+
+
+def test_without_the_pair_the_static_map_loses_the_rule(on):
+    with pytest.raises(SplitContentError, match="gross_limit") as caught:
+        content.derive_move_map(OLD, OLD_MODULE, {P1: NEW_1, P2: NEW_2})
+    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+
+
+def test_plan_maps_declared_and_derived_rules_and_translates_the_cases(on):
+    made = plan()
+    assert made.pairs == (("gross_limit", P2, "separate_limit"),)
+    assert made.move_map.rules == (
+        ("gross_limit", P2, "separate_limit"),
+        ("gross_step", P2, "added_member"),
+        ("net_limit", P1, "net_limit"),
+        ("net_step", P1, "net_step"),
+    )
+    assert made.base_cases == ("0:one", "1:three")
+    assert made.cases == {P1: ("0:one",), P2: ("0:one", "1:three")}
+    assert yaml.safe_load(made.companions[P1]) == [
+        {
+            "name": "one",
+            "period": "2026-01",
+            "input": {f"{T}/page-1#input.size": 1},
+            "output": {f"{T}/page-1#net_limit": 1305},
+        }
+    ]
+    assert yaml.safe_load(made.companions[P2]) == [
+        {
+            "name": "one",
+            "period": "2026-01",
+            "input": {f"{T}/page-2#input.size": 1},
+            "output": {f"{T}/page-2#separate_limit": 2152},
+        },
+        {
+            "name": "three",
+            "period": "2026-01",
+            "input": {
+                f"{T}/page-2#input.size": 3,
+                "us:statutes/7/2014#input.elderly": True,
+            },
+            "output": {f"{T}/page-2#separate_limit": 3666},
+        },
+    ]
+    assert made.witnesses == {"gross_limit": ("asserted", ("0:one", "1:three"))}
+
+
+def test_input_that_no_new_module_declares_goes_to_each_module_that_reads_it(on):
+    made = plan(
+        new={
+            P1: NEW_1.split(b"inputs:")[0],
+            P2: NEW_2.split(b"inputs:")[0],
+        }
+    )
+    assert yaml.safe_load(made.companions[P1])[0]["input"] == {
+        f"{T}/page-1#input.size": 1
+    }
+    assert yaml.safe_load(made.companions[P2])[0]["input"] == {
+        f"{T}/page-2#input.size": 1
+    }
+
+
+def test_pair_witnessed_only_through_a_reader_is_named_so(on):
+    new_2 = module(
+        rule("added_member", "757 + 0", kind="parameter", dtype="Money"),
+        rule("gross_limit", "2152 + max(size - 1, 0) * added_member", **MONEY),
+        inputs=("size",),
+    )
+    pairs = [{"old": "gross_step", "module": P2, "name": "added_member"}]
+    made = plan(new={P1: NEW_1, P2: new_2}, pairs=pairs)
+    assert made.witnesses == {
+        "gross_step": ("read by an asserted rule", ("0:one", "1:three"))
+    }
+
+
+def test_pair_that_no_case_reaches_is_refused(on):
+    cases = OLD_CASES.replace(f"    {T}#gross_limit: 2152\n".encode(), b"").split(
+        b"- name: three"
+    )[0]
+    refused("has no witness", CHECK_SPLIT_VALUE_PROOF, cases=cases)
+
+
+BAD_PAIRS = {
+    "not-a-list": ({"old": "gross_limit"}, "are a list"),
+    "empty": ([], "are a list"),
+    "extra-key": ([{**PAIRS[0], "reason": "x"}], "are a list"),
+    "value-not-text": ([{**PAIRS[0], "name": 1}], "are a list"),
+    "old-unknown": ([{**PAIRS[0], "old": "nothing"}], "is not a rule of"),
+    "old-has-same-name-successor": (
+        [{"old": "net_limit", "module": P2, "name": "separate_limit"}],
+        "states net_limit by name",
+    ),
+    "new-module-unknown": ([{**PAIRS[0], "module": OLD}], "is not a rule of a new"),
+    "new-rule-unknown": ([{**PAIRS[0], "name": "nothing"}], "is not a rule of a new"),
+    "new-rule-is-an-old-name": (
+        [{"old": "gross_limit", "module": P1, "name": "net_limit"}],
+        "it is that rule's successor",
+    ),
+    "old-twice": ([PAIRS[0], PAIRS[0]], "is declared in two pairs"),
+    "new-twice": (
+        [PAIRS[0], {"old": "gross_step", "module": P2, "name": "separate_limit"}],
+        "is also the pair of gross_limit",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_PAIRS))
+def test_pair_that_cannot_be_compared_is_refused(on, name):
+    pairs, match = BAD_PAIRS[name]
+    refused(match, CHECK_SPLIT_DECLARED_PAIR, pairs=pairs)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"dtype": "Count"},
+        {"unit": "EUR"},
+        {"entity": "Person"},
+        {"period": "Year"},
+        {"metadata": "{private: true}"},
+    ],
+)
+def test_pair_with_another_interface_is_refused(on, change):
+    new_2 = module(
+        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule(
+            "separate_limit", "2152 + (size - 1) * added_member", **{**MONEY, **change}
+        ),
+        inputs=("size",),
+    )
+    error = refused(
+        "the interface differs", CHECK_SPLIT_DECLARED_PAIR, new={P1: NEW_1, P2: new_2}
+    )
+    assert f"({next(iter(change))})" in str(error)
+
+
+def test_pair_with_another_kind_is_refused(on):
+    new_2 = module(
+        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule("separate_limit", "2152", kind="parameter", **MONEY),
+        inputs=("size",),
+    )
+    refused(
+        r"the interface differs \(kind\)",
+        CHECK_SPLIT_DECLARED_PAIR,
+        new={P1: NEW_1, P2: new_2},
+    )
+
+
+def test_pair_with_an_end_date_on_one_side_is_refused(on):
+    new_2 = module(
+        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule(
+            "separate_limit",
+            "2152 + (size - 1) * added_member",
+            until="2026-09-30",
+            **MONEY,
+        ),
+        inputs=("size",),
+    )
+    refused(
+        "the version dates differ",
+        CHECK_SPLIT_DECLARED_PAIR,
+        new={P1: NEW_1, P2: new_2},
+    )
+
+
+def test_rule_still_lost_with_the_pairs_is_refused(on):
+    new_2 = module(
+        rule("added_member", "758", kind="parameter", dtype="Money"),
+        rule("separate_limit", "2152 + (size - 1) * added_member", **MONEY),
+        inputs=("size",),
+    )
+    error = refused("gross_step", CHECK_SPLIT_MOVE_MAP, new={P1: NEW_1, P2: new_2})
+    assert "loses no rule" in str(error)
+
+
+BAD_CASES = {
+    "relation-tables": (
+        OLD_CASES.replace(b"  period: 2026-01\n", b"  tables: {}\n", 1),
+        "the key tables is not translated",
+    ),
+    "no-output": (
+        f"- name: one\n  input:\n    {T}#input.size: 1\n".encode(),
+        "asserts no output",
+    ),
+    "output-of-another-module": (
+        OLD_CASES.replace(
+            f"    {T}#net_limit: 1305\n".encode(), b"    us:statutes/7/2014#x: 1\n"
+        ),
+        "is not a rule of the replaced module",
+    ),
+    "output-not-a-rule": (
+        OLD_CASES.replace(b"#net_limit: 1305", b"#nothing: 1305"),
+        "is not a rule of the replaced module",
+    ),
+    "output-with-a-space-after-the-country": (
+        OLD_CASES.replace(
+            f"{T}#net_limit".encode(), b"'us: " + T[3:].encode() + b"#net_limit'"
+        ),
+        "is not a rule of the replaced module",
+    ),
+    "rule-set-as-input": (
+        OLD_CASES.replace(b"#input.size: 1", b"#net_step: 1"),
+        "is not an input of the replaced module",
+    ),
+    "input-in-another-form": (
+        OLD_CASES.replace(
+            b"    us:statutes/7/2014#input.elderly: true\n",
+            b"    us/policies/usda/snap/standards.yaml#input.size: 3\n",
+        ),
+        "names the replaced module in another form",
+    ),
+    "input-with-no-home": (
+        OLD_CASES.replace(b"#input.size: 3", b"#input.gone: 3"),
+        "is declared and read by no new module",
+    ),
+    "value-names-the-old-module": (
+        OLD_CASES.replace(b"elderly: true", f"elderly: '{T}#net_limit'".encode()),
+        "a value names the replaced module",
+    ),
+    "two-cases-of-one-name": (
+        OLD_CASES.replace(b"- name: three", b"- name: one"),
+        "two cases of one name",
+    ),
+    "no-list": (b"cases: 3\n", "has no list of cases"),
+    "repeated-key": (
+        OLD_CASES.replace(
+            b"  period: 2026-01\n", b"  period: 2026-01\n  period: 2026-02\n", 1
+        ),
+        "cannot be read as YAML",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_CASES))
+def test_case_that_cannot_be_translated_is_refused(on, name):
+    cases, match = BAD_CASES[name]
+    refused(match, CHECK_SPLIT_VALUE_PROOF, cases=cases)
+
+
+def test_cases_under_a_cases_key_are_read(on):
+    wrapped = b"cases:\n" + OLD_CASES
+    assert plan(cases=wrapped).companions == plan().companions
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"old": "text"},
+        {"cases": "text"},
+        {"new": {P1: "text"}},
+        {"new": [P1]},
+        {"pairs": None},
+    ],
+)
+def test_hostile_argument_is_a_typed_refusal(on, arguments):
+    with pytest.raises(SplitContentError) as caught:
+        plan(**arguments)
+    assert all(isinstance(issue, ValidationIssue) for issue in caught.value.issues)
+
+
+# --- Outcomes -------------------------------------------------------------------
+
+
+def test_equal_values_on_every_run_give_the_record(on):
+    assert proof_issues() == []
+    made = plan()
+    record = value.value_proof_record(
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS
+    )
+    assert record == {
+        "base_cases": ["0:one", "1:three"],
+        "companions": {
+            P1: {"cases": ["0:one"], "sha256": content._sha256(made.companions[P1])},
+            P2: {
+                "cases": ["0:one", "1:three"],
+                "sha256": content._sha256(made.companions[P2]),
+            },
+        },
+        "importers": {IMPORTER: {"cases": 2, "unwitnessed": ["b"]}},
+        "move_map_sha256": made.move_map.sha256(),
+        "pairs": [
+            {
+                "cases": ["0:one", "1:three"],
+                "module": P2,
+                "name": "separate_limit",
+                "old": "gross_limit",
+                "witness": "asserted",
+            }
+        ],
+        "replaced": OLD,
+        "schema": value.VALUE_PROOF_SCHEMA,
+    }
+
+
+def outcome(cases=None, error=None):
+    return {"file_error": error, "cases": cases or {}}
+
+
+def importers(base, candidate):
+    return {IMPORTER: {"base": base, "candidate": candidate}}
+
+
+BAD_OUTCOMES = {
+    "old-case-fails-on-base": (
+        {"base": outcome({"0:one": "pass", "1:three": "fail"})},
+        "case 1:three of the old module does not pass on the base tree",
+    ),
+    "old-module-file-error": (
+        {"base": outcome(error="does not compile")},
+        "the old module's cases on the base tree: the run has a file error",
+    ),
+    "old-case-did-not-run": (
+        {"base": outcome({"0:one": "pass"})},
+        "are not the cases of the plan",
+    ),
+    "translated-case-fails": (
+        {"new": {**PASS_NEW, P2: outcome({"0:one": "pass", "1:three": "fail"})}},
+        f"case 1:three of the old module gives another value on {P2}",
+    ),
+    "translated-file-error": (
+        {"new": {**PASS_NEW, P2: outcome(error="no such rule")}},
+        "on the candidate tree: the run has a file error",
+    ),
+    "translated-case-did-not-run": (
+        {"new": {**PASS_NEW, P2: outcome({"0:one": "pass"})}},
+        "are not the cases of the plan",
+    ),
+    "new-module-did-not-run": (
+        {"new": {P2: PASS_NEW[P2]}},
+        "did not run for exactly the new modules",
+    ),
+    "another-module-ran": (
+        {"new": {**PASS_NEW, OLD: PASS_BASE}},
+        "did not run for exactly the new modules",
+    ),
+    "importer-did-not-run": (
+        {"importers": {}},
+        "did not run for exactly the importers",
+    ),
+    "importer-not-required-ran": (
+        {"required": ()},
+        "did not run for exactly the importers",
+    ),
+    "importer-case-changes-to-fail": (
+        {"importers": importers(outcome({"a": "pass"}), outcome({"a": "fail"}))},
+        "case a of the tests of us/regulations/7-cfr/273/9.yaml is pass on the base",
+    ),
+    "importer-case-changes-to-pass": (
+        {"importers": importers(outcome({"a": "fail"}), outcome({"a": "pass"}))},
+        "is fail on the base tree and pass on the candidate tree",
+    ),
+    "importer-case-absent-on-candidate": (
+        {"importers": importers(outcome({"a": "pass"}), outcome({}))},
+        "is pass on the base tree and absent on the candidate tree",
+    ),
+    "importer-file-error-on-candidate": (
+        {"importers": importers(outcome({"a": "pass"}), outcome(error="x"))},
+        "on the candidate tree: the run has a file error",
+    ),
+    "importer-file-error-on-both": (
+        {"importers": importers(outcome(error="x"), outcome(error="x"))},
+        "on the base tree: the run has a file error",
+    ),
+    "outcome-of-another-word": (
+        {"base": outcome({"0:one": "pass", "1:three": "skipped"})},
+        "the outcome of the run is malformed",
+    ),
+    "outcome-without-file-error-key": (
+        {"base": {"cases": {"0:one": "pass", "1:three": "pass"}}},
+        "the outcome of the run is malformed",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_OUTCOMES))
+def test_run_that_does_not_prove_the_pairs_is_refused(on, name):
+    arguments, match = BAD_OUTCOMES[name]
+    issues = proof_issues(**arguments)
+    assert issues and match in "; ".join(str(issue) for issue in issues)
+    assert {issue.check for issue in issues} == {CHECK_SPLIT_VALUE_PROOF.id}
+    with pytest.raises(SplitContentError):
+        value.value_proof_record(
+            plan(),
+            arguments.get("base", PASS_BASE),
+            arguments.get("new", PASS_NEW),
+            arguments.get("required", (IMPORTER,)),
+            arguments.get("importers", PASS_IMPORTERS),
+        )
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"required": IMPORTER},
+        {"required": [OLD_TEST]},
+        {"required": [1]},
+        {"importers": {IMPORTER: {"base": PASS_BASE}}},
+        {"importers": {IMPORTER: None}},
+        {"new": None},
+        {"base": None},
+    ],
+)
+def test_hostile_outcome_is_a_typed_refusal_or_an_issue(on, arguments):
+    try:
+        issues = proof_issues(**arguments)
+    except SplitContentError as error:
+        issues = error.issues
+    assert issues and all(isinstance(issue, ValidationIssue) for issue in issues)
+
+
+def test_plan_of_another_type_is_refused(on):
+    with pytest.raises(SplitContentError):
+        value.value_proof_issues({}, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS)
+
+
+def test_declared_successor_is_not_also_the_static_successor_of_another_rule(on):
+    # ``twin`` has the definition of the new rule that the pair takes.
+    old = (
+        OLD_MODULE
+        + (
+            rule(
+                "twin",
+                "if size <= 1: 2152 else: 2152 + (size - 1) * gross_step",
+                **MONEY,
+            )
+            + "\n"
+        ).encode()
+    )
+    error = refused("twin", CHECK_SPLIT_MOVE_MAP, old=old)
+    assert "loses no rule" in str(error)
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        {"net_limit": (P2, "separate_limit")},
+        {"gross_limit": (P1, "net_limit")},
+        {"gross_limit": (P2, "nothing")},
+    ],
+)
+def test_the_derivation_refuses_a_pair_that_the_caller_did_not_check(on, declared):
+    with pytest.raises(SplitContentError, match="malformed"):
+        content._derive_move_map(OLD, OLD_MODULE, {P1: NEW_1, P2: NEW_2}, declared)
+
+
+def test_companion_test_path_is_not_an_importer(on):
+    with pytest.raises(SplitContentError, match="malformed"):
+        proof_issues(
+            required=[OLD_TEST], importers={OLD_TEST: PASS_IMPORTERS[IMPORTER]}
+        )
