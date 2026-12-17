@@ -3878,9 +3878,19 @@ def main():
         default=None,
         help=(
             "Pinned axiom-rules-engine checkout. Required when the plan carries "
-            "waiver_transition: the lane measures every migrated file"
+            "waiver_transition: the lane measures every migrated file. Its HEAD "
+            "must be the engine that the base commit pins"
         ),
     )
+    retired_metadata_parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help=(
+            "Exact axiom-compose executable for composition modules (no "
+            "discovery); give the one that validation-waivers audit gets"
+        ),
+    )
+    _add_rulespec_dependency_root_argument(retired_metadata_parser)
 
     # test command
     test_parser = subparsers.add_parser(
@@ -27687,12 +27697,66 @@ def _retired_source_metadata_admitted_manifests(
     return frozenset(admitted)
 
 
+def _retired_source_metadata_measurement_engine_issues(
+    repo_path: Path, base_commit: str, axiom_rules_path: Path
+) -> list[str]:
+    """The lane must measure with the engine that the base commit pins.
+
+    ``validation-waivers audit`` runs in CI on the engine of
+    ``workflow_toolchain.axiom_rules_engine_ref``. A measurement on another
+    engine can agree with a ledger that the audit then refuses, or the
+    reverse, so the engine checkout must be a clean Git checkout at exactly
+    that commit. A base with no pin refuses.
+    """
+
+    import tomllib
+
+    def refused(message: str) -> list[str]:
+        return [
+            ValidationIssue(message, check=_waiver_migration.LANE_MEASUREMENT_CHECK)
+        ]
+
+    try:
+        table = tomllib.loads(
+            _rulespec_migration_base_blob(
+                repo_path, base_commit, Path(".axiom/workflow-toolchain.toml")
+            ).decode("utf-8")
+        )
+    except (RuntimeError, UnicodeError, tomllib.TOMLDecodeError):
+        table = {}
+    section = table.get("workflow_toolchain")
+    pinned = (
+        section.get("axiom_rules_engine_ref") if isinstance(section, dict) else None
+    )
+    if not isinstance(pinned, str) or re.fullmatch(r"[0-9a-f]{40}", pinned) is None:
+        return refused(
+            "the lane measurement needs the validation engine that the base "
+            "commit pins (workflow_toolchain.axiom_rules_engine_ref in "
+            ".axiom/workflow-toolchain.toml), and the base has no such pin"
+        )
+    identity = _git_checkout_execution_identity(Path(axiom_rules_path))
+    if identity.get("kind") != "git" or identity.get("commit") != pinned:
+        return refused(
+            "the lane measurement engine is not the pinned engine: the base pins "
+            f"{pinned}, and --axiom-rules-engine-path is at "
+            f"{identity.get('commit') if identity.get('kind') == 'git' else 'no Git commit'}"
+        )
+    if identity.get("dirty"):
+        return refused(
+            f"the lane measurement engine is at the pinned commit {pinned} with "
+            "working-tree changes; measure with a clean checkout of the pin"
+        )
+    return []
+
+
 def _retired_source_metadata_waiver_measurement_issues(
     repo_path: Path,
     migration,
     *,
     corpus_path: Path,
     axiom_rules_path: Path,
+    axiom_compose_path: Path | None = None,
+    rulespec_dependency_roots: Sequence[Path] = (),
 ) -> list[str]:
     """Measure the migrated files and their waived importers against the ledger.
 
@@ -27709,8 +27773,18 @@ def _retired_source_metadata_waiver_measurement_issues(
     ledger. An importer whose findings change text, or that gains a finding,
     cannot have a ``retire`` or ``reduce`` operation, so its observed failure
     differs from the computed ledger and the whole plan is refused.
+
+    The measurement takes the inputs that ``validation-waivers audit`` takes:
+    the engine checkout, which must be the base's pin, the composer and the
+    dependency roots. With other inputs the lane and the audit could measure
+    two outcomes for one tree.
     """
 
+    engine_issues = _retired_source_metadata_measurement_engine_issues(
+        repo_path, migration.plan.base_commit, axiom_rules_path
+    )
+    if engine_issues:
+        return engine_issues
     waivers = _validation_waivers.load_validation_waivers(
         repo_path / _validation_waivers.DEFAULT_WAIVER_PATH,
         repo_root=repo_path,
@@ -27738,6 +27812,8 @@ def _retired_source_metadata_waiver_measurement_issues(
         root=repo_path,
         corpus_path=corpus_path,
         axiom_rules_path=axiom_rules_path,
+        axiom_compose_path=axiom_compose_path,
+        rulespec_dependency_roots=rulespec_dependency_roots,
     )
     issues: list[str] = []
     by_path = {str(result["path"]): result for result in results}
@@ -28104,6 +28180,12 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     migration,
                     corpus_path=Path(args.corpus_path),
                     axiom_rules_path=Path(args.axiom_rules_path),
+                    axiom_compose_path=_resolve_optional_axiom_compose_path(
+                        getattr(args, "axiom_compose_path", None)
+                    ),
+                    rulespec_dependency_roots=_rulespec_dependency_roots_from_args(
+                        args
+                    ),
                 )
                 if issues:
                     raise RuntimeError(

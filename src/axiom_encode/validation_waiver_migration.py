@@ -278,6 +278,7 @@ def _companion(outcome: Mapping[str, object], *, label: str) -> dict[str, object
         "passed": companion["passed"],
         "present": companion["present"],
         "path": companion.get("path"),
+        "cases": companion.get("cases"),
         "failures": failures,
     }
 
@@ -297,6 +298,54 @@ def _outcome_fails(outcome: Mapping[str, object], *, label: str) -> bool:
     )
 
 
+def _require_producer_shape(outcome: Mapping[str, object], *, label: str) -> None:
+    """Refuse an outcome that ``validation-waivers fingerprint`` cannot emit.
+
+    The subset proof reads an outcome as the measured result of one module. A
+    hand-made outcome can hold a failure that has no finding to compare: a
+    validator that fails with no error and no issue, a companion that does not
+    pass and lists no failure, or a failed validation with no failing
+    validator. The producer emits none of these, so each is refused here
+    instead of being read as "no finding".
+    """
+
+    validate = outcome.get("validate")
+    if not isinstance(validate, Mapping) or not isinstance(
+        validate.get("passed"), bool
+    ):
+        raise WaiverTransitionError(f"{label}: outcome validate result is malformed")
+    validators = _validators(outcome, label=label)
+    if validate["passed"] is bool(validators):
+        raise WaiverTransitionError(
+            f"{label}: outcome validate result disagrees with its validators "
+            "(a failed validation names each failing validator, and a passed "
+            "one names none)"
+        )
+    for name, result in sorted(validators.items()):
+        if result["error"] is None and not result["issues"]:
+            raise WaiverTransitionError(
+                f"{label}: validator `{name}` fails with no error and no finding"
+            )
+    companion = _companion(outcome, label=label)
+    cases = companion["cases"]
+    if isinstance(cases, bool) or not isinstance(cases, int) or cases < 0:
+        raise WaiverTransitionError(
+            f"{label}: companion cases must be a non-negative integer"
+        )
+    if companion["present"]:
+        if companion["passed"] is bool(companion["failures"]):
+            raise WaiverTransitionError(
+                f"{label}: the companion result disagrees with its failures (a "
+                "companion that does not pass lists each failure, and one that "
+                "passes lists none)"
+            )
+    elif not companion["passed"] or companion["failures"] or cases:
+        raise WaiverTransitionError(
+            f"{label}: an absent companion has a result (it passes with no case "
+            "and no failure)"
+        )
+
+
 def removed_findings(
     base_outcome: Mapping[str, object],
     post_outcome: Mapping[str, object],
@@ -308,7 +357,9 @@ def removed_findings(
     Raise unless every post finding is a base finding of the same validator,
     counted with multiplicity, and every post companion failure is a base
     companion failure. A validator that did not fail on the base must not fail
-    on the post side.
+    on the post side. A companion that passed must still pass, its file must
+    be the same file, and it must not run fewer cases. Both outcomes must have
+    a shape that the producer can emit (``_require_producer_shape``).
     """
 
     for label, outcome in (("base", base_outcome), ("post", post_outcome)):
@@ -320,6 +371,8 @@ def removed_findings(
             raise WaiverTransitionError(
                 f"{path}: {label} outcome is not a {OUTCOME_SCHEMA} outcome"
             )
+    _require_producer_shape(base_outcome, label=f"{path} base")
+    _require_producer_shape(post_outcome, label=f"{path} post")
     base_validators = _validators(base_outcome, label=f"{path} base")
     post_validators = _validators(post_outcome, label=f"{path} post")
     removed: list[dict[str, str]] = []
@@ -354,6 +407,11 @@ def removed_findings(
             removed.extend({"validator": name, "finding": text} for _ in range(count))
     base_companion = _companion(base_outcome, label=f"{path} base")
     post_companion = _companion(post_outcome, label=f"{path} post")
+    if base_companion["passed"] and not post_companion["passed"]:
+        raise WaiverTransitionError(
+            f"{path}: the companion passed on the protected base and does not "
+            "pass after the migration"
+        )
     new_failures = Counter(post_companion["failures"]) - Counter(
         base_companion["failures"]
     )
@@ -362,16 +420,17 @@ def removed_findings(
             f"{path}: a companion test fails after the migration that did not "
             "fail on the protected base"
         )
-    if base_companion["passed"] and not post_companion["passed"]:
-        raise WaiverTransitionError(
-            f"{path}: the companion passed on the protected base and does not "
-            "pass after the migration"
-        )
     if (
         base_companion["path"] is not None
         and post_companion["path"] != base_companion["path"]
     ):
         raise WaiverTransitionError(f"{path}: the companion file changed")
+    if post_companion["cases"] < base_companion["cases"]:
+        raise WaiverTransitionError(
+            f"{path}: the companion ran {base_companion['cases']} case(s) on the "
+            f"protected base and {post_companion['cases']} after the migration; "
+            "a case that no longer runs is not a removed finding"
+        )
     for text, count in sorted(
         (
             Counter(base_companion["failures"]) - Counter(post_companion["failures"])
@@ -559,13 +618,28 @@ def _import_closures(
 ) -> dict[str, set[str]]:
     """The modules each start reaches through top-level imports, as the engines read them."""
 
-    from .reviewed_replacement_pin_cascade import _Tree, import_closure
+    from .reviewed_replacement_pin_cascade import (
+        PinCascadeError,
+        _Tree,
+        import_closure,
+    )
 
     tree = _Tree(base_files)
-    return {
-        start: import_closure(tree, start) if start in tree.files else set()
-        for start in starts
-    }
+    closures: dict[str, set[str]] = {}
+    for start in starts:
+        if start not in tree.files:
+            closures[start] = set()
+            continue
+        try:
+            closures[start] = import_closure(tree, start)
+        except PinCascadeError:
+            # The start, or a module it reaches, cannot be read (a waived
+            # module may be one that does not parse). Its imports cannot be
+            # followed, so everything in the tree counts as reached, as for a
+            # malformed ``imports`` list. The module is then measured for
+            # every plan; one unreadable module refuses no plan by itself.
+            closures[start] = set(tree.files)
+    return closures
 
 
 def require_importers_reach_changed_files(
@@ -717,6 +791,15 @@ def _entry_blocks(lines: list[str]) -> dict[str, tuple[int, int]]:
             current = (key, index)
     if current is not None:
         blocks[current[0]] = (current[1], len(lines))
+    # A block ends at its last record line. A blank line or a comment after it
+    # (also an indented one) is not part of the entry: an operation on the
+    # entry must leave it as it is.
+    for key, (start, end) in blocks.items():
+        while end > start + 1 and (
+            lines[end - 1].strip() == "" or lines[end - 1].lstrip().startswith("#")
+        ):
+            end -= 1
+        blocks[key] = (start, end)
     return blocks
 
 

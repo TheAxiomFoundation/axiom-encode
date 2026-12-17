@@ -75,6 +75,20 @@ POST_FP = transition_rules.outcome_fingerprint(POST_OUTCOME)
 IMPORTER_FP = "sha256:" + "1" * 64
 OTHER_FP = "sha256:" + "2" * 64
 PENDING_FP = "sha256:" + "3" * 64
+# The validation engine that the base commit pins; the lane must measure with it.
+ENGINE_PIN = "a" * 40
+ENGINE_PIN_FILE = ".axiom/workflow-toolchain.toml"
+
+
+def engine_at(commit: str | None, *, dirty: bool = False):
+    """A stand-in for the Git identity of the engine checkout."""
+
+    def identity(path, **_):
+        if commit is None:
+            return {"kind": "tree", "sha256": "0" * 64}
+        return {"kind": "git", "path": str(path), "commit": commit, "dirty": dirty}
+
+    return identity
 
 
 def record(state: str, fingerprint: str, *, owner="@Owner", expires=EXPIRES) -> str:
@@ -160,6 +174,7 @@ def waiver_checkout(
     schema: str | None = None,
     importers: list[str] | None = None,
     reader: bool = False,
+    engine_pin: str | None = ENGINE_PIN,
 ):
     """A PR B checkout whose base holds a real ledger and a plan transition.
 
@@ -178,6 +193,11 @@ def waiver_checkout(
     toolchain.write_bytes(
         transition_rules.toolchain_postimage(toolchain.read_bytes(), raw)
     )
+    if engine_pin is not None:
+        (repo / ENGINE_PIN_FILE).write_text(
+            f'[workflow_toolchain]\naxiom_rules_engine_ref = "{engine_pin}"\n'
+        )
+    monkeypatch.setattr(cli, "_git_checkout_execution_identity", engine_at(ENGINE_PIN))
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "base with waivers")
     checkout.base = git(repo, "rev-parse", "HEAD")
@@ -425,12 +445,245 @@ def test_a_new_failing_validator_is_refused(tmp_path, monkeypatch):
     refused(checkout, "did not fail on the protected base")
 
 
+FAILURE_A = {"case": "a", "file": "x.test.yaml", "message": "wrong"}
+FAILURE_B = {"case": "b", "file": "x.test.yaml", "message": "also wrong"}
+
+
+def with_companion(base: dict, **companion) -> dict:
+    changed = copy.deepcopy(base)
+    changed["companion"].update(companion)
+    return changed
+
+
+def subset_refusal(base: dict, post: dict) -> str:
+    with pytest.raises(WaiverTransitionError) as refusal:
+        transition_rules.removed_findings(base, post, path=PRIMARY)
+    return str(refusal.value)
+
+
 def test_a_new_companion_failure_is_refused():
+    """The base companion fails already, so only the new failure can refuse."""
+
+    base = with_companion(BASE_OUTCOME, passed=False, failures=[FAILURE_A])
+    post = with_companion(POST_OUTCOME, passed=False, failures=[FAILURE_A, FAILURE_B])
+    assert subset_refusal(base, post) == (
+        f"{PRIMARY}: a companion test fails after the migration that did not "
+        "fail on the protected base"
+    )
+    # The same failure on both sides is no new failure; one that goes is removed.
+    same = with_companion(POST_OUTCOME, passed=False, failures=[FAILURE_A])
+    assert transition_rules.removed_findings(base, same, path=PRIMARY) == (
+        {"validator": "ci", "finding": LOAD_FAILURE},
+    )
+    both = with_companion(BASE_OUTCOME, passed=False, failures=[FAILURE_A, FAILURE_B])
+    assert {
+        "validator": "companion",
+        "finding": json.dumps(FAILURE_B, sort_keys=True, separators=(",", ":")),
+    } in transition_rules.removed_findings(both, same, path=PRIMARY)
+
+
+def test_a_companion_that_passed_and_now_fails_is_refused():
+    post = with_companion(POST_OUTCOME, passed=False, failures=[FAILURE_A])
+    assert subset_refusal(BASE_OUTCOME, post) == (
+        f"{PRIMARY}: the companion passed on the protected base and does not "
+        "pass after the migration"
+    )
+
+
+def test_a_companion_at_another_path_is_refused():
+    post = with_companion(POST_OUTCOME, path="y.test.yaml")
+    assert (
+        subset_refusal(BASE_OUTCOME, post) == f"{PRIMARY}: the companion file changed"
+    )
+
+
+def test_a_companion_that_runs_fewer_cases_is_refused():
+    base = with_companion(BASE_OUTCOME, cases=3)
+    assert subset_refusal(base, with_companion(POST_OUTCOME, cases=2)) == (
+        f"{PRIMARY}: the companion ran 3 case(s) on the protected base and 2 "
+        "after the migration; a case that no longer runs is not a removed finding"
+    )
+    # More cases is the real shape: a module that did not load ran none.
+    loaded = with_companion(BASE_OUTCOME, cases=0, passed=False, failures=[FAILURE_A])
+    assert transition_rules.removed_findings(
+        loaded, with_companion(POST_OUTCOME, cases=6), path=PRIMARY
+    )
+
+
+def test_a_post_error_that_the_base_does_not_hold_is_refused():
+    """The error text of a validator is a finding too."""
+
     post = copy.deepcopy(POST_OUTCOME)
-    post["companion"]["passed"] = False
-    post["companion"]["failures"] = [{"case": "a", "file": None, "message": "wrong"}]
-    with pytest.raises(WaiverTransitionError, match="companion"):
-        transition_rules.removed_findings(BASE_OUTCOME, post, path=PRIMARY)
+    post["validate"]["validators"]["ci"]["error"] = "A new error."
+    assert subset_refusal(BASE_OUTCOME, post) == (
+        f"{PRIMARY}: validator `ci` reports an error after the migration that "
+        "the active waiver does not cover: A new error."
+    )
+    # An error that is a base issue, or the base error, is covered.
+    for known in (ALSO_KEPT, BASE_OUTCOME["validate"]["validators"]["ci"]["error"]):
+        post["validate"]["validators"]["ci"]["error"] = known
+        assert transition_rules.removed_findings(BASE_OUTCOME, post, path=PRIMARY)
+
+
+def _emptied(base: dict, validator: str = "ci") -> dict:
+    changed = copy.deepcopy(base)
+    changed["validate"]["validators"][validator] = {"error": None, "issues": []}
+    return changed
+
+
+def _no_validators(base: dict) -> dict:
+    changed = copy.deepcopy(base)
+    changed["validate"]["validators"] = {}
+    return changed
+
+
+def _passing_validate_with_validators(base: dict) -> dict:
+    changed = copy.deepcopy(base)
+    changed["validate"]["passed"] = True
+    return changed
+
+
+ABSENT = {"present": False, "passed": True, "cases": 0, "failures": []}
+
+
+@pytest.mark.parametrize(
+    ("side", "build", "message"),
+    [
+        ("post", _emptied, "validator `ci` fails with no error and no finding"),
+        ("base", _emptied, "validator `ci` fails with no error and no finding"),
+        (
+            "post",
+            _no_validators,
+            "outcome validate result disagrees with its validators",
+        ),
+        (
+            "base",
+            _no_validators,
+            "outcome validate result disagrees with its validators",
+        ),
+        (
+            "post",
+            _passing_validate_with_validators,
+            "outcome validate result disagrees with its validators",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, passed=False, failures=[]),
+            "the companion result disagrees with its failures",
+        ),
+        (
+            "base",
+            lambda base: with_companion(base, passed=False, failures=[]),
+            "the companion result disagrees with its failures",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, passed=True, failures=[FAILURE_A]),
+            "the companion result disagrees with its failures",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, **{**ABSENT, "passed": False}),
+            "an absent companion has a result",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, **{**ABSENT, "cases": 2}),
+            "an absent companion has a result",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, **{**ABSENT, "failures": [FAILURE_A]}),
+            "an absent companion has a result",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, cases=True),
+            "companion cases must be a non-negative integer",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, cases=-1),
+            "companion cases must be a non-negative integer",
+        ),
+        (
+            "post",
+            lambda base: with_companion(base, cases=None),
+            "companion cases must be a non-negative integer",
+        ),
+    ],
+)
+def test_an_outcome_that_the_producer_cannot_emit_is_refused(side, build, message):
+    """A failure with no finding to compare is not read as "no finding"."""
+
+    base = build(BASE_OUTCOME) if side == "base" else BASE_OUTCOME
+    post = build(POST_OUTCOME) if side == "post" else POST_OUTCOME
+    assert subset_refusal(base, post) == f"{PRIMARY} {side}: {message}" + (
+        " (a failed validation names each failing validator, and a passed one "
+        "names none)"
+        if "validate result" in message
+        else " (a companion that does not pass lists each failure, and one that "
+        "passes lists none)"
+        if "disagrees with its failures" in message
+        else " (it passes with no case and no failure)"
+        if "absent companion" in message
+        else ""
+    )
+
+
+def test_a_companion_without_failures_cannot_fail_from_an_absent_one():
+    """ "Present, not passed, no failure" is refused whatever the base holds."""
+
+    base = with_companion(BASE_OUTCOME, **ABSENT)
+    post = with_companion(POST_OUTCOME, present=True, passed=False, failures=[])
+    assert "post: the companion result disagrees with its failures" in (
+        subset_refusal(base, post)
+    )
+    # The real shapes of an absent companion are admitted.
+    assert transition_rules.removed_findings(
+        base, with_companion(POST_OUTCOME, **ABSENT), path=PRIMARY
+    )
+
+
+def test_the_fixture_outcomes_have_the_shape_of_the_producer():
+    """What ``canonicalize_outcome`` writes passes the shape rule."""
+
+    absent = json.loads(
+        canonicalize_outcome(
+            {"passed": True, "validators": {}},
+            {**ABSENT, "path": "x.test.yaml"},
+        )
+    )
+    for produced in (BASE_OUTCOME, POST_OUTCOME, absent):
+        transition_rules._require_producer_shape(produced, label="x")
+
+
+def test_a_reduce_whose_post_outcome_passes_must_be_a_retire():
+    passing = json.loads(
+        canonicalize_outcome(
+            {"passed": True, "validators": {}},
+            {"present": True, "passed": True, "path": "x.test.yaml", "cases": 1},
+        )
+    )
+    section = {
+        "schema": transition_rules.TRANSITION_SCHEMA,
+        "base_ledger_sha256": "0" * 64,
+        "operations": [
+            reduce_operation(
+                post_outcome=passing,
+                post_fingerprint=transition_rules.outcome_fingerprint(passing),
+                removed_findings=[
+                    {"validator": "ci", "finding": text}
+                    for text in sorted([LOAD_FAILURE, KEPT, ALSO_KEPT])
+                ],
+            )
+        ],
+    }
+    with pytest.raises(WaiverTransitionError) as refusal:
+        transition_rules.load_waiver_transition(section)
+    assert str(refusal.value) == (
+        f"{PRIMARY}: the post outcome passes; the operation must be retire"
+    )
 
 
 def test_a_base_outcome_that_does_not_hash_to_the_active_fingerprint_is_refused(
@@ -706,6 +959,135 @@ def test_a_landed_receipt_cannot_authorize_a_second_ledger_change(
     )
 
 
+def test_a_landed_receipt_introduces_no_transition(tmp_path, monkeypatch, capsys):
+    """A receipt that the protected base holds is skipped, not replayed."""
+
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    repo = checkout.repo
+    receipt = report["receipt_path"]
+    # In the change that introduces it, the receipt carries one transition.
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    (introduced,) = cli._retired_source_metadata_introduced_transitions(
+        repo, changed(report), base_ref=checkout.base
+    )
+    assert introduced.paths == {IMPORTER, PRIMARY}
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "landed")
+    landed = git(repo, "rev-parse", "HEAD")
+    replayed = []
+    real = cli._retired_source_metadata_replay
+    monkeypatch.setattr(
+        cli,
+        "_retired_source_metadata_replay",
+        lambda *a, **k: replayed.append(a) or real(*a, **k),
+    )
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    assert (
+        cli._retired_source_metadata_introduced_transitions(
+            repo, [LEDGER, TOOLCHAIN, receipt], base_ref=landed
+        )
+        == []
+    )
+    assert replayed == []
+    # So the transition rules do not decide: the ordinary rules do.
+    assert (
+        cli._guard_migration_waiver_transition_issues(
+            repo,
+            base_ref=landed,
+            changed=[LEDGER, TOOLCHAIN, receipt],
+            base_bytes=(repo / LEDGER).read_bytes(),
+        )
+        is None
+    )
+
+
+def test_a_receipt_of_another_base_commit_introduces_no_transition(
+    tmp_path, monkeypatch, capsys
+):
+    """The receipt's base commit must be the protected base of the change."""
+
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    repo = checkout.repo
+    other_base = git(repo, "rev-parse", checkout.base + "~1")
+    assert other_base != checkout.base
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        cli._retired_source_metadata_introduced_transitions(
+            repo, changed(report), base_ref=other_base
+        )
+    assert str(refusal.value) == (
+        "migration receipt base_commit does not match the protected base"
+    )
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    issues = cli._guard_migration_waiver_transition_issues(
+        repo,
+        base_ref=other_base,
+        changed=changed(report),
+        base_bytes=checkout.base_ledger,
+    )
+    assert issues == [
+        "cannot replay a migration receipt of this change: migration receipt "
+        "base_commit does not match the protected base"
+    ]
+    assert typed(issues, transition_rules.GUARD_TRANSITION_CHECK)
+
+
+def test_one_change_may_introduce_only_one_transition(tmp_path, monkeypatch, capsys):
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    (transition,) = cli._retired_source_metadata_introduced_transitions(
+        checkout.repo, changed(report), base_ref=checkout.base
+    )
+
+    def decide(transitions):
+        monkeypatch.setattr(
+            cli,
+            "_retired_source_metadata_introduced_transitions",
+            lambda *_, **__: list(transitions),
+        )
+        return cli._guard_migration_waiver_transition_issues(
+            checkout.repo,
+            base_ref=checkout.base,
+            changed=changed(report),
+            base_bytes=checkout.base_ledger,
+        )
+
+    # One transition whose ledger is the installed one is admitted. Two are
+    # refused, also when both compute the installed ledger.
+    assert decide([transition]) == []
+    assert decide([transition, transition]) == [
+        "one change may introduce only one migration waiver transition"
+    ]
+    assert typed(
+        decide([transition, transition]), transition_rules.GUARD_TRANSITION_CHECK
+    )
+    assert decide([]) is None
+
+
+def test_the_audit_admits_only_one_transition_in_one_change(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    paths = changed(report)
+    assert audit(checkout, tmp_path, paths) == []
+    # A second receipt with the same plan beside the first one.
+    receipt = checkout.repo / report["receipt_path"]
+    second = receipt.with_name("second-" + receipt.name)
+    second.write_bytes(receipt.read_bytes())
+    issues = audit(
+        checkout, tmp_path, [*paths, second.relative_to(checkout.repo).as_posix()]
+    )
+    assert issues == [
+        "migration waiver transition is invalid: one change may introduce only "
+        "one waiver transition"
+    ]
+    assert typed(issues, transition_rules.AUDIT_TRANSITION_CHECK)
+
+
 def test_a_transition_for_a_path_the_migration_does_not_change_is_refused(
     tmp_path, monkeypatch
 ):
@@ -729,6 +1111,103 @@ def test_the_lane_needs_the_engine_to_measure(tmp_path, monkeypatch):
     checkout = waiver_checkout(tmp_path, monkeypatch)
     checkout.args.axiom_rules_path = None
     refused(checkout, "needs --axiom-rules-engine-path")
+
+
+@pytest.mark.parametrize(
+    ("pin", "identity", "message"),
+    [
+        (ENGINE_PIN, engine_at("b" * 40), "is not the pinned engine: the base pins"),
+        (ENGINE_PIN, engine_at(None), "is at no Git commit"),
+        (ENGINE_PIN, engine_at(ENGINE_PIN, dirty=True), "with working-tree changes"),
+        (None, engine_at(ENGINE_PIN), "the base has no such pin"),
+        ("main", engine_at("main"), "the base has no such pin"),
+    ],
+    ids=["other-commit", "no-checkout", "dirty", "no-pin", "pin-is-no-commit"],
+)
+def test_the_lane_measures_only_with_the_pinned_engine(
+    tmp_path, monkeypatch, pin, identity, message
+):
+    """The audit runs on the pinned engine; another engine proves nothing."""
+
+    checkout = waiver_checkout(tmp_path, monkeypatch, engine_pin=pin)
+    monkeypatch.setattr(cli, "_git_checkout_execution_identity", identity)
+    measured_modules = []
+    monkeypatch.setattr(
+        cli,
+        "_fingerprint_validation_waiver_modules",
+        lambda modules, **_: measured_modules.append(modules) or [],
+    )
+    refused(checkout, message)
+    assert measured_modules == []
+    migration_issues = cli._retired_source_metadata_measurement_engine_issues(
+        checkout.repo, checkout.base, checkout.args.axiom_rules_path
+    )
+    assert typed(migration_issues, transition_rules.LANE_MEASUREMENT_CHECK)
+
+
+def test_the_lane_measurement_takes_the_inputs_of_the_audit(
+    tmp_path, monkeypatch, capsys
+):
+    """Engine, composer and dependency roots: the same as the audit command."""
+
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    composer = tmp_path / "axiom-compose"
+    composer.write_text("#!/bin/sh\n")
+    composer.chmod(0o755)
+    roots = [tmp_path / "rulespec-us-ca", tmp_path / "rulespec-us-ny"]
+    checkout.args.axiom_compose_path = composer
+    checkout.args.rulespec_dependency_root = [str(root) for root in roots]
+    seen = {}
+    stand_in = measured({PRIMARY: POST_FP, IMPORTER: None})
+
+    def fingerprint(modules, **inputs):
+        seen.update(inputs)
+        return stand_in(modules, **inputs)
+
+    monkeypatch.setattr(cli, "_fingerprint_validation_waiver_modules", fingerprint)
+    identities = []
+    monkeypatch.setattr(
+        cli,
+        "_git_checkout_execution_identity",
+        lambda path, **_: identities.append(Path(path)) or engine_at(ENGINE_PIN)(path),
+    )
+    migrate(checkout, capsys)
+    assert seen == {
+        "root": checkout.repo,
+        "corpus_path": Path(checkout.args.corpus_path),
+        "axiom_rules_path": Path(checkout.args.axiom_rules_path),
+        "axiom_compose_path": composer.resolve(),
+        "rulespec_dependency_roots": tuple(roots),
+    }
+    # The pin is compared for the engine that measures, and for no other path.
+    assert set(identities) == {Path(checkout.args.axiom_rules_path)}
+    # The command line has both options of the audit.
+    parsed = []
+    monkeypatch.setattr(cli, "cmd_migrate_retired_source_metadata", parsed.append)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "axiom-encode",
+            "migrate-retired-source-metadata",
+            "--plan",
+            "plan.json",
+            "--policy-repo-path",
+            "repo",
+            "--corpus-path",
+            "corpus",
+            "--axiom-compose-path",
+            str(composer),
+            "--rulespec-dependency-root",
+            str(roots[0]),
+        ],
+    )
+    try:
+        cli.main()
+    except SystemExit as stop:
+        assert stop.code in (0, None)
+    (args,) = parsed
+    assert args.axiom_compose_path == composer
+    assert cli._rulespec_dependency_roots_from_args(args) == (roots[0],)
 
 
 def test_earlier_plan_schemas_cannot_carry_a_transition(tmp_path, monkeypatch):
@@ -798,6 +1277,64 @@ def test_the_ledger_edit_changes_only_the_named_entries():
         ).encode()
     )
     assert entries_of(after)[OTHER] == entries_of(raw)[OTHER]
+
+
+@pytest.mark.parametrize(
+    "after_block",
+    ["\n", "    # The next entry waits for the corpus re-pin.\n", "\n    # note\n\n"],
+    ids=["blank-line", "indented-comment", "both"],
+)
+@pytest.mark.parametrize("kind", ["retire", "reduce", "consume"])
+def test_an_operation_keeps_the_lines_after_the_entry_block(after_block, kind):
+    """A blank line or a comment after an entry is not a line of the entry."""
+
+    primary = record("active", BASE_FP) + (
+        record("pending", PENDING_FP) if kind == "consume" else ""
+    )
+    other = f'  "{OTHER}":\n' + record("active", OTHER_FP)
+    head = "# Modules that fail validation.\nvalidate_failures:\n"
+    raw = (head + f'  "{PRIMARY}":\n' + primary + after_block + other).encode()
+    operation = {
+        "retire": plain_operation(PRIMARY, "retire", BASE_FP),
+        "reduce": reduce_operation(),
+        "consume": plain_operation(PRIMARY, "consume", BASE_FP, PENDING_FP),
+    }[kind]
+    transition = transition_rules.load_waiver_transition(
+        {
+            "schema": transition_rules.TRANSITION_SCHEMA,
+            "base_ledger_sha256": hashlib.sha256(raw).hexdigest(),
+            "operations": [operation],
+        }
+    )
+    kept = {
+        "retire": "",
+        "reduce": f'  "{PRIMARY}":\n' + record("active", POST_FP),
+        "consume": f'  "{PRIMARY}":\n' + record("active", PENDING_FP),
+    }[kind]
+    assert (
+        transition_rules.waiver_ledger_postimage(raw, transition)
+        == (head + kept + after_block + other).encode()
+    )
+
+
+def test_a_retire_of_the_last_entry_keeps_the_trailing_lines():
+    tail = "\n    # end of the list\n"
+    head = "validate_failures:\n"
+    other = f'  "{OTHER}":\n' + record("active", OTHER_FP)
+    raw = (
+        head + other + f'  "{PRIMARY}":\n' + record("active", BASE_FP) + tail
+    ).encode()
+    transition = transition_rules.load_waiver_transition(
+        {
+            "schema": transition_rules.TRANSITION_SCHEMA,
+            "base_ledger_sha256": hashlib.sha256(raw).hexdigest(),
+            "operations": [plain_operation(PRIMARY, "retire", BASE_FP)],
+        }
+    )
+    assert (
+        transition_rules.waiver_ledger_postimage(raw, transition)
+        == (head + other + tail).encode()
+    )
 
 
 def test_build_waiver_transition_classifies_measured_results():
@@ -1255,6 +1792,72 @@ def test_waived_importers_are_read_from_the_tree_and_the_ledger():
         )
         == ()
     )
+
+
+UNREADABLE = b"format: rulespec/v1\nimports: [unclosed\n"
+
+
+def test_one_unreadable_waived_module_refuses_no_plan_by_itself():
+    """A waived module that does not parse is measured, not raised."""
+
+    from axiom_encode.reviewed_replacement_pin_cascade import PinCascadeError
+
+    files = {
+        PRIMARY: b"format: rulespec/v1\nrules: []\n",
+        READER: READER_TEXT.encode(),
+        OTHER: UNREADABLE,
+        IMPORTER: b"format: rulespec/v1\nrules: []\n",
+    }
+    from axiom_encode.reviewed_replacement_pin_cascade import _Tree
+
+    with pytest.raises(PinCascadeError):
+        _Tree(files).decoded(OTHER)
+    waivers = load_validation_waivers_bytes(
+        ledger_text(reader_entries()).encode(),
+        allow_expired=True,
+        require_paths=False,
+    )
+    # Its imports cannot be followed, so it counts as a reader of every
+    # changed file: the lane measures it, and its outcome decides.
+    assert transition_rules.waived_importers(
+        waivers, base_files=files, changed_paths=[PRIMARY]
+    ) == (READER, OTHER)
+    assert transition_rules.waived_importers(
+        waivers, base_files=files, changed_paths=[IMPORTER]
+    ) == (OTHER,)
+    # A module that reaches an unreadable module is treated the same way.
+    files[READER] = b"format: rulespec/v1\nimports:\n  - us:statutes/26/99\nrules: []\n"
+    assert transition_rules.waived_importers(
+        waivers, base_files=files, changed_paths=[IMPORTER]
+    ) == (READER, OTHER)
+    # A plan may name it as an importer; the measurement decides the rest.
+    transition = transition_rules.WaiverTransition(
+        "0" * 64, (), importers=frozenset({OTHER})
+    )
+    transition_rules.require_importers_reach_changed_files(
+        transition, base_files=files, changed_paths=[PRIMARY]
+    )
+
+
+def test_an_unreadable_waived_module_that_keeps_its_outcome_refuses_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        measurements={PRIMARY: POST_FP, IMPORTER: None, OTHER: OTHER_FP},
+    )
+    repo = checkout.repo
+    (repo / OTHER).write_bytes(UNREADABLE)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "an unreadable waived module")
+    checkout.base = git(repo, "rev-parse", "HEAD")
+    plan = json.loads(checkout.args.plan.read_text())
+    plan["base_commit"] = checkout.base
+    checkout.args.plan.write_text(json.dumps(plan))
+    cli._RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE.clear()
+    report = migrate(checkout, capsys)
+    assert LEDGER in report["waiver_paths"]
 
 
 def test_the_plan_builder_classifies_importers_and_never_consumes_for_them():
