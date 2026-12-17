@@ -8992,6 +8992,9 @@ _TEMPORAL_YEAR_CUE_PATTERN = re.compile(
 # Year (FY) 2026`, `Tax Year (TY) 2025`. The two capitals in the parentheses
 # must be the initials of the qualifier and of `Year`; any other parenthetical
 # (`(a)`, `(XY)`, `(2)`, an amount) leaves the number to the other rules.
+# The class `[A-Z]{2}` only states the shape: the initials check below accepts
+# two capitals and nothing else, so a wider class reads the same texts. The
+# noun may be plural (`Fiscal Years (FY) 2026`); its initial is the same.
 _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN = re.compile(
     rf"(?<![\w-])(?P<qualifier>[A-Za-z]+)[ \t]+(?P<noun>[Yy]ears?)[ \t]+"
     rf"\((?P<initialism>[A-Z]{{2}})\)[ \t]+"

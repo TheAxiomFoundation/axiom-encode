@@ -111,6 +111,13 @@ RELEASED = [
         2026.0,
         id="label-in-small-letters",
     ),
+    # The plural noun has the same initial, so `Fiscal Years (FY)` is the same
+    # label: the year directly after it is released.
+    pytest.param(
+        "The standards for Fiscal Years (FY) 2026 follow. The limit is $750.",
+        2026.0,
+        id="plural-label",
+    ),
 ]
 
 
@@ -132,7 +139,6 @@ KEPT = [
     pytest.param("Fiscal Year (fy) 2026 units are paid.", id="initialism-not-capital"),
     pytest.param("Fiscal Year (FYE) 2026 units are paid.", id="three-capitals"),
     pytest.param("Fiscal Year (a) 2026 units are paid.", id="outline-label"),
-    pytest.param("Fiscal Year (FY)2026 units are paid.", id="no-blank-before-year"),
     pytest.param("Fiscal Year(FY) 2026 units are paid.", id="no-blank-after-label"),
     pytest.param("Fiscal Year (2) 2026 units are paid.", id="numbered-item"),
     pytest.param("Fiscal Year (FY) 2026.5 units are paid.", id="decimal"),
@@ -147,7 +153,26 @@ KEPT = [
     ),
     pytest.param("The amount each Month (FY) 2026 units.", id="not-a-year-label"),
     pytest.param("Fine Yield (FY) 2026 units are paid.", id="same-initials-no-year"),
-    pytest.param("The pre-Fiscal Year (FY) 2026X units.", id="year-that-continues"),
+    pytest.param(
+        "The pre-Fiscal Year (FY) 2026 units are paid.", id="hyphen-before-the-label"
+    ),
+    pytest.param(
+        "Fiscal\nYear (FY) 2026 units are paid.", id="line-break-inside-the-label"
+    ),
+    pytest.param(
+        "Fiscal Year\n(FY) 2026 units are paid.", id="line-break-before-initialism"
+    ),
+]
+
+# Inputs that only one numeric profile reads as a number; the other profile
+# has no token there, so a comparison in it would assert nothing.
+KEPT_IN_ONE_PROFILE = [
+    pytest.param(
+        "Fiscal Year (FY) 2026th payment is due.", "legacy", id="year-that-continues"
+    ),
+    pytest.param(
+        "Fiscal Year (FY)2026 units are paid.", "en-US", id="no-blank-before-year"
+    ),
 ]
 
 
@@ -155,6 +180,15 @@ KEPT = [
 @pytest.mark.parametrize("source", KEPT)
 def test_number_without_the_label_keeps_mains_reading(source, profile, monkeypatch):
     before, before_typed = _without_the_label(monkeypatch, source, profile)
+    assert before, "a kept case must hold a number that main demands"
+    assert _occurrences(source, profile) == before
+    assert _typed_recall(source, profile) == before_typed
+
+
+@pytest.mark.parametrize(("source", "profile"), KEPT_IN_ONE_PROFILE)
+def test_number_read_by_one_profile_keeps_mains_reading(source, profile, monkeypatch):
+    before, before_typed = _without_the_label(monkeypatch, source, profile)
+    assert before, "a kept case must hold a number that main demands"
     assert _occurrences(source, profile) == before
     assert _typed_recall(source, profile) == before_typed
 
@@ -168,6 +202,12 @@ def test_known_bad_values_are_still_demanded():
     assert 2026.0 in _typed_recall("Fiscal Year (FY)\n2026 units are paid.", "legacy")
     assert 1700.0 in _typed_recall("Fiscal Year (FY) 1700 units are paid.", "legacy")
     assert 2026.0 in _typed_recall("Fine Yield (FY) 2026 units are paid.", "legacy")
+    assert 2026.0 in _typed_recall("Fiscal Year (FY) 2026th payment is due.", "legacy")
+    assert 2026.0 in _typed_recall(
+        "The pre-Fiscal Year (FY) 2026 units are paid.", "legacy"
+    )
+    assert 2026.0 in _typed_recall("Fiscal\nYear (FY) 2026 units are paid.", "legacy")
+    assert 2026.0 in _typed_recall("Fiscal Year\n(FY) 2026 units are paid.", "legacy")
 
 
 def test_same_year_as_an_amount_keeps_its_demand():
