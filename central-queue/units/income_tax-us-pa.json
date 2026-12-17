@@ -1,0 +1,114 @@
+{
+ "built_at": "2026-12-17T18:42:14Z",
+ "inputs": {
+  "corpus_ref": "",
+  "open_prs_listed": true,
+  "rulespec_ref": "6a2ee2aaf613dca2cce9112eab1305279ce27ccb",
+  "worklist_sha256": "9236cf6b05a537ac3d2225fb5c4711602958b419770f484960ddbe4dfcd60523"
+ },
+ "on_main": 0,
+ "package": "income_tax-us-pa",
+ "schema": "axiom-encode/central-queue/units/v2",
+ "units": [
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-307.7",
+   "rank": 1,
+   "source_chars": 183
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-308",
+   "rank": 2,
+   "source_chars": 187
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-307.21",
+   "rank": 3,
+   "source_chars": 192
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-343",
+   "rank": 4,
+   "source_chars": 204
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-337",
+   "rank": 5,
+   "source_chars": 213
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-312",
+   "rank": 6,
+   "source_chars": 215
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-307.2",
+   "rank": 7,
+   "source_chars": 222
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-357",
+   "rank": 8,
+   "source_chars": 244
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-313",
+   "rank": 9,
+   "source_chars": 309
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-319.1",
+   "rank": 10,
+   "source_chars": 339
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-315.1",
+   "rank": 11,
+   "source_chars": 347
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-307.4",
+   "rank": 12,
+   "source_chars": 348
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-302.1",
+   "rank": 13,
+   "source_chars": 363
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-324.3",
+   "rank": 14,
+   "source_chars": 374
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-307.1",
+   "rank": 15,
+   "source_chars": 382
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-318.1",
+   "rank": 16,
+   "source_chars": 400
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-354",
+   "rank": 17,
+   "source_chars": 403
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-349",
+   "rank": 18,
+   "source_chars": 409
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-323",
+   "rank": 19,
+   "source_chars": 426
+  },
+  {
+   "citation": "us-pa/statute/act-1971-2/article-3/section-334",
+   "rank": 20,
+   "source_chars": 428
+  }
+ ]
+}
