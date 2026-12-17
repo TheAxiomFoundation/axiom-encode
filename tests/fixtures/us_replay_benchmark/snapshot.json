@@ -2,19 +2,19 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 72,
+  "cases": 74,
   "clean": 21,
-  "issues": 2755,
+  "issues": 2768,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
    "complete-source-unit:deferral": 186,
    "complete-source-unit:effective-date": 1,
    "complete-source-unit:formula-output": 791,
-   "complete-source-unit:numeric-recall": 418,
+   "complete-source-unit:numeric-recall": 420,
    "complete-source-unit:schedule-n-evidence": 19,
-   "complete-source-unit:structure": 1188,
+   "complete-source-unit:structure": 1197,
    "complete-source-unit:t1170-evidence": 28,
-   "complete-source-unit:tests": 122
+   "complete-source-unit:tests": 124
   },
   "advisory": 14
  },
@@ -3621,6 +3621,44 @@
    "rules": {},
    "error": null,
    "findings": []
+  },
+  "local-ut-earned-income-credit-e551d1f4": {
+   "citation": "us-ut/statute/59-10-1044",
+   "control": false,
+   "issues": 3,
+   "rules": {
+    "complete-source-unit:numeric-recall": 1,
+    "complete-source-unit:structure": 2
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2 has no named scalar representation. `module.summary` is not consulted. First source location of 2: character (code point) offsets 401:402 in source.txt, provision (1)(b)(i)(1) of us-ut/statute/59-10-1044: `(1)(b)(ii) earns income in Utah that is reported on a W-2 form.`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "[complete-source-unit:structure] Source branch (1) at provision (1)(1) of us-ut/statute/59-10-1044 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1044(1)(1)`; `corpus_citation_path` stays `us-ut/statute/59-10-1044`.",
+    "[complete-source-unit:structure] Source branch (1) at provision (1)(b)(1) of us-ut/statute/59-10-1044 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1044(1)(b)(1)`; `corpus_citation_path` stays `us-ut/statute/59-10-1044`."
+   ]
+  },
+  "local-ut-military-retirement-a9ed18ac": {
+   "citation": "us-ut/statute/59-10-1043",
+   "control": false,
+   "issues": 10,
+   "rules": {
+    "complete-source-unit:numeric-recall": 1,
+    "complete-source-unit:structure": 7,
+    "complete-source-unit:tests": 2
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 10 has no named scalar representation. `module.summary` is not consulted. First source location of 10: character (code point) offsets 498:500 in source.txt, provision (1)(a)(ii)(C)(1) of us-ut/statute/59-10-1043: `... benefits\" means the retired pay portion of the benefits described in 10 U.S.C. Secs. 1447 through 1455.`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "[complete-source-unit:structure] Source branch (1) at provision (1)(1) of us-ut/statute/59-10-1043 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1043(1)(1)`; `corpus_citation_path` stays `us-ut/statute/59-10-1043`.",
+    "[complete-source-unit:structure] Source branch (1) at provision (1)(a)(1) of us-ut/statute/59-10-1043 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1043(1)(a)(1)`; `corpus_citation_path` stays `us-ut/statute/59-10-1043`.",
+    "[complete-source-unit:structure] Source branch (1) at provision (1)(a)(ii)(1) of us-ut/statute/59-10-1043 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1043(1)(a)(ii)(1)`; `corpus_citation_path` stays `us-ut/statute/59-10-1043`.",
+    "[complete-source-unit:structure] Source branch (B) at provision (1)(a)(ii)(B) of us-ut/statute/59-10-1043 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1043(1)(a)(ii)(b)`; `corpus_citation_path` stays `us-ut/statute/59-10-1043`. Descendant `source:` citations and proof excerpts cover only the descendants, not this substantive parent. Exact parent chapeau (characters 325:370): `(1)(a)(ii)(B) 401(k) or IRA distributions; or`. Attach a separate exact contiguous parent-chapeau excerpt to the source-faithful rule that implements or scopes it (use a `versions[N].formula` proof atom on the affected principal formula when applicable), or precisely defer the parent; do not invent a dummy output.",
+    "[complete-source-unit:structure] Source branch (C) at provision (1)(a)(ii)(C) of us-ut/statute/59-10-1043 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1043(1)(a)(ii)(c)`; `corpus_citation_path` stays `us-ut/statute/59-10-1043`. Descendant `source:` citations and proof excerpts cover only the descendants, not this substantive parent. Exact parent chapeau (characters 371:411): `(1)(a)(ii)(C) income from other sources.`. Attach a separate exact contiguous parent-chapeau excerpt to the source-faithful rule that implements or scopes it (use a `versions[N].formula` proof atom on the affected principal formula when applicable), or precisely defer the parent; do not invent a dummy output.",
+    "[complete-source-unit:structure] Source branch (b) at provision (1)(b) of us-ut/statute/59-10-1043 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1043(1)(b)`; `corpus_citation_path` stays `us-ut/statute/59-10-1043`.",
+    "[complete-source-unit:structure] Source branch (ii) at provision (1)(a)(ii) of us-ut/statute/59-10-1043 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1043(1)(a)(ii)`; `corpus_citation_path` stays `us-ut/statute/59-10-1043`.",
+    "[complete-source-unit:tests] Direct nonnegative clamp companion evidence is missing for `max(0, remaining_utah_tax_liability)` in `military_retirement_credit_usable`. Each requires an executed companion case in every distinct selected temporal owner/downstream claimant context, with the input below zero, that reaches the clamp and asserts the clamped rule and, when downstream consumers exist, an unambiguous authoritative principal output with selected-version formula proof whose matching assertion and selected formula path reach it through a resolved dependency chain. A zero-valued case does not exercise the negative clamp. If guards prevent every below-zero input from reaching the clamp, restate the formula or remove the redundant clamp rather than adding an impossible witness.",
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: provision (3)(b) of us-ut/statute/59-10-1043 [change]: `(3)(b) claim a tax credit under this section for a taxable year if a tax credit under Section 59-10-1019 is claimed on the claimant's return for the same taxable year.`. The evaluator recognized 2 directional formula-toggle witnesses from 1 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage."
+   ]
   }
  }
 }

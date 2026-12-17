@@ -1,0 +1,43 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-ut-military-retirement-a9ed18ac",
+  "citation": "us-ut/statute/59-10-1043",
+  "module_path": "us-ut/statutes/59-10-1043.yaml",
+  "policy_prefix": "us-ut",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "b40d3ad704e106afe581941f2edd17a6c279df84",
+  "encoder_tree": "9f855cf12d7ddafc4b1d962582ed62fa6fa7a682",
+  "local_run_id": "a9ed18ac",
+  "corpus_ref": "7822462a7bb07222decc2896a86650f1208ca354",
+  "rulespec_ref": "3733bf6e1b5eb073000ac34fb72d5e69b8e657e9",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/local-ut-military-retirement-a9ed18ac/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/local-ut-military-retirement-a9ed18ac/candidate.test.yaml",
+    "source.txt": "tests/fixtures/local-ut-military-retirement-a9ed18ac/source.txt"
+  },
+  "context_imports": {
+    "us-ut:statutes/59-10-104": "context/statutes/59-10-104.yaml"
+  },
+  "context_origins": {
+    "us-ut:statutes/59-10-104": "rulespec_ref"
+  },
+  "provider_git_blob_sha1": {
+    "context/statutes/59-10-104.yaml": "4ca3ac65e22688f2ce51ed6d5d7920447890e274"
+  },
+  "recorded_rules": [
+    "complete-source-unit:deferral",
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:structure",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.yaml": "08b65e3ffdbfaf4ff615edbe18ca89e03eaaaf4568a20af7ec598c2d5311cbdb",
+    "candidate.test.yaml": "7ae7ecb178959d91a5fd5047b28cdca0a7b6d02dacb185f95b948ce2efe525f1",
+    "source.txt": "5c3349cfa37c80be72ca412c73d22067d2d0994696d604c1104ffa0d82e0f91d",
+    "issues.json": "6b10c22f54aba8294b0fe6933ffdb79583aabac1e6ff78b6fb3203b842198b74",
+    "context/statutes/59-10-104.yaml": "a6a9d878c99572670d08eb55745c3357b16d2fde709cd1b4be9a17bbab08b703"
+  }
+}

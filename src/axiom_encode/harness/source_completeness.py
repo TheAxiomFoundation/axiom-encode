@@ -9037,9 +9037,12 @@ def _analyze_rulespec_payload(
         deferred_clauses=deferred_clauses,
         imprecise_paths=imprecise_deferral_paths,
     )
-    # Like a source-bound proof excerpt, a precise clause accounts for its
-    # structural owner. It does not defer that owner's other obligations.
-    all_covered_paths.update(clause.path for clause in deferred_clauses)
+    # Deferring an opening condition leaves the rest of its branch operative.
+    all_covered_paths.update(
+        clause.path
+        for clause in deferred_clauses
+        if clause.kind == "deferred-definition"
+    )
     # Optional closed source-path evidence is independent of the legacy
     # names-only gate approximation. Unsupported sources retain that route.
     from axiom_encode.harness.source_path_evidence import certify_worksheet_paths
@@ -11743,6 +11746,24 @@ def _deferred_coverage(
             branches=branches,
         )
 
+        if (
+            deferred_clauses is not None
+            and path
+            and "blocked_by" not in record
+            and output_path == f"{output_anchor}/{'/'.join(path)}"
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", output.partition("#")[2])
+        ):
+            condition = _utah_deferred_condition(
+                reason,
+                corpus_citation_path=corpus_citation_path,
+                path=path,
+                source_text=source_text,
+                branches=branches,
+            )
+            if condition is not None:
+                deferred_clauses.append(condition)
+                continue
+
         def reason_is_precise_for(
             candidate_scope_text: str,
             candidate_path: tuple[str, ...],
@@ -12183,6 +12204,67 @@ def _resolved_definition_deferral_clauses(
             )
         )
     return tuple(clauses)
+
+
+_UTAH_SECTION = r"[0-9]+[a-z]?-[0-9]+[a-z]?-[0-9]+[a-z]?(?:\.[0-9]+)?"
+_UTAH_LEADING_CONDITION = re.compile(
+    r"[ \t]*(?:\([A-Za-z0-9]+\)[ \t]*)+"
+    r"(?:subject\s+to|except\s+as\s+provided\s+in)\s+section\s+"
+    rf"(?P<section>{_UTAH_SECTION})\s*,",
+    re.IGNORECASE | re.ASCII,
+)
+_UTAH_DEPENDENCY = re.compile(
+    r"(?:us-ut/statute/|(?:Utah\s+Code\s+)?(?:Section\s+|§\s*))"
+    rf"(?P<section>{_UTAH_SECTION})(?=\s|$|\.(?:\s|$))",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _utah_deferred_condition(
+    reason: str,
+    *,
+    corpus_citation_path: str,
+    path: tuple[str, ...],
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
+) -> SourceStructureBranch | None:
+    """Bind a complete external section identity to just the leading condition."""
+    unit = re.fullmatch(
+        rf"us-ut/statute/({_UTAH_SECTION})", corpus_citation_path, re.I | re.ASCII
+    )
+    if unit is None:
+        return None
+    owners = [branch for branch in branches if branch.path == path]
+    if len(owners) != 1:
+        return None
+    owner = owners[0]
+    condition = _UTAH_LEADING_CONDITION.match(source_text, owner.start, owner.end)
+    if condition is None:
+        return None
+    section = condition["section"].lower()
+    if section == unit[1].lower():
+        return None
+    # Match the whole dependency before asking the shared missing-dependency
+    # reader. The generic prose reader sees only the title in "Section 59-...".
+    dependency = _UTAH_DEPENDENCY.search(reason)
+    if (
+        dependency is None
+        or dependency["section"].lower() != section
+        or not re.fullmatch(
+            r"cannot\s+be\s+computed\s+until\s+", reason[: dependency.start()], re.I
+        )
+        or not re.fullmatch(r"\s+is\s+encoded\.?", reason[dependency.end() :], re.I)
+        or not _reason_match_names_missing_dependency(
+            reason,
+            dependency,
+            source_scope_text=condition.group(),
+            current_usc_title=None,
+        )
+    ):
+        return None
+    return replace(
+        owner, kind="deferred-exception", text=condition.group(), end=condition.end()
+    )
 
 
 def _deferred_source_scope_text(
