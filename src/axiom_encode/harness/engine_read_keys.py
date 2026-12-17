@@ -36,6 +36,23 @@ Scope, on purpose:
   has none.
 * Keys of ``versions[].values`` are table row keys, not field names, and are
   not judged here.
+* A version-level ``source`` is refused. One encoder reader takes it as a
+  fallback locator, but the engine reads ``source`` only in a rule, no module
+  on the base branch holds one in a version, and a locator the engine drops
+  is the defect this check exists for.
+
+Three more shapes give a key the engine knows and still drops:
+
+* A YAML merge key (``<<``) in a rule or a version. PyYAML applies it; the
+  engine's YAML reader does not, so the engine sees one unknown key ``<<`` and
+  ignores it with everything it would supply. (Open PR #1995 refuses merge
+  keys in the whole document outside rule metadata; this is the part of it at
+  the two judged levels, and that PR replaces it when it lands.)
+* A rule-level ``effective_from``, ``from``, ``effective_to``, ``to`` or
+  ``formula`` beside a non-empty ``versions`` list. The engine reads these
+  only when the rule has no versions.
+* A ``formula`` in a version of a rule in which a version has ``values``. The
+  engine lowers such a rule as a table from the ``values`` only.
 """
 
 from __future__ import annotations
@@ -111,7 +128,75 @@ CHECK_RULE_KEY_UNREAD = declare_check(
     site=f"{_SITE}:find_engine_unread_key_issues",
 )
 
+CHECK_MERGE_KEY = declare_check(
+    f"{_CATEGORY}/merge-key",
+    title="A rule or a rule version uses a YAML merge key",
+    requires="No rule and no rule version has a YAML merge key (`<<`).",
+    why=(
+        "The engine's YAML reader does not apply a merge key: it sees one "
+        "unknown key `<<` and ignores it. Every key the merge would supply "
+        "(an end date, a formula) is dropped without a message, while the "
+        "encoder's own YAML reader applies the merge and sees the key."
+    ),
+    fix=(
+        "Write each key of the merged mapping out in the rule or the version "
+        "itself and remove the `<<` line."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=f"{_SITE}:find_engine_unread_key_issues",
+)
+
+CHECK_RULE_FIELD_BESIDE_VERSIONS = declare_check(
+    f"{_CATEGORY}/rule-field-beside-versions",
+    title="A rule states a date or a formula beside its versions",
+    requires=(
+        "A rule with a non-empty `versions` list has no rule-level "
+        "`effective_from`, `from`, `effective_to`, `to` or `formula`."
+    ),
+    why=(
+        "The engine reads a rule-level date or formula only when the rule has "
+        "no versions. Beside a version list it drops them without a message: "
+        "a rule-level end date ends nothing."
+    ),
+    fix=(
+        "Move the date or the formula into the version it applies to "
+        "(`versions[].effective_to`, `versions[].formula`) and remove it "
+        "from the rule."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=f"{_SITE}:find_engine_unread_key_issues",
+)
+
+CHECK_FORMULA_BESIDE_VALUES = declare_check(
+    f"{_CATEGORY}/formula-beside-values",
+    title="A table rule has a version formula the engine drops",
+    requires=("In a rule in which a version has `values`, no version has a `formula`."),
+    why=(
+        "The engine lowers a rule with `values` as a table and reads only the "
+        "`values` of its versions. A `formula` in such a rule is dropped "
+        "without a message."
+    ),
+    fix=(
+        "Keep the table in one rule (versions with `values` only) and put the "
+        "formula in a separate derived rule that reads the table."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=f"{_SITE}:find_engine_unread_key_issues",
+)
+
 _CHECKS = {"rule": CHECK_RULE_KEY_UNREAD, "version": CHECK_VERSION_KEY_UNREAD}
+#: Rule-level keys the engine reads only for a rule without versions.
+RULE_KEYS_DROPPED_BESIDE_VERSIONS = (
+    "effective_from",
+    "from",
+    "effective_to",
+    "to",
+    "formula",
+)
+_MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
 def _object_schema(node: Any, where: str) -> Mapping[str, Any]:
@@ -205,10 +290,23 @@ def engine_read_keys() -> Mapping[str, frozenset[str]]:
 
 
 def _key_text(key: object) -> str:
-    """A candidate's key as one short line, safe to put in a message."""
-    text = key if isinstance(key, str) else repr(key)
-    text = " ".join(text.split())
+    """A candidate's key as one short line, safe to put in a message.
+
+    A plain key is shown as it is. A key that is not text, or that holds
+    white space or nothing, is shown quoted with its escapes, so that
+    ``"effective_to "`` is not shown as the key the engine reads.
+    """
+    if isinstance(key, str) and key and "".join(key.split()) == key:
+        text = key
+    elif isinstance(key, str):
+        text = json.dumps(key)
+    else:
+        text = "".join(repr(key).split())
     return text if len(text) <= 80 else f"{text[:77]}..."
+
+
+def _rule_name(name: object) -> str:
+    return _key_text(name) if isinstance(name, str) and name else "?"
 
 
 def _issue(
@@ -245,13 +343,14 @@ def _issue(
 def find_engine_unread_key_issues(
     content: str, *, module: str | None = None
 ) -> list[ValidationIssue]:
-    """One issue per rule key or version key that the pinned engine ignores.
+    """One issue per rule key or version key that the pinned engine drops.
 
     A document that does not parse, or that is not a ``rulespec/v1`` mapping,
     gives no issue here: the YAML preflight and the compile step report it.
     """
     try:
         payload = yaml.safe_load(content)
+        root = yaml.compose(content, Loader=yaml.SafeLoader)
     except (yaml.YAMLError, ValueError):
         return []
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -259,7 +358,69 @@ def find_engine_unread_key_issues(
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return []
-    return list(_unread_key_issues(rules, module, engine_read_keys()))
+    return [
+        *_merge_key_issues(root, module),
+        *_unread_key_issues(rules, module, engine_read_keys()),
+        *_dropped_field_issues(rules, module),
+    ]
+
+
+def _mapping_value(node: Any, key: str) -> Any:
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    for key_node, value_node in node.value:
+        if isinstance(key_node, yaml.ScalarNode) and key_node.value == key:
+            return value_node
+    return None
+
+
+def _has_merge_key(node: Any) -> bool:
+    return isinstance(node, yaml.MappingNode) and any(
+        key_node.tag == _MERGE_TAG for key_node, _ in node.value
+    )
+
+
+def _merge_key_issue(
+    where: str, field: str, rule_name: str, module: str | None
+) -> ValidationIssue:
+    return ValidationIssue(
+        f"[{_CATEGORY}] {where} uses a YAML merge key (`<<`). The Axiom rules "
+        "engine does not apply merge keys: it ignores the `<<` key and every "
+        "key the merge would supply. Write the merged keys out and remove "
+        "the `<<` line.",
+        check=CHECK_MERGE_KEY,
+        subject=IssueSubject(module=module, rule=rule_name, field=field),
+        expected="no YAML merge key in a rule or a rule version",
+        found="<<",
+    )
+
+
+def _merge_key_issues(root: Any, module: str | None) -> Iterator[ValidationIssue]:
+    rules = _mapping_value(root, "rules")
+    if not isinstance(rules, yaml.SequenceNode):
+        return
+    for rule_index, rule in enumerate(rules.value):
+        if not isinstance(rule, yaml.MappingNode):
+            continue
+        name = _mapping_value(rule, "name")
+        rule_name = _rule_name(
+            name.value if isinstance(name, yaml.ScalarNode) else None
+        )
+        if _has_merge_key(rule):
+            yield _merge_key_issue(
+                f"Rule `{rule_name}`", f"rules[{rule_index}].<<", rule_name, module
+            )
+        versions = _mapping_value(rule, "versions")
+        if not isinstance(versions, yaml.SequenceNode):
+            continue
+        for version_index, version in enumerate(versions.value):
+            if _has_merge_key(version):
+                yield _merge_key_issue(
+                    f"Version {version_index + 1} of rule `{rule_name}`",
+                    f"rules[{rule_index}].versions[{version_index}].<<",
+                    rule_name,
+                    module,
+                )
 
 
 def _unread_key_issues(
@@ -269,8 +430,7 @@ def _unread_key_issues(
     for rule_index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
-        name = rule.get("name")
-        rule_name = _key_text(name) if isinstance(name, str) and name else "?"
+        rule_name = _rule_name(rule.get("name"))
         for key in rule:
             if key not in rule_keys:
                 yield _issue(
@@ -299,6 +459,66 @@ def _unread_key_issues(
                         module=module,
                         read=read["version"],
                     )
+
+
+def _dropped_field_issues(
+    rules: list[Any], module: str | None
+) -> Iterator[ValidationIssue]:
+    """Keys the engine knows and drops because of what stands beside them."""
+    for rule_index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        versions = rule.get("versions")
+        if not isinstance(versions, list) or not versions:
+            continue
+        rule_name = _rule_name(rule.get("name"))
+        for key in RULE_KEYS_DROPPED_BESIDE_VERSIONS:
+            if key in rule:
+                yield ValidationIssue(
+                    f"[{_CATEGORY}] Rule `{rule_name}` has a rule-level "
+                    f"`{key}` beside its `versions`. The Axiom rules engine "
+                    "reads it only for a rule without versions and drops it "
+                    "here without a message. Move it into the version it "
+                    "applies to.",
+                    check=CHECK_RULE_FIELD_BESIDE_VERSIONS,
+                    subject=IssueSubject(
+                        module=module,
+                        rule=rule_name,
+                        field=f"rules[{rule_index}].{key}",
+                    ),
+                    expected=(
+                        "dates and formulas in `versions[]` only, for a rule "
+                        "with versions"
+                    ),
+                    found=key,
+                )
+        mappings = [
+            (index, version)
+            for index, version in enumerate(versions)
+            if isinstance(version, dict)
+        ]
+        if not any(
+            isinstance(version.get("values"), dict) and version["values"]
+            for _, version in mappings
+        ):
+            continue
+        for version_index, version in mappings:
+            if "formula" in version:
+                yield ValidationIssue(
+                    f"[{_CATEGORY}] Version {version_index + 1} of rule "
+                    f"`{rule_name}` has a `formula`, and a version of the "
+                    "rule has `values`. The Axiom rules engine reads such a "
+                    "rule as a table from the `values` only and drops the "
+                    "formula without a message.",
+                    check=CHECK_FORMULA_BESIDE_VALUES,
+                    subject=IssueSubject(
+                        module=module,
+                        rule=rule_name,
+                        field=f"rules[{rule_index}].versions[{version_index}].formula",
+                    ),
+                    expected="no `formula` in a version of a rule with `values`",
+                    found="formula",
+                )
 
 
 if __name__ == "__main__":  # pragma: no cover - maintenance entry point
