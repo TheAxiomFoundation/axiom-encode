@@ -21,6 +21,7 @@ import yaml
 from axiom_encode import cli
 from axiom_encode import content_merge_guard as guard
 from axiom_encode import merge_guard_runner as runner
+from tests.environment_assertions import Names, hides_environment
 from tests.test_content_merge_guard import (
     COMPANION,
     NAME,
@@ -1253,6 +1254,7 @@ def test_workflow_gives_the_app_client_id_to_the_command():
     )
 
 
+@hides_environment
 def gate(**changes):
     """Run the gate job's script as the runner does, with these values."""
     import subprocess
@@ -1266,7 +1268,7 @@ def gate(**changes):
         "PR": "",
     } | changes
     return subprocess.run(
-        ["bash", "-c", step["run"]], env=env, capture_output=True, text=True
+        ["bash", "-c", step["run"]], env=Names(env), capture_output=True, text=True
     ).returncode
 
 
@@ -1383,6 +1385,7 @@ def test_run_job_repeats_the_ref_and_switch_checks_before_any_credential():
     assert "continue-on-error" not in workflow()["jobs"]["run"]
 
 
+@hides_environment
 def run_gate(**changes):
     """Run the run job's repeated checks as the runner does."""
     import subprocess
@@ -1396,7 +1399,7 @@ def run_gate(**changes):
         "PR": "",
     } | changes
     return subprocess.run(
-        ["bash", "-c", step["run"]], env=env, capture_output=True, text=True
+        ["bash", "-c", step["run"]], env=Names(env), capture_output=True, text=True
     ).returncode
 
 
