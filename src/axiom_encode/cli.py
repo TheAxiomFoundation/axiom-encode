@@ -6273,12 +6273,21 @@ def _audit_migration_waiver_transition_issues(
                 for item in receipt.get("files", [])
                 if isinstance(item, dict)
             }
-            outside = sorted(transition.paths - (migrated & changed_paths))
+            outside = sorted(transition.changed_paths - (migrated & changed_paths))
             if outside:
                 return [
                     refused(
                         f"{path}: waiver operations name files that the receipt "
                         "does not migrate in this change: " + ", ".join(outside)
+                    )
+                ]
+            # An importer keeps its bytes: it is neither migrated nor changed.
+            touched = sorted(transition.importers & (migrated | changed_paths))
+            if touched:
+                return [
+                    refused(
+                        f"{path}: waiver operations name importers that this "
+                        "change modifies: " + ", ".join(touched)
                     )
                 ]
             transitions.append(transition)
@@ -27647,14 +27656,21 @@ def _retired_source_metadata_waiver_measurement_issues(
     corpus_path: Path,
     axiom_rules_path: Path,
 ) -> list[str]:
-    """Measure every migrated file on the installed tree against the ledger.
+    """Measure the migrated files and their waived importers against the ledger.
 
     The lane runs this before it keeps a transaction with a waiver transition.
-    It is the audit's rule, applied to the files the migration changed: a file
-    with an active record must fail with exactly that fingerprint, and every
-    other file must pass. So a ``retire`` of a file that still fails, a
-    ``reduce`` or ``consume`` whose fingerprint is not the observed failure, and
-    a changed file that the plan does not name all refuse the transaction.
+    It is the audit's rule: a file with an active record in the computed ledger
+    must fail with exactly that fingerprint, and every other measured file must
+    pass. So a ``retire`` of a file that still fails, a ``reduce`` or ``consume``
+    whose fingerprint is not the observed failure, and a changed file that the
+    plan does not name all refuse the transaction.
+
+    The same rule holds for every waived module that the migration does not
+    change and that reaches a changed file through its imports, whether the
+    plan names it or not. The set is read from the base tree and the base
+    ledger. An importer whose findings change text, or that gains a finding,
+    cannot have a ``retire`` or ``reduce`` operation, so its observed failure
+    differs from the computed ledger and the whole plan is refused.
     """
 
     waivers = _validation_waivers.load_validation_waivers(
@@ -27663,40 +27679,66 @@ def _retired_source_metadata_waiver_measurement_issues(
         allow_expired=True,
         require_paths=False,
     )
+    changed = [item.path.as_posix() for item in migration.files]
+    importers = _waiver_migration.waived_importers(
+        _validation_waivers.load_validation_waivers_bytes(
+            _rulespec_migration_base_blob(
+                repo_path,
+                migration.plan.base_commit,
+                Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+            ),
+            allow_expired=True,
+            require_paths=False,
+        ),
+        base_files=_retired_source_metadata_base_files(
+            repo_path, migration.plan.base_commit
+        ),
+        changed_paths=changed,
+    )
     results = _fingerprint_validation_waiver_modules(
-        [item.path for item in migration.files],
+        [Path(path) for path in (*changed, *importers)],
         root=repo_path,
         corpus_path=corpus_path,
         axiom_rules_path=axiom_rules_path,
     )
     issues: list[str] = []
-
-    def refuse(message: str) -> None:
-        issues.append(
-            ValidationIssue(message, check=_waiver_migration.LANE_MEASUREMENT_CHECK)
-        )
-
     by_path = {str(result["path"]): result for result in results}
-    for item in migration.files:
-        path = item.path.as_posix()
+    for path, check, subject in (
+        *((path, _waiver_migration.LANE_MEASUREMENT_CHECK, "") for path in changed),
+        *(
+            (
+                path,
+                _waiver_migration.IMPORTER_OUTCOME_CHECK,
+                " (a waived importer that the migration does not change)",
+            )
+            for path in importers
+        ),
+    ):
+
+        def refuse(message: str, check=check) -> None:
+            issues.append(ValidationIssue(message, check=check))
+
         result = by_path.get(path)
         if result is None:
-            refuse(f"{path}: no measurement")
+            refuse(f"{path}{subject}: no measurement")
             continue
         entry = waivers.entries.get(path)
         active = entry.active if entry is not None else None
         if active is None:
             if result["passed"] is not True:
                 refuse(
-                    f"{path}: fails after the migration and the computed ledger "
-                    "holds no active waiver for it"
+                    f"{path}{subject}: fails after the migration and the computed "
+                    "ledger holds no active waiver for it"
                 )
         elif result["passed"] is True:
-            refuse(f"{path}: passes after the migration; its waiver must be retired")
+            refuse(
+                f"{path}{subject}: passes after the migration; its waiver must be "
+                "retired"
+            )
         elif result["fingerprint"] != active.fingerprint:
             refuse(
-                f"{path}: observed failure {result['fingerprint']} differs from "
-                f"the computed ledger's active record {active.fingerprint}"
+                f"{path}{subject}: observed failure {result['fingerprint']} differs "
+                f"from the computed ledger's active record {active.fingerprint}"
             )
     return issues
 

@@ -44,6 +44,10 @@ from tests.test_retired_source_metadata_legacy_owner import (
 LEDGER = "known-validation-gaps.yaml"
 TOOLCHAIN = ".axiom/toolchain.toml"
 OTHER = "us/statutes/26/99.yaml"
+# A waived module that imports the primary and has no proof pin of it: the
+# migration does not change its bytes, and its observed outcome can change.
+READER = "us/statutes/26/98.yaml"
+READER_TEXT = "format: rulespec/v1\nimports:\n  - us:statutes/26/25A\nrules: []\n"
 EXPIRES = (date.today() + timedelta(days=60)).isoformat()
 LOAD_FAILURE = "Axiom rules engine compile failed: retired field `values`"
 KEPT = "Proof source evidence not found: rule `example_rate` proof atom 0"
@@ -154,8 +158,13 @@ def waiver_checkout(
     operations: list[dict] | None = None,
     measurements: dict[str, str | None] | None = None,
     schema: str | None = None,
+    importers: list[str] | None = None,
+    reader: bool = False,
 ):
-    """A PR B checkout whose base holds a real ledger and a plan transition."""
+    """A PR B checkout whose base holds a real ledger and a plan transition.
+
+    ``reader`` adds the unchanged waived importer ``READER`` to the base tree.
+    """
 
     checkout = build_checkout(tmp_path, monkeypatch)
     repo = checkout.repo
@@ -163,6 +172,8 @@ def waiver_checkout(
     (repo / LEDGER).write_bytes(raw)
     # A waived module that the migration does not touch.
     (repo / OTHER).write_text("format: rulespec/v1\nrules: []\n")
+    if reader:
+        (repo / READER).write_text(READER_TEXT)
     toolchain = repo / TOOLCHAIN
     toolchain.write_bytes(
         transition_rules.toolchain_postimage(toolchain.read_bytes(), raw)
@@ -180,6 +191,8 @@ def waiver_checkout(
         "base_ledger_sha256": hashlib.sha256(raw).hexdigest(),
         "operations": operations if operations is not None else default_operations(),
     }
+    if importers is not None:
+        plan["waiver_transition"]["importers"] = importers
     checkout.args.plan.write_text(json.dumps(plan))
     checkout.args.axiom_rules_path = tmp_path / "engine"
     # The fixture pins one waiver digest; here the ledger is real and changes.
@@ -946,4 +959,336 @@ def test_the_publication_slice_lists_the_ledger_and_its_digest_as_modified(
     with pytest.raises(ValueError, match="waiver postimage must modify a base file"):
         publication_slice.migration_changes(
             repo, checkout.base, request=checkout.args.plan
+        )
+
+
+# --- waived importers that the migration does not change ---------------------
+
+
+def reader_entries(**changes) -> dict[str, str]:
+    entries = default_entries()
+    entries[READER] = record("active", BASE_FP)
+    entries.update(changes)
+    return dict(sorted(entries.items()))
+
+
+def reader_checkout(tmp_path, monkeypatch, *, reader_operation, observed, **kwargs):
+    """The default plan, the unchanged importer READER, and what it measures as."""
+
+    operations = default_operations()
+    if reader_operation is not None:
+        operations.append(reader_operation)
+    kwargs.setdefault("entries", reader_entries())
+    kwargs.setdefault("importers", [READER] if reader_operation is not None else None)
+    return waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        operations=operations,
+        measurements={PRIMARY: POST_FP, IMPORTER: None, READER: observed},
+        reader=True,
+        **kwargs,
+    )
+
+
+def test_an_importer_that_now_passes_is_retired_without_a_byte_change(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=plain_operation(READER, "retire", BASE_FP),
+        observed=None,
+    )
+    report = migrate(checkout, capsys)
+    repo = checkout.repo
+    assert READER not in entries_of((repo / LEDGER).read_bytes())
+    assert (repo / READER).read_text() == READER_TEXT
+    assert READER not in changed(report)
+    receipt = json.loads((repo / report["receipt_path"]).read_text())
+    assert receipt["plan"]["waiver_transition"]["importers"] == [READER]
+    assert guard(checkout, changed(report)) == []
+    assert audit(checkout, tmp_path, changed(report)) == []
+
+
+def test_an_importer_that_loses_findings_is_reduced(tmp_path, monkeypatch, capsys):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=reduce_operation(path=READER),
+        observed=POST_FP,
+    )
+    report = migrate(checkout, capsys)
+    entries = entries_of((checkout.repo / LEDGER).read_bytes())
+    before = entries_of(checkout.base_ledger)
+    assert entries[READER].active.fingerprint == POST_FP
+    assert entries[READER].active.owner == before[READER].active.owner
+    assert entries[READER].active.expires == before[READER].active.expires
+    assert guard(checkout, changed(report)) == []
+    assert audit(checkout, tmp_path, changed(report)) == []
+
+
+def test_an_unnamed_importer_that_keeps_its_outcome_needs_no_operation(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = reader_checkout(
+        tmp_path, monkeypatch, reader_operation=None, observed=BASE_FP
+    )
+    migrate(checkout, capsys)
+    after = entries_of((checkout.repo / LEDGER).read_bytes())
+    assert after[READER] == entries_of(checkout.base_ledger)[READER]
+
+
+def test_an_importer_may_not_consume_a_pending_record(tmp_path, monkeypatch):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=plain_operation(READER, "consume", BASE_FP, PENDING_FP),
+        observed=PENDING_FP,
+        entries=reader_entries(
+            **{READER: record("active", BASE_FP) + record("pending", PENDING_FP)}
+        ),
+    )
+    refused(checkout, "may only be retired or reduced, never consume")
+
+
+def test_an_importer_outside_the_import_closure_is_refused(tmp_path, monkeypatch):
+    """The plan only names an importer; the closure is read from the base tree."""
+
+    checkout = waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        operations=[*default_operations(), plain_operation(OTHER, "retire", OTHER_FP)],
+        importers=[OTHER],
+    )
+    refused(checkout, "does not reach a file that the migration changes")
+
+
+def test_a_changed_file_cannot_be_listed_as_an_importer(tmp_path, monkeypatch):
+    checkout = waiver_checkout(tmp_path, monkeypatch, importers=[PRIMARY])
+    refused(checkout, "lists a file that the migration changes as an importer")
+
+
+def test_an_importer_reduce_with_a_new_finding_is_refused(tmp_path, monkeypatch):
+    gained = outcome([KEPT, ALSO_KEPT, "Zero branch test coverage missing: `x`"])
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=reduce_operation(
+            path=READER,
+            post_outcome=gained,
+            post_fingerprint=transition_rules.outcome_fingerprint(gained),
+        ),
+        observed=transition_rules.outcome_fingerprint(gained),
+    )
+    refused(checkout, "a finding after the migration that the active waiver does not")
+
+
+RENAMED = outcome(
+    ["Axiom rules engine compile failed: another module is plural", KEPT, ALSO_KEPT]
+)
+
+
+@pytest.mark.parametrize(
+    ("observed", "match"),
+    [
+        # The 16: the load failure stays and names another module.
+        (transition_rules.outcome_fingerprint(RENAMED), "observed failure"),
+        # A finding that the load failure hid.
+        (OTHER_FP, "observed failure"),
+        (None, "its waiver must be retired"),
+    ],
+    ids=["text-changes", "new-finding", "passes-unnamed"],
+)
+def test_an_unnamed_importer_whose_outcome_changes_refuses_the_whole_plan(
+    tmp_path, monkeypatch, observed, match
+):
+    checkout = reader_checkout(
+        tmp_path, monkeypatch, reader_operation=None, observed=observed
+    )
+    refused(checkout, "a waived importer that the migration does not change.*" + match)
+
+
+def test_an_importer_reduce_cannot_restate_a_changed_failure_text(
+    tmp_path, monkeypatch
+):
+    """The same count of findings with one new text is not a sub-multiset."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=reduce_operation(
+            path=READER,
+            post_outcome=RENAMED,
+            post_fingerprint=transition_rules.outcome_fingerprint(RENAMED),
+        ),
+        observed=transition_rules.outcome_fingerprint(RENAMED),
+    )
+    refused(checkout, "that the active waiver does not cover")
+
+
+def test_an_importer_retire_of_a_module_that_still_fails_is_refused(
+    tmp_path, monkeypatch
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=plain_operation(READER, "retire", BASE_FP),
+        observed=BASE_FP,
+    )
+    refused(checkout, "a waived importer.*holds no active waiver for it")
+
+
+def test_an_importer_reduce_must_be_the_observed_failure(tmp_path, monkeypatch):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=reduce_operation(path=READER),
+        observed=OTHER_FP,
+    )
+    refused(checkout, "a waived importer.*differs from the computed ledger")
+
+
+def test_every_importer_refusal_of_the_lane_names_its_declared_check(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = reader_checkout(
+        tmp_path, monkeypatch, reader_operation=None, observed=BASE_FP
+    )
+    report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    migration, _ = cli._retired_source_metadata_replay(
+        checkout.repo, Path(report["receipt_path"])
+    )
+    monkeypatch.setattr(
+        cli,
+        "_fingerprint_validation_waiver_modules",
+        measured({PRIMARY: POST_FP, IMPORTER: None, READER: OTHER_FP}),
+    )
+    found = cli._retired_source_metadata_waiver_measurement_issues(
+        checkout.repo,
+        migration,
+        corpus_path=checkout.args.corpus_path,
+        axiom_rules_path=checkout.args.axiom_rules_path,
+    )
+    assert len(found) == 1 and READER in found[0]
+    assert typed(found, transition_rules.IMPORTER_OUTCOME_CHECK)
+
+
+def test_a_foreign_ledger_line_beside_an_importer_operation_is_refused(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=plain_operation(READER, "retire", BASE_FP),
+        observed=None,
+    )
+    report = migrate(checkout, capsys)
+    repo = checkout.repo
+    ledger = (repo / LEDGER).read_bytes()
+    (repo / LEDGER).write_bytes(ledger.replace(OTHER_FP.encode(), IMPORTER_FP.encode()))
+    assert guard(checkout, changed(report))
+    assert typed(
+        audit(checkout, tmp_path, changed(report)),
+        transition_rules.AUDIT_TRANSITION_CHECK,
+    )
+
+
+def test_an_importer_that_the_change_modifies_is_refused(tmp_path, monkeypatch, capsys):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=plain_operation(READER, "retire", BASE_FP),
+        observed=None,
+    )
+    report = migrate(checkout, capsys)
+    (checkout.repo / READER).write_text(READER_TEXT + "# edited\n")
+    paths = sorted([*changed(report), READER])
+    assert guard(checkout, paths)
+    found = audit(checkout, tmp_path, paths)
+    assert typed(found, transition_rules.AUDIT_TRANSITION_CHECK)
+    assert "importers that this change modifies" in found[0]
+
+
+@pytest.mark.parametrize(
+    "importers",
+    [[], [READER, READER], [READER, OTHER], "us/statutes/26/98.yaml", [OTHER]],
+    ids=["empty", "duplicate", "unsorted", "not-a-list", "no-operation"],
+)
+def test_the_importers_list_has_one_exact_form(importers):
+    section = {
+        "schema": transition_rules.TRANSITION_SCHEMA,
+        "base_ledger_sha256": "0" * 64,
+        "operations": [plain_operation(READER, "retire", BASE_FP)],
+        "importers": importers,
+    }
+    with pytest.raises(WaiverTransitionError, match="importers must"):
+        transition_rules.load_waiver_transition(section)
+
+
+def test_waived_importers_are_read_from_the_tree_and_the_ledger():
+    files = {
+        PRIMARY: b"format: rulespec/v1\nrules: []\n",
+        READER: READER_TEXT.encode(),
+        OTHER: b"format: rulespec/v1\nrules: []\n",
+        "us/statutes/26/97.yaml": READER_TEXT.encode(),
+    }
+    waivers = load_validation_waivers_bytes(
+        ledger_text(reader_entries()).encode(),
+        allow_expired=True,
+        require_paths=False,
+    )
+    # 97 imports the primary and has no waiver; OTHER has a waiver and no import.
+    assert transition_rules.waived_importers(
+        waivers, base_files=files, changed_paths=[PRIMARY]
+    ) == (READER,)
+    assert (
+        transition_rules.waived_importers(
+            waivers, base_files=files, changed_paths=[OTHER]
+        )
+        == ()
+    )
+    # A changed file that imports another changed file is not an importer.
+    assert (
+        transition_rules.waived_importers(
+            waivers, base_files=files, changed_paths=[PRIMARY, READER]
+        )
+        == ()
+    )
+
+
+def test_the_plan_builder_classifies_importers_and_never_consumes_for_them():
+    entries = reader_entries(
+        **{READER: record("active", BASE_FP) + record("pending", POST_FP)}
+    )
+    raw = ledger_text(entries).encode()
+    base_results = {
+        PRIMARY: {"fingerprint": BASE_FP, "outcome": BASE_OUTCOME},
+        READER: {"fingerprint": BASE_FP, "outcome": BASE_OUTCOME},
+    }
+    post = {
+        PRIMARY: {"passed": False, "fingerprint": POST_FP, "outcome": POST_OUTCOME},
+        IMPORTER: {"passed": True},
+        READER: {"passed": False, "fingerprint": POST_FP, "outcome": POST_OUTCOME},
+    }
+    section = transition_rules.build_waiver_transition(
+        raw, base_results=base_results, post_results=post, importers=[READER]
+    )
+    assert section["importers"] == [READER]
+    # The pending record has the post fingerprint: a changed file would consume
+    # it, an importer is reduced and keeps the pending record.
+    by_path = {item["path"]: item["operation"] for item in section["operations"]}
+    assert by_path == {IMPORTER: "retire", PRIMARY: "reduce", READER: "reduce"}
+    post[READER] = {
+        "passed": False,
+        "fingerprint": transition_rules.outcome_fingerprint(RENAMED),
+        "outcome": RENAMED,
+    }
+    with pytest.raises(WaiverTransitionError, match="does not cover"):
+        transition_rules.build_waiver_transition(
+            raw, base_results=base_results, post_results=post, importers=[READER]
+        )
+    with pytest.raises(WaiverTransitionError, match="importers have no measurement"):
+        transition_rules.build_waiver_transition(
+            raw, base_results=base_results, post_results=post, importers=[OTHER]
         )

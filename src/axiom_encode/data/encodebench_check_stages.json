@@ -92,6 +92,7 @@
     "manifest:reviewed-replacement/pin-refresh": "out_of_encoder",
     "manifest:reviewed-replacement/pin-semantics": "out_of_encoder",
     "manifest:reviewed-replacement/shape": "out_of_encoder",
+    "migrate:waiver-transition/importer-outcome": "out_of_encoder",
     "migrate:waiver-transition/measurement": "out_of_encoder",
     "producer-guidance:manifest-binding": "out_of_encoder",
     "producer-guidance:primary-manifest": "out_of_encoder",

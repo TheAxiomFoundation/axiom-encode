@@ -21,6 +21,15 @@ This module holds the pure rules. A migration plan may carry one
     The post fingerprint equals the pending record that the owner staged on
     the protected base. The entry becomes that pending record.
 
+A section may also list ``importers``: operation paths of waived modules that
+the migration does not change and that reach a changed file through their
+imports. Their observed outcome can change because a load failure of an import
+goes away. An importer operation may only be ``retire`` or ``reduce``, never
+``consume``. The plan proves the import closure from the base tree
+(:func:`require_importers_reach_changed_files`), and the lane measures every
+waived importer of the changed files, named or not
+(:func:`waived_importers`).
+
 Nothing here runs validation. The proof of ``reduce`` needs none: the base
 fingerprint is the owner-approved record, the waiver audit observes the head
 fingerprint on the change, and the subset relation between the two bound
@@ -34,7 +43,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Final
@@ -114,6 +123,34 @@ LANE_MEASUREMENT_CHECK = declare_check(
     site="axiom_encode/cli.py:_retired_source_metadata_waiver_measurement_issues",
 )
 
+IMPORTER_OUTCOME_CHECK = declare_check(
+    "migrate:waiver-transition/importer-outcome",
+    title="A waived importer of a migrated file keeps, reduces or ends its waiver",
+    requires=(
+        "On the installed tree, every waived module that the migration does not "
+        "change and that reaches a changed file through its imports either "
+        "fails with exactly the fingerprint of its record in the computed "
+        "ledger, or passes and has no record there. The plan may change such a "
+        "record only by retire or by reduce to a sub-multiset of the waived "
+        "findings."
+    ),
+    why=(
+        "A migrated import can change what an unchanged importer reports. A "
+        "finding with another text, or a finding that the load failure hid, is "
+        "a failure that the waiver's owner did not approve; a transition may "
+        "never add or widen a waiver."
+    ),
+    fix=(
+        "Name the importer in the plan with retire or reduce when its outcome "
+        "only loses findings. When its findings change text or it gains a "
+        "finding, take the cause out of the plan or land the change that "
+        "removes it first; the plan cannot carry that importer."
+    ),
+    cause="encoder_output",
+    gate="manifest",
+    site="axiom_encode/cli.py:_retired_source_metadata_waiver_measurement_issues",
+)
+
 TRANSITION_SCHEMA: Final = "axiom-encode/migration-waiver-transition/v1"
 OPERATION_RETIRE: Final = "retire"
 OPERATION_REDUCE: Final = "reduce"
@@ -121,6 +158,7 @@ OPERATION_CONSUME: Final = "consume"
 OPERATIONS: Final = (OPERATION_RETIRE, OPERATION_REDUCE, OPERATION_CONSUME)
 MAX_OPERATIONS: Final = 512
 _TRANSITION_KEYS: Final = frozenset({"schema", "base_ledger_sha256", "operations"})
+IMPORTERS_KEY: Final = "importers"
 _OPERATION_KEYS: Final = frozenset(
     {
         "path",
@@ -160,10 +198,18 @@ class WaiverTransition:
 
     base_ledger_sha256: str
     operations: tuple[WaiverOperation, ...]
+    #: Operation paths of waived modules that the migration does not change.
+    importers: frozenset[str] = frozenset()
 
     @property
     def paths(self) -> frozenset[str]:
         return frozenset(operation.path for operation in self.operations)
+
+    @property
+    def changed_paths(self) -> frozenset[str]:
+        """Operation paths of files that the migration itself changes."""
+
+        return self.paths - self.importers
 
 
 def canonical_outcome_bytes(outcome: Mapping[str, object]) -> bytes:
@@ -351,10 +397,12 @@ def load_waiver_transition(payload: object) -> WaiverTransition:
     ledger runs in :func:`transitioned_waiver_set`.
     """
 
-    if not isinstance(payload, Mapping) or set(payload) != _TRANSITION_KEYS:
+    if not isinstance(payload, Mapping) or set(payload) - {IMPORTERS_KEY} != set(
+        _TRANSITION_KEYS
+    ):
         raise WaiverTransitionError(
             "waiver_transition must contain exactly schema, base_ledger_sha256, "
-            "operations"
+            "operations, and optionally importers"
         )
     if payload["schema"] != TRANSITION_SCHEMA:
         raise WaiverTransitionError("waiver_transition schema is unsupported")
@@ -473,7 +521,107 @@ def load_waiver_transition(payload: object) -> WaiverTransition:
         raise WaiverTransitionError(
             "waiver_transition operations must be sorted by path without duplicates"
         )
-    return WaiverTransition(base_sha256, tuple(operations))
+    importers: frozenset[str] = frozenset()
+    if IMPORTERS_KEY in payload:
+        raw_importers = payload[IMPORTERS_KEY]
+        if (
+            not isinstance(raw_importers, list)
+            or not raw_importers
+            or not all(isinstance(item, str) for item in raw_importers)
+            or raw_importers != sorted(set(raw_importers))
+        ):
+            raise WaiverTransitionError(
+                "waiver_transition importers must be a non-empty list of paths, "
+                "sorted without duplicates"
+            )
+        importers = frozenset(raw_importers)
+        unnamed = sorted(importers - set(paths))
+        if unnamed:
+            raise WaiverTransitionError(
+                "waiver_transition importers must each have an operation: "
+                + ", ".join(unnamed)
+            )
+        for operation in operations:
+            if operation.path in importers and operation.operation not in (
+                OPERATION_RETIRE,
+                OPERATION_REDUCE,
+            ):
+                raise WaiverTransitionError(
+                    f"{operation.path}: an importer that the migration does not "
+                    "change may only be retired or reduced, never "
+                    f"{operation.operation}"
+                )
+    return WaiverTransition(base_sha256, tuple(operations), importers)
+
+
+def _import_closures(
+    base_files: Mapping[str, bytes], starts: Collection[str]
+) -> dict[str, set[str]]:
+    """The modules each start reaches through top-level imports, as the engines read them."""
+
+    from .reviewed_replacement_pin_cascade import _Tree, import_closure
+
+    tree = _Tree(base_files)
+    return {
+        start: import_closure(tree, start) if start in tree.files else set()
+        for start in starts
+    }
+
+
+def require_importers_reach_changed_files(
+    transition: WaiverTransition,
+    *,
+    base_files: Mapping[str, bytes],
+    changed_paths: Collection[str],
+) -> None:
+    """Prove each named importer from the base tree, or refuse the plan.
+
+    An importer is a module of the base tree that the migration does not
+    change and whose import closure holds a file that the migration changes.
+    The plan only names it; the closure is read from the base bytes here, in
+    the lane and again in every replay of the receipt.
+    """
+
+    changed = set(changed_paths)
+    both = sorted(transition.importers & changed)
+    if both:
+        raise WaiverTransitionError(
+            "waiver_transition lists a file that the migration changes as an "
+            "importer: " + ", ".join(both)
+        )
+    closures = _import_closures(base_files, transition.importers)
+    for path in sorted(transition.importers):
+        if path not in base_files:
+            raise WaiverTransitionError(
+                f"{path}: the importer is not a module of the base tree"
+            )
+        if not closures[path] & changed:
+            raise WaiverTransitionError(
+                f"{path}: the importer does not reach a file that the migration "
+                "changes through its imports"
+            )
+
+
+def waived_importers(
+    waivers: ValidationWaiverSet,
+    *,
+    base_files: Mapping[str, bytes],
+    changed_paths: Collection[str],
+) -> tuple[str, ...]:
+    """Every waived module of the base tree that reaches a changed file.
+
+    These are the modules whose observed outcome a metadata-only migration can
+    change without a change of their bytes. The lane measures all of them.
+    """
+
+    changed = set(changed_paths)
+    candidates = [
+        path
+        for path, entry in sorted(waivers.entries.items())
+        if path not in changed and entry.active is not None
+    ]
+    closures = _import_closures(base_files, candidates)
+    return tuple(path for path in candidates if closures[path] & changed)
 
 
 def transitioned_waiver_set(
@@ -688,6 +836,7 @@ def build_waiver_transition(
     *,
     base_results: Mapping[str, Mapping[str, object]],
     post_results: Mapping[str, Mapping[str, object]],
+    importers: Collection[str] = (),
     today: date | None = None,
 ) -> dict[str, object] | None:
     """Build the plan section from measured results, or refuse.
@@ -696,7 +845,18 @@ def build_waiver_transition(
     record of ``validation-waivers fingerprint --json`` (``passed``,
     ``fingerprint``, ``outcome``), measured on the protected base and on the
     migrated tree. A file without a ledger entry must pass after the migration.
+
+    ``importers`` names the measured paths that the migration does not change
+    (see :func:`waived_importers`). One whose outcome is not the base outcome,
+    a pass, or a sub-multiset of the waived findings refuses the plan.
     """
+
+    importer_paths = frozenset(importers)
+    unmeasured = sorted(importer_paths - set(post_results))
+    if unmeasured:
+        raise WaiverTransitionError(
+            "importers have no measurement: " + ", ".join(unmeasured)
+        )
 
     base = load_validation_waivers_bytes(
         base_ledger_raw, allow_expired=True, require_paths=False
@@ -728,8 +888,10 @@ def build_waiver_transition(
             record["operation"] = OPERATION_RETIRE
         elif post.get("fingerprint") == base_fingerprint:
             continue
-        elif entry.pending is not None and post.get("fingerprint") == (
-            entry.pending.fingerprint
+        elif (
+            path not in importer_paths
+            and entry.pending is not None
+            and post.get("fingerprint") == entry.pending.fingerprint
         ):
             record.update(
                 operation=OPERATION_CONSUME, post_fingerprint=post["fingerprint"]
@@ -762,11 +924,16 @@ def build_waiver_transition(
         operations.append(record)
     if not operations:
         return None
-    section = {
+    section: dict[str, object] = {
         "schema": TRANSITION_SCHEMA,
         "base_ledger_sha256": hashlib.sha256(base_ledger_raw).hexdigest(),
         "operations": operations,
     }
+    named = sorted(
+        str(record["path"]) for record in operations if record["path"] in importer_paths
+    )
+    if named:
+        section[IMPORTERS_KEY] = named
     # Prove the section and the ledger edit before a plan carries it.
     waiver_ledger_postimage(
         base_ledger_raw, load_waiver_transition(section), today=today

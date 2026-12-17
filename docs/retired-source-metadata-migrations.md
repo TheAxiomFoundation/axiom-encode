@@ -266,18 +266,29 @@ of the scratch tree, and pass both results to
 verifier that repository CI runs; a fingerprint from another verifier is
 refused by the audit.
 
-Limit: an operation may name only a file that the migration changes. A waived
-module that imports a changed file keeps its bytes, but its observed outcome
-can change: the load failure of an import goes away or names another module,
-or a proof import hash finding states a new current hash. The transition
-cannot record that change, and a ledger change makes the audit measure every
-waiver. Measure the waived importers of the changed files before a plan is
-proposed; a plan lands only when each of them keeps its fingerprint or has a
-separate reviewed ledger change.
+Waived importers. A waived module that imports a changed file keeps its
+bytes, but its observed outcome can change: the load failure of an import goes
+away. The section may list such modules under `importers` (sorted paths, each
+with an operation). The rules for an importer:
+
+- The plan only names it. The tool reads its import closure from the base
+  tree, as the engines read top-level `imports`, and refuses an importer that
+  does not reach a changed file. Every replay of the receipt repeats the proof.
+- Only `retire` and `reduce` are admitted, never `consume`. A `reduce` must
+  leave a sub-multiset of the waived findings, as for a changed file.
+- The lane measures every waived importer of the changed files, named or not.
+  One that still fails must show exactly the fingerprint of its record in the
+  computed ledger; one that passes must be retired by the plan. An importer
+  whose failure text changes, or that gains a finding, cannot have an
+  operation, so the whole plan is refused. Take the cause out of the plan, or
+  land the change that removes it first.
+- A change that also modifies a named importer is refused.
 
 The refusals carry declared checks: `guard:waiver/migration-transition`
 (guard), `validation-waivers:migration-transition/ledger` (audit) and
-`migrate:waiver-transition/measurement` (lane measurement).
+`migrate:waiver-transition/measurement` (lane measurement of a changed file)
+and `migrate:waiver-transition/importer-outcome` (lane measurement of a waived
+importer).
 
 Other metadata, executable rules, source proofs, dates, and companion files
 remain unchanged. The existing complete proof-pin cascade updates affected

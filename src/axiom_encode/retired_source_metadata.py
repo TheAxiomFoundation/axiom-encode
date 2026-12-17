@@ -38,7 +38,11 @@ from .proof_hash_migration import (
     _render_scalar,
     _resolve_base_bound_cascade,
 )
-from .validation_waiver_migration import WaiverTransition, load_waiver_transition
+from .validation_waiver_migration import (
+    WaiverTransition,
+    load_waiver_transition,
+    require_importers_reach_changed_files,
+)
 from .validation_waivers import ValidationWaiverError
 
 PLAN_SCHEMA: Final = "axiom-encode/retired-source-metadata-migration-plan/v1"
@@ -1517,11 +1521,22 @@ def build_migration(
         for path in ordered_paths
     )
     transition = plan_waiver_transition(plan)
-    if transition is not None and not transition.paths <= set(ordered_paths):
+    if transition is not None and not transition.changed_paths <= set(ordered_paths):
         raise RetiredSourceMetadataError(
             "waiver_transition names a path that the migration does not change: "
-            + ", ".join(sorted(transition.paths - set(ordered_paths)))
+            + ", ".join(sorted(transition.changed_paths - set(ordered_paths)))
         )
+    if transition is not None and transition.importers:
+        # An importer keeps its bytes. The plan only names it: its import
+        # closure is read from the base tree, here and in every replay.
+        try:
+            require_importers_reach_changed_files(
+                transition, base_files=base_files, changed_paths=ordered_paths
+            )
+        except ValidationWaiverError as exc:
+            raise RetiredSourceMetadataError(
+                f"migration plan waiver_transition is invalid: {exc}"
+            ) from exc
     if prior_manifests is not None and set(prior_manifests) != set(ordered_paths):
         raise RetiredSourceMetadataError(
             "prior owners must cover every migrated file exactly"
