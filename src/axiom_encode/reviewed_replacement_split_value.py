@@ -716,8 +716,12 @@ def _plain(node: object) -> bool:
 def _dump(cases: list[dict], path: str) -> bytes:
     import yaml
 
+    from .yaml_serialization import safe_dump_yaml
+
     try:
-        raw = yaml.safe_dump(
+        # The YAML 1.2-safe dumper: a string such as '1e5' stays a string
+        # for the engine.
+        raw = safe_dump_yaml(
             cases, sort_keys=False, allow_unicode=True, default_flow_style=False
         ).encode("utf-8")
         # Read back as the test executor reads it. A set, bytes and a

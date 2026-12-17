@@ -1253,3 +1253,10 @@ def test_companion_with_a_value_that_the_executor_refuses_is_a_typed_refusal(on)
         CHECK_SPLIT_VALUE_PROOF,
         cases=OLD_CASES.replace(b"elderly: true", b"elderly: !!int abc"),
     )
+
+
+def test_text_that_yaml_1_2_reads_as_a_number_stays_text(on):
+    cases = OLD_CASES.replace(b"elderly: true", b"elderly: '1e5'")
+    raw = plan(cases=cases).companions[P2]
+    assert b'"1e5"' in raw
+    assert yaml.safe_load(raw)[1]["input"]["us:statutes/7/2014#input.elderly"] == "1e5"
