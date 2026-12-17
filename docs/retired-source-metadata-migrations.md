@@ -175,6 +175,16 @@ displaced only by:
 A plain re-encode with a generator manifest and a swap of only the manifest
 are refused. An unchanged migration manifest needs nothing.
 
+Which first owner states keep this lock is one constant,
+`RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS` in `cli.py`. Today it holds
+`legacy`, `old-layout` and `absent`. For a module that was `absent` or
+`old-layout` the lock is new: before the migration a plain signed re-encode of
+it is admitted. The other value, `legacy` alone, keeps the lock only for a
+module that had a canonical v1 owner; then a module that was `absent` or
+`old-layout` may take a generator manifest after the migration. A chain of
+migrations (kind `migrated`) takes the lock of its first owner state. The
+choice is an owner decision that is open; both values have tests.
+
 The legacy replacement lane finds the owner of a migrated module: after the
 migration exactly one owner record exists, at the canonical position. That
 lane's planner accepts only the two historical v1 owner classes today, so it

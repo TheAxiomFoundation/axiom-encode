@@ -30347,6 +30347,43 @@ def _unreceipted_retirement_current_ownership_issues(
     )
 
 
+# OWNER DECISION B2 (pending, 2026-12-16): which first owner states keep the
+# lock after a metadata migration. This constant is the one place to change.
+#
+# - All three (the value below, the default left in place): a migrated module
+#   changes only through another metadata migration or a lane that replaces a
+#   v1 owner. For ``absent`` and ``old-layout`` modules this lock is NEW: a
+#   plain signed re-encode of them is admitted before the migration.
+# - ``frozenset({RETIRED_SOURCE_METADATA_OWNER_LEGACY})``: only a module that
+#   had a canonical v1 owner keeps its lock. A module that was ``absent`` or
+#   ``old-layout`` may take a generator manifest after the migration, as it
+#   may today.
+RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS = frozenset(
+    {
+        RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+        RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
+        RETIRED_SOURCE_METADATA_OWNER_ABSENT,
+    }
+)
+
+
+def _retired_source_metadata_first_owner_kind(payload: object) -> str | None:
+    """The owner kind of the first migration in a chain of migration manifests.
+
+    Kind ``migrated`` names the manifest of an earlier migration; the chain is
+    followed through ``prior_manifest.manifest`` to the first kind that is not
+    ``migrated``. Returns ``None`` when the chain is not well formed.
+    """
+
+    for _ in range(64):
+        prior = payload.get("prior_manifest") if isinstance(payload, dict) else None
+        kind = prior.get("kind") if isinstance(prior, dict) else None
+        if kind != RETIRED_SOURCE_METADATA_OWNER_MIGRATED:
+            return kind if isinstance(kind, str) else None
+        payload = prior.get("manifest")
+    return None
+
+
 def _retired_source_metadata_locked_base_issue(
     raw: bytes, *, manifest_path: str
 ) -> str | None:
@@ -30372,6 +30409,13 @@ def _retired_source_metadata_locked_base_issue(
         and isinstance(prior, dict)
         and "kind" in prior
     ):
+        first = _retired_source_metadata_first_owner_kind(payload)
+        if (
+            first in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            and first not in RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS
+        ):
+            # A known first owner state that the owner decision leaves open.
+            return None
         return (
             f"{manifest_path} at the immutable base is the owner record of a "
             "metadata migration for a module without a generator owner; only "

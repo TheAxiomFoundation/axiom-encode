@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,9 @@ def generator_manifest(checkout, files: list[str]) -> bytes:
             for path in files
         ]
     )
+    # Signed now, so it is later than the migration manifest it displaces.
+    payload.pop("signature", None)
+    payload["generated_at"] = datetime.now(timezone.utc).isoformat()
     cli._sign_applied_encoding_manifest(payload, BROKER)
     return (json.dumps(payload) + "\n").encode()
 
@@ -465,3 +469,97 @@ def test_the_committed_tree_may_not_keep_a_deleted_record(published, tmp_path):
     finally:
         workflow._git = original
         workflow.verify_inventory = workflow_verify
+
+
+# ---- B2 (owner decision pending): the two variants of the lock ----
+
+ALL_KINDS = frozenset({"legacy", "old-layout", "absent"})
+LEGACY_ONLY = frozenset({"legacy"})
+LOCKED = "owner record of a metadata migration"
+
+
+def test_the_default_locks_every_first_owner_kind():
+    assert cli.RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS == ALL_KINDS
+
+
+@pytest.mark.parametrize(
+    ("variant", "primary_owner", "old_layout", "kind", "locked"),
+    [
+        (ALL_KINDS, "legacy", (), "legacy", True),
+        (ALL_KINDS, "absent", (), "absent", True),
+        (ALL_KINDS, "absent", ("historical-root",), "old-layout", True),
+        (LEGACY_ONLY, "legacy", (), "legacy", True),
+        (LEGACY_ONLY, "absent", (), "absent", False),
+        (LEGACY_ONLY, "absent", ("historical-root",), "old-layout", False),
+    ],
+)
+def test_each_variant_of_the_lock_on_a_manifest_swap(
+    tmp_path, monkeypatch, capsys, variant, primary_owner, old_layout, kind, locked
+):
+    """With the lock, a generator manifest is refused; without it, admitted."""
+
+    monkeypatch.setattr(
+        cli, "RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS", variant
+    )
+    checkout = build_checkout(
+        tmp_path, monkeypatch, primary_owner=primary_owner, old_layout=old_layout
+    )
+    migrate(checkout, capsys)
+    owner = owner_path(PRIMARY).as_posix()
+    migrated = json.loads((checkout.repo / owner).read_bytes())
+    assert migrated["prior_manifest"]["kind"] == kind
+    land(checkout)
+    (checkout.repo / owner).write_bytes(
+        generator_manifest(checkout, [PRIMARY, COMPANION])
+    )
+    issues = guard(checkout, [owner])
+    assert any(LOCKED in issue for issue in issues) is locked, issues
+    if not locked:
+        # The module takes a generator owner, as it may before the migration.
+        assert issues == []
+
+
+@pytest.mark.parametrize(
+    ("variant", "first", "locked"),
+    [
+        (ALL_KINDS, "legacy", True),
+        (ALL_KINDS, "absent", True),
+        (LEGACY_ONLY, "legacy", True),
+        (LEGACY_ONLY, "absent", False),
+        (LEGACY_ONLY, "old-layout", False),
+        (LEGACY_ONLY, "unknown-kind", True),
+        (LEGACY_ONLY, None, True),
+    ],
+)
+def test_a_chain_of_migrations_takes_the_lock_of_its_first_owner_kind(
+    monkeypatch, variant, first, locked
+):
+    """Kind ``migrated`` follows the chain; a malformed chain stays locked."""
+
+    monkeypatch.setattr(
+        cli, "RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS", variant
+    )
+    tool = cli.RETIRED_SOURCE_METADATA_TOOL
+    root = {"tool": tool, "prior_manifest": {"path": "p", "kind": first}}
+    if first is None:
+        root = {"tool": tool, "prior_manifest": "not a mapping"}
+    middle = {
+        "tool": tool,
+        "prior_manifest": {"path": "p", "kind": "migrated", "manifest": root},
+    }
+    head = {
+        "tool": tool,
+        "prior_manifest": {"path": "p", "kind": "migrated", "manifest": middle},
+    }
+    issue = cli._retired_source_metadata_locked_base_issue(
+        json.dumps(head).encode(), manifest_path="m.json"
+    )
+    assert (issue is not None) is locked
+    # A manifest with a generator lineage (no kind) is never locked here.
+    assert (
+        cli._retired_source_metadata_locked_base_issue(
+            json.dumps({"tool": tool, "prior_manifest": {"path": "p"}}).encode(),
+            manifest_path="m.json",
+        )
+        is None
+    )
