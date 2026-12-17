@@ -1202,6 +1202,7 @@ def test_a_retired_layout_finding_may_go_only_on_a_primary(message):
 
 NO_UNIT = {
     **KEPT,
+    "check": "proof:source-evidence/excerpt-required",
     "mode": "report",
     "expected": "verbatim excerpt of the module unit",
     "message": "Rule `cited_rule` quotes no text of `<no unit>`: 1 excerpt(s) "
@@ -1220,7 +1221,22 @@ def test_a_finding_about_the_missing_unit_may_go_with_the_plural_list():
     )
     assert [
         (item["check"], item["reason"]) for item in report[0]["removed_findings"]
-    ] == [("report:proof:source/unresolved", "no-module-unit")]
+    ] == [("report:proof:source-evidence/excerpt-required", "no-module-unit")]
+    # The same check in blocking mode is the same finding.
+    report, _ = _compare({(PRIMARY, "before"): [{**NO_UNIT, "mode": "blocking"}]})
+    assert [item["reason"] for item in report[0]["removed_findings"]] == [
+        "no-module-unit"
+    ]
+    # Another check whose message names the missing unit is not explained,
+    # typed or untyped.
+    for other in (
+        {**NO_UNIT, "check": "proof:source/unresolved"},
+        {**NO_UNIT, "check": "proof:source-evidence/excerpt-required-not"},
+        _untyped(NO_UNIT["message"]),
+        _untyped("The module unit `<no unit>` states no rate."),
+    ):
+        with pytest.raises(RetiredSourceMetadataError, match="0 gained, 1 gone"):
+            _compare({(PRIMARY, "before"): [other]})
     # Not on an importer, and not on a module that keeps its one citation.
     with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
         _compare({(IMPORTER, "before"): [NO_UNIT]})
@@ -1247,6 +1263,11 @@ def test_a_values_finding_may_go_only_with_the_values_of_the_module():
             {(PRIMARY, "before"): [{**VALUE_MISSING, "check": "some:check"}]},
             values_only,
         )
+    # The message starts with the finding's name; a message that only quotes
+    # it is another finding.
+    quoted = _untyped("Review note: " + VALUE_MISSING["message"])
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare({(PRIMARY, "before"): [quoted]}, values_only)
 
 
 def test_a_failed_run_is_a_refusal_and_never_an_empty_list():
@@ -1275,6 +1296,51 @@ def test_a_typed_finding_is_identified_by_check_subject_and_expected():
     untyped = finding_identity(LIMITATION)
     assert untyped[0] == "untyped"
     assert finding_identity(_untyped("Another message.")) != untyped
+    # A citation in the subject is part of the identity when it names a unit.
+    cited = {**KEPT, "subject": {"rule": "cited_rule", "citation": FIRST}}
+    assert finding_identity(cited) != base
+    assert finding_identity(
+        {**cited, "subject": {"rule": "cited_rule", "citation": SECOND}}
+    ) != finding_identity(cited)
+    # Only a citation that is the module's own unit, or no unit, is left out.
+    assert finding_identity(cited, module_unit=FIRST) == base
+    assert finding_identity(cited, module_unit=SECOND) != base
+    for label in ("<no unit>", "the module unit"):
+        assert (
+            finding_identity(
+                {**KEPT, "subject": {"rule": "cited_rule", "citation": label}}
+            )
+            == base
+        )
+    # The order of the subject's keys is no part of the identity.
+    assert finding_identity(
+        {**cited, "subject": {"citation": FIRST, "rule": "cited_rule"}}
+    ) == finding_identity(cited)
+
+
+def test_the_module_unit_is_blinded_in_every_value_of_the_subject():
+    """A subject value that names the unit is one value on both sides."""
+
+    def located(unit):
+        return {
+            **KEPT,
+            "subject": {"rule": "cited_rule", "path": f"text of {unit}, line 2"},
+        }
+
+    assert finding_identity(located("<no unit>")) == finding_identity(
+        located(FIRST), module_unit=FIRST
+    )
+    assert finding_identity(located("<no unit>")) != finding_identity(
+        located(SECOND), module_unit=FIRST
+    )
+    assert finding_changes(
+        [located("the module unit")], [located(FIRST)], module_unit=FIRST
+    ) == ([], [])
+    # A value that is not text is kept as it is.
+    numbered = {**KEPT, "subject": {"rule": "cited_rule", "line": 2}}
+    assert finding_identity(numbered) != finding_identity(
+        {**KEPT, "subject": {"rule": "cited_rule", "line": 3}}
+    )
 
 
 def test_the_name_of_the_module_unit_is_no_part_of_a_finding():

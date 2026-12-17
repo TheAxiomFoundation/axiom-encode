@@ -482,6 +482,18 @@
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
     },
     {
+      "category": "guard:migration",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt, the manifest or a migrated file by hand. Discard the change, and run migrate-retired-source-metadata again on the current base commit with a plan of the same modules.",
+      "gate": "guard-generated",
+      "id": "guard:migration/retired-source-metadata-receipt",
+      "requires": "A migration receipt and manifest whose plan replays byte for byte on the receipt's base commit, whose prior owners equal the verified base blobs, and that land with their exact Git change set.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_retired_source_metadata_refusal_issue",
+      "title": "A retired source metadata migration receipt replays on its base",
+      "why": "The guard trusts no byte of a migration that it cannot rebuild from the plan and the base commit. A receipt that does not replay, or a change set with a missing or an extra path, can carry an edit that the migration did not make."
+    },
+    {
       "category": "guard:owner",
       "cause": "encoder_output",
       "fix": "Do not edit the v1 manifest. Take the module out of the migration plan and change it through a lane that replaces a v1 owner (a re-encode with a reviewed replacement), which writes a verified owner.",

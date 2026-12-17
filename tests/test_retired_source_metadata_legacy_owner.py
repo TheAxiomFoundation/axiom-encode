@@ -21,7 +21,10 @@ import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_pin_cascade as pin_cascade
 from axiom_encode.checks import ValidationIssue
 from axiom_encode.harness.evals import resolve_corpus_source_unit
-from axiom_encode.owner_checks import LEGACY_V1_OWNER_SHAPE_CHECK
+from axiom_encode.owner_checks import (
+    LEGACY_V1_OWNER_SHAPE_CHECK,
+    RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+)
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA,
     PLAN_SCHEMA_V2,
@@ -192,6 +195,7 @@ def build_checkout(
     old_layout: tuple[str, ...] = (),
     second_primary: bool = False,
     rules: str = RULES,
+    body: str = "test source\n",
 ):
     repo = tmp_path / "rulespec-us"
     repo.mkdir()
@@ -199,7 +203,7 @@ def build_checkout(
     git(repo, "config", "user.name", "Migration test")
     git(repo, "config", "user.email", "migration@example.com")
     corpus = tmp_path / "axiom-corpus"
-    release = _bind_test_corpus_release(repo, corpus, body="test source\n")
+    release = _bind_test_corpus_release(repo, corpus, body=body)
     fixtures = _GuardFixtures()
     fixtures.source_attestation = resolve_corpus_source_unit(
         "us/statute/26/1", release
@@ -844,7 +848,15 @@ def test_a_removed_number_without_an_equal_parameter_is_refused(tmp_path, monkey
     refused(checkout, monkeypatch, "differs from the latest version")
 
 
-def plural_checkout(tmp_path, monkeypatch, first: str, **options):
+# The validator's finding for a number when it can read no module source text.
+NUMERIC_FINDING = (
+    "Numeric source required: RuleSpec defines policy numeric literals "
+    "but does not provide `source_verification.corpus_citation_path` text. "
+    "`module.summary` is not accepted as source text for numeric grounding."
+)
+
+
+def plural_checkout(tmp_path, monkeypatch, first: str, rate: str = "0", **options):
     """A module with a plural list whose rules cite the first listed path."""
 
     return build_checkout(
@@ -853,14 +865,71 @@ def plural_checkout(tmp_path, monkeypatch, first: str, **options):
         citation_block=(
             f"    corpus_citation_paths:\n      - {first}\n      - us/statute/26/2\n"
         ),
-        # A rate that needs no grounding: the corpus text of the fixture states
-        # no number, and the signed path refuses a migration that changes the
-        # module's validator findings.
-        rules=RULES.replace("formula: '0.20'", "formula: '0'")
+        # The default rate needs no grounding: the corpus text of the fixture
+        # states no number, and the signed path refuses a migration that
+        # changes the module's validator findings.
+        rules=RULES.replace("formula: '0.20'", f"formula: '{rate}'")
         + "    metadata:\n      proof:\n        atoms:\n          - source:\n"
         f"              corpus_citation_path: {first}\n",
         **options,
     )
+
+
+def test_a_plural_module_with_a_grounded_nonzero_number_is_refused_today(
+    tmp_path, monkeypatch
+):
+    """Known refusal, on purpose: the strict rule for a finding that goes.
+
+    The rate 0.20 is stated in the text of the first listed unit. On the base
+    bytes the validator reads no module source text from a plural list, so it
+    reports the number as ungrounded. With the primary it reads the text and
+    the finding goes. The command cannot tell "the text now answers the
+    question" from "the check no longer asks it", so a finding that goes
+    without an explanation of the retired layout refuses the plan. Accepting
+    this case is an owner decision; until then the refusal is the contract.
+    """
+
+    checkout = plural_checkout(
+        tmp_path,
+        monkeypatch,
+        "us/statute/26/1",
+        rate="0.20",
+        body="The rate of the credit is 0.20 of the base amount.\n",
+    )
+    before = repository_bytes(checkout.repo)
+    checkout.args.dry_run = False
+    with pytest.raises(SystemExit) as refusal:
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    assert str(refusal.value) == (
+        "Cannot bind migrated citations to the corpus release: "
+        f"{PRIMARY}: the migration changes the module's validator findings: "
+        "0 gained, 1 gone that the retired layout does not explain "
+        "(checks: untyped; first: " + NUMERIC_FINDING + "); the module needs a "
+        "reviewed decision (a repair, or a waiver)"
+    )
+    assert repository_bytes(checkout.repo) == before
+    # The same module with the number absent from the text is refused too, by
+    # the earlier numeric check: no plural module with a non-zero number
+    # passes the signed path today.
+
+
+def test_a_plural_module_with_an_ungrounded_nonzero_number_is_refused(
+    tmp_path, monkeypatch
+):
+    checkout = plural_checkout(tmp_path, monkeypatch, "us/statute/26/1", rate="0.20")
+    before = repository_bytes(checkout.repo)
+    checkout.args.dry_run = False
+    with pytest.raises(SystemExit) as refusal:
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    assert str(refusal.value) == (
+        "Cannot bind migrated citations to the corpus release: "
+        f"{PRIMARY}: the migration changes the module's validator findings: "
+        "1 gained, 1 gone that the retired layout does not explain "
+        "(checks: untyped; first: Ungrounded generated numeric literal: 0.20 "
+        "(0.2) does not appear as a substantive numeric value in the source "
+        "text.); the module needs a reviewed decision (a repair, or a waiver)"
+    )
+    assert repository_bytes(checkout.repo) == before
 
 
 @pytest.mark.parametrize("first", ["us/statute/26/999999", "us/statute/26/1/a"])
@@ -1061,8 +1130,12 @@ def test_a_refusal_carries_only_the_typed_issues_of_its_check():
             cli._retired_source_metadata_refusal_issue("outer", outer).check
             == LEGACY_SHAPE_CHECK
         )
-    plain = cli._retired_source_metadata_refusal_issue("m", ValueError("x"))
-    assert type(plain) is str and plain == "m"
+    # A refusal with no typed cause is an issue of the receipt check itself.
+    for cause in (ValueError("x"), RetiredSourceMetadataError("refused")):
+        plain = cli._retired_source_metadata_refusal_issue("m", cause)
+        assert type(plain) is ValidationIssue and plain == "m"
+        assert plain.check == "guard:migration/retired-source-metadata-receipt"
+        assert plain.definition() is RETIRED_SOURCE_METADATA_RECEIPT_CHECK
 
 
 @pytest.mark.parametrize(
