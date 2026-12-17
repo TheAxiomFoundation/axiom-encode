@@ -1,3 +1,7 @@
+## 0.2.2456
+
+- Refuse a rule or version key the rules engine does not read (#2617)
+
 ## 0.2.2455
 
 - Keep section numbers of the Arkansas SNAP manual's section pages out of numeric recall (#2604)
