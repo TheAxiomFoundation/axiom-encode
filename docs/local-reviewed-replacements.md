@@ -565,7 +565,8 @@ value:
   same-name successor; the new rule is a rule of one new module and is not
   the same-name successor of another old rule; the pairs are one to one;
   both rules have an equal interface (every key of the rule but `name`,
-  `source`, `summary` and `versions`) and one version each, equal in every
+  `source`, `summary` and `versions`, and the proof atoms of `metadata`)
+  and one version each, with each date under one key, equal in every
   key but `formula` or `values`. A test case witnesses one date, so an end
   date on one side (or a key that the engine does not read, such as
   `effective_until`) is a difference and is not a pair.

@@ -516,6 +516,25 @@ BAD_CASES = {
         OLD_CASES.replace(b"#gross_limit: 3666", b"#gross_limit: .nan"),
         "do not read back equal",
     ),
+    "tab-in-a-plain-scalar": (
+        OLD_CASES.replace(b"- name: three", b"- name: th\tree"),
+        "cannot be read as the test executor reads it",
+    ),
+    "set-value": (
+        OLD_CASES.replace(b"elderly: true", b"elderly: !!set {a}"),
+        "do not read back equal",
+    ),
+    "binary-value": (
+        OLD_CASES.replace(b"elderly: true", b"elderly: !!binary aGk="),
+        "do not read back equal",
+    ),
+    "input-set-twice": (
+        OLD_CASES.replace(
+            b"    us:statutes/7/2014#input.elderly: true\n",
+            f"    {T}/page-1#input.size: 1\n".encode(),
+        ),
+        "sets one input of a new module twice",
+    ),
     "two-cases-of-one-name": (
         OLD_CASES.replace(b"- name: three", b"- name: one"),
         "two cases of one name",
@@ -699,7 +718,6 @@ def test_run_that_does_not_prove_the_pairs_is_refused(on, name):
         {"required": IMPORTER},
         {"required": [OLD_TEST]},
         {"required": [1]},
-        {"importers": {IMPORTER: {"base": PASS_BASE}}},
         {"importers": {IMPORTER: None}},
         {"new": None},
         {"base": None},
@@ -714,7 +732,7 @@ def test_hostile_outcome_is_a_typed_refusal_or_an_issue(on, arguments):
 
 
 def test_plan_of_another_type_is_refused(on):
-    with pytest.raises(SplitContentError):
+    with pytest.raises(SplitContentError, match="input is malformed"):
         value.value_proof_issues({}, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS)
 
 
@@ -778,6 +796,83 @@ def test_reader_witness_needs_the_new_rule_to_be_read_too(on):
     )
 
 
+@pytest.mark.parametrize(
+    "formula,keys",
+    [
+        ("2152 + max(size - 1, 0) * 757 # added", {}),
+        ('2152 + max(size - 1, 0) * 757 + len("added")', {}),
+        ("2152 + max(size - 1, 0) * 757 + x/added", {}),
+        ("2152 + max(size - 1, 0) * 757", {"metadata": "{formula: added}"}),
+    ],
+)
+def test_reader_witness_reads_the_formula_as_the_engine_does(on, formula, keys):
+    old = module(
+        rule("step", "757", kind="parameter", dtype="Money"),
+        rule("limit", "2152 + max(size - 1, 0) * step", **MONEY, **keys),
+    )
+    new_1 = module(rule("limit", formula, **MONEY, **keys))
+    new_2 = module(rule("added", "999999", kind="parameter", dtype="Money"))
+    cases = (
+        f"- name: three\n  input:\n    {T}#input.size: 3\n"
+        f"  output:\n    {T}#limit: 3666\n"
+    ).encode()
+    refused(
+        "has no witness",
+        CHECK_SPLIT_VALUE_PROOF,
+        old=old,
+        cases=cases,
+        new={P1: new_1, P2: new_2},
+        pairs=[{"old": "step", "module": P2, "name": "added"}],
+    )
+
+
+def test_new_name_that_is_also_an_input_is_refused(on):
+    new_1 = NEW_1.replace(
+        b"  - name: size\n",
+        b"  - name: size\n    dtype: Count\n  - name: separate_limit\n",
+    )
+    assert new_1 != NEW_1
+    refused(
+        "is also an input of a new module",
+        CHECK_SPLIT_DECLARED_PAIR,
+        new={P1: new_1, P2: NEW_2},
+    )
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [("effective_from", "from"), ("from", "effective_from")],
+)
+def test_version_with_one_date_under_two_keys_is_refused(on, first, second):
+    new_2 = NEW_2.replace(
+        b"      - effective_from: '2025-10-01'\n        formula: \"if",
+        f"      - {first}: '2031-01-01'\n        {second}: '2025-10-01'\n"
+        '        formula: "if'.encode(),
+    )
+    assert new_2 != NEW_2
+    refused("under two keys", CHECK_SPLIT_DECLARED_PAIR, new={P1: NEW_1, P2: new_2})
+
+
+def test_end_date_under_two_keys_is_refused(on):
+    new_2 = NEW_2.replace(
+        b'        formula: "if',
+        b"        effective_to: '2025-12-31'\n        to: '2026-09-30'\n"
+        b'        formula: "if',
+    )
+    old = OLD_MODULE.replace(
+        b'        formula: "2152 + max(size - 1, 0) * gross_step"',
+        b"        to: '2026-09-30'\n"
+        b'        formula: "2152 + max(size - 1, 0) * gross_step"',
+    )
+    assert new_2 != NEW_2 and old != OLD_MODULE
+    refused(
+        "under two keys",
+        CHECK_SPLIT_DECLARED_PAIR,
+        old=old,
+        new={P1: NEW_1, P2: new_2},
+    )
+
+
 def test_values_are_read_as_the_test_executor_reads_them(on):
     cases = OLD_CASES.replace(b"#gross_limit: 3666", b"#gross_limit: 3666.5").replace(
         b"elderly: true", b"elderly: 1_000"
@@ -785,3 +880,12 @@ def test_values_are_read_as_the_test_executor_reads_them(on):
     case = yaml.safe_load(plan(cases=cases).companions[P2])[1]
     assert case["output"] == {f"{T}/page-2#separate_limit": 3666.5}
     assert case["input"]["us:statutes/7/2014#input.elderly"] == 1000
+
+
+def test_importer_outcome_needs_both_trees(on):
+    with pytest.raises(SplitContentError, match="input is malformed"):
+        proof_issues(importers={IMPORTER: {"base": PASS_IMPORTERS[IMPORTER]["base"]}})
+    with pytest.raises(SplitContentError, match="input is malformed"):
+        proof_issues(
+            importers={IMPORTER: {**PASS_IMPORTERS[IMPORTER], "other": PASS_BASE}}
+        )

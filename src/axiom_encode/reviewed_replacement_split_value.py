@@ -15,7 +15,8 @@ only when all of this holds:
    no same-name successor, the new rule is a rule of one new module and is
    not the same-name successor of another old rule, the pairs are one to
    one, and both rules have an equal interface (every key of the rule but
-   its name, source, summary and versions) and one version each, equal in
+   its name, source, summary and versions, and the proof atoms of its
+   metadata) and one version each, with each date under one key, equal in
    every key but the formula or the values. A test case witnesses one date,
    so an end date that only one side has is a difference that no case
    proves away.
@@ -29,8 +30,10 @@ only when all of this holds:
    every translated case passes on the candidate tree, with the validation
    engine. One case that differs refuses.
 3. **Each declared pair has a witness**: a case asserts the old rule, or
-   asserts an old rule that reads it and whose successor reads the new rule
-   of the pair. A pair that no case reaches on both sides has no evidence.
+   asserts an old rule whose version formulas read it (through other
+   rules too) and whose successor reads the new rule of the pair in the same
+   way. A formula is lexed as the engine lexes it. The new name is not also
+   an input of a new module. A pair that no case reaches on both sides has no evidence.
 4. **The importers' tests give the same outcome** on the base tree and on
    the candidate tree, case by case, with no file error on either.
 
@@ -47,6 +50,7 @@ outcomes (the result shape of
 
 from __future__ import annotations
 
+import datetime
 import functools
 import math
 from collections.abc import Collection
@@ -173,6 +177,15 @@ def _version_frame(rule: Mapping, label: str) -> object:
             "value only for one version, because a case witnesses one date",
             rule=label,
         )
+    if any(
+        short in versions[0] and long in versions[0]
+        for short, long in _DATE_ALIASES.items()
+    ):
+        _refuse(
+            CHECK_SPLIT_DECLARED_PAIR,
+            f"{label} states one date of its version under two keys",
+            rule=label,
+        )
     return _normal_scalar(
         {
             _DATE_ALIASES.get(key, key): item
@@ -187,6 +200,7 @@ def _checked_pairs(
     replaced: str,
     old_rules: Mapping[str, dict],
     new_rules: Mapping[str, Mapping[str, dict]],
+    new_inputs: Collection[str],
 ) -> dict[str, tuple[str, str]]:
     from .replacement_check import _interface
 
@@ -243,6 +257,13 @@ def _checked_pairs(
                 "rule's successor",
             )
             continue
+        if name in new_inputs:
+            bad(
+                old,
+                f"{label}: {name} is also an input of a new module; a read of "
+                "the name is not a read of the rule",
+            )
+            continue
         if (path, name) in taken:
             bad(old, f"{label}: {path}#{name} is also the pair of {taken[path, name]}")
             continue
@@ -282,7 +303,14 @@ def _cases(raw: bytes, path: str) -> list[dict]:
     # Refuses a repeated key and a document that is too deep or too large.
     content._load(raw, path, CHECK_SPLIT_VALUE_PROOF)
     # The values as the test executor reads them (``yaml.safe_load``).
-    payload = yaml.safe_load(raw.decode("utf-8"))
+    try:
+        payload = yaml.safe_load(raw.decode("utf-8"))
+    except yaml.YAMLError as exc:
+        _refuse(
+            CHECK_SPLIT_VALUE_PROOF,
+            f"{path} cannot be read as the test executor reads it: {exc}",
+            module=path,
+        )
     cases = payload.get("cases") if isinstance(payload, Mapping) else payload
     if (
         not isinstance(cases, list)
@@ -328,9 +356,27 @@ def _refuse_case(label: str, companion: str, message: str) -> None:
     _refuse(CHECK_SPLIT_VALUE_PROOF, f"{label}: {message}", module=companion)
 
 
+def _formula_reads(rule: Mapping) -> set[str]:
+    """Each name that the formulas of the rule's versions read.
+
+    Lexed as the engine lexes a formula: a comment, a string literal and a
+    path token read no rule. A ``formula`` key that is not the formula of a
+    version (in metadata, in a note) reads nothing.
+    """
+    from .formula_tokens import formula_identifiers
+
+    found: set[str] = set()
+    versions = rule.get("versions")
+    for version in versions if isinstance(versions, list) else ():
+        formula = version.get("formula") if isinstance(version, Mapping) else None
+        if isinstance(formula, str):
+            found |= {name for name in formula_identifiers(formula) if "/" not in name}
+    return found
+
+
 def _readers(rules: Mapping[str, dict]) -> dict[str, set[str]]:
     """Rule -> every name that it reads, through the rules that it reads."""
-    direct = {name: content._reads(rule, name) for name, rule in rules.items()}
+    direct = {name: _formula_reads(rule) for name, rule in rules.items()}
     closed: dict[str, set[str]] = {}
     for name in direct:
         seen: set[str] = set()
@@ -364,15 +410,17 @@ def value_plan(
     if type(old_test_raw) is not bytes:
         content._malformed()
     old_rules, _old_inputs = content._names(old_raw, replaced)
-    new_rules = {path: content._names(new[path], path)[0] for path in sorted(new)}
-    declared = _checked_pairs(pairs, replaced, old_rules, new_rules)
+    named = {path: content._names(new[path], path) for path in sorted(new)}
+    new_rules = {path: named[path][0] for path in named}
+    new_inputs = {name for path in named for name in named[path][1]}
+    declared = _checked_pairs(pairs, replaced, old_rules, new_rules, new_inputs)
     move_map = content._derive_move_map(replaced, old_raw, new, declared)
     successor = {old: (path, name) for old, path, name in move_map.rules}
     declared_homes = dict(move_map.inputs)
     reads_new = {
-        path: set().union(*_readers(new_rules[path]).values())
-        if new_rules[path]
-        else set()
+        path: set().union(
+            *(content._reads(rule, name) for name, rule in new_rules[path].items())
+        )
         for path in new_rules
     }
     companion = replaced.removesuffix(".yaml") + ".test.yaml"
@@ -435,6 +483,8 @@ def value_plan(
                 item["period"] = case["period"]
             if own[path]:
                 item["input"] = dict(own[path])
+                if len(item["input"]) != len(own[path]):
+                    refuse("sets one input of a new module twice")
             item["output"] = by_module[path]
             translated.setdefault(path, []).append(item)
     readers = _readers(old_rules)
@@ -494,15 +544,22 @@ def value_plan(
     )
 
 
-def _finite(node: object) -> bool:
+_PLAIN: Final = (str, bool, int, datetime.date, type(None))
+
+
+def _plain(node: object) -> bool:
+    """Only values that the plan can compare: no set, no bytes, no NaN."""
     todo = [node]
     while todo:
         item = todo.pop()
         if isinstance(item, Mapping):
             todo += [*item, *item.values()]
-        elif isinstance(item, (list, tuple)):
+        elif isinstance(item, list):
             todo += item
-        elif isinstance(item, float) and not math.isfinite(item):
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                return False
+        elif not isinstance(item, _PLAIN):
             return False
     return True
 
@@ -514,9 +571,9 @@ def _dump(cases: list[dict], path: str) -> bytes:
         raw = yaml.safe_dump(
             cases, sort_keys=False, allow_unicode=True, default_flow_style=False
         ).encode("utf-8")
-        # Read back as the test executor reads it. A value that is not a
-        # finite number has no equal.
-        same = yaml.safe_load(raw.decode("utf-8")) == cases and _finite(cases)
+        # Read back as the test executor reads it. A set, bytes and a
+        # number that is not finite are not compared.
+        same = yaml.safe_load(raw.decode("utf-8")) == cases and _plain(cases)
     except (yaml.YAMLError, RecursionError, UnicodeError) as exc:
         same = False
         raw = repr(exc).encode("utf-8")
