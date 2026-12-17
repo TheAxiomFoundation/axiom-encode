@@ -462,7 +462,7 @@ def _numeric(token: str) -> bool:
 
 
 _MONTH: Final = re.compile(
-    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\.?"
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)"
     r"|january|february|march|april|june|july|august|september|october"
     r"|november|december",
     re.IGNORECASE,
@@ -545,6 +545,9 @@ class _SourceText:
         if left < 1 or _YEAR.match(self._token(right, 1)) is None:
             return False
         first, second = self.tokens[left - 1], self.tokens[left]
+        if first == "." and left > 1:
+            # The full stop of a short month name is a token of its own.
+            first = self.tokens[left - 2]
         return (
             _MONTH.fullmatch(first) is not None and _DAY.fullmatch(second) is not None
         ) or (
