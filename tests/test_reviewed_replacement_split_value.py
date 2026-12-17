@@ -68,18 +68,18 @@ OLD_MODULE = module(
     rule("gross_step", "757", kind="parameter", dtype="Money"),
     rule("gross_limit", "2152 + max(size - 1, 0) * gross_step", **MONEY),
 )
-# Page 1 keeps the names. Page 2 renames both rules; the step is equal by
-# definition (a static rename), the limit has another formula shape.
+# Page 1 and page 2 keep the names of the steps. Page 2 renames the limit,
+# which has another formula shape: the one declared pair.
 NEW_1 = module(
     rule("net_step", "459", kind="parameter", dtype="Money"),
     rule("net_limit", "1305 + max(size - 1, 0) * net_step", **MONEY),
     inputs=("size",),
 )
 NEW_2 = module(
-    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule("gross_step", "757", kind="parameter", dtype="Money"),
     rule(
         "separate_limit",
-        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * gross_step",
         **MONEY,
     ),
     inputs=("size",),
@@ -277,7 +277,7 @@ def test_plan_maps_declared_and_derived_rules_and_translates_the_cases(on):
     assert made.pairs == (("gross_limit", P2, "separate_limit"),)
     assert made.move_map.rules == (
         ("gross_limit", P2, "separate_limit"),
-        ("gross_step", P2, "added_member"),
+        ("gross_step", P2, "gross_step"),
         ("net_limit", P1, "net_limit"),
         ("net_step", P1, "net_step"),
     )
@@ -416,11 +416,20 @@ BAD_PAIRS = {
         "it is that rule's successor",
     ),
     "old-twice": ([PAIRS[0], PAIRS[0]], "is declared in two pairs"),
-    "new-twice": (
-        [PAIRS[0], {"old": "gross_step", "module": P2, "name": "separate_limit"}],
-        "is also the pair of gross_limit",
-    ),
 }
+
+
+def test_two_pairs_of_one_new_rule_are_refused(on):
+    old = OLD_MODULE + (rule("other_limit", "1", **MONEY) + "\n").encode()
+    refused(
+        "is also the pair of gross_limit",
+        CHECK_SPLIT_DECLARED_PAIR,
+        old=old,
+        pairs=[
+            PAIRS[0],
+            {"old": "other_limit", "module": P2, "name": "separate_limit"},
+        ],
+    )
 
 
 @pytest.mark.parametrize("name", sorted(BAD_PAIRS))
@@ -441,10 +450,8 @@ def test_pair_that_cannot_be_compared_is_refused(on, name):
 )
 def test_pair_with_another_interface_is_refused(on, change):
     new_2 = module(
-        rule("added_member", "757", kind="parameter", dtype="Money"),
-        rule(
-            "separate_limit", "2152 + (size - 1) * added_member", **{**MONEY, **change}
-        ),
+        rule("gross_step", "757", kind="parameter", dtype="Money"),
+        rule("separate_limit", "2152 + (size - 1) * gross_step", **{**MONEY, **change}),
         inputs=("size",),
     )
     error = refused(
@@ -455,7 +462,7 @@ def test_pair_with_another_interface_is_refused(on, change):
 
 def test_pair_with_another_kind_is_refused(on):
     new_2 = module(
-        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule("gross_step", "757", kind="parameter", dtype="Money"),
         rule("separate_limit", "2152", kind="parameter", **MONEY),
         inputs=("size",),
     )
@@ -470,10 +477,10 @@ def test_pair_with_another_kind_is_refused(on):
 def test_pair_with_an_end_date_on_one_side_is_refused(on, end):
     # ``effective_until`` is no key of the engine; a real candidate had it.
     new_2 = module(
-        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule("gross_step", "757", kind="parameter", dtype="Money"),
         rule(
             "separate_limit",
-            "2152 + (size - 1) * added_member",
+            "2152 + (size - 1) * gross_step",
             until="2026-09-30",
             end=end,
             **MONEY,
@@ -495,10 +502,10 @@ def test_pair_with_the_same_end_date_under_both_spellings_is_compared(on):
     )
     assert old != OLD_MODULE
     new_2 = module(
-        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule("gross_step", "757", kind="parameter", dtype="Money"),
         rule(
             "separate_limit",
-            "2152 + (size - 1) * added_member",
+            "2152 + (size - 1) * gross_step",
             until="2026-09-30",
             **MONEY,
         ),

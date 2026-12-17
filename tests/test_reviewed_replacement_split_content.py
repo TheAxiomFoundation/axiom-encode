@@ -1532,15 +1532,38 @@ NEW_LIMITS = renamed_module(
 NEW_CITIZEN = renamed_module(CITATION + "/a", derived("citizen", "true"))
 
 
-def renamed_map(c6: bytes = NEW_LIMITS):
-    return content.derive_move_map(OLD, OLD_LIMITS, {A: NEW_CITIZEN, C6: c6})
+RENAMES = {
+    "limit_165": (C6, "contiguous_limit"),
+    "limit_165_table": (C6, "contiguous_table"),
+}
 
 
-def test_rule_with_an_equal_definition_under_another_name_is_its_successor(on):
+def renamed_map(c6: bytes = NEW_LIMITS, old: bytes = OLD_LIMITS, pairs=None):
+    """The map with DECLARED renames. No rename is derived; the value proof
+    of a later slice is the one caller that declares a pair."""
+    return content._derive_move_map(
+        OLD, old, {A: NEW_CITIZEN, C6: c6}, RENAMES if pairs is None else pairs
+    )
+
+
+def not_derived(old: bytes, new: dict, lost: list[str]) -> None:
+    with pytest.raises(SplitContentError) as caught:
+        content.derive_move_map(OLD, old, new)
+    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+    assert [(issue.subject.rule, str(issue)) for issue in caught.value.issues] == [
+        (
+            name,
+            f"rule {name} of {OLD} is stated by no new module, and no rename "
+            "is derived; a split loses no rule",
+        )
+        for name in lost
+    ]
+
+
+def test_declared_rename_is_the_successor(on):
     mm = renamed_map()
     assert mm.rules == (
         ("citizen", A, "citizen"),
-        # Equal only after the table it reads is mapped: the second pass.
         ("limit_165", C6, "contiguous_limit"),
         ("limit_165_table", C6, "contiguous_table"),
     )
@@ -1554,23 +1577,18 @@ def test_rule_with_an_equal_definition_under_another_name_is_its_successor(on):
     }
 
 
-def test_map_to_a_rule_with_another_value_at_one_household_size_is_refused(on):
-    wrong = NEW_LIMITS.replace(b"          3: 3665\n", b"          3: 3666\n")
-    with pytest.raises(
-        SplitContentError, match="no new rule has its definition"
-    ) as caught:
-        renamed_map(wrong)
-    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
-    # The table has no successor, so the rule that reads it has none either.
-    assert sorted(issue.subject.rule for issue in caught.value.issues) == [
-        "limit_165",
-        "limit_165_table",
-    ]
+def test_rule_with_an_equal_definition_under_another_name_is_not_its_successor(on):
+    # The table is the old table under another name, byte for byte. Equal
+    # text is no successor: it can be another thing in another module.
+    not_derived(
+        OLD_LIMITS, {A: NEW_CITIZEN, C6: NEW_LIMITS}, ["limit_165", "limit_165_table"]
+    )
 
 
 @pytest.mark.parametrize(
     "old,new",
     [
+        (b"          3: 3665\n", b"          3: 3666\n"),
         (b"dtype: Money\n    indexed_by", b"dtype: Decimal\n    indexed_by"),
         (b"indexed_by: household_size", b"indexed_by: unit_size"),
         (
@@ -1581,33 +1599,179 @@ def test_map_to_a_rule_with_another_value_at_one_household_size_is_refused(on):
         (b"contiguous_table[household_size]", b"contiguous_table[household_size] + 1"),
     ],
 )
-def test_successor_with_another_interface_date_or_formula_is_refused(on, old, new):
+def test_rule_with_another_definition_under_another_name_is_not_derived(on, old, new):
     assert old in NEW_LIMITS
-    with pytest.raises(SplitContentError, match="no new rule has its definition"):
-        renamed_map(NEW_LIMITS.replace(old, new))
+    not_derived(
+        OLD_LIMITS,
+        {A: NEW_CITIZEN, C6: NEW_LIMITS.replace(old, new)},
+        ["limit_165", "limit_165_table"],
+    )
 
 
-def test_two_new_rules_with_the_definition_give_no_derived_successor(on):
+def test_two_new_rules_with_the_definition_give_no_successor(on):
     twice = NEW_LIMITS + table("second_table", LIMITS).encode()
-    with pytest.raises(SplitContentError, match="has no single successor") as caught:
-        renamed_map(twice)
-    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
-    assert sorted(issue.subject.rule for issue in caught.value.issues) == [
-        "limit_165",
-        "limit_165_table",
-    ]
+    not_derived(
+        OLD_LIMITS, {A: NEW_CITIZEN, C6: twice}, ["limit_165", "limit_165_table"]
+    )
 
 
 def test_one_new_rule_is_not_the_successor_of_two_old_rules(on):
     old = OLD_LIMITS + table("limit_130_table", LIMITS).encode()
-    with pytest.raises(SplitContentError, match="has no single successor") as caught:
-        content.derive_move_map(OLD, old, {A: NEW_CITIZEN, C6: NEW_LIMITS})
-    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
-    assert sorted(issue.subject.rule for issue in caught.value.issues) == [
-        "limit_130_table",
-        "limit_165",
-        "limit_165_table",
-    ]
+    not_derived(
+        old,
+        {A: NEW_CITIZEN, C6: NEW_LIMITS},
+        ["limit_130_table", "limit_165", "limit_165_table"],
+    )
+    # Declared twice, it is malformed: one new rule for one old rule.
+    with pytest.raises(SplitContentError, match="is malformed") as caught:
+        renamed_map(
+            old=old, pairs={**RENAMES, "limit_130_table": (C6, "contiguous_table")}
+        )
+    typed(caught.value, CHECK_SPLIT_ADMISSION)
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        # Not a rule of the replaced module.
+        {"limit_165": RENAMES["limit_165"], "nothing": (C6, "contiguous_table")},
+        # The old rule has a successor of its own name.
+        {"limit_165": RENAMES["limit_165"], "citizen": (C6, "contiguous_table")},
+        # The new rule is the same-name successor of an old rule.
+        {"limit_165": (A, "citizen"), "limit_165_table": (C6, "contiguous_table")},
+        # Not a rule of that new module.
+        {
+            "limit_165": (A, "contiguous_limit"),
+            "limit_165_table": RENAMES["limit_165_table"],
+        },
+        {"limit_165": (C6, "nothing"), "limit_165_table": RENAMES["limit_165_table"]},
+    ],
+)
+def test_declared_rename_that_the_caller_did_not_check_is_malformed(on, pairs):
+    with pytest.raises(SplitContentError, match="is malformed") as caught:
+        renamed_map(pairs=pairs)
+    typed(caught.value, CHECK_SPLIT_ADMISSION)
+
+
+def test_declared_renames_do_not_cover_a_rule_that_has_none(on):
+    with pytest.raises(SplitContentError, match="no rename is derived") as caught:
+        renamed_map(pairs={"limit_165": RENAMES["limit_165"]})
+    assert [issue.subject.rule for issue in caught.value.issues] == ["limit_165_table"]
+
+
+# Review rounds 4 to 7: each of these was derived as a rename from equal
+# text while the new rule could be another thing. None is derived now.
+def _limit(name: str, formula: str, keys: str = "") -> str:
+    return (
+        f"  - name: {name}\n    kind: derived\n{keys}    versions:\n"
+        "      - effective_from: '2025-10-01'\n"
+        f"        formula: {formula}\n"
+    )
+
+
+def _step(value: str) -> str:
+    return _limit("step", value)
+
+
+def _with(raw: bytes, head: str = "", inputs: str = "") -> bytes:
+    raw = raw.replace(b"rules:\n", head.encode() + b"rules:\n")
+    return raw + inputs.encode()
+
+
+SIZE = "inputs:\n  - name: size\n    dtype: Count\n"
+EQUAL_TEXT = {
+    "control": (
+        renamed_module(CITATION, _step("459") + _limit("gross", "2152 + step")),
+        renamed_module(CITATION + "/a", _step("459")),
+        renamed_module(CITATION + "/c/6", _limit("separate", "2152 + step")),
+    ),
+    "other-imports-and-a-free-name": (
+        _with(
+            renamed_module(CITATION, _step("459") + _limit("gross", "2152 + ext")),
+            "imports:\n  - us:statutes/7/2014\n",
+        ),
+        renamed_module(CITATION + "/a", _step("459")),
+        _with(
+            renamed_module(CITATION + "/c/6", _limit("separate", "2152 + ext")),
+            "imports:\n  - us:statutes/9/9999\n",
+        ),
+    ),
+    "old-input-that-the-new-module-does-not-declare": (
+        _with(
+            renamed_module(CITATION, _step("459") + _limit("gross", "2152 + ext")),
+            inputs="inputs:\n  - name: ext\n    dtype: Count\n",
+        ),
+        renamed_module(CITATION + "/a", _step("459")),
+        renamed_module(CITATION + "/c/6", _limit("separate", "2152 + ext")),
+    ),
+    "input-with-another-declaration": (
+        _with(
+            renamed_module(CITATION, _step("459") + _limit("gross", "2152 + size")),
+            inputs=SIZE,
+        ),
+        renamed_module(CITATION + "/a", _step("459")),
+        _with(
+            renamed_module(CITATION + "/c/6", _limit("separate", "2152 + size")),
+            inputs=SIZE.replace("Count", "Money\n    entity: Person"),
+        ),
+    ),
+    "read-rule-is-an-input-of-the-new-module": (
+        renamed_module(CITATION, _step("459") + _limit("gross", "2152 + step")),
+        renamed_module(CITATION + "/a", _step("459")),
+        _with(
+            renamed_module(CITATION + "/c/6", _limit("separate", "2152 + step")),
+            inputs="inputs:\n  - name: step\n    dtype: Count\n",
+        ),
+    ),
+    "old-input-is-a-new-rule": (
+        _with(
+            renamed_module(CITATION, _step("459") + _limit("gross", "2152 + size")),
+            inputs=SIZE,
+        ),
+        renamed_module(CITATION + "/a", _step("459")),
+        renamed_module(
+            CITATION + "/c/6", _limit("separate", "2152 + size") + _limit("size", "7")
+        ),
+    ),
+    "read-rule-of-the-same-name-has-another-definition": (
+        renamed_module(CITATION, _step("459") + _limit("gross", "2152 + step")),
+        renamed_module(CITATION + "/a", _step("999")),
+        renamed_module(CITATION + "/c/6", _limit("separate", "2152 + step")),
+    ),
+    "module-block-differs": (
+        renamed_module(CITATION, _step("459") + _limit("gross", "2152 + step")),
+        renamed_module(CITATION + "/a", _step("459")),
+        renamed_module(CITATION + "/c/6", _limit("separate", "2152 + step")).replace(
+            b"module:\n", b"module:\n  default_entity: Person\n"
+        ),
+    ),
+    "comment-in-the-formula": (
+        renamed_module(
+            CITATION, _step("459") + _limit("gross", "'2152 + step # step'")
+        ),
+        renamed_module(CITATION + "/a", _step("459")),
+        renamed_module(CITATION + "/c/6", _limit("separate", "'2152 + step # step'")),
+    ),
+    "indexed-by-a-rule-that-is-an-input-now": (
+        renamed_module(
+            CITATION, _step("459") + _limit("gross", "5", "    indexed_by: step\n")
+        ),
+        renamed_module(CITATION + "/a", _step("459")),
+        _with(
+            renamed_module(
+                CITATION + "/c/6", _limit("separate", "5", "    indexed_by: step\n")
+            ),
+            inputs="inputs:\n  - name: step\n    dtype: Count\n",
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EQUAL_TEXT))
+def test_equal_text_under_another_name_is_never_a_derived_rename(on, name):
+    old, new_a, new_c6 = EQUAL_TEXT[name]
+    assert old.count(b"module:\n") == 1 and new_c6.count(b"- name: separate\n") == 1
+    not_derived(old, {A: new_a, C6: new_c6}, ["gross"])
 
 
 def test_input_that_only_a_new_module_declares_has_its_home_in_the_map(on):
@@ -1686,19 +1850,29 @@ def test_rename_that_is_not_the_same_read_has_no_derived_repoint(on, raw, kind, 
     _repoint_refused(raw.encode(), match, path=path, kind=kind, mm=renamed_map())
 
 
-def test_record_names_the_successor_of_each_rule(on):
+def test_split_with_a_rename_is_not_admitted(on):
+    # No rename is derived, and the admission declares no pair in this slice.
     base, head = base_files(), head_files()
     base[OLD] = OLD_LIMITS
     head[A], head[C6] = NEW_CITIZEN, NEW_LIMITS
     base[IMPORTER_TEST] = f"- output:\n    {T}#limit_165: 2152\n".encode()
     head[IMPORTER_TEST] = f"- output:\n    {T}/c/6#contiguous_limit: 2152\n".encode()
-    record = admit(make_api(base, head))
-    assert record["move_map"]["rules"] == {
-        "citizen": {"module": A, "name": "citizen"},
-        "limit_165": {"module": C6, "name": "contiguous_limit"},
-        "limit_165_table": {"module": C6, "name": "contiguous_table"},
-    }
-    record["move_map"]["rules"]["limit_165"]["name"] = "not a name"
+    with pytest.raises(SplitContentError, match="no rename is derived") as caught:
+        admit(make_api(base, head))
+    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+    assert sorted(issue.subject.rule for issue in caught.value.issues) == [
+        "limit_165",
+        "limit_165_table",
+    ]
+
+
+def test_record_names_the_successor_of_each_rule(on):
+    record = admit()
+    assert all(
+        successor["name"] == old
+        for old, successor in record["move_map"]["rules"].items()
+    )
+    record["move_map"]["rules"]["citizen"]["name"] = "not a name"
     assert "has no move map of its split" in str(content.record_issues(record)[0])
 
 
@@ -1865,18 +2039,19 @@ def test_old_input_under_the_name_of_a_new_rule_is_not_that_rule(on):
         NEW_LIMITS
         + derived("reads_new", "contiguous_table[household_size] + 0").encode()
     )
-    with pytest.raises(
-        SplitContentError, match="no new rule has its definition"
-    ) as caught:
-        content.derive_move_map(OLD, old, {A: NEW_CITIZEN, C6: new})
-    assert [issue.subject.rule for issue in caught.value.issues] == ["reads"]
+    not_derived(
+        old, {A: NEW_CITIZEN, C6: new}, ["limit_165", "limit_165_table", "reads"]
+    )
 
 
-def test_rule_is_mapped_after_the_rules_that_it_reads(on):
+def test_declared_renames_of_three_levels_are_the_map(on):
     """Three levels: the table, the limit over the table, a rule over the limit."""
     old = OLD_LIMITS + derived("twice", "limit_165 * 2").encode()
     new = NEW_LIMITS + derived("double", "contiguous_limit * 2").encode()
-    mm = content.derive_move_map(OLD, old, {A: NEW_CITIZEN, C6: new})
+    not_derived(
+        old, {A: NEW_CITIZEN, C6: new}, ["limit_165", "limit_165_table", "twice"]
+    )
+    mm = renamed_map(new, old, {**RENAMES, "twice": (C6, "double")})
     assert mm.renames() == {
         "limit_165": "contiguous_limit",
         "limit_165_table": "contiguous_table",
@@ -2024,9 +2199,7 @@ def test_bare_reads_in_a_formula_are_all_rewritten(on):
         ("          1: true\n", "          1: 1\n"),
     ],
 )
-def test_definitions_are_compared_with_the_type_of_each_key_and_value(
-    on, old_rows, new_rows
-):
+def test_table_under_another_name_is_not_derived_equal_or_not(on, old_rows, new_rows):
     def body(name, rows):
         return (
             f"  - name: {name}\n    kind: parameter\n    versions:\n"
@@ -2035,29 +2208,22 @@ def test_definitions_are_compared_with_the_type_of_each_key_and_value(
 
     old = renamed_module(CITATION, body("old_table", old_rows))
     new = renamed_module(CITATION + "/a", body("new_table", new_rows))
-    with pytest.raises(SplitContentError, match="no new rule has its definition"):
-        content.derive_move_map(OLD, old, {A: new})
+    not_derived(old, {A: new}, ["old_table"])
     same = renamed_module(CITATION + "/a", body("new_table", old_rows))
-    assert content.derive_move_map(OLD, old, {A: same}).renames() == {
-        "old_table": "new_table"
-    }
+    not_derived(old, {A: same}, ["old_table"])
 
 
-def test_name_in_a_string_literal_or_outside_a_formula_is_not_substituted(on):
+def test_name_in_a_string_literal_or_a_table_key_is_not_derived(on):
     old = OLD_LIMITS + derived("label", "\"kind == 'limit_165_table'\"").encode()
     new = NEW_LIMITS + derived("label_new", "\"kind == 'contiguous_table'\"").encode()
-    with pytest.raises(
-        SplitContentError, match="no new rule has its definition"
-    ) as caught:
-        content.derive_move_map(OLD, old, {A: NEW_CITIZEN, C6: new})
-    assert [issue.subject.rule for issue in caught.value.issues] == ["label"]
+    not_derived(
+        old, {A: NEW_CITIZEN, C6: new}, ["label", "limit_165", "limit_165_table"]
+    )
     old = OLD_LIMITS + table("keyed", {"limit_165_table": 1}).encode()
     new = NEW_LIMITS + table("keyed_new", {"contiguous_table": 1}).encode()
-    with pytest.raises(
-        SplitContentError, match="no new rule has its definition"
-    ) as caught:
-        content.derive_move_map(OLD, old, {A: NEW_CITIZEN, C6: new})
-    assert [issue.subject.rule for issue in caught.value.issues] == ["keyed"]
+    not_derived(
+        old, {A: NEW_CITIZEN, C6: new}, ["keyed", "limit_165", "limit_165_table"]
+    )
 
 
 def _moved_outside(record):
@@ -2161,7 +2327,7 @@ def test_new_module_that_still_uses_the_old_name_of_a_renamed_rule_is_refused(on
         + derived("double", "contiguous_table[1] + limit_165_table[2]").encode()
     )
     with pytest.raises(SplitContentError, match="still uses limit_165_table") as caught:
-        content.derive_move_map(OLD, old, {A: NEW_CITIZEN, C6: new})
+        renamed_map(new, old, {**RENAMES, "twice": (C6, "double")})
     typed(caught.value, CHECK_SPLIT_MOVE_MAP)
     assert [issue.subject.module for issue in caught.value.issues] == [C6]
 
@@ -2175,7 +2341,7 @@ def test_read_of_a_renamed_rule_outside_a_formula_is_refused(on):
     old = OLD_LIMITS + gate.format(name="gate").encode()
     new = NEW_LIMITS + gate.format(name="gate2").encode()
     with pytest.raises(SplitContentError, match="still uses limit_165_table"):
-        content.derive_move_map(OLD, old, {A: NEW_CITIZEN, C6: new})
+        renamed_map(new, old, {**RENAMES, "gate": (C6, "gate2")})
 
 
 def test_program_scope_that_shares_its_list_with_the_jurisdictions_is_refused(on):
@@ -2218,19 +2384,6 @@ def test_record_whose_ignored_manifest_is_not_unrelated_is_refused(on):
     assert content.record_issues(record) == []
     record["ignored_at_position"][0]["coverage"] = "exact"
     assert "has an owner" in str(content.record_issues(record)[0])
-
-
-def test_table_key_of_another_type_is_another_definition(on):
-    def body(name, key):
-        return (
-            f"  - name: {name}\n    kind: parameter\n    versions:\n"
-            f"      - effective_from: '2025-10-01'\n        values:\n          {key}: 5\n"
-        )
-
-    old = renamed_module(CITATION, body("old_table", "1"))
-    new = renamed_module(CITATION + "/a", body("new_table", '"1"'))
-    with pytest.raises(SplitContentError, match="no new rule has its definition"):
-        content.derive_move_map(OLD, old, {A: new})
 
 
 def test_jurisdictions_list_that_aliases_a_scope_list_is_refused(on):
