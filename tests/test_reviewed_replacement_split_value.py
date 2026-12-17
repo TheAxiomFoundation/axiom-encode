@@ -1621,6 +1621,27 @@ SPANS_REFUSED = {
         "the net limit is \u0661 \u0663\u0660\u0665 dollars",
         NOT_TEXT,
     ),
+    # A date is one thing: no cut before its year.
+    "ends-before-the-year-of-a-date": (
+        "effective through September 30",
+        "effective through September 30, 2026 only",
+        NOT_TEXT,
+    ),
+    "ends-before-the-year-of-a-date-with-no-comma": (
+        "the limit ends on Sept. 30th",
+        "the limit ends on Sept. 30th 2026.",
+        NOT_TEXT,
+    ),
+    "ends-before-the-year-of-a-day-first-date": (
+        "the limit ends on 30 September",
+        "the limit ends on 30 September, 2026.",
+        NOT_TEXT,
+    ),
+    "starts-with-the-year-of-a-date": (
+        "2026 is the last year",
+        "through Sep 30, 2026 is the last year",
+        NOT_TEXT,
+    ),
     "ends-before-a-decimal-tail": (
         "the net rate is 1",
         "the net rate is 1 .5 percent",
@@ -1776,9 +1797,21 @@ SPANS_HELD = {
         "the net limit is 1 305",
         "the net limit is 1 305 50 dollars",
     ),
-    "number-before-a-year": (
-        "effective through September 30",
-        "effective through September 30, 2026 only",
+    "number-before-a-year-that-is-no-date": (
+        "the rule of paragraph 30",
+        "the rule of paragraph 30 2026 households only",
+    ),
+    "date-with-no-year-before-a-count": (
+        "counted through September 30",
+        "counted through September 30, 12345 cases",
+    ),
+    "day-before-a-month-and-a-year": (
+        "the limit ends on 30",
+        "the limit ends on 30 September 2026 only",
+    ),
+    "month-before-a-year-with-no-day": (
+        "the limit ends in September",
+        "the limit ends in September 2026 only",
     ),
     # Two neighbouring numbers that are two numbers: a table row.
     "table-row-before-the-next-row": (
@@ -2302,9 +2335,7 @@ def _asserting(value="2157", period="2026-01", until=None):
             raw = arguments[key] if path is None else arguments[key][path]
             line = b'        formula: "2152 + 5"\n'
             assert raw.count(line) == 1
-            raw = raw.replace(
-                line, f"        effective_to: '{until}'\n".encode() + line
-            )
+            raw = raw.replace(line, f"        effective_to: {until}\n".encode() + line)
             if path is None:
                 arguments[key] = raw
             else:
@@ -2355,6 +2386,7 @@ def test_case_that_proves_nothing_is_no_witness(on, name):
 
 
 PROOF = {
+    "end-date-with-no-value": _asserting(until="null"),
     "number": _asserting(),
     "zero": _asserting("0"),
     "decimal": _asserting("2157.5"),

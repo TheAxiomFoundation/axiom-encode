@@ -584,12 +584,18 @@ value:
   number or text (no value, a list and a mapping are no witness), and its
   whole period lies in one version of the old rule (a case with no period,
   or with a period before the first date or after the end date, is no
-  witness). There is no other witness. Equal text of the two rules is not one: a name in it can be
+  witness). A version with no end date, or with an end date that has no
+  value, is open. There is no other witness. Equal text of the two rules is not one: a name in it can be
   another thing on the new side (a read rule with another definition, an
   input with another declaration, another import or module field). A rule
   that is only read by an asserted rule has no witness. A pair that no old
   case asserts is not admitted as a pair. A module that states one name as a
   rule and as an input refuses.
+
+- **Not covered.** A rule that keeps its name is its own successor, so a
+  same-name rule with another definition that no old case asserts (old
+  `net_step: "459"`, new `"999"`) is admitted by this proof; the whole-tree
+  slice must catch it.
 
 - **Declared difference**
   (`manifest:reviewed-replacement/split-declared-difference`, owner decision
@@ -621,6 +627,11 @@ value:
   end, `(`, `+` and `x` between two numbers separate them. A span that ends
   on a row label before a cell of three digits (`Maximum allotment for size
   1` before `291`) is refused: the span must include the cell.
+  A date is one thing: an edge between the day or the month of a date and
+  its four-digit year is refused (`September 30` before `, 2026`, `30
+  September` before `2026`; English month names). A number that is no date
+  before a four-digit number is two numbers (`paragraph 30` before `2026
+  households` is admitted).
   Not checked, and a duty of the reviewer: a magnitude word after a number
   (`$1 million`, `5 thousand 2 hundred`), a span across two provisions, a
   span of a heading only, and a span that cuts a phrase at a stop word. The

@@ -461,6 +461,16 @@ def _numeric(token: str) -> bool:
     return any(unicodedata.category(c).startswith("N") for c in token)
 
 
+_MONTH: Final = re.compile(
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\.?"
+    r"|january|february|march|april|june|july|august|september|october"
+    r"|november|december",
+    re.IGNORECASE,
+)
+_DAY: Final = re.compile(r"\d{1,2}(?:st|nd|rd|th)?")
+_YEAR: Final = re.compile(r"\d{4}(?!\d)")
+
+
 class _SourceText:
     """A source text (or a span) in one normal form, with its tokens.
 
@@ -517,11 +527,28 @@ class _SourceText:
         after = self._token(right, 1)
         if before in _JOINS or after in _JOINS:
             return _numeric(before) or _numeric(after)
+        if self._one_date(left, right):
+            return True
         return (
             before[-1:].isdigit()
             and "/" not in before
             and "\u2044" not in before
             and _CONTINUES.match(after) is not None
+        )
+
+    def _one_date(self, left: int, right: int) -> bool:
+        """The token at ``right`` (also over one comma) is the year of a
+        date that ends at ``left``: a month name and a day (``September 30,
+        2026``) or a day and a month name (``30 September 2026``)."""
+        if self.tokens[left : left + 1] == [","]:
+            left -= 1
+        if left < 1 or _YEAR.match(self._token(right, 1)) is None:
+            return False
+        first, second = self.tokens[left - 1], self.tokens[left]
+        return (
+            _MONTH.fullmatch(first) is not None and _DAY.fullmatch(second) is not None
+        ) or (
+            _DAY.fullmatch(first) is not None and _MONTH.fullmatch(second) is not None
         )
 
     def holds(self, span: str) -> bool:
@@ -687,7 +714,9 @@ def _proves(value: object, period: object, rule: Mapping) -> bool:
             if _DATE_ALIASES.get(key, key) in ("effective_from", "effective_to")
         }
         start = _days(dates.get("effective_from"))
-        end = _days(dates.get("effective_to", datetime.date.max))
+        # No end date, or an end date with no value: the version is open.
+        end = dates.get("effective_to")
+        end = _days(datetime.date.max if end is None else end)
         if (
             start is not None
             and end is not None
