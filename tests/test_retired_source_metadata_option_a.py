@@ -20,6 +20,7 @@ from axiom_encode.retired_source_metadata import (
     build_migration,
     load_plan_bytes,
     require_corpus_binding,
+    require_no_new_numeric_finding,
     require_values_match_parameters,
     rewrite_source_metadata,
     rule_cited_paths,
@@ -863,3 +864,107 @@ def test_a_removed_boolean_restates_only_the_same_boolean():
             rewrite_source_metadata(
                 _module(_rate_only(removed), rules=rules), plan_schema=PLAN_SCHEMA_V3
             )
+
+
+# ---- one primary citation must not make a number ungrounded ----
+
+TABLE_ON_SECOND_UNIT = f"""rules:
+  - name: first_amount
+    kind: parameter
+    dtype: Money
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            source:
+              corpus_citation_path: {FIRST}
+    versions:
+      - effective_from: '2025-01-01'
+        formula: '1305'
+  - name: second_table
+    kind: parameter
+    dtype: Money
+    indexed_by: household_size
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].values
+            kind: parameter_table
+            source:
+              corpus_citation_path: {SECOND}
+              value_key: second_table
+              table:
+                header: Gross Monthly Income Limit
+                row_key: household_size
+                column_key: all_states
+    versions:
+      - effective_from: '2025-10-01'
+        values:
+          1: 2152
+          2: 2909
+"""
+UNIT_TEXT = {
+    FIRST: "The net monthly income limit is $1,305 for one person.",
+    SECOND: "Gross Monthly Income Limit: 1 person $2,152; 2 persons $2,909.",
+}
+
+
+def _grounding(rules: str, texts=UNIT_TEXT):
+    before = _module(_plural(FIRST, SECOND), rules=rules)
+    migration = _v3_migration(before)
+    require_no_new_numeric_finding(
+        migration, base_files={PRIMARY: before}, source_text=texts.get
+    )
+
+
+def test_a_table_atom_on_a_second_unit_loses_its_grounding_and_is_refused():
+    """The real shape of the FY 2026 income eligibility standards module."""
+
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        _grounding(TABLE_ON_SECOND_UNIT)
+    message = str(refusal.value)
+    assert PRIMARY in message and "2 numeric finding(s) appear" in message
+    assert "2152" in message and "needs a reviewed decision" in message
+
+
+def test_a_citation_only_atom_on_a_second_unit_keeps_its_grounding():
+    """Without table cells the atom falls back to the text of its own unit."""
+
+    rules = TABLE_ON_SECOND_UNIT.replace(
+        "              value_key: second_table\n"
+        "              table:\n"
+        "                header: Gross Monthly Income Limit\n"
+        "                row_key: household_size\n"
+        "                column_key: all_states\n",
+        "",
+    )
+    assert rules != TABLE_ON_SECOND_UNIT
+    _grounding(rules)
+
+
+def test_a_finding_that_the_base_has_too_is_not_a_new_finding():
+    """A number that no listed unit states is ungrounded before and after."""
+
+    texts = {FIRST: UNIT_TEXT[FIRST], SECOND: "No amount is stated here."}
+    rules = TABLE_ON_SECOND_UNIT.replace(
+        "              value_key: second_table\n"
+        "              table:\n"
+        "                header: Gross Monthly Income Limit\n"
+        "                row_key: household_size\n"
+        "                column_key: all_states\n",
+        "",
+    )
+    _grounding(rules, texts)
+    # A unit that the release does not hold grounds nothing before or after.
+    _grounding(TABLE_ON_SECOND_UNIT, {FIRST: UNIT_TEXT[FIRST], SECOND: None})
+
+
+def test_a_module_without_a_promoted_primary_is_not_checked():
+    before = _module(_values("        1: 100\n        2: 200\n"), rules=RULES)
+
+    def never(citation):
+        raise AssertionError(citation)
+
+    require_no_new_numeric_finding(
+        _v3_migration(before), base_files={PRIMARY: before}, source_text=never
+    )

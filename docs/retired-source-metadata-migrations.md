@@ -74,6 +74,22 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   no corpus and writes `corpus_binding: null`; the guard refuses a signed
   manifest that binds such a receipt.
 
+- On the signed path, one primary citation must not make a number
+  ungrounded. A plural list let every listed unit ground the module's
+  numbers. With one primary, a rule whose proof atom has table cells and no
+  excerpt is grounded by the module source only, because a table atom counts
+  as explicit evidence and the validator does not then read the cited unit.
+  The command runs the validator's scoped grounding check twice for each
+  promoted module: on the base bytes with the text of all listed units as the
+  module source, and on the migrated bytes with the text of the primary. A
+  finding that only the second run has refuses the module: it needs a
+  reviewed decision (one module for each unit, or a waiver). The check reads
+  the bound release and calls no model. A dry run has no corpus and does not
+  run it. A replay does not repeat it.
+- The guard compares the release in `corpus_binding` (name and content
+  digest) with the corpus release that the receipt's own base commit pins in
+  `.axiom/toolchain.toml`.
+
 The v3 schema is `axiom-encode/retired-source-metadata-migration-plan/v3`; its
 receipt uses `axiom-encode/retired-source-metadata-migration-receipt/v3`. The
 receipt has the top-level field `corpus_binding` and records
