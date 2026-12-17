@@ -1,0 +1,34 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-nd-insurance-cap-6d7c5fdd",
+  "citation": "us-nd/statute/57/57-38-29.3",
+  "module_path": "us-nd/statutes/57/57-38-29/3.yaml",
+  "policy_prefix": "us-nd",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "57cae9550e3875a21739c9d193091c26a53e24dd",
+  "encoder_tree": "a592181b6d4ce7f6dcf6e1a0fc20665d1402b7b6",
+  "encoder_version": "0.2.2453",
+  "local_run_id": "6d7c5fdd",
+  "source_url": "https://ndlegis.gov/cencode/t57c38.pdf#page=31",
+  "corpus_ref": "7822462a7bb07222decc2896a86650f1208ca354",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/local-nd-insurance-cap-6d7c5fdd/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/local-nd-insurance-cap-6d7c5fdd/candidate.test.yaml",
+    "source.txt": "tests/fixtures/local-nd-insurance-cap-6d7c5fdd/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "source-scope"
+  ],
+  "files": {
+    "candidate.yaml": "aa8a10505f23f587c56c5facb90a5f6e58ccc18582d7db7d0316306301f72819",
+    "candidate.test.yaml": "6d49bec0089895ef619221e97d07cc40bfadac96a1593b4cd9118a01f529b0e4",
+    "source.txt": "3b5769073ae9e492aa51aae6bfea8505e58e7826a6d968ad94e6edb76f8a564a",
+    "issues.json": "c287c858926af3029c6665014fb8abc9131dca250c2318357ba47be4ec8bb420"
+  }
+}

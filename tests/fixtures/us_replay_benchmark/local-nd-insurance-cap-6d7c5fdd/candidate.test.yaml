@@ -1,0 +1,203 @@
+- name: younger_purchaser_compound_protection
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 60
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: true
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: holds
+- name: federal_policy_category_missing
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: false
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 60
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: true
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: not_holds
+- name: issue_date_before_required_date
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: false
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 60
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: true
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: not_holds
+- name: neither_naic_compliance_nor_certification
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 60
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: true
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: not_holds
+- name: younger_purchaser_without_compound_protection
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 60
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: false
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: not_holds
+- name: commissioner_certification_alternative
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 60
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: true
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: holds
+- name: age_sixty_one_some_protection
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 61
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: false
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: true
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: holds
+- name: age_sixty_one_without_protection
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 61
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: false
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: not_holds
+- name: age_seventy_five_some_protection
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 75
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: false
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: true
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: holds
+- name: age_seventy_five_without_protection
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 75
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: false
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: not_holds
+- name: age_seventy_six_without_protection
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_long_term_care_policy_under_section_7702B_b: true
+    us-nd:statutes/57/57-38-29/3#input.policy_issue_date_meets_approved_medicaid_amendment_date: true
+    us-nd:statutes/57/57-38-29/3#input.policy_meets_adopted_naic_requirements: true
+    us-nd:statutes/57/57-38-29/3#input.commissioner_certifies_policy_meets_naic_requirements: false
+    us-nd:statutes/57/57-38-29/3#input.purchaser_age_at_purchase: 76
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_compound_annual_inflation_protection: false
+    us-nd:statutes/57/57-38-29/3#input.policy_provides_some_inflation_protection: false
+  output:
+    us-nd:statutes/57/57-38-29/3#qualified_long_term_care_partnership_plan: holds
+- name: premiums_below_cap
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_partnership_plan_premiums_paid_by_taxpayer_for_insured: 100
+  output:
+    us-nd:statutes/57/57-38-29/3#credit_per_insured: 100
+- name: premiums_at_cap
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_partnership_plan_premiums_paid_by_taxpayer_for_insured: 250
+  output:
+    us-nd:statutes/57/57-38-29/3#credit_per_insured: 250
+- name: premiums_above_cap
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#input.qualified_partnership_plan_premiums_paid_by_taxpayer_for_insured: 400
+  output:
+    us-nd:statutes/57/57-38-29/3#credit_per_insured: 250
+- name: taxpayer_and_spouse_separate_caps
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-nd:statutes/57/57-38-29/3#relation.partnership_credit_taxpayer_or_spouse:
+    - us-nd:statutes/57/57-38-29/3#input.qualified_partnership_plan_premiums_paid_by_taxpayer_for_insured: 400
+    - us-nd:statutes/57/57-38-29/3#input.qualified_partnership_plan_premiums_paid_by_taxpayer_for_insured: 100
+  output:
+    us-nd:statutes/57/57-38-29/3#long_term_care_partnership_credit: 350
