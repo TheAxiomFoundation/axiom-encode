@@ -1588,6 +1588,18 @@
     {
       "category": "manifest:reviewed-replacement",
       "cause": "encoder_output",
+      "fix": "Declare every key that differs, each with the source text that supports the new rule, or encode the new rule without the difference.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/split-declared-difference",
+      "requires": "Each difference of a declared pair names its kind (interface or behaviour), exactly the keys that differ, a reason, and a span that is text of the new module's source unit. The rules differ in the declared keys and in no other key.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_split_value.py:value_plan",
+      "title": "A declared difference of a rename pair is not exact or has no source",
+      "why": "A re-encode can be right where the old module was not (an end date that the source states, a period that the old parameter lacked). Such a difference is admitted only when it is named, when the source supports it, and when it hides no second difference."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
       "fix": "Declare only a pair whose rules differ in the shape of the formula or of the values. A change of interface or of dates is a behaviour change and is declared as one.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/split-declared-pair",

@@ -26,6 +26,7 @@ from axiom_encode.reviewed_replacement_split_content import (
     SplitContentError,
 )
 from axiom_encode.reviewed_replacement_split_value import (
+    CHECK_SPLIT_DECLARED_DIFFERENCE,
     CHECK_SPLIT_DECLARED_PAIR,
     CHECK_SPLIT_VALUE_PROOF,
 )
@@ -118,9 +119,14 @@ def on(monkeypatch):
     monkeypatch.setattr(rra, "REVIEWED_REPLACEMENT_ENABLED", True)
 
 
-def plan(old=OLD_MODULE, cases=OLD_CASES, new=None, pairs=PAIRS):
+def plan(old=OLD_MODULE, cases=OLD_CASES, new=None, pairs=PAIRS, texts=None):
     return value.value_plan(
-        OLD, old, cases, {P1: NEW_1, P2: NEW_2} if new is None else new, pairs
+        OLD,
+        old,
+        cases,
+        {P1: NEW_1, P2: NEW_2} if new is None else new,
+        pairs,
+        {} if texts is None else texts,
     )
 
 
@@ -155,7 +161,7 @@ class _Unreadable:
 def _entry_points():
     x = _Unreadable()
     return {
-        "value_plan": lambda: value.value_plan(x, x, x, x, x),
+        "value_plan": lambda: value.value_plan(x, x, x, x, x, x),
         "value_proof_issues": lambda: value.value_proof_issues(x, x, x, x, x),
         "value_proof_record": lambda: value.value_proof_record(x, x, x, x, x),
     }
@@ -230,7 +236,11 @@ def test_the_static_derivation_takes_no_declared_pair():
 
 
 def test_checks_are_declared_and_staged():
-    for check in (CHECK_SPLIT_DECLARED_PAIR, CHECK_SPLIT_VALUE_PROOF):
+    for check in (
+        CHECK_SPLIT_DECLARED_PAIR,
+        CHECK_SPLIT_VALUE_PROOF,
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ):
         assert load_checks()[check.id] == check
         assert stage_for_check(check.id) == "out_of_encoder"
         assert inspect.isfunction(getattr(value, check.site.split(":")[1]))
@@ -242,7 +252,11 @@ def test_the_document_states_the_contract():
         / "docs/local-reviewed-replacements.md"
     ).read_text()
     section = text.split("## Split value proof (inactive)", 1)[1].split("\n## ")[0]
-    for check in (CHECK_SPLIT_DECLARED_PAIR, CHECK_SPLIT_VALUE_PROOF):
+    for check in (
+        CHECK_SPLIT_DECLARED_PAIR,
+        CHECK_SPLIT_VALUE_PROOF,
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ):
         assert f"`{check.id}`" in section
     assert f"`{value.VALUE_PROOF_SCHEMA}`" in section
     assert "`REPLACEMENT_SPLIT_ENABLED`" in section
@@ -599,6 +613,7 @@ def test_equal_values_on_every_run_give_the_record(on):
         "pairs": [
             {
                 "cases": ["0:one", "1:three"],
+                "differences": [],
                 "module": P2,
                 "name": "separate_limit",
                 "old": "gross_limit",
@@ -607,6 +622,7 @@ def test_equal_values_on_every_run_give_the_record(on):
         ],
         "replaced": OLD,
         "schema": value.VALUE_PROOF_SCHEMA,
+        "source_texts": {},
         "sources": {
             OLD: content._sha256(OLD_MODULE),
             OLD_TEST: content._sha256(OLD_CASES),
@@ -889,3 +905,260 @@ def test_importer_outcome_needs_both_trees(on):
         proof_issues(
             importers={IMPORTER: {**PASS_IMPORTERS[IMPORTER], "other": PASS_BASE}}
         )
+
+
+# --- Declared difference (F9) ---------------------------------------------------
+
+SOURCE = (
+    "Table 3: Gross Monthly Income Limit (165% of Federal Poverty Level), "
+    "effective October 1, 2025 through September 30, 2026. Household Size 1 "
+    "$2,152 Each Additional Member $757"
+)
+TEXTS = {P2: SOURCE}
+END_SPAN = "effective October 1, 2025   through\nSeptember 30, 2026"
+# Page 2 with an end date that the old rule does not have.
+NEW_2_END = module(
+    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule(
+        "separate_limit",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        until="2026-09-30",
+        **MONEY,
+    ),
+    inputs=("size",),
+)
+# Page 2 with another period on the limit.
+NEW_2_PERIOD = module(
+    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule(
+        "separate_limit",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        **{**MONEY, "period": "Year"},
+    ),
+    inputs=("size",),
+)
+
+
+def difference(kind="behaviour", keys=("effective_to",), span=END_SPAN, reason="r"):
+    return {"kind": kind, "keys": list(keys), "reason": reason, "source_span": span}
+
+
+def with_differences(*items):
+    return [{**PAIRS[0], "differences": list(items)}]
+
+
+def test_declared_end_date_with_a_source_span_is_admitted_and_recorded(on):
+    made = plan(
+        new={P1: NEW_1, P2: NEW_2_END},
+        pairs=with_differences(difference()),
+        texts=TEXTS,
+    )
+    assert made.differences == {
+        "gross_limit": (
+            {
+                "after": {"effective_to": "2026-09-30"},
+                "before": {"effective_to": None},
+                "keys": ["effective_to"],
+                "kind": "behaviour",
+                "reason": "r",
+                "source_span": END_SPAN,
+            },
+        )
+    }
+    assert made.source_texts == {P2: content._sha256(SOURCE.encode())}
+    record = value.value_proof_record(
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS
+    )
+    assert record["pairs"][0]["differences"] == [
+        dict(made.differences["gross_limit"][0])
+    ]
+    assert record["source_texts"] == made.source_texts
+
+
+def test_declared_interface_change_is_admitted_and_recorded(on):
+    made = plan(
+        new={P1: NEW_1, P2: NEW_2_PERIOD},
+        pairs=with_differences(
+            difference("interface", ("period",), "Gross Monthly Income Limit")
+        ),
+        texts=TEXTS,
+    )
+    assert made.differences["gross_limit"][0]["before"] == {"period": "Month"}
+    assert made.differences["gross_limit"][0]["after"] == {"period": "Year"}
+
+
+def test_pair_with_no_difference_has_none_in_the_plan(on):
+    assert plan().differences == {"gross_limit": ()}
+    assert plan().source_texts == {}
+
+
+def test_declared_interface_change_that_also_changes_a_value_is_refused(on):
+    made = plan(
+        new={P1: NEW_1, P2: NEW_2_PERIOD},
+        pairs=with_differences(
+            difference("interface", ("period",), "Gross Monthly Income Limit")
+        ),
+        texts=TEXTS,
+    )
+    changed = {**PASS_NEW, P2: outcome({"0:one": "pass", "1:three": "fail"})}
+    issues = value.value_proof_issues(
+        made, PASS_BASE, changed, [IMPORTER], PASS_IMPORTERS
+    )
+    assert [issue.check for issue in issues] == [CHECK_SPLIT_VALUE_PROOF.id]
+    assert "gives another value" in str(issues[0])
+
+
+NEW_2_BOTH = module(
+    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule(
+        "separate_limit",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        until="2026-09-30",
+        **{**MONEY, "period": "Year"},
+    ),
+    inputs=("size",),
+)
+NEW_2_UNIT = module(
+    rule("added_member", "757", kind="parameter", dtype="Money"),
+    rule(
+        "separate_limit",
+        "if size <= 1: 2152 else: 2152 + (size - 1) * added_member",
+        **{**MONEY, "period": "Year", "unit": "EUR"},
+    ),
+    inputs=("size",),
+)
+PERIOD = difference("interface", ("period",), "Gross Monthly Income Limit")
+BAD_DIFFERENCES = {
+    # A declared difference that hides a second, undeclared one.
+    "interface-declared-end-date-not": (
+        NEW_2_BOTH,
+        [PERIOD],
+        TEXTS,
+        "the version dates differ (effective_to)",
+        CHECK_SPLIT_DECLARED_PAIR,
+    ),
+    "end-date-declared-interface-not": (
+        NEW_2_BOTH,
+        [difference()],
+        TEXTS,
+        r"the interface differs (period)",
+        CHECK_SPLIT_DECLARED_PAIR,
+    ),
+    "second-interface-key-not-declared": (
+        NEW_2_UNIT,
+        [PERIOD],
+        TEXTS,
+        "the interface differs (unit)",
+        CHECK_SPLIT_DECLARED_PAIR,
+    ),
+    "declared-key-does-not-differ": (
+        NEW_2_PERIOD,
+        [difference("interface", ("period", "unit"), "Gross Monthly Income Limit")],
+        TEXTS,
+        "names unit, and the rules do not differ there",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    "difference-declared-for-equal-rules": (
+        NEW_2,
+        [difference()],
+        TEXTS,
+        "names effective_to, and the rules do not",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    "interface-difference-with-no-key": (
+        NEW_2,
+        [difference("interface", (), "Gross Monthly Income Limit")],
+        TEXTS,
+        "names no key",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    # A declared difference with no source span.
+    "empty-span": (
+        NEW_2_END,
+        [difference(span="")],
+        TEXTS,
+        "has no source span",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    "span-of-spaces": (
+        NEW_2_END,
+        [difference(span="  \n ")],
+        TEXTS,
+        "has no source span",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    "span-too-short": (
+        NEW_2_END,
+        [difference(span="September")],
+        TEXTS,
+        "has no source span",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    # A span that is not text of the unit.
+    "span-not-in-the-unit": (
+        NEW_2_END,
+        [difference(span="through September 30, 2027")],
+        TEXTS,
+        "is not text of the source unit",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    "span-in-another-unit-only": (
+        NEW_2_END,
+        [difference()],
+        {P1: SOURCE},
+        "is not text of the source unit",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    "no-source-text-given": (
+        NEW_2_END,
+        [difference()],
+        {},
+        "is not text of the source unit",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_DIFFERENCES))
+def test_declared_difference_that_is_not_exact_or_has_no_source_is_refused(on, name):
+    new_2, items, texts, match, check = BAD_DIFFERENCES[name]
+    with pytest.raises(SplitContentError) as caught:
+        plan(new={P1: NEW_1, P2: new_2}, pairs=with_differences(*items), texts=texts)
+    assert match in str(caught.value)
+    typed(caught.value, check)
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        "text",
+        [difference(), difference()],
+        [difference(), PERIOD, difference()],
+        [{**difference(), "extra": 1}],
+        [{key: item for key, item in difference().items() if key != "reason"}],
+        [difference(kind="other")],
+        [difference(reason=" ")],
+        [difference(keys=("b", "a"))],
+        [difference(keys=("a", "a"))],
+        [{**difference(), "keys": "effective_to"}],
+        [{**difference(), "keys": [1]}],
+        [{**difference(), "source_span": None}],
+        [None],
+    ],
+)
+def test_declared_difference_of_another_shape_is_refused(on, items):
+    with pytest.raises(
+        SplitContentError, match="the declared differences are"
+    ) as caught:
+        plan(
+            new={P1: NEW_1, P2: NEW_2_END},
+            pairs=[{**PAIRS[0], "differences": items}],
+            texts=TEXTS,
+        )
+    typed(caught.value, CHECK_SPLIT_DECLARED_DIFFERENCE)
+
+
+@pytest.mark.parametrize("texts", ["text", {P2: 1}, {1: "text"}, [P2]])
+def test_source_texts_of_another_shape_are_refused(on, texts):
+    with pytest.raises(SplitContentError, match="input is malformed"):
+        plan(texts=texts)

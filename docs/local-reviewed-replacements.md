@@ -584,10 +584,26 @@ value:
   that differs refuses. A case with relation tables or another key than
   `name`, `period`, `input`, `output` is not translated and refuses.
 
+- **Declared difference**
+  (`manifest:reviewed-replacement/split-declared-difference`, owner decision
+  F9). A pair may carry `differences`: at most one of kind `interface` (the
+  interface keys that differ, such as an added `period`) and one of kind
+  `behaviour` (the version keys that differ, such as an end date; no key
+  when the formulas differ only outside the old cases). Each names `keys`, a
+  `reason` and a `source_span`. The rules must differ in exactly the declared
+  keys: a second, undeclared difference refuses, and so does a declared key
+  that does not differ. The span is at least 12 characters and is text of the
+  new module's source unit, which the caller passes; the record binds the
+  digest of that text. The equal-values rule above still holds for every
+  old case and every importer test, so a declared interface change that also
+  changes a value on a case refuses. The record carries each difference with
+  the values of its keys on both sides; the reviewer in replacement mode
+  reads old against new.
+
 The module is pure. The caller runs the old companion on the base tree, each
 translated companion on a copy of the candidate tree and the importers'
 companions on both, and passes the outcomes. `value_proof_record` returns the
-record (`axiom-encode/reviewed-replacement-split-value-proof/v1`): the move
+record (`axiom-encode/reviewed-replacement-split-value-proof/v2`): the move
 map digest, the digest of each file that the plan was made from, each pair
 with its witness cases, the digest of each translated companion and, for
 each importer, the number of passing cases and the cases that fail on both

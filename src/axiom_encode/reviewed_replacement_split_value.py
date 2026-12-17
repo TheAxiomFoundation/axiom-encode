@@ -37,6 +37,19 @@ only when all of this holds:
 4. **The importers' tests give the same outcome** on the base tree and on
    the candidate tree, case by case, with no file error on either.
 
+**Declared difference** (``split-declared-difference``, owner decision F9).
+A pair may carry ``differences``: at most one of kind ``interface`` (the
+interface keys that differ, such as an added ``period``) and one of kind
+``behaviour`` (the version keys that differ, such as an end date; no key
+when the formulas differ only outside the old cases). Each names a reason
+and a source span. The rules must differ in exactly the declared keys: a
+second, undeclared difference refuses, and so does a declared key that does
+not differ. The span must be text of the new module's source unit (the
+caller passes the unit text; the record binds its digest). Everything in 2
+to 4 still holds, so a declared interface change that also changes a value
+on an old case refuses. The record carries each difference with the values
+of its keys on both sides, for the reviewer.
+
 Equal values on the cases do not prove equal values for every input. The
 record lists each pair, how it is witnessed and by which cases, so that the
 reviewer of the replacement reads the difference of the two definitions.
@@ -113,12 +126,44 @@ CHECK_SPLIT_VALUE_PROOF = declare_check(
     site=_SITE + ":value_proof_issues",
 )
 
-VALUE_PROOF_SCHEMA: Final = "axiom-encode/reviewed-replacement-split-value-proof/v1"
+CHECK_SPLIT_DECLARED_DIFFERENCE = declare_check(
+    "manifest:reviewed-replacement/split-declared-difference",
+    title="A declared difference of a rename pair is not exact or has no source",
+    requires=(
+        "Each difference of a declared pair names its kind (interface or "
+        "behaviour), exactly the keys that differ, a reason, and a span that "
+        "is text of the new module's source unit. The rules differ in the "
+        "declared keys and in no other key."
+    ),
+    why=(
+        "A re-encode can be right where the old module was not (an end date "
+        "that the source states, a period that the old parameter lacked). "
+        "Such a difference is admitted only when it is named, when the "
+        "source supports it, and when it hides no second difference."
+    ),
+    fix=(
+        "Declare every key that differs, each with the source text that "
+        "supports the new rule, or encode the new rule without the "
+        "difference."
+    ),
+    cause="encoder_output",
+    gate="manifest",
+    site=_SITE + ":value_plan",
+)
+
+VALUE_PROOF_SCHEMA: Final = "axiom-encode/reviewed-replacement-split-value-proof/v2"
 MAX_PAIRS: Final = 512
 MAX_CASES: Final = 4096
 WITNESS_DIRECT: Final = "asserted"
 WITNESS_READER: Final = "read by an asserted rule"
 _PAIR_KEYS: Final = frozenset({"old", "module", "name"})
+_DIFFERENCES: Final = "differences"
+_DIFFERENCE_KEYS: Final = frozenset({"kind", "keys", "reason", "source_span"})
+KIND_INTERFACE: Final = "interface"
+KIND_BEHAVIOUR: Final = "behaviour"
+MAX_KEYS: Final = 32
+# A span shorter than this (without spaces) supports nothing.
+MIN_SPAN: Final = 12
 # A case of another shape (relation tables, an entity id) is not translated.
 _CASE_KEYS: Final = frozenset({"name", "period", "input", "output"})
 _OUTCOMES: Final = frozenset({"pass", "fail"})
@@ -149,6 +194,11 @@ class ValuePlan:
     # Path -> SHA-256 of each file that the plan was made from: the replaced
     # module, its companion test and the new modules.
     sources: Mapping[str, str]
+    # Declared old rule -> its declared differences, each with the values of
+    # the differing keys on both sides. Empty for a pair with no difference.
+    differences: Mapping[str, tuple[Mapping, ...]]
+    # New module path -> SHA-256 of the source text that a span was found in.
+    source_texts: Mapping[str, str]
 
 
 _DEFINITION_KEYS: Final = frozenset({"formula", "values"})
@@ -201,7 +251,8 @@ def _checked_pairs(
     old_rules: Mapping[str, dict],
     new_rules: Mapping[str, Mapping[str, dict]],
     new_inputs: Collection[str],
-) -> dict[str, tuple[str, str]]:
+    source_texts: Mapping[str, str],
+) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[Mapping, ...]]]:
     from .replacement_check import _interface
 
     if (
@@ -210,8 +261,8 @@ def _checked_pairs(
         or len(pairs) > MAX_PAIRS
         or not all(
             isinstance(item, Mapping)
-            and set(item) == _PAIR_KEYS
-            and all(type(value) is str for value in item.values())
+            and set(item) - {_DIFFERENCES} == _PAIR_KEYS
+            and all(type(item[key]) is str for key in _PAIR_KEYS)
             for item in pairs
         )
     ):
@@ -219,17 +270,18 @@ def _checked_pairs(
             CHECK_SPLIT_DECLARED_PAIR,
             "declared pairs are a list of {old, module, name} with text values",
         )
+    if not isinstance(source_texts, Mapping) or not all(
+        type(path) is str and type(text) is str for path, text in source_texts.items()
+    ):
+        content._malformed()
+    differences: dict[str, tuple[Mapping, ...]] = {}
     stated = {name for rules in new_rules.values() for name in rules}
     issues: list[ValidationIssue] = []
     declared: dict[str, tuple[str, str]] = {}
     taken: dict[tuple[str, str], str] = {}
 
-    def bad(old: str, message: str) -> None:
-        issues.append(
-            _split_content_issue(
-                CHECK_SPLIT_DECLARED_PAIR, message, module=replaced, rule=old
-            )
-        )
+    def bad(old: str, message: str, check=CHECK_SPLIT_DECLARED_PAIR) -> None:
+        issues.append(_split_content_issue(check, message, module=replaced, rule=old))
 
     for item in pairs:
         old, path, name = item["old"], item["module"], item["name"]
@@ -267,34 +319,115 @@ def _checked_pairs(
         if (path, name) in taken:
             bad(old, f"{label}: {path}#{name} is also the pair of {taken[path, name]}")
             continue
-        before, after = _interface(old_rules[old]), _interface(new_rules[path][name])
-        differs = sorted(
-            key
-            for key in {*before, *after}
-            if not content._same(before.get(key), after.get(key))
-        )
-        if differs:
-            bad(
-                old,
-                f"{label}: the interface differs ({', '.join(differs)}); a pair "
-                "is proven by value only for an equal interface",
+        stated_differences = _stated_differences(item.get(_DIFFERENCES, []), label)
+        sides = {
+            KIND_INTERFACE: (
+                _interface(old_rules[old]),
+                _interface(new_rules[path][name]),
+            ),
+            KIND_BEHAVIOUR: (
+                _version_frame(old_rules[old], old),
+                _version_frame(new_rules[path][name], name),
+            ),
+        }
+        found: list[Mapping] = []
+        for kind, (before, after) in sides.items():
+            differs = sorted(
+                key
+                for key in {*before, *after}
+                if not content._same(before.get(key), after.get(key))
             )
-            continue
-        if not content._same(
-            _version_frame(old_rules[old], old),
-            _version_frame(new_rules[path][name], name),
-        ):
-            bad(
-                old,
-                f"{label}: the version dates differ; a test case does not "
-                "witness a date",
+            named = stated_differences.get(kind)
+            undeclared = sorted(set(differs) - set(named["keys"] if named else ()))
+            if undeclared and kind == KIND_INTERFACE:
+                bad(
+                    old,
+                    f"{label}: the interface differs ({', '.join(undeclared)}); a "
+                    "pair is proven by value only for an equal interface or a "
+                    "declared difference",
+                )
+            elif undeclared:
+                bad(
+                    old,
+                    f"{label}: the version dates differ ({', '.join(undeclared)}); "
+                    "a test case does not witness a date, and no difference is "
+                    "declared",
+                )
+            if named is None:
+                continue
+            absent = sorted(set(named["keys"]) - set(differs))
+            if absent:
+                bad(
+                    old,
+                    f"{label}: the declared {kind} difference names "
+                    f"{', '.join(absent)}, and the rules do not differ there",
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                )
+            if kind == KIND_INTERFACE and not named["keys"]:
+                bad(
+                    old,
+                    f"{label}: a declared interface difference names no key",
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                )
+            span = " ".join(named["source_span"].split())
+            if len(span.replace(" ", "")) < MIN_SPAN:
+                bad(
+                    old,
+                    f"{label}: the declared {kind} difference has no source span",
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                )
+            elif span not in " ".join(source_texts.get(path, "").split()):
+                bad(
+                    old,
+                    f"{label}: the source span of the declared {kind} difference "
+                    f"is not text of the source unit of {path}",
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                )
+            found.append(
+                {
+                    "after": {key: after.get(key) for key in named["keys"]},
+                    "before": {key: before.get(key) for key in named["keys"]},
+                    "keys": list(named["keys"]),
+                    "kind": kind,
+                    "reason": named["reason"],
+                    "source_span": named["source_span"],
+                }
             )
-            continue
+        differences[old] = tuple(found)
         declared[old] = (path, name)
         taken[path, name] = old
     if issues:
         raise SplitContentError(issues)
-    return declared
+    return declared, differences
+
+
+def _stated_differences(stated: object, label: str) -> dict[str, Mapping]:
+    """Kind -> the declared difference of that kind, or refuse its shape."""
+    if (
+        not isinstance(stated, list)
+        or not all(
+            isinstance(item, Mapping)
+            and set(item) == _DIFFERENCE_KEYS
+            and item["kind"] in (KIND_INTERFACE, KIND_BEHAVIOUR)
+            and type(item["kind"]) is str
+            and type(item["reason"]) is str
+            and item["reason"].strip()
+            and type(item["source_span"]) is str
+            and isinstance(item["keys"], list)
+            and len(item["keys"]) <= MAX_KEYS
+            and all(type(key) is str for key in item["keys"])
+            and item["keys"] == sorted(set(item["keys"]))
+            for item in stated
+        )
+        or len({item["kind"] for item in stated}) != len(stated)
+    ):
+        _refuse(
+            CHECK_SPLIT_DECLARED_DIFFERENCE,
+            f"{label}: the declared differences are a list of {{kind, keys, "
+            "reason, source_span}, one of each kind, with sorted keys and a "
+            "reason",
+        )
+    return {item["kind"]: item for item in stated}
 
 
 def _cases(raw: bytes, path: str) -> list[dict]:
@@ -397,6 +530,7 @@ def value_plan(
     old_test_raw: bytes,
     new: Mapping[str, bytes],
     pairs: list,
+    source_texts: Mapping[str, str],
 ) -> ValuePlan:
     """The move map with the declared pairs, and the translated cases.
 
@@ -413,7 +547,9 @@ def value_plan(
     named = {path: content._names(new[path], path) for path in sorted(new)}
     new_rules = {path: named[path][0] for path in named}
     new_inputs = {name for path in named for name in named[path][1]}
-    declared = _checked_pairs(pairs, replaced, old_rules, new_rules, new_inputs)
+    declared, differences = _checked_pairs(
+        pairs, replaced, old_rules, new_rules, new_inputs, source_texts
+    )
     move_map = content._derive_move_map(replaced, old_raw, new, declared)
     successor = {old: (path, name) for old, path, name in move_map.rules}
     declared_homes = dict(move_map.inputs)
@@ -535,6 +671,13 @@ def value_plan(
             for path in sorted(translated)
         },
         witnesses=witnesses,
+        differences=differences,
+        source_texts={
+            path: content._sha256(source_texts[path].encode("utf-8"))
+            for path in sorted(
+                {declared[old][0] for old in differences if differences[old]}
+            )
+        },
         sources={
             path: content._sha256(raw)
             for path, raw in sorted(
@@ -783,6 +926,7 @@ def value_proof_record(
         "pairs": [
             {
                 "cases": list(plan.witnesses[old][1]),
+                "differences": [dict(item) for item in plan.differences[old]],
                 "module": path,
                 "name": name,
                 "old": old,
@@ -792,5 +936,6 @@ def value_proof_record(
         ],
         "replaced": plan.move_map.replaced,
         "schema": VALUE_PROOF_SCHEMA,
+        "source_texts": dict(plan.source_texts),
         "sources": dict(plan.sources),
     }

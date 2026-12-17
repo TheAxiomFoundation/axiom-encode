@@ -91,6 +91,7 @@
     "manifest:reviewed-replacement/pin-semantics": "out_of_encoder",
     "manifest:reviewed-replacement/shape": "out_of_encoder",
     "manifest:reviewed-replacement/split-admission": "out_of_encoder",
+    "manifest:reviewed-replacement/split-declared-difference": "out_of_encoder",
     "manifest:reviewed-replacement/split-declared-pair": "out_of_encoder",
     "manifest:reviewed-replacement/split-move-map": "out_of_encoder",
     "manifest:reviewed-replacement/split-record": "out_of_encoder",
