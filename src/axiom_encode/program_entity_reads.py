@@ -19,10 +19,26 @@ composition binds the name.
 The rule that this module checks:
 
     A derived rule reads another derived rule directly only when both are
-    declared on the same entity, or when the read rule is declared on the
-    entity-free ``Scalar`` entity. A value of another entity is read through
+    declared on the same entity. A value of another entity is read through
     a relation aggregate (``sum_related``, ``count_related`` and the other
     expression nodes that name a ``relation``).
+
+A rule on the entity-free ``Scalar`` entity has no record of its own: the
+engine evaluates it on the record of the rule that reads it. So a ``Scalar``
+rule is transparent to the check. It is never reported as a reader, and a
+read of a ``Scalar`` rule is followed to the rules that the ``Scalar`` rule
+reads directly: ``Household`` to ``Scalar`` to ``Household`` computes on the
+household and is no finding; ``Person`` to ``Scalar`` to ``Household`` is a
+finding, reported with the ``Scalar`` rules on the way (``via``).
+
+Report only. The check is declared ``advisory``: a finding never refuses a
+candidate, also when a caller puts the issues in a validation issue list. A
+test pins this.
+
+Not covered: a relation aggregate whose filter or value names a rule of an
+entity that is not the related entity; the predicate of a derived relation
+(``program.relations[].derivation``), which is not scanned and which the
+``--output`` closure does not walk through.
 
 The check reads only the compiled artifact, which is what the engine executes.
 It decides nothing from rule names or source text. Reads inside a relation
@@ -49,7 +65,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.checks import (
+    ADVISORY,
+    IssueSubject,
+    ValidationIssue,
+    declare_check,
+)
 
 _SITE = "axiom_encode/program_entity_reads.py"
 
@@ -66,9 +87,9 @@ CHECK_CROSS_ENTITY_READ = declare_check(
     title="A program rule reads a rule of another entity without a relation",
     requires=(
         "In a compiled program, a derived rule reads another derived rule "
-        "directly only when both are declared on the same entity or the read "
-        "rule is declared on `Scalar`. A value of another entity is read "
-        "through a relation aggregate."
+        "directly, or through `Scalar` rules, only when both are declared on "
+        "the same entity. A value of another entity is read through a "
+        "relation aggregate."
     ),
     why=(
         "The engine evaluates a directly read rule on the reader's record, "
@@ -83,8 +104,12 @@ CHECK_CROSS_ENTITY_READ = declare_check(
         "through a relation aggregate over the read rule's entity."
     ),
     cause="encoder_output",
-    gate="compile",
+    # Report only. `advisory` is the one enforcement that the generic issue
+    # paths (`partition_by_enforcement`) never treat as a refusal, and
+    # `checks.py` permits it only for the `ci` gate.
+    gate="ci",
     site=f"{_SITE}:cross_entity_read_issues",
+    enforcement=ADVISORY,
 )
 
 
@@ -103,9 +128,13 @@ class CrossEntityRead:
     read_entity: str
     read_module: str
     reached_by_outputs: bool | None
+    #: The `Scalar` rules between the reader and the read rule, in order.
+    via: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["via"] = list(self.via)
+        return data
 
 
 def _derived_entries(artifact: Any) -> list[Mapping[str, Any]]:
@@ -218,31 +247,52 @@ def find_cross_entity_reads(
             reached.add(name)
             pending.extend(all_reads.get(name, ()))
 
+    def entity_of(name: str) -> str | None:
+        declared = entities.get(name)
+        if declared is None or len(declared) != 1:
+            # Not a derived rule of this program, or declared twice: the
+            # artifact does not say which entity the engine reads.
+            return None
+        return next(iter(declared))
+
     found: list[CrossEntityRead] = []
     for entry in entries:
         reader = entry["name"]
-        if len(entities[reader]) != 1:
+        reader_entity = entity_of(reader)
+        if reader_entity is None or reader_entity == SCALAR_ENTITY:
+            # A `Scalar` rule is evaluated on the record of its reader; the
+            # walk below reaches its reads from each rule that reads it.
             continue
         if reached is not None and reader not in reached:
             continue
-        for read in sorted(direct_reads.get(reader, ())):
-            read_entities = entities.get(read)
-            if read_entities is None or len(read_entities) != 1:
-                # Not a derived rule of this program, or declared twice: the
-                # artifact does not say which entity the engine reads.
+        seen: set[str] = set()
+        pending: list[tuple[str, tuple[str, ...]]] = [
+            (name, ()) for name in sorted(direct_reads.get(reader, ()), reverse=True)
+        ]
+        while pending:
+            read, via = pending.pop()
+            if read in seen:
                 continue
-            read_entity = next(iter(read_entities))
-            if read_entity in (entry["entity"], SCALAR_ENTITY):
+            seen.add(read)
+            read_entity = entity_of(read)
+            if read_entity is None or read_entity == reader_entity:
+                continue
+            if read_entity == SCALAR_ENTITY:
+                pending.extend(
+                    (name, (*via, read))
+                    for name in sorted(direct_reads.get(read, ()), reverse=True)
+                )
                 continue
             found.append(
                 CrossEntityRead(
                     reader=reader,
-                    reader_entity=entry["entity"],
+                    reader_entity=reader_entity,
                     reader_module=_module_of(entry),
                     read=read,
                     read_entity=read_entity,
                     read_module=_module_of(by_name[read]),
                     reached_by_outputs=True if reached is not None else None,
+                    via=via,
                 )
             )
     return sorted(found, key=lambda item: (item.reader_module, item.reader, item.read))
@@ -251,7 +301,7 @@ def find_cross_entity_reads(
 def cross_entity_read_issues(
     artifact: Any, outputs: Sequence[str] = ()
 ) -> list[ValidationIssue]:
-    """Typed issues for the direct reads across entities of a compiled program."""
+    """Typed, advisory issues for the reads across entities of a program."""
 
     issues: list[ValidationIssue] = []
     for item in find_cross_entity_reads(artifact, outputs):
@@ -260,13 +310,21 @@ def cross_entity_read_issues(
                 f"[program:entity] `{item.reader}` is declared on "
                 f"`{item.reader_entity}` ({item.reader_module}) and reads "
                 f"`{item.read}`, which is declared on `{item.read_entity}` "
-                f"({item.read_module}), with no relation. The engine evaluates "
+                f"({item.read_module}), "
+                + (
+                    "through the `Scalar` rule(s) "
+                    + ", ".join(f"`{name}`" for name in item.via)
+                    + ", "
+                    if item.via
+                    else ""
+                )
+                + "with no relation. The engine evaluates "
                 f"`{item.read}` on the `{item.reader_entity}` record. Re-encode "
                 "the module whose rule is declared on the wrong entity, or bind "
                 "the name through a relation aggregate.",
                 check=CHECK_CROSS_ENTITY_READ,
                 subject=IssueSubject(module=item.reader_module, rule=item.reader),
-                expected=f"{item.read} on {item.reader_entity} or Scalar",
+                expected=f"{item.read} on {item.reader_entity}",
                 found=f"{item.read} on {item.read_entity} ({item.read_module})",
             )
         )

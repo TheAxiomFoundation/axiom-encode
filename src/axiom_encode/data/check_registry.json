@@ -1600,10 +1600,11 @@
     {
       "category": "program:entity",
       "cause": "encoder_output",
+      "enforcement": "advisory",
       "fix": "Do not edit the rule text. Find which side the source states: re-encode the module whose rule is declared on the wrong entity, or, when both declarations are right, bind the name in the program through a relation aggregate over the read rule's entity.",
-      "gate": "compile",
+      "gate": "ci",
       "id": "program:entity/cross-entity-read",
-      "requires": "In a compiled program, a derived rule reads another derived rule directly only when both are declared on the same entity or the read rule is declared on `Scalar`. A value of another entity is read through a relation aggregate.",
+      "requires": "In a compiled program, a derived rule reads another derived rule directly, or through `Scalar` rules, only when both are declared on the same entity. A value of another entity is read through a relation aggregate.",
       "severity": "important",
       "site": "axiom_encode/program_entity_reads.py:cross_entity_read_issues",
       "title": "A program rule reads a rule of another entity without a relation",

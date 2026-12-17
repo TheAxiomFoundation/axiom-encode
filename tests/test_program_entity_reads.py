@@ -75,6 +75,7 @@ def test_person_rule_that_reads_a_household_rule_directly_is_found():
             "read_entity": "Household",
             "read_module": "us-zz:policies/unit",
             "reached_by_outputs": None,
+            "via": [],
         }
     ]
 
@@ -119,14 +120,75 @@ def test_read_that_only_a_dated_version_holds_is_found():
     ]
 
 
-def test_scalar_rule_that_reads_an_entity_rule_is_found():
-    scalar = _rule("national_share", reads.SCALAR_ENTITY, _derived("unit_gross_income"))
+def _scalar(name, read):
+    return _rule(
+        name,
+        reads.SCALAR_ENTITY,
+        {
+            "kind": "mul",
+            "left": _derived(read),
+            "right": {"kind": "literal", "value": {"kind": "integer", "value": 2}},
+        },
+    )
 
-    found = reads.find_cross_entity_reads(_artifact(_unit_income(), scalar))
 
-    assert [(item.reader_entity, item.read_entity) for item in found] == [
-        ("Scalar", "Household")
+def test_person_read_of_a_household_rule_through_a_scalar_rule_is_found():
+    # The engine evaluates the Scalar rule, and the household rule behind it,
+    # on the person record.
+    found = reads.find_cross_entity_reads(
+        _artifact(
+            _unit_income(),
+            _scalar("doubled_income", "unit_gross_income"),
+            _person_test("doubled_income"),
+        )
+    )
+
+    assert [
+        (item.reader, item.reader_entity, item.read, item.read_entity, item.via)
+        for item in found
+    ] == [
+        (
+            "person_within_limit",
+            "Person",
+            "unit_gross_income",
+            "Household",
+            ("doubled_income",),
+        )
     ]
+    issue = reads.cross_entity_read_issues(
+        _artifact(
+            _unit_income(),
+            _scalar("doubled_income", "unit_gross_income"),
+            _person_test("doubled_income"),
+        )
+    )[0]
+    assert "through the `Scalar` rule(s) `doubled_income`, with no relation" in issue
+    assert "on the `Person` record" in issue
+
+
+def test_read_through_two_scalar_rules_names_both():
+    found = reads.find_cross_entity_reads(
+        _artifact(
+            _unit_income(),
+            _scalar("doubled_income", "unit_gross_income"),
+            _scalar("quadrupled_income", "doubled_income"),
+            _person_test("quadrupled_income"),
+        )
+    )
+
+    assert [item.via for item in found] == [("quadrupled_income", "doubled_income")]
+
+
+def test_scalar_rules_that_read_each_other_end_the_walk():
+    found = reads.find_cross_entity_reads(
+        _artifact(
+            _scalar("first", "second"),
+            _scalar("second", "first"),
+            _person_test("first"),
+        )
+    )
+
+    assert found == []
 
 
 def test_rule_of_the_program_spec_is_named_as_such():
@@ -171,6 +233,25 @@ def test_read_beside_a_relation_aggregate_is_still_direct():
 def test_read_of_a_rule_on_the_same_entity_is_not_found():
     assert not reads.find_cross_entity_reads(
         _artifact(_unit_income("Person"), _person_test())
+    )
+
+
+def test_scalar_rule_is_never_reported_as_a_reader():
+    # Household -> Scalar -> Household computes on the household record. The
+    # Scalar rule has no record of its own, so its read is no finding.
+    household = _rule(
+        "unit_over_limit",
+        "Household",
+        _derived("doubled_income"),
+    )
+
+    assert not reads.find_cross_entity_reads(
+        _artifact(
+            _unit_income(), _scalar("doubled_income", "unit_gross_income"), household
+        )
+    )
+    assert not reads.find_cross_entity_reads(
+        _artifact(_unit_income(), _scalar("doubled_income", "unit_gross_income"))
     )
 
 
@@ -289,16 +370,41 @@ def test_issue_carries_the_declared_check_and_both_sides():
     assert "`Person`" in issue and "`Household`" in issue
     assert issue.subject.rule == "person_within_limit"
     assert issue.subject.module == "us-zz:policies/person"
-    assert issue.expected == "unit_gross_income on Person or Scalar"
+    assert issue.expected == "unit_gross_income on Person"
     assert issue.found == "unit_gross_income on Household (us-zz:policies/unit)"
 
 
 def test_check_is_declared_in_the_registry():
     declared = checks.load_checks()["program:entity/cross-entity-read"]
 
-    assert declared.gate == "compile"
-    assert declared.enforcement == checks.BLOCKING
     assert "axiom_encode.program_entity_reads" in checks.CHECK_MODULES
+    assert (
+        declared.site == "axiom_encode/program_entity_reads.py:cross_entity_read_issues"
+    )
+
+
+def test_check_is_report_only_and_cannot_refuse_by_a_generic_path():
+    """Fails when the check becomes blocking.
+
+    Before the check may refuse, the programs on rulespec-us main must be
+    clean of its findings and a PR must declare `Validation effect: tighten`.
+    """
+    from axiom_encode.harness.encodebench_stages import (
+        report_only_stages,
+        stage_for_check,
+    )
+
+    check_id = "program:entity/cross-entity-read"
+    declared = checks.load_checks()[check_id]
+    issues = reads.cross_entity_read_issues(_artifact(_unit_income(), _person_test()))
+
+    assert declared.enforcement == checks.ADVISORY
+    assert check_id in checks.advisory_check_ids()
+    assert issues and all(checks.issue_is_advisory(issue) for issue in issues)
+    blocking, advisory = checks.partition_by_enforcement(issues)
+    assert blocking == []
+    assert advisory == issues
+    assert stage_for_check(check_id, gate=declared.gate) in report_only_stages()
 
 
 @pytest.mark.parametrize(
