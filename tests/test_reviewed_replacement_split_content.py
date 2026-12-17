@@ -2249,10 +2249,13 @@ FP_OTHER = "sha256:" + "c1" * 32
 OTHER = "us/regulations/7-cfr/273/7.yaml"
 # The ledger refuses an expiry more than 90 days ahead.
 EXPIRES = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+LATER = (datetime.date.today() + datetime.timedelta(days=60)).isoformat()
 
 
 def ledger(entries: dict) -> bytes:
     """``{path: {"active": fingerprint, "pending": fingerprint}}`` as ledger bytes."""
+    if not entries:
+        return b"validate_failures: {}\n"
     lines = ["validate_failures:"]
     for path in sorted(entries):
         lines.append(f'  "{path}":')
@@ -2322,6 +2325,42 @@ WAIVER_BAD = {
         ),
         "us/statutes/7/2014.yaml",
         "a split adds no waiver",
+    ),
+    "staying-entry-new-fingerprint": (
+        BASE_LEDGER,
+        ledger({OTHER: {"active": FP_OLD}}),
+        OTHER,
+        "changes no waiver that stays",
+    ),
+    "staying-entry-gets-a-pending-record": (
+        BASE_LEDGER,
+        ledger({OTHER: {"active": FP_OTHER, "pending": FP_OLD}}),
+        OTHER,
+        "changes no waiver that stays",
+    ),
+    "staying-entry-new-owner": (
+        BASE_LEDGER,
+        POST_LEDGER.replace(b"@owner", b"@other"),
+        OTHER,
+        "changes no waiver that stays",
+    ),
+    "staying-entry-new-issue": (
+        BASE_LEDGER,
+        POST_LEDGER.replace(b"issues/1", b"issues/2"),
+        OTHER,
+        "changes no waiver that stays",
+    ),
+    "staying-entry-new-expiry": (
+        BASE_LEDGER,
+        POST_LEDGER.replace(EXPIRES.encode(), LATER.encode()),
+        OTHER,
+        "changes no waiver that stays",
+    ),
+    "staying-entry-gone": (
+        BASE_LEDGER,
+        ledger({}),
+        OTHER,
+        "retires only the waiver of a file that it deletes",
     ),
     "pending-record": (
         ledger({OLD: {"active": FP_OLD, "pending": FP_OTHER}}),

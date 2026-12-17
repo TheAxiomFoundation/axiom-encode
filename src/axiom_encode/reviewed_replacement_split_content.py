@@ -156,9 +156,8 @@ CHECK_SPLIT_WAIVER = declare_check(
     requires=(
         "The waiver entry of each file that the split deletes is retired in "
         "the same landing: it has an active record and no pending record on "
-        "the protected base, and the ledger after the landing has no entry "
-        "for a deleted file, no entry for a new module and no entry that the "
-        "protected base does not have."
+        "the protected base, and the ledger after the landing is the "
+        "protected base ledger without the entries of the deleted files."
     ),
     why=(
         "A split deletes the replaced module, so its waiver entry would name "
@@ -1933,11 +1932,19 @@ def waiver_postimage_issues(
 ) -> list[ValidationIssue]:
     """The ledger after the landing against the split, as issues.
 
-    Refuses an entry that stays for a deleted file, an entry for a new module
-    (the ledger itself refuses a companion path), an entry that the protected base does not have, and a
-    record of a deleted file that ``retire`` cannot remove. An entry of
-    another file that changes or goes is the migration lane's transition
-    (``reduce``, ``retire``, ``consume``) and is not judged here.
+    The ledger must be the protected base ledger without the entries of the
+    deleted files, and nothing else. Refuses an entry that stays for a
+    deleted file, an entry for a new module (the ledger itself refuses a
+    companion path), an entry that the protected base does not have, an
+    entry of a file that stays and that differs from the protected base
+    (fingerprint, owner, issue, expiry, pending record) or is gone, and a
+    record of a deleted file that ``retire`` cannot remove. A re-pointed
+    importer whose waived outcome changes therefore refuses: that needs the
+    migration lane's ``reduce`` proof, which a split does not carry.
+
+    When ``deleted_file_waiver_operations`` returns no operation the ledger
+    does not change and no transition is built (the migration lane refuses
+    an empty operation list, and a ledger with no entry left).
     """
     _require_enabled()
     _require_valid_record(record)
@@ -1967,10 +1974,24 @@ def waiver_postimage_issues(
                 "has a waiver entry that the protected base does not have; a "
                 "split adds no waiver"
             )
+        elif post.entries[path] != base.entries[path]:
+            reason = (
+                "stays and its waiver entry differs from the protected base; "
+                "a split changes no waiver that stays"
+            )
         else:
             continue
         issues.append(
             _split_content_issue(CHECK_SPLIT_WAIVER, f"{path} {reason}", module=path)
+        )
+    for path in sorted(set(base.entries) - set(post.entries) - set(record["removed"])):
+        issues.append(
+            _split_content_issue(
+                CHECK_SPLIT_WAIVER,
+                f"{path} stays and its waiver entry is gone; a split retires "
+                "only the waiver of a file that it deletes",
+                module=path,
+            )
         )
     return issues
 

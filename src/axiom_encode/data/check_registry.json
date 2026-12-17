@@ -1651,7 +1651,7 @@
       "fix": "Compute the ledger after the landing from the protected base ledger and the retire operations. Withdraw a pending record of the replaced module on the protected base first.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/split-waiver-retire",
-      "requires": "The waiver entry of each file that the split deletes is retired in the same landing: it has an active record and no pending record on the protected base, and the ledger after the landing has no entry for a deleted file, no entry for a new module and no entry that the protected base does not have.",
+      "requires": "The waiver entry of each file that the split deletes is retired in the same landing: it has an active record and no pending record on the protected base, and the ledger after the landing is the protected base ledger without the entries of the deleted files.",
       "severity": "important",
       "site": "axiom_encode/reviewed_replacement_split_content.py:deleted_file_waiver_operations",
       "title": "A waiver of a module that a split deletes is not retired",

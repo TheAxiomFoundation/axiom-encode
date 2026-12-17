@@ -530,8 +530,13 @@ Everything is derived from bytes. The candidate declares nothing.
   operation binds by its fingerprint, and no pending record). Only `retire`
   is built: it removes a waiver and can never add or widen one. An entry
   with a pending record refuses; the owner withdraws it on the protected
-  base first. `waiver_postimage_issues` refuses a ledger after the landing
-  in which an entry stays for a deleted file, a new module has an entry, or an entry exists that the protected base does not have.
+  base first. `waiver_postimage_issues` accepts one ledger after the
+  landing: the protected base ledger without the entries of the deleted
+  files. It refuses an entry that stays for a deleted file, an entry for a
+  new module, an entry that the protected base does not have, and an entry
+  of a file that stays and that differs from the protected base or is
+  gone. A re-pointed importer whose waived outcome changes therefore
+  refuses; that needs the `reduce` proof of the migration lane.
   The candidate does not edit the ledger (the split scope refuses that): the
   signing run computes the ledger after the landing.
 - **Live reads** (`manifest:reviewed-replacement/split-admission`).
