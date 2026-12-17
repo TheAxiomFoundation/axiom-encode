@@ -1,0 +1,54 @@
+{
+ "package": "income_tax-us-pa",
+ "schema": "axiom-encode/central-queue/ledger/v2",
+ "units": {
+  "us-pa/statute/act-1971-2/article-3/section-307.21": {
+   "attempts": 0,
+   "claimed_at": "2026-12-17T20:37:48Z",
+   "encoder_version": "0.2.2454",
+   "heartbeat_at": "2026-12-17T20:37:48Z",
+   "lease_expires_at": "2026-12-17T21:07:48Z",
+   "lease_id": "income_tax-us-pa:4883d9299086434fb4424dc971d65ceb",
+   "lease_seconds": 1800,
+   "owner": {
+    "machine": "tax-mac",
+    "person": "hua7450"
+   },
+   "request_id": "tax-mac-20261217T203745Z-b001-00",
+   "state": "reserved",
+   "updated_at": "2026-12-17T20:37:48Z"
+  },
+  "us-pa/statute/act-1971-2/article-3/section-307.7": {
+   "attempts": 0,
+   "claimed_at": "2026-12-17T20:37:48Z",
+   "encoder_version": "0.2.2454",
+   "heartbeat_at": "2026-12-17T20:37:48Z",
+   "lease_expires_at": "2026-12-17T21:07:48Z",
+   "lease_id": "income_tax-us-pa:b1d72429cd6a4d5cb2041d008d86df6c",
+   "lease_seconds": 1800,
+   "owner": {
+    "machine": "tax-mac",
+    "person": "hua7450"
+   },
+   "request_id": "tax-mac-20261217T203745Z-b001-00",
+   "state": "reserved",
+   "updated_at": "2026-12-17T20:37:48Z"
+  },
+  "us-pa/statute/act-1971-2/article-3/section-308": {
+   "attempts": 0,
+   "claimed_at": "2026-12-17T20:37:48Z",
+   "encoder_version": "0.2.2454",
+   "heartbeat_at": "2026-12-17T20:37:48Z",
+   "lease_expires_at": "2026-12-17T21:07:48Z",
+   "lease_id": "income_tax-us-pa:533801abb1484fdda629900e206a791d",
+   "lease_seconds": 1800,
+   "owner": {
+    "machine": "tax-mac",
+    "person": "hua7450"
+   },
+   "request_id": "tax-mac-20261217T203745Z-b001-00",
+   "state": "reserved",
+   "updated_at": "2026-12-17T20:37:48Z"
+  }
+ }
+}
