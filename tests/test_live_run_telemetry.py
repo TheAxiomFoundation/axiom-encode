@@ -1245,7 +1245,7 @@ class TestPromotionLiveRun:
     def _run(self):
         return PromotionLiveRun(citation="us/statute/7/2015/f", encoder_version="1.2.3")
 
-    def test_opens_a_row_that_says_no_model_ran(self, monkeypatch):
+    def test_opens_a_row_that_says_no_model_generated_the_rulespec(self, monkeypatch):
         _ingest_env(monkeypatch)
         _clear_github_env(monkeypatch)
         with _mock_urlopen() as urlopen_mock:
@@ -1877,14 +1877,16 @@ def _promotion_checkout(tmp_path):
     return repo, head, binding
 
 
-def _run_promotion_command(tmp_path, *, case, events=None, citation=None):
+def _run_promotion_command(tmp_path, *, case, events=None, citation=None, review=None):
     """Run the real command body.
 
     ``case`` is signed, refused, unresolved (the corpus resolver refuses the
     unit's source), invalid, or stray (a path other than the manifest appears
     with the install). With ``events``, the run uses a live reviewed-PR
     admission and records its revalidations and the signature. ``citation``
-    replaces the ``--citation`` argument only.
+    replaces the ``--citation`` argument only. ``review`` runs the command
+    with ``--require-review`` and a stand-in for the generalist model reviewer
+    that passes, refuses (``failed``), or cannot run (``unavailable``).
     """
     from axiom_encode import cli
 
@@ -1924,6 +1926,8 @@ def _run_promotion_command(tmp_path, *, case, events=None, citation=None):
         reviewed_rulespec_ref=head,
         run_id="promotion-telemetry-test",
     )
+    if review is not None:
+        args.require_review = True
     manifest = repo / cli._applied_encoding_manifest_path(Path(args.rulespec_path))
 
     def validate(result, **_kwargs):
@@ -1986,6 +1990,15 @@ def _run_promotion_command(tmp_path, *, case, events=None, citation=None):
             raise ValueError("corpus source does not resolve: private/detail")
         return source_unit
 
+    def review_record(**_kwargs):
+        if events is not None:
+            events.append("review")
+        if review == "passed":
+            return {"status": "passed"}
+        if review == "failed":
+            return {"status": "failed", "reason": "private/review-detail"}
+        return {"status": "unavailable", "reason": "private/review-detail"}
+
     with (
         patch.object(
             cli, "_promotion_reviewed_rulespec_record_root", return_value=record_root
@@ -1999,6 +2012,9 @@ def _run_promotion_command(tmp_path, *, case, events=None, citation=None):
             return_value=([], "rulespec-us/us"),
         ),
         patch.object(cli, "resolve_corpus_source_unit", side_effect=resolve),
+        patch.object(
+            cli, "_promotion_generalist_review_record", side_effect=review_record
+        ) as reviewer,
         patch.object(
             cli, "_run_generated_encoding_overlay_validation", side_effect=validate
         ),
@@ -2032,7 +2048,9 @@ def _run_promotion_command(tmp_path, *, case, events=None, citation=None):
         try:
             result = cli.cmd_promote_reviewed_candidate(args)
         except BaseException as error:  # noqa: BLE001 - the test compares it
-            return error, sign.call_count, manifest.exists()
+            result = error
+        # The model reviewer is called only with ``--require-review``.
+        assert reviewer.call_count == (0 if review is None or case != "signed" else 1)
     return result, sign.call_count, manifest.exists()
 
 
@@ -2249,6 +2267,64 @@ class TestPromoteReviewedCandidateCommand:
                 default=str,
             )
         assert "someone" not in sent and "/Users" not in sent
+
+    @pytest.mark.parametrize(
+        ("review", "status", "phase", "outcome", "rule", "signatures"),
+        [
+            ("passed", "completed", PHASE_APPLY, "promotion_signed", None, 1),
+            (
+                "failed",
+                "failed",
+                PHASE_VALIDATE,
+                "promotion_failed_validation",
+                "exception:RuntimeError",
+                0,
+            ),
+            (
+                "unavailable",
+                "failed",
+                PHASE_VALIDATE,
+                "promotion_failed_validation",
+                "exception:RuntimeError",
+                0,
+            ),
+        ],
+    )
+    def test_required_model_review_runs_in_the_validation_stage(
+        self, tmp_path, monkeypatch, review, status, phase, outcome, rule, signatures
+    ):
+        _ingest_env(monkeypatch)
+        _clear_github_env(monkeypatch)
+        events = []
+        with _mock_urlopen() as urlopen_mock:
+            result, signed, manifest_written = _run_promotion_command(
+                tmp_path, case="signed", events=events, review=review
+            )
+            _assert_no_live_senders()
+        # The reviewer is a model call: it runs after validation and before
+        # the last revalidation and the signature.
+        assert events.index("resolve") < events.index("review")
+        assert "sign" not in events[: events.index("review")]
+        assert (signed, manifest_written) == (signatures, signatures == 1)
+        payloads = _ingest_payloads(urlopen_mock)
+        # The markers say that no model generated the RuleSpec, with or
+        # without the reviewer.
+        assert payloads[0]["backend"] == "reviewed-candidate"
+        assert payloads[0]["model"] == "reviewed-candidate-promotion-v1"
+        finish = _finish_payload(urlopen_mock)
+        assert finish["status"] == status
+        assert finish["phase"] == phase
+        assert finish["outcome_status"] == outcome
+        assert finish.get("error_rule") == rule
+        # The row never uses the ``review`` phase, and no review text leaves.
+        sent = json.dumps(payloads)
+        assert PHASE_REVIEW not in [p.get("phase") for p in payloads]
+        assert "review-detail" not in sent
+        if review == "passed":
+            assert result is None
+        else:
+            assert type(result) is RuntimeError
+            assert "--require-review" in str(result)
 
     @pytest.mark.parametrize("case", ["signed", "invalid"])
     def test_raising_stage_callback_never_changes_validation(
