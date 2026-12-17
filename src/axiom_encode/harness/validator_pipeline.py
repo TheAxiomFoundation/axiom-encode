@@ -211,6 +211,7 @@ from .dependency_stubs import (
     validate_rulespec_context_file,
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
+from .engine_read_keys import find_engine_unread_key_issues
 from .eval_evidence import scrub_attestation_signing_keys
 from .importer_interface import (
     ImporterInterface,
@@ -41887,6 +41888,11 @@ class ValidatorPipeline:
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
         issues.extend(find_interval_table_reencoding_issues(content))
+        issues.extend(
+            find_engine_unread_key_issues(
+                content, module=self._compile_issue_module(rules_file)
+            )
+        )
         issues.extend(self._check_embedded_scalar_literals(rules_file))
 
         tmpdir_cm = tempfile.TemporaryDirectory()
