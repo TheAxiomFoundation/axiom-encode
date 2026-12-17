@@ -26,7 +26,9 @@ import re
 import struct
 import sys
 import textwrap
+import threading
 import unicodedata
+import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
@@ -27968,12 +27970,7 @@ def _formula_structural_leaves(formula: str) -> tuple[str, ...] | None:
                 return False
             leaves.add(selected_text)
             return len(leaves) <= _CLAMP_STRUCTURAL_LEAF_LIMIT
-        if not all(
-            _formula_text_has_executable_branch_tree(selector)
-            for selector in node.selectors
-        ) or not all(
-            _formula_text_has_executable_branch_tree(choice) for choice in node.choices
-        ):
+        if depth == 0 and not _formula_text_has_executable_branch_tree(selected_text):
             return False
         for choice in node.choices:
             selected_body = textwrap.dedent(choice).strip()
@@ -29657,6 +29654,17 @@ def _companion_test_issues(
                     **(input_declarations or {}),
                 },
             )
+
+    # Revisit only failed formulas selected by asserted cases, once per text.
+    # Execution returns None for several reasons, including excessive nesting.
+    @functools.cache
+    def exceeds_nesting_limit(formula: str) -> bool:
+        try:
+            _validate_formula_branch_tree(formula)
+        except _FormulaNestingLimitExceeded:
+            return True
+        return False
+
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -29690,6 +29698,43 @@ def _companion_test_issues(
             continue
         source_excerpt = _bounded_source_feedback_excerpt(branch.text)
         source_location = f"characters {branch.start}:{branch.end}"
+        over_limit = [
+            name
+            for name in principal_formula_clause_rules[branch]
+            if any(
+                (name, id(case)) in formula_execution_cache
+                and formula_execution_cache[name, id(case)] is None
+                and _selected_principal_formula_proves_branch(
+                    principal_rules[name],
+                    case=case,
+                    branch=branch,
+                    corpus_citation_path=corpus_citation_path,
+                )
+                and (
+                    formula := _rule_formula_text_for_case(principal_rules[name], case)
+                )
+                and exceeds_nesting_limit(formula)
+                for case in asserted_by_rule.get(name, ())
+            )
+        ]
+        if over_limit:
+            reason = (
+                f"Formula nesting limit of {_FORMULA_EXPRESSION_NESTING_LIMIT} "
+                f"levels exceeded in {_bounded_identifier_feedback(over_limit)}"
+            )
+            issues.append(
+                ValidationIssue(
+                    f"[complete-source-unit:tests] {reason}. Simplify the formula "
+                    f"before testing formula branch {branch.label} at "
+                    f"{_branch_citation(corpus_citation_path, branch)}.",
+                    check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
+                    subject=_branch_subject(corpus_citation_path, branch),
+                    expected="executed case reaching the branch computation",
+                    found=reason,
+                    evidence=source_excerpt,
+                )
+            )
+            continue
         dependency_diagnostic = _uncorroborated_formula_dependency_diagnostic(
             branch,
             printed_operations=printed_operations,
@@ -36577,8 +36622,17 @@ def _case_asserted_dependency_environment(
 # Native traps must be masked before probing. Every hit still needs the same
 # input objects and a matching digest of their contents; fingerprint failures or
 # an unsafe/unreadable probe run fresh.
+@dataclass
+class _CaseDependencyEnvironmentMemo:
+    entries: dict[tuple[Any, ...], tuple[tuple[Any, ...], bytes, dict[str, Any]]] = (
+        dataclass_field(default_factory=dict)
+    )
+    lock: threading.Lock = dataclass_field(default_factory=threading.Lock)
+    closed: bool = False
+
+
 _CASE_DEPENDENCY_ENVIRONMENT_MEMO: contextvars.ContextVar[
-    dict[tuple[Any, ...], tuple[tuple[Any, ...], bytes, dict[str, Any]]] | None
+    _CaseDependencyEnvironmentMemo | None
 ] = contextvars.ContextVar("_CASE_DEPENDENCY_ENVIRONMENT_MEMO", default=None)
 
 
@@ -36586,11 +36640,21 @@ _CASE_DEPENDENCY_ENVIRONMENT_MEMO: contextvars.ContextVar[
 def _case_dependency_environment_memo_scope() -> Iterator[None]:
     """Reuse case dependency environments within one analysis only."""
 
-    scope = _CASE_DEPENDENCY_ENVIRONMENT_MEMO.set({})
+    memo = _CaseDependencyEnvironmentMemo()
+    scope = _CASE_DEPENDENCY_ENVIRONMENT_MEMO.set(memo)
     try:
         yield
     finally:
+        # Context copies share this object even after reset in the parent.
+        with memo.lock:
+            memo.closed = True
+            memo.entries.clear()
         _CASE_DEPENDENCY_ENVIRONMENT_MEMO.reset(scope)
+
+
+_FINGERPRINT_VISITS = 4_096
+_FINGERPRINT_CONTAINER_DEPTH = 64
+_FINGERPRINT_SCALAR_BYTES = 256 * 1024
 
 
 def _case_dependency_environment_inputs_digest(
@@ -36598,19 +36662,65 @@ def _case_dependency_environment_inputs_digest(
     case: dict[str, Any],
     formula_environment: dict[str, Any],
 ) -> bytes | None:
-    """Fingerprint current contents, or decline reuse if fingerprinting fails."""
+    """Hash typed, length-delimited values in iteration order, or skip reuse."""
+
+    digest = hashlib.blake2b()
+    active: set[int] = set()
+    visits = _FINGERPRINT_VISITS
+    scalar_bytes = _FINGERPRINT_SCALAR_BYTES
+
+    def visit(value: Any) -> None:
+        nonlocal visits, scalar_bytes
+        # Charge repeated references on every visit, before expanding them.
+        visits -= 1
+        if visits < 0:
+            raise ValueError("too many input values")
+        kind = type(value)
+        if kind is dict or kind is list or kind is tuple:
+            if len(active) >= _FINGERPRINT_CONTAINER_DEPTH or id(value) in active:
+                raise ValueError("deep or cyclic input")
+            active.add(id(value))
+            digest.update(b"d" if kind is dict else b"l" if kind is list else b"t")
+            digest.update(len(value).to_bytes(8))
+            if kind is dict:
+                for key, item in value.items():
+                    visit(key)
+                    visit(item)
+            else:
+                for item in value:
+                    visit(item)
+            active.remove(id(value))
+            return
+
+        # Check variable-size scalars before allocating their encoded forms.
+        if kind is str or kind is int or kind is Decimal:
+            scalar_bytes -= sys.getsizeof(value)
+            if scalar_bytes < 0:
+                raise ValueError("oversized input")
+        if value is None:
+            digest.update(b"n")
+        elif kind is bool:
+            digest.update(b"T" if value else b"F")
+        elif kind is float and math.isfinite(value):
+            digest.update(b"f" + struct.pack("!d", value))
+        elif kind is str:
+            encoded = value.encode("utf-8", "surrogatepass")
+            digest.update(b"s" + len(encoded).to_bytes(8))
+            digest.update(encoded)
+        elif kind is int or (kind is Decimal and value.is_finite()):
+            # Decimal's canonical string preserves signed zero and scale.
+            digest.update(b"i" if kind is int else b"D")
+            digest.update(str(value).encode("ascii") + b";")
+        else:
+            raise ValueError("unsupported input type or non-finite number")
 
     try:
-        rounding = tuple(
-            (type(rule).__qualname__, getattr(rule, "resolved_currency_rounding", None))
-            for rule in principal_rules.values()
-        )
-        text = repr((principal_rules, rounding, case, formula_environment))
-        return hashlib.blake2b(text.encode("utf-8", "surrogatepass")).digest()
-    except Exception:
-        # Fingerprinting is optional: even ignored values may have an oversized
-        # integer repr or a failing user-defined repr/attribute. Preserve fresh
-        # evaluation's behavior, while letting process-control exceptions escape.
+        visit(principal_rules)
+        visit(case)
+        visit(formula_environment)
+        return digest.digest()
+    except (ValueError, RuntimeError, MemoryError):
+        # Includes integer conversion limits and recursion exhaustion.
         return None
 
 
@@ -36735,17 +36845,55 @@ def _case_dependency_environment(
     """Evaluate reached outputs, reusing only matching inputs and numbers."""
 
     memo = _CASE_DEPENDENCY_ENVIRONMENT_MEMO.get()
-    float_behavior = _floating_point_behavior() if memo is not None else None
+    # Resolve temporal parameters afresh before sampling numeric controls,
+    # even on a hit. Only the resulting constants enter the fingerprint.
+    constants = (
+        _formula_environment_for_case(formula_environment, case)
+        if memo is not None and not memo.closed
+        else None
+    )
+    float_behavior = _floating_point_behavior() if constants is not None else None
     # An unavailable behavior signature cannot justify reuse; evaluate fresh.
-    if memo is None or float_behavior is None:
+    if (
+        memo is None
+        or constants is None
+        or float_behavior is None
+        or type(formula_environment) is not dict
+        or len(formula_environment) > _FINGERPRINT_VISITS
+        or any(type(name) is not str for name in formula_environment)
+        or "period_start" in formula_environment
+        or type(require_asserted_value) is not bool
+        or type(allow_bound_row_assertions) is not bool
+        or (
+            allowed_names is not None
+            and (
+                type(allowed_names) is not set
+                or len(allowed_names) > _FINGERPRINT_VISITS
+                or any(type(name) is not str for name in allowed_names)
+            )
+        )
+    ):
         return _evaluate_case_dependency_environment(
             principal_rules,
             case,
             formula_environment=formula_environment,
+            resolved_constants=constants,
             require_asserted_value=require_asserted_value,
             allowed_names=allowed_names,
             allow_bound_row_assertions=allow_bound_row_assertions,
         )
+    # The implicit coordinate is either an exact date or the unresolved
+    # sentinel. Record the actual value read during selection. Explicit
+    # overrides skip reuse above.
+    constant_inputs = constants.copy()
+    period_start = constants["period_start"]
+    if period_start is _UNRESOLVED_CONDITION_VALUE:
+        constant_inputs["period_start"] = None
+    elif type(period_start) is date:
+        constant_inputs["period_start"] = period_start.isoformat()
+    digest = _case_dependency_environment_inputs_digest(
+        principal_rules, case, constant_inputs
+    )
     key = (
         id(principal_rules),
         id(case),
@@ -36754,22 +36902,12 @@ def _case_dependency_environment(
         None if allowed_names is None else frozenset(allowed_names),
         allow_bound_row_assertions,
         _US_MANUAL_PROSE_SCOPE.get(),
+        sys.get_int_max_str_digits(),
         _decimal_context_settings(),
         float_behavior,
     )
-    digest = _case_dependency_environment_inputs_digest(
-        principal_rules, case, formula_environment
-    )
-    if digest is None:
-        return _evaluate_case_dependency_environment(
-            principal_rules,
-            case,
-            formula_environment=formula_environment,
-            require_asserted_value=require_asserted_value,
-            allowed_names=allowed_names,
-            allow_bound_row_assertions=allow_bound_row_assertions,
-        )
-    entry = memo.get(key)
+    with memo.lock:
+        entry = None if memo.closed or digest is None else memo.entries.get(key)
     if (
         entry is not None
         and entry[0][0] is principal_rules
@@ -36782,6 +36920,7 @@ def _case_dependency_environment(
         principal_rules,
         case,
         formula_environment=formula_environment,
+        resolved_constants=constants,
         require_asserted_value=require_asserted_value,
         allowed_names=allowed_names,
         allow_bound_row_assertions=allow_bound_row_assertions,
@@ -36789,16 +36928,21 @@ def _case_dependency_environment(
     # A fresh evaluation builds new values, so share only values no caller can
     # change in place. The entry holds the input objects, so their ids stay
     # unique while it lives.
-    if all(
-        type(value) in _SHAREABLE_RUNTIME_VALUE_TYPES for value in resolved.values()
-    ):
-        memo[key] = (
-            (principal_rules, case, formula_environment),
-            digest,
-            dict(resolved),
-        )
-    else:
-        memo.pop(key, None)
+    if digest is None:
+        return resolved
+    with memo.lock:
+        if memo.closed:
+            return resolved
+        if all(
+            type(value) in _SHAREABLE_RUNTIME_VALUE_TYPES for value in resolved.values()
+        ):
+            memo.entries[key] = (
+                (principal_rules, case, formula_environment),
+                digest,
+                dict(resolved),
+            )
+        else:
+            memo.entries.pop(key, None)
     return resolved
 
 
@@ -36807,11 +36951,16 @@ def _evaluate_case_dependency_environment(
     case: dict[str, Any],
     *,
     formula_environment: dict[str, Any],
+    resolved_constants: dict[str, Any] | None = None,
     require_asserted_value: bool,
     allowed_names: set[str] | None = None,
     allow_bound_row_assertions: bool = False,
 ) -> dict[str, Any]:
-    constants = _formula_environment_for_case(formula_environment, case)
+    constants = (
+        _formula_environment_for_case(formula_environment, case)
+        if resolved_constants is None
+        else resolved_constants
+    )
     inputs = _case_input_formula_environment(case)
     if inputs is None:
         return {}
@@ -37028,14 +37177,7 @@ def _execute_formula_text(
                 constant_environment,
                 unproven_trace_start=unproven_trace_start,
             )
-        if not all(
-            _formula_text_has_executable_branch_tree(selector)
-            for selector in node.selectors
-        ):
-            return None
-        if not all(
-            _formula_text_has_executable_branch_tree(choice) for choice in node.choices
-        ):
+        if _depth == 0 and not _formula_text_has_executable_branch_tree(selected_text):
             return None
         selected = _select_formula_branch(
             node,
@@ -37244,7 +37386,7 @@ def _first_multiline_if_node(text: str) -> _FormulaBranchNode | None:
                 or (
                     not _rule_text_has_branching_formula(choice)
                     and not _formula_leaf_has_executable_syntax(
-                        textwrap.dedent(choice).strip()
+                        textwrap.dedent(choice).strip(), defer_limit=True
                     )
                 )
                 for choice in choices
@@ -37384,7 +37526,9 @@ def _multiline_condition_header(
                 or _formula_bracket_stack(condition)
                 or (
                     not _rule_text_has_branching_formula(condition)
-                    and not _formula_leaf_has_executable_syntax(condition)
+                    and not _formula_leaf_has_executable_syntax(
+                        condition, defer_limit=True
+                    )
                 )
             ):
                 return None
@@ -37852,32 +37996,95 @@ def _rule_text_has_branching_formula(formula_text: str) -> bool:
     )
 
 
+def _formula_branch_enclosing_levels(prefix: str) -> int | None:
+    """Count open groups, calls, indices and unary operands at a branch."""
+
+    tokens = _rulespec_formula_tokens(prefix)
+    if tokens is None:
+        return None
+    # Each bracket starts a new expression. Unary operators stay open across
+    # postfix calls and indices, but end at a binary operator or argument break.
+    unary = [0]
+    operand_start = True
+    for kind, *_ in tokens:
+        if kind == "EOF":
+            break
+        if kind in {"IDENT", "PATH", "TRUE", "FALSE", "STRING", "INT", "FLOAT", "DOT"}:
+            operand_start = False
+            continue
+        if kind in {"LPAREN", "LBRACKET"}:
+            unary.append(0)
+        elif kind in {"RPAREN", "RBRACKET"}:
+            if len(unary) == 1:
+                return None
+            unary.pop()
+            operand_start = False
+            continue
+        elif kind == "NOT" or (kind == "MINUS" and operand_start):
+            unary[-1] += 1
+        else:
+            unary[-1] = 0
+        operand_start = True
+    return len(unary) - 1 + sum(unary)
+
+
+class _FormulaNestingLimitExceeded(Exception):
+    """A syntactic nesting limit was reached before selecting a branch."""
+
+
 @functools.lru_cache(maxsize=4096)
 def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
     """Validate every branch subtree without enumerating branch combinations."""
 
-    def validate(candidate: str, *, depth: int) -> bool:
+    try:
+        return _validate_formula_branch_tree(formula_text)
+    except _FormulaNestingLimitExceeded:
+        return False
+
+
+def _validate_formula_branch_tree(formula_text: str) -> bool:
+    def reduce_branch(candidate: str, *, depth: int, enclosing: int) -> str | None:
         candidate = textwrap.dedent(candidate).strip()
         if depth > 32:
-            return False
+            return None
         node = _first_formula_branch_node(candidate)
         if node is None:
-            return not _rule_text_has_branching_formula(
-                candidate
-            ) and _formula_leaf_has_executable_syntax(candidate)
-        if not all(validate(selector, depth=depth + 1) for selector in node.selectors):
-            return False
+            if _rule_text_has_branching_formula(candidate) or not _parse_formula_leaf(
+                candidate, enclosing=enclosing
+            ):
+                return None
+            return candidate
+        levels = _formula_branch_enclosing_levels(candidate[: node.start])
+        if levels is None:
+            return None
         if node.kind == "match" and not all(
             _rulespec_match_pattern_has_executable_syntax(pattern)
             for pattern in node.patterns
         ):
-            return False
-        without_branch = candidate[: node.start] + "0" + candidate[node.end :]
-        if not validate(without_branch, depth=depth + 1):
-            return False
-        return all(validate(choice, depth=depth + 1) for choice in node.choices)
+            return None
+        for selector in node.selectors:
+            if (
+                reduce_branch(selector, depth=depth + 1, enclosing=enclosing + levels)
+                is None
+            ):
+                return None
+        # A parenthesized conditional can itself supply a function reference.
+        # Preserve callability through nested choices without expanding paths.
+        suffix = candidate[node.end :]
+        callable_choice = enclosing > 0 or "(" in suffix
+        for choice in node.choices:
+            leaf = reduce_branch(choice, depth=depth + 1, enclosing=enclosing + levels)
+            if leaf is None:
+                return None
+            if callable_choice and not _formula_leaf_has_executable_syntax(
+                f"({leaf})()"
+            ):
+                callable_choice = False
+        placeholder = "f" if callable_choice else "0"
+        without_branch = candidate[: node.start] + placeholder + suffix
+        return reduce_branch(without_branch, depth=depth + 1, enclosing=enclosing)
 
-    return validate(formula_text, depth=0)
+    return reduce_branch(formula_text, depth=0, enclosing=0) is not None
 
 
 # Levels a leaf may nest. A parenthesized group, a bracket index, a call's
@@ -37887,18 +38094,25 @@ def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
 _FORMULA_EXPRESSION_NESTING_LIMIT = 64
 
 
-def _formula_leaf_has_executable_syntax(text: str) -> bool:
-    """Parse a reduced leaf with the pinned RuleSpec expression grammar.
+def _formula_leaf_has_executable_syntax(
+    text: str, *, defer_limit: bool = False
+) -> bool:
+    """Multiline branch discovery defers depth failures to tree validation."""
 
-    The answer depends only on the text. With too little stack left to parse it,
-    the call raises RecursionError, so a cache of these answers stays valid.
-    """
+    try:
+        return _parse_formula_leaf(text, enclosing=0)
+    except _FormulaNestingLimitExceeded:
+        return defer_limit
+
+
+def _parse_formula_leaf(text: str, *, enclosing: int) -> bool:
+    """Parse a reduced leaf. Let a short Python stack raise RecursionError."""
 
     tokens = _rulespec_formula_tokens(text)
     if tokens is None:
         return False
     position = 0
-    nesting = 0
+    nesting = enclosing
 
     def peek() -> str:
         return tokens[position][0]
@@ -37913,7 +38127,7 @@ def _formula_leaf_has_executable_syntax(text: str) -> bool:
     def parse_expression() -> bool:
         nonlocal nesting
         if nesting > _FORMULA_EXPRESSION_NESTING_LIMIT:
-            return False
+            raise _FormulaNestingLimitExceeded
         nesting += 1
         parsed = parse_or()
         nesting -= 1
@@ -37971,7 +38185,7 @@ def _formula_leaf_has_executable_syntax(text: str) -> bool:
         nonlocal nesting
         if peek() in {"MINUS", "NOT"}:
             if nesting > _FORMULA_EXPRESSION_NESTING_LIMIT:
-                return False
+                raise _FormulaNestingLimitExceeded
             operator = peek()
             consume(operator)
             nesting += 1
@@ -38563,18 +38777,29 @@ def _rulespec_formula_tokens(
     # the entry count and the retained text and token size.
     if len(text) > _FORMULA_TEXT_CACHE_CHARACTERS:
         return _tokenize_rulespec_formula(text)
-    return _cached_rulespec_formula_tokens(text)
+    try:
+        return _cached_rulespec_formula_tokens(text)
+    except _UncachedFormulaTokens as result:
+        return result.args[0]
 
 
 # Formula texts the token and mask caches keep; a longer text is scanned afresh.
 _FORMULA_TEXT_CACHE_CHARACTERS = 4_096
+_FORMULA_CACHE_TOKENS_PER_ENTRY = 256
+
+
+class _UncachedFormulaTokens(Exception):
+    """Return a dense scan once without letting lru_cache retain it."""
 
 
 @functools.lru_cache(maxsize=1024)
 def _cached_rulespec_formula_tokens(
     text: str,
 ) -> tuple[tuple[str, str, int, int], ...] | None:
-    return _tokenize_rulespec_formula(text)
+    tokens = _tokenize_rulespec_formula(text)
+    if tokens is not None and len(tokens) > _FORMULA_CACHE_TOKENS_PER_ENTRY:
+        raise _UncachedFormulaTokens(tokens)
+    return tokens
 
 
 def _tokenize_rulespec_formula(
@@ -40001,7 +40226,10 @@ def _parse_formula_expression(text: str) -> ast.expr | None:
     stripped = text.strip()
     for source in (stripped, f"(\n{stripped}\n)"):
         try:
-            expression = ast.parse(source, mode="eval").body
+            # A caller's warning policy must not turn an escape in a string
+            # literal into a syntax failure and trigger the identifier scan.
+            with warnings.catch_warnings(action="ignore", category=SyntaxWarning):
+                expression = ast.parse(source, mode="eval").body
         except SyntaxError:
             continue
         # Python's AST rounds decimal literals. Retain the original lexemes for

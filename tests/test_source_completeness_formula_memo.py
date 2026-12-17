@@ -9,12 +9,17 @@ when their contents, Decimal settings and observed native float behavior match.
 from __future__ import annotations
 
 import ast
+import asyncio
 import contextlib
+import contextvars
 import copy
 import ctypes
 import decimal
 import functools
 import sys
+import warnings
+from collections import UserDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -106,6 +111,21 @@ def test_token_and_mask_caches_are_reused_bounded_and_skip_large_texts():
     assert masks.cache_info().currsize == 0
 
 
+@settings(max_examples=15, deadline=None)
+@example(count=256)
+@example(count=257)
+@example(count=4096)
+@given(count=st.integers(240, 400))
+def test_token_budget_includes_eof_and_skips_dense_formulas(count):
+    cache = sc._cached_rulespec_formula_tokens
+    cache.cache_clear()
+    text = ("1+" * ((count - 1) // 2) + ("1" if count % 2 == 0 else "")).ljust(4096)
+    tokens = sc._rulespec_formula_tokens(text)
+    assert tokens == sc._tokenize_rulespec_formula(text)
+    assert len(tokens) == count
+    assert cache.cache_info().currsize == int(count <= 256)
+
+
 def _rule(name, formula, dtype="Decimal"):
     return {
         "name": name,
@@ -187,8 +207,99 @@ def test_memo_reuses_a_fresh_copy_only_inside_one_analysis_scope(monkeypatch):
     assert len(calls) == 9
 
 
+@pytest.mark.parametrize("exceptional", (False, True))
+@pytest.mark.parametrize("consumer", ("copy", "thread", "task"))
+@settings(deadline=None)
+@given(repeats=st.integers(2, 4))
+def test_copied_context_cannot_reuse_or_refill_a_closed_memo(
+    exceptional, consumer, repeats
+):
+    rules, case, environment = _rules(), _case(), {}
+
+    def read():
+        for _ in range(repeats):
+            assert _environment(rules, case, environment) == {
+                "helper": 100,
+                "result": 100,
+            }
+
+    async def deferred():
+        await asyncio.sleep(0)
+        read()
+
+    async def exercise():
+        with pytest.MonkeyPatch.context() as patch:
+            calls = _count_evaluations(patch)
+            with pytest.raises(ValueError) if exceptional else contextlib.nullcontext():
+                with sc._case_dependency_environment_memo_scope():
+                    read()
+                    assert len(calls) == 1
+                    saved = contextvars.copy_context()
+                    if consumer == "task":
+                        task = asyncio.create_task(deferred())
+                    if exceptional:
+                        raise ValueError("analysis failed")
+            assert sc._CASE_DEPENDENCY_ENVIRONMENT_MEMO.get() is None
+            if consumer == "task":
+                await task
+            elif consumer == "thread":
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(saved.run, read).result()
+            else:
+                saved.run(read)
+            assert len(calls) == 1 + repeats
+            assert not saved.get(sc._CASE_DEPENDENCY_ENVIRONMENT_MEMO).entries
+
+    asyncio.run(exercise())
+
+
+def test_evaluation_finishing_after_scope_exit_cannot_repopulate_the_memo(monkeypatch):
+    evaluate = sc._evaluate_case_dependency_environment
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(sc._case_dependency_environment_memo_scope())
+        saved = contextvars.copy_context()
+
+        def finish_after_exit(*args, **kwargs):
+            stack.close()
+            return evaluate(*args, **kwargs)
+
+        monkeypatch.setattr(
+            sc, "_evaluate_case_dependency_environment", finish_after_exit
+        )
+        assert _environment(_rules(), _case(), {}) == {"helper": 100, "result": 100}
+        memo = saved.get(sc._CASE_DEPENDENCY_ENVIRONMENT_MEMO)
+        assert not getattr(memo, "entries", memo)
+
+
 def _typed(environment):
     return [(name, type(value), value) for name, value in environment.items()]
+
+
+@settings(deadline=None)
+@example(actions=["ignore", "error"])
+@given(actions=st.lists(st.sampled_from(("ignore", "error", "always")), max_size=5))
+def test_imported_dependency_is_independent_of_warning_filters(actions):
+    rule = _rule("out", r"remote == '\q'", "Boolean")
+    rule["proof"] = {
+        "atoms": [{"import": {"hash": "sha256:library", "output": "remote"}}]
+    }
+    rules, case, environment = {"out": rule}, {"input": {}, "output": {"out": True}}, {}
+    with (
+        sc._case_dependency_environment_memo_scope(),
+        warnings.catch_warnings(record=True),
+    ):
+        for action in actions:
+            warnings.simplefilter(action, SyntaxWarning)
+            memoized = _environment(
+                rules, case, environment, require_asserted_value=True
+            )
+            fresh = sc._evaluate_case_dependency_environment(
+                rules,
+                case,
+                formula_environment=environment,
+                require_asserted_value=True,
+            )
+            assert memoized == fresh == {"out": True}
 
 
 def test_memo_never_shares_a_value_a_caller_can_change(monkeypatch):
@@ -204,6 +315,145 @@ def test_memo_never_shares_a_value_a_caller_can_change(monkeypatch):
     assert len(calls) == 2
     assert second == {"out": [1, 2]}
     assert second["out"] is not first["out"]
+
+
+@pytest.mark.parametrize(
+    "mutation,formula,before,after",
+    [
+        ("string", 'x == "abc"', {"out": True}, {}),
+        ("integer", "x + 1", {"out": 2}, {"out": 3}),
+        ("mapping", "x", {"out": 1}, {}),
+        ("cycle", "x[0][0][1]", {"out": 11}, {"out": 22}),
+        ("nan", "tab[idx]", {"out": 42}, {}),
+    ],
+)
+def test_matching_repr_does_not_justify_reuse(mutation, formula, before, after):
+    class Label(str):
+        pass
+
+    class Number(int):
+        def __repr__(self):
+            return "1"
+
+    rules, environment = {"out": _rule("out", formula)}, {}
+    outer, inner = [None, 11], [None, 22]
+    outer[0] = inner
+    inner[0] = outer
+    index = float("nan")
+    inputs = {
+        "string": {"x": "abc"},
+        "integer": {"x": 1},
+        "mapping": {"x": 1},
+        "cycle": {"x": outer},
+        "nan": {"tab": {index: 42}, "idx": index},
+    }[mutation]
+    case = {"input": inputs, "output": {}}
+    original = repr(case)
+    with sc._case_dependency_environment_memo_scope():
+        assert _environment(rules, case, environment) == before
+        if mutation == "string":
+            inputs["x"] = Label("abc")
+        elif mutation == "integer":
+            inputs["x"] = Number(2)
+        elif mutation == "mapping":
+            case["input"] = UserDict(inputs)
+        elif mutation == "cycle":
+            inner[0] = inner
+        else:
+            inputs["idx"] = float("nan")
+        assert repr(case) == original
+        direct = sc._evaluate_case_dependency_environment(
+            rules, case, formula_environment=environment, require_asserted_value=False
+        )
+        assert direct == after
+        assert _environment(rules, case, environment) == direct
+
+
+@settings(deadline=None)
+@given(value=st.one_of(st.integers(), st.text(), st.just(float("inf"))))
+def test_memo_declines_unsupported_values_even_inside_tuples(value):
+    class Label(str):
+        pass
+
+    class Number(int):
+        pass
+
+    if isinstance(value, str):
+        value = Label(value)
+    elif isinstance(value, int):
+        value = Number(value)
+    case = {"input": {}, "output": {"ignored": (value,)}}
+    assert sc._case_dependency_environment_inputs_digest(_rules(), case, {}) is None
+
+
+@pytest.mark.parametrize("shape", ("shared", "deep", "large"))
+@settings(max_examples=4, deadline=None)
+@example(extra=0)
+@given(extra=st.integers(0, 2))
+def test_fingerprint_budget_skips_large_inputs_without_truncation(shape, extra):
+    value = []
+    if shape == "shared":
+        for _ in range(16 + extra):
+            value = [value, value]
+    elif shape == "deep":
+        for _ in range(64 + extra):
+            value = [value]
+    else:
+        value = "a" * (256 * 1024 + extra)
+    case = {"input": {}, "output": {"ignored": value}}
+    rules, environment = {"out": _rule("out", "1")}, {}
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        sc._case_dependency_environment_memo_scope(),
+    ):
+        calls = _count_evaluations(patch)
+        for _ in range(2):
+            assert _environment(rules, case, environment) == {"out": 1}
+        assert len(calls) == 2
+
+
+def test_temporal_constants_are_resolved_before_reusing_the_environment(monkeypatch):
+    rules = {"out": _rule("out", "rate + 1")}
+    case = {"period": "2025", "input": {}, "output": {}}
+    environment = {}
+    calls = _count_evaluations(monkeypatch)
+    with sc._case_dependency_environment_memo_scope():
+        for rate in (2, 3):
+            environment["rate"] = sc._TemporalFormulaValue((("2025-01-01", "", rate),))
+            assert (
+                sc._case_dependency_environment_inputs_digest(rules, case, environment)
+                is None
+            )
+            for _ in range(2):
+                assert _environment(rules, case, environment) == {"out": rate + 1}
+        assert len(calls) == 2
+
+        class Rate(int):
+            def __repr__(self):
+                return "3"
+
+        environment["rate"] = sc._TemporalFormulaValue((("2025-01-01", "", Rate(7)),))
+        for _ in range(2):
+            assert _environment(rules, case, environment) == {"out": 8}
+        assert len(calls) == 4
+
+
+def test_period_start_matches_the_date_resolved_before_temporal_selection():
+    rules = {"out": _rule("out", "period_start")}
+    case = {"period": "2025-01", "input": {}, "output": {}}
+
+    class Versions(tuple):
+        def __len__(self):
+            case["period"] = "2025-02"
+            return super().__len__()
+
+    versions = Versions((("2025-01-01", "", 2),))
+    environment = {"rate": sc._TemporalFormulaValue(versions)}
+    with sc._case_dependency_environment_memo_scope():
+        first = _environment(rules, case, environment)
+        second = _environment(rules, case, environment)
+        assert first["out"].isoformat() == "2025-01-01"
+        assert second["out"].isoformat() == "2025-02-01"
 
 
 def test_memo_evaluates_inputs_too_deep_to_fingerprint(monkeypatch):
@@ -602,9 +852,7 @@ def test_leaf_parser_accepts_nesting_up_to_the_limit_and_no_further(shape):
     assert parser(shape(_NESTING_LIMIT + 1)) is False
 
 
-def test_nesting_limit_clears_the_deepest_tracked_formula():
-    """Generated tariff compositions in rulespec-us nest 52 levels."""
-
+def test_nesting_limit_allows_52_parenthesized_groups():
     assert _NESTING_LIMIT == 64
     assert sc._formula_leaf_has_executable_syntax(_nested(52)) is True
 
@@ -671,6 +919,137 @@ def test_branch_tree_applies_the_limit_in_every_part_of_a_branch(template):
 
     assert check(template.format(_nested(_NESTING_LIMIT))) is True
     assert check(template.format(_nested(_NESTING_LIMIT + 1))) is False
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+@pytest.mark.parametrize("total", (64, 65))
+@settings(max_examples=12, deadline=None)
+@example(outer=32)
+@given(outer=st.integers(1, 64))
+def test_conditional_nesting_combines_outer_and_arm_levels(enabled, total, outer):
+    arm = _nested(total - outer)
+    formula = "(" * outer + f"if enabled: {arm} else: 1" + ")" * outer
+    execution = sc._case_formula_execution(
+        _rule("out", formula), {"input": {"enabled": enabled}}
+    )
+    allowed = total == 64
+    assert (execution is not None) is allowed
+    assert sc._formula_text_has_executable_branch_tree(formula) is allowed
+    assert (sc._formula_structural_leaves(formula) is not None) is allowed
+
+
+@pytest.mark.parametrize(
+    "template",
+    (
+        "- (if enabled: 0 else: {})",
+        "not (if {}: 0 else: 1)",
+        "max(1, (if enabled: {} else: 0))",
+        "x[(match enabled: true => 1 _ => {})]",
+        "(if enabled: (if active: {} else: 0) else: 1)",
+        "1 - (if enabled: 1 else: (if active: {} else: 1))",
+    ),
+)
+def test_branch_nesting_counts_only_open_levels_at_the_branch(template):
+    assert sc._formula_text_has_executable_branch_tree(template.format(_nested(62)))
+    assert not sc._formula_text_has_executable_branch_tree(template.format(_nested(63)))
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+@pytest.mark.parametrize("choice", ("max", "(if active: max else: min)"))
+def test_branch_nesting_preserves_conditional_function_references(enabled, choice):
+    formula = f"(if enabled: {choice} else: min)(1, 2)"
+    execution = sc._case_formula_execution(
+        _rule("out", formula), {"input": {"enabled": enabled, "active": True}}
+    )
+    assert execution is not None
+    assert sc._formula_execution_runtime_value(execution) == (2 if enabled else 1)
+    assert execution.leaf in sc._formula_structural_leaves(formula)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        _nested(65),
+        "- " * 65 + "1",
+        "(" * 32 + f"if open_today: {_nested(33)} else: 1" + ")" * 32,
+        f"if open_today:\n  {_nested(65)}\nelse:\n  1",
+    ],
+    ids=("group", "unary", "conditional", "multiline"),
+)
+def test_nesting_repair_feedback_names_the_formula_and_limit(formula):
+    hall = "The library hall has rows * 2 seats."
+    patio = "The library patio has rows * 3 seats."
+    source = hall + "\n" + patio
+    branches = [
+        sc.SourceStructureBranch(("1",), "formula", "hall", hall, 0, len(hall)),
+        sc.SourceStructureBranch(
+            ("2",), "formula", "patio", patio, len(hall) + 1, len(source)
+        ),
+    ]
+    rule = _rule("seats", formula)
+    rule["versions"][0]["effective_from"] = "2025-01-01"
+    rule["versions"].append({"formula": "rows * 3", "effective_from": "2026-01-01"})
+    rule["proof"] = {
+        "atoms": [
+            {
+                "path": f"versions[{index}].formula",
+                "source": {
+                    "corpus_citation_path": "town/library/hall",
+                    "excerpt": text,
+                },
+            }
+            for index, text in enumerate((hall, patio))
+        ]
+    }
+    issues = sc._companion_test_issues(
+        {"seats": rule},
+        parameter_rules={},
+        principal_rule_paths={"seats": {branch.path for branch in branches}},
+        principal_formula_clause_rules={branch: {"seats"} for branch in branches},
+        formula_branches=branches,
+        branches=branches,
+        source_text=source,
+        corpus_citation_path="town/library/hall",
+        deferred_paths=set(),
+        test_cases=[
+            {
+                "period": "2025",
+                "input": {"open_today": False, "rows": 1},
+                "output": {"seats": 2},
+            }
+        ],
+        extract_numeric_occurrences=functools.partial(
+            v.extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+        numeric_value_is_grounded=v.numeric_value_is_grounded,
+        formula_environment={},
+        source_bound_constant_occurrences={},
+        declared_input_names={"open_today", "rows"},
+    )
+    findings = {
+        item.evidence: item
+        for item in issues
+        if item.check == sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id
+    }
+    assert "nesting limit" not in findings[patio]
+    issue = findings[hall]
+    for detail in (str(issue), issue.found):
+        assert "seats" in detail
+        assert "nesting limit of 64" in detail
+    assert "simplify" in issue.lower()
+
+
+@settings(max_examples=20, deadline=None)
+@given(levels=st.integers(60, 70), unary=st.booleans())
+def test_only_excessive_nesting_reports_the_limit(levels, unary):
+    leaf = "- " * levels + "1" if unary else _nested(levels)
+    formula = f"if open_today: {leaf} else: 0"
+    if levels > 64:
+        with pytest.raises(sc._FormulaNestingLimitExceeded):
+            sc._validate_formula_branch_tree(formula)
+    else:
+        assert sc._validate_formula_branch_tree(formula)
+        assert not sc._validate_formula_branch_tree(formula + " +")
 
 
 def test_leaf_parser_answer_ignores_a_higher_recursion_limit():
@@ -767,8 +1146,8 @@ def test_memo_reuses_a_result_at_any_stack_depth(monkeypatch):
 
 
 def test_memo_hit_returns_where_direct_evaluation_runs_out_of_stack():
-    # The memo's one intended difference from direct evaluation: a hit opens no
-    # frames for the formula, so it can return where evaluating would raise.
+    # A hit opens no frames for the formula, so it can return where evaluating
+    # would raise.
     rules = {"out": _rule("out", _nested(_NESTING_LIMIT))}
     case, environment = {"input": {}, "output": {}}, {}
     low_stack = _available_stack_frames() - 100
@@ -836,10 +1215,9 @@ def _names_recursion_error(kind):
     }
 
 
-def test_nothing_evaluation_reaches_can_turn_recursion_error_into_a_result():
-    # The memo and the branch cache hold answers the text determines. A stack
-    # shortage surfaces only as RecursionError, so if nothing evaluation reaches
-    # catches it, a shortage can't become an answer they store.
+def test_local_evaluation_definitions_do_not_catch_recursion_error():
+    # Follow local names in the AST. Imports and dynamically resolved calls
+    # are outside this check.
     tree = ast.parse(Path(sc.__file__).read_text(encoding="utf-8"))
     definitions = {
         node.name: node
