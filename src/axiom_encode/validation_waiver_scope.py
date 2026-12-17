@@ -264,17 +264,14 @@ def protected_base_tree_reader(
         current = tree
         for index, part in enumerate(parts):
             current = current / part
-            mode = None
             try:
+                # lstat: a symbolic link is neither a regular file nor a
+                # directory here, so it is refused below.
                 mode = os.lstat(current).st_mode
-            except FileNotFoundError:
-                return None
-            except NotADirectoryError:
+            except (FileNotFoundError, NotADirectoryError):
                 return None
             last = index == len(parts) - 1
-            if stat.S_ISLNK(mode) or not (
-                stat.S_ISREG(mode) if last else stat.S_ISDIR(mode)
-            ):
+            if not (stat.S_ISREG(mode) if last else stat.S_ISDIR(mode)):
                 if not last and stat.S_ISREG(mode):
                     # A file where the head has a directory: no such path.
                     return None
