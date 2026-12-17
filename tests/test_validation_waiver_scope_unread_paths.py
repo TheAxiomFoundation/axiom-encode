@@ -671,8 +671,12 @@ def test_the_shadow_selector_is_not_part_of_the_trace(
     audit_repo,  # noqa: F811
     capsys,
     tmp_path,
+    monkeypatch,
 ):
     """The trace covers the audit's execution, not the report-only selector."""
+
+    # In this process, so that the test sees what the selector observed.
+    monkeypatch.delattr(cli.os, "fork")
 
     _file(audit_repo.root, "tests/selector_reads.py")
     code, _out, record, seen = _run_traced_audit(

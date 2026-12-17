@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import signal
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -563,7 +566,11 @@ def test_shadow_with_incremental_scope_is_inconclusive(audit_repo, capsys, tmp_p
     assert any("--scope full" in error for error in record["errors"])
 
 
-def test_shadow_partition_selects_only_its_own_waivers(audit_repo, capsys, tmp_path):
+def test_shadow_partition_selects_only_its_own_waivers(
+    audit_repo, capsys, tmp_path, monkeypatch
+):
+    # In this process, so that the test sees the selector's arguments.
+    monkeypatch.delattr(cli.os, "fork")
     seen = []
 
     @hides_environment
@@ -1256,3 +1263,188 @@ def test_two_names_of_one_file_are_the_same_output(tmp_path, capsys, monkeypatch
 
     assert exit_info.value.code == 2
     assert "different files" in capsys.readouterr().err
+
+
+# The shadow selection runs after the audit, inside the process whose exit
+# code gates. It runs in a child process with a hard deadline, so that it can
+# never change that exit code or run past the deadline.
+
+needs_fork = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+
+
+def _scope(paths=()):
+    return WaiverAuditScope("incremental", tuple(paths), {})
+
+
+@needs_fork
+def test_shadow_selection_result_comes_back_from_the_child():
+    parent = os.getpid()
+    paths = [f"us/statutes/{index:06d}.yaml" for index in range(20000)]
+
+    def select():
+        assert os.getpid() != parent
+        return WaiverAuditScope("full", tuple(paths), {}, "reason")
+
+    selection, error = cli._waiver_shadow_selection(select, 30)
+
+    # Larger than one pipe buffer.
+    assert error is None
+    assert selection == {"scope": "full", "paths": paths, "fallback_reason": "reason"}
+
+
+def _exit():
+    raise SystemExit(3)
+
+
+def _hard_exit():
+    os._exit(7)
+
+
+def _kill_self():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _raise():
+    raise RuntimeError("selector failed")
+
+
+def _interrupt():
+    raise KeyboardInterrupt
+
+
+@needs_fork
+@pytest.mark.parametrize(
+    ("select", "expected"),
+    [
+        (_exit, "SystemExit: 3"),
+        (_interrupt, "KeyboardInterrupt: "),
+        (_raise, "RuntimeError: selector failed"),
+        (_hard_exit, "incremental selection ended without a result"),
+        (_kill_self, "incremental selection ended without a result"),
+    ],
+)
+def test_shadow_selection_failure_stays_in_the_child(select, expected):
+    assert cli._waiver_shadow_selection(select, 30) == (None, expected)
+
+
+@needs_fork
+def test_shadow_selection_is_killed_at_the_deadline(tmp_path):
+    marker = tmp_path / "child"
+
+    def select():
+        marker.write_text(str(os.getpid()))
+        while True:
+            time.sleep(0.05)
+
+    started = time.monotonic()
+    selection, error = cli._waiver_shadow_selection(select, 0.5)
+    elapsed = time.monotonic() - started
+
+    assert selection is None
+    assert error == (
+        "incremental selection exceeded the deadline of 0.5 s and was stopped"
+    )
+    assert 0.4 < elapsed < 2.5
+    # The child is gone: it was reaped, so the process id names no process
+    # of this parent.
+    with pytest.raises(ChildProcessError):
+        os.waitpid(int(marker.read_text()), os.WNOHANG)
+
+
+def test_shadow_selection_without_fork_contains_an_exception(monkeypatch):
+    monkeypatch.delattr(cli.os, "fork")
+
+    assert cli._waiver_shadow_selection(_raise, 30) == (
+        None,
+        "RuntimeError: selector failed",
+    )
+    assert cli._waiver_shadow_selection(_scope, 30) == (
+        {"scope": "incremental", "paths": []},
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        (None, 120.0),
+        ("x", 120.0),
+        (0, 120.0),
+        (-1, 120.0),
+        (float("nan"), 120.0),
+        (float("inf"), 120.0),
+        (601, 120.0),
+        (600, 600.0),
+        (0.5, 0.5),
+    ],
+)
+def test_shadow_deadline_is_positive_and_bounded(value, seconds):
+    args = argparse.Namespace(incremental_shadow_deadline_seconds=value)
+
+    assert cli._waiver_shadow_deadline(args) == seconds
+    assert cli._waiver_shadow_deadline(argparse.Namespace()) == 120.0
+
+
+@needs_fork
+@pytest.mark.parametrize("select", [_exit, _hard_exit, _kill_self])
+def test_selector_that_exits_keeps_the_audit_exit_code(
+    audit_repo, capsys, tmp_path, select
+):
+    code, report, executed, record, _summary = _run_with_shadow(
+        audit_repo,
+        capsys,
+        tmp_path,
+        select=lambda paths, **kwargs: select(),
+        changed=["README.md"],
+    )
+
+    assert code == 0
+    assert report["scope"] == "full"
+    assert executed == list(audit_repo.paths)
+    assert record["verdict"] == "inconclusive"
+    assert record["unsafe"] is True
+
+
+@needs_fork
+def test_selector_past_the_deadline_keeps_the_audit_exit_code(
+    audit_repo, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(cli, "_waiver_shadow_deadline", lambda args: 0.3)
+
+    def select(paths, **kwargs):
+        while True:
+            time.sleep(0.05)
+
+    code, _report, _executed, record, _summary = _run_with_shadow(
+        audit_repo, capsys, tmp_path, select=select, changed=["README.md"]
+    )
+
+    assert code == 0
+    assert record["verdict"] == "inconclusive"
+    assert any("exceeded the deadline of 0.3 s" in e for e in record["errors"])
+    assert 0.2 < record["selection_seconds"] < 10
+
+
+@pytest.mark.parametrize("failure", [SystemExit(5), GeneratorExit(), MemoryError()])
+def test_a_failure_while_the_record_is_built_never_leaves_the_shadow(
+    tmp_path, monkeypatch, capsys, failure
+):
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(cli, "_write_validation_waiver_incremental_shadow", fail)
+    args = argparse.Namespace(incremental_shadow_report=tmp_path / "record.json")
+
+    assert cli._validation_waiver_incremental_shadow(args, full_report=None) is None
+    assert not (tmp_path / "record.json").exists()
+
+
+def test_a_keyboard_interrupt_still_stops_the_audit(tmp_path, monkeypatch):
+    def fail(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_write_validation_waiver_incremental_shadow", fail)
+    args = argparse.Namespace(incremental_shadow_report=tmp_path / "record.json")
+
+    with pytest.raises(KeyboardInterrupt):
+        cli._validation_waiver_incremental_shadow(args, full_report=None)
