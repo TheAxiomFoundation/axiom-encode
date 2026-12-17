@@ -294,9 +294,6 @@ class _Unreadable:
     def __iter__(self):
         raise AssertionError("argument iterated with the switch off")
 
-    def __call__(self, *args, **kwargs):
-        raise AssertionError("fetch called with the switch off")
-
 
 def _entry_points():
     x = _Unreadable()
