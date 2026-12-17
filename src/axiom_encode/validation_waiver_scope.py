@@ -288,33 +288,120 @@ def composer_loads(raw: bytes) -> bool:
     return True
 
 
+# A module is "plain" when every YAML parse of it, at any call depth and by
+# any reader of the validator, gives the same value or the same refusal. The
+# bounds are far from every limit: real modules nest 9 levels at most.
+PLAIN_MODULE_BYTES_LIMIT = 4 * 1024 * 1024
+PLAIN_MODULE_DEPTH_LIMIT = 32
+
+
+def plain_module_reason(raw: bytes) -> str | None:
+    """Return why a module's bytes are not plain YAML, or ``None``.
+
+    The validator's placement index parses every module of a search root at
+    its own, deeper, call stack, with the locale's encoding and universal
+    line endings. A module that nests deeply parses here and raises
+    ``RecursionError`` there, and that error changes the result of every
+    waiver that searches the module. So nothing is concluded from a module
+    unless its parse cannot depend on the stack, the memory, the reader or
+    the loader. Not plain is: a size over the limit, bytes that are not
+    UTF-8 (or not ASCII when the locale is not UTF-8), a byte order mark, a
+    carriage return, a parse error of any kind, a number of documents other
+    than one, an anchor or an alias, an explicit tag, nesting over the
+    limit, a mapping key that is not a scalar, a merge key, and two keys of
+    one mapping that load as equal values.
+
+    The nesting is counted on the event stream, which PyYAML produces
+    without recursion, before anything is constructed.
+    """
+
+    if len(raw) > PLAIN_MODULE_BYTES_LIMIT:
+        return f"is over {PLAIN_MODULE_BYTES_LIMIT} bytes"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return "is not UTF-8"
+    if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
+        return "is not ASCII and the locale is not UTF-8"
+    if text.startswith("\ufeff"):
+        return "starts with a byte order mark"
+    if "\r" in text:
+        return "has a carriage return"
+    depth = documents = keys = 0
+    # For each open collection: True when the next node is a mapping key.
+    expects_key: list[bool | None] = []
+    try:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                continue
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                expects_key.pop()
+                depth -= 1
+                continue
+            if not isinstance(event, yaml.NodeEvent):
+                continue
+            if isinstance(event, yaml.AliasEvent) or event.anchor is not None:
+                return "has an anchor or an alias"
+            if getattr(event, "tag", None) is not None:
+                return "has an explicit tag"
+            if expects_key and expects_key[-1] is not None:
+                if expects_key[-1]:
+                    if not isinstance(event, yaml.ScalarEvent):
+                        return "has a mapping key that is not a scalar"
+                    if event.value == "<<":
+                        return "has a merge key"
+                    keys += 1
+                expects_key[-1] = not expects_key[-1]
+            if isinstance(event, yaml.MappingStartEvent):
+                expects_key.append(True)
+            elif isinstance(event, yaml.SequenceStartEvent):
+                expects_key.append(None)
+            else:
+                continue
+            depth += 1
+            if depth > PLAIN_MODULE_DEPTH_LIMIT:
+                return f"nests over {PLAIN_MODULE_DEPTH_LIMIT} levels"
+        if documents != 1:
+            return f"has {documents} YAML documents"
+        payload = yaml.safe_load(text)
+    except Exception as error:  # noqa: BLE001 - every error is a refusal
+        return f"does not parse ({type(error).__name__})"
+
+    def loaded_keys(value: object) -> int:
+        # At most PLAIN_MODULE_DEPTH_LIMIT levels, and a tree: no alias.
+        if isinstance(value, dict):
+            return len(value) + sum(loaded_keys(item) for item in value.values())
+        if isinstance(value, list):
+            return sum(loaded_keys(item) for item in value)
+        return 0
+
+    if loaded_keys(payload) != keys:
+        return "has two equal keys in one mapping"
+    return None
+
+
 def executable_rule_facts(raw: bytes) -> frozenset[tuple[str, str]] | None:
     """Return the (name, signature) pairs the placement index keeps for a module.
 
     The validator's upstream placement check indexes every module of a
     waiver's own and ancestor jurisdictions, and compares only these pairs
     with the waived module's own pairs. This runs the function the index
-    itself runs on a module's text. A file that the index skips (not YAML,
-    not a `rulespec/v1` mapping, no rule list) has no pairs. ``None`` means
-    the pairs cannot be established here, and the caller must then treat the
-    module as searched by every waiver: bytes that the index would not read
-    as this text (the index reads with the locale's encoding), and an error
-    that the index does not catch and that would stop the validation.
+    itself runs on a module's text. A file that the index skips (not a
+    `rulespec/v1` mapping, no rule list) has no pairs. ``None`` means the
+    pairs cannot be established here, and the caller must then treat the
+    module as searched by every waiver: a module that is not plain (see
+    ``plain_module_reason``), and any error of the index's function.
     """
 
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
+    if plain_module_reason(raw) is not None:
         return None
-    if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
-        return None
+    text = raw.decode("utf-8")
     try:
-        outcome = ParseOutcome(yaml.safe_load(text), None)
-    except Exception as error:  # noqa: BLE001 - classified by the index's function
-        outcome = ParseOutcome(None, error)
-    try:
-        return frozenset(_executable_rule_facts(text, outcome))
-    except Exception:  # noqa: BLE001 - for example RecursionError
+        return frozenset(
+            _executable_rule_facts(text, ParseOutcome(yaml.safe_load(text), None))
+        )
+    except Exception:  # noqa: BLE001 - never "no pairs" from an error
         return None
 
 
@@ -1397,6 +1484,24 @@ def select_validation_waiver_scope(
                 kind in {"module", "companion", "manifest"}
                 and (root / module_relative).is_file()
             ):
+                if kind == "module":
+                    # Before any parse of the changed module: its parse must
+                    # not depend on the call depth or on the reader.
+                    for label, content in (
+                        ("", (root / changed).read_bytes()),
+                        (
+                            "the base version of ",
+                            None if base_content is None else base_content(changed),
+                        ),
+                    ):
+                        reason = (
+                            None if content is None else plain_module_reason(content)
+                        )
+                        if reason is not None:
+                            return full(
+                                f"{label}changed module {reason}; its validation "
+                                f"cannot be bounded: {changed}"
+                            )
                 payload = _safe_load_unique_keys(
                     (root / module_relative).read_text(encoding="utf-8")
                 )

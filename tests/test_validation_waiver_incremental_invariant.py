@@ -303,7 +303,59 @@ def _corpus(parent: Path, case: _RepositoryCase):
 # A federal module outside the directory, the section and the import graph of
 # every waived module: the validator reads it only for the placement index.
 _FAR_MODULE = "us/regulations/9/far.yaml"
+_ODD_RESULTS: dict[str, list[str]] = {}
 _FAR_EDITS = ("far_unrelated", "far_same_name", "far_duplicate", "far_drop_duplicate")
+
+
+# A far module whose parse can differ between two readers or two call
+# depths. The selector must never conclude "no pairs" from one of these.
+_ODD_EDITS = (
+    "odd_deep",
+    "odd_nested_over_bound",
+    "odd_huge",
+    "odd_aliases",
+    "odd_duplicate_keys",
+    "odd_not_utf8",
+    "odd_two_documents",
+    "odd_tag",
+    "odd_carriage_returns",
+)
+
+
+def _odd_bytes(case: _RepositoryCase, edit: str) -> bytes:
+    empty = b"format: rulespec/v1\nrules: []\n"
+    copy = yaml.safe_dump(_far_payload(case, "copy"), sort_keys=False).encode()
+
+    def nested(levels: int) -> bytes:
+        return (
+            b"format: rulespec/v1\nmodule: {x: "
+            + b"[" * (levels - 2)
+            + b"]" * (levels - 2)
+            + b"}\nrules: []\n"
+        )
+
+    if edit == "odd_deep":
+        # Known-bad: the placement index parses this at a deeper stack than
+        # the selector and raises RecursionError for every waived module.
+        return nested(472)
+    if edit == "odd_nested_over_bound":
+        return nested(40)
+    if edit == "odd_huge":
+        return copy + b"# " + b"x" * (4 * 1024 * 1024) + b"\n"
+    if edit == "odd_aliases":
+        lines = [b"format: rulespec/v1", b"rules: []", b"a0: &a0 [x, x]"]
+        lines += [f"a{n}: &a{n} [*a{n - 1}, *a{n - 1}]".encode() for n in range(1, 12)]
+        return b"\n".join(lines) + b"\n"
+    if edit == "odd_duplicate_keys":
+        return copy + b"rules: []\n"
+    if edit == "odd_not_utf8":
+        return copy + b"# \xff\n"
+    if edit == "odd_two_documents":
+        return empty + b"---\n" + copy
+    if edit == "odd_tag":
+        return empty + b"module: !!python/name:os.system x\n"
+    assert edit == "odd_carriage_returns"
+    return copy.replace(b"\n", b"\r\n")
 
 
 def _far_payload(case: _RepositoryCase, kind: str) -> dict:
@@ -462,6 +514,9 @@ def _edit_repository(root: Path, case: _RepositoryCase, ledger, release) -> set[
         }.get(case.edit, "unrelated")
         _write_yaml(root / _FAR_MODULE, _far_payload(case, kind))
         changed.add(_FAR_MODULE)
+    elif case.edit in _ODD_EDITS:
+        (root / _FAR_MODULE).write_bytes(_odd_bytes(case, case.edit))
+        changed.add(_FAR_MODULE)
     elif case.edit in {"companion", "companion_pass", "companion_delete"}:
         companion = root / case.companion_path(case.target)
         if case.edit == "companion_delete":
@@ -532,7 +587,7 @@ def _check_invariant(
         if case.edit == "far_drop_duplicate":
             # The base holds the far copy of module 1; the edit removes it.
             _write_yaml(root / _FAR_MODULE, _far_payload(case, "copy"))
-        elif case.edit == "far_same_name":
+        elif case.edit == "far_same_name" or case.edit in _ODD_EDITS:
             _write_yaml(root / _FAR_MODULE, _far_payload(case, "unrelated"))
         _write_yaml(root / "known-validation-gaps.yaml", {"validate_failures": {}})
         corpus, release = _corpus(parent, case)
@@ -627,6 +682,20 @@ def _check_invariant(
         )
         assert set(with_base.paths) <= set(selection.paths)
         assert selection.scope == "full" or with_base.scope == "incremental"
+        if case.edit in _ODD_EDITS:
+            # Never a narrowed selection from such a module, with or without
+            # the base revision.
+            assert selection.scope == "full" or set(selection.paths) == set(
+                waived_paths
+            )
+            assert with_base.scope == "full" or set(with_base.paths) == set(
+                waived_paths
+            )
+            _ODD_RESULTS[case.edit] = sorted(changed_verdicts)
+            if case.edit == "odd_deep":
+                # The real index fails on it for every waiver that searches
+                # the federal jurisdiction.
+                assert changed_verdicts == set(waived_paths)
         if case.edit in _FAR_EDITS:
             copied = case.module_path(1)
             assert selection.scope == with_base.scope == "incremental"
@@ -836,7 +905,7 @@ def test_case_alias_verdict_changes_fail_incremental_audit(
                 edit=edit,
                 target=0,
             )
-            for edit in _FAR_EDITS
+            for edit in (*_FAR_EDITS, *_ODD_EDITS)
         ),
     ],
     ids=lambda case: case.edit,

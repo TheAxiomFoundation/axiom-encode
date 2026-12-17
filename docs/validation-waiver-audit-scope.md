@@ -250,21 +250,47 @@ no such entry, at the base and at the head, cannot change the result. The
 scope computes the pairs with the function the index itself runs
 (`_executable_rule_facts`), on the head file and on the base file.
 
+### A changed module must be plain
+
+The placement index parses every module of a search root at its own call
+stack, deeper than the scope's. A module nested 472 levels parsed in the
+scope ("no rules") and raised `RecursionError` in the index, which changed
+the result of every waiver that searches the module: a miss. The rule is for
+the class, not for that depth. Nothing is concluded from a changed module
+unless its parse cannot depend on the call depth, the memory, the reader or
+the loader. A changed module (its head bytes, and its base bytes) that is not
+plain forces the **full audit**, before the scope parses it at all:
+
+| Not plain | Why two readers can disagree |
+| --- | --- |
+| nests over 32 levels (real modules: 9 at most) | recursion limit at another stack depth |
+| over 4 MiB | memory and time |
+| an anchor or an alias | expansion ("billion laughs"), shared objects |
+| an explicit tag | loader-specific construction |
+| a number of YAML documents other than one | first document or error |
+| two keys of one mapping that load as equal, a key that is not a scalar, a merge key | first, last or error |
+| not UTF-8, or not ASCII when the locale is not UTF-8; a byte order mark; a carriage return | the index reads with the locale's encoding and universal line endings |
+| any parse error | never "no rules" from an error |
+
+The nesting is counted on PyYAML's event stream, which is produced without
+recursion, before anything is constructed. The waived module's own pairs
+follow the same rule: a waived module that is not plain is selected for every
+changed module of its search roots.
+
 The scope keeps the earlier, wider rule (every waiver below the changed
 module's jurisdiction) when:
 
 - the base revision was not given: a module that lost a rule cannot be seen;
-- a file is not UTF-8, or the locale is not UTF-8 and the file is not ASCII:
-  the index reads with the locale's encoding;
-- the function raises an error that the index does not catch;
+- the index's function raises any error on a plain module;
 - the waived module is absent or is not a regular file;
 - the checkout is below a directory named `statutes`: the validator then
   takes a whole jurisdiction as one section.
 
 Evidence:
 
-- `tests/test_validation_waiver_scope_rule_lookup.py`: the pairs equal the
-  records of the real index for 13 kinds of file; the real placement check
+- `tests/test_validation_waiver_scope_rule_lookup.py`: one case for each row
+  of the table above, at the head and at the base, with exact bounds; the
+  pairs equal the records of the real index for 13 kinds of file; the real placement check
   changes for exactly the waivers that the scope selects.
 - `tests/test_validation_waiver_rule_lookup_live_trace.py` (real engine): the
   call stack of every file that a real fingerprint opens. A module of a
@@ -275,7 +301,10 @@ Evidence:
   every waiver with another result is inside the selection, with and without
   the base revision. Four edits change a federal module that only the index
   reads: other rules, the same names with another formula, an exact copy of a
-  waived module's rules, and the removal of such a copy. The audit result of
+  waived module's rules, and the removal of such a copy. Nine more edits
+  write a far module that is not plain (one for each member of the class;
+  the 472-level module really changes every waived module's result with the
+  real validator), and none gives a narrowed selection. The audit result of
   the waived module changes in the last two only, and the scope selects it in
   those two only.
 

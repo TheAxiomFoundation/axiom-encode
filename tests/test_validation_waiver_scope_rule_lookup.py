@@ -232,17 +232,134 @@ def test_same_statute_section_selects_by_location(
     assert (selection.paths == (FEDERAL_FAR,)) is selected
 
 
-def test_base_version_with_unknown_rules_selects_the_search_scope(tmp_path: Path):
+def _nested(levels: int) -> bytes:
+    return (
+        b"format: rulespec/v1\nmodule: {x: "
+        + b"[" * (levels - 2)
+        + b"]" * (levels - 2)
+        + b"}\nrules: []\n"
+    )
+
+
+_PLAIN = _rules(("unrelated_rule", "0.5")).encode()
+_ALIASES = b"format: rulespec/v1\nrules: []\na: &a [x]\nb: [*a, *a]\n"
+# Each member of the class "two parsers or two call depths can disagree".
+NOT_PLAIN = {
+    "nests over 32 levels": _nested(33),
+    "nests over 32 levels (the known miss)": _nested(472),
+    "nests over 32 levels (far over the recursion limit)": _nested(20000),
+    "is over 4194304 bytes": _PLAIN + b"#" + b"x" * (4 * 1024 * 1024),
+    "has an anchor or an alias": _ALIASES,
+    "has an anchor or an alias (anchor only)": _PLAIN + b"extra: &a 1\n",
+    "has two equal keys in one mapping": _PLAIN + b"rules: []\n",
+    "has two equal keys in one mapping (after loading)": _PLAIN
+    + b"m: {1: a, 0x1: b}\n",
+    "has a mapping key that is not a scalar": _PLAIN + b"? [a]\n: 1\n",
+    "has a merge key": _PLAIN + b"m:\n  <<: {a: 1}\n",
+    "is not UTF-8": _PLAIN + b"# \xff\n",
+    "has 2 YAML documents": _PLAIN + b"---\n" + _PLAIN,
+    "has 0 YAML documents": b"",
+    "has an explicit tag": _PLAIN + b"m: !!python/name:os.system x\n",
+    "has an explicit tag (a standard one)": _PLAIN + b"m: !!str 1\n",
+    "has a carriage return": _PLAIN.replace(b"\n", b"\r\n"),
+    "starts with a byte order mark": b"\xef\xbb\xbf" + _PLAIN,
+    "does not parse (ParserError)": _PLAIN + b"m: [\n",
+    "does not parse (ReaderError)": _PLAIN + b"m: \x00\n",
+}
+
+
+def test_plain_module_bounds_are_exact():
+    assert scope.plain_module_reason(_PLAIN) is None
+    assert scope.plain_module_reason(_nested(32)) is None
+    at_limit = _PLAIN + b"#" * (scope.PLAIN_MODULE_BYTES_LIMIT - len(_PLAIN))
+    assert scope.plain_module_reason(at_limit) is None
+    assert scope.plain_module_reason(at_limit + b"#") is not None
+    # Far below every recursion limit, and above every real module.
+    assert scope.PLAIN_MODULE_DEPTH_LIMIT == 32
+    assert scope.executable_rule_facts(_PLAIN)
+
+
+@pytest.mark.parametrize("reason", NOT_PLAIN)
+def test_a_module_that_is_not_plain_has_no_established_pairs(reason: str):
+    raw = NOT_PLAIN[reason]
+
+    assert (
+        scope.plain_module_reason(raw)
+        == reason.split(" (the ")[0]
+        .split(" (far")[0]
+        .split(" (anchor")[0]
+        .split(" (after")[0]
+        .split(" (a ")[0]
+    )
+    assert scope.executable_rule_facts(raw) is None
+
+
+@pytest.mark.parametrize("where", ["head", "base"])
+@pytest.mark.parametrize("reason", NOT_PLAIN)
+def test_a_changed_module_that_is_not_plain_forces_the_full_audit(
+    tmp_path: Path, reason: str, where: str
+):
+    # Never "no pairs", and never a parse of the module by the selector at
+    # all, from a module whose parse can depend on the reader or the depth.
     root = (tmp_path / "rulespec-us").resolve()
     _repository(root)
-    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+    odd = NOT_PLAIN[reason]
+    path = root / NEW
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(odd if where == "head" else _PLAIN)
 
-    selection = _select(root, {NEW}, base=lambda path: b"\xff\xfe")
-
-    assert set(selection.paths) == set(WAIVERS)
-    assert selection.reasons[STATE][0].startswith(
-        "placement rules of the base version of changed module could not be established"
+    selection = _select(
+        root, {NEW}, base=lambda path: _PLAIN if where == "head" else odd
     )
+
+    assert selection.scope == "full"
+    if where == "base":
+        assert selection.fallback_reason.startswith(
+            "the base version of changed module "
+        )
+
+
+def test_no_base_revision_and_a_module_that_is_not_plain_forces_the_full_audit(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    path = root / NEW
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_nested(472))
+
+    selection = select_validation_waiver_scope(WAIVERS, root=root, changed_paths={NEW})
+
+    assert selection.scope == "full"
+    assert selection.fallback_reason == (
+        f"changed module nests over 32 levels; its validation cannot be bounded: {NEW}"
+    )
+
+
+def test_a_waived_module_that_is_not_plain_is_selected_for_every_searched_module(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    (root / STATE).write_bytes((root / STATE).read_bytes() + b"extra: &a 1\n")
+    _write(root, NEW, _rules(("unrelated_rule", "0.5")))
+
+    selection = _select(root, {NEW})
+
+    assert STATE in selection.paths
+
+
+def test_the_validator_has_no_fifth_directory_scan():
+    # These two methods read other modules of the search roots. No code
+    # calls them. A caller added later is a fifth scan, and the search rule
+    # of the incremental scope must then cover it.
+    source = Path(validator_pipeline.__file__).read_text(encoding="utf-8")
+    for name in (
+        "_build_import_advisories",
+        "_check_resolved_canonical_concept_imports",
+    ):
+        assert source.count(name) == 1, name
+        assert f"def {name}(" in source
 
 
 def _failing_facts(monkeypatch, marker: str) -> None:
@@ -444,7 +561,12 @@ def test_pairs_equal_the_records_of_the_real_placement_index(tmp_path: Path, cas
 
     index = validator_pipeline._rulespec_executable_index_for_roots((str(root),))
 
-    assert executable_rule_facts(path.read_bytes()) == frozenset(
+    pairs = executable_rule_facts(path.read_bytes())
+    # A file that does not parse and a file with no document are "unknown"
+    # here: nothing is concluded from them. The index has no record of them.
+    unknown = case in {"not-yaml", "empty"}
+    assert (pairs is None) is unknown
+    assert (frozenset() if unknown else pairs) == frozenset(
         (record.symbol, record.signature) for record in index
     )
 
