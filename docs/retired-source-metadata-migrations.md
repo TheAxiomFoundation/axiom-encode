@@ -159,11 +159,11 @@ record, and every non-generator state under plans v1 and v2.
 
 ### What may change a migrated module (owner decision of 2026-12-16)
 
-A migration changes no rule, so a module that it leaves without a generator
-owner keeps the lock of a v1-owned module. The guard verifies the migration
+A migration changes no rule, so a module with a v1 owner keeps the lock of a
+v1-owned module after it. The guard verifies the migration
 manifest at the protected base (it is an ordering authority and its claims
-are obligations for the head). A migration manifest with a `kind` may be
-displaced only by:
+are obligations for the head). A migration manifest whose first owner state
+is `legacy` may be displaced only by:
 
 - another metadata migration whose signed manifest names the exact base bytes
   of that manifest (`prior_manifest.path` and `prior_manifest.sha256`, kind
@@ -175,15 +175,16 @@ displaced only by:
 A plain re-encode with a generator manifest and a swap of only the manifest
 are refused. An unchanged migration manifest needs nothing.
 
-Which first owner states keep this lock is one constant,
-`RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS` in `cli.py`. Today it holds
-`legacy`, `old-layout` and `absent`. For a module that was `absent` or
-`old-layout` the lock is new: before the migration a plain signed re-encode of
-it is admitted. The other value, `legacy` alone, keeps the lock only for a
-module that had a canonical v1 owner; then a module that was `absent` or
-`old-layout` may take a generator manifest after the migration. A chain of
-migrations (kind `migrated`) takes the lock of its first owner state. The
-choice is an owner decision that is open; both values have tests.
+Only a module that was locked before its migration is locked after it (owner
+decision of 2026-12-16). The lock holds for a module whose first owner state
+is `legacy`: it had a canonical v1 owner, and a plain re-encode of it is
+refused before the migration too. A module whose first owner state is `absent`
+or `old-layout` is not locked: a plain signed re-encode of it is admitted
+before the migration (for `old-layout`, with the deletion of the stale
+record) and stays admitted after it. A chain of migrations (kind `migrated`)
+takes the answer of its first owner state. The choice is one constant,
+`RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS` in `cli.py`; tests cover
+this value and the value that locks all three states.
 
 The legacy replacement lane finds the owner of a migrated module: after the
 migration exactly one owner record exists, at the canonical position. That

@@ -30347,23 +30347,23 @@ def _unreceipted_retirement_current_ownership_issues(
     )
 
 
-# OWNER DECISION B2 (pending, 2026-12-16): which first owner states keep the
-# lock after a metadata migration. This constant is the one place to change.
+# OWNER DECISION B2 (confirmed by the owner, 2026-12-16): only a module that
+# was locked before its metadata migration stays locked after it. This
+# constant is the one place that states the choice.
 #
-# - All three (the value below, the default left in place): a migrated module
-#   changes only through another metadata migration or a lane that replaces a
-#   v1 owner. For ``absent`` and ``old-layout`` modules this lock is NEW: a
-#   plain signed re-encode of them is admitted before the migration.
-# - ``frozenset({RETIRED_SOURCE_METADATA_OWNER_LEGACY})``: only a module that
-#   had a canonical v1 owner keeps its lock. A module that was ``absent`` or
-#   ``old-layout`` may take a generator manifest after the migration, as it
-#   may today.
+# - ``legacy`` (the value below): the module had a canonical v1 owner. A plain
+#   re-encode of it is refused before the migration and stays refused after
+#   it; it changes only through another metadata migration or a lane that
+#   replaces a v1 owner.
+# - ``absent`` and ``old-layout`` are NOT locked: before the migration a plain
+#   signed re-encode of such a module is admitted (for ``old-layout``, with the
+#   deletion of the stale record), and it stays admitted after it. The three
+#   federal SNAP COLA tables are ``absent`` and need a re-encode or a split
+#   later, and the replacement and pin-refresh lanes are off today.
+#
+# To lock every first owner state, add the two other kinds here.
 RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS = frozenset(
-    {
-        RETIRED_SOURCE_METADATA_OWNER_LEGACY,
-        RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
-        RETIRED_SOURCE_METADATA_OWNER_ABSENT,
-    }
+    {RETIRED_SOURCE_METADATA_OWNER_LEGACY}
 )
 
 

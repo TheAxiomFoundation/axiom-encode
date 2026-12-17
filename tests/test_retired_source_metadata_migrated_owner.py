@@ -106,13 +106,13 @@ def test_a_generator_manifest_is_a_valid_owner_of_these_files_on_a_free_module(
     assert cli._applied_manifest_counts_as_generated(payload) is True
 
 
-@pytest.mark.parametrize("primary_owner", ["legacy", "absent"])
 def test_a_manifest_only_swap_of_a_migrated_module_is_refused(
-    tmp_path, monkeypatch, capsys, primary_owner
+    tmp_path, monkeypatch, capsys
 ):
-    """No ordinary head manifest may take the place of a migration manifest."""
+    """No ordinary head manifest may take the place of a migration manifest
+    of a module that had a v1 owner."""
 
-    checkout = build_checkout(tmp_path, monkeypatch, primary_owner=primary_owner)
+    checkout = build_checkout(tmp_path, monkeypatch, primary_owner="legacy")
     migrate(checkout, capsys)
     land(checkout)
     owner = owner_path(PRIMARY).as_posix()
@@ -164,7 +164,10 @@ def test_a_later_migration_manifest_must_name_the_exact_base_manifest_bytes(
     claim is the only thing that can refuse the forged manifest.
     """
 
-    checkout = build_checkout(tmp_path, monkeypatch, second_primary=True)
+    # The importer has a v1 owner, so its migration manifest is locked.
+    checkout = build_checkout(
+        tmp_path, monkeypatch, second_primary=True, importer_owner="legacy"
+    )
     migrate(checkout, capsys)
     rebase_plan(checkout, [SECOND_PRIMARY])
     second = migrate(checkout, capsys)
@@ -478,8 +481,67 @@ LEGACY_ONLY = frozenset({"legacy"})
 LOCKED = "owner record of a metadata migration"
 
 
-def test_the_default_locks_every_first_owner_kind():
-    assert cli.RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS == ALL_KINDS
+def test_the_default_locks_only_a_module_that_had_a_v1_owner():
+    """Owner decision of 2026-12-16."""
+
+    assert cli.RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS == LEGACY_ONLY
+
+
+def _plain_re_encode(checkout, delete=()):
+    """New rule bytes without the retired field, with a fresh generator owner."""
+
+    primary = checkout.repo / PRIMARY
+    text = primary.read_text().replace("'0.20'", "'0.21'")
+    text = text.replace("    values:\n      example_rate: 0.2\n", "")
+    assert text != primary.read_text()
+    primary.write_text(text)
+    owner = owner_path(PRIMARY).as_posix()
+    (checkout.repo / owner).parent.mkdir(parents=True, exist_ok=True)
+    (checkout.repo / owner).write_bytes(
+        generator_manifest(checkout, [PRIMARY, COMPANION])
+    )
+    for path in delete:
+        (checkout.repo / path).unlink()
+    return guard(checkout, [PRIMARY, owner, *delete])
+
+
+@pytest.mark.parametrize(
+    ("primary_owner", "old_layout", "admitted"),
+    [
+        ("absent", (), True),
+        ("absent", ("historical-root",), True),
+        ("legacy", (), False),
+    ],
+    ids=["absent", "old-layout", "legacy"],
+)
+@pytest.mark.parametrize("migrated", [False, True], ids=["before", "after"])
+def test_a_plain_re_encode_has_the_same_answer_before_and_after_a_migration(
+    tmp_path, monkeypatch, capsys, primary_owner, old_layout, admitted, migrated
+):
+    """The migration changes what a module may do in no row of the matrix.
+
+    ``absent``: a plain signed re-encode is admitted. ``old-layout``: admitted
+    with the deletion of the stale record before the migration; the migration
+    deletes the record, so a plain re-encode is admitted after it. ``legacy``:
+    refused before (the v1 owner) and after (the lock).
+    """
+
+    checkout = build_checkout(
+        tmp_path, monkeypatch, primary_owner=primary_owner, old_layout=old_layout
+    )
+    if migrated:
+        migrate(checkout, capsys)
+        land(checkout)
+    issues = _plain_re_encode(
+        checkout,
+        delete=[HISTORICAL_ROOT_OWNER] if old_layout and not migrated else [],
+    )
+    if admitted:
+        assert issues == []
+    elif migrated:
+        assert any(LOCKED in issue for issue in issues), issues
+    else:
+        assert any("is not an encoder apply manifest" in issue for issue in issues)
 
 
 @pytest.mark.parametrize(
