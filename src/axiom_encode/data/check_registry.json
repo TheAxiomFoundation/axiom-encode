@@ -1574,6 +1574,18 @@
       "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
     },
     {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Keep the candidate to the removed module, its companion, the new child modules with their companions, and the importers that must name the new paths. Land every other change in its own pull request; then admit the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/split-scope",
+      "requires": "The candidate removes exactly the replaced module and its companion, adds only new modules with their companions at child paths of the replaced module, none of which has an owner on main, and otherwise only modifies modules, companions and program files that exist on main.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_split.py:split_scope",
+      "title": "A reviewed replacement split changes paths outside its scope",
+      "why": "A split deletes signed bytes from main. A change set that removes another file, adds a module outside the replaced section, takes a path that another manifest owns, or changes a manifest or a ledger would land under the replacement's signature without its own review."
+    },
+    {
       "category": "producer-guidance:manifest-binding",
       "cause": "encoder_output",
       "fix": "Inspect the cited manifest and guidance context; regenerate against the reviewed immutable producer and authenticated source after correcting the mismatch.",

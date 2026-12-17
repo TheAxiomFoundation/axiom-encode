@@ -446,6 +446,26 @@ def test_nothing_imports_the_module():
                 "reviewed_replacement_admission"
             )
             text = text.replace(enabled, "")
+        elif path.name == "reviewed_replacement_split.py":
+            # Inactive too. It imports this module only inside ``enabled()``
+            # after its own switch (off on main) has returned False, and
+            # inside ``split_scope`` after ``_require_enabled()`` has refused.
+            from axiom_encode import reviewed_replacement_split as rs
+
+            enabled = inspect.getsource(rs.enabled)
+            assert enabled.index("if not switch_on():") < enabled.index(
+                "reviewed_replacement_admission"
+            )
+            scope = inspect.getsource(rs.split_scope)
+            body = scope.split('"""', 2)[2]
+            assert body.lstrip().startswith("_require_enabled()")
+            text = text.replace(enabled, "").replace(scope, "")
+            assert "import" not in "".join(
+                line
+                for line in text.splitlines()
+                if "reviewed_replacement_admission" in line
+            ), path
+            continue
         elif path.name == "reviewed_replacement_receipt.py":
             assert "import" not in "".join(
                 line

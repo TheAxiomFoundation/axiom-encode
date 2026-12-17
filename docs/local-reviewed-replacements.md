@@ -360,3 +360,65 @@ and the transaction signs one pin-refresh manifest per pinner. A second switch, 
 (4) Turn the receipt switch on (readers), version bump, repin the guard.
 (5) Land the workflow slice, then turn the admission switch on (writer).
 (6) Canary one replacement with a v1 owner, then one with no owner.
+
+## Split scope (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_split.py` holds
+`REPLACEMENT_SPLIT_ENABLED = False`, a constant read at call time. Its one
+entry point, `split_scope`, also needs the admission switch of slices 1–2.
+While either is not exactly `True` it refuses with one fixed error before it
+reads an argument; while this module's own switch is off the admission module
+is not imported. Nothing in
+`src/`, `scripts/` or the workflows calls it. Replacement signing stays
+**not implemented or activated**.
+
+The admission of slices 1–2 knows one shape: one primary modified at its own
+path. A section file that becomes paragraph files is a second shape (design:
+[reviewed-replacement-cross-jurisdiction.md](reviewed-replacement-cross-jurisdiction.md),
+section 11), and the admission refuses it at its first removed file. This
+slice is the scope rule of that shape only. It reads the change set and the
+two Git trees, never file content.
+
+The change set of a split must be exactly:
+
+- the replaced primary, a module of the selector's country (a jurisdiction
+  directory of that country, at least three path parts, no part that starts
+  with a dot), on `main` as a regular 100644 blob, `removed`; its
+  companion `removed` too when it is on `main`. A primary that stays at its
+  path (a thin parent) is an in-place replacement and is refused here;
+- one to 64 new modules (`MAX_SPLIT_UNITS`), each `added` with its companion,
+  each under the directory named after the replaced module
+  (`us/regulations/7-cfr/273/4.yaml` → `us/regulations/7-cfr/273/4/`). A new
+  path that has an owner manifest on `main` in any of the three owner layouts
+  is refused: it is not a new module;
+- dependents: `modified` modules and companions of the selector's country
+  (the same module rule), and `modified` program files under `programs/`, each a regular 100644 blob
+  on `main`. The scope only names them. Its record marks each
+  `proven: false`: a later slice must show that the bytes are exactly the
+  derived edit (the new import paths, and refreshed proof-import pins);
+- at most the derived index `.axiom/index/provisions_to_rules.json`, `added`
+  or `modified`, as the new-module lane permits it.
+
+Refused: a second removal; an addition outside that directory (a sibling
+section, a look-alike prefix such as `273/40.yaml`, another jurisdiction); a
+module without its companion or a companion without its module; a status
+other than `added`, `modified` or `removed` (so every rename); any other
+`.axiom` path (manifests and receipts are written by the signing run, and the
+owner manifests of the removed module stay for the receipt to supersede);
+every top-level file, so also the waiver ledger `known-validation-gaps.yaml`,
+which the transaction computes; more new modules than the bound. The path,
+tree and case-folding rules are those of slices 1–2, applied to every path of
+the split and to the owner paths of the new modules, and the PR file list, the
+comparison and the complete tree delta must agree.
+
+Every refusal is a typed issue of the declared check
+`manifest:reviewed-replacement/split-scope`. Malformed input, a bad path or
+status, a case collision and a disagreeing tree delta each refuse alone; the
+findings about what is removed, added and modified are reported together. The result names the paths (record schema
+`axiom-encode/reviewed-rulespec-replacement-split-scope/v1`,
+`authorizes_signing: false`).
+
+What it does not do: read content, check the source pin or the citation path
+of a new module, resolve the owners of the removed module, compare behaviour,
+run whole-tree validation (which today requires equal unit sets on both
+trees), or write a receipt. Those slices come after it.

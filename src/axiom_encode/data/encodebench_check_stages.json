@@ -90,6 +90,7 @@
     "manifest:reviewed-replacement/pin-refresh": "out_of_encoder",
     "manifest:reviewed-replacement/pin-semantics": "out_of_encoder",
     "manifest:reviewed-replacement/shape": "out_of_encoder",
+    "manifest:reviewed-replacement/split-scope": "out_of_encoder",
     "producer-guidance:manifest-binding": "out_of_encoder",
     "producer-guidance:primary-manifest": "out_of_encoder",
     "proof:operator-support/default-unstated": "stating_text",
