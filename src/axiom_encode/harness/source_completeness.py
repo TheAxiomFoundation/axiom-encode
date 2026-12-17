@@ -45902,7 +45902,17 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-    requirement = _source_exception_effect_requirement(branch.text)
+
+    def satisfies_effect(witness: _ExceptionWitness) -> bool:
+        requirement = _source_exception_effect_requirement(
+            branch.text,
+            output_name=witness.rule_name,
+            selector_name=witness.selector_name,
+        )
+        return _exception_witness_satisfies_requirement(
+            witness, requirement, rule=principal_rules[witness.rule_name]
+        )
+
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -45958,9 +45968,7 @@ def _exception_witnesses_for_branch(
         if (
             context is not None
             and witness.active_value == context.active_value
-            and _exception_witness_satisfies_requirement(
-                witness, requirement, rule=principal_rules[witness.rule_name]
-            )
+            and satisfies_effect(witness)
         ):
             residence_witnesses.add(witness)
     # Recognized but unresolved residence statements cannot escape through a
@@ -46050,11 +46058,7 @@ def _exception_witnesses_for_branch(
                     asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
                 )
             )
-            and _exception_witness_satisfies_requirement(
-                witness,
-                requirement,
-                rule=principal_rules[witness.rule_name],
-            )
+            and satisfies_effect(witness)
         }
     )
 
@@ -46305,19 +46309,29 @@ def _source_qualification_exception_idiom(
     )
 
 
-# "Except as provided in subparagraphs (B) and (C)" and the like, through the
-# next comma. It reserves another provision and states no condition itself.
+# A reservation must end at the citation. A following qualification is
+# part of the exception and must survive along with its "except" cue.
+_REFERENCE_LABEL = r"(?:\([a-z0-9]+\))++"
 _CROSS_REFERENCE_RESERVATION = re.compile(
-    r",?\s*\bexcept\s+as\s+(?:\w+\s+){0,3}?"
+    r"(?:,\s*|\b)except\s+as\s+(?:(?:otherwise|specifically)\s+)?"
     r"(?:provided|specified|described|authorized|permitted|required|prescribed"
-    r"|set\s+(?:forth|out))\b[^,;]*,?",
+    r"|set\s+(?:forth|out))\s+in\s+"
+    rf"(?:(?:sub)?(?:paragraph|section)s?\s+{_REFERENCE_LABEL}"
+    r"(?:(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|through)\s+)"
+    rf"{_REFERENCE_LABEL}(?!\s+(?:if|when)\b))*+"
+    r"|section\s+\d+[a-z]?(?:\s+of\s+this\s+title)?)"
+    r"\s*(?:,|(?=\.?$))",
     flags=re.IGNORECASE,
 )
 # The condition cues that state when a clause holds, as "unless" doesn't.
 _WHEN_CONDITION_CUE = re.compile(r"\b(?:if|when)\b", flags=re.IGNORECASE)
 _PROHIBITION_LANGUAGE = re.compile(
     r"\b(?:must|may|shall)\s+not\b(?!\s+only\b)|\bcannot\b"
-    r"|\bno\s+[^,.;]{1,80}?\s(?:may|must|shall)\b|\bprohibited\b",
+    r"|\bno\s+[^,.;]{1,80}?\s(?:may|must|shall)\b",
+    flags=re.IGNORECASE,
+)
+_PASSIVE_PROHIBITION = re.compile(
+    r"\b(?:is|are|(?:shall|must|will)\s+be)\s+prohibited\b",
     flags=re.IGNORECASE,
 )
 
@@ -46334,7 +46348,57 @@ def _without_cross_reference_reservation(text: str) -> str:
     return remainder if _WHEN_CONDITION_CUE.search(remainder) else text
 
 
-def _source_exception_effect_requirement(text: str) -> str:
+def _isolated_conditional_output(text: str) -> str | None:
+    """Isolate one predicate, declining nested conditions and coordinated clauses."""
+
+    clause = _strip_source_clause_marker(text)
+    clause = re.sub(
+        r"^in the case of [^,.;]+,\s*(?=(?:if|when)\b)", "", clause, flags=re.I
+    )
+    if len(_WHEN_CONDITION_CUE.findall(clause)) != 1 or re.search(
+        r"\b(?:except|unless|but|whereas|although|however)\b|;"
+        r"|,\s*(?:and|or)\s+(?:the|it|they|he|she)\b",
+        clause,
+        re.I,
+    ):
+        return None
+    output = _described_output_clause(clause).strip(" ,.")
+    if not output or re.search(
+        r"[,.;]|\b(?:and|or)\s+(?:[\w-]+\s+){0,4}(?:may|shall|must|cannot|is|are|do)\b",
+        output,
+        re.I,
+    ):
+        return None
+    if re.search(
+        r"\b(?:who|which|that|whom|whose|where|while|yet)\b",
+        re.split(r"\bdo not apply\b", output, maxsplit=1, flags=re.I)[0],
+        re.I,
+    ):
+        return None
+    return output
+
+
+def _predicate_names_output(output: str, name: str) -> bool:
+    """Require the action and its subject matter in the operative clause."""
+
+    tokens = _normalized_selector_name(name).removesuffix("_prohibited").split("_")
+    words = set(re.findall(r"[a-z]+", output.casefold()))
+    concepts = [token for token in tokens if token not in {"new", "of", "the", "a"}]
+    return bool(concepts) and all(
+        token in words
+        or token + "s" in words
+        or (token == "use" and "used" in words)
+        or (
+            token.endswith("ction")
+            and words.intersection({token[:-4] + "e", token[:-3] + "ing"})
+        )
+        for token in concepts
+    )
+
+
+def _source_exception_effect_requirement(
+    text: str, *, output_name: str = "", selector_name: str = ""
+) -> str:
     """Classify the minimum isolated effect expressly required by one clause.
 
     "prohibit" is a prohibition that an "if" or "when" condition turns on. An
@@ -46343,7 +46407,38 @@ def _source_exception_effect_requirement(text: str) -> str:
     has a direction (``_exception_witness_satisfies_requirement``).
     """
 
-    collapsed = _without_cross_reference_reservation(_collapse_text(text))
+    original = _collapse_text(text)
+    collapsed = _without_cross_reference_reservation(original)
+    output = _isolated_conditional_output(collapsed)
+    if not output:
+        return _clause_effect_requirement(original)
+    if re.search(r"\bdo not apply\b", output, re.I):
+        return "exclude"
+    if output_name and not _predicate_names_output(output, output_name):
+        return _clause_effect_requirement(original)
+    # A lifted or negated prohibition has no affirmative passive predicate.
+    passive = _PASSIVE_PROHIBITION.search(output)
+    if not passive and re.search(r"\bprohibited\b", output, re.IGNORECASE):
+        return _clause_effect_requirement(original)
+    if passive or (
+        _PROHIBITION_LANGUAGE.search(output)
+        and not _source_negative_effect_matches(output)
+    ):
+        # "Avoid" can express the complement of the condition. The selector
+        # polarity check does not resolve that paraphrase.
+        if "avoid" in _normalized_selector_name(selector_name).split(
+            "_"
+        ) and not re.search(
+            r"\bavoid(?:s|ed|ing)?\b", _source_exception_condition_text(original), re.I
+        ):
+            return _clause_effect_requirement(original)
+        if output_name and not output_name.casefold().endswith("_prohibited"):
+            return "change"
+        return "prohibit"
+    return _clause_effect_requirement(collapsed)
+
+
+def _clause_effect_requirement(collapsed: str) -> str:
     if _source_has_greater_alternative_condition(collapsed):
         # Selecting the greater amount is an arithmetic condition.  The
         # principal predicate can change in either direction, depending on
@@ -46455,7 +46550,7 @@ def _source_exception_effect_requirement(text: str) -> str:
         r"soweit\s+nicht|"
         r"jedoch\s+nicht|"
         r"shall\s+not\s+apply|"
-        r"do(?:es)?\s+not\s+apply|"
+        r"does\s+not\s+apply|"
         r"not\s+eligible|"
         r"ineligible|"
         r"excluded|"
@@ -46466,10 +46561,6 @@ def _source_exception_effect_requirement(text: str) -> str:
         flags=re.IGNORECASE,
     ):
         return "exclude"
-    if _WHEN_CONDITION_CUE.search(collapsed) and _PROHIBITION_LANGUAGE.search(
-        _described_output_clause(collapsed)
-    ):
-        return "prohibit"
     return "change"
 
 
@@ -46537,7 +46628,7 @@ def _source_positive_effect_matches(text: str) -> tuple[re.Match[str], ...]:
 def _source_negative_effect_matches(text: str) -> tuple[re.Match[str], ...]:
     return tuple(
         re.finditer(
-            r"\b(?:must|shall|will|may|do(?:es)?|is|are)\s+not\s+(?:be\s+)?"
+            r"\b(?:must|shall|will|may|does|is|are)\s+not\s+(?:be\s+)?"
             r"(?:apply|eligible|qualified|allowed|entitled)\b|"
             r"\bnot\s+(?:eligible|qualified|allowed|entitled)\b|"
             r"\b(?:ineligible|excluded|disqualified|unqualified)\b|"
@@ -46563,8 +46654,11 @@ def _source_negative_output_predicate_matches(
             r"\b(?:must|shall|will|is|are)\s+(?:be\s+)?"
             r"(?:classif\w*\s+as|deem\w*(?:\s+as)?|treat\w*(?:\s+as)?)\s+"
             r"(?:an?\s+)?(?:ineligible|excluded|disqualified|unqualified)\b|"
-            r"\b(?:shall|do(?:es)?|is|are|will)\s+not\s+(?:be\s+)?"
+            r"\b(?:shall|does|is|are|will)\s+not\s+(?:be\s+)?"
             r"(?:apply|eligible|qualified|allowed|entitled)\b|"
+            r"^(?:(?!(?:who|whom|whose|which|that|where|whether|for|with|to|"
+            r"when|if|because|and|but|or|under|whereas)\b)\w+\s+){1,8}"
+            r"do\s+not\s+apply\b|"
             r"\bnicht\s+berechtigt\b",
             text,
             flags=re.IGNORECASE,
