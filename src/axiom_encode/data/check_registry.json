@@ -1694,6 +1694,30 @@
       "why": "An unchanged replacement leaves the reviewed problem in the repository."
     },
     {
+      "category": "rulespec:engine-unread-key",
+      "cause": "encoder_output",
+      "fix": "Rename the key to the one the engine reads, or remove it. Put a note, a proof or a tooling flag (for example `private: true`) under the rule's `metadata`; the expected field lists the keys the engine reads in a rule.",
+      "gate": "ci",
+      "id": "rulespec:engine-unread-key/rule",
+      "requires": "Every key of a rule and of a rule version is a key the pinned Axiom rules engine reads, or the rule's `metadata` or `proof` block.",
+      "severity": "important",
+      "site": "axiom_encode/harness/engine_read_keys.py:find_engine_unread_key_issues",
+      "title": "A rule has a key the rules engine does not read",
+      "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
+    },
+    {
+      "category": "rulespec:engine-unread-key",
+      "cause": "encoder_output",
+      "fix": "Rename the key to the one the engine reads, or remove it. A version holds only `effective_from` (alias `from`), `effective_to` (alias `to`), `formula` and `values`. Write the last day a version applies as `effective_to: 'YYYY-MM-DD'`. Put a note or provenance in the rule's `metadata`, not in a version.",
+      "gate": "ci",
+      "id": "rulespec:engine-unread-key/version",
+      "requires": "Every key of a rule and of a rule version is a key the pinned Axiom rules engine reads, or the rule's `metadata` or `proof` block.",
+      "severity": "important",
+      "site": "axiom_encode/harness/engine_read_keys.py:find_engine_unread_key_issues",
+      "title": "A rule version has a key the rules engine does not read",
+      "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
+    },
+    {
       "category": "rulespec:unread-input",
       "cause": "encoder_output",
       "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",

@@ -487,6 +487,37 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## Keys the rules engine does not read
+
+`rulespec:engine-unread-key/rule` and `rulespec:engine-unread-key/version`
+([`engine_read_keys.py`](../src/axiom_encode/harness/engine_read_keys.py),
+CI step) refuse a key of a rule, or of a rule version, that the pinned Axiom
+rules engine does not read. The engine's reader ignores an unknown key at
+these two levels and reports nothing, so a misspelt key compiles and what it
+states is dropped. The case that showed it: the end date of a parameter
+version under `effective_until`. The engine reads `effective_to` (alias `to`),
+so the version had no end.
+
+- The read keys are not kept by hand. `data/engine_rulespec_read_keys.json`
+  is derived from the engine's published `schemas/rulespec-module.v1.schema.json`
+  at the commit of `AXIOM_RULES_ENGINE_REF` in `.github/workflows/ci.yml`. One
+  test compares the snapshot's commit with that pin; a real-engine test derives
+  the snapshot again from the pinned checkout and compares the text. After a
+  pin move, regenerate it:
+  `python -m axiom_encode.harness.engine_read_keys <engine checkout> <commit>`.
+- A version holds only `effective_from` (`from`), `effective_to` (`to`),
+  `formula` and `values`.
+- A rule may also hold `metadata` (the engine documents it as a tooling side
+  channel) and a rule-level `proof` (the encoder's proof readers take it).
+  A tooling flag such as `private` belongs under `metadata`.
+- Not judged: `module` (inert in the engine, and the encoder keeps
+  `proof_validation` and `deferred_outputs` there), the document root, the
+  nested relation and source blocks, and the row keys of `versions[].values`.
+- The check runs on whatever module the CI step validates. A policy
+  repository gets it when it moves its `axiom_encode_ref` pin; a module on its
+  base branch that already holds such a key then needs the key removed or a
+  pending validation fingerprint, as for any tightened check.
+
 ## Publish the registry
 
 - `axiom-encode checks` lists the checks; `axiom-encode checks --json` prints
