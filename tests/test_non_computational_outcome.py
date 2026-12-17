@@ -489,6 +489,314 @@ def test_the_pipeline_reads_the_unit_heading_from_the_bound_release():
     assert corpus_unit_heading("", object()) is None
 
 
+# -- navigation list -----------------------------------------------------------
+#
+# A unit that only points to its sibling units: a pointer lead-in and bulleted
+# titles. The text grammar is one proof; the other is the bound release: every
+# item names a sibling unit's corpus heading.
+
+NAV_MANUAL = "us-zz/manual/agency/chapter/shelter-costs/block-4"
+NAVIGATION = (
+    "See the following for more information on the allowable shelter costs:\n\n"
+    "\u25cf Rent\n\n"
+    "\u25cf Property Taxes\n\n"
+    "\u25cf Fuel and Lights\n\n"
+    "\u25cf Repairs\n\n"
+    "\u25cf Homeowner Insurance (HOI)"
+)
+NAV_SIBLINGS = (
+    "Shelter Costs",
+    "Policy",
+    "Rent",
+    "Property Taxes",
+    "Fuel or Lights",
+    "Repairs and Maintenance",
+    "Homeowner Insurance (HOI)",
+    "Verification",
+)
+
+
+def _nav(source, siblings=NAV_SIBLINGS, citation=NAV_MANUAL):
+    return prove_non_computational(
+        source,
+        corpus_citation_path=citation,
+        unit_heading="Allowable Shelter Cost Types",
+        sibling_headings=siblings,
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        NAVIGATION,
+        NAVIGATION.replace("\u25cf", "\u2022"),
+        NAVIGATION.replace("See the following", "See any of the following").replace(
+            "more information", "additional information"
+        ),
+        # A lead-in with no topic.
+        "See the following for more information:\n\u25cf Rent\n\u25cf Repairs",
+    ],
+)
+def test_a_navigation_list_of_sibling_titles_is_proven(source):
+    proof = _nav(source)
+    assert proof is not None and proof.kind == "navigation_list"
+    assert proof.kind in NON_COMPUTATIONAL_KINDS
+    assert proof.items == len([line for line in source.splitlines() if line][1:])
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        (
+            "an item that states a rule",
+            NAVIGATION.replace("Rent", "Rent is allowable when billed separately"),
+        ),
+        (
+            "an item that states a number",
+            NAVIGATION.replace("Repairs", "Repairs up to 50 dollars"),
+        ),
+        ("an item with an amount", NAVIGATION.replace("Repairs", "Repairs $50")),
+        (
+            "an item that ends a sentence",
+            NAVIGATION.replace("Rent", "Rent is allowed."),
+        ),
+        (
+            "an item that names no sibling unit",
+            NAVIGATION.replace("Repairs", "Firewood"),
+        ),
+        (
+            "a rule sentence after the list",
+            NAVIGATION + "\n\nThe budgetary unit must verify each cost.",
+        ),
+        (
+            "a rule sentence that is not bulleted",
+            NAVIGATION + "\n\nRent",
+        ),
+        (
+            "a list with no pointer lead-in",
+            NAVIGATION.split("\n\n", 1)[1],
+        ),
+        (
+            "a lead-in that states a condition",
+            NAVIGATION.replace(
+                "See the following for more information on the allowable shelter "
+                "costs:",
+                "The following shelter costs are allowable when billed separately:",
+            ),
+        ),
+        (
+            "a lead-in with a number",
+            NAVIGATION.replace("allowable shelter costs", "3 shelter costs"),
+        ),
+        (
+            "one item only",
+            "See the following for more information:\n\n\u25cf Rent",
+        ),
+        (
+            "a lead-in topic that states a condition",
+            NAVIGATION.replace(
+                "the allowable shelter costs",
+                "households that are ineligible when gross income exceeds the limit",
+            ),
+        ),
+        (
+            "a lead-in topic with a date and a year",
+            NAVIGATION.replace("the allowable shelter costs", "01/01/2024 2024"),
+        ),
+        (
+            "a lead-in topic word that no heading has",
+            NAVIGATION.replace("allowable shelter costs", "excluded shelter costs"),
+        ),
+        (
+            "an item from the middle of a sibling heading",
+            NAVIGATION.replace("Repairs", "Maintenance"),
+        ),
+        (
+            "an item that reorders a sibling heading",
+            NAVIGATION.replace("Property Taxes", "Taxes Property"),
+        ),
+        ("a duplicate item", NAVIGATION + "\n\n\u25cf Rent"),
+        (
+            "two items that name the same sibling",
+            NAVIGATION + "\n\n\u25cf Repairs and Maintenance",
+        ),
+        ("an item that ends on a join", NAVIGATION.replace("Rent", "Rent and")),
+        (
+            "a conditional topic that ends on a join",
+            NAVIGATION.replace(
+                "the allowable shelter costs",
+                "households ineligible when gross income exceeds the limit and",
+            ),
+        ),
+        (
+            "a conditional topic that opens with a join",
+            NAVIGATION.replace(
+                "the allowable shelter costs",
+                "or households that must pay rent within ten days",
+            ),
+        ),
+        (
+            "a topic of function words only",
+            NAVIGATION.replace("the allowable shelter costs", "the"),
+        ),
+        ("an item that opens with a join", NAVIGATION.replace("Rent", "or Rent")),
+        (
+            "a second list that states rules",
+            NAVIGATION + "\n\nAny of the following costs are not allowable:\n\n"
+            "\u25cf Late fees paid by the participant",
+        ),
+    ],
+)
+def test_a_navigation_list_with_rule_text_or_a_number_has_no_proof(name, source):
+    assert _nav(source) is None, name
+
+
+def test_a_navigation_list_needs_the_siblings_of_the_bound_release():
+    assert _nav(NAVIGATION, siblings=None) is None
+    assert _nav(NAVIGATION, siblings=()) is None
+    # The unit's own heading or another parent's units prove nothing.
+    assert _nav(NAVIGATION, siblings=("Rent", "Property Taxes")) is None
+    assert _nav(NAVIGATION, citation=FOREIGN) is None
+
+
+def test_an_item_that_is_a_whole_heading_keeps_its_sibling():
+    source = (
+        "See the following for more information:\n\u25cf Rent\n\u25cf Rent Payments"
+    )
+    proof = _nav(source, siblings=("Rent Payments", "Rent Deposits"))
+    assert proof is not None and proof.items == 2
+
+
+def test_siblings_are_loaded_only_for_a_navigation_shape():
+    calls: list[int] = []
+
+    def load():
+        calls.append(1)
+        return NAV_SIBLINGS
+
+    assert _nav("Eligibility\n\nA child is eligible.", siblings=load) is None
+    assert _nav(REFERENCES, siblings=load) is None
+    assert calls == []
+    proof = _nav(NAVIGATION, siblings=load)
+    assert proof is not None and proof.kind == "navigation_list"
+    assert calls == [1]
+
+
+def test_the_bullet_recognizer_reads_a_black_circle():
+    source = REFERENCES.replace("\u2022", "\u25cf")
+    assert "\u25cf" in source
+    proof = _prove(source, MANUAL, REFS_HEADING)
+    assert proof is not None and (proof.kind, proof.items) == ("reference_list", 7)
+
+
+def _nav_analysis(content, source, siblings=NAV_SIBLINGS):
+    return analyze_complete_source_unit(
+        content,
+        source,
+        corpus_citation_path=NAV_MANUAL,
+        test_cases=[],
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        unit_heading="Allowable Shelter Cost Types",
+        sibling_headings=siblings,
+    )
+
+
+def test_gate_accepts_a_navigation_list_as_non_computational():
+    analysis = _nav_analysis(EMPTY, NAVIGATION)
+    assert analysis.issues == ()
+    assert analysis.non_computational is not None
+    assert analysis.non_computational.kind == "navigation_list"
+
+
+@pytest.mark.parametrize(
+    ("source", "siblings", "expected"),
+    [
+        (
+            NAVIGATION.replace("Rent", "Rent is allowable when billed separately"),
+            NAV_SIBLINGS,
+            {CHECK_NON_COMPUTATIONAL_UNPROVEN.id},
+        ),
+        (
+            NAVIGATION.replace("Repairs", "Repairs up to 50 dollars"),
+            NAV_SIBLINGS,
+            {
+                CHECK_NON_COMPUTATIONAL_UNPROVEN.id,
+                "complete-source-unit:numeric-recall/value-unnamed",
+            },
+        ),
+        (NAVIGATION, None, {CHECK_NON_COMPUTATIONAL_UNPROVEN.id}),
+    ],
+)
+def test_gate_refuses_an_empty_claim_for_a_list_that_is_not_navigation(
+    source, siblings, expected
+):
+    analysis = _nav_analysis(EMPTY, source, siblings)
+    assert analysis.non_computational is None
+    assert expected <= _checks(analysis), _checks(analysis)
+
+
+def test_sibling_headings_come_from_the_units_under_the_same_parent(
+    tmp_path, monkeypatch
+):
+    from axiom_encode import corpus_resolver
+    from axiom_encode.harness.non_computational import corpus_sibling_headings
+    from tests.test_corpus_resolver import _release, _write_rows, _write_selector
+
+    version = "2026-01-01-nav"
+    _write_selector(
+        tmp_path,
+        [{"jurisdiction": "us", "document_class": "manual", "version": version}],
+    )
+    parent = "us/manual/agency/chapter/shelter-costs"
+    other = "us/manual/agency/chapter/medical-costs"
+    rows = [
+        {"citation_path": parent, "heading": "Shelter Costs", "body": None},
+        {"citation_path": f"{parent}/block-1", "heading": "Rent", "body": "a"},
+        {"citation_path": f"{parent}/block-2", "heading": "Own unit", "body": "b"},
+        {"citation_path": f"{parent}/block-3", "heading": "Repairs", "body": "c"},
+        # A container sibling: its heading counts, its child does not.
+        {"citation_path": f"{parent}/section-9", "heading": "Utilities", "body": None},
+        {
+            "citation_path": f"{parent}/section-9/block-1",
+            "heading": "Water",
+            "body": "e",
+        },
+        {"citation_path": f"{other}/block-1", "heading": "Dental Care", "body": "d"},
+    ]
+    _write_rows(
+        tmp_path,
+        version,
+        [{"id": f"row-{index}", **row} for index, row in enumerate(rows)],
+        document_class="manual",
+    )
+    release = _release(tmp_path)
+    assert corpus_sibling_headings(f"{parent}/block-2", release) == (
+        "Rent",
+        "Repairs",
+        "Utilities",
+    )
+    assert corpus_sibling_headings(f"{parent}/block-2", None) == ()
+    assert corpus_sibling_headings("", release) == ()
+
+    def unreadable(*args, **kwargs):
+        raise corpus_resolver.CorpusResolutionError("unreadable bucket")
+
+    # No siblings for a document-level or a non-canonical path.
+    assert corpus_sibling_headings("us/manual/agency", release) == ()
+    assert corpus_sibling_headings(f"/{parent}/block-2", release) == ()
+    assert corpus_sibling_headings(f"{parent}//block-2", release) == ()
+
+    monkeypatch.setattr(corpus_resolver, "iter_active_local_corpus_rows", unreadable)
+    assert corpus_sibling_headings(f"{parent}/block-2", release) == ()
+
+
 # -- eval result and encode outcome --------------------------------------------
 
 
@@ -1177,3 +1485,23 @@ def test_rescore_never_keeps_an_unreadable_module_as_a_pass():
         assert rescored_outcome(
             content, BLANK, recorded_pass=True, corpus_citation_path=POLICY
         ) == ("unreadable", None)
+
+
+def test_the_rescore_script_reads_siblings_by_the_gate_rule():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "rescore_empty_modules.py"
+    spec = importlib.util.spec_from_file_location("rescore_empty_modules", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    headings = {
+        "us-zz/manual/agency": {"h": "Agency Manual"},
+        "us-zz/manual/other": {"h": "Other Manual"},
+        "us-zz/manual/agency/chapter": {"h": "Chapter"},
+        f"{NAV_MANUAL.rpartition('/')[0]}/block-1": {"h": "Rent"},
+        NAV_MANUAL: {"h": "Allowable Shelter Cost Types"},
+        f"{NAV_MANUAL.rpartition('/')[0]}/block-9": {"h": "Repairs"},
+    }
+    assert module._sibling_headings(NAV_MANUAL, headings) == ("Rent", "Repairs")
+    # A document-level path has no siblings, as in the gate.
+    assert module._sibling_headings("us-zz/manual/agency", headings) == ()

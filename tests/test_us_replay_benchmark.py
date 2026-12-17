@@ -112,6 +112,14 @@ FLAT_ROMAN_FIXTURE_ALLOWANCE = 3 * 64 * 1024
 # The retained 1396a(xx) diagnostic has its own two-block allowance.
 USC_1396A_XX_FIXTURE = "local-usc-42-1396a-xx-outline-67eb657c"
 USC_1396A_XX_FIXTURE_ALLOWANCE = 2 * 64 * 1024
+# The 7 CFR 273.4(a)(5) leaf-unit diagnostic for the roman run under a leaf
+# paragraph's root has its own one-block allowance.
+LEAF_ROMAN_FIXTURE = "local-273-4-a-5-leaf-roman-20261214"
+LEAF_ROMAN_FIXTURE_ALLOWANCE = 64 * 1024
+# The POMS SI 00520.011 diagnostic for a counterfactual "if" that is no
+# condition has its own one-block allowance; the shared budget is full.
+COUNTERFACTUAL_IF_FIXTURE = "local-poms-si-00520-011-b10-counterfactual-if-20261215"
+COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -120,6 +128,8 @@ MAX_FIXTURE_BYTES = (
     + SCHEDULE_N_FIXTURE_ALLOWANCE
     + FLAT_ROMAN_FIXTURE_ALLOWANCE
     + USC_1396A_XX_FIXTURE_ALLOWANCE
+    + LEAF_ROMAN_FIXTURE_ALLOWANCE
+    + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -362,6 +372,24 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert USC_1396A_XX_FIXTURE_ALLOWANCE == (
         (usc_1396a_xx_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    leaf_roman_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / LEAF_ROMAN_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < leaf_roman_bytes <= LEAF_ROMAN_FIXTURE_ALLOWANCE
+    assert LEAF_ROMAN_FIXTURE_ALLOWANCE == (
+        (leaf_roman_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    counterfactual_if_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / COUNTERFACTUAL_IF_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < counterfactual_if_bytes <= COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
+    assert COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE == (
+        (counterfactual_if_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -370,6 +398,8 @@ def test_fixtures_carry_provenance_and_stay_small():
         - schedule_n_bytes
         - flat_roman_bytes
         - usc_1396a_xx_bytes
+        - leaf_roman_bytes
+        - counterfactual_if_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 

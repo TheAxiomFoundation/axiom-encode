@@ -1,0 +1,126 @@
+format: rulespec/v1
+module:
+  summary: |-
+    (5) An individual who is:
+    An alien who has been subjected to a severe form of trafficking in persons and who is certified by the Department of Health and Human Services, to the same extent as an alien who is admitted to the United States as a refugee under Section 207 of the INA;
+  source_verification:
+    corpus_citation_path: us/regulation/7/273/4/a/5
+    source_sha256: ab378fb7c077cb6e9b95ea83ac2ae69c18a6f9d307aece56d2782e8811c7a687
+  proof_validation:
+    required: true
+inputs:
+  - name: is_alien_subject_to_severe_trafficking
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: certified_by_hhs
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: is_under_age_eighteen
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: related_victim_subject_to_severe_trafficking
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: related_victim_is_under_age_twenty_one
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: related_victim_is_age_twenty_one_or_older
+    entity: Person
+    dtype: Boolean
+    period: Month
+  - name: relationship_to_same_victim
+    entity: Person
+    dtype: String
+    period: Month
+  - name: received_derivative_t_visa
+    entity: Person
+    dtype: Boolean
+    period: Month
+rules:
+  - name: certified_trafficked_alien_refugee_treatment
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Month
+    source: us/regulation/7/273/4/a/5(i)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us/regulation/7/273/4/a/5
+              excerpt: "(i) An alien who has been subjected to a severe form of trafficking in persons and who is certified by the Department of Health and Human Services, to the same extent as an alien who is admitted to the United States as a refugee under Section 207 of the INA; or"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          is_alien_subject_to_severe_trafficking and certified_by_hhs
+  - name: minor_trafficked_alien_refugee_treatment
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Month
+    source: us/regulation/7/273/4/a/5(ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us/regulation/7/273/4/a/5
+              excerpt: "(ii) An alien who has been subjected to a severe form of trafficking in persons and who is under the age of 18, to the same extent as an alien who is admitted to the United States as a refugee under Section 207 of the INA;"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          is_alien_subject_to_severe_trafficking and is_under_age_eighteen
+  - name: younger_victim_relative_refugee_treatment
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Month
+    source: us/regulation/7/273/4/a/5(iii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us/regulation/7/273/4/a/5
+              excerpt: "(iii) The spouse, child, parent or unmarried minor sibling of a victim of a severe form of trafficking in persons under 21 years of age, and who has received a derivative T visa, to the same extent as an alien who is admitted to the United States as a refugee under Section 207 of the INA; or"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          related_victim_subject_to_severe_trafficking
+          and related_victim_is_under_age_twenty_one
+          and received_derivative_t_visa
+          and (relationship_to_same_victim == "spouse"
+            or relationship_to_same_victim == "child"
+            or relationship_to_same_victim == "parent"
+            or relationship_to_same_victim == "unmarried_minor_sibling")
+  - name: adult_victim_relative_refugee_treatment
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Month
+    source: us/regulation/7/273/4/a/5(iv)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us/regulation/7/273/4/a/5
+              excerpt: "(iv) The spouse or child of a victim of a severe form of trafficking in persons 21 years of age or older, and who has received a derivative T visa, to the same extent as an alien who is admitted to the United States as a refugee under Section 207 of the INA; or"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          related_victim_subject_to_severe_trafficking
+          and related_victim_is_age_twenty_one_or_older
+          and received_derivative_t_visa
+          and (relationship_to_same_victim == "spouse"
+            or relationship_to_same_victim == "child")
