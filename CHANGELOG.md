@@ -1,3 +1,9 @@
+## 0.2.2453
+
+- Add a unit classification record for every unit of a document (#2595)
+- Guard carry: admit an attestation to a proven earlier release of the pin line (loosens a guard) (#2598)
+- Add validation-waivers restate: text-only fingerprint restates with a hash-equality proof (#2597)
+
 ## 0.2.2452
 
 - Read import credit from the engine's top-level import list (to main; replaces #2361) (#2592)
