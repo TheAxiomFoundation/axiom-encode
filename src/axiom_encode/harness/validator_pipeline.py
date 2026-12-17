@@ -25215,12 +25215,6 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
-# The person nouns that can open a person sentence: those the person-scope
-# pattern reads, and "residents" and "children".
-_SOURCE_PERSON_HEAD_NOUN = (
-    r"members?|individuals?|persons?|residents?|children|child|claimants?|"
-    r"applicants?|recipients?|participants?|clients?|aliens?"
-)
 # The start of a sentence: the start of the text, or after a sentence end or
 # a blank line; then an optional determiner.
 _SOURCE_SENTENCE_OPENING = (
@@ -25242,31 +25236,6 @@ _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
 )
 _HOUSEHOLD_UNIT_WORD_PATTERN = re.compile(
     r"\b(?:households?|budgetary\s+units?)\b", flags=re.IGNORECASE
-)
-# A cited section with its title, at the end of a person sentence:
-# "Residents of care homes, as defined in 12 ABC 361.240: Ineligible
-# Households." The title names the cited section, not a subject. The form has
-# four parts, and each is required:
-# - the sentence opens with a person head noun, and no sentence punctuation
-#   or line break stands between that noun and the citation;
-# - the citation has a label of a closed list (a code abbreviation "CMR",
-#   "CFR", "USC", "U.S.C."; "Section", "Sec."; "§") directly before a number
-#   of two groups ("361.240", "12-40", with optional "(b)"). A number without
-#   a label, and a date or a version of three groups, is no citation;
-# - a colon, then a title of two or more capitalized words on the same line
-#   (lower-case connectives may stand between them);
-# - the title ends the sentence: a full stop, a semicolon, a comma, a closing
-#   parenthesis or the end of the text follows it. A title with more words
-#   after it can be the subject of a clause, so it is read as text.
-_CITED_SECTION_TITLE_PATTERN = re.compile(
-    _SOURCE_SENTENCE_OPENING + rf"(?i:{_SOURCE_PERSON_HEAD_NOUN})\b[^.;:!?\n]*?[ \t]"
-    r"(?:C\.?M\.?R\.?|C\.?F\.?R\.?|U\.?S\.?C\.?|Section|Sec\.|§{1,2})[ \t]*"
-    r"\d+[A-Za-z]?[.\-‐‑–]\d+[A-Za-z]?(?:\(\w{1,4}\))*"
-    r"[ \t]?:[ \t]+"
-    r"(?P<title>[A-Z][\w'’-]*"
-    r"(?:[ \t]+(?:(?:of|and|or|the|for|in|to|on|with|a|an)[ \t]+){0,3}"
-    r"[A-Z][\w'’-]*)+)"
-    r"(?=[ \t]*(?:[.;,)]|\Z))"
 )
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
@@ -25476,11 +25445,6 @@ def _classify_source_scope(text: str) -> str | None:
         return None
     if person_scoped == unit_scoped:
         return None
-    if not person_scoped and not _unit_scope_outside_cited_section_titles(
-        classification_text
-    ):
-        # The only unit noun stands in the title of a cited section.
-        return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
 
 
@@ -25495,26 +25459,6 @@ def _person_noun_qualified_by_unit_opens_first_unit_sentence(text: str) -> bool:
         return False
     first_unit = _HOUSEHOLD_UNIT_WORD_PATTERN.search(text)
     return first_unit is not None and first_unit.start() == match.start("unit")
-
-
-def _unit_scope_outside_cited_section_titles(classification_text: str) -> bool:
-    """Whether the unit scope still reads with cited section titles blanked.
-
-    Only the title span is blanked, and only a unit reading can be withdrawn.
-    The person and mixed readings come from the unmasked text, so this cannot
-    turn a text person-scoped.
-    """
-    characters = list(classification_text)
-    for match in _CITED_SECTION_TITLE_PATTERN.finditer(classification_text):
-        start, end = match.span("title")
-        characters[start:end] = " " * (end - start)
-    masked = "".join(characters)
-    if masked == classification_text:
-        return True
-    return (
-        _UNIT_SCOPE_SOURCE_PATTERN.search(masked) is not None
-        or _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(masked) is not None
-    )
 
 
 def _classify_source_unit_entity(text: str) -> str | None:

@@ -1,13 +1,10 @@
-"""Two readings the plural unit nouns must not take (#2620).
+"""A person noun qualified by the unit is no unit subject (#2620, case 2).
 
-1. A unit noun inside the title of a cited section that ends a person
-   sentence ("Residents of care homes ... as defined in Section 12.40:
-   Household Income Test.") names that section, not a subject.
-2. A person noun that opens the first sentence that names the unit and is
-   qualified by it ("Participants in households with income ...") is mixed
-   for the person nouns the check reads, not only for the member nouns.
+A person noun that opens the first sentence that names the unit and is
+qualified by it ("Participants in households with income ...") is mixed for
+the person nouns the check reads, not only for the member nouns.
 
-Each kept case below is a unit sentence that the two rules must not release.
+Each kept case below is a unit sentence that must not be released.
 All source text here is synthetic.
 """
 
@@ -61,47 +58,15 @@ CITED_TITLE = (
 )
 
 
+# Case 1 of #2620 (a unit noun in a cited section title) is not fixed: a safe
+# structural form releases nothing on real data. These sentences guard a
+# future attempt; each must stay unit-scoped.
 @pytest.mark.parametrize(
     "text",
     [
         CITED_TITLE,
-        # The labels of the closed list, and a space before the colon.
         CITED_TITLE.replace("Section 12.40:", "12 CMR 361.240 :"),
-        CITED_TITLE.replace("Section 12.40:", "7 CFR 273.9:"),
-        CITED_TITLE.replace("Section 12.40:", "7 U.S.C. 2014-1:"),
-        CITED_TITLE.replace("Section 12.40:", "7 USC 2014-1:"),
-        CITED_TITLE.replace("Section 12.40:", "Sec. 12.40:"),
-        CITED_TITLE.replace("Section 12.40:", "§ 12-40(b):"),
-        # A determiner before the person noun, and a connective in the title.
-        "All " + CITED_TITLE[0].lower() + CITED_TITLE[1:],
-        CITED_TITLE.replace("Household Income Test", "Income of Eligible Households"),
-        # The title ends the sentence at a comma, a semicolon, a closing
-        # parenthesis or the end of the text.
-        CITED_TITLE.replace("Test.", "Test, may take part."),
-        CITED_TITLE.replace("Test.", "Test; they may take part."),
-        CITED_TITLE.replace("as defined in", "(as defined in").replace(
-            "Test.", "Test)."
-        ),
         CITED_TITLE.replace("Test.", "Test"),
-        # The person sentence is the second sentence of the text.
-        "This part states who may take part. " + CITED_TITLE,
-    ],
-)
-def test_unit_noun_in_a_cited_title_that_ends_a_person_sentence_is_no_subject(text):
-    assert v._classify_source_scope(text) is None
-    assert not refused(text)
-
-
-def test_same_sentence_without_the_title_reads_the_same():
-    assert (
-        v._classify_source_scope(CITED_TITLE.replace(": Household Income Test", ""))
-        is None
-    )
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
         # (a) The sentence opens with no person noun.
         CITED_TITLE.replace("Residents of shared care homes", "They"),
         CITED_TITLE.replace("Residents of shared care homes", "The units"),
@@ -155,16 +120,6 @@ def test_unit_sentence_near_a_number_or_a_title_stays_unit(text):
     assert v._classify_source_scope(text) == "unit"
     assert v._classify_source_unit_entity(text) == "household"
     assert refused(text)
-
-
-def test_cited_title_without_a_unit_noun_keeps_a_person_reading():
-    # Only a unit reading can be withdrawn; a person sentence stays person.
-    text = (
-        "Each participant who lives in a home is ineligible, as defined in "
-        "Section 12.40: Group Living Arrangements."
-    )
-    assert v._classify_source_scope(text) == "person"
-    assert refused(text, "Household")
 
 
 @pytest.mark.parametrize(
