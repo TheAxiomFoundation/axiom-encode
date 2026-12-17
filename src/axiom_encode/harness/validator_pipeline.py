@@ -25215,27 +25215,25 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
-# The start of a sentence: the start of the text, or after a sentence end or
-# a blank line; then an optional determiner.
-_SOURCE_SENTENCE_OPENING = (
-    r"(?:\A|(?<=[.;!?])[ \t]+|\n[ \t]*\n)[ \t]*(?:(?i:all|each|every|the|any)[ \t]+)?"
-)
-# A person noun that opens a sentence and is qualified by the unit:
+# A person noun that opens the text and is qualified by the unit:
 # "Participants in households with income ...", "Applicants in households
 # that ...". The unit word is a noun there only when a qualifying
 # continuation follows it; "Recipients of household benefits" names benefits.
 # The member nouns of `_HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN` keep their own,
 # older form there.
 _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
-    _SOURCE_SENTENCE_OPENING
-    + r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
+    r"\A[ \t]*(?:(?:all|each|every|the|any)[ \t]+)?"
+    r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
     r"[ \t]+(?:of|in)[ \t]+(?:(?:a|the|such|those|these)[ \t]+)?"
-    r"(?P<unit>households?|budgetary[ \t]+units?)[ \t]+"
+    r"(?:households?|budgetary[ \t]+units?)[ \t]+"
     r"(?:with|whose|that|who|which|in[ \t]+which|where)\b",
     flags=re.IGNORECASE,
 )
-_HOUSEHOLD_UNIT_WORD_PATTERN = re.compile(
-    r"\b(?:households?|budgetary\s+units?)\b", flags=re.IGNORECASE
+# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural.
+_ANY_UNIT_NOUN_PATTERN = re.compile(
+    r"\b(?:households?|famil(?:y|ies)|"
+    r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
+    flags=re.IGNORECASE,
 )
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
@@ -25441,24 +25439,22 @@ def _classify_source_scope(text: str) -> str | None:
     )
     if _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN.search(classification_text):
         return None
-    if _person_noun_qualified_by_unit_opens_first_unit_sentence(classification_text):
+    if _person_noun_qualified_by_only_unit_noun_opens_text(classification_text):
         return None
     if person_scoped == unit_scoped:
         return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
 
 
-def _person_noun_qualified_by_unit_opens_first_unit_sentence(text: str) -> bool:
-    """Whether the first mention of the unit qualifies a sentence's person subject.
+def _person_noun_qualified_by_only_unit_noun_opens_text(text: str) -> bool:
+    """Whether the text opens with a person noun that its only unit noun qualifies.
 
-    A unit named earlier in the text keeps its reading: a later person
-    sentence about its members does not make the whole text mixed here.
+    A second unit noun anywhere in the text can be a subject of its own, so
+    the text keeps its reading then.
     """
-    match = _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text)
-    if match is None:
+    if _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text) is None:
         return False
-    first_unit = _HOUSEHOLD_UNIT_WORD_PATTERN.search(text)
-    return first_unit is not None and first_unit.start() == match.start("unit")
+    return len(_ANY_UNIT_NOUN_PATTERN.findall(text)) == 1
 
 
 def _classify_source_unit_entity(text: str) -> str | None:

@@ -1,7 +1,6 @@
 """A person noun qualified by the unit is no unit subject (#2620, case 2).
 
-A person noun that opens the first sentence that names the unit and is
-qualified by it ("Participants in households with income ...") is mixed for
+A person noun that opens the text and is qualified by its only unit noun ("Participants in households with income ...") is mixed for
 the person nouns the check reads, not only for the member nouns.
 
 Each kept case below is a unit sentence that must not be released.
@@ -141,11 +140,7 @@ def test_person_noun_qualified_by_the_unit_is_mixed(noun, rest):
     assert v._classify_source_scope(text) is None
     assert not refused(text)
     assert not refused(text, "Household")
-    # Also as the first sentence that names the unit, after another sentence.
-    assert (
-        v._classify_source_scope(f"This part states the income test. All {text}")
-        is None
-    )
+    assert v._classify_source_scope(f"All {text[0].lower()}{text[1:]}") is None
 
 
 @pytest.mark.parametrize(
@@ -161,6 +156,29 @@ def test_person_noun_qualified_by_the_unit_is_mixed(noun, rest):
         "below the limit are eligible.",
         "Participants in the household. The household is eligible if its "
         "income is below the standard.",
+        # The person noun does not open the first sentence of the text.
+        "This part states the income test. Participants in households with "
+        "income below the limit are eligible.",
+        "It is eligible when income is below the limit. Participants in "
+        "households that are eligible must register.",
+        # Another unit noun stands in the text, of any kind, before or after.
+        "The assistance unit is eligible if income is below the standard. "
+        "Participants in households that exceed the standard are ineligible.",
+        "The SNAP unit must meet the income test. Clients in households with "
+        "elderly members are exempt.",
+        "The tax unit must meet the income test. Clients in households with "
+        "elderly members are exempt.",
+        "Participants in households with income below the limit and "
+        "households with resources below the limit are eligible.",
+        "Participants in households with income below the limit are eligible "
+        "if the assistance unit meets the resource test.",
+        "Participants in households with income below the limit are eligible "
+        "if the Family meets the resource test.",
+        "Participants in Households With Elderly Members\nThe household is "
+        "eligible if its income is below the limit.",
+        # No qualifying continuation after the only unit word.
+        "Recipients of household benefits must meet the income eligibility test.",
+        "Participants in households are eligible if income is below the limit.",
         # The unit is named before the person sentence.
         "Households with income below the limit are eligible. Participants in "
         "the household that get the benefit must register for work.",
