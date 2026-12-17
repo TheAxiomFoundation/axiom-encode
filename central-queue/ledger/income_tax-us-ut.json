@@ -4,13 +4,19 @@
  "units": {
   "us-ut/statute/59-10-1044": {
    "attempts": 0,
-   "closed_lease_id": "income_tax-us-ut:2ffa6f3b952e4ad2a7769472fce57e0f",
+   "claimed_at": "2026-12-17T15:23:31Z",
+   "encoder_version": "0.2.2453",
+   "heartbeat_at": "2026-12-17T15:23:31Z",
+   "lease_expires_at": "2026-12-17T15:53:31Z",
+   "lease_id": "income_tax-us-ut:56c0e7c9e42040eeaa8f2b7aaf35c5e8",
+   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "state": "ready",
-   "updated_at": "2026-12-17T15:23:08Z"
+   "request_id": "tax-mac-20261217T152329Z-b001-00",
+   "state": "reserved",
+   "updated_at": "2026-12-17T15:23:31Z"
   }
  }
 }
