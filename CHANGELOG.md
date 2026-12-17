@@ -1,3 +1,7 @@
+## 0.2.2455
+
+- cli.py split, slice 1: move the session and transcript-sync handlers to encoder_cli.py (pure move) (#2605)
+
 ## 0.2.2454
 
 - Wait once for the stated reset of the anonymous rate limit, then read the admission again (contains #2369) (#2392)
