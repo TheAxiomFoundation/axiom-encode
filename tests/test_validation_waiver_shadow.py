@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -1448,3 +1449,129 @@ def test_a_keyboard_interrupt_still_stops_the_audit(tmp_path, monkeypatch):
 
     with pytest.raises(KeyboardInterrupt):
         cli._validation_waiver_incremental_shadow(args, full_report=None)
+
+
+def _gone(pid: int, seconds: float = 10.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
+    return False
+
+
+@needs_fork
+def test_a_child_that_closes_its_pipe_and_stays_alive_cannot_hold_the_audit(
+    tmp_path,
+):
+    # Known-bad: the end of the pipe was read as the end of the child, and
+    # the wait for the child then had no limit.
+    marker = tmp_path / "child"
+
+    def select():
+        marker.write_text(str(os.getpid()))
+        os.closerange(3, 4096)
+        while True:
+            time.sleep(0.05)
+
+    started = time.monotonic()
+    selection, error = cli._waiver_shadow_selection(select, 3)
+    elapsed = time.monotonic() - started
+
+    assert (selection, error) == (
+        None,
+        "incremental selection ended without a result",
+    )
+    assert elapsed < 3
+    assert _gone(int(marker.read_text()))
+
+
+@needs_fork
+@pytest.mark.parametrize("ends", ["at the deadline", "with a result"])
+def test_a_program_the_selection_started_does_not_outlive_it(tmp_path, ends):
+    marker = tmp_path / "grandchild"
+
+    def select():
+        started = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-c", "import time; time.sleep(600)"]
+        )
+        marker.write_text(str(started.pid))
+        while ends == "at the deadline":
+            time.sleep(0.05)
+        return _scope()
+
+    selection, error = cli._waiver_shadow_selection(select, 2)
+
+    if ends == "with a result":
+        assert error is None and selection is not None
+    else:
+        assert selection is None and "exceeded the deadline" in error
+    assert _gone(int(marker.read_text()))
+
+
+@needs_fork
+def test_the_selection_stops_itself_when_the_audit_is_killed(tmp_path):
+    # The audit process is killed while the selection runs. Nothing is left
+    # to stop the child, so the child's own alarm stops it and its group.
+    markers = tmp_path / "pids"
+    script = tmp_path / "audit.py"
+    script.write_text(
+        "import os, subprocess, sys, time\n"
+        "from axiom_encode import cli\n"
+        "cli._WAIVER_SHADOW_SELF_STOP_SECONDS = 1\n"
+        "def select():\n"
+        "    started = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+        f"    open({str(markers)!r}, 'w').write(f'{{os.getpid()}} {{started.pid}}')\n"
+        "    while True:\n"
+        "        time.sleep(0.05)\n"
+        "cli._waiver_shadow_selection(select, 1)\n"
+    )
+    audit = subprocess.Popen([sys.executable, str(script)])  # noqa: S603
+    try:
+        end = time.monotonic() + 30
+        while not (markers.exists() and len(markers.read_text().split()) == 2):
+            assert time.monotonic() < end, "the selection did not start"
+            time.sleep(0.05)
+        audit.kill()
+    finally:
+        audit.wait(timeout=30)
+    child, grandchild = (int(item) for item in markers.read_text().split())
+
+    assert _gone(child) and _gone(grandchild)
+
+
+@needs_fork
+def test_a_result_over_the_size_limit_is_refused(monkeypatch):
+    monkeypatch.setattr(cli, "_WAIVER_SHADOW_RESULT_BYTES_LIMIT", 1000)
+
+    def select():
+        return _scope(f"us/{n}.yaml" for n in range(500))
+
+    assert cli._waiver_shadow_selection(select, 30) == (
+        None,
+        "incremental selection result was too large and was stopped",
+    )
+
+
+@needs_fork
+def test_buffered_output_is_not_written_twice_by_the_child(tmp_path):
+    script = tmp_path / "audit.py"
+    script.write_text(
+        "import sys\n"
+        "from axiom_encode import cli\n"
+        "from axiom_encode.validation_waiver_scope import WaiverAuditScope\n"
+        "sys.stdout.write('once')\n"
+        "def select():\n"
+        "    sys.stdout.flush()\n"
+        "    return WaiverAuditScope('full', (), {}, 'reason')\n"
+        "cli._waiver_shadow_selection(select, 30)\n"
+    )
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, str(script)], capture_output=True, text=True, check=True
+    )
+
+    assert result.stdout == "once"

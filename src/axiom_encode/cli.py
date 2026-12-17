@@ -6760,6 +6760,11 @@ def _validation_waiver_shadow_binding(args) -> dict[str, Any]:
 
 _WAIVER_SHADOW_DEADLINE_SECONDS = 120.0
 _WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS = 600.0
+# A selection result is a list of ledger paths. More than this is not one.
+_WAIVER_SHADOW_RESULT_BYTES_LIMIT = 16 * 1024 * 1024
+# The child stops itself this long after the deadline when its parent did
+# not stop it (the audit process itself was killed).
+_WAIVER_SHADOW_SELF_STOP_SECONDS = 5
 
 
 def _waiver_shadow_deadline(args) -> float:
@@ -6786,6 +6791,13 @@ def _waiver_shadow_selection(
     child that is still running at the deadline is killed. Returns the
     selection, or the reason there is none. Without ``os.fork`` the
     selection runs in this process and only an ``Exception`` is contained.
+
+    The child is the leader of its own process group. The parent kills the
+    whole group before it waits, in every case, so a child that closed its
+    pipe and stayed alive, and a program the child started, do not outlive
+    the selection and cannot hold the parent. The child also sets an alarm
+    for itself that kills its group shortly after the deadline, for the case
+    that the audit process is killed first.
     """
 
     def run() -> dict[str, Any]:
@@ -6800,6 +6812,10 @@ def _waiver_shadow_selection(
             return run(), None
         except Exception as error:
             return None, f"{type(error).__name__}: {error}"
+    for stream in (sys.stdout, sys.stderr):
+        # Buffered text must not be written a second time by the child.
+        with contextlib.suppress(Exception):
+            stream.flush()
     read_fd, write_fd = os.pipe()
     with warnings.catch_warnings():
         # The audit's worker pool can leave threads. A child that stops on a
@@ -6811,6 +6827,16 @@ def _waiver_shadow_selection(
         # nothing may be written to the parent's streams.
         code = 1
         try:
+            with contextlib.suppress(OSError):
+                os.setsid()
+
+            def stop_group(_signal: int, _frame: object) -> None:
+                with contextlib.suppress(OSError):
+                    os.killpg(os.getpgrp(), signal.SIGKILL)
+                os._exit(1)
+
+            signal.signal(signal.SIGALRM, stop_group)
+            signal.alarm(math.ceil(deadline) + _WAIVER_SHADOW_SELF_STOP_SECONDS)
             os.close(read_fd)
             try:
                 message: dict[str, Any] = {"selection": run()}
@@ -6823,7 +6849,12 @@ def _waiver_shadow_selection(
         finally:
             os._exit(code)
     os.close(write_fd)
+    with contextlib.suppress(OSError):
+        # The same group whichever process is scheduled first.
+        os.setpgid(pid, pid)
     chunks: list[bytes] = []
+    received = 0
+    oversized = False
     timed_out = False
     end = time.monotonic() + deadline
     try:
@@ -6839,14 +6870,23 @@ def _waiver_shadow_selection(
             chunk = os.read(read_fd, 1 << 16)
             if not chunk:
                 break
+            received += len(chunk)
+            if received > _WAIVER_SHADOW_RESULT_BYTES_LIMIT:
+                oversized = True
+                break
             chunks.append(chunk)
     finally:
         os.close(read_fd)
-        if timed_out:
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL)
+        # Always, also after a complete result: the end of the pipe does not
+        # show that the child or a program it started has ended.
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
         with contextlib.suppress(OSError):
             os.waitpid(pid, 0)
+    if oversized:
+        return None, "incremental selection result was too large and was stopped"
     if timed_out:
         return None, (
             f"incremental selection exceeded the deadline of {deadline:g} s "
