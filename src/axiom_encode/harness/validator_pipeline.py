@@ -211,6 +211,7 @@ from .dependency_stubs import (
     validate_rulespec_context_file,
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
+from .engine_read_keys import find_engine_unread_key_issues
 from .eval_evidence import scrub_attestation_signing_keys
 from .importer_interface import (
     ImporterInterface,
@@ -25215,6 +25216,30 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A person noun that opens a one-sentence text and is qualified by the unit:
+# "Participants in households with income ...", "Applicants in households
+# that ...". The unit word is a noun there only when a qualifying
+# continuation follows it; "Recipients of household benefits" names benefits.
+# The member nouns of `_HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN` keep their own,
+# older form there.
+_PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
+    r"\A[ \t]*(?:(?:all|each|every|the|any)[ \t]+)?"
+    r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
+    r"[ \t]+(?:of|in)[ \t]+(?:(?:a|the|such|those|these)[ \t]+)?"
+    r"(?:households?|budgetary[ \t]+units?)[ \t]+"
+    r"(?:with|whose|that|who|which|in[ \t]+which|where)\b"
+    # The text is one sentence on one line: a second sentence can name the
+    # unit by another word ("the group", "it").
+    r"[^.;:!?\n]*\.?[ \t]*\Z",
+    flags=re.IGNORECASE,
+)
+# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural,
+# and the taxpayer that `_TAXPAYER_TAX_UNIT_SOURCE_PATTERN` reads as a tax unit.
+_ANY_UNIT_NOUN_PATTERN = re.compile(
+    r"\b(?:households?|famil(?:y|ies)|taxpayers?|"
+    r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
+    flags=re.IGNORECASE,
+)
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -25419,9 +25444,22 @@ def _classify_source_scope(text: str) -> str | None:
     )
     if _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN.search(classification_text):
         return None
+    if _person_noun_qualified_by_only_unit_noun_opens_text(classification_text):
+        return None
     if person_scoped == unit_scoped:
         return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
+
+
+def _person_noun_qualified_by_only_unit_noun_opens_text(text: str) -> bool:
+    """Whether the text opens with a person noun that its only unit noun qualifies.
+
+    A second unit noun anywhere in the text can be a subject of its own, so
+    the text keeps its reading then.
+    """
+    if _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text) is None:
+        return False
+    return len(_ANY_UNIT_NOUN_PATTERN.findall(text)) == 1
 
 
 def _classify_source_unit_entity(text: str) -> str | None:
@@ -41887,6 +41925,11 @@ class ValidatorPipeline:
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
         issues.extend(find_interval_table_reencoding_issues(content))
+        issues.extend(
+            find_engine_unread_key_issues(
+                content, module=self._compile_issue_module(rules_file)
+            )
+        )
         issues.extend(self._check_embedded_scalar_literals(rules_file))
 
         tmpdir_cm = tempfile.TemporaryDirectory()

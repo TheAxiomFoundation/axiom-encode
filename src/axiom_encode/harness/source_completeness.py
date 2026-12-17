@@ -20968,6 +20968,48 @@ def _us_manual_page_role_spans(
 #    where the cue is `in`, `see`, `under`, `pursuant to`, `per` or `in
 #    accordance with`, S is the page path's own section and X is one capital
 #    letter.
+# 8. Section page of a US manual: the first line of the text names the page's
+#    section, `<CAPITAL WORDS> MANUAL – SECTION <S>` or `... MANUAL – SECTIONS
+#    <A> TO <B>` (A and B whole hundreds; the blanks around the dash may be
+#    lost). The line proves which section numbers belong to the page: for
+#    `SECTION <S>` the numbers of shape 2's family, for `SECTIONS <A> TO <B>`
+#    the three-digit numbers from A to B + 99. On such a page:
+#    a. Header entries. The rest of the first line is read as entries
+#       `[<n>B]<N> <Title>` when shape 2 does not read it: a title may also
+#       hold a dash that stands alone (`Income – Summary`), a parenthesised
+#       initialism (`(Q.A.)`) and one digit after `Step` or `Process`
+#       (`Step 2 - Gross Income Eligibility`). Every entry must be in the
+#       page's family and every title a name; otherwise nothing is released.
+#    b. Stamped heading. `<N> <Title> <PROG> Manual <M>/<D>/<Y>` (shape 1,
+#       with a title as in a., a number with an optional `.d` or `.dd` part,
+#       and `Manual` or `MANUAL`) that is on one line and opens that line,
+#       when N is in the page's family and PROG is the page's program: the
+#       first word of the manual name of the first line, or, when that name
+#       is one glued word, its opening when the letters after it are a word
+#       that the page writes (`SNAPCERTIFICATION` on a page that says
+#       `certification`; a name of several words is never split). The page's
+#       outline must prove the heading in one of two ways:
+#       - an entry of a. or shape 2, or a PDF bookmark token, names N itself,
+#         and the heading's title opens with that entry's title (a heading
+#         with another title keeps its demand);
+#       - nothing names N, and an entry of the first line is the section one
+#         level above N (`5410` for `5411`, `5400` for `5410`, `981` for
+#         `981.1`).
+#       A heading that the outline neither names nor has under an entry keeps
+#       its demand, as does one after other text on its line, and one whose
+#       stamp is on another line.
+#    c. Heading copy. A whole line `<N> <Title>` that stands alone (the line
+#       before it ends a sentence, or is the first line, or is itself such a
+#       line) when N and the title are an entry of a. or shape 2, or the
+#       number and title of a heading of b. on the same page.
+#    d. Section range. `<PROG> <N> - <M>` (hyphen or en dash, blanks
+#       optional): M when PROG is the program of the page (the first word of
+#       the manual name, or the program of a revision stamp on the page, as
+#       in b.), N and M are both in the page's own family and in one block of
+#       it (the same leading digits: the first digit of a three- or four-digit
+#       number, the first two of a five-digit number) and M is greater than
+#       N. A range of another section's numbers keeps its demand. The
+#       tokenizer already reads `<PROG> <N>` as a reference.
 # ---------------------------------------------------------------------------
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
@@ -21207,6 +21249,293 @@ def _us_manual_section_heading_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+# Shape 8 (see the rules above): the section page of a US manual.
+_US_MANUAL_PAGE_SECTION_LINE = re.compile(
+    r"[ \t]*+(?P<name>[A-Z][A-Z]+(?:[ \t]++[A-Z][A-Z]+)*)[ \t]++MANUAL[ \t]*+"
+    r"[–—-][ \t]*+(?:SECTION[ \t]++(?P<section>[1-9][0-9]{3,4})|"
+    r"SECTIONS[ \t]++(?P<low>[1-9]00)[ \t]++TO[ \t]++(?P<high>[1-9]00))"
+    r"(?![0-9A-Za-z.,])(?P<entries>[^\r\n]*+)"
+)
+_US_MANUAL_PAGE_TITLE_WORD = r"[A-Za-z&(][A-Za-z'’&/(),-]*"
+_US_MANUAL_PAGE_TITLE_EXTRA = (
+    rf"(?:{_US_MANUAL_PAGE_TITLE_WORD}|[–—-]|\((?:[A-Z]\.){{2,4}}\)"
+    r"|(?:(?<=Step[ \t])|(?<=Process[ \t]))[1-9](?![0-9.,]))"
+)
+_US_MANUAL_PAGE_TITLE = (
+    rf"[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+{_US_MANUAL_PAGE_TITLE_EXTRA}){{0,14}}"
+)
+_US_MANUAL_PAGE_ENTRY_NUMBER = re.compile(
+    r"(?:[1-9][0-9]{0,2}B)?(?P<number>[1-9][0-9]{2,4})\Z"
+)
+_US_MANUAL_PAGE_TITLE_TOKEN = re.compile(rf"{_US_MANUAL_PAGE_TITLE_EXTRA}\Z")
+_US_MANUAL_PAGE_STAMPED_HEADING = re.compile(
+    r"(?P<number>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)"
+    rf"[ \t]+(?P<title>{_US_MANUAL_PAGE_TITLE})"
+    r"[ \t]+(?P<program>[A-Z]{2,6})[ \t]+(?:Manual|MANUAL)[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/"
+    r"(?:(?:19|20)[0-9]{2}|[0-9]{2})(?![\w/])"
+)
+_US_MANUAL_PAGE_HEADING_LINE = re.compile(
+    r"^[ \t]*(?P<number>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)"
+    rf"[ \t]+(?P<title>{_US_MANUAL_PAGE_TITLE})[ \t]*$",
+    re.MULTILINE,
+)
+_US_MANUAL_PAGE_SECTION_RANGE = re.compile(
+    r"(?<![A-Za-z0-9])(?P<program>[A-Z]{2,6})[ \t]+"
+    r"(?P<first>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)[ \t]*[–-][ \t]*"
+    r"(?P<last>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)(?![0-9])(?!\.[0-9])"
+)
+_US_MANUAL_PAGE_STAMP = re.compile(
+    r"(?<![A-Za-z])(?P<program>[A-Z]{2,6})[ \t]+(?:Manual|MANUAL)[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/"
+    r"(?:(?:19|20)[0-9]{2}|[0-9]{2})(?![\w/])"
+)
+
+
+def _us_manual_page_family(line: re.Match[str], number: str) -> bool:
+    """Whether a section number (its part before the point) is the page's own."""
+
+    whole = number.split(".", 1)[0]
+    if line["section"] is not None:
+        return _us_section_header_family(line["section"], whole)
+    return len(whole) == 3 and int(line["low"]) <= int(whole) < int(line["high"]) + 100
+
+
+def _us_manual_page_is_program(text: str, line: re.Match[str], program: str) -> bool:
+    """Whether `program` is the page's own manual: the first word of the manual's
+    name, or, when the name is one glued word, the opening of that word when
+    the letters after it are a word that the page itself writes
+    (`SNAPCERTIFICATION` on a page that says `certification`). `SN` is
+    neither, and a name of several words is never split."""
+
+    words = line["name"].split()
+    first = words[0]
+    if program == first:
+        return True
+    rest = first[len(program) :]
+    if len(words) > 1 or not first.startswith(program) or not rest:
+        return False
+    return (
+        re.search(
+            rf"(?<![A-Za-z]){re.escape(rest)}(?![A-Za-z])",
+            text[line.end() :],
+            re.IGNORECASE,
+        )
+        is not None
+    )
+
+
+def _us_manual_page_is_under_entry(number: str, header_numbers: set[str]) -> bool:
+    """Whether the first line names the section one level above `number`:
+    `5411` is under `5410`, `5410` under `5400`, `981.1` under `981`. A
+    section's opening number is under nothing."""
+
+    whole, point, _decimal = number.partition(".")
+    if point:
+        return whole in header_numbers
+    stem = whole.rstrip("0")
+    if len(stem) < 2:
+        return False
+    above = stem[:-1] + "0" * (len(whole) - len(stem) + 1)
+    return above in header_numbers
+
+
+def _us_manual_page_range_is_own(line: re.Match[str], first: str, last: str) -> bool:
+    """Whether both ends of a range are section numbers of the page's own
+    family, in one block of it (the same leading digits: the first digit of a
+    three- or four-digit number, the first two of a five-digit number)."""
+
+    return (
+        _us_manual_page_family(line, first)
+        and _us_manual_page_family(line, last)
+        and first[: max(1, len(first) - 3)] == last[: max(1, len(last) - 3)]
+    )
+
+
+def _us_manual_page_opens_line(text: str, start: int) -> bool:
+    """Whether only spaces or tabs are before `start` on its line (bounded)."""
+
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    window = text[lowest:start].rstrip(" \t")
+    if not window:
+        return lowest == 0
+    return window[-1] in "\n\r"
+
+
+def _us_manual_page_header_entries(
+    text: str, line: re.Match[str]
+) -> tuple[tuple[tuple[int, int], str, tuple[str, ...]], ...]:
+    """The entries after the page's section: number span, number, title words.
+
+    Read word by word: an entry opens with a number of the page's family
+    (optionally a bookmark token), and its title runs to the next such number.
+    One word that is neither part of a title nor an entry number, a title that
+    does not open with a capital letter or that names a quantity, or a number
+    outside the family, and the line gives no entries.
+    """
+
+    entries: list[tuple[tuple[int, int], str, tuple[str, ...]]] = []
+    current: tuple[tuple[int, int], str, list[str]] | None = None
+    offset = line.start("entries")
+    previous = ""
+    for word in re.finditer(r"[^ \t]+", line["entries"]):
+        token = word.group(0)
+        number = _US_MANUAL_PAGE_ENTRY_NUMBER.match(token)
+        if number is not None and not (
+            # `Step 2`: one digit after its label is part of a title.
+            len(token) == 1 and previous in {"Step", "Process"}
+        ):
+            if current is not None:
+                entries.append((current[0], current[1], tuple(current[2])))
+            if not _us_manual_page_family(line, number["number"]):
+                return ()
+            start = offset + word.start() + number.start("number")
+            current = ((start, start + len(number["number"])), number["number"], [])
+        elif current is None:
+            return ()
+        elif len(token) == 1 and token.isdigit() and previous in {"Step", "Process"}:
+            current[2].append(token)
+        elif (
+            _US_MANUAL_PAGE_TITLE_TOKEN.match(token) is None
+            or token.isdigit()
+            or len(current[2]) >= 15
+        ):
+            return ()
+        else:
+            current[2].append(token)
+        previous = token
+    if current is not None:
+        entries.append((current[0], current[1], tuple(current[2])))
+    if not all(
+        title and title[0][:1].isupper() and _us_locator_title_is_name(" ".join(title))
+        for _span, _number, title in entries
+    ):
+        return ()
+    return tuple(entries)
+
+
+def _us_manual_page_stands_alone(text: str, start: int, first_line_end: int) -> bool:
+    """Whether the line at `start` follows a sentence end, the first line or a
+    line that is itself `<N> <Title>` (bounded)."""
+
+    lowest = max(0, start - _US_LOCATOR_LINE_WINDOW)
+    before = text[lowest:start].rstrip()
+    if not before:
+        return lowest == 0
+    if len(before) == start - lowest:
+        return False
+    line_start = max(before.rfind("\n"), before.rfind("\r")) + 1
+    if line_start == 0 and lowest > 0:
+        return False
+    previous = before[line_start:]
+    return (
+        lowest + len(before) <= first_line_end
+        or previous[-1] in ".:;!?)"
+        or _US_MANUAL_PAGE_HEADING_LINE.fullmatch(previous) is not None
+    )
+
+
+def _us_manual_section_page_spans(text: str) -> dict[str, list[tuple[int, int]]]:
+    """The spans of shape 8 (see the rules above), by part."""
+
+    line = _US_MANUAL_PAGE_SECTION_LINE.match(text)
+    if line is None:
+        return {}
+    shapes: dict[str, list[tuple[int, int]]] = {}
+    outline: set[tuple[str, tuple[str, ...]]] = set()
+    strict = _us_manual_running_header_entries(text)
+    if strict:
+        for entry in strict:
+            outline.add((entry["number"], tuple(entry["title"].split())))
+    else:
+        entries = _us_manual_page_header_entries(text, line)
+        shapes["section-page-header-entry"] = [
+            span
+            for span, _number, _title in entries
+            if not _us_locator_is_bound(text, *span)
+        ]
+        outline.update((number, title) for _span, number, title in entries)
+    header_numbers = {number for number, _title in outline}
+    # What the page's own outline calls each number: the entries above and the
+    # PDF bookmark tokens. A dated heading that gives such a number another
+    # title keeps its demand (shape 1's decision).
+    named: dict[str, list[tuple[str, ...]]] = {}
+    for number, title in outline:
+        named.setdefault(number, []).append(title)
+    text_end = len(text.rstrip())
+    for bookmark in _US_MANUAL_BOOKMARK_ENTRY.finditer(text):
+        known = _us_locator_title_words(
+            bookmark["title"], truncated=bookmark.end() == text_end
+        )
+        if known:
+            named.setdefault(bookmark["number"], []).append(known)
+    is_program: dict[str, bool] = {}
+
+    def own_program(program: str) -> bool:
+        if program not in is_program:
+            is_program[program] = _us_manual_page_is_program(text, line, program)
+        return is_program[program]
+
+    stamped: list[tuple[int, int]] = []
+    for heading in _US_MANUAL_PAGE_STAMPED_HEADING.finditer(text):
+        words = tuple(heading["title"].split())
+        if heading["number"] in named:
+            # The outline names the number: a heading with another title keeps
+            # its demand (shape 1's decision).
+            if not any(
+                words[: len(known)] == known for known in named[heading["number"]]
+            ):
+                continue
+        elif not _us_manual_page_is_under_entry(heading["number"], header_numbers):
+            continue
+        if (
+            not _us_manual_page_opens_line(text, heading.start())
+            or not own_program(heading["program"])
+            or not _us_manual_page_family(line, heading["number"])
+            or not _us_locator_title_is_name(heading["title"])
+            or _us_locator_is_bound(text, heading.start(), heading.end("number"))
+        ):
+            continue
+        stamped.append(heading.span("number"))
+        outline.add((heading["number"], tuple(heading["title"].split())))
+    shapes["section-page-stamped-heading"] = stamped
+    programs = {line["name"].split()[0]}
+    programs.update(
+        stamp["program"]
+        for stamp in _US_MANUAL_PAGE_STAMP.finditer(text)
+        if own_program(stamp["program"])
+    )
+    first_line_end = line.end()
+    copies = []
+    for repeat in _US_MANUAL_PAGE_HEADING_LINE.finditer(text, first_line_end):
+        title = tuple(repeat["title"].split())
+        if (
+            repeat.span("number") not in stamped
+            and (repeat["number"], title) in outline
+            and _us_manual_page_family(line, repeat["number"])
+            and _us_locator_title_is_name(repeat["title"])
+            and _us_manual_page_stands_alone(text, repeat.start(), first_line_end)
+            and not _us_locator_is_bound(
+                text, repeat.start("number"), repeat.end("number")
+            )
+        ):
+            copies.append(repeat.span("number"))
+    shapes["section-page-heading-copy"] = copies
+    ranges = []
+    for reference in _US_MANUAL_PAGE_SECTION_RANGE.finditer(text):
+        first = reference["first"].split(".", 1)[0]
+        last = reference["last"].split(".", 1)[0]
+        if (
+            reference["program"] in programs
+            and _us_manual_page_range_is_own(line, first, last)
+            and float(reference["last"]) > float(reference["first"])
+            and not _us_locator_is_bound(text, reference.start(), reference.end())
+        ):
+            ranges.append(reference.span("last"))
+    shapes["section-page-reference-range"] = ranges
+    return shapes
+
+
 def _us_numeric_locator_shape_spans(
     text: str, *, corpus_citation_path: str
 ) -> dict[str, tuple[tuple[int, int], ...]]:
@@ -21278,6 +21607,9 @@ def _us_numeric_locator_shape_spans(
                 text, offset + entry.start("number"), offset + entry.end("number")
             )
         ]
+        taken = {span for spans in shapes.values() for span in spans}
+        for name, spans in _us_manual_section_page_spans(text).items():
+            shapes[name] = [span for span in spans if span not in taken]
     return {name: tuple(spans) for name, spans in shapes.items() if spans}
 
 
