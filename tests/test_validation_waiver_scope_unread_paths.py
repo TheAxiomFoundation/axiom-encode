@@ -1097,3 +1097,28 @@ def test_an_unread_yaml_suffix_in_another_case_is_a_composer_file(
 
     assert selection.scope == "incremental"
     assert selection.paths == (composition,)
+
+
+def test_a_real_checkout_has_the_tree_id_of_its_commit(tmp_path: Path):
+    # Known-bad: the id counted `.git`, so a checkout never had the id of
+    # `HEAD^{tree}` and the base tree of a workflow checkout was refused.
+    tree = tmp_path / "tree"
+    _file(tree, "known-validation-gaps.yaml", LEDGER.decode())
+    _file(tree, "tests/a.py", "x = 1\n")
+    git = [
+        "git", "-C", str(tree), "-c", "core.autocrlf=false",
+        "-c", "user.email=t@example.com", "-c", "user.name=T",
+    ]  # fmt: skip
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    expected = subprocess.run(
+        [*git, "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    assert (tree / ".git").is_dir()
+    assert scope.git_tree_id(tree) == expected
+    assert scope.protected_base_tree_reader(tree, ledger=LEDGER, tree_id=expected)
+    # Only the entry at the top is Git's own. A `.git` below is content.
+    _file(tree, "tests/.git", "not a repository\n")
+    assert scope.git_tree_id(tree) != expected
