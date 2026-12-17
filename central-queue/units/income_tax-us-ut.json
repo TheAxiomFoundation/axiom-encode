@@ -1,0 +1,19 @@
+{
+ "built_at": "2026-12-17T14:10:25Z",
+ "inputs": {
+  "corpus_ref": "",
+  "open_prs_listed": true,
+  "rulespec_ref": "6a2ee2aaf613dca2cce9112eab1305279ce27ccb",
+  "worklist_sha256": "8e2d90b77363c437968a4cc2f41ec7bca4842c37d6276b6f8ec392eb2c78e419"
+ },
+ "on_main": 0,
+ "package": "income_tax-us-ut",
+ "schema": "axiom-encode/central-queue/units/v2",
+ "units": [
+  {
+   "citation": "us-ut/statute/59-10-1044",
+   "rank": 1,
+   "source_chars": 987
+  }
+ ]
+}
