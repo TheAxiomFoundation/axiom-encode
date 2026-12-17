@@ -1,3 +1,7 @@
+## 0.2.2454
+
+- Wait once for the stated reset of the anonymous rate limit, then read the admission again (contains #2369) (#2392)
+
 ## 0.2.2453
 
 - Add a unit classification record for every unit of a document (#2595)
