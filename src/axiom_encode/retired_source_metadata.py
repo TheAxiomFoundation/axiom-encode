@@ -78,7 +78,17 @@ _SHAPE_DECISION = (
 
 
 class RetiredSourceMetadataError(ValueError):
-    """A requested edit cannot be proved to be the admitted neutral migration."""
+    """A requested edit cannot be proved to be the admitted neutral migration.
+
+    ``issues`` holds the typed issues of a declared check that caused the
+    refusal, so a caller that reports the refusal can keep the check id.
+    """
+
+    def __init__(self, *args: object, issues: Sequence[object] = ()) -> None:
+        super().__init__(*args)
+        self.issues: tuple[ValidationIssue, ...] = tuple(
+            issue for issue in issues if isinstance(issue, ValidationIssue)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,16 +179,19 @@ def legacy_owner_manifest_issues(
             result[key] = value
         return result
 
-    try:
-        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
-    except (ValueError, UnicodeError, RecursionError):
-        return None, ["legacy owner manifest is not strict JSON"]
-    if not isinstance(payload, dict):
-        return None, ["legacy owner manifest is not a JSON object"]
     issues: list[str] = []
 
     def refuse(message: str) -> None:
         issues.append(ValidationIssue(message, check=LEGACY_V1_OWNER_SHAPE_CHECK))
+
+    try:
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    except (ValueError, UnicodeError, RecursionError):
+        refuse("legacy owner manifest is not strict JSON")
+        return None, issues
+    if not isinstance(payload, dict):
+        refuse("legacy owner manifest is not a JSON object")
+        return None, issues
 
     if payload.get("schema_version") != LEGACY_OWNER_SCHEMA:
         refuse("legacy owner manifest is not schema v1")

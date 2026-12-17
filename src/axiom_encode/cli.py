@@ -26666,6 +26666,26 @@ def _retired_source_metadata_manifest_claims(base_files) -> dict[str, list[Path]
     return claims
 
 
+def _retired_source_metadata_refusal_issue(message: str, exc: BaseException) -> str:
+    """Return the guard's message for a refusal, typed when its cause is typed.
+
+    A refusal that a declared check caused carries the typed issues of that
+    check (``RetiredSourceMetadataError.issues``). The guard's message then
+    takes the check, subject and expected value of the first one, so the check
+    id reaches the guard output. Any other refusal stays a plain message.
+    """
+
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        typed = getattr(current, "issues", ())
+        if typed and isinstance(typed[0], ValidationIssue):
+            return retype(typed[0], message)
+        current = current.__cause__
+    return message
+
+
 def _retired_source_metadata_legacy_owner(
     *, path: str, owner_path: Path, scope: set[str], base_files
 ) -> dict[str, object]:
@@ -26688,7 +26708,8 @@ def _retired_source_metadata_legacy_owner(
     if payload is None or issues:
         raise RetiredSourceMetadataError(
             f"{path} prior owner is neither a verified v5 generator owner nor "
-            f"an exact v1 legacy owner: {'; '.join(issues)}"
+            f"an exact v1 legacy owner: {'; '.join(issues)}",
+            issues=issues,
         )
     return {
         "path": owner_path.as_posix(),
@@ -26770,7 +26791,8 @@ def _retired_source_metadata_superseded_owners(
         if payload is None or issues:
             raise RetiredSourceMetadataError(
                 f"{primary} old-layout owner {owner} cannot be superseded: "
-                + "; ".join(issues)
+                + "; ".join(issues),
+                issues=issues,
             )
         covered: set[str] = set()
         for entry in payload["applied_files"]:
@@ -27247,7 +27269,11 @@ def _retired_source_metadata_manifest_issues(
                 "manifest prior owner differs from verified base blob"
             )
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
-        return [f"{manifest_label} retired source metadata replay failed: {exc}"]
+        return [
+            _retired_source_metadata_refusal_issue(
+                f"{manifest_label} retired source metadata replay failed: {exc}", exc
+            )
+        ]
     return []
 
 
@@ -27418,7 +27444,10 @@ def _retired_source_metadata_change_set_issues(
                 )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             issues.append(
-                f"{path} retired source metadata change set is invalid: {exc}"
+                _retired_source_metadata_refusal_issue(
+                    f"{path} retired source metadata change set is invalid: {exc}",
+                    exc,
+                )
             )
     return issues
 
