@@ -20984,9 +20984,10 @@ def _us_manual_page_role_spans(
 #       with a title as in a., a number with an optional `.d` or `.dd` part,
 #       and `Manual` or `MANUAL`) that is on one line and opens that line,
 #       when N is in the page's family and PROG is the page's program: the
-#       first word of the manual name of the first line, or the opening of
-#       that word when the letters after it are a word that the page writes
-#       (`SNAPCERTIFICATION` on a page that says `certification`). The page's
+#       first word of the manual name of the first line, or, when that name
+#       is one glued word, its opening when the letters after it are a word
+#       that the page writes (`SNAPCERTIFICATION` on a page that says
+#       `certification`; a name of several words is never split). The page's
 #       outline must prove the heading in one of two ways:
 #       - an entry of a. or shape 2, or a PDF bookmark token, names N itself,
 #         and the heading's title opens with that entry's title (a heading
@@ -21302,15 +21303,17 @@ def _us_manual_page_family(line: re.Match[str], number: str) -> bool:
 
 def _us_manual_page_is_program(text: str, line: re.Match[str], program: str) -> bool:
     """Whether `program` is the page's own manual: the first word of the manual's
-    name, or the opening of that word when the letters after it are a word that
-    the page itself writes (`SNAPCERTIFICATION` on a page that says
-    `certification`). `SN` is neither."""
+    name, or, when the name is one glued word, the opening of that word when
+    the letters after it are a word that the page itself writes
+    (`SNAPCERTIFICATION` on a page that says `certification`). `SN` is
+    neither, and a name of several words is never split."""
 
-    first = line["name"].split()[0]
+    words = line["name"].split()
+    first = words[0]
     if program == first:
         return True
     rest = first[len(program) :]
-    if not first.startswith(program) or not rest:
+    if len(words) > 1 or not first.startswith(program) or not rest:
         return False
     return (
         re.search(

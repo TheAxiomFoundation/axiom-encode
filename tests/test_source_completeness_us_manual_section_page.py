@@ -267,6 +267,11 @@ RELEASED = [
         {"section-page-header-entry": ["100", "110"]},
         id="three-digit-range-across-two-hundreds",
     ),
+    pytest.param(
+        HUNDREDS_PAGE + "The office pays ABC 150-1500 here.",
+        {"section-page-header-entry": ["100", "110"]},
+        id="range-to-a-number-outside-the-family",
+    ),
 ]
 
 
@@ -334,6 +339,11 @@ KEPT = [
         PAGE + "5130 Crop Loans AB Manual 03/01/05\n\n"
         "The exclusions in AB 5410-5580 apply to every member.",
         id="range-of-a-program-that-only-opens-the-manual-name",
+    ),
+    pytest.param(
+        "ABCD CERTIFICATION MANUAL – SECTION 5000 5000 Income 5100 Counted Things"
+        "\n\nThe CD office keeps the record.\n\n5600 Crop Loans AB Manual 03/01/05",
+        id="stamp-of-a-program-that-a-spaced-manual-name-is-not-split-for",
     ),
     pytest.param(
         PAGE + "The office pays ABC 541-5800 here.",
@@ -552,6 +562,14 @@ def test_known_bad_values_are_still_demanded():
         PAGE + BODY + "5130 Crop Loans AB Manual 03/01/05", M
     )
     assert 5800.0 in _typed_recall(PAGE + "The office pays ABC 541-5800 here.", M)
+    assert 1500.0 in _typed_recall(
+        HUNDREDS_PAGE + "The office pays ABC 150-1500 here.", M
+    )
+    assert 5600.0 in _typed_recall(
+        "ABCD CERTIFICATION MANUAL – SECTION 5000 5000 Income 5100 Counted Things"
+        "\n\nThe CD office keeps the record.\n\n5600 Crop Loans AB Manual 03/01/05",
+        M,
+    )
     assert 5580.0 in _typed_recall(
         OTHER_SECTION_PAGE + "The household gets ABC 5410-5580 each month.", M
     )
