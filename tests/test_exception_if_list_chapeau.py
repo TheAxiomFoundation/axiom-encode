@@ -130,7 +130,9 @@ PAYMENT_OUTPUT = "payment_excluded_from_income"
 EXCLUSION_CHAPEAU = "Payments are excluded from income if they are:"
 UNWITHHELD = "Not subject to withholding"
 UNREPORTED = "Not reported to the agency"
-PAYMENT_RECORDS = "(b) Records. The household must keep a written record of each payment.\n"
+PAYMENT_RECORDS = (
+    "(b) Records. The household must keep a written record of each payment.\n"
+)
 NEGATIVE_ITEMS_SOURCE = (
     f"(a) Excluded payments. {EXCLUSION_CHAPEAU}\n\n(1) {UNWITHHELD}; or\n\n"
     f"(2) {UNREPORTED}.\n\n{PAYMENT_RECORDS}"
