@@ -1,0 +1,24 @@
+{
+ "built_at": "2026-12-17T14:10:03Z",
+ "inputs": {
+  "corpus_ref": "",
+  "open_prs_listed": true,
+  "rulespec_ref": "6a2ee2aaf613dca2cce9112eab1305279ce27ccb",
+  "worklist_sha256": "923e9f8230c144e6a825d6d2789a757bedc214e510dab0e90c2ebfc4506de4df"
+ },
+ "on_main": 0,
+ "package": "income_tax-us-nd",
+ "schema": "axiom-encode/central-queue/units/v2",
+ "units": [
+  {
+   "citation": "us-nd/statute/57/57-38-49",
+   "rank": 1,
+   "source_chars": 1068
+  },
+  {
+   "citation": "us-nd/statute/57/57-38-29.3",
+   "rank": 2,
+   "source_chars": 1442
+  }
+ ]
+}
