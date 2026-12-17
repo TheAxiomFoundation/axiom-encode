@@ -21,14 +21,12 @@ of the candidate:
   parts the replaced module names);
 - the **move map**: each rule of the replaced module has exactly one
   successor, and no rule name is stated by two new modules. The successor is
-  the new rule of the same name, or, when no new module states that name, the
-  one new rule whose definition is equal (every key but name, source,
-  summary and proof, with the type of each scalar, after the mapped names
-  are substituted in formulas): a rename, one new rule for one old rule. A
-  rule with no successor is a lost rule. Whether a same-name successor keeps
-  its meaning, and whether a successor with another definition computes the same
-  values, is the whole-tree comparison of a later slice, which runs the
-  tests; until then such a pair is not mapped here;
+  the new rule of the same name. No rename is derived: a new rule with an
+  equal definition under another name is not a successor, because equal
+  text can be another thing in another module. A rename exists only as a
+  declared pair that a case proves (a later slice). A rule with no
+  successor is a lost rule. Whether a same-name successor keeps its meaning
+  is the whole-tree comparison of a later slice, which runs the tests;
 - the **re-point** of each dependent: the bytes that result when every
   reference to the replaced module is replaced by the reference that the move
   map gives, and every bare read of a renamed rule in a formula of a module
@@ -457,42 +455,6 @@ def _outside_strings(formula: str, rewrite: Callable[[str], str]) -> str:
     return "".join(out)
 
 
-def _formula_names(names: Mapping[str, str]) -> Callable[[str], str]:
-    """Substitutes each whole identifier of a formula that ``names`` maps."""
-    token = re.compile(r"(?<![A-Za-z0-9_#.:])[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])")
-
-    def substitute(text: str) -> str:
-        return token.sub(lambda m: names.get(m.group(0), m.group(0)), text)
-
-    return lambda formula: _outside_strings(formula, substitute)
-
-
-def _definition(rule: dict, label: str, names: Mapping[str, str]) -> str:
-    """The canonical definition of one rule: every key of the rule except
-    its name, source, summary and proof, with the type of each key and
-    scalar. ``names`` maps a new rule name to the old name it succeeds;
-    those are substituted in formulas, outside string literals, so a formula
-    over renamed rules compares equal to the old formula. Nothing is
-    normalized: another spelling of a date or number is another definition.
-    """
-    from .replacement_check import _interface_metadata
-
-    try:
-        body = {key: value for key, value in rule.items() if key not in _NOT_DEFINITION}
-        if "metadata" in body:
-            body["metadata"] = _interface_metadata(body["metadata"])
-            if body["metadata"] is None:
-                del body["metadata"]
-        rewrite = _formula_names(names) if names else None
-        # A formula is found by its key at any depth of the rule (a version
-        # holds it); the substitution applies only there.
-        return json.dumps(_typed_rule(body, rewrite), sort_keys=True)
-    except (RecursionError, TypeError, ValueError) as exc:
-        raise SplitContentError(
-            [_split_content_issue(CHECK_SPLIT_MOVE_MAP, f"{label}: {exc}", rule=label)]
-        ) from exc
-
-
 def _typed_rule(value: object, rewrite: Callable[[str], str] | None) -> object:
     if isinstance(value, dict):
         pairs = []
@@ -680,6 +642,27 @@ def move_map_sha256(record: Mapping) -> str:
 def derive_move_map(replaced: str, old_raw: bytes, new: Mapping[str, bytes]) -> MoveMap:
     """The move map of a split, or refuse with every lost and doubled rule."""
     _require_enabled()
+    return _derive_move_map(replaced, old_raw, new, {})
+
+
+def _derive_move_map(
+    replaced: str,
+    old_raw: bytes,
+    new: Mapping[str, bytes],
+    declared_pairs: Mapping[str, tuple[str, str]],
+) -> MoveMap:
+    """``derive_move_map`` with the renames that are declared.
+
+    The successor of a rule is the new rule of the same name. Nothing else
+    is derived: a new rule with an equal definition under another name is
+    not a successor, because equal text can be another thing in another
+    module (other imports, inputs, module fields, or a read rule with
+    another definition). A rename exists only as a declared pair.
+    ``declared_pairs`` maps an old rule to (new module, new name). Only the
+    value proof of a later slice passes one: it checks each pair first, and
+    a map with a declared pair admits nothing until a case proves the
+    values. Every other caller passes none.
+    """
     _require_files({replaced: old_raw} if isinstance(replaced, str) else None, new)
     if not all(
         path.startswith(split.child_prefix(replaced))
@@ -727,82 +710,38 @@ def derive_move_map(replaced: str, old_raw: bytes, new: Mapping[str, bytes]) -> 
             if name not in stated
         )
         raise SplitContentError(issues)
-    # Renames, to a fixed point: a formula over renamed rules is equal only
-    # after the names it reads are mapped.
     successor: dict[str, tuple[str, str]] = {
         name: (stated[name][0], name) for name in old_rules if name in stated
     }
-    wanted = {
-        name: _definition(old_rules[name], f"{replaced}#{name}", {})
-        for name in old_rules
-        if name not in stated
-    }
-    # A definition is compared only when each rule that it reads is mapped:
-    # an old rule reads old rules, a new rule reads new rules, and a name
-    # that is unmapped on one side could be another thing on the other side
-    # (an input of the old module under the name of a new rule). So the
-    # rules that read nothing are mapped first, then their readers.
-    new_names = {name for _path, name in free}
-    reads_old = {
-        name: _reads(old_rules[name], name) & set(old_rules) for name in wanted
-    }
-    reads_new = {key: _reads(rule, key[1]) & new_names for key, rule in free.items()}
-    # Old rule -> the new rules with its definition, when that is not one
-    # new rule for one old rule.
-    several: dict[str, list[tuple[str, str]]] = {}
-    progress = True
-    while progress and len(successor) < len(old_rules):
-        progress = False
-        back = {new_name: old for old, (_p, new_name) in successor.items()}
-        # The definition of a new rule is final once the rules it reads are
-        # mapped, so two old rules with one definition meet it in one pass.
-        by_definition: dict[str, list[tuple[str, str]]] = {}
-        for key in sorted(free):
-            if reads_new[key] <= set(back):
-                by_definition.setdefault(
-                    _definition(free[key], f"{key[0]}#{key[1]}", back), []
-                ).append(key)
-        candidates = {
-            name: by_definition.get(wanted[name], [])
-            for name in sorted(wanted)
-            if name not in successor and reads_old[name] <= set(successor)
-        }
-        claims: dict[tuple[str, str], int] = {}
-        for equal in candidates.values():
-            for key in equal:
-                claims[key] = claims.get(key, 0) + 1
-        several = {}
-        for name, equal in candidates.items():
-            # One new rule for one old rule; a new rule that two old rules
-            # could take is the successor of neither.
-            if len(equal) == 1 and claims[equal[0]] == 1:
-                successor[name] = equal[0]
-                progress = True
-            elif equal:
-                several[name] = equal
-    for name in sorted(old_rules):
-        if name in successor:
-            continue
-        issues.append(
-            _split_content_issue(
-                CHECK_SPLIT_MOVE_MAP,
-                f"rule {name} of {replaced} has no single successor: its "
-                "definition is that of "
-                + ", ".join(f"{path}#{new}" for path, new in several[name])
-                + ", and no one new rule is the successor of one old rule"
-                if name in several
-                else f"rule {name} of {replaced} is stated by no new module, and "
-                "no new rule has its definition; a split loses no rule",
-                module=replaced,
-                rule=name,
-            )
+    for name in sorted(declared_pairs):
+        # Checked by the caller: an old rule with no same-name successor and
+        # a new rule that is not the same-name successor of an old rule. One
+        # new rule is the successor of one old rule.
+        if (
+            name not in old_rules
+            or name in successor
+            or declared_pairs[name] not in free
+        ):
+            _malformed()
+        successor[name] = declared_pairs[name]
+        del free[declared_pairs[name]]
+    issues.extend(
+        _split_content_issue(
+            CHECK_SPLIT_MOVE_MAP,
+            f"rule {name} of {replaced} is stated by no new module, and no "
+            "rename is derived; a split loses no rule",
+            module=replaced,
+            rule=name,
         )
+        for name in sorted(old_rules)
+        if name not in successor
+    )
     if issues:
         raise SplitContentError(issues)
-    # The substitution maps a new name to an old name, so a new module that
-    # still uses the old name of a renamed rule (as an input, in a formula,
-    # under any key) would compare equal and read another thing. The old
-    # name of a renamed rule is nowhere in the new modules.
+    # A new module that still uses the old name of a renamed rule (as an
+    # input, in a formula, under any key) would read another thing than the
+    # successor. The old name of a renamed rule is nowhere in the new
+    # modules.
     renamed = sorted(old for old, (_path, name) in successor.items() if old != name)
     if renamed:
         word = re.compile(
