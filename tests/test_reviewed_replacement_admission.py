@@ -466,6 +466,14 @@ def test_nothing_imports_the_module():
                 if "reviewed_replacement_admission" in line
             ), path
             continue
+        elif path.name == "reviewed_replacement_split_content.py":
+            # Inactive too. Its one import of this module is in ``_lane``,
+            # after ``_require_enabled()`` (both switches) has refused.
+            from axiom_encode import reviewed_replacement_split_content as rc
+
+            lane = inspect.getsource(rc._lane)
+            assert lane.split("\n", 1)[1].lstrip().startswith("_require_enabled()")
+            text = text.replace(lane, "")
         elif path.name == "reviewed_replacement_receipt.py":
             assert "import" not in "".join(
                 line

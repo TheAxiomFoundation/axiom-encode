@@ -422,3 +422,108 @@ What it does not do: read content, check the source pin or the citation path
 of a new module, resolve the owners of the removed module, compare behaviour,
 run whole-tree validation (which today requires equal unit sets on both
 trees), or write a receipt. Those slices come after it.
+
+## Split content (inactive)
+
+`reviewed_replacement_split_content` reads the content of a split that
+`split_scope` has named. It is switched off with the split scope: every public
+entry point refuses first unless `REPLACEMENT_SPLIT_ENABLED` and
+`REVIEWED_REPLACEMENT_ENABLED` are both exactly `True`. Nothing calls it, and
+its record says `authorizes_signing: false`.
+
+Everything is derived from bytes. The candidate declares nothing.
+
+- **Source pins** (`manifest:reviewed-replacement/split-source-pin`). The
+  replaced module names the selector's citation. Each new module names that
+  citation followed by its own child path (`.../273/4/a/6/iii.yaml` names
+  `<citation>/a/6/iii`) and carries a 64-character lowercase hex
+  `source_sha256`. A replaced module in the retired plural form
+  (`corpus_citation_paths`, no `corpus_citation_path`) must name only parts
+  of the selector's citation, and each new module must be one of them.
+  Whether a pin is the right one is the protected binding
+  check of the signing run, as for a new module.
+- **Move map** (`manifest:reviewed-replacement/split-move-map`). Each rule of
+  the replaced module has exactly one successor: the new rule of the same
+  name, or, when no new module states that name, the one new rule with an
+  equal definition (every key of the rule except name, source, summary and
+  proof, with the type of each key and scalar; nothing is normalized, so
+  `1` and `"1"` are two keys and another spelling of a date or number is
+  another definition). That is a rename, and the map records the new module
+  and the new name. A definition is compared only when every rule that its
+  formulas read is mapped, and the mapped names are substituted in formulas
+  outside string literals, so the rules that read nothing are mapped first
+  and then their readers. A table with another value at one key, another
+  type, date or formula is not equal: the old rule then has no successor and
+  is a lost rule. A new module that still uses the old name of a renamed
+  rule, under any key, refuses. The successor is one new rule for one old rule: two new rules with
+  the definition, or one new rule that two old rules could take, give no
+  derived successor. No rule name is stated by two new modules. Each input
+  that the replaced module or a new module declares is mapped to the new
+  modules that declare it (a module can read an input that it does not
+  declare). A same-name successor is not
+  compared here, and a successor that computes the same values from another
+  definition is not found here: both need the tests of the old module and of
+  the importers to run on both trees, which is the whole-tree comparison of
+  a later slice.
+- **Re-point** (`manifest:reviewed-replacement/split-repoint`). Each modified
+  dependent must be exactly its derived bytes: a list item that is the
+  replaced module's target (in a program file, its scope entry) becomes one
+  item per new module in path order, with the same indentation and quoting,
+  and each `<target>#<rule>` or `<target>#input.<name>` becomes the reference
+  to the one new module that states it, under the successor's name. In a
+  module that imports the replaced module whole, each bare read of a renamed
+  rule in a formula (the value of a key `formula` at any depth, outside
+  string literals) becomes the new name. A
+  dependent refuses when the old name of a renamed rule is left anywhere in
+  its decoded document after that (a rule of another import
+  `<other>#<name>`, a string literal, a key, a plain value, a read next to
+  `/`, a file that does not import the replaced module whole, a test or
+  program file), when the module defines the old or the new name, or when it
+  already uses the new one. Not proven here: that no other whole import of
+  the module supplies a rule of the old name; the admission reads only the
+  split, so that is the compile and the importer tests of the whole-tree
+  comparison. The derived text must decode to the
+  same re-point of the decoded document, must name the replaced module
+  nowhere (in its text, or in a decoded key or string, so an escaped
+  spelling counts), and must differ from the bytes on `main`. The module is named by
+  `<country>:<name>` (also with spaces at the colon), by its repository path
+  or its companion's, and, in a file of the same country, by the name with
+  no country. An input that
+  two new modules declare, a reference of another kind (`#relation.`), an
+  import in a flow list or with a comment on its line, a program scope entry
+  with more than one spelling, a program entry of another jurisdiction, and
+  two program scopes that share one list through an alias have no derived
+  re-point and refuse. A document that is recursive, deeper than 64 levels,
+  or larger than 500,000 nodes when its aliases expand is not read. A reference inside a formula or a
+  comment is rewritten like any other.
+  `leftover_reference_issues` is the same rule for the signing run over the
+  complete candidate tree: no file may still name the replaced module, and a
+  YAML file that cannot be read is not proven free of it. The pull request
+  API serves only the change set, so the admission does not prove that for
+  files outside it.
+- **Record** (`manifest:reviewed-replacement/split-record`), schema
+  `axiom-encode/reviewed-rulespec-replacement-admission/v4`. `removed` names
+  every deletion (the replaced module and its companion); `added` binds each
+  new pair with its citation and source pin; `move_map` and
+  `move_map_sha256`; `dependents` binds the `main` and candidate digest of
+  each re-pointed file; `owners` is the owner census of the replaced module
+  (each owner must cover exactly the replaced pair). Every path in the
+  record has one spelling (no `.` or `..` part). The record does not
+  carry the rule names of the replaced module, so it does not by itself
+  prove that no rule is lost: `derive_move_map` proves that from the bytes
+  the record binds. `changed_paths` names every path of `main` whose bytes
+  change or disappear, other than the derived index, which is only flagged
+  (`index_changed`) and not read here. It is the key set of
+  a waiver ledger transition (`retire`, `reduce`, `consume`, one operation
+  per changed file): the signing run computes `waiver_transition` from the
+  protected base ledger with the migration lane's rules, and the admission
+  leaves it `null`; a record that carries one is refused.
+  `record_change_set_issues` refuses a change set with a deletion, an
+  addition or a modification that the record does not name.
+- **Live reads** (`manifest:reviewed-replacement/split-admission`).
+  `verify_split_candidate` reads the pull request identity, base, ancestry
+  and branch tip as `verify_replacement_candidate` does, then the blobs of
+  the split only, each bound to its Git blob id.
+
+Not done here: reviews, validation, the old-versus-new comparison, the
+complete-tree scan, the receipt and the signature.
