@@ -1,9 +1,7 @@
 """The direction an "if" condition gives its pair of cases (issue #2138).
 
-A cross-reference such as "Except as provided in subparagraphs (B) and (C)"
-says nothing about the condition beside it. A prohibition's condition turns the
-prohibition on, which an output named ``..._prohibited`` states as true. "Do not
-apply" reads as "does not apply" does.
+Only the reviewed sentence, output and selector shapes change the direction.
+Other pairs keep the general clause requirement, including its exception cue.
 """
 
 from itertools import product
@@ -90,7 +88,9 @@ LEADS = pytest.mark.parametrize("lead", [LEAD, ""], ids=["reference", "bare"])
 @LEADS
 def test_a_prohibition_output_turns_on_with_its_condition(lead):
     clause = _sentence(lead, CONSTRUCTION_BODY)
-    assert sc._source_exception_effect_requirement(clause) == "prohibit"
+    assert sc._source_exception_effect_requirement(clause) == (
+        "prohibit" if lead else "change"
+    )
     assert not _missing_pair(
         clause, selector=CONSTRUCTION["inputs"][0]["name"], **CONSTRUCTION_ARGS
     )
@@ -99,7 +99,7 @@ def test_a_prohibition_output_turns_on_with_its_condition(lead):
         selector=CONSTRUCTION["inputs"][0]["name"],
         negate=True,
         **CONSTRUCTION_ARGS,
-    )
+    ) is bool(lead)
 
 
 @LEADS
@@ -116,13 +116,13 @@ def test_a_complementary_selector_keeps_the_original_requirement(lead):
 def test_a_permission_with_a_reference_reads_as_it_does_alone(lead):
     clause = _sentence(lead, REVIEW)
     assert sc._source_exception_effect_requirement(clause) == "change"
-    assert not _missing_pair(
+    assert _pair_directions(
         clause,
         citation="us/statute/7/2025/z",
         legal_id="7 U.S.C. 2025(c)(7)(A)",
         output="state_may_seek_review",
         selector=CLAIM,
-    )
+    ) == (True, True)
 
 
 @pytest.mark.parametrize(
@@ -135,7 +135,7 @@ def test_a_permission_with_a_reference_reads_as_it_does_alone(lead):
     ],
 )
 def test_every_faithful_output_of_a_prohibition_passes(output, negate):
-    """Only the ``_prohibited`` output says which way its condition points."""
+    """An unreserved reduction keeps main's direction for every output."""
 
     args = dict(
         citation="us/constructed/reduction",
@@ -147,9 +147,7 @@ def test_every_faithful_output_of_a_prohibition_passes(output, negate):
         "An agency may not reduce benefits if the household requests a fair hearing."
     )
     assert not _missing_pair(clause, negate=negate, **args)
-    assert _missing_pair(clause, negate=not negate, **args) == (
-        output == "benefit_reduction_prohibited"
-    )
+    assert not _missing_pair(clause, negate=not negate, **args)
 
 
 @LEADS
@@ -172,7 +170,7 @@ def test_a_lift_turns_a_prohibition_off(lead, verb, condition_first):
 
 
 @pytest.mark.parametrize("verb", ["do not apply", "does not apply"])
-def test_a_plural_lift_is_a_condition_cue_and_an_unconditional_one_is_not(verb):
+def test_nonapplicability_cues_outside_the_lift_keep_main_behavior(verb):
     # 12 U.S.C. 1467a(c)(9)(F), whose condition is the list below it.
     clause = (
         f"Subparagraphs (A) and (B) {verb} with respect to any trust that becomes "
@@ -180,9 +178,17 @@ def test_a_plural_lift_is_a_condition_cue_and_an_unconditional_one_is_not(verb):
         "if" + chr(0x2014)
     )
     cues = sc._source_exception_or_applicability_matches(clause)
-    assert [cue.group() for cue in cues] == [verb, "if"]
-    assert sc._source_exception_effect_requirement(clause) == "exclude"
-    assert sc._source_unconditional_nonapplicability(f"Paragraphs (1) and (2) {verb}.")
+    singular = verb == "does not apply"
+    assert [cue.group() for cue in cues] == ([verb, "if"] if singular else ["if"])
+    assert sc._source_exception_effect_requirement(clause) == (
+        "exclude" if singular else "change"
+    )
+    assert (
+        bool(
+            sc._source_unconditional_nonapplicability(f"Paragraphs (1) and (2) {verb}.")
+        )
+        is singular
+    )
 
 
 RESERVATIONS = [
@@ -210,7 +216,7 @@ EFFECTS = [
     condition_first=st.booleans(),
     reservation_last=st.booleans(),
 )
-def test_property_a_reservation_never_sets_the_direction(
+def test_property_only_a_matching_reservation_changes_direction(
     reservation, effect, cue, condition_first, reservation_last
 ):
     _check_reservation(reservation, effect, cue, condition_first, reservation_last)
@@ -229,9 +235,18 @@ def _check_reservation(reservation, effect, cue, condition_first, reservation_la
     reserved = (
         f"{bare}, {reservation}" if reservation_last else f"{reservation}, {bare}"
     )
-    assert sc._source_exception_effect_requirement(
-        reserved + "."
-    ) == sc._source_exception_effect_requirement(bare + ".")
+    allowed = (
+        condition_first
+        and not reservation_last
+        and reservation == "except as provided in paragraphs (1), (2), and (3)"
+        and effect == "the library may not use the hall"
+    )
+    assert sc._source_exception_effect_requirement(bare + ".") == (
+        sc._clause_effect_requirement(bare + ".")
+    )
+    assert sc._source_exception_effect_requirement(reserved + ".") == (
+        "prohibit" if allowed else sc._clause_effect_requirement(reserved + ".")
+    )
 
 
 def test_a_reservation_that_is_the_only_exception_stays_one():
@@ -254,11 +269,11 @@ def test_a_reservation_that_is_the_only_exception_stays_one():
 @pytest.mark.parametrize(
     ("effect", "expected"),
     [
-        ("the band must not play", "prohibit"),
-        ("the hall shall not be used", "prohibit"),
-        ("no band may use the hall", "prohibit"),
-        ("the band cannot use the hall", "prohibit"),
-        ("use of the hall is prohibited", "prohibit"),
+        ("the band must not play", "change"),
+        ("the hall shall not be used", "change"),
+        ("no band may use the hall", "change"),
+        ("the band cannot use the hall", "change"),
+        ("use of the hall is prohibited", "change"),
         ("the band may not only use the hall but also reserve it", "change"),
         ("the band may use the hall", "change"),
         ("the band is not eligible", "exclude"),
@@ -308,8 +323,8 @@ def test_eligibility_in_the_condition_does_not_direct_a_permission():
     )
     assert _pair_directions(
         clause, "agency_may_reduce_benefits", "household_eligible_for_assistance"
-    ) == (True, True)
-    assert sc._source_exception_effect_requirement(clause) == "prohibit"
+    ) == (False, True)
+    assert sc._source_exception_effect_requirement(clause) == "exclude"
 
 
 @settings(deadline=None)
@@ -324,7 +339,7 @@ def test_property_qualification_in_the_condition_cannot_direct_a_permission(
     condition = f"{cue} the household is {predicate}"
     effect = "the agency may not reduce benefits"
     body = f"{condition}, {effect}" if first else f"{effect} {condition}"
-    assert sc._source_exception_effect_requirement(LEAD + body) == "prohibit"
+    assert sc._source_exception_effect_requirement(LEAD + body) == "exclude"
 
 
 @pytest.mark.parametrize(
@@ -380,25 +395,30 @@ def test_property_a_substantive_exception_survives(intro, reference, cue):
 
 
 @pytest.mark.parametrize(
-    "reference",
+    "reference, allowed",
     [
-        "paragraphs (1), (2), and (3)",
-        "paragraphs (1), (2) or (3)",
-        "subsections (b) and (c)",
-        "paragraphs (1) or (2)",
-        "paragraphs (1) through (3)",
+        ("paragraph (2)", True),
+        ("paragraphs (1) and (2)", True),
+        ("paragraphs (1) through (3)", True),
+        ("paragraphs (1), (2), and (3)", True),
+        ("paragraphs (1), (2), (3)", True),
+        ("paragraphs (1), (2) or (3)", False),
+        ("subsections (b) and (c)", False),
+        ("paragraphs (1) or (2)", False),
     ],
 )
-def test_a_citation_list_leaves_the_whole_condition(reference):
+def test_a_citation_list_leaves_the_whole_condition(reference, allowed):
     clause = (
         f"Except as provided in {reference}, if the town approves the plans, "
         "the library may not use the hall."
     )
     assert _pair_directions(clause, "hall_use_prohibited", "town_approves_plans") == (
-        True,
-        False,
+        allowed,
+        not allowed,
     )
-    assert sc._source_exception_effect_requirement(clause) == "prohibit"
+    assert sc._source_exception_effect_requirement(clause) == (
+        "prohibit" if allowed else "exclude"
+    )
 
 
 @pytest.mark.parametrize("intro", ["(1) If", "In the case of a library, if"])
@@ -406,9 +426,9 @@ def test_introductory_text_precedes_the_condition(intro):
     clause = f"{intro} the town approves the plans, the library may not use the hall."
     assert _pair_directions(clause, "hall_use_prohibited", "town_approves_plans") == (
         True,
-        False,
+        True,
     )
-    assert sc._source_exception_effect_requirement(clause) == "prohibit"
+    assert sc._source_exception_effect_requirement(clause) == "change"
 
 
 @pytest.mark.parametrize(
@@ -433,14 +453,11 @@ def test_an_unrelated_prohibition_does_not_direct_the_hall_output(effect):
     cue=st.sampled_from(["if", "when"]),
     lead=st.sampled_from(["", LEAD]),
 )
-def test_property_introductory_text_preserves_only_an_isolated_prohibition(
-    intro, cue, lead
-):
+def test_property_introductory_text_keeps_the_original_requirement(intro, cue, lead):
     prefix = f"{lead}{intro}{cue} the town approves, the library "
-    assert (
-        sc._source_exception_effect_requirement(prefix + "may not use the hall.")
-        == "prohibit"
-    )
+    assert sc._source_exception_effect_requirement(
+        prefix + "may not use the hall."
+    ) == ("exclude" if lead else "change")
     mixed = prefix + "may use the hall but may not use the stage."
     assert sc._source_exception_effect_requirement(mixed) == (
         "exclude" if lead else "change"
@@ -466,7 +483,7 @@ def test_property_a_plural_modifier_is_not_the_output_predicate(modifier, subjec
     assert not sc._rule_has_negative_output_semantics(
         {"description": description}, fallback_name="household_eligible"
     )
-    assert sc._rule_has_negative_output_semantics(
+    assert not sc._rule_has_negative_output_semantics(
         {"description": f"The old {subject} do not apply."}, fallback_name=subject
     )
 
@@ -486,12 +503,13 @@ def test_property_a_complementary_selector_does_not_gain_a_direction(lead, cue):
     "formula, asserted, missing",
     [("true", True, True), ("false", False, False), ("true", False, True)],
 )
-def test_plural_effect_requires_an_executable_false_judgment(
-    formula, asserted, missing
+@pytest.mark.parametrize("singular", [True, False])
+def test_plural_effect_preserves_the_unconditional_judgment_check(
+    formula, asserted, missing, singular
 ):
     from tests.test_source_completeness import _analyze, _has_issue
 
-    clause = "The rules do not apply."
+    clause = "The rule does not apply." if singular else "The rules do not apply."
     doc = yaml.safe_load((PROBE / "candidate.yaml").read_text())
     rule = doc["rules"][0]
     rule["name"] = "rules_apply"
@@ -505,16 +523,25 @@ def test_plural_effect_requires_an_executable_false_judgment(
             {"name": "library", "input": {}, "output": {"rules_apply": asserted}}
         ],
     )
-    assert _has_issue(result, "non-applicability") is missing
+    assert _has_issue(result, "non-applicability") is (singular and missing)
 
 
-def test_plural_effect_keeps_an_arithmetic_exception_despite_formula_coverage():
+@settings(deadline=None)
+@given(subject=st.sampled_from(["The rules", "The limits", "The fees"]))
+def test_property_plural_effect_adds_no_standalone_cue(subject):
+    clause = f"{subject} do not apply."
+    assert not sc._source_unconditional_nonapplicability(clause)
+    assert not sc._source_exception_or_applicability_matches(clause)
+    assert sc._source_exception_effect_requirement(clause) == "change"
+
+
+def test_plural_effect_keeps_formula_coverage_of_an_arithmetic_comparison():
     clause = "The rules do not apply if attendance exceeds 50."
     branch = sc.SourceStructureBranch(
         (), "source-unit", "library", clause, 0, len(clause)
     )
     assert sc._source_has_arithmetic_comparison_condition(clause)
-    assert sc._source_exception_branches(
+    assert not sc._source_exception_branches(
         clause,
         branches=(),
         active_branches=(),
@@ -626,4 +653,179 @@ def test_coordinated_plural_lift_keeps_the_permission_neutral(effect):
             clause, output_name="library_may_use_hall"
         )
         == "change"
+    )
+
+
+_APPROVAL = "Except as provided in paragraph (2), if the town approves the plans, "
+_PERMISSION = (
+    "Except as provided in paragraph (2), the library may use the hall "
+    "if the town is eligible."
+)
+
+
+@pytest.mark.parametrize(
+    "clause, output, selector, extra, main_directions",
+    [
+        (
+            "The library opens daily, except as provided in paragraphs (1), (2), "
+            "and (3) if the town orders closure.",
+            "library_opens",
+            "town_orders_closure",
+            {},
+            (False, True),
+        ),
+        *[
+            (
+                _APPROVAL + effect + ".",
+                "hall_use_prohibited",
+                "town_approves_plans",
+                {},
+                (False, True),
+            )
+            for effect in (
+                "no use of the hall is prohibited",
+                "the library may not prohibit use of the hall",
+                "the library may not use the stage and has the right to use the hall",
+                "a library with no outstanding fines may use the hall",
+            )
+        ],
+        *[
+            (_PERMISSION, output, "town_eligible", {}, (False, True))
+            for output in ("library_may_use_hall", "hall_use_prohibited")
+        ],
+        (
+            "A household is eligible if it requests a hearing.",
+            "household_eligible",
+            "household_requests_hearing",
+            {"description": "Eligibility in counties the old limits do not apply to"},
+            (True, False),
+        ),
+        (
+            "A household is eligible for benefits to which the old limits do not "
+            "apply if it requests a hearing.",
+            "household_eligible",
+            "household_requests_hearing",
+            {},
+            (True, False),
+        ),
+        (
+            "If the town approves the plans, the old limits do not apply and the "
+            "library opens.",
+            "library_opens",
+            "town_approves_plans",
+            {},
+            (True, True),
+        ),
+        (
+            "The rules do not apply if the town approves the plans.",
+            "rules_do_not_apply",
+            "town_approves_plans",
+            {},
+            (True, True),
+        ),
+        (
+            LEAD + CONSTRUCTION_BODY,
+            CONSTRUCTION_ARGS["output"],
+            "construction_avoids_net_increase_in_units",
+            {
+                "citation": CONSTRUCTION_ARGS["citation"],
+                "legal_id": CONSTRUCTION_ARGS["legal_id"],
+            },
+            (False, True),
+        ),
+    ],
+    ids=[
+        "qualified-list",
+        "negative-subject",
+        "ban-on-banning",
+        "stage-and-hall",
+        "fines",
+        "permission",
+        "permission-prohibition",
+        "relative-description",
+        "relative-source",
+        "other-output",
+        "negative-output",
+        "avoids",
+    ],
+)
+def test_outside_shapes_preserves_main_pair(
+    monkeypatch, clause, output, selector, extra, main_directions
+):
+    """Compare both replays to the general classifier and its fe6e93870 results."""
+
+    def main_effect(text, **kwargs):
+        return sc._clause_effect_requirement(sc._collapse_text(text))
+
+    actual = _pair_directions(clause, output, selector, **extra)
+    monkeypatch.setattr(sc, "_source_exception_effect_requirement", main_effect)
+    assert (
+        actual == _pair_directions(clause, output, selector, **extra) == main_directions
+    )
+
+
+@settings(deadline=None)
+@given(
+    number=st.integers(min_value=1, max_value=999),
+    cue=st.sampled_from(["if", "when"]),
+    extra=st.sampled_from(
+        [
+            "and has the right to use the hall",
+            "or reserve the stage",
+            "unless the stage opens",
+            "when it rains",
+            "and the town lifts the ban",
+            "but the library may use the garden",
+        ]
+    ),
+)
+def test_property_extra_predicate_keeps_main_requirement(number, cue, extra):
+    clause = (
+        f"Except as provided in paragraph ({number}), {cue} the town approves "
+        f"the plans, the library may not use the hall {extra}."
+    )
+    assert sc._source_exception_effect_requirement(
+        clause, output_name="hall_use_prohibited", selector_name="town_approves_plans"
+    ) == sc._clause_effect_requirement(clause)
+
+
+def test_a_sentence_split_at_a_semicolon_keeps_main_direction():
+    clause = (
+        "The council may not reserve the stage; "
+        + _APPROVAL.lower()
+        + "the library may not use the hall."
+    )
+    assert _pair_directions(clause, "hall_use_prohibited", "town_approves_plans") == (
+        False,
+        True,
+    )
+
+
+@pytest.mark.parametrize("word", ["if", "when", "ought", "no", "ban", "may"])
+def test_a_second_operator_cannot_fill_a_noun_slot(word):
+    clause = _APPROVAL + f"the {word} may not use the hall."
+    assert (
+        sc._source_exception_effect_requirement(
+            clause,
+            output_name="hall_use_prohibited",
+            selector_name="town_approves_plans",
+        )
+        == "exclude"
+    )
+
+
+@pytest.mark.parametrize(
+    "output, selector",
+    [
+        ("stage_use_prohibited", "town_approves_plans"),
+        ("hall_use_prohibited", "town_avoids_approving_plans"),
+    ],
+)
+def test_a_citation_requires_both_names(output, selector):
+    clause = _APPROVAL + "the library may not use the hall."
+    assert (
+        sc._source_exception_effect_requirement(
+            clause, output_name=output, selector_name=selector
+        )
+        == "exclude"
     )

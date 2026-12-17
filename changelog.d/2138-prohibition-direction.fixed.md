@@ -1,1 +1,1 @@
-The exception-pair check no longer takes the direction of an "if" or "when" from a cross-reference such as "Except as provided in subparagraph (B)". An output named `..._prohibited` must turn on with its prohibition, and "do not apply" reads as "does not apply" does.
+The exception-pair check now follows the construction prohibition and review permission in two specific clauses with cross-references. It also recognizes a single approval condition before a use prohibition and a hearing condition that lifts a prohibition. Other clauses keep their existing direction.

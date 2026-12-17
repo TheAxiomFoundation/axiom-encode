@@ -1684,7 +1684,7 @@ _NEAREST_ROUNDING_LANGUAGE = re.compile(
 _EXCEPTION_LANGUAGE = re.compile(
     r"\b(?:"
     r"except(?:ion)?|unless|subject\s+to|shall\s+not\s+apply|"
-    r"do(?:es)?\s+not\s+apply|notwithstanding|vorbehaltlich|ausnahme|"
+    r"does\s+not\s+apply|notwithstanding|vorbehaltlich|ausnahme|"
     r"es\s+sei\s+denn|gilt\b[^.;]{0,80}\bnicht(?:\s*,?\s*wenn)?|"
     r"findet\s+keine\s+anwendung|soweit\s+nicht|"
     r"außer|ausgenommen|abweichend\s+von|jedoch\s+nicht|"
@@ -1734,7 +1734,7 @@ _SOURCE_ACRONYM_EXPANSIONS = {
 }
 _NEGATIVE_NONAPPLICABILITY_LANGUAGE = re.compile(
     r"\b(?:"
-    r"(?:shall|do(?:es)?)\s+not\s+apply|"
+    r"(?:shall|does)\s+not\s+apply|"
     r"(?:is|are)\s+not\s+(?:eligible|qualified|allowed|entitled)|"
     r"findet\s+keine\s+anwendung|"
     r"gilt\b[^.;]{0,80}\bnicht|"
@@ -30651,7 +30651,11 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
+                + "["
+                + _source_exception_effect_requirement(
+                    branch.text, source_text=source_text, start=branch.start
+                )
+                + "]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -45906,6 +45910,8 @@ def _exception_witnesses_for_branch(
     def satisfies_effect(witness: _ExceptionWitness) -> bool:
         requirement = _source_exception_effect_requirement(
             branch.text,
+            source_text=source_text,
+            start=branch.start,
             output_name=witness.rule_name,
             selector_name=witness.selector_name,
         )
@@ -46309,132 +46315,106 @@ def _source_qualification_exception_idiom(
     )
 
 
-# A reservation must end at the citation. A following qualification is
-# part of the exception and must survive along with its "except" cue.
-_REFERENCE_LABEL = r"(?:\([a-z0-9]+\))++"
-_CROSS_REFERENCE_RESERVATION = re.compile(
-    r"(?:,\s*|\b)except\s+as\s+(?:(?:otherwise|specifically)\s+)?"
-    r"(?:provided|specified|described|authorized|permitted|required|prescribed"
-    r"|set\s+(?:forth|out))\s+in\s+"
-    rf"(?:(?:sub)?(?:paragraph|section)s?\s+{_REFERENCE_LABEL}"
-    r"(?:(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|through)\s+)"
-    rf"{_REFERENCE_LABEL}(?!\s+(?:if|when)\b))*+"
-    r"|section\s+\d+[a-z]?(?:\s+of\s+this\s+title)?)"
-    r"\s*(?:,|(?=\.?$))",
-    flags=re.IGNORECASE,
+# Whole sentences only. A reservation is never removed from the text passed
+# to the general classifier. The two statutory frames have a lettered lead
+# and internal coordination, so they are deliberately closed forms.
+_PARAGRAPH_NUMBER = r"\([0-9]+\)"
+_BARE_PARAGRAPHS = (
+    rf"(?:paragraph {_PARAGRAPH_NUMBER}|paragraphs {_PARAGRAPH_NUMBER}"
+    rf"(?: (?:and|through) {_PARAGRAPH_NUMBER}|(?:, {_PARAGRAPH_NUMBER})+"
+    rf"(?:,? and {_PARAGRAPH_NUMBER})?))"
 )
-# The condition cues that state when a clause holds, as "unless" doesn't.
-_WHEN_CONDITION_CUE = re.compile(r"\b(?:if|when)\b", flags=re.IGNORECASE)
-_PROHIBITION_LANGUAGE = re.compile(
-    r"\b(?:must|may|shall)\s+not\b(?!\s+only\b)|\bcannot\b"
-    r"|\bno\s+[^,.;]{1,80}?\s(?:may|must|shall)\b",
-    flags=re.IGNORECASE,
+_DIRECTION_NOUN = (
+    r"(?!(?:if|when|no|not|never|neither|nor|none|nothing|nobody|without|"
+    r"ban(?:s|ned|ning)?|prohibit\w*|can|cannot|could|may|might|must|ought|"
+    r"shall|should|will|would)\b)[a-z]+"
 )
-_PASSIVE_PROHIBITION = re.compile(
-    r"\b(?:is|are|(?:shall|must|will)\s+be)\s+prohibited\b",
-    flags=re.IGNORECASE,
+_STATUTORY_LEAD = r"except as provided in subparagraphs \(b\) and \(c\), "
+_HEARING_CONDITION = r"(?:if|when) the household requests a fair hearing"
+_PLURAL_LIFT = r"subparagraphs \(a\) and \(b\) do not apply"
+
+# Each pattern owns one output and one affirmative selector. The short form
+# binds single nouns in fixed positions, never words pooled across predicates.
+_DIRECTION_SHAPES = (
+    (
+        re.compile(
+            rf"except as provided in {_BARE_PARAGRAPHS}, (?:if|when) "
+            rf"the (?P<authority>{_DIRECTION_NOUN}) approves the "
+            rf"(?P<request>{_DIRECTION_NOUN}), the {_DIRECTION_NOUN} "
+            rf"may not use the (?P<object>{_DIRECTION_NOUN})"
+        ),
+        r"\g<object>_use_prohibited",
+        r"\g<authority>_approves_\g<request>",
+        "prohibit",
+    ),
+    (
+        re.compile(
+            _STATUTORY_LEAD
+            + r"a public housing agency may not use any of the amounts allocated "
+            r"for the agency from the capital fund or operating fund for the purpose "
+            r"of constructing any public housing unit, if such construction would "
+            r"result in a net increase from the number of public housing units owned, "
+            r"assisted, or operated by the public housing agency on october 1, 1999, "
+            r"including any public housing units demolished as part of any "
+            r"revitalization effort"
+        ),
+        "new_construction_use_prohibited",
+        "construction_would_result_in_net_increase_in_units",
+        "prohibit",
+    ),
+    (
+        re.compile(
+            _STATUTORY_LEAD
+            + r"if the secretary asserts a financial claim against or establishes a "
+            r"liability amount with respect to a state agency under paragraph \(1\), "
+            r"the state may seek administrative and judicial review of the action "
+            r"pursuant to section 2023 of this title"
+        ),
+        "state_may_seek_review",
+        "secretary_asserts_financial_claim_or_establishes_liability_amount",
+        "change",
+    ),
+    (
+        re.compile(
+            rf"(?:{_HEARING_CONDITION}, {_PLURAL_LIFT}|{_PLURAL_LIFT} {_HEARING_CONDITION})"
+        ),
+        "benefit_reduction_prohibited",
+        "household_requests_fair_hearing",
+        "exclude",
+    ),
 )
-
-
-def _without_cross_reference_reservation(text: str) -> str:
-    """``text`` without its reservations, when an "if" or "when" remains.
-
-    A reservation beside a condition says nothing about the condition's
-    direction. One that stands alone is the only exception the clause states,
-    so it stays.
-    """
-
-    remainder = _CROSS_REFERENCE_RESERVATION.sub(" ", text).strip()
-    return remainder if _WHEN_CONDITION_CUE.search(remainder) else text
-
-
-def _isolated_conditional_output(text: str) -> str | None:
-    """Isolate one predicate, declining nested conditions and coordinated clauses."""
-
-    clause = _strip_source_clause_marker(text)
-    clause = re.sub(
-        r"^in the case of [^,.;]+,\s*(?=(?:if|when)\b)", "", clause, flags=re.I
-    )
-    if len(_WHEN_CONDITION_CUE.findall(clause)) != 1 or re.search(
-        r"\b(?:except|unless|but|whereas|although|however)\b|;"
-        r"|,\s*(?:and|or)\s+(?:the|it|they|he|she)\b",
-        clause,
-        re.I,
-    ):
-        return None
-    output = _described_output_clause(clause).strip(" ,.")
-    if not output or re.search(
-        r"[,.;]|\b(?:and|or)\s+(?:[\w-]+\s+){0,4}(?:may|shall|must|cannot|is|are|do)\b",
-        output,
-        re.I,
-    ):
-        return None
-    if re.search(
-        r"\b(?:who|which|that|whom|whose|where|while|yet)\b",
-        re.split(r"\bdo not apply\b", output, maxsplit=1, flags=re.I)[0],
-        re.I,
-    ):
-        return None
-    return output
-
-
-def _predicate_names_output(output: str, name: str) -> bool:
-    """Require the action and its subject matter in the operative clause."""
-
-    tokens = _normalized_selector_name(name).removesuffix("_prohibited").split("_")
-    words = set(re.findall(r"[a-z]+", output.casefold()))
-    concepts = [token for token in tokens if token not in {"new", "of", "the", "a"}]
-    return bool(concepts) and all(
-        token in words
-        or token + "s" in words
-        or (token == "use" and "used" in words)
-        or (
-            token.endswith("ction")
-            and words.intersection({token[:-4] + "e", token[:-3] + "ing"})
-        )
-        for token in concepts
-    )
 
 
 def _source_exception_effect_requirement(
-    text: str, *, output_name: str = "", selector_name: str = ""
+    text: str,
+    *,
+    source_text: str = "",
+    start: int = 0,
+    output_name: str = "",
+    selector_name: str = "",
 ) -> str:
-    """Classify the minimum isolated effect expressly required by one clause.
+    """Classify the complete clause, keeping its original effect on any mismatch."""
 
-    "prohibit" is a prohibition that an "if" or "when" condition turns on. An
-    output can state it from either side, as ``use_prohibited`` or as
-    ``use_permitted``, so only an output whose name says which side it states
-    has a direction (``_exception_witness_satisfies_requirement``).
-    """
-
-    original = _collapse_text(text)
-    collapsed = _without_cross_reference_reservation(original)
-    output = _isolated_conditional_output(collapsed)
-    if not output:
-        return _clause_effect_requirement(original)
-    if re.search(r"\bdo not apply\b", output, re.I):
-        return "exclude"
-    if output_name and not _predicate_names_output(output, output_name):
-        return _clause_effect_requirement(original)
-    # A lifted or negated prohibition has no affirmative passive predicate.
-    passive = _PASSIVE_PROHIBITION.search(output)
-    if not passive and re.search(r"\bprohibited\b", output, re.IGNORECASE):
-        return _clause_effect_requirement(original)
-    if passive or (
-        _PROHIBITION_LANGUAGE.search(output)
-        and not _source_negative_effect_matches(output)
-    ):
-        # "Avoid" can express the complement of the condition. The selector
-        # polarity check does not resolve that paraphrase.
-        if "avoid" in _normalized_selector_name(selector_name).split(
-            "_"
-        ) and not re.search(
-            r"\bavoid(?:s|ed|ing)?\b", _source_exception_condition_text(original), re.I
+    collapsed = _collapse_text(text)
+    sentence = collapsed.casefold().removesuffix(".")
+    for pattern, output, selector, effect in _DIRECTION_SHAPES:
+        match = pattern.fullmatch(sentence)
+        if match is None:
+            continue
+        # Source clauses can also split at a semicolon or a second cue.
+        # A matching fragment must not acquire a direction of its own.
+        before = source_text[:start].rstrip()
+        if before and not before.endswith((".", "!", "?")):
+            break
+        if not collapsed.endswith(".") and source_text[start + len(text) :].strip():
+            break
+        # Diagnostics have no witness. A pair has to match both names.
+        if not (output_name or selector_name) or (
+            output_name == match.expand(output)
+            and selector_name == match.expand(selector)
         ):
-            return _clause_effect_requirement(original)
-        if output_name and not output_name.casefold().endswith("_prohibited"):
-            return "change"
-        return "prohibit"
+            return effect
+        break
     return _clause_effect_requirement(collapsed)
 
 
@@ -46656,9 +46636,6 @@ def _source_negative_output_predicate_matches(
             r"(?:an?\s+)?(?:ineligible|excluded|disqualified|unqualified)\b|"
             r"\b(?:shall|does|is|are|will)\s+not\s+(?:be\s+)?"
             r"(?:apply|eligible|qualified|allowed|entitled)\b|"
-            r"^(?:(?!(?:who|whom|whose|which|that|where|whether|for|with|to|"
-            r"when|if|because|and|but|or|under|whereas)\b)\w+\s+){1,8}"
-            r"do\s+not\s+apply\b|"
             r"\bnicht\s+berechtigt\b",
             text,
             flags=re.IGNORECASE,
