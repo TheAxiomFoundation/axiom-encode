@@ -1,11 +1,11 @@
 """Two readings the plural unit nouns must not take (#2620).
 
-1. A unit noun inside the title of a cited section ("... as defined in
-   Section 12.40: Ineligible Households may be eligible") names that section,
-   not the subject of the sentence.
-2. A person noun that opens a sentence and is qualified by the unit
-   ("Participants in households with income ...") is mixed for each person
-   noun the check reads, not only for "members".
+1. A unit noun inside the title of a cited section that ends a person
+   sentence ("Residents of care homes ... as defined in Section 12.40:
+   Household Income Test.") names that section, not a subject.
+2. A person noun that opens the first sentence that names the unit and is
+   qualified by it ("Participants in households with income ...") is mixed
+   for the person nouns the check reads, not only for the member nouns.
 
 Each kept case below is a unit sentence that the two rules must not release.
 All source text here is synthetic.
@@ -48,10 +48,16 @@ def document(excerpt: str, entity: str = "Person") -> str:
     )
 
 
+def refused(text: str, entity: str = "Person") -> bool:
+    return any(
+        "Source scope mismatch" in issue
+        for issue in v.find_source_scope_consistency_issues(document(text, entity))
+    )
+
+
 CITED_TITLE = (
-    "Residents of shared care homes who are treated as residents of "
-    "institutions as defined in Section 12.40: Ineligible Households may be "
-    "eligible to take part in the program."
+    "Residents of shared care homes may take part if they are treated as "
+    "residents of institutions as defined in Section 12.40: Household Income Test."
 )
 
 
@@ -59,29 +65,36 @@ CITED_TITLE = (
     "text",
     [
         CITED_TITLE,
-        # A code designator before the number, and a space before the colon.
-        CITED_TITLE.replace("Section 12.40:", "12 ABC 361.240 :"),
-        CITED_TITLE.replace(
-            "as defined in Section 12.40:", "as specified 12 ABC 361.240:"
-        ),
+        # The labels of the closed list, and a space before the colon.
+        CITED_TITLE.replace("Section 12.40:", "12 CMR 361.240 :"),
+        CITED_TITLE.replace("Section 12.40:", "7 CFR 273.9:"),
+        CITED_TITLE.replace("Section 12.40:", "7 U.S.C. 2014-1:"),
+        CITED_TITLE.replace("Section 12.40:", "7 USC 2014-1:"),
+        CITED_TITLE.replace("Section 12.40:", "Sec. 12.40:"),
         CITED_TITLE.replace("Section 12.40:", "§ 12-40(b):"),
-        # A connective inside the title, and a second unit noun in it.
-        CITED_TITLE.replace(
-            "Ineligible Households", "Treatment of Ineligible Households"
+        # A determiner before the person noun, and a connective in the title.
+        "All " + CITED_TITLE[0].lower() + CITED_TITLE[1:],
+        CITED_TITLE.replace("Household Income Test", "Income of Eligible Households"),
+        # The title ends the sentence at a comma, a semicolon, a closing
+        # parenthesis or the end of the text.
+        CITED_TITLE.replace("Test.", "Test, may take part."),
+        CITED_TITLE.replace("Test.", "Test; they may take part."),
+        CITED_TITLE.replace("as defined in", "(as defined in").replace(
+            "Test.", "Test)."
         ),
-        CITED_TITLE.replace(
-            "Ineligible Households", "Ineligible Households and Families"
-        ),
+        CITED_TITLE.replace("Test.", "Test"),
+        # The person sentence is the second sentence of the text.
+        "This part states who may take part. " + CITED_TITLE,
     ],
 )
-def test_unit_noun_in_a_cited_section_title_is_not_the_subject(text):
+def test_unit_noun_in_a_cited_title_that_ends_a_person_sentence_is_no_subject(text):
     assert v._classify_source_scope(text) is None
-    assert not v.find_source_scope_consistency_issues(document(text))
+    assert not refused(text)
 
 
 def test_same_sentence_without_the_title_reads_the_same():
     assert (
-        v._classify_source_scope(CITED_TITLE.replace(": Ineligible Households", ""))
+        v._classify_source_scope(CITED_TITLE.replace(": Household Income Test", ""))
         is None
     )
 
@@ -89,92 +102,95 @@ def test_same_sentence_without_the_title_reads_the_same():
 @pytest.mark.parametrize(
     "text",
     [
-        # A title-cased unit noun that is in no citation title.
-        "Eligible Households must have income at or below this level.",
-        "Under this part, Ineligible Households are not eligible for the benefit.",
-        # A number without a separator is a year or a count, not a section.
-        "The count for 2024: Eligible Households must have income at or below this level.",
-        "The rule for group 12: Eligible Households must have income at or below this level.",
-        # One capitalized word after the colon opens a statement.
-        "The test is set in Section 12.40: Households with income at or below "
-        "this level are eligible.",
-        # A number that opens the text, alone or after its designator, heads
-        # the text's own provision.
-        "Section 12.40: Ineligible Households are not eligible for the benefit.",
-        "12.40: Ineligible Households are not eligible for the benefit.",
-        "(a) Section 12.40: Ineligible Households are not eligible for the benefit.",
-        "See Section 12.40: Ineligible Households are not eligible for the benefit.",
-        "see Section 12.40: Ineligible Households are not eligible for the benefit.",
-        # A wrapped line does not supply the words before the number.
-        "The rule is stated below\nSection 12.40: Ineligible Households are "
-        "not eligible for the benefit.",
-        # The same at the start of a line or of a sentence inside the text.
-        "The rule is stated below.\nSection 12.40: Ineligible Households are "
-        "not eligible for the benefit.",
+        # (a) The sentence opens with no person noun.
+        CITED_TITLE.replace("Residents of shared care homes", "They"),
+        CITED_TITLE.replace("Residents of shared care homes", "The units"),
+        CITED_TITLE.replace("Residents of shared care homes", "Shared care homes"),
+        "The test is set in Section 12.40: Household Income Test.",
+        "Section 12.40: Household Income Test.",
         "The rule is stated below. Section 12.40: Ineligible Households are "
         "not eligible for the benefit.",
-        # The title must stand on the line of the colon.
-        "Care homes are treated as defined in Section 12.40:\nIneligible "
-        "Households are not eligible for the benefit.",
-        # A cited title, then a new sentence whose subject is the unit.
-        "Shared care homes are described in Section 12.40: Ineligible "
-        "Households. Households with income at or below this level are eligible.",
-        # A cited title, then the unit as subject in the same sentence.
-        "Subject to the terms stated in Section 12.40: Ineligible Households, "
-        "households with income at or below this level are eligible.",
+        # (a) The person noun opens another sentence or another line.
+        "Residents of shared care homes may take part. The terms are stated "
+        "in Section 12.40: Household Income Test.",
+        "Residents of shared care homes may take part: the terms are stated "
+        "in Section 12.40: Household Income Test.",
+        "Residents of shared care homes may take part\nas stated in Section "
+        "12.40: Household Income Test.",
+        # (b) No label of the list before the number.
+        CITED_TITLE.replace("Section 12.40:", "policy 12.40:"),
+        CITED_TITLE.replace("Section 12.40:", "12.40:"),
+        CITED_TITLE.replace("in Section 12.40:", "at 8.30:"),
+        CITED_TITLE.replace("in Section 12.40:", "at 1.5:"),
+        CITED_TITLE.replace("in Section 12.40:", "in step 2.1:"),
+        # (b) A number of another shape after a label.
+        CITED_TITLE.replace("Section 12.40:", "Section 10-1-2024:"),
+        CITED_TITLE.replace("Section 12.40:", "Section 1.1.2025:"),
+        CITED_TITLE.replace("Section 12.40:", "Section 2024:"),
+        # (c) The title does not end the sentence.
+        CITED_TITLE.replace("Test.", "Test applies to them."),
+        CITED_TITLE.replace("Test.", "Test Households with low income are eligible."),
+        "Residents of shared care homes who are treated as residents of "
+        "institutions as defined in Section 12.40: Ineligible Households may "
+        "be eligible to take part in the program.",
+        "Residents of shared care homes are treated as stated in Section "
+        "12.40: The Household must have income at or below this level to be "
+        "eligible.",
+        # (c) One capitalized word is no title.
+        "Residents of shared care homes are treated as stated in Section "
+        "12.40: Households, with income below the limit, are eligible.",
+        # (c) The title must stand on the line of the colon.
+        CITED_TITLE.replace("12.40: Household", "12.40:\nHousehold"),
+        # (d) Only the title is blanked: a unit after it is still read.
+        CITED_TITLE + " Households with income at or below this level are eligible.",
+        CITED_TITLE.replace(
+            "Test.", "Test, and households with income below the limit are eligible."
+        ),
+        # A title-cased unit noun that is in no citation title.
+        "Eligible Households must have income at or below this level.",
+        "The count for 2024: Eligible Households must have income at or below this level.",
     ],
 )
 def test_unit_sentence_near_a_number_or_a_title_stays_unit(text):
     assert v._classify_source_scope(text) == "unit"
     assert v._classify_source_unit_entity(text) == "household"
-    assert any(
-        "Source scope mismatch" in issue
-        for issue in v.find_source_scope_consistency_issues(document(text))
-    )
+    assert refused(text)
 
 
 def test_cited_title_without_a_unit_noun_keeps_a_person_reading():
     # Only a unit reading can be withdrawn; a person sentence stays person.
     text = (
-        "Each participant who lives in a home as defined in Section 12.40: "
-        "Group Living Arrangements is ineligible."
+        "Each participant who lives in a home is ineligible, as defined in "
+        "Section 12.40: Group Living Arrangements."
     )
     assert v._classify_source_scope(text) == "person"
-    assert any(
-        "Source scope mismatch" in issue
-        for issue in v.find_source_scope_consistency_issues(document(text, "Household"))
-    )
+    assert refused(text, "Household")
 
 
 @pytest.mark.parametrize(
     "noun",
-    [
-        "Participants",
-        "Applicants",
-        "Recipients",
-        "Claimants",
-        "Clients",
-        "Aliens",
-        "Members",
-        "All participants",
-        "A participant",
-    ],
+    ["Participants", "Applicants", "Recipients", "Claimants", "Clients", "Aliens"],
 )
 @pytest.mark.parametrize(
     "rest",
     [
         "in households with income at or below this level must be treated as eligible.",
         "in households that receive the benefit are eligible.",
+        "in the household whose income is at or below this level are eligible.",
+        "in households in which the income is at or below this level are eligible.",
         "of the budgetary unit with income at or below this level are eligible.",
     ],
 )
 def test_person_noun_qualified_by_the_unit_is_mixed(noun, rest):
     text = f"{noun} {rest}"
-    if noun == "A participant":
-        text = text.replace("are eligible", "is eligible")
     assert v._classify_source_scope(text) is None
-    assert not v.find_source_scope_consistency_issues(document(text))
-    assert not v.find_source_scope_consistency_issues(document(text, "Household"))
+    assert not refused(text)
+    assert not refused(text, "Household")
+    # Also as the first sentence that names the unit, after another sentence.
+    assert (
+        v._classify_source_scope(f"This part states the income test. All {text}")
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -183,27 +199,267 @@ def test_person_noun_qualified_by_the_unit_is_mixed(noun, rest):
         "Households with income at or below this level are eligible.",
         # By design (#2568): a bare fragment without a person noun.
         "households with income at or below this level",
+        # The unit word is no noun there: no qualifying continuation follows.
+        "Recipients of household benefits are not counted; the household is "
+        "eligible if income is below the limit.",
+        "Participants in households are counted, and households with income "
+        "below the limit are eligible.",
+        "Participants in the household. The household is eligible if its "
+        "income is below the standard.",
+        # The unit is named before the person sentence.
+        "Households with income below the limit are eligible. Participants in "
+        "the household that get the benefit must register for work.",
+        "The household is eligible if income is low.\n\nParticipants in "
+        "households that get the benefit are listed on the form.",
+        # The person phrase does not open a sentence.
+        "Households are eligible if: participants in the household that get "
+        "the benefit have income below the limit.",
+        "Eligible are participants in households with income below the limit.",
+        # A clause after a colon does not open a sentence for this rule.
+        "The income test: participants in households with income below the "
+        "limit are eligible.",
+        "Income of participants in households with a low income counts toward "
+        "the household eligibility test.",
         # The unit is the subject; the person noun is inside its phrase.
         "Households of participants in the program are eligible.",
-        "Households with participants in the program are eligible.",
         # Coordination, not a phrase that qualifies the person noun.
         "Participants and households with income below the limit are eligible.",
-        "Participants, households with income below the limit, are eligible.",
+        "Applicants and participants in households with income below the "
+        "limit are eligible.",
         # The head noun is no person noun: a test of the unit.
         "Resources of households with income below the limit count toward "
         "the eligibility test.",
-        "Applications of households with income below the limit are eligible "
-        "for expedited handling.",
         # Another preposition does not make the unit a qualifier of persons.
         "Participants from households with income below the limit are eligible.",
-        # The person phrase is inside a unit sentence, not at its start.
-        "Households are eligible when the number of participants in the "
-        "household is below the limit.",
     ],
 )
 def test_unit_sentence_with_a_person_noun_stays_unit(text):
     assert v._classify_source_scope(text) == "unit"
-    assert any(
-        "Source scope mismatch" in issue
-        for issue in v.find_source_scope_consistency_issues(document(text))
-    )
+    assert refused(text)
+
+
+# The sentences of the first review round, with their reading at the base
+# (0.2.2454). The two rules change none of them.
+REVIEW_ROUND_1 = [
+    ("Households described in 7 CFR 273.1: Household Concept are eligible.", "unit"),
+    (
+        "Households that meet the terms of Section 12.40: Ineligible Households are not eligible for the benefit.",
+        "unit",
+    ),
+    (
+        "Care homes are treated as stated in Section 12.40: Ineligible Households and households in them are not eligible.",
+        "unit",
+    ),
+    (
+        "The terms are stated in Section 12.40: Ineligible Households; households with income below the limit are eligible.",
+        "unit",
+    ),
+    (
+        "The terms are stated in Section 12.40: Income and Deductions Households with income below the limit are eligible.",
+        "unit",
+    ),
+    (
+        "The test is set in Section 12.40: The Household must have income at or below this level to be eligible.",
+        "unit",
+    ),
+    (
+        "The test is set in Section 12.40: A Household with income at or below this level is eligible.",
+        "unit",
+    ),
+    (
+        "The test is set in Section 12.40: All Households with income at or below this level are eligible.",
+        "unit",
+    ),
+    (
+        "The test is set in Section 12.40: Each Household must meet the income test.",
+        "unit",
+    ),
+    (
+        "As required by policy 400-28-45: Budgetary Units with income over the standard are ineligible.",
+        "unit",
+    ),
+    (
+        "As required by policy 400-28-45: An Assistance Unit with income over the standard is ineligible.",
+        "unit",
+    ),
+    (
+        "The rule is stated in 12-101: SNAP Households are eligible if income is below the limit.",
+        "unit",
+    ),
+    (
+        "The rule is stated in 12-101: Eligible Households must have income at or below this level.",
+        "unit",
+    ),
+    (
+        "The rule is stated in 12-101: Categorically Eligible Households are exempt from the resource test.",
+        "unit",
+    ),
+    (
+        "The rule is stated in 12-101: Households With Elderly Members Are Eligible For The Deduction.",
+        "unit",
+    ),
+    (
+        "The rule is stated in 12-101: Filing Units with income below the standard are eligible.",
+        "unit",
+    ),
+    (
+        "Under the policy effective 10-1-2024: Categorically Eligible Households are exempt from the resource test.",
+        "unit",
+    ),
+    (
+        "The limits changed as of 1.1.2025: All Households must meet the gross income test.",
+        "unit",
+    ),
+    (
+        "For gross income over 1,500.00: Large Households are ineligible for the benefit.",
+        "unit",
+    ),
+    (
+        "The office opens at 8.30: Eligible Households may apply for the benefit then.",
+        "unit",
+    ),
+    (
+        "The ratio is set at 1.5: Eligible Households receive the higher allotment.",
+        "unit",
+    ),
+    (
+        "The test applies in step 2.1: Elderly Households must meet the net income test.",
+        "unit",
+    ),
+    (
+        "The groups below are eligible under 12.40: Households With Elderly Members, Households With Disabled Members.",
+        None,
+    ),
+    (
+        "The following are eligible: Households With Elderly Members and Households With Children.",
+        None,
+    ),
+    ("Eligibility manual 273.9: Household Income Limits", "unit"),
+    (
+        "Eligibility manual 273.9: Household Income Limits\nThe gross limit is 130 percent of the poverty level.",
+        "unit",
+    ),
+    ("Food stamp manual section 12.40: Household Eligibility Standards", "unit"),
+    (
+        "Households are eligible if they meet the terms\nthat are stated in Section 12.40: Household Income Test.",
+        "unit",
+    ),
+    (
+        "They are eligible if they meet the terms stated in Section 12.40: Household Income Test.",
+        "unit",
+    ),
+    (
+        "It is eligible when it passes the test in Section 12.40: Household Income Test.",
+        "unit",
+    ),
+    (
+        "The unit is eligible when it passes the test in Section 12.40: Household Income Test.",
+        "unit",
+    ),
+    (
+        "Income is counted as stated in Section 12.40: Household Income and Resources.",
+        "unit",
+    ),
+    (
+        "The rule is stated in 12-101: Tax Unit Income must be below the limit for the credit.",
+        "unit",
+    ),
+    (
+        "The test is set in Section 12.40: The Family must have income at or below this level to be eligible.",
+        "unit",
+    ),
+    (
+        "Members of households are counted, and households with income below the limit are eligible.",
+        None,
+    ),
+    (
+        "Participants in households are counted, and households with income below the limit are eligible.",
+        "unit",
+    ),
+    (
+        "Households with income below the limit are eligible. Participants in the household must register for work.",
+        "unit",
+    ),
+    (
+        "Households with income below the limit are eligible. Members of the household must register for work.",
+        None,
+    ),
+    (
+        "Households are eligible if: participants in the household have income below the limit.",
+        "unit",
+    ),
+    (
+        "Households are eligible if one of these is met: (a) recipients in the household get the benefit; (b) income is low.",
+        "unit",
+    ),
+    (
+        "Recipients of household benefits are not counted; the household is eligible if income is below the limit.",
+        "unit",
+    ),
+    (
+        "Recipients of household utility allowances: the household is eligible for the standard allowance.",
+        "unit",
+    ),
+    (
+        "Child in household count: the household is eligible when income is below the standard.",
+        "unit",
+    ),
+    (
+        "Participant in household surveys. The household is eligible if income is below the limit.",
+        "unit",
+    ),
+    (
+        "Clients of household services agencies refer households, and households with income below the limit are eligible.",
+        "unit",
+    ),
+    (
+        "Applicants and participants in households with income below the limit are eligible.",
+        "unit",
+    ),
+    ("Eligible are participants in households with income below the limit.", "unit"),
+    (
+        "Income of participants in households is counted toward the household eligibility test.",
+        "unit",
+    ),
+    (
+        "The household is eligible.\nParticipants in households are listed on the form.",
+        "unit",
+    ),
+    (
+        "The household is eligible.\n\nParticipants in households are listed on the form.",
+        "unit",
+    ),
+    (
+        "Households are eligible when all participants in the household meet the income test.",
+        None,
+    ),
+    (
+        "Aliens in households are not counted. Households with income below the limit are eligible.",
+        "unit",
+    ),
+    (
+        "Child of household head income is excluded from the household income test.",
+        "unit",
+    ),
+    (
+        "Children of households that are eligible receive free meals; households must have income below 130 percent.",
+        None,
+    ),
+    (
+        "Applicants in household size 3 or more: the household income limit is 2,000.",
+        "unit",
+    ),
+    (
+        "1. Recipients in the household. The household is eligible if its income is below the standard.",
+        "unit",
+    ),
+    (
+        "Households with income below the limit are eligible; claimants of household benefits must report changes.",
+        "unit",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "scope"), REVIEW_ROUND_1)
+def test_review_sentences_keep_their_base_reading(text, scope):
+    assert v._classify_source_scope(text) == scope
