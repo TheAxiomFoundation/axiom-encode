@@ -1575,3 +1575,57 @@ def test_buffered_output_is_not_written_twice_by_the_child(tmp_path):
     )
 
     assert result.stdout == "once"
+
+
+@needs_fork
+def test_the_alarm_never_kills_a_group_that_the_child_does_not_lead(tmp_path):
+    # Known-bad: with no own process group (both calls fail) the child's
+    # alarm killed the group it was in, which is the audit's own group.
+    markers = tmp_path / "pids"
+    script = tmp_path / "audit.py"
+    script.write_text(
+        "import os, sys, time\n"
+        "from axiom_encode import cli\n"
+        "cli._WAIVER_SHADOW_SELF_STOP_SECONDS = 1\n"
+        "def refuse(*_arguments):\n"
+        "    raise PermissionError('no process group')\n"
+        "cli.os.setsid = refuse\n"
+        "cli.os.setpgid = refuse\n"
+        "def select():\n"
+        f"    open({str(markers)!r}, 'w').write(str(os.getpid()))\n"
+        "    while True:\n"
+        "        time.sleep(0.05)\n"
+        "cli._waiver_shadow_selection(select, 1)\n"
+    )
+    # A bystander in the audit's process group, and the audit, in a group of
+    # their own so that a wrong kill cannot reach the test run.
+    group = subprocess.Popen(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            "import subprocess, sys, time\n"
+            f"audit = subprocess.Popen([sys.executable, {str(script)!r}])\n"
+            "print(audit.pid, flush=True)\n"
+            "time.sleep(600)\n",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        audit = int(group.stdout.readline())
+        end = time.monotonic() + 30
+        while not (markers.exists() and markers.read_text()):
+            assert time.monotonic() < end, "the selection did not start"
+            time.sleep(0.05)
+        child = int(markers.read_text())
+        assert os.getpgid(child) == group.pid
+        os.kill(audit, signal.SIGKILL)
+
+        # The child stops itself, and the bystander of its group lives.
+        assert _gone(child)
+        time.sleep(0.5)
+        assert group.poll() is None
+    finally:
+        group.kill()
+        group.wait(timeout=30)
