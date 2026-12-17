@@ -1,0 +1,1 @@
+A failed or timed-out companion-test worker of the switched-off whole-tree replacement validation now keeps its jobs, the tail of its error output and (a failed worker) its exit code in the refusal; before, a failed worker kept only the last line (often a caret) and a timed-out worker kept nothing, so a failed run could not be diagnosed.

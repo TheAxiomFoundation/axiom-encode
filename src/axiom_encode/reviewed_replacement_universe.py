@@ -1897,6 +1897,36 @@ def _run_test_batch(payload: dict) -> list:
     ]
 
 
+# The tail of a failed worker's error output that the refusal keeps. A Python
+# traceback ends with a caret line or the exception; its cause is above.
+_WORKER_STDERR_KEPT: Final = 20_000
+
+
+def _worker_detail(batch: list[tuple], code: int | None, stderr: object) -> str:
+    """Which jobs a failed worker ran, its exit code and its error output.
+
+    The first line of the refusal stays short; this follows it, so that a
+    failure of one whole-tree run can be diagnosed without a second run.
+    """
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", "replace")
+    text = stderr.strip() if isinstance(stderr, str) else ""
+    kept = text[-_WORKER_STDERR_KEPT:]
+    jobs = ", ".join(f"{kind} {module}" for kind, _tree, module, _owner in batch)
+    return (
+        ("" if code is None else f"\nexit code: {code}")
+        + f"\njobs: {jobs}"
+        + "\nworker stderr"
+        + (
+            f" (last {_WORKER_STDERR_KEPT} of {len(text)} characters)"
+            if len(text) > len(kept)
+            else ""
+        )
+        + ":\n"
+        + (kept or "(empty)")
+    )
+
+
 def _run_tests_in_workers(
     checkout: Path,
     jobs: list[tuple],
@@ -1936,12 +1966,16 @@ def _run_tests_in_workers(
                 timeout=UNIT_TIMEOUT_SECONDS * len(batch),
             )
         except subprocess.TimeoutExpired as exc:
-            raise UniverseError("a companion-test worker timed out") from exc
+            raise UniverseError(
+                "a companion-test worker timed out"
+                + _worker_detail(batch, None, exc.stderr)
+            ) from exc
         lines = result.stdout.strip().splitlines()
         if result.returncode != 0 or not lines:
             raise UniverseError(
                 "a companion-test worker failed: "
                 + (result.stderr.strip().splitlines() or ["no output"])[-1][:500]
+                + _worker_detail(batch, result.returncode, result.stderr)
             )
         outcome = json.loads(lines[-1])
         if not isinstance(outcome, list) or len(outcome) != len(batch):
