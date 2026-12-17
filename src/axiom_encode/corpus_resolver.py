@@ -2806,6 +2806,7 @@ def _slice_us_legal_hierarchy(
     ambiguous_unassigned_before_target = False
     recovered_letter = False
     recovered_roman_list = False
+    skipped_statute_boundary = False
     provisional_levels: set[int] = set()
     ambiguous_deep_advancing_level: int | None = None
     last_structural_end: int | None = None
@@ -2963,22 +2964,30 @@ def _slice_us_legal_hierarchy(
             evidence_budget=evidence_budget,
             delimiter_enclosed_starts=delimiter_enclosed_starts,
         )
+        if (
+            document_class == "statute"
+            and target_level is not None
+            and match.start() not in delimiter_enclosed_starts
+            and (not marker_is_structural or level > target_level)
+            and (
+                has_strong_boundary or not _statute_inline_citation(first_scope, match)
+            )
+        ):
+            # A skipped sibling could own a later list. Even a marker
+            # assigned deeper (e.g. Roman C) can be the next letter.
+            ordinals = dict(marker_kind_ordinals)
+            if level <= target_level or any(
+                ordinals.get(parent_kind) == previous + 1
+                for parent_kind, _, previous in stack[: target_level + 1]
+            ):
+                skipped_statute_boundary = True
+                if recovered_roman_list:
+                    raise CorpusSourceSliceError(
+                        "Uncertain ending after statute Roman list"
+                    )
         if not marker_is_structural:
             if (
-                recovered_roman_list
-                and target_level is not None
-                and level <= target_level
-                and directly_structural
-                and ordinal == stack[level][2] + 1
-                and re.search(
-                    r"\.\s*$", _bounded_structural_prefix(first_scope, match.start())
-                )
-            ):
-                raise CorpusSourceSliceError(
-                    "Uncertain ending after statute Roman list"
-                )
-            if (
-                (recovered_letter or recovered_roman_list)
+                recovered_letter
                 and target_level is not None
                 and level <= target_level
                 and has_strong_boundary
@@ -3024,7 +3033,7 @@ def _slice_us_legal_hierarchy(
             # An (i) that skips letters, sits mid-line or directly follows
             # another marker is more likely the first item of a Roman list
             # than the letter after (h). Ending here would drop that list.
-            if _statute_has_nested_roman_list(
+            if not skipped_statute_boundary and _statute_has_nested_roman_list(
                 first_scope,
                 marker_matches,
                 marker_index,
@@ -3041,21 +3050,27 @@ def _slice_us_legal_hierarchy(
             raise CorpusSourceSliceError(
                 "Statute paragraph would end at a marker that may start a Roman list"
             )
-        if (
-            recovered_roman_list
-            and target_level is not None
-            and level <= target_level
-            and (
+        if recovered_roman_list and target_level is not None and level <= target_level:
+            prefix = _bounded_structural_prefix(first_scope, match.start())
+            if (
                 not has_strong_boundary
                 or ordinal != stack[level][2] + 1
-                or re.search(
-                    r"—\s*$", _bounded_structural_prefix(first_scope, match.start())
+                # A wrap after "subparagraph" can put its citation at
+                # the start of a line, even without an explicit "see".
+                or _NONSTRUCTURAL_PARENTHETICAL_REFERENCE_PREFIX.search(prefix)
+                or re.search(r"\)\s*[,;]?\s*(?:and|or)?\s*$", prefix, re.IGNORECASE)
+                or re.search(r"(?:[:—–-]|\bthe\s+following)\s*$", prefix, re.IGNORECASE)
+                or (
+                    token in {"i", "I"}
+                    and any(
+                        later.group("token") == token * 2
+                        for later in marker_matches[marker_index + 1 :]
+                    )
                 )
-            )
-        ):
-            # A later numeral can still look like an advancing letter.
-            # Require an anchored successor outside the list.
-            raise CorpusSourceSliceError("Uncertain ending after statute Roman list")
+            ):
+                raise CorpusSourceSliceError(
+                    "Uncertain ending after statute Roman list"
+                )
         stack = stack[:level]
         provisional_levels = {
             provisional_level
@@ -3179,6 +3194,18 @@ def _marker_begins_roman_sequence(
     )
 
 
+def _statute_inline_citation(text: str, match: re.Match[str]) -> bool:
+    """Recognize an inline label or an attached path such as section 123(a)(2)."""
+
+    prefix = _bounded_structural_prefix(text, match.start())
+    return bool(
+        _NONSTRUCTURAL_PARENTHETICAL_REFERENCE_PREFIX.search(prefix)
+        or re.search(
+            r"\bsections?\s+\d+\w*(?:\([A-Za-z0-9]+\))*$", prefix, re.IGNORECASE
+        )
+    )
+
+
 def _statute_has_nested_roman_list(
     text: str,
     matches: tuple[re.Match[str], ...],
@@ -3236,8 +3263,14 @@ def _statute_has_nested_roman_list(
             prefix = _bounded_structural_prefix(text, start)
             if direct and prefix.rstrip().endswith("."):
                 return True
-            if re.search(r"[,;]\s+(?:and|or)\s+$", prefix):
-                return not _parenthetical_marker_is_in_reference_list(prefix)
+            if re.search(r"\w\s*[,;]\s+(?:and|or)\s+$", prefix):
+                # A citation list can wrap or use semicolons. Inspect the
+                # whole first clause so its legal label cannot fall away.
+                if start - first.end() > _MAX_PRECEDING_REFERENCE_CONTEXT_CHARS:
+                    return False
+                return not _parenthetical_marker_is_in_reference_list(
+                    text[first.end() : start]
+                )
         # A clause can introduce its own subclauses and items before (ii).
         # Never look through a line-start marker that could end this span.
         if (
@@ -4337,7 +4370,8 @@ def _parenthetical_marker_is_structural(
         return False
     if not starts_line and _NONSTRUCTURAL_PARENTHETICAL_REFERENCE_PREFIX.search(prefix):
         return False
-    return not _parenthetical_marker_is_in_reference_list(prefix)
+    segment = re.split(r"(?:[.;]\s+|\n+)", prefix)[-1]
+    return not _parenthetical_marker_is_in_reference_list(segment)
 
 
 def _delimiter_enclosed_marker_starts(
@@ -4827,8 +4861,7 @@ def _bounded_structural_prefix(text: str, marker_start: int) -> str:
     return prefix
 
 
-def _parenthetical_marker_is_in_reference_list(prefix: str) -> bool:
-    segment = re.split(r"(?:[.;]\s+|\n+)", prefix)[-1]
+def _parenthetical_marker_is_in_reference_list(segment: str) -> bool:
     if not re.search(
         rf"\b{_NONSTRUCTURAL_PARENTHETICAL_REFERENCE_LABEL}\b",
         segment,

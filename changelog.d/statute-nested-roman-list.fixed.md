@@ -1,1 +1,1 @@
-The US Code slicer keeps a Roman list nested in the paragraph it is cutting, instead of refusing the paragraph, when the list follows its parent marker or a heading.
+The US Code slicer keeps nested Roman lists when it can identify the second item and the paragraph boundaries. It still refuses ambiguous slices, including those with a possible inline sibling or a wrapped citation at the boundary.

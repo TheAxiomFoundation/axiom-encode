@@ -342,6 +342,166 @@ def test_statute_refuses_uncertain_end_around_inline_list(tmp_path, target, body
         paragraph(target)
 
 
+@settings(deadline=None, database=None, derandomize=True)
+@example(separator="; and ")
+@given(
+    separator=st.builds(
+        "{}{} ".format,
+        st.sampled_from((",", ";", ":", "")),
+        st.sampled_from((" and", " or", " AND", " OR")),
+    )
+)
+def test_statute_refuses_inline_successor_after_list(tmp_path_factory, separator):
+    body = (
+        "(h) Reports.\n\n(1) An applicant must—\n\n(A) register;\n\n"
+        f"(B) (i) file a form, and (ii) pay a fee{separator}(C) provide proof.\n\n"
+        "(2) Records."
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path_factory.mktemp("inline"), body)("h/1/B")
+
+
+@settings(deadline=None, database=None, derandomize=True)
+@example(intro=":", second=True)
+@example(intro="--", second=True)
+@example(intro=" the following", second=True)
+@given(
+    intro=st.sampled_from((":", "--", "—", "–", " the following", " THE FOLLOWING")),
+    second=st.booleans(),
+)
+def test_statute_refuses_nested_I_after_list(tmp_path_factory, intro, second):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        f"(H) (i) qualifies, and (ii) provides{intro}\n\n(I) a form."
+    )
+    if second:
+        body += "\n\n(II) a receipt."
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path_factory.mktemp("nested"), body + "\n\n(I) Records.")("h/1/H")
+
+
+def test_statute_refuses_roman_pair_without_introducer(tmp_path):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        "(H) (i) qualifies, and (ii) provides\n\n"
+        "(I) a form.\n\n(II) a receipt.\n\n(I) Records."
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/H")
+
+
+@settings(deadline=None, database=None, derandomize=True)
+@example(label="subparagraph", wrap="\n")
+@given(
+    label=st.sampled_from(("paragraph", "subparagraph", "clause", "SUBCLAUSES")),
+    wrap=st.sampled_from(("\n", "\n    ", "\n\n")),
+)
+def test_statute_refuses_wrapped_reference_after_list(tmp_path_factory, label, wrap):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        f"(B) (i) qualifies, and (ii) complies with {label}{wrap}"
+        "(C) of this paragraph.\n\n(C) Other rules."
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path_factory.mktemp("wrapped"), body)("h/1/B")
+
+
+@settings(deadline=None, database=None, derandomize=True)
+@example(target="h/1", separator=". ")
+@example(target="h", separator=". ")
+@given(
+    target=st.sampled_from(("h", "h/1")),
+    separator=st.sampled_from((". ", "; ", "; and ", ", or ")),
+)
+def test_statute_refuses_list_beyond_skipped_sibling(
+    tmp_path_factory, target, separator
+):
+    if target == "h/1":
+        prefix = f"(h) Reports.\n\n(1) First rule{separator}(2) Other rules. "
+    else:
+        prefix = f"(h) First rule{separator}(i) Other reports. (1) Other rules. "
+    body = (
+        prefix + "(A) Dates.— (i) In general .— Except as provided in clause "
+        "(ii) of this subparagraph, file in May. (ii) Exception .— File in June."
+    )
+    if target == "h/1":
+        body += "\n\n(i) Other reports."
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path_factory.mktemp("skipped"), body)(target)
+
+
+@settings(deadline=None, database=None, derandomize=True)
+@example(references="(i), (iii),\nand")
+@example(references="(i), (iii); and")
+@example(references="(iii) of this section,\nand")
+@given(
+    references=st.builds(
+        "(i), {}{}{}".format,
+        st.sampled_from(("(iii)", "(iv), " * 12 + "(v)")),
+        st.sampled_from((", ", ",\n", "; ", ";\n")),
+        st.sampled_from(("and", "or")),
+    )
+)
+def test_statute_refuses_reference_list_as_second_item(tmp_path_factory, references):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        f"(B) (i) meets the requirements in clauses {references} "
+        "(ii) of subparagraph (A).\n\n(C) Other rules."
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path_factory.mktemp("references"), body)("h/1/B")
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        ". (C) Other rules.",
+        " (unclosed prose.\n(C) Other rules.",
+        " (closed)\n(C) Other rules.",
+    ],
+    ids=["inline-at-eof", "unclosed-prose", "vetoed-line-start"],
+)
+def test_statute_refuses_uncertain_list_ending(tmp_path, ending):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        f"(B) (i) qualifies, and (ii) files a form{ending}"
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/B")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "qualifies, and (ii) complies with subparagraphs (A), (B), and\n"
+        "(C) of this paragraph.\n\n(C) Other rules.",
+        "meets the requirements in (i), (iii),\nand (ii) of subparagraph (A)."
+        "\n\n(C) Other rules.",
+        "Subject to clause (ii) of this subparagraph, file in May.\n\n(ii) File—"
+        "\n\n(I) a form; and (II) a receipt; and (C) provide proof.\n\n(2) Records.",
+        "qualifies, and (ii) files a form. See paragraph (1) for details."
+        "\n(C) Other rules.\n\n(2) Records.",
+    ],
+    ids=["wrapped-labels", "bare-references", "roman-or-letter", "earlier-cue"],
+)
+def test_statute_refuses_competing_list_readings(tmp_path, text):
+    body = f"(h) Reports.\n\n(1) Requirements.\n\n(B) (i) {text}"
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/B")
+
+
+def test_statute_keeps_explicit_inline_citations_around_list(tmp_path):
+    expected = (
+        "(B) Dates.— (i) In general .— Except as provided in clause (ii) "
+        "of section 1234a(i)(2) of this title, file in May. "
+        "(ii) Exception .— The form under clause (i) may be filed in June."
+    )
+    paragraph = _statute(
+        tmp_path, f"(h) Reports.\n\n(1) Requirements.\n\n{expected}\n\n(C) Fees."
+    )
+    assert paragraph("h/1/B") == expected
+
+
 def test_statute_still_ends_h_at_line_start_i(tmp_path):
     expected = "(h) H.\n\n(1) One.\n\n(2) Two."
     paragraph = _statute(tmp_path, f"{expected}\n\n(i) I.\n\n(1) One.\n\n(j) J.")
