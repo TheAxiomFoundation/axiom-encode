@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 72,
-  "clean": 21,
+  "cases": 73,
+  "clean": 22,
   "issues": 2755,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
@@ -3461,6 +3461,14 @@
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 45 at ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit]. Exact source computation (characters 6332:6408): `Line 18 minus line 21 (if negative, enter \"0\") CNIL to December 31, 2025 = C`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2025-01-01. The best-effort unbound-formula diagnostic scan was capped at 32 rules and 8 cases per rule; additional matching principal formulas may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Additional investment expenses: if you did not complete Chart A on page 4 of this form, enter \"0\". Otherwise, enter whichever is less: line 20 in Chart A or line 25300 of your return. + 7`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Additional investment income: if you did not complete Chart A on page 4 of this form, enter \"0\". Otherwise, enter the amount from line 20 in Chart A. + 13`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Line 18 minus line 21 (if negative, enter \"0\") CNIL to December 31, 2025 = C`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Add lines 4 to 6 (if negative, show in brackets). = 7`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Line 7 plus line 8 (if negative, show in brackets) = 9`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Line 9 multiplied by the percentage on line 10 (if negative, enter \"0\") = 11`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Line 3 minus line 13 (if negative, enter \"0\") = 14`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [zero]: `If the total from line 14 is \"0\", do not complete lines 15 to 19, and enter \"0\" on line 20.`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `If the total from line 14 includes an amount from a T3 slip, complete lines 15 to 19 below. Otherwise, enter \"0\" on line 19 and continue at line 20.`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Line 14 minus line 19 (if negative, enter \"0\") Additional investment income = 20`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `Note: If, in 2025, you have capital gains other than from the disposition of qualified farm or fishing property or qualified small business cor ... ve additional investment income to include when you calculate your CNIL.`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [exclude]: `Other investment expenses Include: (cid:129) repayments of inducements (cid:129) repayments of refund interest (cid:129) sale of agreement for ... 000 for ZEPV acquired in 2022, and $61,000 for ZEPV acquired after 2022)`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [zero]: `Enter the amount from line 19900 of Schedule 3, Capital Gains or Losses (if negative, show the amount in brackets). If the amount is \"0\", do not complete lines 2 to 17, and enter \"0\" on line 20. 1`; ca/policy/cra/t1-2025/cumulative-net-investment-loss [source unit] [change]: `If you reported an amount on line 19200 of Schedule 3, enter the amount from line 13 of Form T2017, Summary of Reserves on Dispositions of Capital Property (if negative, show in brackets). + 8`. The evaluator recognized 166 directional formula-toggle witnesses from 34 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage."
    ]
+  },
+  "local-us-ar-snap-manual-page-412-section-entry-20261217": {
+   "citation": "us-ar/manual/dhs/snap-policy-manual/page-412",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
   },
   "local-usc-42-1396a-xx-outline-67eb657c": {
    "citation": "us/statute/42/1396a/xx",

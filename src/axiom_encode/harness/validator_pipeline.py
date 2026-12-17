@@ -25016,11 +25016,6 @@ _TAXPAYER_TAX_UNIT_SOURCE_PATTERN = re.compile(
     r"(?:applicable\s+taxpayer|taxpayers?)\b",
     flags=re.IGNORECASE,
 )
-_PER_INSURED_CAP = re.compile(
-    r"\bcredit\s+(?:under\s+this\s+section\s+)?for\s+each\s+insured\s+"
-    r"individual\s+may\s+not\s+exceed\b",
-    flags=re.IGNORECASE,
-)
 _PERSON_SCOPE_SOURCE_PATTERN = re.compile(
     r"\b(?:no|any|each|every|all|a|an|the|that|such|certain)\s+"
     r"(?:(?:resident|nonresident|qualifying|qualified|eligible)\s+)?"
@@ -25030,6 +25025,24 @@ _PERSON_SCOPE_SOURCE_PATTERN = re.compile(
     r"[\s\S]{0,180}\b(?:eligible|ineligible|disqualif|excluded?|participat|"
     r"allowed\s+(?:a\s+)?credit)",
     flags=re.IGNORECASE,
+)
+# A sentence that caps the amount for each person is independent evidence
+# of person scope. A separate taxpayer or household atom makes the combined
+# rule mixed. Keep the amount and optional period bounded so an aggregate
+# limit or a second condition cannot supply that evidence.
+_PER_PERSON_LIMIT = re.compile(
+    r"(?:(?:the|a|an) )?(?:credit|benefit|allowance|deduction|payment|amount) "
+    r"(?:under this section )?for each "
+    r"(?:(?:insured|eligible|qualifying|qualified|resident|nonresident) )?"
+    r"(?:individual|person|member|claimant|child|applicant|recipient|participant|client) "
+    r"(?:(?:(?:may|must|shall) not|cannot) exceed|is limited to) "
+    r"(?:\$?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?(?: dollars?)?"
+    r"|(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
+    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)"
+    r"[ -]){1,9}dollars?)"
+    r"(?: (?:in (?:any|a|each|the)|per) (?:taxable |calendar )?(?:year|month|week|day))?\.?",
+    flags=re.IGNORECASE | re.ASCII,
 )
 _INDIVIDUAL_TAX_CREDIT_AMOUNT_SOURCE_PATTERN = re.compile(
     r"\bcredit\s+against\s+the\s+tax\s+imposed\b"
@@ -25417,7 +25430,11 @@ def _classify_source_scope(text: str) -> str | None:
     classification_text = _mask_person_resource_type_description(
         _mask_family_expense_table_instruction(_mask_household_filing_statuses(text))
     )
-    person_scoped = _PERSON_SCOPE_SOURCE_PATTERN.search(classification_text) is not None
+    person_scoped = (
+        _PERSON_SCOPE_SOURCE_PATTERN.search(classification_text) is not None
+        or _PER_PERSON_LIMIT.fullmatch(" ".join(classification_text.split()))
+        is not None
+    )
     unit_scoped = (
         _UNIT_SCOPE_SOURCE_PATTERN.search(classification_text) is not None
         or _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(classification_text) is not None
@@ -25707,89 +25724,6 @@ def _rule_source_scope(
     return scope, source_unit_entity
 
 
-def _person_cap_summed_by_tax_unit(
-    rule: dict[str, Any], rules: list, inputs: object
-) -> bool:
-    """Recognize a per-person minimum summed over a Person to TaxUnit relation."""
-    name = str(rule.get("name", ""))
-    versions = rule.get("versions")
-    if not name or not isinstance(versions, list) or not versions:
-        return False
-    cap_sources = {
-        text
-        for text in _rule_proof_source_excerpts(rule)
-        if _PER_INSURED_CAP.search(text)
-    }
-    if not cap_sources or not isinstance(inputs, list):
-        return False
-    amounts = {
-        item["name"]
-        for item in inputs
-        if isinstance(item, dict)
-        and isinstance(item.get("name"), str)
-        and item.get("entity") == "Person"
-        and item.get("dtype") == "Money"
-        and item.get("period") == rule.get("period")
-    }
-    caps = {
-        item["name"]
-        for item in rules
-        if isinstance(item, dict)
-        and isinstance(item.get("name"), str)
-        and item.get("kind") == "parameter"
-        and item.get("dtype") == "Money"
-        and item.get("period") == rule.get("period")
-        and cap_sources.intersection(_rule_proof_source_excerpts(item))
-    }
-    for version in versions:
-        if not isinstance(version, dict):
-            return False
-        minimum = re.fullmatch(
-            r"min\(\s*(\w+)\s*,\s*(\w+)\s*\)", str(version.get("formula", "")).strip()
-        )
-        if (
-            not minimum
-            or minimum[1] == minimum[2]
-            or len(caps.intersection(minimum.groups())) != 1
-            or len(amounts.intersection(minimum.groups())) != 1
-        ):
-            return False
-    relations = {
-        item["name"]
-        for item in rules
-        if isinstance(item, dict)
-        and isinstance(item.get("name"), str)
-        and item.get("kind") == "data_relation"
-        and isinstance(item.get("data_relation"), dict)
-        and item["data_relation"].get("arity") == 2
-        and item["data_relation"].get("arguments") == ["Person", "TaxUnit"]
-        and item["data_relation"].get("predicate") == item["name"]
-    }
-    for parent in rules:
-        if not isinstance(parent, dict) or parent.get("entity") != "TaxUnit":
-            continue
-        if parent.get("kind") != "derived" or parent.get("dtype") != "Money":
-            continue
-        if parent.get("period") != rule.get("period"):
-            continue
-        parent_versions = parent.get("versions")
-        if not isinstance(parent_versions, list) or not parent_versions:
-            continue
-        if all(
-            isinstance(v, dict)
-            and (
-                m := re.fullmatch(
-                    rf"sum\(\s*(\w+)\.{re.escape(name)}\s*\)",
-                    str(v.get("formula", "")).strip(),
-                )
-            )
-            and m.group(1) in relations
-            for v in parent_versions
-        ):
-            return True
-    return False
-
-
 def find_source_scope_consistency_issues(content: str) -> list[str]:
     """Flag obvious mismatches between source legal subject and rule entity.
 
@@ -25835,12 +25769,6 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
                 "or cite source text that states the unit-level test."
             )
         elif source_scope == _SOURCE_SCOPE_UNIT and normalized_entity == "person":
-            if (
-                source_unit_entity == "taxunit"
-                and str(rule.get("dtype", "")).lower() == "money"
-                and _person_cap_summed_by_tax_unit(rule, rules, payload.get("inputs"))
-            ):
-                continue
             if _person_rule_can_use_unit_scoped_medicaid_magi_source(
                 rule,
                 fallback_source_text=source_text,

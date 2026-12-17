@@ -1,1 +1,1 @@
-Recognize an explicitly documented per-insured money cap when a tax unit sums the capped amounts through a person-to-tax-unit relation.
+Recognize a limit for each person as person-level evidence when a credit also cites a tax-unit rule.
