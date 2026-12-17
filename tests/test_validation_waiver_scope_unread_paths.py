@@ -13,6 +13,8 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -669,8 +671,12 @@ def test_the_shadow_selector_is_not_part_of_the_trace(
     audit_repo,  # noqa: F811
     capsys,
     tmp_path,
+    monkeypatch,
 ):
     """The trace covers the audit's execution, not the report-only selector."""
+
+    # In this process, so that the test sees what the selector observed.
+    monkeypatch.delattr(cli.os, "fork")
 
     _file(audit_repo.root, "tests/selector_reads.py")
     code, _out, record, seen = _run_traced_audit(
@@ -851,7 +857,7 @@ def test_base_tree_reader_refuses_a_missing_or_linked_tree(tmp_path: Path):
             scope.protected_base_tree_reader(candidate, ledger=LEDGER)
 
 
-def _incremental_audit(repo, capsys, tmp_path, *, tree):
+def _incremental_audit(repo, capsys, tmp_path, *, tree, tree_id="computed"):
     changed = _file(repo.root, "tests/test_changed.py")
     repo.changed_file.write_text(f"{changed}\n")
     args = _audit_args(
@@ -860,6 +866,9 @@ def _incremental_audit(repo, capsys, tmp_path, *, tree):
     args.scope = "incremental"
     if tree is not None:
         args.protected_base_tree = tree
+        args.protected_base_tree_id = (
+            scope.git_tree_id(tree) if tree_id == "computed" else tree_id
+        )
     executed: list[str] = []
 
     def fingerprint(paths, **kwargs):
@@ -932,6 +941,144 @@ def test_audit_command_refuses_a_base_tree_of_another_revision(
 
     with pytest.raises(ValueError, match="does not hold the protected base ledger"):
         _incremental_audit(audit_repo, capsys, tmp_path, tree=tree)
+
+
+@pytest.mark.parametrize("tree_id", [None, "", "abc", "g" * 40, "A" * 40, "0" * 64])
+def test_audit_command_refuses_a_base_tree_without_an_exact_tree_id(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+    tree_id,
+):
+    tree = tmp_path / "base-tree"
+    _file(tree, "known-validation-gaps.yaml", audit_repo.base_file.read_text())
+    _file(tree, "tests/test_changed.py", "earlier\n")
+
+    with pytest.raises(ValueError, match="needs --protected-base-tree-id"):
+        _incremental_audit(audit_repo, capsys, tmp_path, tree=tree, tree_id=tree_id)
+
+
+def test_audit_command_refuses_a_base_tree_with_another_tree_id(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    tree = tmp_path / "base-tree"
+    _file(tree, "known-validation-gaps.yaml", audit_repo.base_file.read_text())
+    _file(tree, "tests/test_changed.py", "earlier\n")
+    tree_id = scope.git_tree_id(tree)
+    # The ledger is still the protected base ledger; another file differs.
+    _file(tree, "tests/test_changed.py", "another revision\n")
+
+    with pytest.raises(ValueError, match="does not have the Git tree id"):
+        _incremental_audit(audit_repo, capsys, tmp_path, tree=tree, tree_id=tree_id)
+
+
+# Known-bad: the head checkout given as its own base. Its ledger is the base
+# ledger, and every added path "existed at the base".
+def test_audit_command_refuses_the_audited_checkout_as_the_base_tree(
+    audit_repo,  # noqa: F811
+    capsys,
+    tmp_path,
+):
+    with pytest.raises(ValueError, match="not separate from the audited checkout"):
+        _incremental_audit(audit_repo, capsys, tmp_path, tree=audit_repo.root)
+
+
+def test_base_tree_reader_refuses_a_tree_that_is_not_separate_from_the_root(
+    tmp_path: Path,
+):
+    root = tmp_path / "work" / "rulespec-us"
+    for tree in (root, root / "nested" / "base", tmp_path / "work"):
+        _file(tree, "known-validation-gaps.yaml", LEDGER.decode())
+        with pytest.raises(ValueError, match="not separate from the audited"):
+            scope.protected_base_tree_reader(tree, ledger=LEDGER, root=root)
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path / "work")
+    with pytest.raises(ValueError, match="not separate from the audited"):
+        scope.protected_base_tree_reader(
+            alias / "rulespec-us" / "nested" / "base", ledger=LEDGER, root=root
+        )
+    separate = _base_tree(tmp_path)
+    assert scope.protected_base_tree_reader(separate, ledger=LEDGER, root=root)
+
+
+def test_git_tree_id_is_the_id_git_gives_the_same_files(tmp_path: Path):
+    tree = tmp_path / "tree"
+    _file(tree, "known-validation-gaps.yaml", LEDGER.decode())
+    _file(tree, "a/b.txt", "one\n")
+    # Git sorts a directory as if its name ended in a slash.
+    _file(tree, "a.b/c", "two\n")
+    _file(tree, "a-b", "three\n")
+    _file(tree, "bin/run.sh", "#!/bin/sh\n")
+    (tree / "bin" / "run.sh").chmod(0o755)
+    (tree / "link").symlink_to("a/b.txt")
+    (tree / "empty").mkdir()
+    git = ["git", "-C", str(tree), "-c", "core.autocrlf=false"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    expected = subprocess.run(
+        [*git, "write-tree"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    shutil.rmtree(tree / ".git")
+
+    assert scope.git_tree_id(tree) == expected
+    assert scope.protected_base_tree_reader(tree, ledger=LEDGER, tree_id=expected)
+    (tree / "bin" / "run.sh").chmod(0o644)
+    assert scope.git_tree_id(tree) != expected
+    with pytest.raises(ValueError, match="does not have the Git tree id"):
+        scope.protected_base_tree_reader(tree, ledger=LEDGER, tree_id=expected)
+    assert scope.git_tree_id(tmp_path / "tree" / "empty") == (
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    )
+
+
+def test_base_tree_reader_needs_the_exact_spelling_of_a_path(tmp_path, monkeypatch):
+    read = scope.protected_base_tree_reader(_base_tree(tmp_path), ledger=LEDGER)
+    real_lstat = os.lstat
+
+    def folding_lstat(path, *args, **kwargs):
+        # A filesystem that folds case: another spelling finds the file.
+        path = Path(path)
+        for name in os.listdir(path.parent) if path.parent.is_dir() else ():
+            if name.lower() == path.name.lower():
+                return real_lstat(path.parent / name, *args, **kwargs)
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(scope.os, "lstat", folding_lstat)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: b"folded")
+
+    assert read("LICENSE") == b"folded"
+    assert read("license") is None
+    assert read("Tests/a.py") is None
+    assert read("tests/A.py") is None
+
+
+# A directory whose name ends as a YAML file: the composer and the validator
+# list it as a file and fail to read it, for every program and module.
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "us-ny/statutes/dir.yaml/m.yaml",
+        "us-ny/statutes/dir.yml/m.test.yaml",
+        "docs/dir.yaml/readme.md",
+        "docs/DIR.YAML/deep/readme.md",
+        "tests/.yml/a.py",
+    ],
+)
+def test_a_path_below_a_directory_named_as_a_yaml_file_forces_the_full_audit(
+    tmp_path: Path, changed: str
+):
+    root = tmp_path / "rulespec-us"
+    atomic, _federal, _composition_path = _repository(root)
+    _file(root, changed, "format: rulespec/v1\nrules: []\n")
+
+    selection = _select([atomic], root=root, changed_paths={changed})
+
+    assert selection.scope == "full"
+    assert selection.fallback_reason == (
+        f"changed path is below a directory named as a YAML file: {changed}"
+    )
 
 
 def test_an_unread_yaml_suffix_in_another_case_is_a_composer_file(

@@ -30,6 +30,7 @@ from hypothesis import strategies as st
 from axiom_encode import cli
 from axiom_encode.harness.validator_pipeline import _rulespec_executable_index_for_roots
 from axiom_encode.validation_waiver_scope import (
+    git_tree_id,
     protected_base_tree_reader,
     select_validation_waiver_scope,
 )
@@ -359,6 +360,11 @@ def _waiver_audit(
                 protected_base=protected_base,
                 changed_paths=changed_paths_file,
                 protected_base_tree=protected_base_tree,
+                protected_base_tree_id=(
+                    None
+                    if protected_base_tree is None
+                    else git_tree_id(protected_base_tree)
+                ),
                 scope=scope,
                 json=True,
             )

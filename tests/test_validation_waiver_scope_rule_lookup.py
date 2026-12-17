@@ -457,3 +457,56 @@ def test_pairs_are_real_for_the_cases_that_must_have_some():
     assert len(executable_rule_facts(_rules(("a", "0.25"), ("a", "0.5")).encode())) == 2
     assert executable_rule_facts(INDEXED["trivial-formula"].encode()) == frozenset()
     assert executable_rule_facts(b"\xff") is None
+
+
+# The validator's scans list `*.yaml` by name under a search root and read
+# every match. A new entry that is not a plain module must not get the
+# narrowed rule: it forces the full audit, or it is a module to the scans too.
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "us/statutes/7/.yaml",
+        "us/statutes/7/x.yml",
+        "us/statutes/7/x.YAML",
+        "us/statutes/7/a.test.yml",
+        "us/statutes/7/.test.yaml",
+        "us/statutes/7/dir.yaml/m.yaml",
+        "us/statutes/7/notes.txt",
+        "us/other/x.yaml",
+    ],
+)
+def test_an_entry_that_is_not_a_plain_module_forces_the_full_audit(
+    tmp_path: Path, changed: str
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, changed, _rules(("snap_shelter_cap", "0.5")))
+
+    assert _select(root, {changed}).scope == "full"
+
+
+def test_a_link_in_a_search_root_forces_the_full_audit(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    link = root / "us/statutes/7/link.yaml"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(root / FEDERAL)
+
+    assert _select(root, {"us/statutes/7/link.yaml"}).scope == "full"
+
+
+def test_a_test_ending_in_another_case_is_a_module_to_the_index_and_the_scope(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    assert _real_placement_issues(root, STATE) == []
+    changed = _write(
+        root, "us/statutes/7/a.TEST.yaml", _rules(("gross_income_limit", "0.3"))
+    )
+
+    selection = _select(root, {changed})
+
+    # The index skips only the exact ending `.test.yaml`.
+    assert len(_real_placement_issues(root, STATE)) == 1
+    assert selection.paths == (STATE,)

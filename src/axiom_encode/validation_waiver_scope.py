@@ -9,6 +9,7 @@ deleting or introducing a module cannot evade selection.
 
 from __future__ import annotations
 
+import hashlib
 import locale
 import os
 import stat
@@ -239,6 +240,24 @@ def _changed_path_kind(path: str) -> str | None:
     return kind
 
 
+COMPOSER_FILE_BYTES_LIMIT = 1024 * 1024
+
+
+def composer_reads(path: str) -> bool:
+    """Tell whether the composer's corpus load reads a file with this path.
+
+    The composer lists `*.yml` and `*.yaml` under the checkout by name and
+    skips a name that ends in `.test.yaml` or `.test.yml`. A name that is
+    only the ending (`.yaml`) is listed too. This is wider: the ending is
+    matched in any case, and the skipped endings only in lower case.
+    """
+
+    name = PurePosixPath(path).name
+    return name.lower().endswith(_YAML_NAME_ENDINGS) and not name.endswith(
+        (".test.yaml", ".test.yml")
+    )
+
+
 def composer_loads(raw: bytes) -> bool:
     """Tell whether the composer's corpus load accepts these file bytes.
 
@@ -299,21 +318,104 @@ def executable_rule_facts(raw: bytes) -> frozenset[tuple[str, str]] | None:
         return None
 
 
+_YAML_NAME_ENDINGS = (".yaml", ".yml")
+
+
+def git_tree_id(tree: Path) -> str:
+    """Return the Git (SHA-1) tree id of the files under a directory.
+
+    Regular files, their executable bit and symbolic links are read as Git
+    stores them. A directory that holds no file has no entry, as in Git.
+    """
+
+    def blob(data: bytes) -> bytes:
+        return hashlib.sha1(  # noqa: S324 - Git's own object id
+            b"blob %d\0" % len(data) + data, usedforsecurity=False
+        ).digest()
+
+    def walk(directory: Path) -> bytes | None:
+        entries: list[tuple[bytes, bytes, bytes, bytes]] = []
+        with os.scandir(directory) as scan:
+            children = list(scan)
+        for child in children:
+            name = os.fsencode(child.name)
+            mode = os.lstat(child.path).st_mode
+            if stat.S_ISLNK(mode):
+                entries.append(
+                    (name, name, b"120000", blob(os.fsencode(os.readlink(child.path))))
+                )
+            elif stat.S_ISDIR(mode):
+                digest = walk(Path(child.path))
+                if digest is not None:
+                    entries.append((name + b"/", name, b"40000", digest))
+            elif stat.S_ISREG(mode):
+                file_mode = b"100755" if mode & 0o100 else b"100644"
+                entries.append(
+                    (name, name, file_mode, blob(Path(child.path).read_bytes()))
+                )
+            else:
+                raise ValueError(f"not a file, a link or a directory: {child.path}")
+        if not entries:
+            return None
+        body = b"".join(
+            mode + b" " + name + b"\0" + digest
+            for _key, name, mode, digest in sorted(entries)
+        )
+        return hashlib.sha1(  # noqa: S324 - Git's own object id
+            b"tree %d\0" % len(body) + body, usedforsecurity=False
+        ).digest()
+
+    digest = walk(Path(tree))
+    if digest is None:
+        digest = hashlib.sha1(b"tree 0\0", usedforsecurity=False).digest()  # noqa: S324
+    return digest.hex()
+
+
 def protected_base_tree_reader(
-    tree: Path, *, ledger: bytes, waiver_path: str = DEFAULT_WAIVER_PATH
+    tree: Path,
+    *,
+    ledger: bytes,
+    waiver_path: str = DEFAULT_WAIVER_PATH,
+    tree_id: str | None = None,
+    root: Path | None = None,
 ) -> Callable[[str], bytes | None]:
     """Return a reader of the files of the protected base revision.
 
     ``tree`` is a complete checkout of the revision that the changed paths
-    are relative to. Its waiver ledger must be, byte for byte, the protected
-    base ledger of the audit: a tree of another revision is refused. The
-    reader returns a file's bytes, or ``None`` when the base has no such
-    path. It refuses a symbolic link and anything that is not a regular file.
+    are relative to. What is enforced:
+
+    - the tree is not the audited checkout ``root``, is not inside it and
+      does not hold it;
+    - with ``tree_id``, the Git tree id of the directory is that id (the
+      caller takes it from the base commit, so a tree of another revision is
+      refused);
+    - the tree's waiver ledger is, byte for byte, the protected base ledger.
+
+    Without ``tree_id`` only the ledger binds the tree to the base. The
+    reader returns a file's bytes, or ``None`` when the base has no path
+    with exactly this spelling. It refuses a symbolic link and anything that
+    is not a regular file.
     """
 
     tree = Path(os.path.abspath(tree))
     if tree.is_symlink() or not tree.is_dir():
         raise ValueError(f"protected base tree is not a directory: {tree}")
+    if root is not None:
+        real_tree = Path(os.path.realpath(tree))
+        real_root = Path(os.path.realpath(root))
+        if (
+            real_tree == real_root
+            or real_root in real_tree.parents
+            or real_tree in real_root.parents
+        ):
+            raise ValueError(
+                f"protected base tree is not separate from the audited checkout: {tree}"
+            )
+    if tree_id is not None and git_tree_id(tree) != tree_id:
+        raise ValueError(
+            f"protected base tree does not have the Git tree id {tree_id}: {tree}"
+        )
+    names: dict[Path, frozenset[str]] = {}
 
     def read(relative: str) -> bytes | None:
         parts = PurePosixPath(relative).parts
@@ -326,6 +428,15 @@ def protected_base_tree_reader(
             raise ValueError(f"protected base path is not canonical: {relative}")
         current = tree
         for index, part in enumerate(parts):
+            # On a filesystem that folds case or normalizes names, another
+            # spelling opens the same file. Only the stored name counts.
+            if current not in names:
+                try:
+                    names[current] = frozenset(os.listdir(current))
+                except (FileNotFoundError, NotADirectoryError):
+                    return None
+            if part not in names[current]:
+                return None
             current = current / part
             try:
                 # lstat: a symbolic link is neither a regular file nor a
@@ -928,6 +1039,10 @@ class _ReadSets:
                             composer_file = (
                                 checkout / target_ref.relative_path.with_suffix(suffix)
                             )
+                            # Defence only: no test reaches this through
+                            # a real audit, because checkout admission
+                            # refuses a content directory at a checkout
+                            # root. Removing it changes no test result.
                             if composer_file.is_symlink() or composer_file.exists():
                                 return None
                             if (key := self.key(composer_file)) is not None:
@@ -1213,6 +1328,16 @@ def select_validation_waiver_scope(
     changed_facts: dict[str, frozenset[tuple[str, str]] | str] = {}
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
+        if any(
+            part.lower().endswith(_YAML_NAME_ENDINGS)
+            for part in PurePosixPath(changed).parts[:-1]
+        ):
+            # The composer and the validator list YAML files by name and
+            # then read each match. A directory with such a name is listed
+            # as a file and fails the read, whatever the changed file is.
+            return full(
+                f"changed path is below a directory named as a YAML file: {changed}"
+            )
         kind = _changed_path_kind(changed)
         if kind is None:
             return full(f"unclassified or shared validation input changed: {changed}")
@@ -1290,14 +1415,17 @@ def select_validation_waiver_scope(
                     else "placement rules of changed module could not be "
                     "established; validation searches changed module",
                 )
-            if kind == "module" or (
-                kind == "unread"
-                and PurePosixPath(changed).suffix.lower() in _YAML_SUFFIXES
-            ):
-                # The composer loads this file itself. A companion
-                # (`.test.yaml`) is skipped by its load, and a manifest is
-                # not YAML.
-                if not composer_loads((root / changed).read_bytes()):
+            if composer_reads(changed):
+                # The composer loads this file itself, whatever its class.
+                head_bytes = (root / changed).read_bytes()
+                if len(head_bytes) > COMPOSER_FILE_BYTES_LIMIT:
+                    # The load of a very large file is not proven to end as
+                    # the load of its earlier version did.
+                    composer_load_changes[changed] = (
+                        "composer loads a changed file over "
+                        f"{COMPOSER_FILE_BYTES_LIMIT} bytes"
+                    )
+                elif not composer_loads(head_bytes):
                     composer_load_changes[changed] = (
                         "composer cannot load changed file as a corpus file"
                     )
