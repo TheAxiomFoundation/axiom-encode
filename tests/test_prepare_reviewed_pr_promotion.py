@@ -130,6 +130,7 @@ def dispatch():
 def test_prepare_derives_only_selector(script, monkeypatch, tmp_path, records):
     calls, switches = [], []
 
+    @hides_environment
     def verify(selector, **switch):
         calls.append(selector)
         switches.append(switch)
