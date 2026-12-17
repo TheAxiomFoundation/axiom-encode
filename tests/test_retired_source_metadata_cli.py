@@ -1331,7 +1331,7 @@ rules:
 
 
 def test_signed_v3_migration_records_the_corpus_release_in_the_receipt(
-    checkout, capsys
+    checkout, capsys, monkeypatch
 ):
     """The command binds the release; the guard admits the bound receipt."""
 
@@ -1346,6 +1346,30 @@ def test_signed_v3_migration_records_the_corpus_release_in_the_receipt(
     }
     assert receipt["primaries"][0]["removed_values_versions"] == {"rate": "2025-01-01"}
     assert guard(checkout, changed(report)) == []
+    # The guard compares the recorded release with the pin of the base commit.
+    pinned = cli.parse_rulespec_toolchain_bytes
+    for field in ("corpus_release", "corpus_release_content_sha256"):
+
+        def another(raw, *, root, field=field):
+            toolchain = pinned(raw, root=root)
+            return SimpleNamespace(
+                **{
+                    "corpus_release": toolchain.corpus_release,
+                    "corpus_release_content_sha256": (
+                        toolchain.corpus_release_content_sha256
+                    ),
+                    field: "f" * 64,
+                }
+            )
+
+        monkeypatch.setattr(cli, "parse_rulespec_toolchain_bytes", another)
+        cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+        issues = guard(checkout, changed(report))
+        assert any("names another release than the pin" in i for i in issues), issues
+        with pytest.raises(RetiredSourceMetadataError, match="another release"):
+            cli.retired_source_metadata_change_set(
+                checkout.repo, Path(report["receipt_path"])
+            )
 
 
 def test_guard_refuses_a_signed_v3_receipt_without_a_corpus_binding(
@@ -1420,3 +1444,51 @@ def test_signed_v3_migration_resolves_a_promoted_primary_as_an_exact_row(
         cli.cmd_migrate_retired_source_metadata(checkout.args)
     assert calls == [("us/statute/26/1/a", {"_exact_only": True})]
     assert repository_bytes(checkout.repo) == before
+
+
+def test_signed_v3_migration_runs_the_numeric_grounding_check_on_the_release(
+    checkout, monkeypatch
+):
+    """The command gives the check the base bytes and the text of the release.
+
+    The owner lookup is replaced as in the test above. The check itself is
+    tested on its own; here it is recorded and made to refuse.
+    """
+
+    release = v3_checkout(
+        checkout, V3_PLURAL.replace("us/statute/26/1/a", "us/statute/26/1")
+    )
+    owner_path = cli._applied_encoding_manifest_path(Path(V3_MODULE))
+    owner_raw = (checkout.repo / owner_path).read_bytes()
+    monkeypatch.setattr(
+        cli,
+        "_retired_source_metadata_prior_owners",
+        lambda *_, **__: {
+            V3_MODULE: {
+                "path": owner_path.as_posix(),
+                "sha256": hashlib.sha256(owner_raw).hexdigest(),
+                "manifest": json.loads(owner_raw),
+            }
+        },
+    )
+    seen = {}
+
+    def refuse(migration, *, base_files, source_text):
+        seen["binding"] = migration.receipt["corpus_binding"]["primaries"]
+        seen["base"] = base_files[V3_MODULE]
+        seen["text"] = (source_text("us/statute/26/1"), source_text("us/statute/26/2"))
+        raise RetiredSourceMetadataError("2 numeric finding(s) appear")
+
+    monkeypatch.setattr(
+        cli, "require_retired_source_metadata_numeric_grounding", refuse
+    )
+    before = repository_bytes(checkout.repo)
+    with pytest.raises(SystemExit, match="numeric finding"):
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    assert repository_bytes(checkout.repo) == before
+    assert seen["base"] == (checkout.repo / V3_MODULE).read_bytes()
+    assert seen["binding"][0]["corpus_citation_path"] == "us/statute/26/1"
+    assert seen["text"] == (
+        cli.resolve_local_corpus_source("us/statute/26/1", release).body,
+        None,
+    )

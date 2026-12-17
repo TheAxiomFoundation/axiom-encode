@@ -26,7 +26,10 @@ from .corpus_resolver import (
     normalize_corpus_identifier,
     require_canonical_corpus_citation_path,
 )
-from .harness.validator_pipeline import _parse_rulespec_target
+from .harness.validator_pipeline import (
+    _parse_rulespec_target,
+    find_ungrounded_numeric_issues_scoped,
+)
 from .proof_hash_migration import (
     _proof_import_scalar_nodes,
     _ProofImportScan,
@@ -1063,6 +1066,67 @@ def bind_primaries_to_corpus(
         },
         list(migration.receipt["primaries"]),
     )
+
+
+def require_no_new_numeric_finding(
+    migration: "RetiredSourceMetadataMigration",
+    *,
+    base_files: Mapping[str, bytes],
+    source_text,
+) -> None:
+    """Refuse a promoted primary that makes a rule's number ungrounded.
+
+    A plural list let every listed unit ground the module's numbers. One
+    primary citation does not: a rule whose proof atom carries table cells and
+    no excerpt, for example, is grounded by the module's source text only. So
+    the validator's own grounding check runs twice for each module whose
+    primary a plural list gave: on the base bytes with the text of all listed
+    units as the module source, and on the migrated bytes with the text of the
+    primary alone. A finding that only the second run has means the migration
+    would change a validator result. The module then needs a reviewed decision
+    (one module for each unit, or a waiver) and is refused here.
+
+    ``source_text`` returns the release text of one citation path, or ``None``
+    when the release has no such unit. No model is called.
+    """
+
+    after_bytes = {item.path.as_posix(): item.after for item in migration.files}
+    for record in migration.receipt["primaries"]:
+        listed = record.get("removed_corpus_citation_paths")
+        primary = record.get("corpus_citation_path")
+        if listed is None or primary is None:
+            continue
+        path = record["path"]
+        proof_texts = {
+            cited: source_text(cited) for cited in record.get("rule_cited_paths") or ()
+        }
+        try:
+            before = find_ungrounded_numeric_issues_scoped(
+                base_files[path].decode("utf-8"),
+                module_source_text="\n\n".join(
+                    text for text in map(source_text, listed) if text
+                ),
+                proof_source_texts=proof_texts,
+            )
+            after = find_ungrounded_numeric_issues_scoped(
+                after_bytes[path].decode("utf-8"),
+                module_source_text=source_text(primary),
+                module_citation_path=primary,
+                proof_source_texts=proof_texts,
+            )
+        except (ValueError, UnicodeError, RecursionError) as exc:
+            raise RetiredSourceMetadataError(
+                f"{path}: cannot compare numeric grounding before and after: {exc}"
+            ) from exc
+        known = set(before)
+        new = [issue for issue in after if issue not in known]
+        if new:
+            raise RetiredSourceMetadataError(
+                f"{path}: with {primary} as the one primary citation, "
+                f"{len(new)} numeric finding(s) appear that the listed paths "
+                f"together do not have (first: {new[0]}); the module needs a "
+                "reviewed decision (one module for each unit, or a waiver)"
+            )
 
 
 def require_corpus_binding(migration: "RetiredSourceMetadataMigration") -> None:
