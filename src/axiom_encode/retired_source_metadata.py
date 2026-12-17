@@ -1265,6 +1265,10 @@ RETIRED_LAYOUT_FINDINGS: Final = (
 _REMOVED_VALUES_FINDING: Final = "Source verification value missing: "
 # How a finding names the unit of a module that has none.
 _NO_MODULE_UNIT_LABELS: Final = ("<no unit>", "the module unit")
+# The one check whose finding the missing unit explains: "this rule quotes no
+# text of the module unit". Another check that names the missing unit in its
+# message is not explained by it.
+_NO_MODULE_UNIT_CHECK: Final = "proof:source-evidence/excerpt-required"
 _MODULE_UNIT: Final = "<module unit>"
 
 
@@ -1389,9 +1393,12 @@ def require_no_new_finding(
 
     - ``retired-layout``: one of the two findings that the layout causes
       (``RETIRED_LAYOUT_FINDINGS``). The migration exists to remove them.
-    - ``no-module-unit``: the base finding names the missing unit of a module
-      whose plural list the migration removes ("quotes no text of
-      ``<no unit>``"). Its premise was that the validator could read no unit.
+    - ``no-module-unit``: a finding of the check
+      ``proof:source-evidence/excerpt-required`` (blocking or report mode)
+      that names the missing unit of a module whose plural list the migration
+      removes ("quotes no text of ``<no unit>``"). Its premise was that the
+      validator could read no unit. A finding of another check is not
+      explained, whatever its message names.
     - ``removed-values``: a finding that the source text does not state a
       ``values`` entry, on a module whose ``values`` the migration removes.
       The parameter rule restates that entry (the v3 proof), and the numeric
@@ -1418,8 +1425,10 @@ def require_no_new_finding(
         message = record["message"]
         if record["check"] == "untyped" and message in RETIRED_LAYOUT_FINDINGS:
             return "retired-layout"
-        if primary.get("removed_corpus_citation_paths") is not None and any(
-            label in message for label in _NO_MODULE_UNIT_LABELS
+        if (
+            primary.get("removed_corpus_citation_paths") is not None
+            and record["check"].removeprefix("report:") == _NO_MODULE_UNIT_CHECK
+            and any(label in message for label in _NO_MODULE_UNIT_LABELS)
         ):
             return "no-module-unit"
         if (

@@ -104,16 +104,22 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   unless the retired layout explains it. Three explanations are accepted, each
   only on a migrated module: the two findings that the layout causes ("Plural
   corpus source paths are not supported" and "Rule source locator required");
-  a finding that names the missing unit of a module whose plural list is
-  removed; a "Source verification value missing" finding on a module whose
+  a finding of the check `proof:source-evidence/excerpt-required` that names
+  the missing unit of a module whose plural list is removed (a finding of
+  another check with the same words is not explained); a "Source verification
+  value missing" finding on a module whose
   `values` are removed. Any other finding that goes is a validator result that
   the one primary changed (a check that its text now satisfies or exempts)
   and needs the same reviewed decision as a gained one. The command prints
   each accepted one with its explanation in `validator_finding_changes`. The
   field is `null` for a dry run and for a plan before v3, which are not
-  compared. The compile result and the executed companion tests are not part
-  of the comparison: it runs no engine, no oracle and no model. A replay does
-  not repeat it.
+  compared. The static checks of the companion cases (exception coverage,
+  zero branches, derived and judgment outputs, input assignments) are part of
+  the comparison: `validate` runs them only when the module compiles, and the
+  comparison runs them on the cases as written, because some read the module
+  source text. The compile result and the executed companion tests are not
+  part of the comparison: it runs no engine, no oracle and no model. A replay
+  does not repeat it.
 - The guard compares the release in `corpus_binding` (name and content
   digest) with the corpus release that the receipt's own base commit pins in
   `.axiom/toolchain.toml`.
