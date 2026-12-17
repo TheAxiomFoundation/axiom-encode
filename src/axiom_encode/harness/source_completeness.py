@@ -46012,13 +46012,7 @@ class _ListItemExcerpt:
     # an excerpt from (i) has the lead-in "(1) Not received from any of the
     # following:", which its wording leaves out.
     lead_ins: tuple[str, ...] = ()
-    # Whether the wording leaves off a negation that may scope the excerpt's
-    # words. That is so when a negation cue that the reader reads after a
-    # name's word, such as "is absent", runs past the wording's end in the
-    # branch (``_negation_follows_wording``), or when any negation follows
-    # the wording in its clause (``_negation_follows_in_clause``), as "never"
-    # does in "Paid to a person whose consent was never given" after the
-    # excerpt "Paid to a person whose consent".
+    # A shortened citation must not hide a cue anywhere in its branch.
     negation_follows: bool = False
 
 
@@ -46044,110 +46038,87 @@ _NEGATIVE_STATE_SELECTOR_TOKENS = frozenset(
         "unwillingness",
     }
 )
-# The shared reader, ``_source_exception_selector_wording_value``, reads a
-# "not", "no", "without", "lack(ing)", "absence of" or one of its German cues
-# (``_SELECTOR_NEGATION_PREFIX_CUE``) before a name's words, and a "does ...
-# not" or "fails to" before its verb. So it reads "Not subject to
-# withholding", "No longer subject to withholding", "Lacking a social security
-# number", "fails to consent" and "does not consent" the way they read, and
-# items worded so keep the value it gives them. It has no cue for these words
-# and reads past them, so "Never reported to the agency", "Received from a
-# source other than a pension fund" and "Cannot claim withholding" would read
-# as positive. An item whose wording holds one gives no value.
-_UNREAD_LIST_ITEM_NEGATOR = re.compile(
-    r"\b(?:never|neither|nor|except|other\s+than|unless|cannot|none|nothing"
-    r"|nobody|nowhere)\b",
-    flags=re.IGNORECASE,
+# The negation cues the shared reader reads right after one of the name's words, as in
+# "withholding is absent".
+_POSTPOSED_SELECTOR_NEGATION = (
+    r"\s+(?:fehlt|fehlen|nicht\s+(?:vorhanden|"
+    r"gegeben)|liegt\s+nicht\s+vor|is\s+not\s+present|"
+    r"is\s+absent)\b"
 )
-# A negation cue the reader knows, and "n't", in an item's wording. The reader
-# reads one of a name's words as negated when any cue comes before it, so it
-# doesn't combine two cues: it reads "Not without withholding" as it reads
-# "Without withholding", and so `withholding` false, though the item needs it
-# true. An item whose wording holds two or more negations gives no value
-# (``_list_item_negation_count``). The reader has no cue for "n't", but "Isn't
-# without withholding" turns around the same way, so "n't" counts here too.
-# The count matches this pattern, and the ones below, against the wording in
-# lower case.
+# Deliberately broad. A cue anywhere makes item direction uncertain, even
+# when it looks unrelated to the selector. Guessing its scope can credit
+# the opposite formula. The shared inline reader keeps its own rules.
 _LIST_ITEM_NEGATION_CUE = re.compile(
-    rf"\b(?:{_SELECTOR_NEGATION_PREFIX_CUE}|fails?\s+to)\b|n['’]t\b"
+    rf"{_POSTPOSED_SELECTOR_NEGATION}"
+    rf"|\b(?:{_SELECTOR_NEGATION_PREFIX_CUE}|{'|'.join(sorted(_NEGATIVE_STATE_SELECTOR_TOKENS))}"
+    r"|never|neither|nor|except|other\s+than|unless|cannot|none|nothing|nobody|nowhere"
+    r"|lack(?:s|ed)|fail(?:s|ed|ing)?\s+to|free\s+of|fehlt|fehlen|non"
+    r"|(?:den|withdr|declin|refus|revok|reject|terminat|suspend|cancel)\w*"
+    r"|revocations?|withh(?:old(?:s|ing)?|eld))\b"
+    r"|-\s*(?:free|less)\b"
+    r"|\bnon(?=[a-z]{4})"
+    r"""|[:"'\x60«»‘’‚‛“”„‟‹›❛❜❝❞❟❠⹂「」『』〝〞〟\U0001f676-\U0001f678]"""
+    r"|(?P<period>(?<=[^\W\d_])\.(?=\s*\S))",
+    re.IGNORECASE,
 )
-# A form that negates without being a cue to the reader: "lacks", "lacked",
-# "failed to", "failing to", "refuse" and its forms, "free of", and the prefix
-# "non", with or without a hyphen. The reader reads past one that stands
-# between a cue and the name's words. So it reads "Not paid to a non-resident
-# alien" as it reads "Not paid to a resident alien", and `resident_alien`
-# false, though the item needs it true. Each one counts as a negation too, and
-# so does each word the reader takes as negative only in a selector's own
-# name, such as "disqualified" or "missing" (``_NEGATIVE_STATE_SELECTOR_WORD``).
-_UNREAD_LIST_ITEM_NEGATION = re.compile(
-    r"\b(?:lack(?:s|ed)|fail(?:ed|ing)\s+to|refus\w+|free\s+of)\b"
-    r"|\bnon(?:-|(?=[a-z]{4}))"
-)
-# Refusal forms already count above. These additional denials block the item
-# within the selector's clause, including when the excerpt omits them.
-_LIST_ITEM_DENIAL = re.compile(
-    r"\b(?:den(?:y(?:ing)?|ied|ies|ials?)|withh(?:old(?:s|ing)?|eld)"
-    r"|revo(?:ke[sd]?|king|cations?)|reject(?:s|ed|ing|ions?)?)\b"
-)
-# One character in, one character out so spans still index the same words.
-_LIST_HYPHENS = str.maketrans(
-    dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u00ad", "-")
-)
-# One of ``_NEGATIVE_STATE_SELECTOR_TOKENS`` as a whole word.
-_NEGATIVE_STATE_SELECTOR_WORD = re.compile(
-    r"\b(?:" + "|".join(sorted(_NEGATIVE_STATE_SELECTOR_TOKENS)) + r")\b"
-)
-# What ends the clause an excerpt stops in: a ";" or ":", an "and", "or" or
-# "but", after which a negation scopes other words, or a "." that ends a
-# sentence (``_excerpt_clause_end``). In "Reported to the agency and never
-# withheld", "never" scopes "withheld".
-_EXCERPT_CLAUSE_END = re.compile(r"[.;:]|\b(?:and|or|but)\b", flags=re.IGNORECASE)
-# A short word whose "." ends an abbreviation, such as "No." in "Form No. W-2"
-# or "Pub." and "L." in "Pub. L. 104-193", beside the legal abbreviations in
-# ``_LEGAL_ABBREVIATION_PATTERNS``. The words of a tax or benefits citation
-# count too, such as "Treas. Reg.", "Rev. Rul.", "Rev. Proc.", "Fed. Reg." and
-# "Supp.". A single capital letter counts, as an initial does. The check
-# matches it right before the period, the words in any letter case, as in "art.
-# III" or "sec. B", and a single letter only as a capital.
+# Known abbreviations and initials, in addition to _legal_abbreviation_periods.
 _CLAUSE_ABBREVIATION_WORD = re.compile(
     r"\b(?:(?i:No|Nos|Pub|Secs?|Stat|Ch|Pt|Art|Inc|Co|Corp|Ltd|St|Mrs?|Ms|Dr|Jr"
     r"|Sr|Treas|Regs?|Rev|Rul|Proc|Fed|Dept|Admin|Ann|Supp"
     r"|etc|seq|vs?)|[A-Z])\Z"
 )
-# What follows a "." that ends a sentence: the text's end, or whitespace and an
-# upper-case letter.
-_SENTENCE_START_AFTER_PERIOD = re.compile(r"\s*\Z|\s+[A-Z]")
 
 
-def _list_negation_spans(text: str) -> tuple[tuple[int, int], ...]:
-    """Where ``text`` holds a negation of any kind the item checks know.
+def _normalize_list_item(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """Normalize for cue detection and map each retained character to the source."""
 
-    That includes denial words such as "denied" or "revoked"
-    (``_LIST_ITEM_DENIAL``), one of the negators the reader reads past
-    (``_UNREAD_LIST_ITEM_NEGATOR``), such as "never" or "cannot", or any form
-    ``_list_item_negation_count`` counts: a cue the reader knows or "n't", a
-    cue it reads after a name's word, a word it takes as negative only in a
-    selector's own name, such as "disqualified" or "missing", or another
-    negating form such as "lacks", "lacked", "refused", "free of" or "non-".
-    The reader never sees a lead-in that sits above an excerpt's branch, or
-    the text after an excerpt, so any of these there counts, even a word that
-    could be one of the name's own. The spans index ``text`` in lower case,
-    as the count reads it.
-    """
+    # NFKC can expand a ligature or compose several characters. Both versions
+    # have the same NFKD decomposition, so its offsets connect their spans.
+    origins = [
+        index
+        for index, char in enumerate(text)
+        for _ in unicodedata.normalize("NFKD", char)
+    ]
+    chars: list[str] = []
+    spans: list[tuple[int, int]] = []
+    offset = 0
+    for char in unicodedata.normalize("NFKC", text):
+        start = offset
+        offset += len(unicodedata.normalize("NFKD", char))
+        if (
+            unicodedata.category(char) == "Cf"  # Includes soft hyphens and joiners.
+            or char == "\u034f"
+            or "\ufe00" <= char <= "\ufe0f"
+            or "\U000e0100" <= char <= "\U000e01ef"
+        ):
+            continue
+        chars.append("-" if unicodedata.category(char) == "Pd" or char == "−" else char)
+        spans.append((origins[start], origins[offset - 1] + 1))
+    return "".join(chars), spans
 
-    lowered = text.lower().translate(_LIST_HYPHENS)
-    return tuple(
-        match.span()
-        for pattern in (
-            _UNREAD_LIST_ITEM_NEGATOR,
-            _LIST_ITEM_DENIAL,
-            _LIST_ITEM_NEGATION_CUE,
-            _POSTPOSED_SELECTOR_NEGATION,
-            _NEGATIVE_STATE_SELECTOR_WORD,
-            _UNREAD_LIST_ITEM_NEGATION,
-        )
-        for match in re.finditer(pattern, lowered)
-    )
+
+def _list_negation_spans(
+    text: str, *, selector_tokens: Sequence[str] = ()
+) -> tuple[tuple[int, int], ...]:
+    """Return cue spans in the original text, even across invisible characters."""
+
+    normalized, origins = (text, []) if text.isascii() else _normalize_list_item(text)
+    known = _legal_abbreviation_periods(normalized)
+    spans = []
+    for match in _LIST_ITEM_NEGATION_CUE.finditer(normalized):
+        start, end = match.span()
+        if match.lastgroup == "period" and (
+            start in known
+            or _CLAUSE_ABBREVIATION_WORD.search(normalized, max(0, start - 8), start)
+        ):
+            continue
+        # The selector can name withholding itself as a noun.
+        if match.group().lower() == "withholding" and "withholding" in selector_tokens:
+            continue
+        if origins:
+            start, end = origins[start][0], origins[end - 1][1]
+        spans.append((start, end))
+    return tuple(spans)
 
 
 def _branch_lead_in(
@@ -46235,105 +46206,15 @@ def _wording_through_excerpt(text: str, excerpt: str) -> str:
 
 
 def _negation_follows_wording(text: str, wording: str) -> bool:
-    """Whether a postposed negation cue runs past ``wording``'s end in ``text``.
+    """Check for cues that are only visible in the complete branch."""
 
-    ``wording`` is ``text`` through an excerpt
-    (``_wording_through_excerpt``). The reader reads "is absent" and its
-    other postposed cues (``_POSTPOSED_SELECTOR_NEGATION``) right after one
-    of a name's words. A cue that starts where the wording ends, or that the
-    wording stops inside, never reaches the reader whole, so it would read
-    "Paid when withholding", cited from "Paid when withholding is absent",
-    as positive. A wording that ``text`` doesn't start with is the excerpt
-    alone, and nothing follows it.
-    """
-
-    collapsed_text = _collapse_text(text)
-    if not collapsed_text.startswith(wording):
+    collapsed = _collapse_text(text)
+    if not collapsed.startswith(wording):
         return False
-    end = len(wording)
-    return any(
-        match.start() <= end < match.end()
-        for match in re.finditer(
-            _POSTPOSED_SELECTOR_NEGATION, collapsed_text, flags=re.IGNORECASE
-        )
-    )
-
-
-def _excerpt_clause_end(text: str, start: int) -> int:
-    """Where the clause that runs on from ``start`` in ``text`` ends.
-
-    The clause ends at the first ";", ":", "and", "or" or "but" from
-    ``start`` on (``_EXCERPT_CLAUSE_END``), or at the first "." that ends a
-    sentence. A "." ends a sentence when no legal abbreviation holds it
-    (``_legal_abbreviation_periods``), as the periods of "U.S.C." and "e.g."
-    are held, no short abbreviation such as "No", "Pub" or "Treas", in any
-    letter case, comes right before it (``_CLAUSE_ABBREVIATION_WORD``), and
-    the text ends after it or whitespace and an upper-case letter follow it
-    (``_SENTENCE_START_AFTER_PERIOD``). So the "." in "No. 5", in "Treas.
-    Reg.", in "art. III" or in "e.g., a release" ends nothing. A clause with
-    no end runs through the text's end.
-    """
-
-    abbreviation_periods = _legal_abbreviation_periods(text)
-    for match in _EXCERPT_CLAUSE_END.finditer(text, start):
-        index = match.start()
-        if match.group() != "." or (
-            index not in abbreviation_periods
-            and not _CLAUSE_ABBREVIATION_WORD.search(text, max(0, index - 8), index)
-            and _SENTENCE_START_AFTER_PERIOD.match(text, index + 1)
-        ):
-            return index
-    return len(text)
-
-
-def _negation_follows_in_clause(text: str, wording: str) -> bool:
-    """Whether a negation follows ``wording`` in its clause of ``text``.
-
-    ``wording`` is ``text`` through an excerpt
-    (``_wording_through_excerpt``). The clause runs on after the wording
-    through the first ";", ":", "and", "or" or "but", or the first "." that
-    ends a sentence rather than an abbreviation (``_excerpt_clause_end``). A
-    negation that ends after the wording and starts before that point
-    (``_list_negation_spans``) may scope the excerpt's words, as "never" does
-    in "Paid to a person whose consent was never given" after the excerpt
-    "Paid to a person whose consent", and the wording leaves it off or cuts
-    it short, as an excerpt that stops inside "never" or between "failed" and
-    "to" does. "never" in "Reported to the agency and never withheld" comes
-    after the clause's end, so the excerpt "Reported to the agency" keeps its
-    reading, but "never" in "Paid to a person whose consent under 5 U.S.C.
-    552a was never given" comes before it. A wording that ``text`` doesn't
-    start with is the excerpt alone, and nothing follows it. When lower case
-    changes the text's length, the clause runs through the text's end, so the
-    spans, which index the lower-case text, line up with it.
-    """
-
-    collapsed_text = _collapse_text(text)
-    if not collapsed_text.startswith(wording):
-        return False
-    lowered = collapsed_text.lower()
-    end = len(wording.lower())
-    limit = (
-        _excerpt_clause_end(collapsed_text, end)
-        if len(lowered) == len(collapsed_text)
-        else len(lowered)
-    )
-    return any(
-        end < span_end and span_start < limit
-        for span_start, span_end in _list_negation_spans(lowered)
-    )
-
-
-def _ambiguous_period_before_negation(text: str) -> bool:
-    """A short unknown abbreviation may hide negation later in this item."""
-
-    periods = _legal_abbreviation_periods(text)
-    for match in re.finditer(r"\b[A-Za-z]{1,5}\.(?=\s*\S)", text):
-        index = match.end() - 1
-        if index not in periods and not _CLAUSE_ABBREVIATION_WORD.search(
-            text, match.start(), index
-        ):
-            return bool(_list_negation_spans(text[index + 1 :]))
-    return False
+    # A cut can split a cue or make an unresolved period look sentence-final.
+    # Compare original spans so the citation cannot hide either one.
+    cues = set(_list_negation_spans(collapsed))
+    return bool(cues and cues.difference(_list_negation_spans(wording)))
 
 
 def _rule_excerpts_under_branch(
@@ -46352,15 +46233,10 @@ def _rule_excerpts_under_branch(
     item's path, as the items of a second paragraph (a) do, lies outside the
     item and doesn't count. Each result also carries that branch's wording
     through the excerpt, the lead-ins in the item that come before some of
-    the excerpt, and whether a postposed negation cue runs past the
-    wording's end or another negation follows it in its clause.
+    the excerpt, and whether a cue extends beyond the excerpt.
     """
 
-    items = tuple(
-        item
-        for item in _chapeau_list_items(branch, source_branches)
-        if not _ambiguous_period_before_negation(item.text)
-    )
+    items = _chapeau_list_items(branch, source_branches)
     if not items:
         return ()
     depth = len(branch.path)
@@ -46386,241 +46262,25 @@ def _rule_excerpts_under_branch(
                         item_depth=depth + 1,
                         source_branches=source_branches,
                     ),
-                    _negation_follows_wording(located.text, wording)
-                    or _negation_follows_in_clause(located.text, wording),
+                    _negation_follows_wording(located.text, wording),
                 )
             )
     return tuple(excerpts)
 
 
-def _list_item_negation_count(wording: str, selector_name: str) -> int:
-    """How many negations an item's wording holds.
-
-    The count reads the wording in lower case, as the reader does. It takes:
-
-    - each cue the reader knows before a name's words or its verb, and each
-      "n't" (``_LIST_ITEM_NEGATION_CUE``);
-    - each cue the reader reads after one of a name's words, such as "is
-      absent" (``_POSTPOSED_SELECTOR_NEGATION``). Such a cue may hold one of
-      the first kind, as "is not present" holds "not", and then the two count
-      once;
-    - negative states and other unread forms outside the name's own words.
-      The separate item guards also check negative states in the name and
-      the scope of any remaining cue.
-
-    Overlapping matches count once, as when "lacking" is both a cue and
-    a negative state.
-    """
-
-    text = wording.lower().translate(_LIST_HYPHENS)
-    postposed = [
-        match.span() for match in re.finditer(_POSTPOSED_SELECTOR_NEGATION, text)
-    ]
-    name_words = [
-        match.span()
-        for match in _source_selector_concept_matches(
-            text, _normalized_selector_name(selector_name)
-        )
-    ]
-
-    def overlaps(span: tuple[int, int], others: list[tuple[int, int]]) -> bool:
-        return any(span[0] < end and start < span[1] for start, end in others)
-
-    cues = [match.span() for match in _LIST_ITEM_NEGATION_CUE.finditer(text)]
-    unread = [
-        match.span()
-        for pattern in (
-            _NEGATIVE_STATE_SELECTOR_WORD,
-            _UNREAD_LIST_ITEM_NEGATION,
-        )
-        for match in re.finditer(pattern, text)
-        if not overlaps(match.span(), name_words)
-    ]
-    counted = list(postposed)
-    for span in (*cues, *unread):
-        if not overlaps(span, counted):
-            counted.append(span)
-    return len(counted)
-
-
-def _prefix_cue_misses_a_name_word(wording: str, selector_name: str) -> bool:
-    """Whether a prefix cue stands before a name's word the reader doesn't negate.
-
-    The reader reads one of its prefix cues (``_SELECTOR_NEGATION_PREFIX_CUE``)
-    as negating one of a name's words only when the cue stands close before
-    the word (``_source_selector_concept_readings``): within 48 characters,
-    with no ".", ";", "," or ":" between them, and with no other predicate
-    starting between them. So it reads "Not, in the agency's view, subject to
-    withholding" and "Not subject in any calendar quarter of the reporting
-    year to backup withholding" as positive, though each item needs its name
-    false. The answer is yes when a cue stands anywhere before one of the
-    name's words in ``wording``, read in lower case as the reader reads it,
-    and the reader doesn't read that word as negated.
-    """
-
-    text = _collapse_text(wording).lower()
-    first_cue = re.search(rf"\b(?:{_SELECTOR_NEGATION_PREFIX_CUE})\b", text)
-    if first_cue is None:
-        return False
-    return any(
-        first_cue.end() <= match.start() and not explicitly_negated
-        for match, _inherently_negative, explicitly_negated in (
-            _source_selector_concept_readings(
-                text, _normalized_selector_name(selector_name)
-            )
-        )
-    )
-
-
-# Admit only one known modifier between a cue and the first name word.
-# A free-form gap could attach "no" in "no cost by a provider" to "provider".
-_LIST_CUE_GAP = re.compile(
-    r"\s+(?:(?:a|an|the|any|each|this|that|these|those|its|their|his|her"
-    r"|longer|yet|already|currently|previously|directly|fully|otherwise)\s+)?"
-)
-
-
-def _negation_the_reader_reads_past(wording: str, selector_name: str) -> bool:
-    """Reject negation unless the reader applied a direct prefix to the name.
-
-    Keep the inline reader's limits and also check what the cue governs.
-    A negation after the name in its clause, or separated from the name by
-    another phrase, cannot settle the item's direction. A number marker and
-    an unrelated word like "nonprofit" are not negations of the selector.
-    """
-
-    collapsed = _collapse_text(wording)
-    text = collapsed.lower()
-    spans = _list_negation_spans(text)
-    if not spans:
-        return False
-    name = _normalized_selector_name(selector_name)
-    readings = _source_selector_concept_readings(text, name)
-    limit = (
-        _excerpt_clause_end(collapsed, readings[-1][0].end())
-        if readings and len(text) == len(collapsed)
-        else len(text)
-    )
-    for start, end in spans:
-        if start >= limit:
-            continue
-        cue = text[start:end]
-        if cue == "no" and text.startswith(".", end):
-            continue
-        # In a name like subject_to_withholding the word is the object.
-        if cue == "withholding" and "withholding" in name.split("_"):
-            continue
-        if (
-            cue == "non"
-            and not any(
-                len(token) >= 4 and text.startswith(token, end)
-                for token in name.split("_")
-            )
-            and not any(match.start() == start for match, _, _ in readings)
-        ):
-            continue
-        if not _LIST_ITEM_NEGATION_CUE.fullmatch(cue):
-            return True
-        if len(text) != len(collapsed):
-            return True
-        clause_end = _excerpt_clause_end(collapsed, end)
-        if readings and readings[-1][0].end() > clause_end:
-            return True
-        # An inflection may establish relevance without a literal reading.
-        if not _source_selector_distinctive_concept_matches(text[end:clause_end], name):
-            return True
-        if readings:
-            first, _, negated = readings[0]
-            if negated and _LIST_CUE_GAP.fullmatch(text, end, first.start()):
-                continue
-        # The action reader also recognizes inflections such as "consent"
-        # for person_consents, even when only "person" matched literally.
-        if cue == "not" and _source_selector_has_explicitly_negated_action(text, name):
-            if not text.startswith(" be ", end):
-                continue
-        if cue in {"fail to", "fails to"} and _source_selector_has_failed_action(
-            text, name
-        ):
-            continue
-        return True
-    return False
-
-
-def _list_item_matches_negative_state(wording: str, name: str) -> bool:
-    """Check both literal name matches and inflections such as lacks/lacking."""
-
-    if _NEGATIVE_STATE_SELECTOR_TOKENS.intersection(name.split("_")):
-        return True
-    states = _NEGATIVE_STATE_SELECTOR_WORD.findall(wording.lower())
-    if not states:
-        return False
-    tokens = _source_selector_distinctive_tokens(name)
-    return any(
-        match.group().lower() in _NEGATIVE_STATE_SELECTOR_TOKENS
-        for match in _source_selector_concept_matches(wording, name)
-    ) or any(
-        _source_selector_token_matches(word, token, selector_tokens=tokens)
-        for word in states
-        for token in tokens
-    )
-
-
 def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
-    """The selector value that one cited item needs, if its wording settles it.
+    """Only clean affirmative wording can supply item evidence."""
 
-    The shared reader reads the value from the item's wording through the
-    excerpt. The item gives none, and so can't pair the chapeau, when:
-
-    - the name or a matched word denotes a negative state. The identifier
-      and wording readers can disagree on words such as "missing";
-    - its wording holds a negator the reader reads past, such as "never" or
-      "cannot" (``_UNREAD_LIST_ITEM_NEGATOR``);
-    - its wording holds two or more negations, which the reader doesn't
-      combine (``_list_item_negation_count``), as in "Not without
-      withholding", "Not lacking a social security number" or "Not
-      disqualified from receiving benefits";
-    - the wording leaves off a negation that may scope the excerpt's words
-      (``item.negation_follows``): a negation cue that the reader reads after
-      a name's word runs past the wording's end, as "is absent" does after
-      the excerpt "Paid when withholding", or any negation follows the
-      wording in its clause, as "never" does after the excerpt "Paid to a
-      person whose consent" in "Paid to a person whose consent was never
-      given";
-    - the reader takes no polarity from the wording, because the name's words
-      read with mixed polarity there, as "paid" and "withholding" do in "Paid
-      without withholding" for ``paid_with_withholding``, or because none of
-      them appears there, as with "SSN" for ``has_social_security_number``;
-    - one of the reader's prefix cues stands before one of the name's words
-      in the wording, and the reader doesn't read it as negating that word,
-      because it stands too far back, a ".", ";", "," or ":" comes between
-      them, or another predicate starts between them
-      (``_prefix_cue_misses_a_name_word``), as in "Not, in the agency's
-      view, subject to withholding";
-    - a negation in the clause does not directly precede the name's words,
-      or the reader fails to apply it
-      (``_negation_the_reader_reads_past``), as in "Lacks a social security
-      number" and "consent was not given";
-    - a lead-in that comes before some of the excerpt holds a negation of any
-      kind the other checks know (``_list_negation_spans``), as "(1) Not
-      received from any of the following:" and "(1) Ineligible for any of
-      the following:" do. A colon after a lead-in ends the scope of the
-      reader's cues, and the reader never sees a lead-in above the excerpt's
-      branch.
-
-    In each case the reader would read the item as positive, read it as
-    negative when two negations make it positive, or guess from the
-    selector's name, whichever way the item points.
-    """
-
-    name = _normalized_selector_name(selector_name)
+    tokens = _normalized_selector_name(selector_name).split("_")
     if (
         item.negation_follows
-        or _list_item_matches_negative_state(item.wording, name)
-        or _UNREAD_LIST_ITEM_NEGATOR.search(item.wording)
-        or _list_item_negation_count(item.wording, selector_name) > 1
-        or _prefix_cue_misses_a_name_word(item.wording, selector_name)
-        or _negation_the_reader_reads_past(item.wording, selector_name)
-        or any(_list_negation_spans(lead_in) for lead_in in item.lead_ins)
+        or _NEGATIVE_STATE_SELECTOR_TOKENS.intersection(tokens)
+        # A citation can start inside a word, creating a new word boundary.
+        or _list_negation_spans(item.excerpt, selector_tokens=tokens)
+        or _list_negation_spans(item.wording, selector_tokens=tokens)
+        # A parent list's delimiter is outside the cited child. A colon in
+        # the excerpt itself is always a cue.
+        or any(_list_negation_spans(lead.removesuffix(":")) for lead in item.lead_ins)
     ):
         return None
     return _source_exception_selector_wording_value(item.wording, selector_name)
@@ -46662,9 +46322,8 @@ def _list_item_active_values(
     A list chapeau such as "if they are:" leaves its condition to its items,
     so its own words can't say whether an item needs the selector true or
     false. Each cited item that names the selector gives the value its
-    wording through the excerpt needs (``_list_item_values``). So the item
-    "Not subject to withholding" needs ``subject_to_withholding`` false and
-    ``not_subject_to_withholding`` true. Two items may need different values.
+    wording through the excerpt needs (``_list_item_values``). An affirmative
+    item can require a negative selector such as ``not_approved`` to be false.
     When the chapeau names the selector itself, or no cited item settles a
     value for it, the chapeau's own wording decides, as it does for any other
     condition. The caller passes ``_source_exception_selector_is_relevant``
@@ -48620,13 +48279,6 @@ def _source_selector_concept_matches(
 _INHERENTLY_NEGATIVE_SELECTOR_WORD = (
     r"(?:ineligible|disqualified|unqualified|inability|unable|"
     r"unwilling|unwillingness)"
-)
-# The negation cues it reads right after one of the name's words, as in
-# "withholding is absent".
-_POSTPOSED_SELECTOR_NEGATION = (
-    r"\s+(?:fehlt|fehlen|nicht\s+(?:vorhanden|"
-    r"gegeben)|liegt\s+nicht\s+vor|is\s+not\s+present|"
-    r"is\s+absent)\b"
 )
 
 

@@ -5,10 +5,9 @@ A provision may state its exclusions only in a list below a chapeau such as
 check asks for a case pair whose toggled selector the condition names, and the
 condition here is only "if they are:". These tests pin the rule that a
 selector named by a cited excerpt of one of the chapeau's own items satisfies
-such a chapeau, and that an excerpt from anywhere else does not. The item's
-own wording, not the chapeau's, says which value of the selector the exception
-needs. When the shared reader can't settle that value from the wording, the
-item gives none and adds no relevance, so the chapeau stays unpaired, as on
+such a chapeau only when its wording is clean and affirmative. A cue anywhere
+in the cited branch rules the excerpt out, even if the citation omits the cue.
+An uncertain item adds no relevance, so the chapeau stays unpaired, as on
 main. The items run from the chapeau through the first that ends a sentence,
 so a labeled paragraph after a list whose last item ends a sentence isn't one
 of them, and an item that ends with neither a list separator nor a sentence
@@ -969,7 +968,9 @@ def test_sole_row_pair_requires_the_toggled_item_to_be_cited(
         case["tables"] = {"Person": [case.pop("input")]}
         case["output"] = {key: [value] for key, value in case["output"].items()}
 
-    assert _chapeau_is_unpaired(_issues(doc, cases)) == (cited != item)
+    assert _chapeau_is_unpaired(_issues(doc, cases)) == (
+        cited != item or item == NOT_FINISHED
+    )
 
 
 def test_cited_item_selectors_pair_a_nested_list_chapeau():
@@ -1121,10 +1122,8 @@ def test_a_paragraph_after_an_unended_list_does_not_pair_the_chapeau():
 def test_a_labeled_paragraph_after_a_separator_ended_item_joins_the_list(
     ending: str,
 ):
-    # A known limit: (2) ends with a list separator, so the list runs on
-    # through (3), the first child that ends a sentence, and a pair on the
-    # records paragraph alone pairs the chapeau. Punctuation alone can't tell
-    # a heading such as "Records." from an item's own first sentence.
+    # The list still includes (3). The period after its heading could end
+    # an abbreviation, so only the variant without that period supplies a pair.
     source = (
         f"{HEADING} {CHAPEAU}\n\n(1) {APPROVED}; or\n\n"
         f"(2) {NOT_FINISHED}{ending}\n\n(3) Records. {RECORDS}.\n\n{FEES}"
@@ -1137,7 +1136,9 @@ def test_a_labeled_paragraph_after_a_separator_ended_item_joins_the_list(
     )
 
     assert _item_paths(source, ("a",)) == {("a", "1"), ("a", "2"), ("a", "3")}
-    assert not _chapeau_is_unpaired(_issues(doc, cases, source))
+    assert _chapeau_is_unpaired(_issues(doc, cases, source))
+    clean = source.replace("(3) Records. ", "(3) ")
+    assert not _chapeau_is_unpaired(_issues(doc, cases, clean))
 
 
 def test_an_item_with_a_second_sentence_stays_one_item():
@@ -1160,16 +1161,17 @@ def test_an_item_with_a_second_sentence_stays_one_item():
 
 
 def test_text_after_the_last_item_counts_as_that_item():
-    # A known limit: the outline gives unlabeled text after the last item no
-    # branch of its own, so that text falls in the last item's branch, and a
-    # pair on it pairs the chapeau.
+    # Unlabeled text falls in the last item's branch. An internal period
+    # makes that branch uncertain, while the same text after a dash can pair.
     doc, cases = _toggle_one(
         RECORDS_INPUT,
         [_atom(CHAPEAU_EXCERPT), _atom(APPROVED), _atom(NOT_FINISHED), _atom(RECORDS)],
         "99 CFR 990.99(a); 99 CFR 990.99(a)(1); 99 CFR 990.99(a)(2)",
     )
 
-    assert not _chapeau_is_unpaired(_issues(doc, cases, FLUSH_SOURCE))
+    assert _chapeau_is_unpaired(_issues(doc, cases, FLUSH_SOURCE))
+    clean = FLUSH_SOURCE.replace(f"{APPROVED}.", f"{APPROVED}—")
+    assert not _chapeau_is_unpaired(_issues(doc, cases, clean))
 
 
 def test_text_after_a_last_item_that_opens_with_a_cue_gives_no_value():
@@ -1414,7 +1416,17 @@ def test_the_items_wording_sets_the_direction_an_exclusion_needs(
         names, excluded_when=excluded_when, item_atoms=item_atoms
     )
 
-    assert _chapeau_is_unpaired(_issues(doc, cases, source)) is not faithful
+    assert _chapeau_is_unpaired(_issues(doc, cases, source)) == (
+        source == NEGATIVE_ITEMS_SOURCE or not faithful
+    )
+
+
+def _cue_count(wording: str, selector: str) -> int:
+    return len(
+        completeness_module._list_negation_spans(
+            wording, selector_tokens=selector.split("_")
+        )
+    )
 
 
 def _items(
@@ -1433,37 +1445,41 @@ def _items(
 @pytest.mark.parametrize(
     ("selector", "specs", "expected"),
     (
-        ("subject_to_withholding", (UNWITHHELD,), {False}),
-        ("not_subject_to_withholding", (UNWITHHELD,), {True}),
+        ("subject_to_withholding", (UNWITHHELD,), set()),
+        ("not_subject_to_withholding", (UNWITHHELD,), set()),
         ("received_from_pension_fund", (PENSION,), {True}),
         ("not_received_from_pension_fund", (PENSION,), {False}),
         # The wording keeps the "Not" that the excerpt leaves off.
         (
             "subject_to_withholding",
             (("subject to withholding", f"(1) {UNWITHHELD}"),),
-            {False},
+            set(),
         ),
         # An item that doesn't name the selector gives no value, even when it
         # shares one of the name's words.
-        ("subject_to_withholding", (UNWITHHELD, "Reported to the agency"), {False}),
+        ("subject_to_withholding", (UNWITHHELD, "Reported to the agency"), set()),
         (PENSION_INPUT, ("Not received from an employer", PENSION), {True}),
-        # Two items that name the selector may need different values.
+        # Only the affirmative item contributes a value.
         (
             "subject_to_withholding",
             (UNWITHHELD, "Subject to withholding at half the rate"),
-            {False, True},
+            {True},
         ),
     ),
 )
 def test_each_item_that_names_the_selector_gives_the_value_it_needs(
     selector: str, specs: tuple[str | tuple[str, str], ...], expected: set[bool]
 ):
-    assert (
-        completeness_module._list_item_active_values(
-            "if they are:", selector, _items(*specs)
-        )
-        == expected
+    items = _items(*specs)
+    assert {
+        value for _, value in completeness_module._list_item_values(selector, items)
+    } == expected
+    fallback = completeness_module._source_exception_selector_active_value(
+        "if they are:", selector
     )
+    assert completeness_module._list_item_active_values(
+        "if they are:", selector, items
+    ) == (expected or {fallback})
 
 
 @pytest.mark.parametrize(
@@ -1496,11 +1512,19 @@ def test_a_chapeau_that_names_the_selector_keeps_its_own_reading(
         condition, selector
     )
 
-    # Under a chapeau that doesn't name the selector, the item reads the other
-    # way, so the chapeau's own wording is what decides here.
-    assert completeness_module._list_item_active_values(
-        "if they are:", selector, _items(item)
-    ) == {not own_reading}
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
+    # Even a conflicting item reading cannot override the chapeau's own value.
+    with patch.object(
+        completeness_module,
+        "_list_item_values",
+        return_value=((item, not own_reading),),
+    ):
+        assert completeness_module._list_item_active_values(
+            "if they are:", selector, _items(item)
+        ) == {not own_reading}
+        assert completeness_module._list_item_active_values(
+            condition, selector, _items(item)
+        ) == {own_reading}
     assert completeness_module._list_item_active_values(
         condition, selector, _items(item)
     ) == {own_reading}
@@ -1562,6 +1586,7 @@ def _pairs(
     *,
     excluded_when: bool,
     source_ref: str = ITEM_REFS,
+    rows: bool = False,
 ) -> bool:
     """Whether one case pair on ``selector`` pairs the chapeau.
 
@@ -1588,6 +1613,10 @@ def _pairs(
             {PAYMENT_OUTPUT: "holds"},
         ),
     ]
+    if rows:
+        for case in cases:
+            case["tables"] = {"Person": [case.pop("input")]}
+            case["output"] = {key: [value] for key, value in case["output"].items()}
     return not _chapeau_is_unpaired(_issues(_doc((selector,), [rule]), cases, source))
 
 
@@ -1605,15 +1634,108 @@ def test_negative_state_items_pair_neither_encoding(item: str, selector: str):
 
 
 def _paired_directions(
-    item: str, selector: str, excerpt: str | None = None
+    item: str, selector: str, excerpt: str | None = None, *, rows: bool = False
 ) -> set[bool]:
     return {
         direction
         for direction in (False, True)
         if _pairs(
-            selector, excerpt or item, _item_source(item), excluded_when=direction
+            selector,
+            excerpt or item,
+            _item_source(item),
+            excluded_when=direction,
+            rows=rows,
         )
     }
+
+
+@pytest.mark.parametrize("rows", (False, True), ids=("flat", "sole-row"))
+@pytest.mark.parametrize("short", (False, True), ids=("full", "short"))
+@pytest.mark.parametrize(
+    ("item", "selector", "excerpt"),
+    (
+        pytest.param(
+            "Paid with no permit fee by a permit holder",
+            "permit_holder",
+            "permit holder",
+            id="repeated-permit",
+        ),
+        pytest.param(
+            "Paid with no consent form despite verbal consent",
+            "consent",
+            "verbal consent",
+            id="repeated-consent",
+        ),
+        pytest.param(
+            "Paid to a person whose consent under subsec. B was denied",
+            "consent",
+            "Paid to a person whose consent",
+            id="abbreviation",
+        ),
+        pytest.param(
+            "Paid to a person with consent status: DENIED",
+            "consent",
+            "Paid to a person with consent",
+            id="colon",
+        ),
+        pytest.param(
+            "Paid to a person whose consent field reads ‘No.’",
+            "consent",
+            "consent field reads ‘No.’",
+            id="quoted",
+        ),
+        pytest.param(
+            "Paid to a person whose consent was withdrawn",
+            "consent",
+            "Paid to a person whose consent",
+            id="withdrawn",
+        ),
+        pytest.param(
+            "Paid to a person whose consent was declined",
+            "consent",
+            "Paid to a person whose consent",
+            id="declined",
+        ),
+        pytest.param(
+            "Paid interest-free",
+            "interest",
+            "Paid interest",
+            id="interest-free",
+        ),
+        pytest.param(
+            "Paid to a person whose consent was de\u00adnied",
+            "consent",
+            "Paid to a person whose consent",
+            id="soft-hyphen",
+        ),
+    ),
+)
+def test_uncertain_item_pairs_neither_formula(
+    item: str, selector: str, excerpt: str, short: bool, rows: bool
+):
+    cited = excerpt if short else item
+    assert _paired_directions(item, selector, cited, rows=rows) == set()
+    assert _cited_values(item, selector, cited) == ()
+
+
+@pytest.mark.parametrize(
+    "gap", ("\u00ad", "\u200b", "\u200d", "\u2060", "\ufeff", "\ufe0f")
+)
+def test_normalized_cue_spans_index_the_original_word(gap: str):
+    prefix = "Oﬃce Cafe\u0301 "
+    cue = f"ＤＥ{gap}ＮＩＥＤ"
+    text = f"{prefix}{cue} today"
+    assert completeness_module._list_negation_spans(text) == (
+        (len(prefix), len(prefix) + len(cue)),
+    )
+    assert completeness_module._negation_follows_wording(text, f"{prefix}ＤＥ{gap}")
+
+
+@pytest.mark.parametrize("rows", (False, True), ids=("flat", "sole-row"))
+def test_citation_ending_before_a_quoted_answer_stays_unpaired(rows: bool):
+    excerpt = "Paid to a person whose consent"
+    item = f"{excerpt} field reads ‘No.’"
+    assert _paired_directions(item, "consent", excerpt, rows=rows) == set()
 
 
 @settings(deadline=None)
@@ -1688,7 +1810,7 @@ def test_non_resident_has_the_same_negation_with_each_hyphen(hyphen: str):
     assert completeness_module._list_negation_spans(
         item
     ) == completeness_module._list_negation_spans(ascii_item)
-    assert completeness_module._list_item_negation_count(item, "resident_alien") == 1
+    assert len(completeness_module._list_negation_spans(item)) == 1
     assert _paired_directions(item, "resident_alien") == set()
 
 
@@ -1859,7 +1981,7 @@ def test_each_negator_the_reader_reads_past_leaves_an_item_without_a_value(
 def test_a_negator_the_excerpt_leaves_off_still_counts():
     # The check reads the item's wording through the excerpt, so the "Never"
     # that the excerpt "reported to the agency" leaves off still leaves the
-    # item without a value, as a "Not" left off still sets one.
+    # item without a value, just like an omitted "Not".
     assert (
         completeness_module._list_item_values(
             "reported_to_agency",
@@ -1870,13 +1992,13 @@ def test_a_negator_the_excerpt_leaves_off_still_counts():
 
 
 def test_an_item_without_a_value_leaves_the_other_items_values_alone():
-    # "Never subject to withholding" gives no value, so the chapeau takes only
-    # the value that "Not subject to withholding" needs.
-    assert completeness_module._list_item_active_values(
-        "if they are:",
-        "subject_to_withholding",
-        _items("Not subject to withholding", "Never subject to withholding"),
-    ) == {False}
+    items = ("Not subject to withholding", "Never subject to withholding")
+    selector = "subject_to_withholding"
+    assert completeness_module._list_item_values(selector, _items(*items)) == ()
+    clean = "Subject to withholding"
+    assert completeness_module._list_item_values(selector, _items(*items, clean)) == (
+        (clean, True),
+    )
 
 
 @pytest.mark.parametrize(
@@ -1907,13 +2029,14 @@ def test_a_negator_counts_only_as_a_whole_word(wording: str, selector: str):
         ("Paid to a person who does not consent", "person_consents"),
     ),
 )
-def test_items_take_their_value_from_the_shared_reader(item: str, selector: str):
-    # The reader scopes "not", "no", "lacking" and "without" over the name's
-    # words that follow, and reads "fails to" and "does ... not" before the
-    # selector's verb, so these items keep the value it gives them.
-    assert completeness_module._list_item_active_values(
-        "if they are:", selector, _items(item)
-    ) == {False}
+def test_even_a_negation_the_shared_reader_resolves_blocks_item_credit(
+    item: str, selector: str
+):
+    assert (
+        completeness_module._source_exception_selector_wording_value(item, selector)
+        is False
+    )
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
 
 
 # Each item needs its selector false. The reader has no cue for "lacks", "isn't"
@@ -1939,7 +2062,7 @@ def test_a_negation_the_reader_reads_past_gives_no_value(item: str, selector: st
         completeness_module._source_exception_selector_wording_value(item, selector)
         is True
     )
-    assert completeness_module._list_item_negation_count(item, selector) == 1
+    assert _cue_count(item, selector) == 1
     assert completeness_module._list_item_values(selector, _items(item)) == ()
 
 
@@ -1964,12 +2087,8 @@ def test_a_negation_the_reader_reads_past_pairs_neither_encoding(
         ("Work that is not finished", "not_finished"),
     ),
 )
-def test_a_negation_that_scopes_other_words_keeps_the_items_value(
-    item: str, selector: str
-):
-    assert completeness_module._list_item_values(selector, _items(item)) == (
-        (item, True),
-    )
+def test_even_a_cue_on_other_words_blocks_item_credit(item: str, selector: str):
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
 
 
 # Each item opens with a cue the reader knows, but a comma, more than 48
@@ -2022,8 +2141,11 @@ def test_a_cue_the_reader_does_not_reach_the_name_with_gives_no_value(
         completeness_module._source_exception_selector_wording_value(item, selector)
         is True
     )
-    assert completeness_module._list_item_negation_count(item, selector) == 1
-    assert completeness_module._prefix_cue_misses_a_name_word(item, selector)
+    cues = completeness_module._list_negation_spans(
+        item, selector_tokens=selector.split("_")
+    )
+    assert len(cues) == 1 + item.count("'")
+    assert cues[0][0] == 0
     assert (
         completeness_module._list_item_values(
             selector, _items((excerpt, f"(1) {item}"))
@@ -2062,12 +2184,15 @@ def test_an_item_with_a_cue_out_of_the_readers_reach_pairs_neither_encoding(
         ("Not exempt from withholding", "withholding", None),
     ),
 )
-def test_only_a_direct_cue_can_negate_the_names_words(
+def test_direct_and_indirect_cues_both_block_item_credit(
     item: str, selector: str, value: bool | None
 ):
-    assert not completeness_module._prefix_cue_misses_a_name_word(item, selector)
-    expected = () if value is None else ((item, value),)
-    assert completeness_module._list_item_values(selector, _items(item)) == expected
+    if value is not None:
+        assert (
+            completeness_module._source_exception_selector_wording_value(item, selector)
+            is value
+        )
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
 
 
 def test_a_cue_before_another_predicate_leaves_an_item_without_a_value():
@@ -2250,7 +2375,7 @@ def test_a_cue_with_a_negation_the_reader_does_not_combine_gives_no_value(
         completeness_module._source_exception_selector_wording_value(wording, selector)
         is False
     )
-    assert completeness_module._list_item_negation_count(wording, selector) == 2
+    assert _cue_count(wording, selector) == 2
     assert completeness_module._list_item_values(selector, _items(wording)) == ()
 
 
@@ -2291,10 +2416,10 @@ def test_a_cue_with_a_negation_the_reader_reads_past_pairs_neither_encoding(
         # the reader applies the "Not" to "lacking" and reads the item as
         # agreeing with the name, though it needs `lacking_certificate` false.
         ("Not lacking a certificate", "lacking_certificate", 2),
-        # "none", "nonce", "nonage", "canonical", "freedom of", "slacks",
+        # Both "withheld" and "none" count. "nonce", "nonage", "canonical",
         # "Lacksley", "tunable" and "unwillingly" each hold one of the forms
         # without being one.
-        ("Not withheld by none", "withheld", 1),
+        ("Not withheld by none", "withheld", 3),
         ("Not a nonce withholding", "withholding", 1),
         ("Not withholding during nonage", "withholding", 1),
         ("Not a canonical withholding", "withholding", 1),
@@ -2319,7 +2444,7 @@ def test_a_cue_with_a_negation_the_reader_reads_past_pairs_neither_encoding(
 def test_an_items_negations_are_counted_once_each(
     wording: str, selector: str, count: int
 ):
-    assert completeness_module._list_item_negation_count(wording, selector) == count
+    assert _cue_count(wording, selector) == count
 
 
 @pytest.mark.parametrize(
@@ -2337,20 +2462,20 @@ def test_an_items_negations_are_counted_once_each(
         ("Not failed to report", "failed_to_report"),
     ),
 )
-def test_a_negating_word_in_the_selectors_name_is_not_a_second_negation(
+def test_a_negating_word_counts_even_when_named_by_the_selector(
     wording: str, selector: str
 ):
     # The reader matches "disqualified", "refused", "free", "nonresident",
     # "lacks" or "failed" as one of the name's own words and applies the "Not"
     # to it. A negative-state name still gives no item evidence.
-    assert completeness_module._list_item_negation_count(wording, selector) == 1
+    assert _cue_count(wording, selector) == 2
     assert completeness_module._list_item_values(selector, _items(wording)) == ()
 
 
 def test_a_cue_before_an_unrelated_word_gives_no_item_value():
     item = "Not exempt from withholding"
 
-    assert completeness_module._list_item_negation_count(item, "withholding") == 1
+    assert _cue_count(item, "withholding") == 1
     assert completeness_module._list_item_values("withholding", _items(item)) == ()
 
 
@@ -2370,17 +2495,17 @@ def test_a_cue_before_an_unrelated_word_gives_no_item_value():
         # Whitespace collapses on both sides, and the cue matches in any
         # letter case.
         ("(1)  Paid when\n\nwithholding IS   ABSENT; or", "when\nwithholding", True),
-        # A cue further on doesn't run past the excerpt's end.
+        # A cue further on still blocks the excerpt.
         (
             "(1) Paid when withholding by the employer is absent; or",
             "Paid when withholding",
-            False,
+            True,
         ),
-        # "and never withheld" holds none of the reader's postposed cues.
+        # A conjunction cannot hide a later cue.
         (
             "(1) Reported to the agency and never withheld; or",
             "Reported to the agency",
-            False,
+            True,
         ),
         # The cue is a whole word.
         ("(1) Paid when the owner is absentee; or", "the owner", False),
@@ -2388,7 +2513,7 @@ def test_a_cue_before_an_unrelated_word_gives_no_item_value():
         (
             "(1) Paid when withholding applies, or when withholding is absent; or",
             "when withholding",
-            False,
+            True,
         ),
         # Text that doesn't hold the excerpt has nothing after it, even when
         # the excerpt is as long as the text up to the middle of the cue.
@@ -2511,7 +2636,7 @@ def test_an_excerpt_that_stops_short_of_a_postposed_negation_pairs_neither_encod
 )
 def test_a_postposed_negation_cannot_set_item_direction(item: str):
     # The inline reader still understands the full cue. The list check
-    # requires a prefix, even without a second condition competing for the pair.
+    # abstains even without a second condition competing for the pair.
     assert (
         completeness_module._source_exception_selector_wording_value(
             item, "withholding"
@@ -2522,13 +2647,11 @@ def test_a_postposed_negation_cannot_set_item_direction(item: str):
     assert _paired_directions(item.removeprefix("Paid when "), "withholding") == set()
 
 
-def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
-    # "never" scopes "withheld", which comes after the excerpt, so the excerpt
-    # "Reported to the agency" keeps the value its own wording gives.
+def test_a_negator_after_the_excerpt_blocks_even_an_unrelated_clause():
     source = _item_source("Reported to the agency and never withheld")
     excerpt = "Reported to the agency"
 
-    assert _pairs("reported_to_agency", excerpt, source, excluded_when=True)
+    assert not _pairs("reported_to_agency", excerpt, source, excluded_when=True)
     assert not _pairs("reported_to_agency", excerpt, source, excluded_when=False)
 
 
@@ -2598,8 +2721,8 @@ def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
             True,
             id="mandatory",
         ),
-        # The clause ends after the wording, so an "and" inside it ends
-        # nothing.
+        # A conjunction inside the excerpt also leaves the rest of the
+        # item in the check.
         pytest.param(
             "(1) Paid and reported when withholding is never present; or",
             "Paid and reported when withholding",
@@ -2658,34 +2781,33 @@ def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
             True,
             id="no-clause-end",
         ),
-        # After an "and", "or" or "but", a negation scopes other words.
+        # Conjunctions and punctuation never end the cue check.
         pytest.param(
             "(1) Reported to the agency and never withheld; or",
             "Reported to the agency",
-            False,
+            True,
             id="and",
         ),
         pytest.param(
             "(1) Paid when withholding applies, or when withholding is absent; or",
             "when withholding",
-            False,
+            True,
             id="or",
         ),
         pytest.param(
             "(1) Paid to a person whose consent was given but never recorded; or",
             "Paid to a person whose consent",
-            False,
+            True,
             id="but",
         ),
-        # So does a negation after a ".", ";" or ":".
         pytest.param(
             "(1) Paid when withholding applies. No other payment counts; or",
             "Paid when withholding applies",
-            False,
+            True,
             id="period",
         ),
-        # A "." ends the clause only where it ends a sentence: before an
-        # upper-case letter or at the text's end, and not in an abbreviation.
+        # A denial after a period still counts regardless of capitalization
+        # or whether the period belongs to a known abbreviation.
         pytest.param(
             "(1) Paid when withholding applies. never when waived; or",
             "Paid when withholding applies",
@@ -2749,13 +2871,13 @@ def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
         pytest.param(
             "(1) Paid when withholding applies; not when it is waived; or",
             "Paid when withholding applies",
-            False,
+            True,
             id="semicolon",
         ),
         pytest.param(
             "(1) Paid when withholding applies: not a waived payment; or",
             "Paid when withholding applies",
-            False,
+            True,
             id="colon",
         ),
         # Words that only hold the letters of a negation.
@@ -2765,10 +2887,7 @@ def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
             False,
             id="letters-only",
         ),
-        # Lower case turns the dotted capital I into two characters, so the
-        # spans no longer line up with the text, and the clause runs through
-        # the text's end. "never" then counts past the "or". Its ASCII twin
-        # ends the clause at the "or".
+        # A length-changing lowercase mapping must not affect the result.
         pytest.param(
             "(1) \u0130stanbul pays when withholding applies, or never when waived; or",
             "when withholding applies",
@@ -2778,7 +2897,7 @@ def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
         pytest.param(
             "(1) Istanbul pays when withholding applies, or never when waived; or",
             "when withholding applies",
-            False,
+            True,
             id="lower-case-keeps-length",
         ),
         # The wording holds the negation, so nothing follows it.
@@ -2797,12 +2916,12 @@ def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
         ),
     ),
 )
-def test_a_negation_later_in_the_excerpts_clause_follows_its_wording(
+def test_a_cue_anywhere_later_in_the_item_follows_its_wording(
     text: str, excerpt: str, expected: bool
 ):
     wording = completeness_module._wording_through_excerpt(text, excerpt)
 
-    assert completeness_module._negation_follows_in_clause(text, wording) is expected
+    assert completeness_module._negation_follows_wording(text, wording) is expected
 
 
 def test_each_item_excerpt_records_a_negation_later_in_its_clause():
@@ -2940,7 +3059,7 @@ def test_an_excerpt_cut_before_a_negation_in_its_clause_pairs_neither_encoding(
     )
 
 
-# Item (1) ends with a bare ",", so nothing after its excerpt ends the clause.
+# Item (1) ends with a bare comma.
 COMMA_ENDED_SOURCE = (
     f"(a) Excluded payments. {EXCLUSION_CHAPEAU}\n\n"
     "(1) Paid when withholding is never present,\n\n"
@@ -2952,14 +3071,7 @@ COMMA_ENDED_SOURCE = (
 def test_an_excerpt_in_a_clause_with_no_end_pairs_neither_encoding(
     excluded_when: bool,
 ):
-    """A clause with no end runs through the item, so "never" still counts.
-
-    The item excludes a payment only when `withholding` is false. Read as
-    ending right after the excerpt, the clause would hold no negation, and
-    the inverted encoding would pair the chapeau. The clause runs through
-    the item's end instead, so the item gives no value, and the chapeau
-    stays unpaired either way, as on main.
-    """
+    """The branch still contains "never" even though the citation stops early."""
 
     assert _item_paths(COMMA_ENDED_SOURCE, ("a",)) == {("a", "1"), ("a", "2")}
     assert not _pairs(
@@ -2971,47 +3083,44 @@ def test_an_excerpt_in_a_clause_with_no_end_pairs_neither_encoding(
 
 
 @pytest.mark.parametrize(
-    ("text", "start", "end"),
+    ("text", "unresolved"),
     (
-        # A sentence end, before an upper-case letter or at the text's end.
-        ("Paid. Never waived", 0, 4),
-        ("Paid when due.", 0, 13),
-        # An abbreviation's "." ends nothing, so the clause runs on to the ";".
-        ("Paid under 5 U.S.C. 552a; or", 0, 24),
-        ("Paid by the U.S. Treasury; or", 0, 25),
-        ("Paid (e.g., in cash); or", 0, 20),
-        ("Paid in kind, e.g. Treasury notes; or", 0, 33),
-        ("Paid under Wis. Stat. 71.64; or", 0, 27),
-        ("Paid on Form No. W-2; or", 0, 20),
-        ("Paid under Pub. L. 104-193; or", 0, 26),
-        ("Paid to J. Smith; or", 0, 16),
-        ("Paid under Treas. Reg. 1.1441; or", 0, 29),
-        ("Paid under Rev. Rul. 2004-5; or", 0, 27),
-        ("Paid under Rev. Proc. 2020-1; or", 0, 28),
-        ("Paid under 89 Fed. Reg. 1000; or", 0, 28),
-        ("Paid under Dept. Order 5; or", 0, 24),
-        ("Paid under Admin. Order 5; or", 0, 25),
-        ("Paid under 5 U.S.C. Supp. II; or", 0, 28),
-        # The words hold their "." in lower case too.
-        ("Paid under art. III of the treaty; or", 0, 33),
-        ("Paid under sec. B of the plan; or", 0, 29),
-        # A single letter holds it only as a capital.
-        ("Paid under item a. Then waived; or", 0, 17),
-        # A "." before a lower-case letter or a digit ends nothing.
-        ("Paid. never waived; or", 0, 18),
-        ("Paid in part 3. 4 more; or", 0, 22),
-        # An "and", "or" or "but", in any letter case, ends the clause.
-        ("Paid AND waived", 0, 5),
-        # The search starts at ``start``.
-        ("Paid; then waived. Never", 5, 17),
-        # No end: the clause runs through the text's end.
-        ("Paid when withholding is never present,", 0, 39),
+        ("Paid. Never waived", 4),
+        ("Paid when due.", None),
+        ("Paid under 5 U.S.C. 552a; or", None),
+        ("Paid by the U.S. Treasury; or", None),
+        ("Paid (e.g., in cash); or", None),
+        ("Paid in kind, e.g. Treasury notes; or", None),
+        ("Paid under Wis. Stat. 71.64; or", None),
+        ("Paid on Form No. W-2; or", None),
+        ("Paid under Pub. L. 104-193; or", None),
+        ("Paid to J. Smith; or", None),
+        ("Paid under Treas. Reg. 1.1441; or", None),
+        ("Paid under Rev. Rul. 2004-5; or", None),
+        ("Paid under Rev. Proc. 2020-1; or", None),
+        ("Paid under 89 Fed. Reg. 1000; or", None),
+        ("Paid under Dept. Order 5; or", None),
+        ("Paid under Admin. Order 5; or", None),
+        ("Paid under 5 U.S.C. Supp. II; or", None),
+        ("Paid under art. III of the treaty; or", None),
+        ("Paid under sec. B of the plan; or", None),
+        ("Paid under item a. Then waived; or", 17),
+        ("Paid. never waived; or", 4),
+        ("Paid in part 3. 4 more; or", None),
+        ("Paid AND waived", None),
+        ("Paid; then waived. Never", 17),
+        ("Paid when withholding is never present,", None),
     ),
 )
-def test_a_clause_ends_at_a_sentence_end_and_not_at_an_abbreviation(
-    text: str, start: int, end: int
+def test_only_unresolved_word_periods_block_item_credit(
+    text: str, unresolved: int | None
 ):
-    assert completeness_module._excerpt_clause_end(text, start) == end
+    periods = [
+        start
+        for start, end in completeness_module._list_negation_spans(text)
+        if text[start:end] == "."
+    ]
+    assert periods == ([] if unresolved is None else [unresolved])
 
 
 @pytest.mark.parametrize(
@@ -3030,12 +3139,10 @@ def test_a_clause_ends_at_a_sentence_end_and_not_at_an_abbreviation(
         "Supp",
     ),
 )
-def test_a_citation_word_before_a_capital_ends_no_clause(word: str):
-    # Each word of a tax or benefits citation holds its ".", even before an
-    # upper-case letter, so the clause runs on to the ";".
+def test_a_known_abbreviation_before_a_capital_is_resolved(word: str):
     text = f"Paid under {word}. Order 5; or"
 
-    assert completeness_module._excerpt_clause_end(text, 0) == text.index(";")
+    assert not completeness_module._list_negation_spans(text)
 
 
 @pytest.mark.parametrize("excluded_when", (False, True), ids=("faithful", "inverted"))
@@ -3055,20 +3162,12 @@ def test_a_citation_word_before_a_capital_ends_no_clause(word: str):
 def test_a_lower_case_citation_word_keeps_a_negation_in_the_clause(
     item: str, excluded_when: bool
 ):
-    """A citation word in lower case holds its "." as it does capitalized.
-
-    The item excludes a payment only when `withholding` is false. Had the
-    clause ended at the "." of "art." or "sec.", "never" would fall outside
-    it, the excerpt would keep the reader's value, `withholding` true, and the
-    inverted encoding would pair the chapeau. The clause runs on to the item's
-    end, so the excerpt gives no value, and the chapeau stays unpaired either
-    way, as on main.
-    """
+    """A recognized abbreviation in lowercase cannot hide a later negation."""
 
     excerpt = "Paid when withholding"
     text = f"(1) {item}; or"
 
-    assert completeness_module._negation_follows_in_clause(
+    assert completeness_module._negation_follows_wording(
         text, completeness_module._wording_through_excerpt(text, excerpt)
     )
     assert not _pairs(
@@ -3082,27 +3181,87 @@ def test_an_inherently_negative_word_produces_one_span(word: str):
     assert completeness_module._list_negation_spans(word) == ((0, len(word)),)
 
 
+@pytest.mark.parametrize(
+    "cue",
+    (
+        "no",
+        "not",
+        "non",
+        "never",
+        "neither",
+        "nor",
+        "without",
+        "except",
+        "other than",
+        "unless",
+        "denied",
+        "withdrawn",
+        "declined",
+        "refusal",
+        "revoked",
+        "rejected",
+        "termination",
+        "suspended",
+        "cancelled",
+        "interest-free",
+        "paper-less",
+        "stamp‑free",
+        "fee–less",
+        ":",
+        "：",
+        '"',
+        "'",
+        "“",
+        "”",
+        "‘",
+        "’",
+        "«",
+        "»",
+        "「",
+        "」",
+        "Bd.",
+        "subsec.",
+        "unresolvedabbr.",
+    ),
+)
+@settings(max_examples=12, deadline=None)
+@given(
+    before=st.booleans(),
+    negative_name=st.booleans(),
+    upper=st.booleans(),
+    gap=st.sampled_from(("", "\u00ad", "\u200b", "\u200c", "\u2060", "\ufeff")),
+)
+def test_any_cue_in_an_excerpt_blocks_item_evidence(
+    cue: str, before: bool, negative_name: bool, upper: bool, gap: str
+):
+    selector = "not_approval" if negative_name else "approval"
+    clean = "Course approval recorded"
+    assert completeness_module._list_item_values(selector, _items(clean)) == (
+        (clean, not negative_name),
+    )
+    mark = gap.join(cue.upper() if upper else cue)
+    excerpt = f"{mark} {clean}" if before else f"{clean} {mark} today"
+    assert completeness_module._list_item_values(selector, _items(excerpt)) == ()
+
+
 def test_the_reader_and_the_item_checks_share_their_negation_words():
     # The item checks read the reader's own cues and negative states, so a
     # word added to the reader's lists reaches them too.
     for cue in ("not", "no", "without", "lacking", "absence of", "nicht", "ohne"):
         assert completeness_module._LIST_ITEM_NEGATION_CUE.fullmatch(cue)
     for word in completeness_module._NEGATIVE_STATE_SELECTOR_TOKENS:
-        assert completeness_module._NEGATIVE_STATE_SELECTOR_WORD.fullmatch(word)
+        assert completeness_module._LIST_ITEM_NEGATION_CUE.fullmatch(word)
         assert completeness_module._list_negation_spans(word)
         assert completeness_module._selector_identifier_negation_count(word) == 1
 
 
-def test_a_negation_after_a_conjunction_in_the_excerpts_clause_does_not_count():
-    # A known limit: the clause ends at "and", so the check can't tell that
-    # "never" scopes "consent" here, and the excerpt keeps the value its own
-    # wording gives, `consent` true. The inverted encoding pairs the chapeau.
+def test_a_conjunction_cannot_hide_a_denial_after_the_excerpt():
     source = _item_source(
         "Paid to a person whose consent and approval were never given"
     )
     excerpt = "Paid to a person whose consent"
 
-    assert _pairs("consent", excerpt, source, excluded_when=True)
+    assert not _pairs("consent", excerpt, source, excluded_when=True)
     assert not _pairs("consent", excerpt, source, excluded_when=False)
 
 
@@ -3189,6 +3348,18 @@ def _cited_values(
     return completeness_module._list_item_values(selector, excerpts)
 
 
+def test_a_cue_at_the_citations_own_word_boundary_blocks_credit():
+    # The excerpt can start partway through a word in the source.
+    assert not _cited_values("Paid with casino consent", "consent", "no consent")
+
+
+def test_a_citation_ending_on_an_unresolved_period_still_abstains():
+    excerpt = "Paid with consent under subsec."
+    assert not _cited_values(f"{excerpt} B", "consent", excerpt)
+    known = "Paid with consent under sec."
+    assert _cited_values(f"{known} B", "consent", known) == ((known, True),)
+
+
 def test_an_excerpt_before_the_word_no_in_a_form_number_gives_no_value():
     # A known limit: the checks read the "No" of "Form No. W-2" as the cue
     # "no", which follows the excerpt in its clause, so the excerpt gives no
@@ -3207,9 +3378,8 @@ def test_a_clause_with_except_before_its_verb_keeps_its_own_direction(subject: s
 
     "if the except are:" has the shape of a list chapeau, but the check reads
     it from every excerpt the rule cites and takes the direction from the
-    clause, which sets none for `subject_to_withholding`. So the item "Not
-    subject to withholding" doesn't set the direction here, as it does under
-    "if they are:".
+    clause, which sets none for `subject_to_withholding`. The inline reading
+    stays independent of the list check.
     """
 
     chapeau = f"Payments are excluded from income if {subject} are:"
@@ -3244,11 +3414,15 @@ def test_a_clause_with_except_before_its_verb_keeps_its_own_direction(subject: s
     own_reading = completeness_module._source_exception_selector_active_value(
         f"if {subject} are:", "subject_to_withholding"
     )
-    item_reading = completeness_module._list_item_active_values(
-        "if they are:", "subject_to_withholding", _items(UNWITHHELD)
+    assert (
+        completeness_module._source_exception_selector_wording_value(
+            UNWITHHELD, "subject_to_withholding"
+        )
+        is not own_reading
     )
-
-    assert item_reading == {not own_reading}
+    assert not completeness_module._list_item_values(
+        "subject_to_withholding", _items(UNWITHHELD)
+    )
     assert pairs(excluded_when=False)
     assert not pairs(excluded_when=True)
 
@@ -3669,8 +3843,9 @@ def test_a_later_list_on_the_chapeaus_paths_does_not_pair_it():
     # "A pension fund" reads as positive, so this is the encoding it would
     # pair if it were one of the chapeau's items.
     assert not _pairs("pension_fund", "A pension fund", source, excluded_when=True)
-    # The chapeau's own item still pairs it.
-    assert _pairs("subject_to_withholding", UNWITHHELD, source, excluded_when=False)
+    # Of the chapeau's own items, only the clean one can supply evidence.
+    assert not _pairs("subject_to_withholding", UNWITHHELD, source, excluded_when=False)
+    assert _pairs(EMPLOYER_INPUT, EMPLOYER, source, excluded_when=True)
 
 
 @pytest.mark.parametrize(
@@ -3945,11 +4120,23 @@ def test_an_items_direction_is_its_wording_against_the_selectors_name(
     excerpt = phrase if excerpt_drops_not else item
     selector = "_".join(("not", *words) if name_is_negative else words)
 
-    assert completeness_module._list_item_active_values(
-        chapeau,
-        selector,
-        (completeness_module._ListItemExcerpt(excerpt, f"(1) {item}"),),
-    ) == {item_is_negative == name_is_negative}
+    items = _items((excerpt, f"(1) {item}"))
+    assert completeness_module._source_exception_selector_wording_value(
+        item, selector
+    ) is (item_is_negative == name_is_negative)
+    if item_is_negative:
+        assert not completeness_module._list_item_values(selector, items)
+        expected = completeness_module._source_exception_selector_active_value(
+            chapeau, selector
+        )
+    else:
+        expected = not name_is_negative
+        assert completeness_module._list_item_values(selector, items) == (
+            (excerpt, expected),
+        )
+    assert completeness_module._list_item_active_values(chapeau, selector, items) == {
+        expected
+    }
 
 
 @pytest.mark.parametrize(
@@ -4023,13 +4210,7 @@ def test_a_cue_before_the_names_words_never_gives_the_positive_reading(
     name_is_negative: bool,
     excerpt_is_the_phrase: bool,
 ):
-    """An item that opens with a cue gives the negated value or none.
-
-    Whatever stands between the cue and the name's words, the item either
-    gives the value it needs, read with the cue negating the name's words, or
-    gives no value. It never gives the value the words would need without
-    the cue.
-    """
+    """An item that opens with a cue never supplies a direction."""
 
     phrase = " ".join(words)
     between = "".join(word if word == "," else f" {word}" for word in filler)
@@ -4043,7 +4224,7 @@ def test_a_cue_before_the_names_words_never_gives_the_positive_reading(
         )
     }
 
-    assert values <= {name_is_negative}
+    assert not values
 
 
 # Each template words an item with a negator the reader has no cue for, ahead
@@ -4613,8 +4794,7 @@ def test_an_excerpt_cut_before_a_negation_in_its_clause_gives_no_value(
 
     The item is "Paid when <words> <tail>", and the excerpt stops anywhere from
     the end of the words to one character short of the end of the tail's
-    negation. After an "and", the same tail scopes other words, so the
-    excerpt "Paid when <words>" keeps the value its wording gives.
+    negation. The same tail after a conjunction also blocks the excerpt.
     """
 
     tail, form = negation
@@ -4641,6 +4821,5 @@ def test_an_excerpt_cut_before_a_negation_in_its_clause_gives_no_value(
         )
 
     assert values(item[:cut], item) == ()
-    assert values(stem, f"{stem} and the payment {tail}") == (
-        (stem, not name_is_negative),
-    )
+    assert values(stem, f"{stem} and the payment {tail}") == ()
+    assert values(stem, stem) == ((stem, not name_is_negative),)
