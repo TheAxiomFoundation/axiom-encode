@@ -6831,8 +6831,11 @@ def _waiver_shadow_selection(
                 os.setsid()
 
             def stop_group(_signal: int, _frame: object) -> None:
-                with contextlib.suppress(OSError):
-                    os.killpg(os.getpgrp(), signal.SIGKILL)
+                # Only a group that this child leads. When no own group
+                # could be made, the group is the audit's: stop only itself.
+                if os.getpgrp() == os.getpid():
+                    with contextlib.suppress(OSError):
+                        os.killpg(os.getpgrp(), signal.SIGKILL)
                 os._exit(1)
 
             signal.signal(signal.SIGALRM, stop_group)
