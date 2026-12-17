@@ -1211,6 +1211,25 @@ def _assert_no_live_senders(timeout=3.0):
     assert live_run_telemetry._active_promotion is None
 
 
+@pytest.fixture(autouse=True)
+def _no_sender_outlives_the_test():
+    """Every test, not only the failure tests: no sender may outlive it.
+
+    A heartbeat left running would post to the default ingest URL after the
+    test's transport mock has exited. Senders that were alive before the
+    test (left by another test file of the same process) are not this
+    test's; they are excluded.
+    """
+    before = set(_live_senders())
+    yield
+    deadline = time.monotonic() + 3.0
+    while set(_live_senders()) - before and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert set(_live_senders()) - before == set()
+    assert live_run_telemetry._active_run is None
+    assert live_run_telemetry._active_promotion is None
+
+
 # Inputs the canonical citation parser refuses: none may reach the row.
 _REJECTED_CITATIONS = [
     "../../home/someone/private/notes.yaml",
