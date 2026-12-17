@@ -69,6 +69,10 @@ from axiom_encode.harness.bound_form_operands import (
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.leaf_paragraph_roman import (
+    LeafRomanItem,
+    leaf_paragraph_roman_items,
+)
 from axiom_encode.harness.manual_locator_metadata import (
     MANUAL_CONTENTS_HEADINGS,
     MANUAL_SECTION_CAPTIONS,
@@ -86,6 +90,7 @@ from axiom_encode.harness.measurement_role_evidence import (
 )
 from axiom_encode.harness.non_computational import (
     NonComputationalProof,
+    SiblingHeadings,
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
@@ -4591,7 +4596,13 @@ def recognize_source_structure(
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
         return _with_display_paths(
-            _recognize_source_structure(source_text, sentence_markers=sentence_markers)
+            _recognize_source_structure(
+                source_text,
+                sentence_markers=sentence_markers,
+                leaf_roman_items=leaf_paragraph_roman_items(
+                    source_text, corpus_citation_path
+                ),
+            )
         )
     # The view has the offsets of `source_text`, so each excerpt is taken from
     # the caller's text.
@@ -4608,6 +4619,7 @@ def _recognize_source_structure(
     *,
     sentence_markers: bool,
     qualified_markers: Sequence[_OutlineMarker] | None = None,
+    leaf_roman_items: Sequence[LeafRomanItem] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     printed = recognize_printed_rows(source_text, allow_multipage=True)
     note_markers = () if printed is None else printed.note_marker_spans
@@ -4728,30 +4740,57 @@ def _recognize_source_structure(
                 )
                 paragraph_segments.append((marker.path, marker.start, end, text))
         else:
+            # In a leaf CFR paragraph unit, the unit's citation path proves
+            # the body's root, so the (i), (ii), ... run under it is its roman
+            # level and (A), (B), ... after an item are that item's children
+            # (leaf_paragraph_roman). The flat marker misses (ii) and longer
+            # labels and cannot nest (A); each item takes its run path, which
+            # keeps the unit-relative path that (i) and (v) already get here.
+            leaf_item_paths = {
+                item.marker_start: item.path for item in leaf_roman_items
+            }
+            paragraph_matches = sorted(
+                [
+                    *(
+                        (
+                            match.start(),
+                            match.start("marker"),
+                            match.group("marker"),
+                            (match.group("label").lower(),),
+                        )
+                        for match in _PARAGRAPH_MARKER.finditer(source_text)
+                        if match.start("marker") not in leaf_item_paths
+                    ),
+                    *(
+                        (
+                            item.line_start,
+                            item.marker_start,
+                            source_text[item.marker_start : item.marker_end],
+                            item.path,
+                        )
+                        for item in leaf_roman_items
+                    ),
+                ]
+            )
             paragraph_matches = [
-                match
-                for match in _PARAGRAPH_MARKER.finditer(source_text)
+                (start, marker_start, marker, path)
+                for start, marker_start, marker, path in paragraph_matches
                 if not any(
-                    a <= match.start("marker") and match.end("marker") <= b
+                    a <= marker_start and marker_start + len(marker) <= b
                     for a, b in note_markers
                 )
             ]
-            for index, match in enumerate(paragraph_matches):
-                start = match.start()
+            for index, (start, _, marker, path) in enumerate(paragraph_matches):
                 end = (
-                    paragraph_matches[index + 1].start()
+                    paragraph_matches[index + 1][0]
                     if index + 1 < len(paragraph_matches)
                     else len(source_text)
                 )
-                label = match.group("label").lower()
                 text = source_text[start:end].strip()
                 if _is_editorial_omission(text):
                     continue
-                path = (label,)
                 branches.append(
-                    SourceStructureBranch(
-                        path, "paragraph", match.group("marker"), text, start, end
-                    )
+                    SourceStructureBranch(path, "paragraph", marker, text, start, end)
                 )
                 paragraph_segments.append((path, start, end, text))
 
@@ -8659,6 +8698,7 @@ def analyze_complete_source_unit(
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8669,7 +8709,11 @@ def analyze_complete_source_unit(
 
     ``unit_heading`` is the unit's heading in the bound corpus release; the
     structural proof of an empty module's claim reads it
-    (`harness/non_computational.py`). ``None`` proves only a blank page.
+    (`harness/non_computational.py`). Without it and without siblings only
+    a blank page is proven.
+    ``sibling_headings`` are the headings of the unit's siblings in that
+    release (or a callable that loads them); a navigation list is proven only
+    against them.
     """
 
     with (
@@ -8731,6 +8775,7 @@ def analyze_complete_source_unit(
                 source_text,
                 corpus_citation_path=corpus_citation_path,
                 unit_heading=unit_heading,
+                sibling_headings=sibling_headings,
             )
             if empty_claim_issues or non_computational is not None:
                 analysis = replace(
@@ -41543,6 +41588,8 @@ def _source_exception_or_applicability_matches(
         )
         if match.span() != header_cue
         and not _is_concessive_condition_cue(source_text, match)
+        and not _is_cross_reference_pointer_cue(source_text, match)
+        and not _is_subject_to_predicate_consequence(source_text, match)
         and not _is_english_verb_falls(match)
         and not _is_uk_reference_title_cue(source_text, match)
         and not _is_coordinated_parenthetical_if_any_cue(
@@ -41660,6 +41707,118 @@ def _is_coordinated_parenthetical_if_any_cue(
     ):
         return False
     return True
+
+
+def _is_cross_reference_pointer_cue(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Exclude the noun "exceptions" in an imperative "See ..." pointer.
+
+    "See EXCEPTIONS on previous page." points the reader to exceptions
+    stated on another page; the sentence states no condition. Only the plural
+    noun in a sentence that is just the imperative "See" (or "See also"), the
+    noun, and optionally a page location ("on previous page", "on page") qualifies.
+    A pointer to a provision, a label or a number ("See the exceptions in
+    paragraph (c).", "See exceptions under section 5.") and "except",
+    "except that" and "exception to" keep their cue.
+    """
+
+    if source_text[match.start() : match.end() + 1].lower() != "exceptions":
+        return False
+    sentence_start = max(
+        (source_text.rfind(mark, 0, match.start()) for mark in ".;:\n"),
+        default=-1,
+    )
+    sentence_end_match = re.compile(r"[.;:\n]").search(source_text, match.end())
+    sentence_end = (
+        sentence_end_match.start() if sentence_end_match else len(source_text)
+    )
+    sentence = source_text[sentence_start + 1 : sentence_end]
+    return (
+        re.fullmatch(
+            r"\s*See\s+(?:also\s+)?(?:the\s+)?[A-Za-z]+"
+            r"(?:\s+(?:on|in|at)\s+(?:the\s+)?(?:[A-Za-z]+\s+){0,2}pages?)?\s*",
+            sentence,
+            flags=re.IGNORECASE,
+        )
+        is not None
+    )
+
+
+# A modal "be subject to" predicate that ends its sentence with the outcome
+# itself: "may be subject to a sanction.", "shall not be subject to
+# administrative or judicial review.". The object has no determiner that
+# points back, no number (digits or a numeral word), no section mark and no
+# parenthesized label, so it cannot name another rule or a limit ("subject to
+# the limit in (b)", "subject to paragraph (c)", "subject to a limit of $500",
+# "subject to more than one program" keep their cue). A "subject to" without a
+# modal before "be" states a status that can be a condition ("while the alien
+# is subject to deeming", "if an individual is subject to E&T") and keeps its
+# cue, and so does a modal predicate inside a relative clause ("an individual
+# who may be subject to sanction is ineligible"). The word lists are closed
+# grammatical classes: the English modal auxiliaries, the relative pronouns,
+# the finite auxiliaries and copulas, the pointing determiners and pronouns,
+# and the numerals.
+_SUBJECT_TO_PREDICATE_LEAD = re.compile(
+    r"\b(?:shall|may|must|will|would|should|can|could|might)\s+(?:not\s+)?be\s+$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_RELATIVE_LEAD = re.compile(
+    r"\b(?:who|whom|whose|which|that)\s+"
+    r"(?:(?:also|then|otherwise|thereby|thereafter|subsequently|not)\s+|"
+    r"(?:is|are|was|were|has|have)\s+(?:or|and)\s+)?$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_FINITE_VERB = re.compile(
+    r"\b(?:is|are|was|were|be|has|have|had|does|do|did|shall|may|must|will|"
+    r"would|should|can|could|might)\b",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_REFERENCE_OBJECT = re.compile(
+    r"\b(?:the|this|that|these|those|such|its|their|his|her|which|whose|"
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"(?:thir|four|fif|six|seven|eigh|nine)teen|"
+    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|"
+    r"hundred|thousand|million|billion|half|quarter|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b"
+    r"|\d|§|\(",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_subject_to_predicate_consequence(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Whether a "subject to" cue is the modal predicate that states the outcome."""
+
+    if not re.fullmatch(r"subject\s+to", match.group(0), flags=re.IGNORECASE):
+        return False
+    lead = _SUBJECT_TO_PREDICATE_LEAD.search(
+        source_text[max(0, match.start() - 40) : match.start()]
+    )
+    if lead is None:
+        return False
+    lead_start = max(0, match.start() - 40) + lead.start()
+    if _SUBJECT_TO_RELATIVE_LEAD.search(
+        source_text[max(0, lead_start - 60) : lead_start]
+    ):
+        return False
+    sentence_end = re.compile(r"[.;:!?](?:\s|$)|$").search(source_text, match.end())
+    phrase = source_text[match.end() : sentence_end.start()]
+    # The object runs to the end of the sentence: any comma or further clause
+    # may carry a condition or a reference, so the cue stays.
+    if not phrase.strip() or re.search(r"[,\n]", phrase):
+        return False
+    if (
+        _EXCEPTION_LANGUAGE.search(phrase)
+        or _APPLICABILITY_LANGUAGE.search(phrase)
+        or _SUBJECT_TO_FINITE_VERB.search(phrase)
+    ):
+        # A further cue or a finite verb: the object does not end the clause.
+        return False
+    return _SUBJECT_TO_REFERENCE_OBJECT.search(phrase) is None
 
 
 def _is_concessive_condition_cue(
@@ -45964,22 +46123,44 @@ def _source_exception_condition_text(text: str) -> str:
     notwithstanding_tail = _louisiana_notwithstanding_reference_tail(clause)
     if notwithstanding_tail is not None:
         return notwithstanding_tail
-    markers = _source_exception_or_applicability_matches(clause)
+    non_conditional_spans = _non_conditional_if_spans(clause)
+    markers = tuple(
+        match
+        for match in _source_exception_or_applicability_matches(clause)
+        if not _inside_spans(match.start(), non_conditional_spans)
+    )
     marker = next(iter(markers), None)
     if marker is None:
+        # Every cue lies in an "if" that states no condition of its own
+        # (`_non_conditional_if_spans`): the whole clause stays the
+        # condition region, as for an isolated ``(or, if greater, ...)``.
         return clause
     suffix = clause[marker.start() :]
     if _source_qualification_exception_idiom(clause, marker):
         return clause
-    unless_cue = re.search(r"\bunless\b", suffix, flags=re.IGNORECASE)
+    unless_cue = next(
+        (
+            cue
+            for cue in re.finditer(r"\bunless\b", suffix, flags=re.IGNORECASE)
+            if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
+        ),
+        None,
+    )
     if unless_cue is not None:
         return suffix[unless_cue.start() :]
-    condition_cue = re.search(
-        r"\b(?:vorausgesetzt\s*,?\s+dass|"
-        r"unter\s+der\s+voraussetzung\s*,?\s+dass|"
-        r"wenn|falls|sofern|soweit|when|if|bei|ohne|mangels)\b",
-        suffix,
-        flags=re.IGNORECASE,
+    condition_cue = next(
+        (
+            cue
+            for cue in re.finditer(
+                r"\b(?:vorausgesetzt\s*,?\s+dass|"
+                r"unter\s+der\s+voraussetzung\s*,?\s+dass|"
+                r"wenn|falls|sofern|soweit|when|if|bei|ohne|mangels)\b",
+                suffix,
+                flags=re.IGNORECASE,
+            )
+            if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
+        ),
+        None,
     )
     if condition_cue is not None:
         return suffix[condition_cue.start() :]
@@ -46015,6 +46196,92 @@ def _source_exception_condition_text(text: str) -> str:
     if preposed is not None:
         return preposed.group("condition")
     return suffix
+
+
+# An elliptical "if" that picks one of two stated alternatives: "the date of
+# release or, if earlier, the date he reaches age 22". The cue is followed by
+# one comparative adjective and the end of the parenthetical; the clause it
+# reduces is "if <that alternative> is <comparative>". The list holds the
+# comparative adjectives and adverbs English uses for this ellipsis; it is
+# grammar, closed and short, not a list of topics.
+_ELLIPTICAL_ALTERNATIVE_IF = re.compile(
+    r"\s+(?P<word>earlier|later|sooner|greater|larger|smaller|higher|lower|"
+    r"less|lesser|more|fewer)\s*[,)]",
+    flags=re.IGNORECASE,
+)
+_ELLIPTICAL_ALTERNATIVE_IF_LEAD = re.compile(
+    r"\bor\s*,?\s*\(?\s*$",
+    flags=re.IGNORECASE,
+)
+# A counterfactual "if" inside a relative clause on a hypothetical value:
+# "the amount that would apply to them if they were not subject to ...". The
+# subjunctive "were" (or "had been") with "that/which ... would" before it in
+# the same sentence states what the value would be in another world, not a
+# condition the case must meet.
+_COUNTERFACTUAL_IF_TAIL = re.compile(
+    r"\s+(?:[A-Za-z][A-Za-z’'-]*\s+){0,3}[A-Za-z][A-Za-z’'-]*\s+"
+    r"(?:were|had\s+been)\b",
+    flags=re.IGNORECASE,
+)
+_COUNTERFACTUAL_IF_LEAD = re.compile(
+    r"\b(?:that|which)\s+would\b[^.;:!?,]{0,120}$",
+    flags=re.IGNORECASE,
+)
+
+
+# The hypothetical's own clause ends at a comma, a sentence or clause end, the
+# next condition cue, or the main clause's finite verb (a closed class of
+# auxiliaries and copulas), so a real condition after it keeps its cue.
+_COUNTERFACTUAL_IF_END = re.compile(
+    r"[,;:!?]|\.(?:\s|$)|\b(?:if|unless|when|whenever|provided)\b|"
+    r"\s(?=(?:is|are|was|shall|must|may|will|does|do|has|have)\b)",
+    flags=re.IGNORECASE,
+)
+
+
+def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Spans of English "if" cues in ``text`` that state no condition.
+
+    Two closed grammatical forms qualify:
+
+    - an elliptical alternative, ``or, if earlier, <alternative>``: the "if"
+      picks between two stated values (as ``(or, if greater, ...)`` does).
+      Its span is the cue and the comparative word;
+    - a counterfactual inside a relative clause, ``that would ... if <subject>
+      were|had been ...``: it describes a hypothetical value. Its span runs
+      to the end of the hypothetical's own clause (the next comma, sentence
+      or clause end, or condition cue), so a cue inside it ("if they were not
+      subject to the limit") is not a condition either, and a real condition
+      after it keeps its cue.
+
+    The unparenthesized "or, if greater," reads the whole clause as its
+    region; only the parenthesized form binds a witness to the operand
+    comparison (`_source_has_greater_alternative_condition`).
+
+    A clause whose only cues lie in these spans keeps its whole text as the
+    condition region (`_source_exception_condition_text`), so the pair
+    obligation itself never disappears.
+    """
+
+    spans: list[tuple[int, int]] = []
+    for cue in re.finditer(r"\bif\b", text, flags=re.IGNORECASE):
+        tail = text[cue.end() : cue.end() + 160]
+        lead = text[max(0, cue.start() - 400) : cue.start()]
+        elliptical = _ELLIPTICAL_ALTERNATIVE_IF.match(tail)
+        if elliptical is not None and _ELLIPTICAL_ALTERNATIVE_IF_LEAD.search(lead):
+            spans.append((cue.start(), cue.end() + elliptical.end("word")))
+            continue
+        counterfactual = _COUNTERFACTUAL_IF_TAIL.match(tail)
+        if counterfactual is not None and _COUNTERFACTUAL_IF_LEAD.search(lead):
+            clause_end = _COUNTERFACTUAL_IF_END.search(
+                text, cue.end() + counterfactual.end()
+            )
+            spans.append((cue.start(), clause_end.start() if clause_end else len(text)))
+    return tuple(spans)
+
+
+def _inside_spans(position: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in spans)
 
 
 def _source_qualification_exception_idiom(
