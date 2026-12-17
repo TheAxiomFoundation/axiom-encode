@@ -39,7 +39,7 @@ the full audit.
 | companion | `<module>.test.yaml` next to an existing `rulespec/v1` module | selects the waivers that read it |
 | manifest | `.axiom/encoding-manifests/<module path>.json`, where `<module path>.yaml` is a module path and that module exists as a `rulespec/v1` file | selects exactly what a change of that module selects |
 | inert | `*.md` at the repository root or under `docs/` | selects nothing |
-| unread | a path of a class that no audit reads (see "Paths that no audit reads") | if the path existed at the base: selects no atomic waiver, and a YAML file selects every composition waiver; otherwise full audit |
+| unread | a path of a class that no audit reads (see "Paths that no audit reads") | if the path existed at the base: selects no atomic waiver; a YAML file selects every composition waiver only when the composer's load can change (rule 5); otherwise full audit |
 | anything else | see below | full audit |
 
 A signed encoder pull request adds a module, its companion and its applied
@@ -103,8 +103,9 @@ workflow passes the option yet.
 
 A changed path that existed at the base is still
 matched against every waiver's read set, so a waiver whose closure names it is
-selected. A YAML file of such a class selects every composition waiver: the
-composer scans the YAML files of the whole checkout and is not traced.
+selected. The composer loads every YAML file of the checkout, so a YAML file of
+such a class selects every composition waiver when it can change whether that
+load succeeds (rule 5).
 
 A class is a claim about the validator, so it is not accepted on its wording.
 Two executed traces check it:
@@ -158,11 +159,24 @@ counts as its module.
 3. Validation searches the changed module: the changed module is in the
    waiver's own jurisdiction or in an ancestor jurisdiction. The validator's
    placement check indexes every module of those jurisdictions.
-4. The waiver is a composition (`module.kind: composition`) and any module
-   changed. Composing a program loads and indexes every module of the country
-   checkout, so a module in any jurisdiction is an input.
-5. The waiver is a composition, only companions changed, and a module anywhere
-   in the country names the changed companion as a target.
+4. The waiver is a composition (`module.kind: composition`) and a ProgramSpec
+   scope reaches the changed path: the path is a scope target of a ProgramSpec
+   under `programs/`, or is in the transitive closure of one over imports and
+   canonical targets, with every candidate path kept as in rule 2. The scopes
+   of all ProgramSpecs count, not only the owner's: the validator finds the
+   owner of a composition by following every ProgramSpec.
+5. The waiver is a composition and a changed YAML file can change whether the
+   composer's load succeeds: the composer refuses the file at the head, or it
+   refused the file's base version, or the base revision was not given
+   (`--protected-base-tree`). A companion (`.test.yaml`) is not loaded by the
+   composer and does not count.
+
+A composition is selected for every changed path when the ProgramSpec scopes
+cannot be established: a ProgramSpec does not parse or has a scope entry that
+is not a list of canonical targets, a file of a scope's closure cannot be
+classified, or a file exists that the composer itself would read for a scope
+target (see "Composition waivers").
+
 6. The waiver's own read set cannot be classified: a file of its closure does
    not parse, has an import that cannot be classified, or has a directory at a
    dependency path. That waiver is audited on every run, whatever changed.
@@ -173,10 +187,11 @@ set is still decided normally when another waiver's closure cannot be read. A
 filesystem error is not a property of one waiver: it audits every waiver the
 selector was given.
 
-For a new module in a state jurisdiction this means: the waivers of that state,
-plus every composition waiver of the country, plus the waivers of rule 6. A new
-federal module selects every waiver, because every jurisdiction searches its
-federal ancestor.
+For a new module in a state jurisdiction this means: the waivers of that
+state, plus the waivers of rule 6, plus every composition waiver of the country
+only when a ProgramSpec scope reaches the module or the base revision was not
+given. A new federal module selects every waiver, because every jurisdiction
+searches its federal ancestor.
 
 ## Cost
 
@@ -197,7 +212,7 @@ modules), one process, on a loaded workstation:
 | One Colorado waiver, one changed Arizona module | not finished after 240 s | part of the rows below |
 | Whole ledger, signed Arizona change (module, companion, manifest) | not finished after 1,500 s | 45 to 88 s, by machine load |
 | One of 52 partitions (37 or 38 waivers), same change | not measured | 3.0 to 4.9 s (12 partitions measured) |
-| Whole ledger, companion-only change (needs the country-wide walk of rule 5) | not measured | 120 s |
+| Whole ledger, companion-only change (with the country-wide walk that the ProgramSpec scope walk of rule 4 replaced) | not measured | 120 s |
 
 Before, each target resolution re-audited the whole checkout for symlinks
 (about 3,100 directories, 25 ms) and re-validated the routing caches. Each
@@ -292,9 +307,10 @@ Not replayed, argued from the rules:
   jurisdiction, so every waiver is selected and nothing is left unselected.
   The selector returns all 1,930 waivers for each of 8 past federal pull
   requests.
-- **Composition waivers.** They are selected by any changed module (rule 4),
-  so they are never outside a selection of these trees. The replay ran with no
-  composer and does not exercise them.
+- **Composition waivers.** When that replay ran, any changed module selected
+  them, so they were never outside a selection of these trees. The replay ran
+  with no composer and does not exercise them. Rules 4 and 5 have their own
+  evidence in "Composition waivers".
 - **Waivers not in the sample.** The three pull-request trees replayed 749 of
   the 1,821 waivers that are not compositions: those with an audit time of
   100 s or less in one hosted run and 40 costlier ones drawn at random, with a
@@ -307,28 +323,75 @@ Not replayed, argued from the rules:
   the head tree is main with them. A pull request's own base and head commits
   were not checked out.
 
-## Limit: composition waivers
+## Composition waivers
 
-Rule 4 is necessary with the composer as it is. It reads every YAML file under
-the country checkout and builds a name index over all modules before it
-composes one program. So the encoder cannot prove that a module outside a
-program's scope leaves the composed program unchanged.
+Validating a composition module does three things with the checkout beyond the
+module's own read set:
+
+1. **It finds the owning ProgramSpec.** The scan reads every ProgramSpec under
+   `programs/`, and follows each one's scope targets and their imports until
+   it reaches the composition.
+2. **It runs the composer on the owner.** The composer (`axiom-compose`) first
+   loads every `*.yaml` and `*.yml` file of the checkout except `*.test.yaml`
+   and `*.test.yml`. It fails, for every program, on a file that is not YAML,
+   whose root is not a mapping, whose `imports` is not a list, or that has an
+   import that is not `<prefix>:<path>`. After the load it writes the program
+   from the ProgramSpec and from the modules it finds for the scope targets
+   and their imports. It names a module by its path below the checkout root
+   (`us:statutes/1` is `rulespec-us/statutes/1.yaml`), so for the scope
+   targets of `rulespec-us` it finds no module and writes the program from
+   the ProgramSpec alone.
+3. **It compiles the composed program.** The engine reads the scope targets
+   and their imports.
+
+So a file that no ProgramSpec scope reaches can change a composition's result
+in one way only: by changing whether the composer's load succeeds. Rule 4
+covers steps 1 and 3 and what the composer reads after its load. Rule 5 covers
+the load. The selector's `composer_loads` mirrors the load and refuses more
+than the composer does. It needs the file's base version too: a file that the
+composer refused at the base made every composition fail there, and repairing
+it changes every composition's result. `programs/**` and the composer
+executable are not classified: a change of either forces the full audit.
+
+A file that the composer itself would read for a scope target
+(`rulespec-us/statutes/1.yaml` for `us:statutes/1`) would make it follow
+imports by its own rule, which the selector does not model. While such a file
+exists, every changed path selects every composition. Adding one is a change
+of a path that rule 4 holds.
+
+This rule is a reading of the composer at one commit, so it is checked by
+execution. In the `real-engine` job,
+`tests/test_validation_waiver_scope_composition_closure.py` runs the pinned
+composer (`AXIOM_COMPOSE_REF` in `.github/workflows/ci.yml`) on a repository
+with one program:
+
+- a file that `composer_loads` accepts and no scope reaches leaves the
+  composed program byte-identical. The cases include a module with a rule name
+  that the program uses, and a module with the name of the program's output;
+- each kind of file that the composer refuses fails the program, and
+  `composer_loads` refuses each one;
+- for each case, a change of the composer's result is a selected waiver.
+
+Known-bad cases, each of which must select: a changed scope target, a module
+that a scope target imports at one or two steps, a scope target of another
+ProgramSpec, a scope target or import target that did not exist before, and a
+module whose base version the composer refused.
+
+Limits. The rule holds for the composer commit that the `real-engine` job
+pins. A repository that pins another composer needs that job to run on its
+pin first. The engine compile of a composed program (step 3) is covered by
+the read-set walk, not by a traced run: no test runs a full composition
+audit and compares its fingerprint.
 
 On `rulespec-us` main at `25ddba37`, 109 of the 1,930 waivers are
 compositions: 100 generated tariff chapters, 6 state SNAP benefit
 calculations and 3 federal compositions. By the per-module audit times of one
-hosted run they are 2,164 of 5,524 worker-minutes (39%). A signed Arizona
-change therefore selects 141 waivers: 30 Arizona waivers (108 worker-minutes),
-108 compositions outside Arizona (2,145 worker-minutes) and 3 waivers of
-rule 6. That is 41% of the full audit's worker time, not 2%.
-
-Removing that cost needs a change outside this selector. Two options:
-
-- The composer reports the files a composition used, and the validator
-  records them, so the selector can use a real read set for a composition.
-- The audit keeps a digest of each composed program. A composition whose
-  program composes to the same bytes, with the same owner, needs no
-  re-validation.
+hosted run they are 2,164 of 5,524 worker-minutes (39%). Before rules 4 and 5
+a signed Arizona change selected 141 waivers: 30 Arizona waivers (108
+worker-minutes), 108 compositions outside Arizona (2,145 worker-minutes) and
+3 waivers of rule 6: 41% of the full audit's worker time. With the base
+revision given, the same change now selects the compositions only when a
+ProgramSpec scope reaches the new module.
 
 ## Adoption in a RuleSpec repository
 

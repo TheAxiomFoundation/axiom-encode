@@ -411,7 +411,7 @@ def test_manifest_inside_a_configured_execution_input_forces_the_full_audit(
     )
 
 
-def test_any_changed_module_selects_a_composition_in_another_jurisdiction(
+def test_changed_module_selects_a_composition_only_without_the_base_revision(
     tmp_path: Path,
 ):
     root = tmp_path / "rulespec-us"
@@ -422,23 +422,33 @@ def test_any_changed_module_selects_a_composition_in_another_jurisdiction(
     module = "us-az/policies/des/block-7.yaml"
     _module(root, module)
     waivers = [composition, atomic]
+    signed = _signed_change(root, module)
 
-    by_module = select_validation_waiver_scope(
-        waivers, root=root, changed_paths=_signed_change(root, module)
+    without_base = select_validation_waiver_scope(
+        waivers, root=root, changed_paths=signed
+    )
+    with_base = select_validation_waiver_scope(
+        waivers, root=root, changed_paths=signed, base_content=lambda path: None
     )
     by_manifest = select_validation_waiver_scope(
         waivers, root=root, changed_paths={_manifest(root, module)}
     )
 
-    # Composing a program loads every module of the checkout. The atomic
-    # federal module searches only its own jurisdiction.
-    assert by_module.paths == by_manifest.paths == (composition,)
-    assert by_module.reasons[composition] == [
-        f"validation reads changed path: {module}"
+    # The composer loads every YAML file of the checkout. Without the base
+    # revision the selector cannot tell whether it loaded the module before.
+    # No ProgramSpec scope reaches the module, so with the base revision the
+    # composition is not selected. A manifest alone changes no YAML file. The
+    # atomic federal module searches only its own jurisdiction.
+    # tests/test_validation_waiver_scope_composition_closure.py holds the rule.
+    assert without_base.paths == (composition,)
+    assert without_base.reasons[composition] == [
+        f"composer loads changed file, and its base version was not given: {module}"
     ]
+    assert with_base.scope == by_manifest.scope == "incremental"
+    assert with_base.paths == by_manifest.paths == ()
 
 
-def test_companion_only_change_selects_a_composition_only_when_it_is_read(
+def test_companion_only_change_selects_a_composition_only_when_a_scope_reads_it(
     tmp_path: Path,
 ):
     root = tmp_path / "rulespec-us"
@@ -447,15 +457,22 @@ def test_companion_only_change_selects_a_composition_only_when_it_is_read(
     module = "us-az/policies/des/block-7.yaml"
     _module(root, module)
     companion = _companion(root, module)
-
-    unread = select_validation_waiver_scope(
-        [composition], root=root, changed_paths={companion}
-    )
-    # A module anywhere in the country names the companion as a target.
+    # A module that no ProgramSpec scope reaches names the companion.
     _module(
         root,
         "us-ca/statutes/names-it.yaml",
         imports=("us-az:policies/des/block-7.test",),
+    )
+
+    unread = select_validation_waiver_scope(
+        [composition], root=root, changed_paths={companion}
+    )
+    program = root / "programs/us-ca/demo/fy-2026.yaml"
+    program.parent.mkdir(parents=True)
+    program.write_text(
+        "program: us-ca/demo\nperiod: '2026'\noutputs: [a]\n"
+        "scope:\n  state:\n    - statutes/names-it\n",
+        encoding="utf-8",
     )
     read = select_validation_waiver_scope(
         [composition], root=root, changed_paths={companion}
@@ -464,7 +481,9 @@ def test_companion_only_change_selects_a_composition_only_when_it_is_read(
     assert unread.scope == read.scope == "incremental"
     assert unread.paths == ()
     assert read.paths == (composition,)
-    assert read.reasons[composition] == [f"validation reads changed path: {companion}"]
+    assert read.reasons[composition] == [
+        f"a ProgramSpec scope reads changed path: {companion}"
+    ]
 
 
 def test_unreadable_closure_selects_only_the_waivers_that_reach_it(tmp_path: Path):
@@ -932,40 +951,6 @@ def test_waiver_of_an_absent_jurisdiction_still_searches_its_ancestors(
     ]
 
 
-def test_signed_change_selects_a_composition_without_walking_the_country(
-    tmp_path: Path, monkeypatch
-):
-    root = tmp_path / "rulespec-us"
-    composition = "us/policies/tariff/composition.yaml"
-    _composition(root, composition)
-    for index in range(12):
-        _module(root, f"us-tx/statutes/unrelated-{index}.yaml")
-    changed = _signed_change(root, "us-az/policies/des/block-7.yaml")
-    walked: list[Path] = []
-    original = _ReadSets.country_keys
-
-    def country_keys(self, content_root):
-        walked.append(content_root)
-        return original(self, content_root)
-
-    monkeypatch.setattr(_ReadSets, "country_keys", country_keys)
-
-    signed = select_validation_waiver_scope(
-        [composition], root=root, changed_paths=changed
-    )
-    companion_only = select_validation_waiver_scope(
-        [composition],
-        root=root,
-        changed_paths={"us-az/policies/des/block-7.test.yaml"},
-    )
-
-    # A changed module selects the composition by itself. Only a change with
-    # no module needs the walk over every module of the country.
-    assert signed.paths == (composition,)
-    assert companion_only.paths == ()
-    assert walked == [(root / "us").resolve()]
-
-
 def test_full_fallback_returns_the_given_paths_once_and_sorted(tmp_path: Path):
     root = tmp_path / "rulespec-us"
     waivers = ["us-ny/statutes/b.yaml", "us-ca/statutes/a.yaml", "us/statutes/c.yaml"]
@@ -985,7 +970,7 @@ def test_full_fallback_returns_the_given_paths_once_and_sorted(tmp_path: Path):
     assert list(selection.reasons) == list(selection.paths)
 
 
-def test_unclassifiable_country_walk_selects_each_composition_and_runs_once(
+def test_unclassifiable_program_closure_selects_each_composition_and_runs_once(
     tmp_path: Path, monkeypatch
 ):
     root = tmp_path / "rulespec-us"
@@ -999,31 +984,38 @@ def test_unclassifiable_country_walk_selects_each_composition_and_runs_once(
     atomic = "us/policies/tariff/atomic.yaml"
     _module(root, atomic)
     _module(root, "us-tx/statutes/odd.yaml", imports=("data/terminal#value",))
+    program = root / "programs/us-tx/demo/fy-2026.yaml"
+    program.parent.mkdir(parents=True)
+    program.write_text(
+        "program: us-tx/demo\nperiod: '2026'\noutputs: [a]\n"
+        "scope:\n  state:\n    - statutes/odd\n",
+        encoding="utf-8",
+    )
     module = "us-az/policies/des/block-7.yaml"
     _module(root, module)
     companion = _companion(root, module)
     walks: list[Path] = []
-    original = _ReadSets.country_modules
+    original = _ReadSets._established_program_scope_keys
 
-    def country_modules(self):
-        walks.append(self.root)
-        return original(self)
+    def walk(self, content_root):
+        walks.append(content_root)
+        return original(self, content_root)
 
-    monkeypatch.setattr(_ReadSets, "country_modules", country_modules)
+    monkeypatch.setattr(_ReadSets, "_established_program_scope_keys", walk)
 
     selection = select_validation_waiver_scope(
         [*compositions, atomic], root=root, changed_paths={companion}
     )
 
-    # A companion-only change needs the country-wide walk for a composition.
-    # One module of the country cannot be classified, so every composition is
-    # audited, the atomic waiver is not, and the walk is attempted once.
+    # One module that a ProgramSpec scope reaches cannot be classified, so
+    # every composition is audited, the atomic waiver is not, and the walk is
+    # attempted once.
     assert selection.scope == "incremental"
     assert selection.paths == tuple(compositions)
     for path in compositions:
         assert selection.reasons[path] == [
-            "validation read set could not be established: "
-            "unclassifiable import 'data/terminal#value' in us-tx/statutes/odd.yaml"
+            "ProgramSpec scopes could not be established; composition reads "
+            f"every changed path: {companion}"
         ]
     assert len(walks) == 1
 

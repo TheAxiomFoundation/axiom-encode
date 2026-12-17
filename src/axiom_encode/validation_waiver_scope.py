@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -236,6 +236,36 @@ def _changed_path_kind(path: str) -> str | None:
     return kind
 
 
+def composer_loads(raw: bytes) -> bool:
+    """Tell whether the composer's corpus load accepts these file bytes.
+
+    The composer loads every ``*.yaml`` and ``*.yml`` file of the checkout
+    before it composes any program, and one file it refuses fails every
+    composition. It refuses a file that is not YAML, whose root is not a
+    mapping, whose ``imports`` is not a list, or that has an import that is
+    not ``<prefix>:<path>``. This mirrors that load and is stricter where the
+    two could differ: any error, and an import that is not a string, is a
+    refusal. A file that this accepts, the composer loads without an error.
+    """
+
+    try:
+        payload = yaml.safe_load(raw.decode("utf-8")) or {}
+    except Exception:  # noqa: BLE001 - every load failure is a refusal
+        return False
+    if not isinstance(payload, dict):
+        return False
+    imports = payload.get("imports") or ()
+    if not isinstance(imports, (list, tuple)):
+        return False
+    for item in imports:
+        if not isinstance(item, str):
+            return False
+        prefix, separator, path = item.strip().partition(":")
+        if not separator or not prefix or not path.strip().strip("/"):
+            return False
+    return True
+
+
 def protected_base_tree_reader(
     tree: Path, *, ledger: bytes, waiver_path: str = DEFAULT_WAIVER_PATH
 ) -> Callable[[str], bytes | None]:
@@ -391,9 +421,7 @@ class _ReadSets:
         self._upstream_roots: dict[tuple[Path, str], frozenset[Path]] = {}
         self._identity_inputs: tuple[Path, ...] | None = None
         self._keys: dict[Path, _AliasKey | None] = {}
-        self._country_keys: dict[Path, frozenset[_AliasKey]] = {}
-        self._country_module_keys: frozenset[_AliasKey] | None = None
-        self._country_failures: dict[Path, Exception] = {}
+        self._program_scope_keys: dict[Path, frozenset[_AliasKey] | None] = {}
 
     def relative(self, path: Path) -> str | None:
         # Do not resolve an absent target through a different path. The same
@@ -759,45 +787,115 @@ class _ReadSets:
         ):
             yield from self.modules(self.root / jurisdiction)
 
-    def country_module_keys(self) -> frozenset[_AliasKey]:
-        """Return the keys of every atomic module in the checkout, once."""
+    def program_scope_keys(self, content_root: Path) -> frozenset[_AliasKey] | None:
+        """Return the keys of every file a ProgramSpec scope reaches, once per root.
 
-        if self._country_module_keys is None:
-            self._country_module_keys = frozenset(
-                key
-                for candidate in self.country_modules()
-                if (key := self.key(candidate)) is not None
-            )
-        return self._country_module_keys
+        Validating a composition does two things with the checkout beyond the
+        composition module's own read set. It finds the owning ProgramSpec:
+        the scan follows the scope targets of every ProgramSpec and their
+        transitive imports. Then the composer builds the program from the
+        owner's scope targets and their transitive imports. Both depend on a
+        module only when a ProgramSpec scope reaches it, or would reach it
+        if it existed. The walk keeps present and absent candidates, and it
+        follows canonical targets as well as imports, which is a superset.
 
-    def country_keys(self, content_root: Path) -> frozenset[_AliasKey]:
-        """Return the keys a composition's program scan can read, once per root.
-
-        Program ownership scans every ProgramSpec and its transitive scope
-        before the owning program is composed. Country-wide modules
-        conservatively cover those discovered scope targets.
+        ``None`` means that the scopes cannot be established, and the caller
+        must then treat every module as read: a ProgramSpec that does not
+        parse, or a scope entry that is not a canonical target.
         """
 
-        if content_root in self._country_failures:
-            # The walk is the same for every composition of this root. Do not
-            # repeat a walk that cannot be classified for each of them.
-            raise self._country_failures[content_root]
-        if content_root not in self._country_keys:
-            keys: set[_AliasKey] = set()
-            program_root = self.root / RULESPEC_COMPOSITION_SPEC_ROOT
-            for program in program_root.rglob("*.yaml"):
-                if (key := self.key(program)) is not None:
-                    keys.add(key)
+        if content_root in self._program_scope_keys:
+            return self._program_scope_keys[content_root]
+        keys = self._established_program_scope_keys(content_root)
+        self._program_scope_keys[content_root] = keys
+        return keys
+
+    def _established_program_scope_keys(
+        self, content_root: Path
+    ) -> frozenset[_AliasKey] | None:
+        program_root = self.root / RULESPEC_COMPOSITION_SPEC_ROOT
+        starts: dict[Path, None] = {}
+        keys: set[_AliasKey] = set()
+        for program in sorted(program_root.rglob("*.yaml")):
+            if (key := self.key(program)) is not None:
+                keys.add(key)
+            if not self._is_regular(program):
+                return None
             try:
-                for current, _node in self.reachable(
-                    sorted(self.country_modules()), content_root
-                ):
-                    keys.update(self.node_keys(current, content_root))
-            except (ValueError, yaml.YAMLError) as exc:
-                self._country_failures[content_root] = exc
-                raise
-            self._country_keys[content_root] = frozenset(keys)
-        return self._country_keys[content_root]
+                payload = _safe_load_unique_keys(program.read_text(encoding="utf-8"))
+            except (OSError, ValueError, yaml.YAMLError):
+                return None
+            if not isinstance(payload, dict):
+                return None
+            program_name = payload.get("program")
+            scope = payload.get("scope")
+            if scope is None:
+                # No scope: the ownership scan never names this ProgramSpec
+                # as an owner, so the validator never composes it.
+                continue
+            if not isinstance(program_name, str) or not isinstance(scope, dict):
+                return None
+            jurisdiction = program_name.strip().split("/", 1)[0]
+            country = jurisdiction.split("-", 1)[0]
+            for scope_name, entries in scope.items():
+                if scope_name in {"exclude", "include", "jurisdictions"}:
+                    continue
+                if not isinstance(scope_name, str) or not isinstance(entries, list):
+                    return None
+                prefix = (
+                    country
+                    if scope_name == "federal"
+                    else jurisdiction
+                    if scope_name == "state"
+                    else scope_name
+                )
+                for entry in entries:
+                    if not isinstance(entry, str):
+                        return None
+                    raw_target = entry.strip()
+                    target_ref = _parse_rulespec_target(
+                        raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+                    )
+                    if target_ref is None:
+                        return None
+                    candidates = self.target_candidates(
+                        (
+                            target_ref.repo_name,
+                            target_ref.prefix,
+                            target_ref.relative_path,
+                        ),
+                        content_root,
+                    )
+                    if not candidates:
+                        return None
+                    starts.update(dict.fromkeys(candidates))
+                    # The composer names a module by its path below a
+                    # checkout root: "us:statutes/1" is rulespec-us/statutes/1
+                    # there, not rulespec-us/us/statutes/1. Such a file makes
+                    # the composer follow imports by its own rule, which this
+                    # walk does not model. Without the file the composer
+                    # reads nothing for the target; adding the file is a
+                    # change of a key kept here.
+                    for checkout in (self.root, *self.dependency_roots):
+                        if checkout.name.removeprefix("rulespec-") != target_ref.prefix:
+                            continue
+                        for suffix in sorted(_YAML_SUFFIXES):
+                            composer_file = (
+                                checkout / target_ref.relative_path.with_suffix(suffix)
+                            )
+                            if composer_file.is_symlink() or composer_file.exists():
+                                return None
+                            if (key := self.key(composer_file)) is not None:
+                                keys.add(key)
+        for start in starts:
+            if (key := self.key(start)) is not None:
+                keys.add(key)
+        try:
+            for current, _node in self.reachable(sorted(starts), content_root):
+                keys.update(self.node_keys(current, content_root))
+        except (ValueError, yaml.YAMLError):
+            return None
+        return frozenset(keys)
 
     def read_set(
         self, path: str, *, include_index_files: bool = True
@@ -857,6 +955,7 @@ def _waiver_selection_reasons(
     changed_keys: dict[str, frozenset[_AliasKey]],
     ancestor_keys: dict[str, frozenset[_AliasKey]],
     wanted: frozenset[_AliasKey],
+    composer_load_changes: Mapping[str, str],
 ) -> list[str]:
     """Return why the changed paths select one waiver; empty when they do not."""
 
@@ -873,7 +972,6 @@ def _waiver_selection_reasons(
     module_key = reader.key(module)
     companion_key = reader.key(companion)
     search_keys = frozenset(aliases.key(search_root) for search_root in upstream_roots)
-    module_changed = bool(ancestor_keys)
     selected_reasons: list[str] = []
     for label, kind, matched in meaningful:
         keys = changed_keys[matched]
@@ -883,30 +981,28 @@ def _waiver_selection_reasons(
             selected_reasons.append(f"companion changed: {label}")
         elif keys & read_keys:
             selected_reasons.append(f"validation reads changed path: {label}")
-        elif kind == "module" and composition:
-            # Composing a program indexes every module of the country
-            # checkout, so a changed module anywhere is read.
-            selected_reasons.append(
-                f"validation reads changed path: {label}"
-                if keys & reader.country_module_keys()
-                else f"validation searches changed module: {label}"
-            )
         elif kind == "module" and ancestor_keys[matched] & search_keys:
             selected_reasons.append(f"validation searches changed module: {label}")
-        elif kind == "unread":
-            # No traced audit reads this path. The composer is not traced and
-            # scans the YAML files of the whole checkout, so a composition
-            # keeps the conservative answer for a YAML file.
-            if composition and PurePosixPath(matched).suffix.lower() in _YAML_SUFFIXES:
-                selected_reasons.append(f"composition scans changed YAML file: {label}")
-        elif composition and not module_changed:
-            # Only a companion can reach this point. A program scan can read
-            # targets that no module of the waiver's own closure names, so
-            # decide the companion from the country-wide walk. With a changed
-            # module the composition is selected already, and the walk could
-            # add a reason but never a waiver.
-            if keys & reader.country_keys(content_root):
-                selected_reasons.append(f"validation reads changed path: {label}")
+        elif composition:
+            # A module, a companion or a file of an unread class that the
+            # waiver's own read set does not hold. The composer loads every
+            # YAML file of the checkout, but the program it writes, and the
+            # ProgramSpec that owns a composition, depend only on the files a
+            # ProgramSpec scope reaches. Beyond those files, a changed YAML
+            # file matters only when it can change whether the composer's
+            # load succeeds.
+            scope_keys = reader.program_scope_keys(content_root)
+            if scope_keys is None:
+                selected_reasons.append(
+                    "ProgramSpec scopes could not be established; composition "
+                    f"reads every changed path: {label}"
+                )
+            elif keys & scope_keys:
+                selected_reasons.append(
+                    f"a ProgramSpec scope reads changed path: {label}"
+                )
+            elif matched in composer_load_changes:
+                selected_reasons.append(f"{composer_load_changes[matched]}: {label}")
     return selected_reasons
 
 
@@ -926,6 +1022,9 @@ def select_validation_waiver_scope(
     not exist there. A path of an unread class narrows the audit only when
     this proves that the path existed at the base: validation can test whether
     a path exists without opening it, and an added path changes that answer.
+    A changed YAML file that no ProgramSpec scope reaches leaves a composition
+    waiver unselected only when this also proves that the composer loaded the
+    file's base version, or that the file is new.
 
     ``paths`` may be one partition of the ledger: each waiver is decided from
     its own read set and the changed paths, never from another waiver, so a
@@ -972,6 +1071,9 @@ def select_validation_waiver_scope(
 
     changed_kinds: dict[str, str] = {}
     manifest_modules: dict[str, str] = {}
+    # Changed YAML files that can change whether the composer's corpus load
+    # succeeds, with the reason. That load is shared by every program.
+    composer_load_changes: dict[str, str] = {}
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
         kind = _changed_path_kind(changed)
@@ -1036,6 +1138,28 @@ def select_validation_waiver_scope(
                     or payload.get("format") != "rulespec/v1"
                 ):
                     return full(f"changed path has no valid RuleSpec module: {changed}")
+            if kind == "module" or (
+                kind == "unread"
+                and PurePosixPath(changed).suffix.lower() in _YAML_SUFFIXES
+            ):
+                # The composer loads this file itself. A companion
+                # (`.test.yaml`) is skipped by its load, and a manifest is
+                # not YAML.
+                if not composer_loads((root / changed).read_bytes()):
+                    composer_load_changes[changed] = (
+                        "composer cannot load changed file as a corpus file"
+                    )
+                elif base_content is None:
+                    composer_load_changes[changed] = (
+                        "composer loads changed file, and its base version "
+                        "was not given"
+                    )
+                else:
+                    earlier = base_content(changed)
+                    if earlier is not None and not composer_loads(earlier):
+                        composer_load_changes[changed] = (
+                            "composer could not load the base version of changed file"
+                        )
         except (OSError, ValueError, yaml.YAMLError) as exc:
             if kind in {"module", "companion", "manifest"}:
                 return full(f"could not classify changed {kind} {changed}: {exc}")
@@ -1108,6 +1232,7 @@ def select_validation_waiver_scope(
                         changed_keys=changed_keys,
                         ancestor_keys=ancestor_keys,
                         wanted=wanted,
+                        composer_load_changes=composer_load_changes,
                     )
                 except (ValueError, yaml.YAMLError) as exc:
                     # A waiver whose own read set cannot be classified is

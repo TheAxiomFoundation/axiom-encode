@@ -1,0 +1,769 @@
+"""A composition waiver is audited again only when its composed program can change.
+
+Validating a composition module finds its owning ProgramSpec and runs the
+composer on it. The composer loads every YAML file of the checkout first. The
+incremental scope used to select every composition for any changed module.
+It now selects one only when:
+
+- a ProgramSpec scope reaches the changed path (the ownership scan and the
+  compile of the composed program read exactly those files), or
+- the changed file can change whether the composer's load succeeds, at the
+  head or at the base, or
+- the ProgramSpec scopes cannot be established.
+
+The selector tests below run everywhere. The tests with ``real_composer`` run
+the pinned composer (CI's real-engine job) and check the two facts the rule
+rests on: a file the predicate accepts does not change a composed program, and
+a file the composer refuses is one the predicate refuses.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from axiom_encode import validation_waiver_scope as scope
+from axiom_encode.validation_waiver_scope import (
+    _ReadSets,
+    composer_loads,
+    select_validation_waiver_scope,
+)
+from tests.test_validation_waiver_scope import _module
+from tests.test_validation_waiver_scope_signed_pr import (
+    _companion,
+    _composition,
+    _manifest,
+)
+
+COMPOSITION = "us-az/policies/des/snap/composition.yaml"
+TARIFF = "us/policies/tariff/ch01.yaml"
+OUTSIDE = "us-tx/statutes/outside.yaml"
+MODULE_BYTES = b"format: rulespec/v1\nrules: []\n"
+
+
+def _program(root: Path, name: str, scope_text: str) -> str:
+    relative = f"programs/{name}/fy-2026.yaml"
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"program: {name}\nperiod: '2026'\noutputs:\n  - demo\n{scope_text}",
+        encoding="utf-8",
+    )
+    return relative
+
+
+def _repository(root: Path) -> None:
+    """Two programs, each with one composition, and a module outside both."""
+
+    _composition(root, COMPOSITION)
+    _composition(root, TARIFF)
+    _module(root, "us/regulations/7-cfr/273/9.yaml", imports=("us:statutes/7/2014",))
+    _module(root, "us/statutes/7/2014.yaml")
+    _module(
+        root,
+        "us-az/policies/des/snap/standard.yaml",
+        imports=("us:regulations/7-cfr/273/9",),
+    )
+    _module(root, "us/policies/tariff/table.yaml")
+    _module(root, OUTSIDE)
+    _program(
+        root,
+        "us-az/snap",
+        "scope:\n  state:\n    - policies/des/snap/composition\n"
+        "    - policies/des/snap/standard\n"
+        "    - policies/des/snap/not-yet-encoded\n",
+    )
+    _program(
+        root,
+        "us/tariff/ch01",
+        "scope:\n  federal:\n    - policies/tariff/ch01\n"
+        "    - us:policies/tariff/table\n",
+    )
+
+
+def _new(path: str) -> bytes | None:
+    """Every changed path is new at the base."""
+    return None
+
+
+def _same(path: str) -> bytes | None:
+    """Every changed path held a plain module at the base."""
+    return MODULE_BYTES
+
+
+def _select(root: Path, changed: set[str], *, base=_new, waivers=None):
+    return select_validation_waiver_scope(
+        waivers or [COMPOSITION, TARIFF, OUTSIDE],
+        root=root,
+        changed_paths=changed,
+        base_content=base,
+    )
+
+
+# What a ProgramSpec scope does not reach does not select a composition.
+
+
+@pytest.mark.parametrize("base", [_new, _same], ids=["added", "modified"])
+def test_module_outside_every_scope_selects_no_composition(tmp_path: Path, base):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    selection = _select(root, {changed}, base=base)
+
+    assert selection.scope == "incremental"
+    assert selection.paths == ()
+
+
+def test_signed_change_outside_every_scope_selects_no_composition(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    module = "us-ny/policies/otda/block-7.yaml"
+    _module(root, module)
+    changed = {module, _companion(root, module), _manifest(root, module)}
+
+    selection = _select(root, changed)
+
+    assert selection.scope == "incremental"
+    assert selection.paths == ()
+
+
+# Known-bad: a module inside a composition's closure changes.
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        # A scope target of the owning ProgramSpec.
+        "us-az/policies/des/snap/standard.yaml",
+        # Imported by a scope target.
+        "us/regulations/7-cfr/273/9.yaml",
+        # Imported by a module that a scope target imports.
+        "us/statutes/7/2014.yaml",
+        # A scope target written with an explicit prefix.
+        "us/policies/tariff/table.yaml",
+    ],
+)
+def test_module_inside_a_program_closure_selects_every_composition(
+    tmp_path: Path, changed: str
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    # Only the composition rule is under test: OUTSIDE is in another state, so
+    # the placement search of a federal module does not reach it.
+    selection = _select(root, {changed}, base=_same, waivers=[COMPOSITION, TARIFF])
+
+    assert selection.scope == "incremental"
+    # The ownership scan follows every ProgramSpec, so a module that one
+    # scope reaches can change the owner of any composition.
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    for path in (COMPOSITION, TARIFF):
+        assert any(
+            reason
+            in {
+                f"a ProgramSpec scope reads changed path: {changed}",
+                f"validation searches changed module: {changed}",
+                f"validation reads changed path: {changed}",
+            }
+            for reason in selection.reasons[path]
+        ), selection.reasons[path]
+
+
+def test_closure_rule_alone_selects_a_composition_of_another_jurisdiction(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "us-az/policies/des/snap/standard.yaml"
+
+    selection = _select(root, {changed}, base=_same, waivers=[TARIFF])
+
+    # us-az is not a placement search root of a federal waiver.
+    assert selection.paths == (TARIFF,)
+    assert selection.reasons[TARIFF] == [
+        f"a ProgramSpec scope reads changed path: {changed}"
+    ]
+
+
+def test_adding_a_scope_target_that_did_not_exist_selects_every_composition(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    added = "us-az/policies/des/snap/not-yet-encoded.yaml"
+    _module(root, added)
+
+    selection = _select(root, {added}, waivers=[TARIFF])
+
+    assert selection.paths == (TARIFF,)
+    assert selection.reasons[TARIFF] == [
+        f"a ProgramSpec scope reads changed path: {added}"
+    ]
+
+
+def test_adding_an_import_target_that_did_not_exist_selects_every_composition(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    _module(
+        root,
+        "us/policies/tariff/table.yaml",
+        imports=("us:policies/tariff/overlay",),
+    )
+    before = _select(root, {OUTSIDE}, base=_same, waivers=[COMPOSITION])
+    added = "us/policies/tariff/overlay.yaml"
+    _module(root, added)
+
+    selection = _select(root, {added}, waivers=[COMPOSITION])
+
+    assert before.paths == ()
+    assert selection.paths == (COMPOSITION,)
+
+
+def test_companion_selects_a_composition_only_inside_a_program_closure(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    _module(
+        root,
+        "us-az/policies/des/snap/standard.yaml",
+        imports=("us:regulations/7-cfr/273/9", "us-az:policies/des/snap/case.test"),
+    )
+    inside = "us-az/policies/des/snap/case.test.yaml"
+    _module(root, "us-az/policies/des/snap/case.yaml")
+    (root / inside).write_text("cases: []\n", encoding="utf-8")
+    outside = _companion(root, OUTSIDE)
+
+    read = _select(root, {inside}, waivers=[TARIFF])
+    unread = _select(root, {outside}, waivers=[TARIFF])
+
+    assert read.paths == (TARIFF,)
+    assert unread.paths == ()
+
+
+# The composer's load is shared: one file it refuses fails every composition.
+
+
+def test_module_selects_every_composition_without_the_base_revision(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    selection = _select(root, {changed}, base=None)
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert selection.reasons[TARIFF] == [
+        f"composer loads changed file, and its base version was not given: {changed}"
+    ]
+
+
+# Known-bad: the base version broke the composer's load and the head repairs
+# it. Every composition failed at the base and no longer fails that way.
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        b"format: rulespec/v1\nimports: us:statutes/1\nrules: []\n",
+        b"format: rulespec/v1\nimports:\n  - ./peer\nrules: []\n",
+        b"- format: rulespec/v1\n",
+        b"format: [unclosed\n",
+        b"\xff\xfe",
+    ],
+    ids=["imports-string", "import-without-prefix", "list-root", "not-yaml", "bytes"],
+)
+def test_module_that_the_composer_refused_at_the_base_selects_every_composition(
+    tmp_path: Path, earlier: bytes
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "us-ny/statutes/repaired.yaml"
+    _module(root, changed)
+
+    selection = _select(root, {changed}, base=lambda path: earlier)
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert selection.reasons[COMPOSITION] == [
+        f"composer could not load the base version of changed file: {changed}"
+    ]
+
+
+def test_module_that_the_composer_refuses_at_the_head_selects_every_composition(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    _module(root, "us-ny/statutes/peer.yaml")
+    changed = "us-ny/statutes/relative.yaml"
+    # An import without a jurisdiction prefix is valid RuleSpec and resolves
+    # beside the importing file. The composer refuses it.
+    _module(root, changed, imports=("./peer",))
+
+    selection = _select(root, {changed})
+
+    assert selection.scope == "incremental"
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert selection.reasons[COMPOSITION] == [
+        f"composer cannot load changed file as a corpus file: {changed}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "loads"),
+    [
+        (b"format: rulespec/v1\nrules: []\n", True),
+        (b"", True),
+        (b"# only a comment\n", True),
+        (b"format: rulespec/v1\nimports: []\n", True),
+        (
+            b"format: rulespec/v1\nimports:\n  - us:statutes/1\n  - ' us-az:a/b '\n",
+            True,
+        ),
+        (b"imports: null\n", True),
+        (b"imports: ''\n", True),
+        (b"imports: us:statutes/1\n", False),
+        (b"imports:\n  us: statutes/1\n", False),
+        (b"imports:\n  - statutes/1\n", False),
+        (b"imports:\n  - ':statutes/1'\n", False),
+        (b"imports:\n  - 'us:'\n", False),
+        (b"imports:\n  - 7\n", False),
+        (b"- a\n", False),
+        (b"text\n", False),
+        (b"7\n", False),
+        (b"a: [\n", False),
+        (b"a: 2026-13-45\n", False),
+        (b"\xff", False),
+    ],
+)
+def test_composer_load_predicate(text: bytes, loads: bool):
+    assert composer_loads(text) is loads
+
+
+def test_unread_yaml_selects_a_composition_only_when_the_load_can_change(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "oracle-coverage-pending.yaml"
+    (root / changed).write_text("pending: []\n", encoding="utf-8")
+    script = "tests/test_inputs.py"
+    (root / "tests").mkdir()
+    (root / script).write_text("x = 1\n", encoding="utf-8")
+
+    def base(earlier: bytes):
+        return lambda path: earlier
+
+    loaded = _select(root, {changed, script}, base=base(b"pending: [a]\n"))
+    refused_before = _select(root, {changed, script}, base=base(b"- a\n"))
+    (root / changed).write_text("- a\n", encoding="utf-8")
+    refused_now = _select(root, {changed, script}, base=base(b"pending: []\n"))
+
+    assert loaded.scope == refused_before.scope == refused_now.scope == "incremental"
+    assert loaded.paths == ()
+    assert set(refused_before.paths) == set(refused_now.paths) == {COMPOSITION, TARIFF}
+    assert refused_now.reasons[TARIFF] == [
+        f"composer cannot load changed file as a corpus file: {changed}"
+    ]
+
+
+# Scopes that cannot be established select every composition.
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "program: us-ca/demo\nscope: [unclosed\n",
+        "- a list\n",
+        "program: us-ca/demo\nscope:\n  state: policies/a\n",
+        "program: us-ca/demo\nscope:\n  state:\n    - 7\n",
+        "program: us-ca/demo\nscope:\n  state:\n    - ../outside\n",
+        "program: 7\nscope:\n  state:\n    - policies/a\n",
+        "program: us-ca/demo\nscope: text\n",
+        "program: us-ca/demo\nscope:\n  state:\n    - policies/a\nscope: {}\n",
+    ],
+    ids=[
+        "not-yaml",
+        "list-root",
+        "entries-not-a-list",
+        "entry-not-a-string",
+        "entry-not-a-target",
+        "program-not-a-string",
+        "scope-not-a-mapping",
+        "duplicate-key",
+    ],
+)
+def test_unestablished_program_scope_selects_every_composition(
+    tmp_path: Path, spec: str
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    odd = root / "programs/us-ca/demo/fy-2026.yaml"
+    odd.parent.mkdir(parents=True)
+    odd.write_text(spec, encoding="utf-8")
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    selection = _select(root, {changed})
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (COMPOSITION, TARIFF)
+    assert selection.reasons[TARIFF] == [
+        "ProgramSpec scopes could not be established; composition reads every "
+        f"changed path: {changed}"
+    ]
+
+
+def test_program_without_a_scope_does_not_unsettle_the_others(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    _program(root, "us-ca/unscoped", "")
+    _program(root, "us-ca/empty", "scope:\n  jurisdictions:\n    - us-ca\n")
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    assert _select(root, {changed}).paths == ()
+
+
+def test_unclassifiable_module_inside_a_closure_selects_every_composition(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    _module(root, "us/policies/tariff/table.yaml", imports=("data/terminal#value",))
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    selection = _select(root, {changed})
+
+    assert selection.paths == (COMPOSITION, TARIFF)
+    assert all(
+        reasons[0].startswith("ProgramSpec scopes could not be established")
+        or reasons[0].startswith("validation read set could not be established")
+        for reasons in selection.reasons.values()
+    )
+
+
+def test_unclassifiable_module_outside_every_closure_selects_nothing(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    _module(root, "us-tx/statutes/odd.yaml", imports=("data/terminal#value",))
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    assert _select(root, {changed}, waivers=[COMPOSITION, TARIFF]).paths == ()
+
+
+def test_file_that_the_composer_names_by_checkout_path_audits_every_composition(
+    tmp_path: Path,
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    # The composer reads "us:policies/tariff/table" as this file, below the
+    # checkout root, and then follows imports by its own rule.
+    named = root / "policies/tariff/table.yaml"
+    named.parent.mkdir(parents=True)
+    named.write_bytes(MODULE_BYTES)
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    selection = _select(root, {changed}, waivers=[COMPOSITION, TARIFF])
+
+    # Checkout admission refuses a content directory at the checkout root
+    # today, which is the full audit, so the scope walk's own refusal of such
+    # a file is a second guard. The walk keeps the absent file's key: adding
+    # the file is a change that selects.
+    assert selection.scope == "full"
+    assert selection.paths == (COMPOSITION, TARIFF)
+    shutil.rmtree(root / "policies")
+    with (
+        scope._rulespec_routing_cache_scope(),
+        scope._rulespec_resolution_cache_scope(),
+    ):
+        reader = _ReadSets(root.resolve(), ())
+        keys = reader._established_program_scope_keys(root.resolve() / "us")
+        assert keys is not None
+        assert reader.key(named.resolve()) in keys
+
+
+def test_changed_program_spec_still_forces_the_full_audit(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+
+    selection = _select(root, {"programs/us-az/snap/fy-2026.yaml"}, base=_same)
+
+    assert selection.scope == "full"
+
+
+def test_program_scopes_are_walked_once_for_all_compositions(
+    tmp_path: Path, monkeypatch
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    more = [f"us/policies/tariff/ch{index:02d}.yaml" for index in range(2, 30)]
+    for path in more:
+        _composition(root, path)
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+    walks: list[Path] = []
+    original = _ReadSets._established_program_scope_keys
+
+    def walk(self, content_root):
+        walks.append(content_root)
+        return original(self, content_root)
+
+    monkeypatch.setattr(_ReadSets, "_established_program_scope_keys", walk)
+
+    selection = _select(root, {changed}, waivers=[COMPOSITION, TARIFF, *more])
+
+    assert selection.paths == ()
+    # Once per content root of a composition waiver: us and us-az.
+    assert sorted(path.name for path in walks) == ["us", "us-az"]
+
+
+def test_no_composition_waiver_means_no_program_scope_walk(tmp_path: Path, monkeypatch):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "us-ny/statutes/new.yaml"
+    _module(root, changed)
+
+    def never(self, content_root):
+        raise AssertionError(content_root)
+
+    monkeypatch.setattr(_ReadSets, "_established_program_scope_keys", never)
+
+    assert _select(root, {changed}, waivers=[OUTSIDE]).paths == ()
+
+
+def test_partition_selection_is_its_share_of_the_whole(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "us/statutes/7/2014.yaml"
+    waivers = [COMPOSITION, TARIFF, OUTSIDE, "us/policies/tariff/table.yaml"]
+
+    whole = _select(root, {changed}, base=_same, waivers=waivers)
+    parts = [_select(root, {changed}, base=_same, waivers=[path]) for path in waivers]
+
+    assert set(whole.paths) == {path for part in parts for path in part.paths}
+    assert whole.reasons == {
+        path: reasons for part in parts for path, reasons in part.reasons.items()
+    }
+
+
+# The pinned composer. These run in CI's real-engine job.
+
+SPEC = """\
+program: us-az/demo
+period: '2026'
+outputs:
+  - demo_amount
+acknowledged_incomplete:
+  - demo_amount
+scope:
+  federal:
+    - policies/demo/base
+  state:
+    - policies/demo/composition
+"""
+RULES = """\
+format: rulespec/v1
+module:
+  summary: Demo.
+rules:
+  - name: {name}
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '{value}'
+"""
+
+
+def _composer_repository(tmp_path: Path) -> Path:
+    root = tmp_path / "rulespec-us"
+    files = {
+        "programs/us-az/demo/fy-2026.yaml": SPEC,
+        "us/policies/demo/base.yaml": RULES.format(name="demo_rate", value="0.25"),
+        "us-az/policies/demo/composition.yaml": (
+            "format: rulespec/v1\nmodule:\n  kind: composition\nrules: []\n"
+        ),
+        "us-tx/statutes/outside.yaml": RULES.format(name="other", value="1"),
+        "known-validation-gaps.yaml": "validate_failures: {}\n",
+        ".github/workflows/checks.yml": "name: checks\non: push\njobs: {}\n",
+    }
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def _compose(composer: Path, root: Path) -> tuple[int, bytes]:
+    output = root.parent / "composed.yaml"
+    output.unlink(missing_ok=True)
+    result = subprocess.run(
+        [
+            str(composer),
+            str(root / "programs/us-az/demo/fy-2026.yaml"),
+            "-o",
+            str(output),
+            "--rulespec-root",
+            str(root),
+        ],
+        cwd=root,
+        capture_output=True,
+        check=False,
+        timeout=300,
+    )
+    return result.returncode, output.read_bytes() if output.is_file() else b""
+
+
+ACCEPTED = {
+    "added-module": (
+        "us-ny/statutes/new.yaml",
+        RULES.format(name="demo_rate", value="9"),
+    ),
+    "changed-module": (
+        "us-tx/statutes/outside.yaml",
+        RULES.format(name="demo_amount", value="2"),
+    ),
+    "prefixed-imports": (
+        "us-ny/statutes/importer.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/demo/base\n  - us-zz:not/there\nrules: []\n",
+    ),
+    "empty-file": ("us-ny/statutes/empty.yaml", ""),
+    "unread-yaml": ("tests/fixtures/data.yaml", "pending: [1, 2]\n"),
+    "yml-suffix": ("tests/fixtures/data.yml", "a: 1\n"),
+}
+REFUSED = {
+    "imports-string": (
+        "us-ny/statutes/bad.yaml",
+        "format: rulespec/v1\nimports: us:policies/demo/base\n",
+    ),
+    "import-without-prefix": (
+        "us-ny/statutes/bad.yaml",
+        "format: rulespec/v1\nimports:\n  - ./peer\n",
+    ),
+    "list-root": ("tests/fixtures/list.yaml", "- a\n- b\n"),
+    "scalar-root": ("tests/fixtures/text.yaml", "text\n"),
+    "not-yaml": ("bulk/broken.yml", "a: [\n"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(ACCEPTED))
+def test_real_composer_writes_the_same_program_for_an_accepted_file(
+    real_composer: Path, tmp_path: Path, case: str
+):
+    root = _composer_repository(tmp_path)
+    code, before = _compose(real_composer, root)
+    assert code == 0 and before
+    relative, text = ACCEPTED[case]
+    assert composer_loads(text.encode())
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+    code, after = _compose(real_composer, root)
+
+    # No ProgramSpec scope reaches the file, and the predicate accepts it:
+    # the selector leaves the composition waiver unselected for it.
+    assert (code, after) == (0, before)
+
+
+@pytest.mark.parametrize("case", sorted(REFUSED))
+def test_real_composer_fails_every_program_for_a_refused_file(
+    real_composer: Path, tmp_path: Path, case: str
+):
+    root = _composer_repository(tmp_path)
+    assert _compose(real_composer, root)[0] == 0
+    relative, text = REFUSED[case]
+    # Known-bad for the rule: a file outside every scope does change the
+    # result. The predicate must refuse it, so the selector selects.
+    assert not composer_loads(text.encode())
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+    code, after = _compose(real_composer, root)
+
+    assert code != 0
+    assert after == b""
+
+
+def test_real_composer_reads_a_scope_target_only_by_its_checkout_path(
+    real_composer: Path, tmp_path: Path
+):
+    root = _composer_repository(tmp_path)
+    code, before = _compose(real_composer, root)
+    assert code == 0
+    # The module the validator resolves for the scope target changes: the
+    # composer's own output does not (the engine compile reads it later),
+    # which is why the scope walk, not the composer, decides this file.
+    (root / "us/policies/demo/base.yaml").write_text(
+        RULES.format(name="demo_rate", value="0.5")
+        + "imports:\n  - us:policies/demo/extra\n",
+        encoding="utf-8",
+    )
+    assert _compose(real_composer, root) == (0, before)
+
+    # The file the composer itself names for "us:policies/demo/base".
+    named = root / "policies/demo/base.yaml"
+    named.parent.mkdir(parents=True)
+    named.write_text(
+        "format: rulespec/v1\nimports:\n  - us:policies/demo/extra\nrules: []\n",
+        encoding="utf-8",
+    )
+    code, after = _compose(real_composer, root)
+
+    assert code == 0
+    assert after != before
+    assert b"us:policies/demo/extra" in after
+
+
+def test_real_composer_and_selector_agree_on_the_demo_repository(
+    real_composer: Path, tmp_path: Path
+):
+    root = _composer_repository(tmp_path)
+    base_tree = tmp_path / "base" / "rulespec-us"
+    shutil.copytree(root, base_tree)
+    waiver = "us-az/policies/demo/composition.yaml"
+    read_base = scope.protected_base_tree_reader(
+        base_tree, ledger=b"validate_failures: {}\n"
+    )
+    _, before = _compose(real_composer, root)
+
+    outcomes = {}
+    for case, (relative, text) in {**ACCEPTED, **REFUSED}.items():
+        if relative.startswith(("tests/", "bulk/")):
+            # A new file of an unread class forces the full audit.
+            continue
+        path = root / relative
+        earlier = path.read_bytes() if path.exists() else None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        try:
+            selection = select_validation_waiver_scope(
+                [waiver], root=root, changed_paths={relative}, base_content=read_base
+            )
+            outcomes[case] = (
+                selection.scope == "full" or waiver in selection.paths,
+                _compose(real_composer, root) != (0, before),
+            )
+        finally:
+            if earlier is None:
+                path.unlink()
+            else:
+                path.write_bytes(earlier)
+
+    # Superset: every change of the composer's result is a selected waiver.
+    assert all(selected or not differs for selected, differs in outcomes.values())
+    assert {case for case, (_s, differs) in outcomes.items() if differs} == {
+        "imports-string",
+        "import-without-prefix",
+    }
+    assert not outcomes["added-module"][0]
+    assert not outcomes["changed-module"][0]
