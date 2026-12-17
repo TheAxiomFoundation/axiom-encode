@@ -551,7 +551,8 @@ complete-tree scan, the receipt and the signature.
 
 **Switched off.** `reviewed_replacement_split_value` refuses at every public
 entry point unless `REPLACEMENT_SPLIT_ENABLED` and
-`REVIEWED_REPLACEMENT_ENABLED` are both true, and nothing imports it.
+`REVIEWED_REPLACEMENT_ENABLED` are both true. Nothing in the encoder calls
+it; the check registry loads it to read its declarations.
 
 The split content rules give each rule of the replaced module a successor
 only when that is static: the new rule of the same name, or the one new rule
@@ -564,17 +565,20 @@ value:
   same-name successor; the new rule is a rule of one new module and is not
   the same-name successor of another old rule; the pairs are one to one;
   both rules have an equal interface (every key of the rule but `name`,
-  `source`, `summary` and `versions`) and equal version dates. A test case
-  does not witness a date, so an end date on one side is a behaviour change
-  and is not a pair.
+  `source`, `summary` and `versions`) and one version each, equal in every
+  key but `formula` or `values`. A test case witnesses one date, so an end
+  date on one side (or a key that the engine does not read, such as
+  `effective_until`) is a difference and is not a pair.
 - **Equal values** (`manifest:reviewed-replacement/split-value-proof`).
   `value_plan` translates each case of the old module's companion test by
-  the move map: an input goes to each new module that declares it (or reads
-  it, when no new module declares it), an asserted output goes to the module
-  that states its successor. The expected values do not change. Every case
+  the move map: an asserted output goes to the module that states its
+  successor, and each translated case sets every input at each new module
+  that declares it (or reads it, when no new module declares it). The values
+  are read as the test executor reads them and do not change. Every case
   passes on the base tree and every translated case passes on the candidate
-  tree, with the validation engine; each declared pair is asserted by a case
-  or read by a rule that a case asserts; and every test of an importer gives
+  tree, with the validation engine; each declared pair is asserted by a case,
+  or read by a rule that a case asserts and whose successor reads the new
+  rule; and every test of an importer gives
   the same outcome on both trees, case by case, with no file error. One case
   that differs refuses. A case with relation tables or another key than
   `name`, `period`, `input`, `output` is not translated and refuses.
@@ -583,9 +587,10 @@ The module is pure. The caller runs the old companion on the base tree, each
 translated companion on a copy of the candidate tree and the importers'
 companions on both, and passes the outcomes. `value_proof_record` returns the
 record (`axiom-encode/reviewed-replacement-split-value-proof/v1`): the move
-map digest, each pair with its witness cases, the digest of each translated
-companion and, for each importer, the cases that fail on both trees
-(`unwitnessed`). Equal values on the cases do not prove equal values for
+map digest, the digest of each file that the plan was made from, each pair
+with its witness cases, the digest of each translated companion and, for
+each importer, the number of passing cases and the cases that fail on both
+trees (`unwitnessed`). Equal values on the cases do not prove equal values for
 every input, so the reviewer of the replacement reads the two definitions of
 each pair. `derive_move_map` takes no declared pair; a split with a declared
 pair is not admitted by `verify_split_candidate` in this slice.

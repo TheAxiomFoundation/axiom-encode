@@ -1591,7 +1591,7 @@
       "fix": "Declare only a pair whose rules differ in the shape of the formula or of the values. A change of interface or of dates is a behaviour change and is declared as one.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/split-declared-pair",
-      "requires": "Each declared pair names an old rule with no same-name successor and one rule of one new module, the pairs are one to one, and both rules have an equal interface and equal version dates.",
+      "requires": "Each declared pair names an old rule with no same-name successor and one rule of one new module, the pairs are one to one, and both rules have an equal interface and one version each, equal in every key but the formula or the values.",
       "severity": "important",
       "site": "axiom_encode/reviewed_replacement_split_value.py:value_plan",
       "title": "A declared rename pair of a split cannot be compared",

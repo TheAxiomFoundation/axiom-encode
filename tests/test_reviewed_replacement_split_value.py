@@ -38,12 +38,14 @@ T = "us:policies/usda/snap/standards"
 IMPORTER = "us/regulations/7-cfr/273/9.yaml"
 
 
-def rule(name, formula, *, kind="derived", until=None, **keys) -> str:
+def rule(
+    name, formula, *, kind="derived", until=None, end="effective_to", **keys
+) -> str:
     lines = [f"  - name: {name}", f"    kind: {kind}"]
     lines += [f"    {key}: {item}" for key, item in keys.items()]
     lines += ["    versions:", "      - effective_from: '2025-10-01'"]
     if until:
-        lines.append(f"        effective_until: '{until}'")
+        lines.append(f"        {end}: '{until}'")
     lines.append(f"        formula: {json.dumps(formula)}")
     return "\n".join(lines)
 
@@ -270,7 +272,7 @@ def test_plan_maps_declared_and_derived_rules_and_translates_the_cases(on):
         {
             "name": "one",
             "period": "2026-01",
-            "input": {f"{T}/page-1#input.size": 1},
+            "input": {f"{T}/page-1#input.size": 1, f"{T}/page-2#input.size": 1},
             "output": {f"{T}/page-1#net_limit": 1305},
         }
     ]
@@ -278,13 +280,14 @@ def test_plan_maps_declared_and_derived_rules_and_translates_the_cases(on):
         {
             "name": "one",
             "period": "2026-01",
-            "input": {f"{T}/page-2#input.size": 1},
+            "input": {f"{T}/page-1#input.size": 1, f"{T}/page-2#input.size": 1},
             "output": {f"{T}/page-2#separate_limit": 2152},
         },
         {
             "name": "three",
             "period": "2026-01",
             "input": {
+                f"{T}/page-1#input.size": 3,
                 f"{T}/page-2#input.size": 3,
                 "us:statutes/7/2014#input.elderly": True,
             },
@@ -301,12 +304,9 @@ def test_input_that_no_new_module_declares_goes_to_each_module_that_reads_it(on)
             P2: NEW_2.split(b"inputs:")[0],
         }
     )
-    assert yaml.safe_load(made.companions[P1])[0]["input"] == {
-        f"{T}/page-1#input.size": 1
-    }
-    assert yaml.safe_load(made.companions[P2])[0]["input"] == {
-        f"{T}/page-2#input.size": 1
-    }
+    both = {f"{T}/page-1#input.size": 1, f"{T}/page-2#input.size": 1}
+    assert yaml.safe_load(made.companions[P1])[0]["input"] == both
+    assert yaml.safe_load(made.companions[P2])[0]["input"] == both
 
 
 def test_pair_witnessed_only_through_a_reader_is_named_so(on):
@@ -396,7 +396,34 @@ def test_pair_with_another_kind_is_refused(on):
     )
 
 
-def test_pair_with_an_end_date_on_one_side_is_refused(on):
+@pytest.mark.parametrize("end", ["effective_to", "to", "effective_until"])
+def test_pair_with_an_end_date_on_one_side_is_refused(on, end):
+    # ``effective_until`` is no key of the engine; a real candidate had it.
+    new_2 = module(
+        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule(
+            "separate_limit",
+            "2152 + (size - 1) * added_member",
+            until="2026-09-30",
+            end=end,
+            **MONEY,
+        ),
+        inputs=("size",),
+    )
+    refused(
+        "the version dates differ",
+        CHECK_SPLIT_DECLARED_PAIR,
+        new={P1: NEW_1, P2: new_2},
+    )
+
+
+def test_pair_with_the_same_end_date_under_both_spellings_is_compared(on):
+    old = OLD_MODULE.replace(
+        b'        formula: "2152 + max(size - 1, 0) * gross_step"',
+        b"        to: '2026-09-30'\n"
+        b'        formula: "2152 + max(size - 1, 0) * gross_step"',
+    )
+    assert old != OLD_MODULE
     new_2 = module(
         rule("added_member", "757", kind="parameter", dtype="Money"),
         rule(
@@ -407,9 +434,22 @@ def test_pair_with_an_end_date_on_one_side_is_refused(on):
         ),
         inputs=("size",),
     )
+    assert plan(old=old, new={P1: NEW_1, P2: new_2}).pairs == (
+        ("gross_limit", P2, "separate_limit"),
+    )
+
+
+def test_pair_with_two_versions_is_refused(on):
+    second = (
+        "      - effective_from: '2026-10-01'\n"
+        '        formula: "2200 + (size - 1) * added_member"\n'
+    ).encode()
+    new_2 = NEW_2.replace(b"inputs:", second + b"inputs:")
+    old = OLD_MODULE + second.replace(b"added_member", b"gross_step")
     refused(
-        "the version dates differ",
+        "does not have exactly one version",
         CHECK_SPLIT_DECLARED_PAIR,
+        old=old,
         new={P1: NEW_1, P2: new_2},
     )
 
@@ -467,6 +507,14 @@ BAD_CASES = {
     "value-names-the-old-module": (
         OLD_CASES.replace(b"elderly: true", f"elderly: '{T}#net_limit'".encode()),
         "a value names the replaced module",
+    ),
+    "input-that-names-no-module": (
+        OLD_CASES.replace(b"us:statutes/7/2014#input.elderly", b"elderly"),
+        "names no module",
+    ),
+    "value-not-a-number": (
+        OLD_CASES.replace(b"#gross_limit: 3666", b"#gross_limit: .nan"),
+        "do not read back equal",
     ),
     "two-cases-of-one-name": (
         OLD_CASES.replace(b"- name: three", b"- name: one"),
@@ -527,7 +575,7 @@ def test_equal_values_on_every_run_give_the_record(on):
                 "sha256": content._sha256(made.companions[P2]),
             },
         },
-        "importers": {IMPORTER: {"cases": 2, "unwitnessed": ["b"]}},
+        "importers": {IMPORTER: {"cases": 2, "passing": 1, "unwitnessed": ["b"]}},
         "move_map_sha256": made.move_map.sha256(),
         "pairs": [
             {
@@ -540,6 +588,12 @@ def test_equal_values_on_every_run_give_the_record(on):
         ],
         "replaced": OLD,
         "schema": value.VALUE_PROOF_SCHEMA,
+        "sources": {
+            OLD: content._sha256(OLD_MODULE),
+            OLD_TEST: content._sha256(OLD_CASES),
+            P1: content._sha256(NEW_1),
+            P2: content._sha256(NEW_2),
+        },
     }
 
 
@@ -699,3 +753,35 @@ def test_companion_test_path_is_not_an_importer(on):
         proof_issues(
             required=[OLD_TEST], importers={OLD_TEST: PASS_IMPORTERS[IMPORTER]}
         )
+
+
+def test_reader_witness_needs_the_new_rule_to_be_read_too(on):
+    # The old limit reads the old step. Its same-name successor reads no
+    # rule, so no translated case runs the new rule of the pair.
+    old = module(
+        rule("step", "757", kind="parameter", dtype="Money"),
+        rule("limit", "2152 + max(size - 1, 0) * step", **MONEY),
+    )
+    new_1 = module(rule("limit", "2152 + max(size - 1, 0) * 757", **MONEY))
+    new_2 = module(rule("added", "999999", kind="parameter", dtype="Money"))
+    cases = (
+        f"- name: three\n  input:\n    {T}#input.size: 3\n"
+        f"  output:\n    {T}#limit: 3666\n"
+    ).encode()
+    refused(
+        "has no witness",
+        CHECK_SPLIT_VALUE_PROOF,
+        old=old,
+        cases=cases,
+        new={P1: new_1, P2: new_2},
+        pairs=[{"old": "step", "module": P2, "name": "added"}],
+    )
+
+
+def test_values_are_read_as_the_test_executor_reads_them(on):
+    cases = OLD_CASES.replace(b"#gross_limit: 3666", b"#gross_limit: 3666.5").replace(
+        b"elderly: true", b"elderly: 1_000"
+    )
+    case = yaml.safe_load(plan(cases=cases).companions[P2])[1]
+    assert case["output"] == {f"{T}/page-2#separate_limit": 3666.5}
+    assert case["input"]["us:statutes/7/2014#input.elderly"] == 1000

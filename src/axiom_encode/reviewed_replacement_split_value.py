@@ -15,20 +15,22 @@ only when all of this holds:
    no same-name successor, the new rule is a rule of one new module and is
    not the same-name successor of another old rule, the pairs are one to
    one, and both rules have an equal interface (every key of the rule but
-   its name, source, summary and versions) and equal version dates. A test
-   case cannot witness a date, so an end date that only one side has is a
-   difference that no case proves away.
+   its name, source, summary and versions) and one version each, equal in
+   every key but the formula or the values. A test case witnesses one date,
+   so an end date that only one side has is a difference that no case
+   proves away.
 2. **The old module's cases hold on the new modules** (``split-value-proof``).
    Each case of the old module's companion test is translated by the move
-   map: an input goes to each new module that declares it (or, when no new
-   module declares it, to each one that reads it), an asserted output goes
-   to the module that states its successor, under the successor's name. The
+   map: an asserted output goes to the module that states its successor,
+   under the successor's name, and each translated case sets every input at
+   each new module that declares it (or, when no new module declares it, at
+   each one that reads it). The
    expected values do not change. Every case passes on the base tree, and
    every translated case passes on the candidate tree, with the validation
    engine. One case that differs refuses.
 3. **Each declared pair has a witness**: a case asserts the old rule, or
-   asserts an old rule that reads it. A pair that no case reaches has no
-   evidence.
+   asserts an old rule that reads it and whose successor reads the new rule
+   of the pair. A pair that no case reaches on both sides has no evidence.
 4. **The importers' tests give the same outcome** on the base tree and on
    the candidate tree, case by case, with no file error on either.
 
@@ -46,6 +48,7 @@ outcomes (the result shape of
 from __future__ import annotations
 
 import functools
+import math
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final, Mapping
@@ -72,7 +75,8 @@ CHECK_SPLIT_DECLARED_PAIR = declare_check(
     requires=(
         "Each declared pair names an old rule with no same-name successor "
         "and one rule of one new module, the pairs are one to one, and both "
-        "rules have an equal interface and equal version dates."
+        "rules have an equal interface and one version each, equal in every "
+        "key but the formula or the values."
     ),
     why=_WHY,
     fix=(
@@ -138,25 +142,44 @@ class ValuePlan:
     cases: Mapping[str, tuple[str, ...]]
     # Declared old rule -> (how it is witnessed, the base case keys).
     witnesses: Mapping[str, tuple[str, tuple[str, ...]]]
+    # Path -> SHA-256 of each file that the plan was made from: the replaced
+    # module, its companion test and the new modules.
+    sources: Mapping[str, str]
 
 
-def _version_dates(rule: Mapping, label: str) -> list[tuple[object, object]]:
+_DEFINITION_KEYS: Final = frozenset({"formula", "values"})
+_DATE_ALIASES: Final = {"from": "effective_from", "to": "effective_to"}
+
+
+def _version_frame(rule: Mapping, label: str) -> object:
+    """Every key of the one version but its definition, or refuse.
+
+    The dates of a version under their one name, and any other key as it is
+    spelled: a key that only one side has (an end date, or a key that the
+    engine does not read) is a difference.
+    """
     from .replacement_check import _normal_scalar
 
     versions = rule.get("versions")
-    if versions is None:
-        return []
-    if not isinstance(versions, list) or not all(
-        isinstance(item, Mapping) for item in versions
+    if (
+        not isinstance(versions, list)
+        or len(versions) != 1
+        or not isinstance(versions[0], Mapping)
+        or not all(type(key) is str for key in versions[0])
     ):
-        _refuse(CHECK_SPLIT_DECLARED_PAIR, f"{label} has versions that are no list")
-    return [
-        (
-            _normal_scalar(item.get("effective_from")),
-            _normal_scalar(item.get("effective_until")),
+        _refuse(
+            CHECK_SPLIT_DECLARED_PAIR,
+            f"{label} does not have exactly one version; a pair is proven by "
+            "value only for one version, because a case witnesses one date",
+            rule=label,
         )
-        for item in versions
-    ]
+    return _normal_scalar(
+        {
+            _DATE_ALIASES.get(key, key): item
+            for key, item in versions[0].items()
+            if key not in _DEFINITION_KEYS
+        }
+    )
 
 
 def _checked_pairs(
@@ -236,8 +259,9 @@ def _checked_pairs(
                 "is proven by value only for an equal interface",
             )
             continue
-        if _version_dates(old_rules[old], old) != _version_dates(
-            new_rules[path][name], name
+        if not content._same(
+            _version_frame(old_rules[old], old),
+            _version_frame(new_rules[path][name], name),
         ):
             bad(
                 old,
@@ -253,7 +277,12 @@ def _checked_pairs(
 
 
 def _cases(raw: bytes, path: str) -> list[dict]:
-    payload = content._load(raw, path, CHECK_SPLIT_VALUE_PROOF)
+    import yaml
+
+    # Refuses a repeated key and a document that is too deep or too large.
+    content._load(raw, path, CHECK_SPLIT_VALUE_PROOF)
+    # The values as the test executor reads them (``yaml.safe_load``).
+    payload = yaml.safe_load(raw.decode("utf-8"))
     cases = payload.get("cases") if isinstance(payload, Mapping) else payload
     if (
         not isinstance(cases, list)
@@ -381,6 +410,8 @@ def value_plan(
             if symbol == ref:
                 if names_old(ref):
                     refuse(f"the input {ref} names the replaced module in another form")
+                if "#" not in ref:
+                    refuse(f"the input {ref} names no module")
                 for path in own:
                     own[path].append((ref, value))
                 continue
@@ -392,9 +423,12 @@ def value_plan(
             )
             if not homes:
                 refuse(f"the input {name} is declared and read by no new module")
-            for path in homes:
-                if path in own:
-                    own[path].append((f"{content.target_of(path)}#input.{name}", value))
+            # Each translated case of the old case sets the input at each of
+            # its homes: a module reads an input of a module that it imports.
+            for path in own:
+                own[path] += [
+                    (f"{content.target_of(home)}#input.{name}", value) for home in homes
+                ]
         for path in sorted(by_module):
             item: dict = {"name": case_name}
             if "period" in case:
@@ -404,6 +438,11 @@ def value_plan(
             item["output"] = by_module[path]
             translated.setdefault(path, []).append(item)
     readers = _readers(old_rules)
+    # A rule name is stated by one new module, so the new rules read each
+    # other by name across the new modules.
+    new_readers = _readers(
+        {name: item for rules in new_rules.values() for name, item in rules.items()}
+    )
     witnesses: dict[str, tuple[str, tuple[str, ...]]] = {}
     issues: list[ValidationIssue] = []
     for old in sorted(declared):
@@ -414,7 +453,10 @@ def value_plan(
             {
                 case_name
                 for reader, case_names in asserted.items()
+                # On both sides: the asserted old rule reads the old rule,
+                # and its successor reads the new rule of the pair.
                 if old in readers.get(reader, ())
+                and declared[old][1] in new_readers.get(successor[reader][1], ())
                 for case_name in case_names
             }
         )
@@ -425,7 +467,8 @@ def value_plan(
             _split_content_issue(
                 CHECK_SPLIT_VALUE_PROOF,
                 f"the declared pair of {old} has no witness: no case of {companion} "
-                "asserts it or a rule that reads it",
+                "asserts it, or a rule that reads it and whose successor reads the "
+                "new rule",
                 module=replaced,
                 rule=old,
             )
@@ -442,16 +485,42 @@ def value_plan(
             for path in sorted(translated)
         },
         witnesses=witnesses,
+        sources={
+            path: content._sha256(raw)
+            for path, raw in sorted(
+                {replaced: old_raw, companion: old_test_raw, **new}.items()
+            )
+        },
     )
+
+
+def _finite(node: object) -> bool:
+    todo = [node]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, Mapping):
+            todo += [*item, *item.values()]
+        elif isinstance(item, (list, tuple)):
+            todo += item
+        elif isinstance(item, float) and not math.isfinite(item):
+            return False
+    return True
 
 
 def _dump(cases: list[dict], path: str) -> bytes:
     import yaml
 
-    raw = yaml.safe_dump(
-        cases, sort_keys=False, allow_unicode=True, default_flow_style=False
-    ).encode("utf-8")
-    if not content._same(content._load(raw, path, CHECK_SPLIT_VALUE_PROOF), cases):
+    try:
+        raw = yaml.safe_dump(
+            cases, sort_keys=False, allow_unicode=True, default_flow_style=False
+        ).encode("utf-8")
+        # Read back as the test executor reads it. A value that is not a
+        # finite number has no equal.
+        same = yaml.safe_load(raw.decode("utf-8")) == cases and _finite(cases)
+    except (yaml.YAMLError, RecursionError, UnicodeError) as exc:
+        same = False
+        raw = repr(exc).encode("utf-8")
+    if not same:
         _refuse(
             CHECK_SPLIT_VALUE_PROOF,
             f"the translated cases of {path} do not read back equal",
@@ -641,6 +710,10 @@ def value_proof_record(
         "importers": {
             path: {
                 "cases": len(importer_outcomes[path]["base"]["cases"]),
+                "passing": sum(
+                    result == "pass"
+                    for result in importer_outcomes[path]["base"]["cases"].values()
+                ),
                 "unwitnessed": sorted(
                     name
                     for name, result in importer_outcomes[path]["base"]["cases"].items()
@@ -662,4 +735,5 @@ def value_proof_record(
         ],
         "replaced": plan.move_map.replaced,
         "schema": VALUE_PROOF_SCHEMA,
+        "sources": dict(plan.sources),
     }
