@@ -8,10 +8,11 @@ eval's positional occurrence count no longer demand a named scalar for:
 * the entries of the first line when shape 2 does not read them (a title with
   a dash that stands alone, a parenthesised initialism, or one digit after
   `Step` or `Process`; a three-digit family; lost blanks around the dash);
-* a heading with the manual's dated revision stamp whose number is in the
-  page's family, without an outline entry of the same title;
+* a heading with the manual's dated revision stamp on its own line, whose
+  number is in the page's family, when the first line names the section one
+  level above it (or names the heading itself, with the same title);
 * a whole line that repeats an entry or a stamped heading;
-* the end of a section range, `<PROG> <N> - <M>`.
+* the end of a section range of the page's own family, `<PROG> <N> - <M>`.
 
 Each released fixture removes exactly the named occurrences from main's
 occurrence view; every other fixture leaves main's view unchanged, occurrence
@@ -43,6 +44,18 @@ NON_US = "uk/manual/agency/food-manual/page-12"
 PREFIX = "[complete-source-unit:numeric-recall] Authoritative corpus numeric value "
 
 PAGE = "ABC CERTIFICATION MANUAL – SECTION 5000 5100 Counted Things 5110 Farm Loans\n\n"
+# A first line that only shape 8 reads (a dash that stands alone in a title).
+DASH_PAGE = (
+    "ABC CERTIFICATION MANUAL – SECTION 5000 5100 Counted Things – Summary "
+    "5110 Farm Loans\n\n"
+)
+HUNDREDS_PAGE = (
+    "ABC CERTIFICATION MANUAL – SECTIONS 100 TO 900 100 General Rules – Summary "
+    "110 County Offices\n\n"
+)
+OTHER_SECTION_PAGE = (
+    "ABC CERTIFICATION MANUAL – SECTION 4000 4100 Counted Things 4110 Farm Loans\n\n"
+)
 BODY = "The household reports the loan to the county office.\n\n"
 SHAPE_8 = (
     "section-page-header-entry",
@@ -148,24 +161,25 @@ RELEASED = [
     pytest.param(
         PAGE + BODY + "5120 Crop Loans ABC Manual 03/01/05 A crop loan is a loan.",
         {"section-page-stamped-heading": ["5120"]},
-        id="stamped-heading-in-the-family-without-an-outline-entry",
+        id="stamped-heading-under-an-entry-of-the-first-line",
     ),
     pytest.param(
-        PAGE + "The office keeps the record. 5120.1 Crop Loans ABC Manual "
-        "03/01/05 A crop loan is a loan.",
-        {"section-page-stamped-heading": ["5120.1"]},
-        id="stamped-heading-with-a-point-number-after-a-sentence",
+        PAGE + BODY + "5110.1 Seed Loans ABC Manual 03/01/05 A seed loan is a loan.",
+        {"section-page-stamped-heading": ["5110.1"]},
+        id="stamped-heading-with-a-point-number-under-its-whole-number",
     ),
     pytest.param(
-        PAGE + BODY + "5120 Crop Loans\n\nABC MANUAL 03/01/2005\n\nA crop loan.",
+        PAGE + BODY + "5120 Crop Loans ABC MANUAL 03/01/2005 A crop loan.",
         {"section-page-stamped-heading": ["5120"]},
-        id="stamp-in-capitals-on-its-own-line",
+        id="stamp-in-capitals-with-a-four-digit-year",
     ),
     pytest.param(
-        "ABC CERTIFICATION MANUAL – SECTION 5000\n\n5120 Crop Loans ABC Manual "
-        "03/01/05 A crop loan is a loan.",
-        {"section-page-stamped-heading": ["5120"]},
-        id="stamped-heading-on-a-page-without-entries",
+        DASH_PAGE + BODY + "5110 Farm Loans ABC Manual 03/01/05 A farm loan.",
+        {
+            "section-page-header-entry": ["5100", "5110"],
+            "section-page-stamped-heading": ["5110"],
+        },
+        id="stamped-heading-that-the-first-line-names",
     ),
     pytest.param(
         "ABC CERTIFICATION MANUAL – SECTION 5000 5100 Counted Things – Summary\n\n"
@@ -196,13 +210,62 @@ RELEASED = [
     ),
     pytest.param(
         "ABCCERTIFICATION MANUAL –SECTION 5000 5100 Counted Things\n\n"
-        "5120 Crop Loans ABC Manual 03/01/05 See ABC 5410-5580.",
+        "5120 Crop Loans ABC Manual 03/01/05 The certification office keeps the "
+        "record. See ABC 5410-5580.",
         {
             "section-page-header-entry": ["5100"],
             "section-page-stamped-heading": ["5120"],
             "section-page-reference-range": ["5580"],
         },
-        id="program-of-a-glued-manual-name-proven-by-a-stamp",
+        id="program-of-a-glued-manual-name-that-the-page-completes",
+    ),
+    pytest.param(
+        HUNDREDS_PAGE + "The office follows ABC 100 - 199 in every county.",
+        {
+            "section-page-header-entry": ["100", "110"],
+            "section-page-reference-range": ["199"],
+        },
+        id="three-digit-range-in-the-family-of-a-section-range-page",
+    ),
+    # The first line is read; the number after it has no proof and is kept.
+    pytest.param(
+        "ABC CERTIFICATION MANUAL – SECTION 5000 5100 Counted Things – 5110 Farm "
+        "Loans\n\n" + BODY,
+        {"section-page-header-entry": ["5100"]},
+        id="entry-number-after-a-dash-is-kept",
+    ),
+    pytest.param(
+        "ABCCERTIFICATION MANUAL –SECTION 5000 5100 Counted Things\n\n"
+        "5120 Crop Loans ABC Manual 03/01/05 See ABC 5410-5580.",
+        {"section-page-header-entry": ["5100"]},
+        id="glued-manual-name-that-the-page-does-not-complete",
+    ),
+    pytest.param(
+        "ABCCERTIFICATION MANUAL –SECTION 5000 5100 Counted Things\n\n"
+        "5120 Crop Loans AB Manual 03/01/05 The certification office keeps the "
+        "record. See AB 5410-5580.",
+        {"section-page-header-entry": ["5100"]},
+        id="glued-manual-name-with-a-shorter-program",
+    ),
+    pytest.param(
+        DASH_PAGE + "See the table. 5750 Elderly Households ABC Manual 10/01/24",
+        {"section-page-header-entry": ["5100", "5110"]},
+        id="heading-after-a-sentence-that-the-first-line-does-not-name",
+    ),
+    pytest.param(
+        HUNDREDS_PAGE + "198 Standard Deduction ABC Manual 10/01/23",
+        {"section-page-header-entry": ["100", "110"]},
+        id="three-digit-heading-under-no-entry",
+    ),
+    pytest.param(
+        HUNDREDS_PAGE + "The household gets ABC 5410-5580 each month.",
+        {"section-page-header-entry": ["100", "110"]},
+        id="range-outside-the-family-of-a-section-range-page",
+    ),
+    pytest.param(
+        HUNDREDS_PAGE + "The exclusions in ABC 410-580 apply to every member.",
+        {"section-page-header-entry": ["100", "110"]},
+        id="three-digit-range-across-two-hundreds",
     ),
 ]
 
@@ -224,6 +287,66 @@ def test_part_releases_exactly_its_numbers(source, shapes, monkeypatch):
 # --- Kept: no proof of a section role ----------------------------------------
 
 KEPT = [
+    pytest.param(
+        PAGE + BODY + "The office pays $\n5120 Crop Loans ABC Manual 03/01/05",
+        id="stamped-heading-on-the-line-after-a-currency-sign",
+    ),
+    pytest.param(
+        PAGE + BODY + "5120 Crop Loans\n\nABC MANUAL 03/01/2005\n\nA crop loan.",
+        id="stamp-on-a-later-line",
+    ),
+    pytest.param(
+        PAGE + BODY + "5600 Households Of Five\nABC Manual 10/01/24",
+        id="stamp-on-the-next-line",
+    ),
+    pytest.param(
+        "ABC CERTIFICATION MANUAL – SECTION 5000\n\n5120 Crop Loans ABC Manual "
+        "03/01/05 A crop loan is a loan.",
+        id="stamped-heading-on-a-page-without-entries",
+    ),
+    pytest.param(
+        PAGE + BODY + "5500 Resource Standard ABC Manual 10/01/24",
+        id="stamped-heading-under-no-entry-of-the-first-line",
+    ),
+    pytest.param(
+        PAGE + BODY + "5200 Resource Standard ABC Manual 10/01/24",
+        id="stamped-heading-beside-an-entry-not-under-it",
+    ),
+    pytest.param(
+        PAGE + "See the table. 5120 Crop Loans ABC Manual 10/01/24",
+        id="stamped-heading-under-an-entry-after-a-sentence",
+    ),
+    pytest.param(
+        PAGE + "See the table. 5750 Elderly Households ABC Manual 10/01/24",
+        id="stamped-heading-under-no-entry-after-a-sentence",
+    ),
+    pytest.param(
+        "ABC CERTIFICATION MANUAL – SECTION 2000 2000 Income 2100 Earned Income\n\n"
+        + BODY
+        + "2025 Income Standards ABC Manual 10/01/25",
+        id="stamped-heading-two-levels-under-an-entry",
+    ),
+    pytest.param(
+        PAGE + BODY + "5130 Crop Loans AB Manual 03/01/05",
+        id="stamp-of-a-program-that-only-opens-the-manual-name",
+    ),
+    pytest.param(
+        PAGE + "5130 Crop Loans AB Manual 03/01/05\n\n"
+        "The exclusions in AB 5410-5580 apply to every member.",
+        id="range-of-a-program-that-only-opens-the-manual-name",
+    ),
+    pytest.param(
+        PAGE + "The office pays ABC 541-5800 here.",
+        id="range-from-a-number-outside-the-family",
+    ),
+    pytest.param(
+        OTHER_SECTION_PAGE + "The household gets ABC 5410-5580 each month.",
+        id="range-of-another-section",
+    ),
+    pytest.param(
+        PAGE + "The household gets ABC 100 - 199 monthly.",
+        id="three-digit-range-on-a-four-digit-section-page",
+    ),
     pytest.param(
         PAGE + BODY + "6120 Crop Loans ABC Manual 03/01/05 A crop loan is a loan.",
         id="stamped-heading-outside-the-family",
@@ -315,7 +438,7 @@ KEPT = [
     ),
     pytest.param(
         PAGE + "The exclusions in ABC 410-580 apply to every member.",
-        id="three-digit-range-across-two-hundreds",
+        id="three-digit-range-across-two-hundreds-on-a-four-digit-section-page",
     ),
     pytest.param(
         PAGE + "The exclusions in ABC 5410-55800 apply to every member.",
@@ -419,6 +542,37 @@ def test_known_bad_values_are_still_demanded():
     assert 5120.0 in _typed_recall(
         PAGE + BODY + "The office pays 5120 Crop Loans ABC Manual 03/01/05 here.", M
     )
+    assert 5120.0 in _typed_recall(
+        PAGE + BODY + "The office pays $\n5120 Crop Loans ABC Manual 03/01/05", M
+    )
+    assert 5500.0 in _typed_recall(
+        PAGE + BODY + "5500 Resource Standard ABC Manual 10/01/24", M
+    )
+    assert 5130.0 in _typed_recall(
+        PAGE + BODY + "5130 Crop Loans AB Manual 03/01/05", M
+    )
+    assert 5800.0 in _typed_recall(PAGE + "The office pays ABC 541-5800 here.", M)
+    assert 5580.0 in _typed_recall(
+        OTHER_SECTION_PAGE + "The household gets ABC 5410-5580 each month.", M
+    )
+
+
+def test_heading_that_the_first_line_names_is_kept_after_a_sentence(monkeypatch):
+    """The entries of the first line are released; the same number in a
+    heading after sentence text on its line is not."""
+
+    source = (
+        DASH_PAGE + "The office keeps the record. 5110 Farm Loans ABC Manual "
+        "03/01/05 A farm loan is a loan."
+    )
+    assert _shape_8(source, M) == {"section-page-header-entry": ["5100", "5110"]}
+    before, _typed = _without_shape_8(monkeypatch, source, M)
+    removed = before - _occurrences(source, M)
+    assert sorted(start for (start, _end, _value) in removed) == [
+        DASH_PAGE.index("5100"),
+        DASH_PAGE.index("5110"),
+    ]
+    assert 5110.0 in _typed_recall(source, M)
 
 
 @pytest.mark.parametrize("citation", [REGULATION, NON_US])
@@ -459,6 +613,18 @@ def test_a_page_that_shape_2_reads_gets_no_second_entry_reading():
         ).items()
     }
     assert shapes == {"section-running-header": ["5100", "5110"]}
+
+
+def test_section_one_level_above():
+    assert sc._us_manual_page_is_under_entry("5411", {"5410"})
+    assert sc._us_manual_page_is_under_entry("5410", {"5400"})
+    assert sc._us_manual_page_is_under_entry("5400", {"5000"})
+    assert sc._us_manual_page_is_under_entry("981.1", {"981"})
+    assert sc._us_manual_page_is_under_entry("231", {"230"})
+    assert not sc._us_manual_page_is_under_entry("5411", {"5400", "5000", "5412"})
+    assert not sc._us_manual_page_is_under_entry("981.1", {"980"})
+    assert not sc._us_manual_page_is_under_entry("5000", {"5000", "5100"})
+    assert not sc._us_manual_page_is_under_entry("198", {"100", "110"})
 
 
 def test_family_of_the_page():
