@@ -2,7 +2,7 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 71,
+  "cases": 72,
   "clean": 20,
   "issues": 2755,
   "rules": {
@@ -10,11 +10,11 @@
    "complete-source-unit:deferral": 186,
    "complete-source-unit:effective-date": 1,
    "complete-source-unit:formula-output": 791,
-   "complete-source-unit:numeric-recall": 418,
+   "complete-source-unit:numeric-recall": 417,
    "complete-source-unit:schedule-n-evidence": 19,
    "complete-source-unit:structure": 1188,
    "complete-source-unit:t1170-evidence": 28,
-   "complete-source-unit:tests": 122
+   "complete-source-unit:tests": 123
   },
   "advisory": 14
  },
@@ -35,9 +35,9 @@
   "34231167091": {
    "citation": "us/guidance/usda/fns/snap-fy2026-cola/page-1",
    "control": false,
-   "issues": 70,
+   "issues": 69,
    "rules": {
-    "complete-source-unit:numeric-recall": 64,
+    "complete-source-unit:numeric-recall": 63,
     "complete-source-unit:tests": 6
    },
    "error": null,
@@ -67,10 +67,9 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 1995 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2010 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2019 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2026 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2031 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2095 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 218 has no named scalar representation. `module.summary` is not consulted. First source location of 218: character (code point) offsets 838:841 in source.txt, us/guidance/usda/fns/snap-fy2026-cola/page-1 [source unit]: `... $2,314 $2,950 $3,591 $2,637 $3,040 $2,300 Each Additional Member $218 $282 $360 $438 $322 $371 $281 Food and Nutrition Service, Braddock ...`. All 64 values of this source without a named scalar, grouped by source branch, with character (code point) offsets in source.txt. Represent each of the 64 listed first in this attempt with a named scalar whose proof excerpt is copied verbatim from `source.txt`, or precisely defer the branch that states it. Displayed text is only a bounded locator. In us/guidance/usda/fns/snap-fy2026-cola/page-1 [source unit]: 2026 at 66:70: `Supplemental Nutrition Assistance Program (SNAP) Fiscal Year (FY) 2026 Maximum Allotments and Deductions The following tables provide ...`; 298, 385, 491, 598, 439, 506, 383, 546, 707, 901, 1097, 806, 929, 703, 785, 1015, 1295, 1576, 1157, 1334, 1009, 994, 1285, 1639, 1995, 1465, 1689, 1278, 1183, 1529, 1950, 2374, 1743, 2010, 1521, 1421, 1838, 2344, 2853, 2095 at 439:697: `... Alaska (Rural 1) Alaska (Rural 2) Guam Hawaii Virgin Islands 1 $298 $385 $491 $598 $439 $506 $383 2 $546 $707 $901 $1,097 $806 $929 $703 3 $785 $1,015 $1,295 $1,576 $1,157 $1,334 $1,009 4 $994 $1,285 $1,639 $1,995 $1,465 $1,689 $1,278 5 $1,183 $1,529 $1,950 $2,374 $1,743 $2,010 $1,521 6 $1,421 $1,838 $2,344 $2,853 $2,095 $2,415 $1,827 7 $1,571 $2,031 $2,590 $3,152 $2,315 $2,668 $2,019 ...`; 2415, 1827, 1571, 2031, 2590, 3152, 2315, 2668, 2019, 1789, 2314, 2950, 3591, 2637, 3040, 2300, 218, 282, 360, 438, 322, 371, 281 at 699:871: `... $2,374 $1,743 $2,010 $1,521 6 $1,421 $1,838 $2,344 $2,853 $2,095 $2,415 $1,827 7 $1,571 $2,031 $2,590 $3,152 $2,315 $2,668 $2,019 8 $1,789 $2,314 $2,950 $3,591 $2,637 $3,040 $2,300 Each Additional Member $218 $282 $360 $438 $322 $371 $281 Food and Nutrition Service, Braddock Metro Center, 1320 Braddock ...`;",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 218 has no named scalar representation. `module.summary` is not consulted. First source location of 218: character (code point) offsets 838:841 in source.txt, us/guidance/usda/fns/snap-fy2026-cola/page-1 [source unit]: `... $2,314 $2,950 $3,591 $2,637 $3,040 $2,300 Each Additional Member $218 $282 $360 $438 $322 $371 $281 Food and Nutrition Service, Braddock ...`. All 63 values of this source without a named scalar, grouped by source branch, with character (code point) offsets in source.txt. Represent each of the 63 listed first in this attempt with a named scalar whose proof excerpt is copied verbatim from `source.txt`, or precisely defer the branch that states it. Displayed text is only a bounded locator. In us/guidance/usda/fns/snap-fy2026-cola/page-1 [source unit]: 298, 385, 491, 598, 439, 506, 383, 546, 707, 901, 1097, 806, 929, 703, 785, 1015, 1295, 1576, 1157, 1334, 1009, 994, 1285, 1639, 1995, 1465, 1689, 1278, 1183, 1529, 1950, 2374, 1743, 2010, 1521, 1421, 1838, 2344, 2853, 2095 at 439:697: `... Alaska (Rural 1) Alaska (Rural 2) Guam Hawaii Virgin Islands 1 $298 $385 $491 $598 $439 $506 $383 2 $546 $707 $901 $1,097 $806 $929 $703 3 $785 $1,015 $1,295 $1,576 $1,157 $1,334 $1,009 4 $994 $1,285 $1,639 $1,995 $1,465 $1,689 $1,278 5 $1,183 $1,529 $1,950 $2,374 $1,743 $2,010 $1,521 6 $1,421 $1,838 $2,344 $2,853 $2,095 $2,415 $1,827 7 $1,571 $2,031 $2,590 $3,152 $2,315 $2,668 $2,019 ...`; 2415, 1827, 1571, 2031, 2590, 3152, 2315, 2668, 2019, 1789, 2314, 2950, 3591, 2637, 3040, 2300, 218, 282, 360, 438, 322, 371, 281 at 699:871: `... $2,374 $1,743 $2,010 $1,521 6 $1,421 $1,838 $2,344 $2,853 $2,095 $2,415 $1,827 7 $1,571 $2,031 $2,590 $3,152 $2,315 $2,668 $2,019 8 $1,789 $2,314 $2,950 $3,591 $2,637 $3,040 $2,300 Each Additional Member $218 $282 $360 $438 $322 $371 $281 Food and Nutrition Service, Braddock Metro Center, 1320 Braddock ...`;",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2300 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2314 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2315 has no named scalar representation. `module.summary` is not consulted.",
@@ -3613,6 +3612,18 @@
    "rules": {},
    "error": null,
    "findings": []
+  },
+  "local-usda-snap-fy2026-income-standards-year-label-20261217": {
+   "citation": "us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1",
+   "control": false,
+   "issues": 1,
+   "rules": {
+    "complete-source-unit:tests": 1
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 3 at us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1 [source unit]. Exact source computation (characters 393:1136): `Table 1: Net Monthly Income Limit (100% of Federal Poverty Level) Household Size 48 States, District of Columbia, Guam, Virgin Islands Alaska Hawaii 1 $1,305 $1,630 $1,500 2 $1,763 $2,203 $2,027 3 $2,221 $2,776 $2,555 4 $2,680 $3,350 $3 ... 5,100 $4,692 6 $4,675 $5,845 $5,378 7 $5,271 $6,590 $6,064 8 $5,867 $7,336 $6,750 Each Additional Member $596 $746 $686`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2025-10-01, 2026-09-01. The best-effort dependency-corroboration diagnostic scan was capped at 32 rules and 8 cases per rule; additional missing dependency assertions may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number."
+   ]
   }
  }
 }

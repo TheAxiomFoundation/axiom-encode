@@ -8988,6 +8988,15 @@ _TEMPORAL_YEAR_CUE_PATTERN = re.compile(
     rf"{_TEMPORAL_YEAR_BODY}{_TEMPORAL_YEAR_END})*)",
     re.IGNORECASE,
 )
+# A year label that introduces its own initialism before the year: `Fiscal
+# Year (FY) 2026`, `Tax Year (TY) 2025`. The two capitals in the parentheses
+# must be the initials of the qualifier and of `Year`; any other parenthetical
+# (`(a)`, `(XY)`, `(2)`, an amount) leaves the number to the other rules.
+_TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN = re.compile(
+    rf"(?<![\w-])(?P<qualifier>[A-Za-z]+)[ \t]+(?P<noun>[Yy]ears?)[ \t]+"
+    rf"\((?P<initialism>[A-Z]{{2}})\)[ \t]+"
+    rf"(?P<year>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}"
+)
 _TEMPORAL_YEAR_RANGE_PATTERN = re.compile(
     rf"(?<!\w)(?P<start>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}\s*"
     rf"(?:bis(?:\s+(?:einschließlich|einschl\.?))?|to|through|thru|"
@@ -17579,6 +17588,10 @@ def _temporal_numeric_component_spans(
                 match.group("years")
             )
         )
+    for match in _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text):
+        initials = match["qualifier"][0].upper() + match["noun"][0].upper()
+        if match["initialism"] == initials:
+            spans.add(match.span("year"))
     spans.update(span for span, _value in _iter_hebrew_gregorian_month_matches(text))
     return tuple(sorted(spans))
 
