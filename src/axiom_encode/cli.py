@@ -27686,7 +27686,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     repo_path, migration, local_release
                 ) as static_findings:
                     finding_changes = require_retired_source_metadata_no_new_finding(
-                        migration, findings=static_findings
+                        migration,
+                        findings=static_findings,
+                        source_text=release_text,
                     )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             raise SystemExit(

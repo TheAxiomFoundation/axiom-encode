@@ -11384,11 +11384,54 @@ class _NumericEvidenceItem:
     text: str
 
 
+# The status of the ``upstream_source_check`` record that the retired source
+# metadata migration writes for a module whose plural citation list it removed
+# (``retired_source_metadata.PLURAL_HISTORY_STATUS``; a test pins the two).
+PLURAL_CITATION_HISTORY_STATUS: Final = "plural_citation_history"
+
+
+def plural_history_unit_paths(payload: Any) -> frozenset[str]:
+    """Return the units that a migrated plural module lists.
+
+    A module that listed several units (pages of one document, for example)
+    is migrated to one ``corpus_citation_path``; every listed unit, the
+    primary included, stays in ``upstream_source_check.checked_paths`` under
+    the status ``plural_citation_history``. Only that exact record shape
+    counts: a mapping with that status and a list of nonempty strings, beside
+    one singular citation and no plural list. Every other module gives the
+    empty set.
+    """
+
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    if not isinstance(verification, dict):
+        return frozenset()
+    record = verification.get("upstream_source_check")
+    primary = verification.get("corpus_citation_path")
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+        or not isinstance(primary, str)
+        or not primary
+        or "corpus_citation_paths" in verification
+    ):
+        return frozenset()
+    listed = record.get("checked_paths")
+    if not isinstance(listed, list) or not all(
+        isinstance(path, str) and path and path == path.strip() for path in listed
+    ):
+        return frozenset()
+    return frozenset(listed)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
+    listed_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11401,6 +11444,15 @@ def _rule_atom_numeric_evidence_items_by_path(
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
+
+    ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
+    that a migrated plural module lists beside its primary. An atom that cites
+    one of them gets the resolved text of that unit as one more evidence item
+    for its own path, also when it carries table cells or an excerpt. That is
+    what the module source gives an atom that cites the primary: the number
+    must be in the text of the unit that the rule's own atom cites. No other
+    listed unit is read for that path, and an atom that cites a unit outside
+    the list gets nothing from this rule.
     """
     by_path: dict[str, list[_NumericEvidenceItem]] = {}
     cited_by_path: dict[str, list[tuple[str, str]]] = {}
@@ -11475,6 +11527,8 @@ def _rule_atom_numeric_evidence_items_by_path(
             cited_by_path.setdefault(path, []).append(
                 (citation_path, citation_identity or citation_path)
             )
+        if citation_path in listed_unit_paths and resolved_text:
+            fragments.append(_NumericEvidenceItem(citation_identity, resolved_text))
     evidence: dict[str, tuple[_NumericEvidenceItem, ...]] = {}
     for path, fragments in by_path.items():
         if fragments:
@@ -19867,11 +19921,13 @@ def evaluate_numeric_grounding_values_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20017,11 +20073,13 @@ def find_ungrounded_numeric_issues_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]

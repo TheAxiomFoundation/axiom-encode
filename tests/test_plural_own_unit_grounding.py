@@ -1,0 +1,593 @@
+"""A number of a migrated plural module is checked against its own unit.
+
+Owner decision of 2026-12-17. A module that listed several units (two pages
+of one table document, for example) is migrated in place to one primary
+citation; the other units stay listed in
+``upstream_source_check.checked_paths`` under ``plural_citation_history``.
+For such a module only, the numeric grounding check gives the proof atom at a
+number's own path the text of the unit that the atom cites, when the module
+lists that unit. Nothing else changes: these tests pin both sides.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from axiom_encode import retired_source_metadata as migration_rules
+from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness.validator_pipeline import (
+    PLURAL_CITATION_HISTORY_STATUS,
+    evaluate_numeric_grounding_values_scoped,
+    find_ungrounded_numeric_issues_scoped,
+    plural_history_unit_paths,
+)
+from axiom_encode.retired_source_metadata import (
+    PLAN_SCHEMA_V3,
+    RETIRED_LAYOUT_FINDINGS,
+    RetiredSourceMetadataError,
+    build_migration,
+    load_plan_bytes,
+    own_unit_grounded_numbers,
+    require_no_new_finding,
+    require_no_new_numeric_finding,
+)
+
+PAGE_1 = "us/guidance/usda/fns/example-standards/page-1"
+PAGE_2 = "us/guidance/usda/fns/example-standards/page-2"
+OUTSIDE = "us/guidance/usda/fns/another-memo/page-1"
+MODULE = "us/policies/usda/snap/example/standards.yaml"
+TEXTS = {
+    PAGE_1: "Net Monthly Income Limit: 1 person $1,305; 2 persons $1,763.",
+    PAGE_2: "Gross Monthly Income Limit: 1 person $2,152; 2 persons $2,909.",
+    OUTSIDE: "The older memo states $2,152 and $2,909 and $1,305 and $1,763.",
+}
+
+
+def finding(number: int) -> str:
+    return (
+        f"Ungrounded generated numeric literal: {number} does not appear as a "
+        "substantive numeric value in the source text."
+    )
+
+
+def table_rule(name: str, cited: str | None, first: int, second: int) -> str:
+    atom = (
+        ""
+        if cited is None
+        else (
+            "    metadata:\n      proof:\n        atoms:\n"
+            "          - path: versions[0].values\n"
+            "            kind: parameter_table\n"
+            "            source:\n"
+            f"              corpus_citation_path: {cited}\n"
+            f"              value_key: {name}\n"
+            "              table:\n"
+            "                header: Monthly Income Limit\n"
+            "                row_key: household_size\n"
+            "                column_key: all_states\n"
+        )
+    )
+    return (
+        f"  - name: {name}\n    kind: parameter\n    dtype: Money\n"
+        "    indexed_by: household_size\n" + atom + "    versions:\n"
+        "      - effective_from: '2025-10-01'\n        values:\n"
+        f"          1: {first}\n          2: {second}\n"
+    )
+
+
+# A rule with no number whose atom cites the first page: the migration takes
+# the first listed path as the primary only when a rule cites it.
+ANCHOR = (
+    "  - name: household_is_large\n    kind: derived\n    entity: Household\n"
+    "    dtype: Boolean\n    period: Month\n"
+    "    metadata:\n      proof:\n        atoms:\n"
+    "          - path: versions[0].formula\n            source:\n"
+    f"              corpus_citation_path: {PAGE_1}\n"
+    "    versions:\n      - effective_from: '2025-10-01'\n"
+    "        formula: household_size > household_size_limit\n"
+)
+
+
+def rules(second_cites: str | None = PAGE_2, first_cites: str | None = PAGE_1) -> str:
+    return (
+        "rules:\n"
+        + table_rule("net_table", first_cites, 1305, 1763)
+        + table_rule("gross_table", second_cites, 2152, 2909)
+        + ANCHOR
+    )
+
+
+def history(*paths: str, status: str = PLURAL_CITATION_HISTORY_STATUS) -> str:
+    return (
+        f"    corpus_citation_path: {PAGE_1}\n"
+        "    upstream_source_check:\n"
+        f"      status: {status}\n"
+        "      checked_paths:\n"
+        + "".join(f"      - {path}\n" for path in paths)
+        + "      rationale: The removed plural list named these paths.\n"
+    )
+
+
+def module(block: str, body: str | None = None) -> str:
+    return (
+        "format: rulespec/v1\nmodule:\n  summary: Example standards.\n"
+        "  source_verification:\n" + block + (rules() if body is None else body)
+    )
+
+
+MIGRATED = module(history(PAGE_1, PAGE_2))
+PLURAL = module(f"    corpus_citation_paths:\n      - {PAGE_1}\n      - {PAGE_2}\n")
+
+
+def issues(content: str, texts=TEXTS) -> list[str]:
+    """What ``validate`` reports: the primary is the module source."""
+
+    return find_ungrounded_numeric_issues_scoped(
+        content,
+        module_source_text=texts.get(PAGE_1),
+        module_citation_path=PAGE_1,
+        proof_source_texts=dict(texts),
+    )
+
+
+# ---- the rule ----
+
+
+def test_the_status_is_the_one_that_the_migration_writes():
+    assert PLURAL_CITATION_HISTORY_STATUS == migration_rules.PLURAL_HISTORY_STATUS
+
+
+def test_a_table_on_the_second_listed_unit_is_grounded_by_that_unit():
+    """The shape of the FY 2026 income eligibility standards module."""
+
+    assert plural_history_unit_paths(validator_pipeline.yaml.safe_load(MIGRATED)) == {
+        PAGE_1,
+        PAGE_2,
+    }
+    assert issues(MIGRATED) == []
+    # Without the listed unit the same module has the two findings.
+    assert issues(module(history(PAGE_1))) == [finding(2152), finding(2909)]
+
+
+def test_a_number_that_the_cited_unit_does_not_state_is_not_grounded():
+    """The rule cites page 1; only page 2 states the number."""
+
+    assert issues(module(history(PAGE_1, PAGE_2), rules(second_cites=PAGE_1))) == [
+        finding(2152),
+        finding(2909),
+    ]
+    # And a number that no unit states, in a rule that cites page 2.
+    texts = {**TEXTS, PAGE_2: "Gross Monthly Income Limit: 1 person $2,152."}
+    assert issues(MIGRATED, texts) == [finding(2909)]
+
+
+def test_a_rule_with_no_atom_is_not_grounded_by_a_listed_unit():
+    assert issues(module(history(PAGE_1, PAGE_2), rules(second_cites=None))) == [
+        finding(2152),
+        finding(2909),
+    ]
+
+
+def test_an_atom_that_cites_a_unit_outside_the_list_is_not_grounded():
+    """The outside unit states both numbers; the module does not list it."""
+
+    content = module(history(PAGE_1, PAGE_2), rules(second_cites=OUTSIDE))
+    assert issues(content) == [finding(2152), finding(2909)]
+    # Listed, it grounds them: the list is what admits the unit.
+    assert issues(module(history(PAGE_1, OUTSIDE), rules(second_cites=OUTSIDE))) == []
+
+
+@pytest.mark.parametrize("text", [None, ""], ids=["no-row", "empty"])
+def test_a_listed_unit_with_no_text_in_the_corpus_input_grounds_nothing(text):
+    assert issues(MIGRATED, {**TEXTS, PAGE_2: text}) == [
+        finding(2152),
+        finding(2909),
+    ]
+    without = {path: body for path, body in TEXTS.items() if path != PAGE_2}
+    assert issues(MIGRATED, without) == [finding(2152), finding(2909)]
+
+
+def test_a_listed_unit_is_numeric_evidence_when_the_primary_has_no_text():
+    """The module has evidence, so each number is judged, not the module."""
+
+    # No table cell of the fixture is in this text: the unit text is the
+    # only numeric evidence of the module.
+    texts = {PAGE_1: None, PAGE_2: "1 person $2,152; 2 persons $2,909."}
+    assert issues(MIGRATED, texts) == [finding(1305), finding(1763)]
+    # Without the listed unit nothing is evidence at all.
+    (only,) = issues(module(history(PAGE_1)), texts)
+    assert only.startswith("Numeric source required: ")
+
+
+def test_one_listed_unit_does_not_ground_the_rule_of_another():
+    """No fallback to "any listed unit": each atom reads its own unit only."""
+
+    swapped = module(
+        history(PAGE_1, PAGE_2), rules(second_cites=PAGE_1, first_cites=PAGE_2)
+    )
+    # The net table cites page 2 and is on page 1: the module source (the
+    # primary) still grounds it, as for every module. The gross table cites
+    # page 1 and is on page 2: nothing grounds it.
+    assert issues(swapped) == [finding(2152), finding(2909)]
+    decisions = evaluate_numeric_grounding_values_scoped(
+        swapped, module_source_text=None, proof_source_texts=dict(TEXTS)
+    )
+    assert [grounded for *_, grounded in decisions] == [False] * 4
+
+
+# ---- nothing changes for a module that the migration did not write ----
+
+NOT_MIGRATED = {
+    "no-record": module(f"    corpus_citation_path: {PAGE_1}\n"),
+    "another-status": module(
+        history(PAGE_1, PAGE_2, status="checked_higher_authority")
+    ),
+    "status-in-other-case": module(
+        history(PAGE_1, PAGE_2, status="Plural_Citation_History")
+    ),
+    "plural-list-still-there": module(
+        history(PAGE_1, PAGE_2)
+        + f"    corpus_citation_paths:\n      - {PAGE_1}\n      - {PAGE_2}\n"
+    ),
+    "no-singular-citation": module(
+        history(PAGE_1, PAGE_2).replace(f"    corpus_citation_path: {PAGE_1}\n", "")
+    ),
+    "paths-not-a-list": module(
+        history(PAGE_1).replace(f"      - {PAGE_1}\n", f"        a: {PAGE_2}\n")
+    ),
+    "a-path-that-is-no-string": module(
+        history(PAGE_1, PAGE_2).replace(f"      - {PAGE_2}\n", "      - 2\n")
+    ),
+    "record-is-a-list": module(
+        f"    corpus_citation_path: {PAGE_1}\n"
+        "    upstream_source_check:\n"
+        f"      - status: {PLURAL_CITATION_HISTORY_STATUS}\n"
+        f"      - {PAGE_2}\n"
+    ),
+    "record-on-the-module-not-the-verification": (
+        "format: rulespec/v1\nmodule:\n  summary: Example standards.\n"
+        "  upstream_source_check:\n"
+        f"    status: {PLURAL_CITATION_HISTORY_STATUS}\n"
+        f"    checked_paths:\n    - {PAGE_2}\n"
+        f"  source_verification:\n    corpus_citation_path: {PAGE_1}\n" + rules()
+    ),
+    "plural-base": PLURAL,
+}
+
+
+@pytest.mark.parametrize("name", sorted(NOT_MIGRATED))
+def test_a_module_that_is_not_a_migrated_plural_module_keeps_its_issues(
+    name, monkeypatch
+):
+    content = NOT_MIGRATED[name]
+    payload = validator_pipeline.yaml.safe_load(content)
+    assert plural_history_unit_paths(payload) == frozenset()
+    with_rule = issues(content)
+    decisions = evaluate_numeric_grounding_values_scoped(
+        content,
+        module_source_text=TEXTS[PAGE_1],
+        module_citation_path=PAGE_1,
+        proof_source_texts=dict(TEXTS),
+    )
+    # The same module under a validator with the rule taken out.
+    monkeypatch.setattr(
+        validator_pipeline, "plural_history_unit_paths", lambda _: frozenset()
+    )
+    assert issues(content) == with_rule
+    assert (
+        evaluate_numeric_grounding_values_scoped(
+            content,
+            module_source_text=TEXTS[PAGE_1],
+            module_citation_path=PAGE_1,
+            proof_source_texts=dict(TEXTS),
+        )
+        == decisions
+    )
+    # Each one still has the finding that the rule would remove.
+    assert finding(2152) in with_rule and finding(2909) in with_rule
+
+
+def test_the_rule_is_the_only_difference_for_a_migrated_module(monkeypatch):
+    """With the rule taken out, the migrated module is the single-source one."""
+
+    monkeypatch.setattr(
+        validator_pipeline, "plural_history_unit_paths", lambda _: frozenset()
+    )
+    assert issues(MIGRATED) == issues(NOT_MIGRATED["no-record"])
+    assert issues(MIGRATED) == [finding(2152), finding(2909)]
+
+
+def test_a_citation_only_atom_reads_its_unit_as_before():
+    """The fallback of an atom with no cells does not depend on the list."""
+
+    body = rules().replace(
+        "              value_key: gross_table\n"
+        "              table:\n"
+        "                header: Monthly Income Limit\n"
+        "                row_key: household_size\n"
+        "                column_key: all_states\n",
+        "",
+    )
+    assert body != rules()
+    assert issues(module(f"    corpus_citation_path: {PAGE_1}\n", body)) == []
+    assert issues(module(history(PAGE_1, PAGE_2), body)) == []
+
+
+# ---- the migration command ----
+
+BASE = "a" * 40
+TREE = "b" * 40
+
+
+def migration_of(content: str):
+    plan = load_plan_bytes(
+        json.dumps(
+            {"schema_version": PLAN_SCHEMA_V3, "base_commit": BASE, "modules": [MODULE]}
+        ).encode()
+    )
+    return build_migration(plan, base_tree=TREE, base_files={MODULE: content.encode()})
+
+
+def plural(body: str | None = None) -> str:
+    return module(
+        f"    corpus_citation_paths:\n      - {PAGE_1}\n      - {PAGE_2}\n", body
+    )
+
+
+def numeric_gate(content: str, texts=TEXTS) -> None:
+    require_no_new_numeric_finding(
+        migration_of(content),
+        base_files={MODULE: content.encode()},
+        source_text=texts.get,
+    )
+
+
+def untyped(message: str) -> dict:
+    return {
+        "message": message,
+        "check": None,
+        "subject": None,
+        "expected": None,
+        "mode": "blocking",
+        "suppressed": False,
+    }
+
+
+def static_findings(content: str, texts=TEXTS):
+    """What the engine-free CI stage reports for the numeric check.
+
+    On the base bytes the validator reads no text for a plural list; on the
+    migrated bytes it reads the primary. The two layout findings go too.
+    """
+
+    migration = migration_of(content)
+    (item,) = migration.files
+
+    def findings(path: str, side: str):
+        assert path == MODULE
+        if side == "before":
+            found = find_ungrounded_numeric_issues_scoped(
+                content, module_source_text=None, proof_source_texts=dict(texts)
+            )
+            return [untyped(RETIRED_LAYOUT_FINDINGS[0]), *map(untyped, found)]
+        return list(map(untyped, issues(item.after.decode(), texts)))
+
+    return migration, findings
+
+
+def test_the_migrated_bytes_carry_the_record_that_the_validator_reads():
+    (item,) = migration_of(plural()).files
+    payload = validator_pipeline.yaml.safe_load(item.after)
+    assert payload["module"]["source_verification"] == {
+        "corpus_citation_path": PAGE_1,
+        "upstream_source_check": {
+            "status": PLURAL_CITATION_HISTORY_STATUS,
+            "checked_paths": [PAGE_1, PAGE_2],
+            "rationale": migration_rules.PLURAL_HISTORY_RATIONALE,
+        },
+    }
+    assert plural_history_unit_paths(payload) == {PAGE_1, PAGE_2}
+
+
+def test_a_two_page_module_passes_both_gates_of_the_migration():
+    numeric_gate(plural())
+    migration, findings = static_findings(plural())
+    # The base has the four numbers as findings; the migrated module has none.
+    assert [f["message"] for f in findings(MODULE, "before")][1:] == [
+        finding(1305),
+        finding(1763),
+        finding(2152),
+        finding(2909),
+    ]
+    assert findings(MODULE, "after") == []
+    (report,) = require_no_new_finding(
+        migration, findings=findings, source_text=TEXTS.get
+    )
+    assert [
+        (gone["message"], gone["reason"]) for gone in report["removed_findings"]
+    ] == [
+        (RETIRED_LAYOUT_FINDINGS[0], "retired-layout"),
+        (finding(1305), "own-unit-grounding"),
+        (finding(1763), "own-unit-grounding"),
+        (finding(2152), "own-unit-grounding"),
+        (finding(2909), "own-unit-grounding"),
+    ]
+
+
+def test_without_the_release_text_no_numeric_finding_is_explained():
+    migration, findings = static_findings(plural())
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        require_no_new_finding(migration, findings=findings)
+    assert "0 gained, 4 gone that the retired layout does not explain" in str(
+        refusal.value
+    )
+
+
+def test_a_rule_that_cites_page_1_for_a_number_of_page_2_is_refused():
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        numeric_gate(plural(rules(second_cites=PAGE_1)))
+    message = str(refusal.value)
+    assert "2 numeric finding(s) appear" in message and "2152" in message
+    assert "needs a reviewed decision" in message
+
+
+def test_a_rule_with_no_atom_is_refused_on_either_page():
+    # A number of the second page: the numeric gate.
+    with pytest.raises(RetiredSourceMetadataError, match="2 numeric finding"):
+        numeric_gate(plural(rules(second_cites=None)))
+    # A number of the first page: the primary grounds it after the migration,
+    # so the finding goes; no atom cites a unit for it, so nothing explains it.
+    content = plural(rules(first_cites=None))
+    numeric_gate(content)
+    migration, findings = static_findings(content)
+    assert findings(MODULE, "after") == []
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        require_no_new_finding(migration, findings=findings, source_text=TEXTS.get)
+    assert (
+        f"{MODULE}: the migration changes the module's validator findings: "
+        "0 gained, 2 gone that the retired layout does not explain "
+        f"(checks: untyped; first: {finding(1305)})" in str(refusal.value)
+    )
+
+
+def test_a_rule_that_cites_a_unit_outside_the_list_is_not_explained():
+    """A citation-only atom on an outside unit: the validator reads that unit
+    for every module, before and after. The migration does not accept it as
+    the reason for a finding that goes."""
+
+    body = rules(first_cites=OUTSIDE).replace(
+        "              value_key: net_table\n"
+        "              table:\n"
+        "                header: Monthly Income Limit\n"
+        "                row_key: household_size\n"
+        "                column_key: all_states\n",
+        "",
+    )
+    assert body != rules(first_cites=OUTSIDE)
+    content = plural(body)
+    (item,) = migration_of(content).files
+    assert own_unit_grounded_numbers(
+        item.after, listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
+    ) == {"2152", "2909"}
+    # With table cells the outside unit grounds nothing, before or after: the
+    # finding stays, and the gross table is still explained by its own page.
+    content = plural(rules(first_cites=OUTSIDE))
+    (item,) = migration_of(content).files
+    assert own_unit_grounded_numbers(
+        item.after, listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
+    ) == {"2152", "2909"}
+    migration, findings = static_findings(content)
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        require_no_new_finding(migration, findings=findings, source_text=TEXTS.get)
+    assert "0 gained, 2 gone" in str(refusal.value)
+    assert finding(1305) in str(refusal.value)
+
+
+@pytest.mark.parametrize("text", [None, ""], ids=["no-row", "empty"])
+def test_a_listed_unit_that_the_release_does_not_hold_explains_nothing(text):
+    texts = {**TEXTS, PAGE_2: text}
+    (item,) = migration_of(plural()).files
+    assert own_unit_grounded_numbers(
+        item.after, listed_paths=[PAGE_1, PAGE_2], source_text=texts.get
+    ) == {"1305", "1763"}
+    # The numbers of the missing page are findings before and after: nothing
+    # is gained and nothing goes, and the module keeps its two findings.
+    numeric_gate(plural(), texts)
+    migration, findings = static_findings(plural(), texts)
+    assert [f["message"] for f in findings(MODULE, "after")] == [
+        finding(2152),
+        finding(2909),
+    ]
+    (report,) = require_no_new_finding(
+        migration, findings=findings, source_text=texts.get
+    )
+    assert [gone["reason"] for gone in report["removed_findings"]] == [
+        "retired-layout",
+        "own-unit-grounding",
+        "own-unit-grounding",
+    ]
+
+
+def test_a_number_written_twice_is_explained_only_when_both_places_are_grounded():
+    """Mutation: one grounded place must not explain the finding of the other."""
+
+    body = rules() + table_rule("copy_of_gross", None, 2152, 2909)
+    (item,) = migration_of(plural(body)).files
+    assert own_unit_grounded_numbers(
+        item.after, listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
+    ) == {"1305", "1763"}
+
+
+def test_only_the_listed_units_are_read_for_the_explanation():
+    read = []
+
+    def text(path):
+        read.append(path)
+        return TEXTS.get(path)
+
+    (item,) = migration_of(plural(rules(second_cites=OUTSIDE))).files
+    assert own_unit_grounded_numbers(
+        item.after, listed_paths=[PAGE_1, PAGE_2], source_text=text
+    ) == {"1305", "1763"}
+    assert read == [PAGE_1, PAGE_2]
+
+
+def test_the_explanation_names_a_number_as_the_validator_does():
+    """``0.20`` is ``0.20 (0.2)`` in the finding; the explanation must match."""
+
+    body = (
+        "rules:\n  - name: example_rate\n    kind: parameter\n    dtype: Rate\n"
+        "    metadata:\n      proof:\n        atoms:\n"
+        "          - path: versions[0].formula\n            source:\n"
+        f"              corpus_citation_path: {PAGE_1}\n"
+        "              table:\n                header: Rate\n"
+        "    versions:\n      - effective_from: '2025-01-01'\n"
+        "        formula: '0.20'\n"
+    )
+    texts = {PAGE_1: "The rate is 0.20 of the amount.", PAGE_2: "Nothing."}
+    content = plural(body)
+    migration, findings = static_findings(content, texts)
+    (gone,) = [f["message"] for f in findings(MODULE, "before")][1:]
+    assert gone.startswith("Ungrounded generated numeric literal: 0.20 (0.2) does")
+    (report,) = require_no_new_finding(
+        migration, findings=findings, source_text=texts.get
+    )
+    assert [r["reason"] for r in report["removed_findings"]] == [
+        "retired-layout",
+        "own-unit-grounding",
+    ]
+
+
+def test_a_finding_of_another_check_with_a_number_is_not_explained():
+    migration, findings = static_findings(plural())
+
+    def with_other(path, side):
+        found = findings(path, side)
+        if side == "before":
+            found.append(untyped("Numeric source required: 2152 has no source."))
+            found.append({**untyped(finding(2152)), "check": "proof:other/check"})
+        return found
+
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        require_no_new_finding(migration, findings=with_other, source_text=TEXTS.get)
+    assert "0 gained, 2 gone" in str(refusal.value)
+
+
+def test_a_module_whose_list_is_not_removed_gets_no_numeric_explanation():
+    """A values-only migration removes no plural list."""
+
+    content = module(
+        f"    corpus_citation_path: {PAGE_1}\n    values:\n      net_table:\n"
+        "        1: 1305\n        2: 1763\n"
+    )
+    migration = migration_of(content)
+    (record,) = migration.receipt["primaries"]
+    assert record.get("removed_corpus_citation_paths") is None
+
+    def findings(path, side):
+        return [untyped(finding(1305))] if side == "before" else []
+
+    with pytest.raises(RetiredSourceMetadataError, match="0 gained, 1 gone"):
+        require_no_new_finding(migration, findings=findings, source_text=TEXTS.get)
