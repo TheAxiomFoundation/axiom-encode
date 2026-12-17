@@ -1,3 +1,8 @@
+## 0.2.2452
+
+- Read import credit from the engine's top-level import list (to main; replaces #2361) (#2592)
+- Read no condition from an "if" that states none in the exception-pair check (#2586)
+
 ## 0.2.2451
 
 - Read no cue from text that states no condition in the exception-pair check (#2587)
