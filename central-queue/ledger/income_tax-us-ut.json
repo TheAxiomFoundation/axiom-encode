@@ -6,8 +6,8 @@
    "attempts": 0,
    "claimed_at": "2026-12-17T15:23:31Z",
    "encoder_version": "0.2.2453",
-   "heartbeat_at": "2026-12-17T15:23:31Z",
-   "lease_expires_at": "2026-12-17T15:53:31Z",
+   "heartbeat_at": "2026-12-17T15:23:39Z",
+   "lease_expires_at": "2026-12-17T15:53:39Z",
    "lease_id": "income_tax-us-ut:56c0e7c9e42040eeaa8f2b7aaf35c5e8",
    "lease_seconds": 1800,
    "owner": {
@@ -15,8 +15,8 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261217T152329Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-17T15:23:31Z"
+   "state": "encoding",
+   "updated_at": "2026-12-17T15:23:39Z"
   }
  }
 }
