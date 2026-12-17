@@ -2,19 +2,19 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 72,
+  "cases": 73,
   "clean": 21,
-  "issues": 2755,
+  "issues": 2760,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
-   "complete-source-unit:deferral": 186,
+   "complete-source-unit:deferral": 187,
    "complete-source-unit:effective-date": 1,
    "complete-source-unit:formula-output": 791,
-   "complete-source-unit:numeric-recall": 418,
+   "complete-source-unit:numeric-recall": 419,
    "complete-source-unit:schedule-n-evidence": 19,
-   "complete-source-unit:structure": 1188,
+   "complete-source-unit:structure": 1190,
    "complete-source-unit:t1170-evidence": 28,
-   "complete-source-unit:tests": 122
+   "complete-source-unit:tests": 123
   },
   "advisory": 14
  },
@@ -3621,6 +3621,25 @@
    "rules": {},
    "error": null,
    "findings": []
+  },
+  "local-ut-earned-income-credit-e551d1f4": {
+   "citation": "us-ut/statute/59-10-1044",
+   "control": false,
+   "issues": 5,
+   "rules": {
+    "complete-source-unit:deferral": 1,
+    "complete-source-unit:numeric-recall": 1,
+    "complete-source-unit:structure": 2,
+    "complete-source-unit:tests": 1
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies source branch (2) (`2`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.\nFor this rejected current-source branch, the literal canonical citation required in `reason` is `us-ut/statute/59-10-1044(2)` when the reason cites this branch itself (a repeal, a runtime gap, or a source-stated input); a reason naming an exact external missing dependency need not cite it. This parenthesized form is a text locator for `reason`, not a corpus citation path: every `corpus_citation_path` field that cites this unit stays `us-ut/statute/59-10-1044`.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2 has no named scalar representation. `module.summary` is not consulted. First source location of 2: character (code point) offsets 401:402 in source.txt, provision (1)(b)(i)(1) of us-ut/statute/59-10-1044: `(1)(b)(ii) earns income in Utah that is reported on a W-2 form.`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "[complete-source-unit:structure] Source branch (1) at provision (1)(1) of us-ut/statute/59-10-1044 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1044(1)(1)`; `corpus_citation_path` stays `us-ut/statute/59-10-1044`.",
+    "[complete-source-unit:structure] Source branch (1) at provision (1)(b)(1) of us-ut/statute/59-10-1044 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us-ut/statute/59-10-1044(1)(b)(1)`; `corpus_citation_path` stays `us-ut/statute/59-10-1044`.",
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: provision (2) of us-ut/statute/59-10-1044 [change]: `(2) Subject to Section 59-10-1002.2, a qualifying claimant may claim a nonrefundable earned income tax credit equal to the lesser of:`. The evaluator recognized 10 directional formula-toggle witnesses from 5 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage."
+   ]
   }
  }
 }
