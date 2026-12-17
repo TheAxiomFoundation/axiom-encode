@@ -1,3 +1,29 @@
+## 0.2.2454
+
+- Wait once for the stated reset of the anonymous rate limit, then read the admission again (contains #2369) (#2392)
+
+## 0.2.2453
+
+- Add a unit classification record for every unit of a document (#2595)
+- Guard carry: admit an attestation to a proven earlier release of the pin line (loosens a guard) (#2598)
+- Add validation-waivers restate: text-only fingerprint restates with a hash-equality proof (#2597)
+
+## 0.2.2452
+
+- Read import credit from the engine's top-level import list (to main; replaces #2361) (#2592)
+- Read no condition from an "if" that states none in the exception-pair check (#2586)
+
+## 0.2.2451
+
+- Read no cue from text that states no condition in the exception-pair check (#2587)
+- Read plural unit nouns in the source-scope check (#2568)
+- Prove a navigation-list unit non-computational by its sibling headings (#2567)
+
+## 0.2.2450
+
+- Move the nested-branch differential baseline pin off a stale commit (#2577)
+- Read roman-numeral items in leaf CFR paragraph units (#2575)
+
 ## 0.2.2449
 
 - Stop US Code paragraphs running on or being cut short (#2581)

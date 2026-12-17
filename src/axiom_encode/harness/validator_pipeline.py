@@ -217,7 +217,7 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
-from .non_computational import corpus_unit_heading
+from .non_computational import corpus_sibling_headings, corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -25041,13 +25041,17 @@ _INDIVIDUAL_TAX_CREDIT_RESIDUAL_PERSON_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
-    r"\bhead(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
-    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)household\b",
+    r"\bheads?(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
+    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)households?\b",
     flags=re.IGNORECASE,
 )
+# The unit noun, singular or plural: "Budgetary units ... are eligible" states
+# the same unit scope as "The budgetary unit is eligible".
+# A possessive before "members" (`households' members`) names the members.
+_UNIT_POSSESSIVE = r"(?:['’]s?)?"
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
-    r"(?:\bhousehold\b(?!\s+members?\b)|"
-    r"\bbudgetary\s+unit\b(?!\s+(?:members?|participants?)\b))"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|"
+    rf"\bbudgetary\s+units?\b(?!{_UNIT_POSSESSIVE}\s+(?:members?|participants?)\b))"
 )
 _UNIT_SCOPE_SOURCE_PATTERN = re.compile(
     r"(?:"
@@ -25065,13 +25069,18 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
         "household",
         re.compile(_HOUSEHOLD_UNIT_SOURCE_TOKEN, flags=re.IGNORECASE),
     ),
+    # Plural nouns too, so a sentence that names two unit kinds in the
+    # plural stays mixed instead of reading as households alone.
     (
         "snapunit",
-        re.compile(r"\b(?:snap|food\s+assistance)\s+unit\b", flags=re.IGNORECASE),
+        re.compile(r"\b(?:snap|food\s+assistance)\s+units?\b", flags=re.IGNORECASE),
     ),
-    ("taxunit", re.compile(r"\b(?:tax|filing)\s+unit\b", flags=re.IGNORECASE)),
-    ("family", re.compile(r"\bfamily\b(?!\s+members?\b)", flags=re.IGNORECASE)),
-    ("spmunit", re.compile(r"\bspm\s+unit\b", flags=re.IGNORECASE)),
+    ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
+    (
+        "family",
+        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
+    ),
+    ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
 _FEDERAL_TAX_HOUSEHOLD_INCOME_TAXUNIT_CONTEXT_PATTERN = re.compile(
     r"\bhousehold\s+income\b[\s\S]{0,240}\b"
@@ -25184,13 +25193,26 @@ _SHARED_STATUTORY_RATE_SECTION_PREFIX_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
-    r"(?:\bhousehold\b(?!\s+members?\b)|\bbudgetary\s+unit\b)"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|\bbudgetary\s+units?\b)"
     r"[\s\S]{0,180}\b(?:each|every|all|no|an?)\s+"
     r"(?:(?:household|budgetary\s+unit)\s+)?(?:members?|participants?)\b"
     r"|"
     r"\b(?:individuals?|persons?|clients?|participants?|recipients?)\b"
     r"[\s\S]{0,80}\b(?:resid(?:e|es|ing)|liv(?:e|es|ing))\s+with\s+"
-    r"(?:(?:a|the)\s+)?household\b",
+    r"(?:(?:a|the)\s+)?household\b"
+    # A bare person noun that opens a sentence or clause and is qualified by
+    # the unit ("Members of households that ...", "Individuals in the
+    # budgetary unit"). Anchored at the start of the text, after sentence
+    # punctuation or after a blank line (not at a wrapped line), optionally
+    # after a quote or a list marker, so "the number of persons in the
+    # household" inside a unit sentence keeps its unit reading.
+    r"|"
+    r"(?:\A|(?<=[.;:!?])\s|\n[ \t]*\n)\s*"
+    # An opening quote or parenthesis, and a list marker: "(1)", "a.", "2)".
+    r"(?:[\"“'‘(]\s*)?(?:(?:\(\w{1,4}\)|\w{1,4}[.)])\s+)?"
+    r"(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
+    r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
@@ -25295,10 +25317,22 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
+# Program names that contain a unit noun but name no unit.
+_UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
+    r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _mask_household_filing_statuses(text: str) -> str:
-    """Hide filing-status phrases without changing classification distances."""
-    return _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(
-        lambda match: " " * len(match.group(0)), text
+    """Hide filing-status phrases and unit-noun program names.
+
+    The replacement keeps classification distances unchanged.
+    """
+    blank = lambda match: " " * len(match.group(0))  # noqa: E731
+    return _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(
+        blank, _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(blank, text)
     )
 
 
@@ -33116,7 +33150,7 @@ def find_missing_same_section_subsection_import_issues(
         flags=re.IGNORECASE,
     ):
         return []
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -34010,7 +34044,7 @@ def find_child_fragment_reencoding_issues(
     except ValueError:
         return []
 
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -34465,6 +34499,30 @@ def _strict_top_level_import_strings(content: str) -> list[str]:
     return items
 
 
+def _engine_import_items(content: str) -> list[str]:
+    """Return the import items that may excuse a finding.
+
+    A check that lets an import excuse a finding must not read more than the
+    rules engine loads: the whitespace-free string items written in place
+    under the one top-level ``imports`` key. The line readers below also
+    match ``imports:`` text in a block scalar or under ``module:``; they stay
+    in use only where an extra item can add a finding and never remove one.
+
+    An item counts only when the line reader read it too. The engine list
+    alone also holds shapes the line reader never read (a flow sequence, a
+    quoted ``imports`` key, an item after a comment line), and credit for
+    those would let a file pass that failed before. The result is never
+    wider than the line reader's.
+    """
+
+    line_items = set(_extract_import_items_from_content(content))
+    return [
+        item
+        for item in _strict_top_level_import_strings(content)
+        if item and not any(char.isspace() for char in item) and item in line_items
+    ]
+
+
 def _extract_import_items_from_content(content: str) -> list[str]:
     """Extract raw import references from an imports block."""
     items: list[str] = []
@@ -34510,7 +34568,7 @@ def _extract_import_items_from_content(content: str) -> list[str]:
 def _extract_import_paths_from_content(content: str) -> list[str]:
     """Extract import file references from an imports block."""
     paths: list[str] = []
-    for item in _extract_import_items_from_content(content):
+    for item in _engine_import_items(content):
         import_target = item.split("#", 1)[0].strip()
         if import_target:
             paths.append(import_target)
@@ -39180,6 +39238,11 @@ class ValidatorPipeline:
                 corpus_citation_path
             ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            sibling_headings=functools.partial(
+                corpus_sibling_headings,
+                corpus_citation_path,
+                self.local_corpus_release,
+            ),
         )
         return completeness
 
@@ -42523,7 +42586,7 @@ class ValidatorPipeline:
         """Extract import file references from an imports block."""
         return [
             self._normalize_rulespec_import_path(item)
-            for item in self._extract_import_items(content)
+            for item in _engine_import_items(content)
             if item.split("#", 1)[0].strip()
         ]
 
@@ -42650,7 +42713,7 @@ class ValidatorPipeline:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         issues: list[str] = []
         seen: set[tuple[str, str]] = set()
         for block in self._extract_definition_blocks(content):
@@ -42808,7 +42871,7 @@ class ValidatorPipeline:
         if not title:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         local_blocks = {
             str(block["name"]): block
             for block in self._extract_definition_blocks(content)
@@ -42958,7 +43021,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         import_paths = {
             self._normalize_rulespec_import_path(import_item)
             for import_item in import_items
@@ -43381,7 +43444,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         imports_by_fragment = {
             self._import_item_fragment(import_item): import_item
             for import_item in import_items
@@ -43955,7 +44018,7 @@ class ValidatorPipeline:
         """Return scalar values for source-backed parameters imported by this file."""
         source_root = self._validation_source_root(rulespec_file)
         values: dict[str, set[str]] = {}
-        for item in self._extract_import_items(content):
+        for item in _engine_import_items(content):
             base, separator, symbol = item.partition("#")
             if not separator:
                 continue
