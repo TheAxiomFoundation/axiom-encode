@@ -401,6 +401,7 @@ from .harness.validator_pipeline import (
     numeric_value_is_grounded,
     repair_nonnegative_amount_reductions,
     repair_source_table_band_scalar_parameters,
+    static_ci_findings,
 )
 from .legacy_exact_dependent_concepts import (
     LegacyExactDependentConceptError,
@@ -597,6 +598,9 @@ from .retired_source_metadata import (
 )
 from .retired_source_metadata import (
     require_corpus_binding as require_retired_source_metadata_corpus_binding,
+)
+from .retired_source_metadata import (
+    require_no_new_finding as require_retired_source_metadata_no_new_finding,
 )
 from .retired_source_metadata import (
     require_no_new_numeric_finding as require_retired_source_metadata_numeric_grounding,
@@ -27125,6 +27129,64 @@ def cmd_migrate_retired_source_metadata(args) -> None:
         _cmd_migrate_retired_source_metadata(args)
 
 
+@contextlib.contextmanager
+def _retired_source_metadata_finding_trees(
+    repo_path: Path,
+    migration,
+    local_release: LocalCorpusRelease,
+):
+    """Yield ``findings(path, side)`` over two scratch copies of the checkout.
+
+    ``before`` is the checkout as it is (its tracked files equal the base
+    commit); ``after`` is the same copy with every file that the migration
+    changes. Both copies are made the same way and have the checkout's
+    directory name, so a difference between two runs comes from the planned
+    bytes alone. Each call runs the engine-free CI stage of the validator on
+    one module; the scratch root is cut from every message.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="axiom-migration-findings-") as directory:
+        roots: dict[str, Path] = {}
+        for side in ("before", "after"):
+            root = Path(directory).resolve() / side / repo_path.name
+            shutil.copytree(
+                repo_path,
+                root,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
+            roots[side] = root
+        for item in migration.files:
+            target = roots["after"] / item.path
+            if not target.is_file() or target.is_symlink():
+                raise RetiredSourceMetadataError(
+                    f"{item.path.as_posix()}: changed file is not a regular file"
+                )
+            target.write_bytes(item.after)
+
+        def findings(path: str, side: str) -> list[dict[str, Any]]:
+            root = roots[side]
+            module = root / path
+            content_root = find_policy_repo_root(module)
+            if content_root is None:
+                raise RetiredSourceMetadataError(
+                    f"{path}: module is not inside a jurisdiction root"
+                )
+            return [
+                {
+                    **finding,
+                    "message": finding["message"].replace(str(root), "<checkout>"),
+                }
+                for finding in static_ci_findings(
+                    module,
+                    policy_repo_path=content_root,
+                    local_corpus_release=local_release,
+                )
+            ]
+
+        yield findings
+
+
 def _cmd_migrate_retired_source_metadata(args) -> None:
     repo_path = _resolve_canonical_rulespec_checkout(
         args.policy_repo_path, label="RuleSpec checkout"
@@ -27170,6 +27232,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
     dry_run = bool(getattr(args, "dry_run", False))
     planned = {item.path: item.after for item in migration.files}
     planned[migration.receipt_relative] = migration.receipt_bytes
+    finding_changes = None
     expected_identity = None
     waiver_sha256 = None
     release_identity = None
@@ -27219,6 +27282,15 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 require_retired_source_metadata_numeric_grounding(
                     migration, base_files=base_files, source_text=release_text
                 )
+                # No changed module may gain a finding of any check: the whole
+                # engine-free CI stage runs on the base tree and on the tree
+                # with every planned file.
+                with _retired_source_metadata_finding_trees(
+                    repo_path, migration, local_release
+                ) as static_findings:
+                    finding_changes = require_retired_source_metadata_no_new_finding(
+                        migration, findings=static_findings
+                    )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             raise SystemExit(
                 f"Cannot bind migrated citations to the corpus release: {exc}"
@@ -27348,6 +27420,10 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "files": migration.receipt["files"],
                 "primaries": migration.receipt["primaries"],
                 "cascade_rewrites": list(migration.cascade_rewrites),
+                # None: not compared (a dry run, or a plan before v3). Else
+                # one record for each changed file, with every finding that
+                # the migrated file no longer has.
+                "validator_finding_changes": finding_changes,
                 "manifest_paths": sorted(
                     relative.as_posix()
                     for relative in planned

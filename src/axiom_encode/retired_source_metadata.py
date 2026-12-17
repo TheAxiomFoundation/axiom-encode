@@ -15,7 +15,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Mapping
+from typing import Final, Mapping, Sequence
 
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
@@ -521,23 +521,32 @@ def require_values_match_parameters(
 
 
 def rule_cited_paths(payload: Mapping[str, object]) -> tuple[str, ...]:
-    """Return every ``corpus_citation_path`` the module's rules bind.
+    """Return every unit that a proof atom of the module's rules cites.
 
-    Rules name their source units in proof and source bindings. The walk reads
-    every mapping under ``rules`` and no other part of the module.
+    Only ``proof.atoms[].source.corpus_citation_path`` counts, under a rule's
+    ``metadata.proof`` or, when the rule has none, its own ``proof``: the place
+    the validator reads a rule's source units from. A ``corpus_citation_path``
+    key anywhere else under ``rules`` (a note, a comment record) is no proof
+    binding and does not make its unit a primary.
     """
 
     found: set[str] = set()
-    pending: list[object] = [payload.get("rules")]
-    while pending:
-        value = pending.pop()
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if key == "corpus_citation_path" and isinstance(item, str):
-                    found.add(item)
-                pending.append(item)
-        elif isinstance(value, (list, tuple)):
-            pending.extend(value)
+    rules = payload.get("rules")
+    for rule in rules if isinstance(rules, list) else ():
+        if not isinstance(rule, dict):
+            continue
+        metadata = rule.get("metadata")
+        proof = metadata.get("proof") if isinstance(metadata, dict) else None
+        if not isinstance(proof, dict):
+            proof = rule.get("proof")
+        atoms = proof.get("atoms") if isinstance(proof, dict) else None
+        for atom in atoms if isinstance(atoms, list) else ():
+            source = atom.get("source") if isinstance(atom, dict) else None
+            cited = (
+                source.get("corpus_citation_path") if isinstance(source, dict) else None
+            )
+            if isinstance(cited, str):
+                found.add(cited)
     return tuple(sorted(found))
 
 
@@ -1127,6 +1136,229 @@ def require_no_new_numeric_finding(
                 f"together do not have (first: {new[0]}); the module needs a "
                 "reviewed decision (one module for each unit, or a waiver)"
             )
+
+
+# The two findings that the retired layout itself causes. The validator has no
+# typed check for either, so each is named by its exact message text; a test
+# pins both texts against the validator's own output.
+RETIRED_LAYOUT_FINDINGS: Final = (
+    "Plural corpus source paths are not supported: replace "
+    "$.module.source_verification.corpus_citation_paths with exactly one "
+    "resolver-attested `corpus_citation_path` per RuleSpec module. Encode "
+    "other sources separately and import them.",
+    "Rule source locator required: module.source_verification must include "
+    "exactly one `corpus_citation_path` when executable rules are present.",
+)
+# The finding that the source text does not state a ``values`` entry.
+_REMOVED_VALUES_FINDING: Final = "Source verification value missing: "
+# How a finding names the unit of a module that has none.
+_NO_MODULE_UNIT_LABELS: Final = ("<no unit>", "the module unit")
+_MODULE_UNIT: Final = "<module unit>"
+
+
+def finding_identity(
+    finding: Mapping[str, object], *, module_unit: str | None = None
+) -> tuple[str, str]:
+    """Return ``(check id, fingerprint)`` of one validator finding.
+
+    A typed finding is identified as the validator identifies it: by its
+    check id, its subject and its expected value. An untyped finding has the
+    check id ``untyped`` and is identified by its message. A report-mode
+    finding has the prefix ``report:``.
+
+    One thing is left out of the identity: the name of the module's own unit.
+    A plural module has no unit, so a finding about "the module unit" names
+    none on the base bytes and names the primary on the migrated bytes. That
+    is one finding said twice, so ``module_unit`` (the primary) and the two
+    labels of a missing unit are replaced by one token on both sides.
+    """
+
+    labels = (*((module_unit,) if module_unit else ()), *_NO_MODULE_UNIT_LABELS)
+
+    def blind(value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        for label in labels:
+            value = value.replace(label, _MODULE_UNIT)
+        return value
+
+    check = finding.get("check")
+    prefix = "report:" if finding.get("mode") == "report" else ""
+    if isinstance(check, str) and check:
+        subject = finding.get("subject")
+        payload: object = [
+            check,
+            {
+                str(key): blind(value)
+                for key, value in sorted(
+                    (subject if isinstance(subject, Mapping) else {}).items()
+                )
+                if not (key == "citation" and value in labels)
+            },
+            blind(finding.get("expected")),
+        ]
+        name = prefix + check
+    else:
+        payload = [None, blind(str(finding.get("message")))]
+        name = prefix + "untyped"
+    return name, _sha256(canonical_json_bytes(payload))[:16]
+
+
+def finding_changes(
+    before: "Sequence[Mapping[str, object]]",
+    after: "Sequence[Mapping[str, object]]",
+    *,
+    module_unit: str | None = None,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Return the findings that ``after`` gains and the ones it loses.
+
+    Findings are counted by identity: a second finding with an identity that
+    ``before`` has once is a gained finding. Each returned record has
+    ``check``, ``fingerprint`` and ``message``.
+    """
+
+    def records(findings):
+        found = []
+        for finding in findings:
+            check, fingerprint = finding_identity(finding, module_unit=module_unit)
+            found.append(
+                {
+                    "check": check,
+                    "fingerprint": fingerprint,
+                    "message": str(finding.get("message")),
+                }
+            )
+        return found
+
+    def surplus(records_, others):
+        left: dict[tuple[str, str], int] = {}
+        for other in others:
+            key = (other["check"], other["fingerprint"])
+            left[key] = left.get(key, 0) + 1
+        found = []
+        for record in records_:
+            key = (record["check"], record["fingerprint"])
+            if left.get(key, 0) > 0:
+                left[key] -= 1
+            else:
+                found.append(record)
+        return found
+
+    before_records, after_records = records(before), records(after)
+    return (
+        surplus(after_records, before_records),
+        surplus(before_records, after_records),
+    )
+
+
+def require_no_new_finding(
+    migration: "RetiredSourceMetadataMigration",
+    *,
+    findings,
+) -> list[dict[str, object]]:
+    """Refuse a migration that changes a validator finding of a changed module.
+
+    The numeric check above compares one check under one reading of the
+    plural list. This check compares every finding of the validator's CI
+    stage that needs no rules engine, on the bytes as they are: ``findings``
+    is called with a changed path and ``"before"`` (the base tree) or
+    ``"after"`` (the base tree with every planned file) and returns the
+    finding records of that module (``static_ci_findings``). Today the
+    validator reads no module source text from a plural list, so each check
+    that reads that text is silent on the base bytes and can speak on the
+    migrated bytes. Every file that the migration changes is compared: the
+    primaries, and the importers whose pins the cascade rewrites, because a
+    check of an importer can read the module it imports.
+
+    A gained finding refuses the whole plan. A finding that the migrated
+    module no longer has refuses it too, unless the retired layout itself
+    explains it. Three explanations are accepted, each only on a primary and
+    each decided from the finding's own text, with no judgment:
+
+    - ``retired-layout``: one of the two findings that the layout causes
+      (``RETIRED_LAYOUT_FINDINGS``). The migration exists to remove them.
+    - ``no-module-unit``: the base finding names the missing unit of a module
+      whose plural list the migration removes ("quotes no text of
+      ``<no unit>``"). Its premise was that the validator could read no unit.
+    - ``removed-values``: a finding that the source text does not state a
+      ``values`` entry, on a module whose ``values`` the migration removes.
+      The parameter rule restates that entry (the v3 proof), and the numeric
+      grounding check still reads the rule's own number.
+
+    Any other finding that goes is a validator result that one primary
+    changed and nobody read: a check that the primary's text now satisfies or
+    exempts. That is the same event as a gained finding with the sign turned,
+    so it needs the same reviewed decision. The accepted ones do not go
+    unseen: every one is returned with its explanation, and the command
+    prints the list.
+
+    No model, oracle or engine is called.
+    """
+
+    primaries = {
+        str(record["path"]): record for record in migration.receipt["primaries"]
+    }
+
+    def explanation(path: str, record: Mapping[str, str]) -> str | None:
+        primary = primaries.get(path)
+        if primary is None:
+            return None
+        message = record["message"]
+        if record["check"] == "untyped" and message in RETIRED_LAYOUT_FINDINGS:
+            return "retired-layout"
+        if primary.get("removed_corpus_citation_paths") is not None and any(
+            label in message for label in _NO_MODULE_UNIT_LABELS
+        ):
+            return "no-module-unit"
+        if (
+            primary.get("removed_values") is not None
+            and record["check"] == "untyped"
+            and message.startswith(_REMOVED_VALUES_FINDING)
+        ):
+            return "removed-values"
+        return None
+
+    report: list[dict[str, object]] = []
+    for item in sorted(migration.files, key=lambda item: item.path.as_posix()):
+        path = item.path.as_posix()
+        unit = primaries.get(path, {}).get("corpus_citation_path")
+        try:
+            before = list(findings(path, "before"))
+            after = list(findings(path, "after"))
+            gained, removed = finding_changes(
+                before, after, module_unit=unit if isinstance(unit, str) else None
+            )
+        except RetiredSourceMetadataError:
+            raise
+        except Exception as exc:
+            raise RetiredSourceMetadataError(
+                f"{path}: cannot compare validator findings before and after: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        explained = [(record, explanation(path, record)) for record in removed]
+        unexplained = [record for record, reason in explained if reason is None]
+        if gained or unexplained:
+            changed = gained or unexplained
+            raise RetiredSourceMetadataError(
+                f"{path}: the migration changes the module's validator findings: "
+                f"{len(gained)} gained, {len(unexplained)} gone that the retired "
+                "layout does not explain (checks: "
+                f"{', '.join(sorted({record['check'] for record in changed}))}; "
+                f"first: {changed[0]['message'][:300]}); the module needs a "
+                "reviewed decision (a repair, or a waiver)"
+            )
+        report.append(
+            {
+                "path": path,
+                "findings_before": len(before),
+                "findings_after": len(after),
+                "removed_findings": [
+                    {**record, "message": record["message"][:300], "reason": reason}
+                    for record, reason in explained
+                ],
+            }
+        )
+    return report
 
 
 def require_corpus_binding(migration: "RetiredSourceMetadataMigration") -> None:
