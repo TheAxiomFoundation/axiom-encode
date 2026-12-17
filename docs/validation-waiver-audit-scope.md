@@ -157,8 +157,18 @@ counts as its module.
    closure keeps every candidate path of every target, present or absent, so a
    target that is added or deleted is covered.
 3. Validation searches the changed module: the changed module is in the
-   waiver's own jurisdiction or in an ancestor jurisdiction. The validator's
-   placement check indexes every module of those jurisdictions.
+   waiver's own jurisdiction or in an ancestor jurisdiction, and one of these
+   holds (see "Search rule"):
+   - the changed module is in the directory of the waived module, is below
+     the waived module (`<module>/**`), or is in a statute section that holds
+     the waived module (`statutes/<a>/<b>/**` when the waived module is at
+     least two levels below `statutes/<a>`);
+   - the changed module has, or had at the base, an executable rule with the
+     same name and the same signature as an executable rule of the waived
+     module;
+   - the base revision was not given (`--protected-base-tree`), or the rules
+     of the changed module, of its base version or of the waived module
+     cannot be established.
 4. The waiver is a composition (`module.kind: composition`) and a ProgramSpec
    scope reaches the changed path: the path is a scope target of a ProgramSpec
    under `programs/`, or is in the transitive closure of one over imports and
@@ -187,11 +197,67 @@ set is still decided normally when another waiver's closure cannot be read. A
 filesystem error is not a property of one waiver: it audits every waiver the
 selector was given.
 
-For a new module in a state jurisdiction this means: the waivers of that
-state, plus the waivers of rule 6, plus every composition waiver of the country
-only when a ProgramSpec scope reaches the module or the base revision was not
-given. A new federal module selects every waiver, because every jurisdiction
-searches its federal ancestor.
+For a new module in a state jurisdiction, with the base revision given, this
+means: the waivers of that state that are beside it, above it in its section,
+or that hold one of its executable rules; plus the waivers of rule 6; plus a
+composition waiver only when a ProgramSpec scope reaches the module. Without
+the base revision it means every waiver of that state and every composition
+waiver of the country. A new federal module selects, with the base revision,
+only the waivers of any jurisdiction that rule 3 names; without it, every
+waiver, because every jurisdiction searches its federal ancestor.
+
+## Search rule
+
+The validator reads the other modules of a waived module's search roots (its
+own jurisdiction and each ancestor jurisdiction) in four directory scans:
+
+| Scan | Reads | What it uses of a module |
+| --- | --- | --- |
+| Upstream placement index | every module of each search root | the name and the signature of each executable rule (`parameter`, `derived`, `derived_relation`) |
+| Sibling rule names | the modules in the waived module's directory | rule names |
+| Child fragments (two checks) | the modules below `<module>/` | inputs and exception exports |
+| Same statute section | the modules of `statutes/<a>/<b>/` of the waived module's jurisdiction | defined and deferred symbols |
+
+The last three scans are decided by where the changed module is, and the
+scope selects the waiver for every module in those places. The placement
+check compares each executable rule of the waived module with the index and
+keeps only an entry with the same name and the same signature. A module with
+no such entry, at the base and at the head, cannot change the result. The
+scope computes the pairs with the function the index itself runs
+(`_executable_rule_facts`), on the head file and on the base file.
+
+The scope keeps the earlier, wider rule (every waiver below the changed
+module's jurisdiction) when:
+
+- the base revision was not given: a module that lost a rule cannot be seen;
+- a file is not UTF-8, or the locale is not UTF-8 and the file is not ASCII:
+  the index reads with the locale's encoding;
+- the function raises an error that the index does not catch;
+- the waived module is absent or is not a regular file;
+- the checkout is below a directory named `statutes`: the validator then
+  takes a whole jurisdiction as one section.
+
+Evidence:
+
+- `tests/test_validation_waiver_scope_rule_lookup.py`: the pairs equal the
+  records of the real index for 13 kinds of file; the real placement check
+  changes for exactly the waivers that the scope selects.
+- `tests/test_validation_waiver_rule_lookup_live_trace.py` (real engine): the
+  call stack of every file that a real fingerprint opens. A module of a
+  search root outside the waived module's import closure is opened only by
+  the four scans, and by a scan other than the index only in its place.
+- `tests/test_validation_waiver_incremental_invariant.py` (real engine): for
+  every generated edit the full audit runs at the base and at the head, and
+  every waiver with another result is inside the selection, with and without
+  the base revision. Four edits change a federal module that only the index
+  reads: other rules, the same names with another formula, an exact copy of a
+  waived module's rules, and the removal of such a copy. The audit result of
+  the waived module changes in the last two only, and the scope selects it in
+  those two only.
+
+Limit: the trace test has no fixture in a statute section four levels deep,
+so the same-section scan is covered by the code reading and by the location
+tests, not by a traced run.
 
 ## Cost
 
@@ -303,10 +369,9 @@ is therefore a superset of what validation reads.
 
 Not replayed, argued from the rules:
 
-- **Federal pull requests.** A federal module is in a search root of every
-  jurisdiction, so every waiver is selected and nothing is left unselected.
-  The selector returns all 1,930 waivers for each of 8 past federal pull
-  requests.
+- **Federal pull requests.** When that replay ran, a federal module selected
+  every waiver, so nothing was left unselected. With the base revision the
+  search rule now narrows a federal change; its evidence is in "Search rule".
 - **Composition waivers.** When that replay ran, any changed module selected
   them, so they were never outside a selection of these trees. The replay ran
   with no composer and does not exercise them. Rules 4 and 5 have their own

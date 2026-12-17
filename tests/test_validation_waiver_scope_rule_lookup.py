@@ -1,0 +1,459 @@
+"""A changed module of a search root selects only the waivers it can affect.
+
+The validator reads every module of a waiver's own jurisdiction and of its
+ancestor jurisdictions for the upstream placement check. That check keeps
+only the (name, signature) pair of each executable rule and compares it with
+the waived module's own pairs. The incremental scope used to select every
+waiver below a changed module's jurisdiction. It now selects a waiver for a
+changed module of a search root only when:
+
+- the changed module is a sibling of the waived module, is below it, or is in
+  a statute section that holds it (the validator's other directory scans), or
+- the changed module has, or had at the base, an executable rule with a
+  (name, signature) pair of the waived module, or
+- the pairs cannot be established, or the base revision was not given.
+
+The tests with ``_real_placement_issues`` run the validator's own check, so a
+selected waiver is one whose real result changes, and the pairs this module
+computes are the pairs the validator's index holds.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from axiom_encode import validation_waiver_scope as scope
+from axiom_encode.harness import validator_pipeline
+from axiom_encode.validation_waiver_scope import (
+    _ReadSets,
+    executable_rule_facts,
+    select_validation_waiver_scope,
+)
+from tests.test_validation_waiver_scope_signed_pr import _composition, _manifest
+
+RULE = """\
+  - name: {name}
+    kind: {kind}
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '{formula}'
+"""
+
+
+def _rules(*rules: tuple[str, str] | tuple[str, str, str]) -> str:
+    body = "".join(
+        RULE.format(
+            name=rule[0],
+            formula=rule[1],
+            kind=rule[2] if len(rule) > 2 else "parameter",
+        )
+        for rule in rules
+    )
+    return (
+        "format: rulespec/v1\nrules:\n" + body
+        if rules
+        else "format: rulespec/v1\nrules: []\n"
+    )
+
+
+def _write(root: Path, relative: str, text: str) -> str:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return relative
+
+
+STATE = "us-az/policies/des/faa5/income/standard.yaml"
+STATE_OTHER = "us-ca/statutes/1/other.yaml"
+FEDERAL = "us/regulations/7-cfr/273/9.yaml"
+FEDERAL_FAR = "us/statutes/26/32/a.yaml"
+WAIVERS = [STATE, STATE_OTHER, FEDERAL, FEDERAL_FAR]
+NEW = "us/statutes/7/2014/e.yaml"
+
+
+def _repository(root: Path) -> None:
+    _write(root, STATE, _rules(("gross_income_limit", "0.3"), ("az_only", "1")))
+    _write(root, STATE_OTHER, _rules(("ca_rate", "0.1")))
+    _write(root, FEDERAL, _rules(("net_income_limit", "0.5")))
+    _write(root, FEDERAL_FAR, _rules(("earned_income_rate", "0.34")))
+
+
+def _select(root: Path, changed: set[str], *, base=lambda path: None, waivers=WAIVERS):
+    return select_validation_waiver_scope(
+        waivers, root=root, changed_paths=changed, base_content=base
+    )
+
+
+def _real_placement_issues(root: Path, relative: str) -> list[str]:
+    """The validator's own upstream placement check for one module."""
+
+    validator_pipeline._rulespec_executable_index_for_roots.cache_clear()
+    rules_file = (root / relative).resolve()
+    payload = validator_pipeline.yaml.safe_load(rules_file.read_text())
+    return validator_pipeline._find_duplicate_upstream_executable_issues(
+        rules=payload["rules"], rules_file=rules_file, rulespec_dependency_roots=()
+    )
+
+
+def test_new_federal_module_without_a_shared_rule_selects_no_waiver(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    before = {path: _real_placement_issues(root, path) for path in WAIVERS}
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5"), ("gross_income_limit", "9")))
+
+    selection = _select(root, {NEW})
+
+    # The name `gross_income_limit` is shared, the signature is not.
+    assert selection.scope == "incremental"
+    assert selection.paths == ()
+    assert {path: _real_placement_issues(root, path) for path in WAIVERS} == before
+
+
+# Known-bad: a new module in a search root that adds a colliding rule.
+def test_new_federal_module_with_a_colliding_rule_selects_the_waiver(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    assert _real_placement_issues(root, STATE) == []
+    _write(root, NEW, _rules(("gross_income_limit", "0.3")))
+
+    selection = _select(root, {NEW})
+
+    # The real result of the Arizona module changes, and of no other waiver.
+    issues = _real_placement_issues(root, STATE)
+    assert len(issues) == 1 and "gross_income_limit" in issues[0]
+    assert all(_real_placement_issues(root, path) == [] for path in WAIVERS[1:])
+    assert selection.paths == (STATE,)
+    assert selection.reasons[STATE] == [
+        "validation searches changed module with executable rule "
+        f"`gross_income_limit`: {NEW}"
+    ]
+
+
+# Known-bad: the base version held the colliding rule and the head drops it.
+def test_module_that_drops_a_colliding_rule_selects_the_waiver(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    earlier = _rules(("gross_income_limit", "0.3"))
+    _write(root, NEW, earlier)
+    assert len(_real_placement_issues(root, STATE)) == 1
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+    assert _real_placement_issues(root, STATE) == []
+
+    selection = _select(root, {NEW}, base=lambda path: earlier.encode())
+    unchanged = _select(
+        root, {NEW}, base=lambda path: _rules(("snap_shelter_cap", "0.4")).encode()
+    )
+
+    assert selection.paths == (STATE,)
+    assert unchanged.paths == ()
+
+
+def test_state_module_with_a_federal_waivers_rule_does_not_select_upward(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    added = _write(
+        root,
+        "us-az/policies/des/faa5/other/new.yaml",
+        _rules(("net_income_limit", "0.5")),
+    )
+
+    selection = _select(root, {added})
+
+    # A state is not a search root of a federal waiver or of another state.
+    assert selection.paths == ()
+
+
+def test_changed_module_without_the_base_revision_selects_its_search_scope(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+
+    selection = _select(root, {NEW}, base=None)
+
+    assert set(selection.paths) == set(WAIVERS)
+    assert selection.reasons[STATE] == [f"validation searches changed module: {NEW}"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "selected"),
+    [
+        # A sibling: the same directory.
+        ("us/regulations/7-cfr/273/10.yaml", True),
+        # Below a sibling directory: not the same directory.
+        ("us/regulations/7-cfr/273/10/a.yaml", False),
+        # A child fragment of the waived module.
+        ("us/regulations/7-cfr/273/9/a/1.yaml", True),
+        # Another part of the same title.
+        ("us/regulations/7-cfr/274/1.yaml", False),
+    ],
+)
+def test_directory_scans_around_the_waived_module_select_by_location(
+    tmp_path: Path, changed: str, selected: bool
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, changed, _rules(("unrelated", "1")))
+
+    selection = _select(root, {changed}, waivers=[FEDERAL])
+
+    assert (selection.paths == (FEDERAL,)) is selected
+    if selected:
+        assert selection.reasons[FEDERAL] == [
+            f"validation searches changed module: {changed}"
+        ]
+
+
+@pytest.mark.parametrize(
+    ("changed", "selected"),
+    [
+        ("us/statutes/26/32/b.yaml", True),
+        ("us/statutes/26/32/c/1/A.yaml", True),
+        ("us/statutes/26/32.yaml", False),
+        ("us/statutes/26/33/a.yaml", False),
+        ("us/statutes/27/32/a.yaml", False),
+    ],
+)
+def test_same_statute_section_selects_by_location(
+    tmp_path: Path, changed: str, selected: bool
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, changed, _rules(("unrelated", "1")))
+
+    selection = _select(root, {changed}, waivers=[FEDERAL_FAR])
+
+    assert (selection.paths == (FEDERAL_FAR,)) is selected
+
+
+def test_base_version_with_unknown_rules_selects_the_search_scope(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+
+    selection = _select(root, {NEW}, base=lambda path: b"\xff\xfe")
+
+    assert set(selection.paths) == set(WAIVERS)
+    assert selection.reasons[STATE][0].startswith(
+        "placement rules of the base version of changed module could not be established"
+    )
+
+
+def _failing_facts(monkeypatch, marker: str) -> None:
+    """Make the index's function raise for a text that holds ``marker``."""
+
+    original = scope._executable_rule_facts
+
+    def facts(text, outcome):
+        if marker in text:
+            raise RuntimeError("stand-in for an error the index does not catch")
+        return original(text, outcome)
+
+    monkeypatch.setattr(scope, "_executable_rule_facts", facts)
+
+
+def test_head_version_with_unknown_rules_selects_the_search_scope(
+    tmp_path: Path, monkeypatch
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+    _failing_facts(monkeypatch, "snap_shelter_cap")
+
+    selection = _select(
+        root, {NEW}, base=lambda path: _rules(("other", "0.5")).encode()
+    )
+
+    assert set(selection.paths) == set(WAIVERS)
+    assert selection.reasons[STATE][0].startswith(
+        "placement rules of changed module could not be established"
+    )
+
+
+def test_manifest_of_a_module_with_unknown_rules_selects_the_search_scope(
+    tmp_path: Path, monkeypatch
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+    manifest = _manifest(root, NEW)
+    _failing_facts(monkeypatch, "snap_shelter_cap")
+
+    selection = _select(root, {manifest})
+
+    assert set(selection.paths) == set(WAIVERS)
+
+
+def test_text_the_index_would_read_in_another_encoding_has_unknown_rules(
+    monkeypatch,
+):
+    text = _rules(("taux", "0.5")).replace("taux", "taux_\u00e9").encode()
+    assert len(executable_rule_facts(text)) == 1
+
+    monkeypatch.setattr(scope.locale, "getencoding", lambda: "US-ASCII")
+
+    assert executable_rule_facts(text) is None
+    # An ASCII file reads the same in every encoding the index can use.
+    assert len(executable_rule_facts(_rules(("taux", "0.5")).encode())) == 1
+
+
+def test_checkout_below_a_statutes_directory_keeps_the_whole_search_scope(
+    tmp_path: Path,
+):
+    # The validator finds a statute section from the absolute path of a
+    # module that is not under its jurisdiction's own `statutes`.
+    root = (tmp_path / "statutes" / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+
+    selection = _select(root, {NEW})
+
+    assert set(selection.paths) == set(WAIVERS)
+
+
+def test_waiver_without_a_module_is_selected_by_any_module_of_its_search_roots(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    gone = "us-az/policies/des/faa5/gone.yaml"
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+
+    selection = _select(root, {NEW}, waivers=[gone, STATE])
+
+    assert selection.paths == (gone,)
+    assert selection.reasons[gone][0].startswith(
+        "placement rules of the waived module could not be established"
+    )
+
+
+def test_manifest_alone_uses_the_rules_of_its_unchanged_module(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("gross_income_limit", "0.3")))
+    manifest = _manifest(root, NEW)
+
+    def never(path: str) -> bytes | None:
+        raise AssertionError(path)
+
+    selection = _select(root, {manifest}, base=never)
+
+    assert selection.paths == (STATE,)
+
+
+def test_composition_is_still_decided_after_a_search_root_module_that_matches_nothing(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    composition = "us/policies/tariff/ch01.yaml"
+    _composition(root, composition)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+    program = root / "programs/us/demo/fy-2026.yaml"
+    program.parent.mkdir(parents=True)
+    program.write_text(
+        "program: us/demo\nperiod: '2026'\noutputs: [a]\n"
+        "scope:\n  federal:\n    - statutes/7/2014/e\n",
+        encoding="utf-8",
+    )
+
+    reached = _select(root, {NEW}, waivers=[composition, STATE])
+    program.write_text(
+        "program: us/demo\nperiod: '2026'\noutputs: [a]\n"
+        "scope:\n  federal:\n    - policies/tariff/ch01\n",
+        encoding="utf-8",
+    )
+    not_reached = _select(root, {NEW}, waivers=[composition, STATE])
+
+    assert reached.paths == (composition,)
+    assert reached.reasons[composition] == [
+        f"a ProgramSpec scope reads changed path: {NEW}"
+    ]
+    assert not_reached.paths == ()
+
+
+def test_partition_selection_is_its_share_of_the_whole(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("gross_income_limit", "0.3"), ("ca_rate", "0.1")))
+
+    whole = _select(root, {NEW})
+    parts = [_select(root, {NEW}, waivers=[path]) for path in WAIVERS]
+
+    assert set(whole.paths) == {STATE, STATE_OTHER}
+    assert whole.reasons == {
+        path: reasons for part in parts for path, reasons in part.reasons.items()
+    }
+
+
+def test_waived_module_rules_are_read_once(tmp_path: Path, monkeypatch):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    changed = {
+        _write(root, f"us/statutes/7/2014/{name}.yaml", _rules((f"rule_{name}", "1")))
+        for name in "abcdef"
+    }
+    reads: list[Path] = []
+    original = _ReadSets.executable_facts
+
+    def facts(self, module):
+        if module not in self._executable_facts:
+            reads.append(module)
+        return original(self, module)
+
+    monkeypatch.setattr(_ReadSets, "executable_facts", facts)
+
+    assert _select(root, changed).paths == ()
+    assert sorted(reads) == sorted(root / path for path in WAIVERS)
+
+
+# The pairs this module computes are the pairs the validator's index holds.
+
+INDEXED = {
+    "two-rules": _rules(("a", "0.25"), ("b", "0.75", "derived")),
+    "relation": _rules(("r", "0.4", "derived_relation")),
+    "not-executable": _rules(("s", "0.4", "source_relation"), ("t", "0.6", "input")),
+    "no-rules": "format: rulespec/v1\n",
+    "rules-not-a-list": "format: rulespec/v1\nrules: {a: 1}\n",
+    "another-format": "format: other/v1\nrules:\n"
+    + RULE.format(name="x", kind="parameter", formula="1"),
+    "not-a-mapping": "- a\n",
+    "not-yaml": "a: [\n",
+    "empty": "",
+    "rule-without-a-name": "format: rulespec/v1\nrules:\n  - kind: parameter\n    versions:\n      - formula: '1'\n",
+    "rule-not-a-mapping": "format: rulespec/v1\nrules:\n  - text\n  - 7\n",
+    "duplicate-rule": _rules(("a", "0.25"), ("a", "0.25")),
+    # The index keeps no rule whose only formula is a trivial constant.
+    "trivial-formula": _rules(("a", "1"), ("b", "0")),
+}
+
+
+@pytest.mark.parametrize("case", sorted(INDEXED))
+def test_pairs_equal_the_records_of_the_real_placement_index(tmp_path: Path, case: str):
+    root = (tmp_path / "rulespec-us" / "us").resolve()
+    path = root / "statutes/1/module.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(INDEXED[case], encoding="utf-8")
+    validator_pipeline._rulespec_executable_index_for_roots.cache_clear()
+
+    index = validator_pipeline._rulespec_executable_index_for_roots((str(root),))
+
+    assert executable_rule_facts(path.read_bytes()) == frozenset(
+        (record.symbol, record.signature) for record in index
+    )
+
+
+def test_pairs_are_real_for_the_cases_that_must_have_some():
+    assert len(executable_rule_facts(INDEXED["two-rules"].encode())) == 2
+    assert len(executable_rule_facts(INDEXED["relation"].encode())) == 1
+    assert executable_rule_facts(INDEXED["not-executable"].encode()) == frozenset()
+    # One name with two formulas: two pairs, so a signature is not a name.
+    assert len(executable_rule_facts(_rules(("a", "0.25"), ("a", "0.5")).encode())) == 2
+    assert executable_rule_facts(INDEXED["trivial-formula"].encode()) == frozenset()
+    assert executable_rule_facts(b"\xff") is None

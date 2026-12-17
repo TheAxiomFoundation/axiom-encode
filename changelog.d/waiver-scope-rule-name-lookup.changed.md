@@ -1,0 +1,1 @@
+The incremental scope of `validation-waivers audit` selects a waiver for a changed module of its search roots only when the module is beside it, below it or in its statute section, or has (or had at the base) an executable rule with the same name and signature. It needs `--protected-base-tree`; without it the earlier rule applies.
