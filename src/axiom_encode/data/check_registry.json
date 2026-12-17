@@ -1598,6 +1598,18 @@
       "why": "Missing or duplicate primary records cannot bind the reviewed guidance to one signed transaction."
     },
     {
+      "category": "program:entity",
+      "cause": "encoder_output",
+      "fix": "Do not edit the rule text. Find which side the source states: re-encode the module whose rule is declared on the wrong entity, or, when both declarations are right, bind the name in the program through a relation aggregate over the read rule's entity.",
+      "gate": "compile",
+      "id": "program:entity/cross-entity-read",
+      "requires": "In a compiled program, a derived rule reads another derived rule directly only when both are declared on the same entity or the read rule is declared on `Scalar`. A value of another entity is read through a relation aggregate.",
+      "severity": "important",
+      "site": "axiom_encode/program_entity_reads.py:cross_entity_read_issues",
+      "title": "A program rule reads a rule of another entity without a relation",
+      "why": "The engine evaluates a directly read rule on the reader's record, not on the record of the entity that the rule is declared on. The result is a missing-input error, or a value from the wrong record with no error."
+    },
+    {
       "category": "proof:operator-support",
       "cause": "encoder_output",
       "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible', 'shall receive nothing'), or (pending owner decision) one that restricts the amount to the condition's population ('shall be limited to those households whose ...'); a sentence of another unit is admissible only when the module imports that unit's module or its own text cites that unit. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
