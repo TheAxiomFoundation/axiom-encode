@@ -25215,7 +25215,7 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
-# A person noun that opens the text and is qualified by the unit:
+# A person noun that opens a one-sentence text and is qualified by the unit:
 # "Participants in households with income ...", "Applicants in households
 # that ...". The unit word is a noun there only when a qualifying
 # continuation follows it; "Recipients of household benefits" names benefits.
@@ -25226,12 +25226,16 @@ _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
     r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
     r"[ \t]+(?:of|in)[ \t]+(?:(?:a|the|such|those|these)[ \t]+)?"
     r"(?:households?|budgetary[ \t]+units?)[ \t]+"
-    r"(?:with|whose|that|who|which|in[ \t]+which|where)\b",
+    r"(?:with|whose|that|who|which|in[ \t]+which|where)\b"
+    # The text is one sentence on one line: a second sentence can name the
+    # unit by another word ("the group", "it").
+    r"[^.;:!?\n]*\.?[ \t]*\Z",
     flags=re.IGNORECASE,
 )
-# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural.
+# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural,
+# and the taxpayer that `_TAXPAYER_TAX_UNIT_SOURCE_PATTERN` reads as a tax unit.
 _ANY_UNIT_NOUN_PATTERN = re.compile(
-    r"\b(?:households?|famil(?:y|ies)|"
+    r"\b(?:households?|famil(?:y|ies)|taxpayers?|"
     r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
     flags=re.IGNORECASE,
 )

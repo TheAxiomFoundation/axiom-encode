@@ -176,6 +176,19 @@ def test_person_noun_qualified_by_the_unit_is_mixed(noun, rest):
         "if the Family meets the resource test.",
         "Participants in Households With Elderly Members\nThe household is "
         "eligible if its income is below the limit.",
+        # A second sentence can name the unit by another word.
+        "Participants in households that apply as a group are listed. The "
+        "group is eligible if its income is below the limit.",
+        "Participants in households that apply as a group are listed; it is "
+        "eligible if its income is below the limit.",
+        "Participants in households that apply as a group are listed\nIt is "
+        "eligible if its income is below the limit.",
+        # A taxpayer is read as a tax unit, so it counts as a unit noun.
+        "Claimants in households that file a joint return are listed. In the "
+        "case of a taxpayer, there shall be allowed as a credit against the "
+        "tax imposed an amount for the taxable year.",
+        "Claimants in households that file a joint return with a taxpayer "
+        "are allowed a credit for the taxable year",
         # No qualifying continuation after the only unit word.
         "Recipients of household benefits must meet the income eligibility test.",
         "Participants in households are eligible if income is below the limit.",
