@@ -31,7 +31,11 @@ from axiom_encode.live_run_telemetry import (
     runner_identity,
     telemetry_mode,
 )
-from tests.environment_assertions import unset_variable
+from tests.environment_assertions import (
+    hides_environment,
+    raising,
+    unset_variable,
+)
 
 _GITHUB_ENV_VARS = (
     "GITHUB_ACTIONS",
@@ -1573,8 +1577,7 @@ class TestPromotionLiveRun:
     def test_telemetry_errors_never_reach_the_command(self, monkeypatch, broken, fails):
         _ingest_env(monkeypatch)
 
-        def boom(*_args, **_kwargs):
-            raise OSError("telemetry broke")
+        boom = raising(OSError("telemetry broke"))
 
         with _mock_urlopen(), patch.object(LiveRunTelemetry, broken, boom):
             if fails:
@@ -1609,8 +1612,7 @@ class TestPromotionLiveRun:
         _ingest_env(monkeypatch)
         monkeypatch.setattr(live_run_telemetry, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
 
-        def boom(*_args, **_kwargs):
-            raise OSError("telemetry broke")
+        boom = raising(OSError("telemetry broke"))
 
         with _mock_urlopen() as urlopen_mock:
             with patch.object(LiveRunTelemetry, "finish", boom):
@@ -1966,6 +1968,7 @@ def _run_promotion_command(tmp_path, *, case, events=None, citation=None):
         )
 
     def note(name):
+        @hides_environment
         def record_event(*_args, **_kwargs):
             if events is not None:
                 events.append(name)
@@ -2120,6 +2123,7 @@ class TestPromoteReviewedCandidateCommand:
         main_thread = threading.current_thread()
 
         def recorded(name, original):
+            @hides_environment
             def wrapper(self, *args, **kwargs):
                 if threading.current_thread() is main_thread:
                     events.append(name)
@@ -2183,8 +2187,9 @@ class TestPromoteReviewedCandidateCommand:
     ):
         _ingest_env(monkeypatch)
 
-        def boom(*_args, **_kwargs):
-            raise OSError("telemetry broke")
+        # This fake stands in for the URL opener and the telemetry methods; it raises
+        # through ``raising`` so that a failure prints none of its call's arguments.
+        boom = raising(OSError("telemetry broke"))
 
         if broken == "urlopen":
             breakage = patch(
