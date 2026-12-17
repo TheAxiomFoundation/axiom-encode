@@ -4,51 +4,33 @@
  "units": {
   "us-pa/statute/act-1971-2/article-3/section-307.21": {
    "attempts": 0,
-   "claimed_at": "2026-12-17T20:38:17Z",
-   "encoder_version": "0.2.2454",
-   "heartbeat_at": "2026-12-17T20:38:23Z",
-   "lease_expires_at": "2026-12-17T21:08:23Z",
-   "lease_id": "income_tax-us-pa:036347aa8cf94ca9af694f965b999e8c",
-   "lease_seconds": 1800,
+   "closed_lease_id": "income_tax-us-pa:036347aa8cf94ca9af694f965b999e8c",
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T203816Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T20:38:23Z"
+   "state": "ready",
+   "updated_at": "2026-12-17T20:38:31Z"
   },
   "us-pa/statute/act-1971-2/article-3/section-307.7": {
    "attempts": 0,
-   "claimed_at": "2026-12-17T20:38:17Z",
-   "encoder_version": "0.2.2454",
-   "heartbeat_at": "2026-12-17T20:38:23Z",
-   "lease_expires_at": "2026-12-17T21:08:23Z",
-   "lease_id": "income_tax-us-pa:81d5b179eabd47d3bf3d3c87297146ca",
-   "lease_seconds": 1800,
+   "closed_lease_id": "income_tax-us-pa:81d5b179eabd47d3bf3d3c87297146ca",
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T203816Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T20:38:23Z"
+   "state": "ready",
+   "updated_at": "2026-12-17T20:38:31Z"
   },
   "us-pa/statute/act-1971-2/article-3/section-308": {
    "attempts": 0,
-   "claimed_at": "2026-12-17T20:38:17Z",
-   "encoder_version": "0.2.2454",
-   "heartbeat_at": "2026-12-17T20:38:23Z",
-   "lease_expires_at": "2026-12-17T21:08:23Z",
-   "lease_id": "income_tax-us-pa:73e011eb75a7488c9bdad2286404536c",
-   "lease_seconds": 1800,
+   "closed_lease_id": "income_tax-us-pa:73e011eb75a7488c9bdad2286404536c",
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T203816Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T20:38:23Z"
+   "state": "ready",
+   "updated_at": "2026-12-17T20:38:31Z"
   }
  }
 }
