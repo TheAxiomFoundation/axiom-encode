@@ -15220,6 +15220,8 @@ Preferred principal output:
             resolved_text_sha256=_workspace_resolved_text_sha256(workspace),
         )
     )
+    if require_complete_source_unit and not repair_candidate_tests_only:
+        guidance_parts.append(_next_clock_cutoff_guidance(source_text))
     if _source_identifier_requests_percentage_rate_boundary(citation, source_text):
         guidance_parts.append(render_rate_only_source_boundary_guidance())
     if _is_single_amount_table_slice(source_text):
@@ -18603,6 +18605,31 @@ def _citation_example_suffixes(import_target: str) -> list[str]:
         if suffix not in suffixes:
             suffixes.append(suffix)
     return suffixes or [_citation_example_suffix(import_target)]
+
+
+_NEXT_CLOCK_CUTOFF = re.compile(
+    r"\b(?:effective|takes?\s+effect)\s+(?:as\s+of|at)\s+"
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"0?[1-9]|1[0-2])(?::00)?\s*[ap]\.?m\.?\s+next\s+following\b",
+    re.IGNORECASE,
+)
+
+
+def _next_clock_cutoff_guidance(source_text: str) -> str:
+    """Guide whole-hour cutoffs where effectiveness depends on a prior event."""
+    if not _NEXT_CLOCK_CUTOFF.search(source_text):
+        return ""
+    return """
+For a clock time next following an event, declare the source hour as a named
+Integer parameter. Use it in the effectiveness formula. Take the event and
+evaluation dates and hours as facts on the same local clock. Compare dates
+and hours to determine when the cutoff arrives. A Boolean input saying the
+cutoff has passed would delegate the decision to the caller.
+Use date_add_days(event_date, 1) for a next-day cutoff. Test an event before,
+at and after the stated hour, and evaluations on both sides of the cutoff.
+Preserve the source's boundary wording. If the treatment of an exact tie
+requires an interpretation, identify it explicitly.
+"""
 
 
 def _format_proration_test_guidance(source_text: str) -> str:
