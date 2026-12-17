@@ -88,3 +88,27 @@ LEGACY_V1_OWNER_SHAPE_CHECK = declare_check(
     gate="guard-generated",
     site="axiom_encode/retired_source_metadata.py:legacy_owner_manifest_issues",
 )
+
+RETIRED_SOURCE_METADATA_RECEIPT_CHECK = declare_check(
+    "guard:migration/retired-source-metadata-receipt",
+    title="A retired source metadata migration receipt replays on its base",
+    requires=(
+        "A migration receipt and manifest whose plan replays byte for byte on "
+        "the receipt's base commit, whose prior owners equal the verified base "
+        "blobs, and that land with their exact Git change set."
+    ),
+    why=(
+        "The guard trusts no byte of a migration that it cannot rebuild from "
+        "the plan and the base commit. A receipt that does not replay, or a "
+        "change set with a missing or an extra path, can carry an edit that "
+        "the migration did not make."
+    ),
+    fix=(
+        "Do not edit the receipt, the manifest or a migrated file by hand. "
+        "Discard the change, and run migrate-retired-source-metadata again on "
+        "the current base commit with a plan of the same modules."
+    ),
+    cause="encoder_output",
+    gate="guard-generated",
+    site="axiom_encode/cli.py:_retired_source_metadata_refusal_issue",
+)

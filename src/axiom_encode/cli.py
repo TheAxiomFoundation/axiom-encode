@@ -540,6 +540,9 @@ from .owner_checks import (
     OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
 )
 from .owner_checks import (
+    RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+)
+from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
 )
 from .producer_review_guidance import (
@@ -26667,12 +26670,14 @@ def _retired_source_metadata_manifest_claims(base_files) -> dict[str, list[Path]
 
 
 def _retired_source_metadata_refusal_issue(message: str, exc: BaseException) -> str:
-    """Return the guard's message for a refusal, typed when its cause is typed.
+    """Return the guard's typed issue for a refusal of a migration receipt.
 
     A refusal that a declared check caused carries the typed issues of that
     check (``RetiredSourceMetadataError.issues``). The guard's message then
     takes the check, subject and expected value of the first one, so the check
-    id reaches the guard output. Any other refusal stays a plain message.
+    id of the cause reaches the guard output. Every other refusal (a receipt
+    that does not replay, a change set that is not exact) is an issue of the
+    receipt check itself: no refusal of a receipt is a bare string.
     """
 
     seen: set[int] = set()
@@ -26683,7 +26688,7 @@ def _retired_source_metadata_refusal_issue(message: str, exc: BaseException) -> 
         if typed and isinstance(typed[0], ValidationIssue):
             return retype(typed[0], message)
         current = current.__cause__
-    return message
+    return ValidationIssue(message, check=RETIRED_SOURCE_METADATA_RECEIPT_CHECK)
 
 
 def _retired_source_metadata_legacy_owner(
