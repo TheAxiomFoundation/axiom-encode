@@ -17,9 +17,9 @@ only when all of this holds:
    one, and both rules have an equal interface (every key of the rule but
    its name, source, summary and versions, and the proof atoms of its
    metadata) and one version each, with each date under one key, equal in
-   every key but the formula or the values. A test case witnesses one date,
-   so an end date that only one side has is a difference that no case
-   proves away.
+   every key but the formula or the values, unless the difference is
+   declared (below). A test case witnesses one date, so an end date that
+   only one side has is a difference that no case proves away.
 2. **The old module's cases hold on the new modules** (``split-value-proof``).
    Each case of the old module's companion test is translated by the move
    map: an asserted output goes to the module that states its successor,
@@ -30,10 +30,10 @@ only when all of this holds:
    every translated case passes on the candidate tree, with the validation
    engine. One case that differs refuses.
 3. **Each declared pair has a witness**: a case asserts the old rule, or
-   asserts an old rule whose version formulas read it (through other
-   rules too) and whose successor reads the new rule of the pair in the same
-   way. A formula is lexed as the engine lexes it. The new name is not also
-   an input of a new module. A pair that no case reaches on both sides has no evidence.
+   the formula or the values of the new rule are those of the old rule (the
+   pair then exists for a declared difference of another key). A rule that
+   is only read by an asserted rule has no witness: a read can be dead. The
+   new name is not also an input of a new module. A pair that no case reaches on both sides has no evidence.
 4. **The importers' tests give the same outcome** on the base tree and on
    the candidate tree, case by case, with no file error on either.
 
@@ -44,8 +44,13 @@ interface keys that differ, such as an added ``period``) and one of kind
 when the formulas differ only outside the old cases). Each names a reason
 and a source span. The rules must differ in exactly the declared keys: a
 second, undeclared difference refuses, and so does a declared key that does
-not differ. The span must be text of the new module's source unit (the
-caller passes the unit text; the record binds its digest). Everything in 2
+not differ. A key that one side does not have differs from a key with no
+value. The unit of a difference is one top-level key (``metadata`` whole;
+its proof atoms are not interface). The span has at least 12 characters
+that are not spaces and must be text of the new module's source unit, from
+word boundary to word boundary (the caller passes the unit text; the
+record binds its digest). The lane does not judge whether the span supports
+the difference: the reviewer does. Everything in 2
 to 4 still holds, so a declared interface change that also changes a value
 on an old case refuses. The record carries each difference with the values
 of its keys on both sides, for the reviewer.
@@ -65,7 +70,9 @@ from __future__ import annotations
 
 import datetime
 import functools
+import json
 import math
+import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final, Mapping
@@ -155,13 +162,14 @@ VALUE_PROOF_SCHEMA: Final = "axiom-encode/reviewed-replacement-split-value-proof
 MAX_PAIRS: Final = 512
 MAX_CASES: Final = 4096
 WITNESS_DIRECT: Final = "asserted"
-WITNESS_READER: Final = "read by an asserted rule"
+WITNESS_DEFINITION: Final = "equal formula or values"
 _PAIR_KEYS: Final = frozenset({"old", "module", "name"})
 _DIFFERENCES: Final = "differences"
 _DIFFERENCE_KEYS: Final = frozenset({"kind", "keys", "reason", "source_span"})
 KIND_INTERFACE: Final = "interface"
 KIND_BEHAVIOUR: Final = "behaviour"
 MAX_KEYS: Final = 32
+MAX_TEXT: Final = 4000
 # A span shorter than this (without spaces) supports nothing.
 MIN_SPAN: Final = 12
 # A case of another shape (relation tables, an entity id) is not translated.
@@ -274,6 +282,8 @@ def _checked_pairs(
         type(path) is str and type(text) is str for path, text in source_texts.items()
     ):
         content._malformed()
+    # Each text is read and collapsed once.
+    texts = {path: " ".join(text.split()) for path, text in source_texts.items()}
     differences: dict[str, tuple[Mapping, ...]] = {}
     stated = {name for rules in new_rules.values() for name in rules}
     issues: list[ValidationIssue] = []
@@ -335,7 +345,9 @@ def _checked_pairs(
             differs = sorted(
                 key
                 for key in {*before, *after}
-                if not content._same(before.get(key), after.get(key))
+                # A key with no value (null) is not an absent key.
+                if (key in before) != (key in after)
+                or not content._same(before.get(key), after.get(key))
             )
             named = stated_differences.get(kind)
             undeclared = sorted(set(differs) - set(named["keys"] if named else ()))
@@ -376,7 +388,7 @@ def _checked_pairs(
                     f"{label}: the declared {kind} difference has no source span",
                     CHECK_SPLIT_DECLARED_DIFFERENCE,
                 )
-            elif span not in " ".join(source_texts.get(path, "").split()):
+            elif not _in_text(span, texts.get(path, "")):
                 bad(
                     old,
                     f"{label}: the source span of the declared {kind} difference "
@@ -385,8 +397,11 @@ def _checked_pairs(
                 )
             found.append(
                 {
-                    "after": {key: after.get(key) for key in named["keys"]},
-                    "before": {key: before.get(key) for key in named["keys"]},
+                    # A key that a side does not have is absent here too.
+                    "after": {key: after[key] for key in named["keys"] if key in after},
+                    "before": {
+                        key: before[key] for key in named["keys"] if key in before
+                    },
                     "keys": list(named["keys"]),
                     "kind": kind,
                     "reason": named["reason"],
@@ -401,6 +416,20 @@ def _checked_pairs(
     return declared, differences
 
 
+def _encodes(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
+def _in_text(span: str, text: str) -> bool:
+    """``span`` is in ``text`` and does not start or end inside a word or a
+    number of the text."""
+    return re.search(r"(?<![^\W_])" + re.escape(span) + r"(?![^\W_])", text) is not None
+
+
 def _stated_differences(stated: object, label: str) -> dict[str, Mapping]:
     """Kind -> the declared difference of that kind, or refuse its shape."""
     if (
@@ -412,7 +441,11 @@ def _stated_differences(stated: object, label: str) -> dict[str, Mapping]:
             and type(item["kind"]) is str
             and type(item["reason"]) is str
             and item["reason"].strip()
+            and len(item["reason"]) <= MAX_TEXT
             and type(item["source_span"]) is str
+            and len(item["source_span"]) <= MAX_TEXT
+            and _encodes(item["reason"])
+            and _encodes(item["source_span"])
             and isinstance(item["keys"], list)
             and len(item["keys"]) <= MAX_KEYS
             and all(type(key) is str for key in item["keys"])
@@ -438,7 +471,7 @@ def _cases(raw: bytes, path: str) -> list[dict]:
     # The values as the test executor reads them (``yaml.safe_load``).
     try:
         payload = yaml.safe_load(raw.decode("utf-8"))
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:
         _refuse(
             CHECK_SPLIT_VALUE_PROOF,
             f"{path} cannot be read as the test executor reads it: {exc}",
@@ -489,38 +522,21 @@ def _refuse_case(label: str, companion: str, message: str) -> None:
     _refuse(CHECK_SPLIT_VALUE_PROOF, f"{label}: {message}", module=companion)
 
 
-def _formula_reads(rule: Mapping) -> set[str]:
-    """Each name that the formulas of the rule's versions read.
+def _body(rule: Mapping, names: Mapping[str, str]) -> str:
+    """The formula and the values of the one version, typed, as text.
 
-    Lexed as the engine lexes a formula: a comment, a string literal and a
-    path token read no rule. A ``formula`` key that is not the formula of a
-    version (in metadata, in a note) reads nothing.
+    ``names`` maps a new rule name to the old name it succeeds; those are
+    substituted in the formula, outside string literals. Nothing else is
+    normalized: another spelling of a number is another body.
     """
-    from .formula_tokens import formula_identifiers
-
-    found: set[str] = set()
-    versions = rule.get("versions")
-    for version in versions if isinstance(versions, list) else ():
-        formula = version.get("formula") if isinstance(version, Mapping) else None
-        if isinstance(formula, str):
-            found |= {name for name in formula_identifiers(formula) if "/" not in name}
-    return found
-
-
-def _readers(rules: Mapping[str, dict]) -> dict[str, set[str]]:
-    """Rule -> every name that it reads, through the rules that it reads."""
-    direct = {name: _formula_reads(rule) for name, rule in rules.items()}
-    closed: dict[str, set[str]] = {}
-    for name in direct:
-        seen: set[str] = set()
-        todo = [name]
-        while todo:
-            for read in direct.get(todo.pop(), ()):
-                if read not in seen:
-                    seen.add(read)
-                    todo.append(read)
-        closed[name] = seen
-    return closed
+    version = rule["versions"][0]
+    return json.dumps(
+        content._typed_rule(
+            {key: version[key] for key in version if key in _DEFINITION_KEYS},
+            content._formula_names(names) if names else None,
+        ),
+        sort_keys=True,
+    )
 
 
 @content._typed_arguments
@@ -547,6 +563,8 @@ def value_plan(
     named = {path: content._names(new[path], path) for path in sorted(new)}
     new_rules = {path: named[path][0] for path in named}
     new_inputs = {name for path in named for name in named[path][1]}
+    if isinstance(source_texts, Mapping):
+        source_texts = dict(source_texts)  # read once
     declared, differences = _checked_pairs(
         pairs, replaced, old_rules, new_rules, new_inputs, source_texts
     )
@@ -623,38 +641,26 @@ def value_plan(
                     refuse("sets one input of a new module twice")
             item["output"] = by_module[path]
             translated.setdefault(path, []).append(item)
-    readers = _readers(old_rules)
-    # A rule name is stated by one new module, so the new rules read each
-    # other by name across the new modules.
-    new_readers = _readers(
-        {name: item for rules in new_rules.values() for name, item in rules.items()}
-    )
+    # A new name read in a formula stands for the old name it succeeds.
+    back = {name: old for old, _path, name in move_map.rules if old != name}
     witnesses: dict[str, tuple[str, tuple[str, ...]]] = {}
     issues: list[ValidationIssue] = []
     for old in sorted(declared):
+        path, name = declared[old]
         if old in asserted:
             witnesses[old] = (WITNESS_DIRECT, tuple(asserted[old]))
             continue
-        through = sorted(
-            {
-                case_name
-                for reader, case_names in asserted.items()
-                # On both sides: the asserted old rule reads the old rule,
-                # and its successor reads the new rule of the pair.
-                if old in readers.get(reader, ())
-                and declared[old][1] in new_readers.get(successor[reader][1], ())
-                for case_name in case_names
-            }
-        )
-        if through:
-            witnesses[old] = (WITNESS_READER, tuple(through))
+        if _body(old_rules[old], {}) == _body(new_rules[path][name], back):
+            # The formula or the values are the same text; the pair exists
+            # for a declared difference of another key. No case is needed.
+            witnesses[old] = (WITNESS_DEFINITION, ())
             continue
         issues.append(
             _split_content_issue(
                 CHECK_SPLIT_VALUE_PROOF,
                 f"the declared pair of {old} has no witness: no case of {companion} "
-                "asserts it, or a rule that reads it and whose successor reads the "
-                "new rule",
+                "asserts it, and its formula or values are not those of the old "
+                "rule",
                 module=replaced,
                 rule=old,
             )

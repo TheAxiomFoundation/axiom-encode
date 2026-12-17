@@ -323,17 +323,66 @@ def test_input_that_no_new_module_declares_goes_to_each_module_that_reads_it(on)
     assert yaml.safe_load(made.companions[P2])[0]["input"] == both
 
 
-def test_pair_witnessed_only_through_a_reader_is_named_so(on):
+def test_pair_that_is_only_read_by_an_asserted_rule_has_no_witness(on):
+    # A read can be dead (``0 * added_member``), so it is no evidence.
     new_2 = module(
         rule("added_member", "757 + 0", kind="parameter", dtype="Money"),
         rule("gross_limit", "2152 + max(size - 1, 0) * added_member", **MONEY),
         inputs=("size",),
     )
     pairs = [{"old": "gross_step", "module": P2, "name": "added_member"}]
-    made = plan(new={P1: NEW_1, P2: new_2}, pairs=pairs)
-    assert made.witnesses == {
-        "gross_step": ("read by an asserted rule", ("0:one", "1:three"))
-    }
+    refused(
+        "has no witness",
+        CHECK_SPLIT_VALUE_PROOF,
+        new={P1: NEW_1, P2: new_2},
+        pairs=pairs,
+    )
+
+
+def test_pair_with_the_old_formula_and_a_declared_difference_needs_no_case(on):
+    # The step is never asserted. Its formula is the old one; the pair
+    # exists for the declared end date.
+    new_2 = module(
+        rule(
+            "added_member", "757", kind="parameter", dtype="Money", until="2026-09-30"
+        ),
+        rule("gross_limit", "2152 + max(size - 1, 0) * added_member", **MONEY),
+        inputs=("size",),
+    )
+    pairs = [
+        {
+            "old": "gross_step",
+            "module": P2,
+            "name": "added_member",
+            "differences": [difference()],
+        }
+    ]
+    made = plan(new={P1: NEW_1, P2: new_2}, pairs=pairs, texts=TEXTS)
+    assert made.witnesses == {"gross_step": ("equal formula or values", ())}
+
+
+def test_formula_over_a_renamed_rule_is_the_old_formula(on):
+    # The limit reads the renamed step and has an end date.
+    new_2 = module(
+        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule(
+            "separate_limit",
+            "2152 + max(size - 1, 0) * added_member",
+            until="2026-09-30",
+            **MONEY,
+        ),
+        inputs=("size",),
+    )
+    cases = OLD_CASES.replace(f"    {T}#gross_limit: 2152\n".encode(), b"").split(
+        b"- name: three"
+    )[0]
+    made = plan(
+        cases=cases,
+        new={P1: NEW_1, P2: new_2},
+        pairs=with_differences(difference()),
+        texts=TEXTS,
+    )
+    assert made.witnesses == {"gross_limit": ("equal formula or values", ())}
 
 
 def test_pair_that_no_case_reaches_is_refused(on):
@@ -957,7 +1006,7 @@ def test_declared_end_date_with_a_source_span_is_admitted_and_recorded(on):
         "gross_limit": (
             {
                 "after": {"effective_to": "2026-09-30"},
-                "before": {"effective_to": None},
+                "before": {},
                 "keys": ["effective_to"],
                 "kind": "behaviour",
                 "reason": "r",
@@ -1094,6 +1143,20 @@ BAD_DIFFERENCES = {
         "has no source span",
         CHECK_SPLIT_DECLARED_DIFFERENCE,
     ),
+    "span-ends-inside-a-number": (
+        NEW_2_END,
+        [difference(span="through September 3")],
+        TEXTS,
+        "is not text of the source unit",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
+    "span-starts-inside-a-word": (
+        NEW_2_END,
+        [difference(span="ffective October 1, 2025")],
+        TEXTS,
+        "is not text of the source unit",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
     # A span that is not text of the unit.
     "span-not-in-the-unit": (
         NEW_2_END,
@@ -1143,6 +1206,9 @@ def test_declared_difference_that_is_not_exact_or_has_no_source_is_refused(on, n
         [{**difference(), "keys": "effective_to"}],
         [{**difference(), "keys": [1]}],
         [{**difference(), "source_span": None}],
+        [difference(reason="r" * 4001)],
+        [difference(span="s" * 4001)],
+        [difference(reason="\ud800")],
         [None],
     ],
 )
@@ -1162,3 +1228,28 @@ def test_declared_difference_of_another_shape_is_refused(on, items):
 def test_source_texts_of_another_shape_are_refused(on, texts):
     with pytest.raises(SplitContentError, match="input is malformed"):
         plan(texts=texts)
+
+
+def test_key_with_no_value_is_not_an_absent_key(on):
+    new_2 = NEW_2.replace(
+        b'        formula: "if', b'        effective_to:\n        formula: "if'
+    )
+    assert new_2 != NEW_2
+    refused(
+        r"the version dates differ \(effective_to\)",
+        CHECK_SPLIT_DECLARED_PAIR,
+        new={P1: NEW_1, P2: new_2},
+    )
+    made = plan(
+        new={P1: NEW_1, P2: new_2}, pairs=with_differences(difference()), texts=TEXTS
+    )
+    assert made.differences["gross_limit"][0]["before"] == {}
+    assert made.differences["gross_limit"][0]["after"] == {"effective_to": None}
+
+
+def test_companion_with_a_value_that_the_executor_refuses_is_a_typed_refusal(on):
+    refused(
+        "cannot be read as the test executor reads it",
+        CHECK_SPLIT_VALUE_PROOF,
+        cases=OLD_CASES.replace(b"elderly: true", b"elderly: !!int abc"),
+    )

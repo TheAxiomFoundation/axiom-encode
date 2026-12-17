@@ -569,7 +569,8 @@ value:
   and one version each, with each date under one key, equal in every
   key but `formula` or `values`. A test case witnesses one date, so an end
   date on one side (or a key that the engine does not read, such as
-  `effective_until`) is a difference and is not a pair.
+  `effective_until`) is a difference; it is a pair only with a declared
+  difference (below).
 - **Equal values** (`manifest:reviewed-replacement/split-value-proof`).
   `value_plan` translates each case of the old module's companion test by
   the move map: an asserted output goes to the module that states its
@@ -578,8 +579,8 @@ value:
   are read as the test executor reads them and do not change. Every case
   passes on the base tree and every translated case passes on the candidate
   tree, with the validation engine; each declared pair is asserted by a case,
-  or read by a rule that a case asserts and whose successor reads the new
-  rule; and every test of an importer gives
+  or has the formula or the values of the old rule (a rule that is only read
+  by an asserted rule has no witness); and every test of an importer gives
   the same outcome on both trees, case by case, with no file error. One case
   that differs refuses. A case with relation tables or another key than
   `name`, `period`, `input`, `output` is not translated and refuses.
@@ -592,9 +593,13 @@ value:
   when the formulas differ only outside the old cases). Each names `keys`, a
   `reason` and a `source_span`. The rules must differ in exactly the declared
   keys: a second, undeclared difference refuses, and so does a declared key
-  that does not differ. The span is at least 12 characters and is text of the
-  new module's source unit, which the caller passes; the record binds the
-  digest of that text. The equal-values rule above still holds for every
+  that does not differ. A key that one side does not have differs from a
+  key with no value. The unit of a difference is one top-level key
+  (`metadata` whole). The span has at least 12 characters that are not
+  spaces and is text of the new module's source unit, from word boundary to
+  word boundary; the caller passes that text and the record binds its
+  digest. The lane does not judge whether the span supports the difference;
+  the reviewer does. The equal-values rule above still holds for every
   old case and every importer test, so a declared interface change that also
   changes a value on a case refuses. The record carries each difference with
   the values of its keys on both sides; the reviewer in replacement mode
