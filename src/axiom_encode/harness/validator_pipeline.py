@@ -49446,3 +49446,127 @@ def run_generalist_review(
         review_context=review_source.single_call_context(),
         review_source=review_source,
     )
+
+
+# The stand-in compile result of a static CI run. It is the same text for
+# every module, so it never differs between two runs that are compared.
+_STATIC_CI_NO_ENGINE: Final = (
+    "static CI findings: the rules engine does not run in this comparison"
+)
+
+
+class _StaticCiPipeline(ValidatorPipeline):
+    """The CI stage with the rules engine left out.
+
+    ``_run_rulespec_ci_impl`` stays the one list of CI checks: this class only
+    replaces the compile call with a fixed refusal and takes no execution
+    snapshot. With no compiled artifact the companion tests are not executed.
+    Every check of the stage that reads the module, its source text, its
+    proofs or its imports runs as it does in ``validate``.
+    """
+
+    def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        return self._run_rulespec_ci_impl(rules_file)
+
+    def _compile_rulespec_to_artifact(
+        self,
+        rules_file: Path,
+        output_path: Path,
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+        return subprocess.CompletedProcess([], 1, "", _STATIC_CI_NO_ENGINE), None
+
+
+def static_ci_findings(
+    rules_file: Path,
+    *,
+    policy_repo_path: Path,
+    local_corpus_release: LocalCorpusRelease,
+    rulespec_dependency_roots: Iterable[Path] = (),
+) -> list[dict[str, Any]]:
+    """Every finding of the CI stage that needs no rules engine.
+
+    Returns one record for each blocking issue, advisory issue and report-mode
+    record, in the order the stage gives them: ``mode`` (``blocking``,
+    ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
+    for an untyped issue), ``subject`` and ``expected`` (the typed fields that
+    a fingerprint is made of) and ``message``. The compile finding and the
+    findings of executed companion tests are not in the list: this function
+    runs no engine, no oracle and no model.
+
+    An error of the stage is raised, never turned into a finding, so a caller
+    that compares two runs cannot take a failed run for a clean one.
+    """
+
+    if not isinstance(local_corpus_release, LocalCorpusRelease):
+        raise CorpusResolutionError(
+            "static CI findings require a bound LocalCorpusRelease"
+        )
+    pipeline = _StaticCiPipeline(
+        policy_repo_path=policy_repo_path,
+        axiom_rules_path=policy_repo_path,
+        local_corpus_release=local_corpus_release,
+        enable_oracles=False,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+    )
+    with _rulespec_resolution_cache_scope():
+        result = pipeline._run_ci(rules_file)
+    stand_in = [
+        issue
+        for issue in result.issues
+        if getattr(issue, "check", None) == CHECK_RULES_ENGINE_COMPILE_FAILED.id
+        and _STATIC_CI_NO_ENGINE in str(issue)
+    ]
+    if len(stand_in) != 1:
+        # The stage stopped before its checks (path or YAML preflight) or the
+        # compile call was not the stand-in: there is no complete list.
+        raise RuntimeError(
+            "static CI stage did not run its checks: "
+            + (str(result.issues[0]) if result.issues else "no compile stand-in")
+        )
+    findings: list[dict[str, Any]] = []
+
+    def add(mode: str, issue: Any) -> None:
+        typed = isinstance(issue, ValidationIssue)
+        findings.append(
+            {
+                "mode": mode,
+                "check": issue.check if typed else None,
+                "subject": issue.subject.to_dict() if typed else {},
+                "expected": issue.expected if typed else None,
+                "message": str(issue),
+            }
+        )
+
+    for issue in result.issues:
+        if issue is not stand_in[0]:
+            add("blocking", issue)
+    for issue in getattr(result, "advisory_issues", None) or ():
+        add("advisory", issue)
+    for name in ("source_statement_report", "importer_interface_report"):
+        for record in result.details.get(name) or ():
+            if not isinstance(record, dict):
+                record = {"message": json.dumps(record, sort_keys=True, default=str)}
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": record.get("check"),
+                    "subject": dict(record.get("subject") or {}),
+                    "expected": record.get("expected"),
+                    "message": str(record.get("message"))
+                    + str(record.get("message_sha256") or ""),
+                }
+            )
+    for name in ("source_statement_report_truncated", "source_statement_report_error"):
+        value = result.details.get(name)
+        if value:
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": None,
+                    "subject": {},
+                    "expected": None,
+                    "message": f"{name}: "
+                    + json.dumps(value, sort_keys=True, default=str),
+                }
+            )
+    return findings
