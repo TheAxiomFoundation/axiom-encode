@@ -583,18 +583,13 @@ value:
   the same outcome on both trees, case by case, with no file error. One case
   that differs refuses. A case with relation tables or another key than
   `name`, `period`, `input`, `output` is not translated and refuses.
-- **Witness.** A case of the old companion asserts the old rule, or the new
-  rule is the old rule under another name. The second holds only when the
-  pair declares no difference; the whole rule is the same mapping (interface,
-  the one version, `formula` and `values` as typed text, with a formula or
-  values that are not empty); every name in any key or text of the rule is
-  the same thing on both sides (the same rule under the same name, an input
-  with the same declaration in the new module, or a name of neither side);
-  and the imports of the new module, without the new modules of the split,
-  are the imports of the old module. A read of a renamed rule is another
-  text, so such a pair needs a case. A pair with a declared difference
-  always needs a case. A rule that is only read by an asserted rule has no
-  witness. A module that states one name as a rule and as an input refuses.
+- **Witness.** A case of the old companion asserts the old rule. There is no
+  other witness. Equal text of the two rules is not one: a name in it can be
+  another thing on the new side (a read rule with another definition, an
+  input with another declaration, another import or module field). A rule
+  that is only read by an asserted rule has no witness. A pair that no old
+  case asserts is not admitted as a pair. A module that states one name as a
+  rule and as an input refuses.
 
 - **Declared difference**
   (`manifest:reviewed-replacement/split-declared-difference`, owner decision
@@ -613,8 +608,17 @@ value:
   characters with no space, without the marks that open or close a phrase at
   its ends; so a number with its sign, currency mark, separators, decimal
   part, percent sign, fraction or range (`$1,305`, `.5`, `10%`, `1/2`,
-  `1-2`, also `1 305`) is one token, and so is a hyphenated word. The caller
-  passes that text and the record binds its digest. The lane does not judge whether the span supports the difference;
+  `1-2`) is one token, and so is a hyphenated word; a quote mark before a
+  digit stays with the number. An edge is also refused when it cuts a number
+  that is written in parts: the token inside the edge and the token outside
+  it (over one comma) both hold a digit (`1 305`, `1, 305`, `1 1/2`,
+  `1 ½`), or a number meets `%`, `/` or a dash (`10 %`, `1 / 2`, `- 5`).
+  This also refuses some honest spans, such as `household size 1` before
+  `305 dollars` or a day before its year; choose a span that ends on a word.
+  Not checked, and a duty of the reviewer: a magnitude word after a number
+  (`$1 million`, `5 thousand 2 hundred`), a span across two provisions, a
+  span of a heading only, and a span that cuts a phrase at a stop word. The
+  caller passes that text and the record binds its digest. The lane does not judge whether the span supports the difference;
   the reviewer does. The equal-values rule above still holds for every
   old case and every importer test, so a declared interface change that also
   changes a value on a case refuses. The record carries each difference with

@@ -1508,6 +1508,128 @@ SPANS_REFUSED = {
         "under \u00a71305 dollars per month",
         NOT_TEXT,
     ),
+    # An edge does not cut a number that is written in parts.
+    "ends-before-a-group-of-four-digits": (
+        "the net limit is 1",
+        "the net limit is 1 3050 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-a-comma-and-a-group": (
+        "the net limit is 1",
+        "the net limit is 1, 305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-at-a-comma-before-a-group-on-the-next-line": (
+        "the net limit is 1,",
+        "the net limit is 1,\n305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-a-group-on-the-next-line": (
+        "the net limit is 1",
+        "the net limit is 1,\n305 dollars",
+        NOT_TEXT,
+    ),
+    "starts-after-a-comma-and-a-number": (
+        "305 dollars per month",
+        "the limit is 1, 305 dollars per month",
+        NOT_TEXT,
+    ),
+    "starts-at-a-comma-after-a-number": (
+        ", 305 dollars per month",
+        "the limit is 1 , 305 dollars per month",
+        NOT_TEXT,
+    ),
+    "ends-before-a-mixed-fraction": (
+        "the interest rate is 1",
+        "the interest rate is 1 1/2 percent",
+        NOT_TEXT,
+    ),
+    "ends-before-a-vulgar-fraction": (
+        "the interest rate is 1",
+        "the interest rate is 1 \u00bd percent",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-glued-vulgar-fraction": (
+        "the interest rate is 1",
+        "the interest rate is 1\u00bd percent",
+        NOT_TEXT,
+    ),
+    "ends-before-a-second-decimal-group": (
+        "the net limit is 1 305",
+        "the net limit is 1 305 50 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-a-year": (
+        "effective through September 30",
+        "effective through September 30, 2026 only",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-percent-sign": (
+        "the deduction is 10",
+        "the deduction is 10 % of income",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-fraction": (
+        "the deduction is 1",
+        "the deduction is 1 / 2 of income",
+        NOT_TEXT,
+    ),
+    "starts-after-a-spaced-fraction": (
+        "2 of the shelter cost",
+        "deduct 1 / 2 of the shelter cost",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-range": (
+        "households of size 1",
+        "households of size 1 \u2013 2 persons",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-fraction-slash": (
+        "households of size 1",
+        "households of size 1 \u2044 2 persons",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-hyphen": (
+        "households of size 1",
+        "households of size 1 \u2010 2 persons",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-em-dash": (
+        "households of size 1",
+        "households of size 1 \u2014 2 persons",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-minus-sign": (
+        "households of size 1",
+        "households of size 1 \u2212 2 persons",
+        NOT_TEXT,
+    ),
+    "ends-before-a-spaced-hyphen-minus": (
+        "households of size 1",
+        "households of size 1 - 2 persons",
+        NOT_TEXT,
+    ),
+    "starts-after-a-spaced-minus-sign": (
+        "5 dollars per month",
+        "adjust by - 5 dollars per month",
+        NOT_TEXT,
+    ),
+    "starts-after-a-quote-mark-before-a-number": (
+        "5 dollars per month",
+        "adjust by '5 dollars per month",
+        NOT_TEXT,
+    ),
+    "starts-after-a-double-quote-mark-before-a-number": (
+        "5 dollars per month",
+        'adjust by "5 dollars per month',
+        NOT_TEXT,
+    ),
+    # Refused though the two numbers are not one (stated in the document).
+    "ends-before-another-number": (
+        "for household size 1",
+        "for household size 1 305 households qualify",
+        NOT_TEXT,
+    ),
     # A hyphenated word is one token.
     "drops-the-first-part-of-a-hyphenated-word": (
         "exempt households shall",
@@ -1576,21 +1698,41 @@ SPANS_HELD = {
         "the net limit is 1 305",
         "the net limit is 1\u2009305 dollars",
     ),
-    "number-before-a-group-of-four-digits": (
-        "the net limit is 1",
-        "the net limit is 1 3050 dollars",
-    ),
     "number-after-a-word": (
         "please see the table",
         "please see the table 305 dollars",
     ),
+    "number-before-a-word-and-a-number": (
+        "the net limit is 1",
+        "the net limit is 1 or 305 dollars",
+    ),
+    "number-before-two-commas": (
+        "the net limit is 1",
+        "the net limit is 1,, 305 dollars",
+    ),
+    "number-before-a-dash-of-words": (
+        "the households are 5",
+        "the households are 5 of ten - not more",
+    ),
+    "word-before-a-dash": (
+        "the net limit applies",
+        "the net limit applies - 5 dollars more",
+    ),
+    "word-before-a-number": (
+        "the net limit applies",
+        "the net limit applies 305 times",
+    ),
+    "quote-mark-before-a-word": (
+        "exempt households shall",
+        "the 'exempt households shall' rule",
+    ),
+    "number-at-the-end-of-the-text": (
+        "the net limit is 1,305",
+        "the net limit is 1,305",
+    ),
     "group-at-the-start-of-the-text": (
         "305 households get the limit",
         "305 households get the limit of 12",
-    ),
-    "group-after-a-comma": (
-        "the net limit is 1",
-        "the net limit is 1, 305 dollars",
     ),
     "group-after-an-opening-mark": (
         "the net limit is 1",
@@ -1606,7 +1748,7 @@ SPANS_HELD = {
         "the net limit is \uff11\uff0c\uff13\uff10\uff15 dollars",
     ),
     "zero-width-and-no-break-space-in-the-text": (
-        "ends on September 30",
+        "limit ends on September",
         "The limit ends\u00a0on Sep\u200btember 30, 2026.",
     ),
     "second-occurrence-is-aligned": (
@@ -1627,7 +1769,7 @@ def test_span_from_token_boundary_to_token_boundary_is_admitted(on, name):
     assert made.differences["gross_limit"][0]["source_span"] == span
 
 
-# --- Definition witness: the old rule under another name (review round 5) -------
+# --- No definition witness: every pair needs a case (review rounds 5 and 6) ------
 
 SIBLING = f"imports:\n  - {T}/page-1\n"
 STATUTE = "imports:\n  - us:statutes/7/2014\n"
@@ -1703,7 +1845,61 @@ def _per(*keys):
     return difference("interface", keys, "applies per person and per year")
 
 
+def _needs_a_case(arguments):
+    with pytest.raises(SplitContentError) as caught:
+        plan(**arguments)
+    typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
+    assert [(issue.subject.rule, str(issue)) for issue in caught.value.issues] == [
+        (
+            "gross_limit",
+            "the declared pair of gross_limit has no witness: no case of "
+            f"{OLD_TEST} asserts it",
+        )
+    ]
+    # The same pair with a case that asserts it is planned.
+    with_case = dict(arguments)
+    with_case["cases"] += f"    {T}#gross_limit: 2157\n".encode()
+    assert plan(**with_case).witnesses == {"gross_limit": ("asserted", ("0:one",))}
+
+
+def _redefined(arguments, path, old, new):
+    assert arguments["new"][path].count(old) == 1
+    arguments["new"][path] = arguments["new"][path].replace(old, new)
+    return arguments
+
+
 DEFINITION_WITNESS = {
+    # Round 6: equal text of the pair, and something that it reads changed.
+    "read-rule-of-another-new-module-has-another-definition": _redefined(
+        _unasserted("2152 + net_step", p2_head=SIBLING), P1, b'"459"', b'"999"'
+    ),
+    "read-rule-of-the-same-module-has-another-definition": _redefined(
+        _unasserted(
+            "2152 + bonus",
+            extra=(rule("bonus", "5", kind="parameter", dtype="Money"),),
+        ),
+        P2,
+        b'formula: "5"',
+        b'formula: "6"',
+    ),
+    "module-block-differs": _redefined(
+        _unasserted("2152 + size"),
+        P2,
+        b"format: rulespec/v1\n",
+        b"module:\n  default_entity: Person\n  period: Year\nformat: rulespec/v1\n",
+    ),
+    "format-and-entities-differ": _redefined(
+        _unasserted("2152 + size"),
+        P2,
+        b"format: rulespec/v1\n",
+        b"format: rulespec/v2\nentities:\n  - name: Household\n",
+    ),
+    "imported-new-module-declares-the-input-otherwise": _redefined(
+        _unasserted("2152 + size", p2_head=SIBLING),
+        P1,
+        b"dtype: Count",
+        b"dtype: Money",
+    ),
     "no-name": _unasserted(),
     "input-with-the-same-declaration": _unasserted("2152 + size"),
     "rule-of-the-same-module": _unasserted(
@@ -1752,10 +1948,10 @@ DEFINITION_WITNESS["rule-of-the-same-module"]["old"] = DEFINITION_WITNESS[
 
 
 @pytest.mark.parametrize("name", sorted(DEFINITION_WITNESS))
-def test_old_rule_under_another_name_needs_no_case(on, name):
-    made = plan(**DEFINITION_WITNESS[name])
-    assert made.witnesses == {"gross_limit": ("equal definition and names", ())}
-    assert made.witnesses["gross_limit"][0] == value.WITNESS_DEFINITION
+def test_equal_definition_is_no_witness(on, name):
+    # Six review rounds each found equal text that is another thing on the
+    # new side. Equal text is no witness; only a case is.
+    _needs_a_case(DEFINITION_WITNESS[name])
 
 
 def _other_input(arguments, path, declaration):
@@ -1959,29 +2155,14 @@ NO_DEFINITION_WITNESS = {
 
 
 @pytest.mark.parametrize("name", sorted(NO_DEFINITION_WITNESS))
-def test_pair_that_is_not_the_old_rule_under_another_name_needs_a_case(on, name):
-    with pytest.raises(SplitContentError) as caught:
-        plan(**NO_DEFINITION_WITNESS[name])
-    typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
-    assert [
-        (issue.subject.rule, str(issue).split(": ", 1)[-1])
-        for issue in caught.value.issues
-    ] == [
-        (
-            "gross_limit",
-            f"no case of {OLD_TEST} asserts it, and it is not the old rule under "
-            "another name (the same mapping with no declared difference, each "
-            "name in it the same thing on both sides)",
-        )
-    ]
+def test_pair_that_no_case_asserts_needs_a_case(on, name):
+    _needs_a_case(NO_DEFINITION_WITNESS[name])
 
 
-@pytest.mark.parametrize("name", sorted(NO_DEFINITION_WITNESS))
-def test_pair_that_needs_a_case_is_admitted_with_one(on, name):
-    arguments = dict(NO_DEFINITION_WITNESS[name])
-    arguments["cases"] += f"    {T}#gross_limit: 2157\n".encode()
-    made = plan(**arguments)
-    assert made.witnesses == {"gross_limit": ("asserted", ("0:one",))}
+def test_there_is_one_witness_kind():
+    assert value.WITNESS_DIRECT == "asserted"
+    assert not hasattr(value, "WITNESS_DEFINITION")
+    assert "equal definition and names" not in Path(value.__file__).read_text()
 
 
 @pytest.mark.parametrize("side", ["old", P1, P2])
