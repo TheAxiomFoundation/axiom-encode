@@ -274,6 +274,25 @@ Evidence:
   the waived module changes in the last two only, and the scope selects it in
   those two only.
 
+### What a new tree entry does to the four scans
+
+Each scan lists `*.yaml` by name below a directory and reads every match. The
+narrowed rule applies only to a changed path that the scope classifies as a
+module: a regular file, with the exact ending `.yaml`, that parses as a
+RuleSpec module at the head. Every other new entry of a search root keeps the
+full audit or is a module to the scans too:
+
+| New entry | Scope |
+| --- | --- |
+| File named only `.yaml`, or ending `.yml`, `.YAML`, `.test.yml` | full audit (no class) |
+| File or module below a directory named `*.yaml` / `*.yml` | full audit |
+| Symbolic link named `*.yaml` | full audit |
+| Any other file of a search root that is not a module, a companion or a manifest | full audit |
+| `a.TEST.yaml` (the scans skip only the exact ending `.test.yaml`) | a module: the rule above applies to it |
+| Module that does not parse, or is not a `rulespec/v1` mapping | no pairs in the index (same function); the location rules still apply |
+
+`tests/test_validation_waiver_scope_rule_lookup.py` has one case for each row.
+
 Limit: the trace test has no fixture in a statute section four levels deep,
 so the same-section scan is covered by the code reading and by the location
 tests, not by a traced run.
