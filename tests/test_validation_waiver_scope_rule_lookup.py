@@ -393,6 +393,26 @@ def test_head_version_with_unknown_rules_selects_the_search_scope(
     )
 
 
+def test_base_version_with_unknown_rules_selects_the_search_scope(
+    tmp_path: Path, monkeypatch
+):
+    # The base version is plain, and the index's function fails on it only.
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+    _failing_facts(monkeypatch, "only_at_the_base")
+
+    selection = _select(
+        root, {NEW}, base=lambda path: _rules(("only_at_the_base", "0.5")).encode()
+    )
+
+    assert selection.scope == "incremental"
+    assert set(selection.paths) == set(WAIVERS)
+    assert selection.reasons[STATE][0].startswith(
+        "placement rules of the base version of changed module could not be established"
+    )
+
+
 def test_manifest_of_a_module_with_unknown_rules_selects_the_search_scope(
     tmp_path: Path, monkeypatch
 ):
