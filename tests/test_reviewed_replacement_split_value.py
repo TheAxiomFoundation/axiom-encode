@@ -889,3 +889,10 @@ def test_importer_outcome_needs_both_trees(on):
         proof_issues(
             importers={IMPORTER: {**PASS_IMPORTERS[IMPORTER], "other": PASS_BASE}}
         )
+
+
+def test_text_that_yaml_1_2_reads_as_a_number_stays_text(on):
+    cases = OLD_CASES.replace(b"elderly: true", b"elderly: '1e5'")
+    raw = plan(cases=cases).companions[P2]
+    assert b"'1e5'" in raw
+    assert yaml.safe_load(raw)[1]["input"]["us:statutes/7/2014#input.elderly"] == "1e5"
