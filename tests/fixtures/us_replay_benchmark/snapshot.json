@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 71,
-  "clean": 20,
+  "cases": 72,
+  "clean": 21,
   "issues": 2755,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
@@ -3608,6 +3608,14 @@
   },
   "local-usc-7-2025-d-4-subject-to-predicate-20261215": {
    "citation": "us/statute/7/2025/d/4",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
+  "local-ut-earned-income-credit-e551d1f4": {
+   "citation": "us-ut/statute/59-10-1044",
    "control": false,
    "issues": 0,
    "rules": {},

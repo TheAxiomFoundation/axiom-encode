@@ -4017,6 +4017,7 @@ _US_FORM_AND_CONTACT_IDENTIFIER_NUMERIC_RECALL = re.compile(
     r"|\bP\.?\s*O\.?\s*Box\s+\d+\b"
     rf"|\b[A-Z]{{2}}\s+\d{{5}}{_US_ZIP_PLUS_FOUR_EXTENSION}"
     r"|\b(?:Schedule|Form)[ \t]+[A-Z]{1,3}-\d+[A-Z]*(?:-\d+[A-Z]*)*\b"
+    r"|\bW-2(?=[ \t]+[Ff]orms?\b)"
 )
 # A complete US postal address: house number, capitalized street name and
 # street suffix, an optional directional and suite/room, then `City, ST
@@ -4599,6 +4600,13 @@ def recognize_source_structure(
             _recognize_source_structure(
                 source_text,
                 sentence_markers=sentence_markers,
+                qualified_markers=(
+                    _qualified_parenthesized_legal_outline_markers(
+                        source_text, absolute_numeric_roots=True
+                    )
+                    if corpus_citation_path.startswith("us-ut/statute/")
+                    else None
+                ),
                 leaf_roman_items=leaf_paragraph_roman_items(
                     source_text, corpus_citation_path
                 ),
@@ -5256,6 +5264,8 @@ def _us_code_outline_listed_view(
 
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
+    *,
+    absolute_numeric_roots: bool = False,
 ) -> tuple[_OutlineMarker, ...]:
     """Resolve a proven all-parenthesized U.S. legal outline.
 
@@ -5327,6 +5337,20 @@ def _qualified_parenthesized_legal_outline_markers(
         ):
             continue
         marker_start = match.start("marker")
+        # Utah's XML export repeats the root in line-leading paths.
+        # A fully qualified (1)(b)(i) below (1)(b) restarts at root (1).
+        # Keep the normal sequential-root proof and single-label rules.
+        if (
+            absolute_numeric_roots
+            and marker_start not in inline_marker_starts
+            and len(raw_labels) >= 2
+            and active
+            and active[0][0] == 0
+            and raw_labels[0].isdigit()
+            and raw_labels[0] == active[0][1]
+            and re.fullmatch(r"[a-z]", raw_labels[1])
+        ):
+            active = []
         attached_parent_level: int | None = None
         for label_index, raw_label in enumerate(raw_labels):
             # The level function applies the roman rule only to an (i) that
@@ -14583,6 +14607,13 @@ def _reason_names_absolute_target(
     )
 
 
+_UTAH_SECTION_REFERENCE = re.compile(
+    r"\bSection[ \t]+(?P<section>[0-9]+-[0-9]+-[0-9]+(?:\.[0-9]+)?)"
+    r"(?![\w(-]|\.\d)",
+    re.IGNORECASE,
+)
+
+
 def _reason_dependency_is_source_bound(
     reason: str,
     source_scope_text: str,
@@ -14698,7 +14729,39 @@ def _reason_dependency_is_source_bound(
     current_section = normalize_rulespec_path_segment(
         corpus_citation_path.rstrip("/").rsplit("/", 1)[-1].lower()
     )
+    # A title alone cannot identify a Utah statute. Require the full
+    # external section in the deferred branch and in the missing clause.
+    if re.fullmatch(
+        r"us-ut/statute/[0-9]+-[0-9]+-[0-9]+(?:\.[0-9]+)?", corpus_citation_path
+    ):
+        cited = {
+            ref.group("section")
+            for ref in _UTAH_SECTION_REFERENCE.finditer(source_scope_text)
+            if re.search(
+                r"(?:^|[.:;]\s*|\)\s*)subject\s+to\s+\Z",
+                source_scope_text[: ref.start()],
+                flags=re.IGNORECASE | re.MULTILINE,
+            )
+        }
+        for ref in _UTAH_SECTION_REFERENCE.finditer(reason):
+            if (
+                ref.group("section") in cited
+                and ref.group("section") != current_section
+                and _reason_match_names_missing_dependency(
+                    reason,
+                    ref,
+                    source_scope_text=source_scope_text,
+                    current_usc_title=None,
+                )
+            ):
+                return True
     for match in _PRECISE_DEFERRAL_DEPENDENCY.finditer(reason):
+        if (
+            corpus_citation_path.startswith("us-ut/statute/")
+            and re.match(r"\bsection\b", match.group(), re.I)
+            and re.match(r"-\d", reason[match.end() :])
+        ):
+            continue
         if any(
             dependency.start() <= match.start() and match.end() <= dependency.end()
             for dependency in usc_dependencies
