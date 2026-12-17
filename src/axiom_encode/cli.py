@@ -2511,6 +2511,18 @@ def main():
         help="Output the paths as a JSON array",
     )
 
+    from .validation_waiver_restate import add_restate_arguments
+
+    add_restate_arguments(
+        validation_waivers_subparsers.add_parser(
+            "restate",
+            help=(
+                "Restate fingerprints that drifted only by declared verifier "
+                "text, with a hash-equality proof for each record"
+            ),
+        )
+    )
+
     proof_validate_parser = subparsers.add_parser(
         "proof-validate",
         help="Validate explicit RuleSpec proof trees without reviewers or oracles",
@@ -6805,6 +6817,10 @@ def cmd_validation_waivers(args) -> None:
             exit_code = _cmd_validation_waivers_active_paths(args)
         elif command == "audit-costs":
             exit_code = _cmd_validation_waivers_audit_costs(args)
+        elif command == "restate":
+            from .validation_waiver_restate import run_restate
+
+            exit_code = run_restate(args)
         else:
             raise ValueError(f"unknown validation-waivers command: {command}")
     except Exception as error:
@@ -28360,6 +28376,37 @@ def _carry_protected_blob(
     return _carry_git(repo_path, "cat-file", "blob", oid)
 
 
+_CARRY_MAX_TREE_NAMES = 100_000
+
+
+def _carry_tree_names(repo_path: Path, commit: str, directory: str) -> list[str]:
+    """Names of the regular files directly in one directory of a commit's tree.
+
+    For the selector lineage of the carry's earlier-release rule. The commit
+    must be a full object name; an unknown commit or directory raises.
+    """
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise ValueError("the tree listing needs a full commit object name")
+    listing = _carry_git(
+        repo_path, "ls-tree", "-z", "--full-tree", commit, "--", f"{directory}/"
+    )
+    names: list[str] = []
+    for entry in listing.split(b"\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split(b"\t", 1)
+        mode, kind, _oid = metadata.decode("ascii").split()
+        if kind != "blob" or mode not in _CARRY_REGULAR_MODES:
+            continue
+        names.append(path.decode("utf-8").rsplit("/", 1)[-1])
+        if len(names) > _CARRY_MAX_TREE_NAMES:
+            raise ValueError(f"{directory} holds too many files")
+    if not names:
+        raise ValueError(f"{directory} is absent from commit {commit}")
+    return names
+
+
 def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
     """Paths changed from base to head, compared as tree objects.
 
@@ -28519,6 +28566,7 @@ def _open_guard_attestation_carry(
             local_corpus_release=local_corpus_release,
             changed=changed,
             git_show=_carry_protected_blob,
+            git_list=_carry_tree_names,
         )
         if carry is not None:
             carry.head_blob = lambda path: _carry_protected_blob(
