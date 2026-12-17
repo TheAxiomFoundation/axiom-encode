@@ -49,6 +49,7 @@ import functools
 import hashlib
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Callable, Final, Mapping, Sequence
 
@@ -58,6 +59,11 @@ from .checks import IssueSubject, ValidationIssue, declare_check
 SWITCHED_OFF: Final = "reviewed replacement split content is switched off"
 RECORD_SCHEMA: Final = "axiom-encode/reviewed-rulespec-replacement-admission/v4"
 MOVE_MAP_SCHEMA: Final = "axiom-encode/reviewed-rulespec-replacement-move-map/v1"
+# A map that removes a rule. The admission record does not read this form
+# yet, so a split with a removed rule has no record.
+MOVE_MAP_REMOVAL_SCHEMA: Final = (
+    "axiom-encode/reviewed-rulespec-replacement-move-map/v2"
+)
 MAX_DEPENDENTS: Final[int] = 256
 
 _SITE: Final = "axiom_encode/reviewed_replacement_split_content.py"
@@ -613,9 +619,11 @@ class MoveMap:
     rules: tuple[tuple[str, str, str], ...]
     # (input name, the new modules that declare it), sorted by name.
     inputs: tuple[tuple[str, tuple[str, ...]], ...]
+    # Old rules that the split removes by declaration (no successor), sorted.
+    removed: tuple[str, ...] = ()
 
     def record(self) -> dict:
-        return {
+        record = {
             "inputs": {name: list(paths) for name, paths in self.inputs},
             "modules": list(self.modules),
             "replaced": self.replaced,
@@ -624,6 +632,10 @@ class MoveMap:
             },
             "schema": MOVE_MAP_SCHEMA,
         }
+        if self.removed:
+            record["removed"] = list(self.removed)
+            record["schema"] = MOVE_MAP_REMOVAL_SCHEMA
+        return record
 
     def sha256(self) -> str:
         return move_map_sha256(self.record())
@@ -650,6 +662,7 @@ def _derive_move_map(
     old_raw: bytes,
     new: Mapping[str, bytes],
     declared_pairs: Mapping[str, tuple[str, str]],
+    removed: Collection[str] = (),
 ) -> MoveMap:
     """``derive_move_map`` with the renames that are declared.
 
@@ -661,7 +674,9 @@ def _derive_move_map(
     ``declared_pairs`` maps an old rule to (new module, new name). Only the
     value proof of a later slice passes one: it checks each pair first, and
     a map with a declared pair admits nothing until a case proves the
-    values. Every other caller passes none.
+    values. Every other caller passes none. ``removed`` names the old rules
+    that the record declares as removed; only the value proof passes one.
+    A rule that is not declared is never removed.
     """
     _require_files({replaced: old_raw} if isinstance(replaced, str) else None, new)
     if not all(
@@ -725,6 +740,9 @@ def _derive_move_map(
             _malformed()
         successor[name] = declared_pairs[name]
         del free[declared_pairs[name]]
+    removed = sorted(removed)
+    if any(name not in old_rules or name in successor for name in removed):
+        _malformed()
     issues.extend(
         _split_content_issue(
             CHECK_SPLIT_MOVE_MAP,
@@ -734,7 +752,7 @@ def _derive_move_map(
             rule=name,
         )
         for name in sorted(old_rules)
-        if name not in successor
+        if name not in successor and name not in removed
     )
     if issues:
         raise SplitContentError(issues)
@@ -742,7 +760,9 @@ def _derive_move_map(
     # input, in a formula, under any key) would read another thing than the
     # successor. The old name of a renamed rule is nowhere in the new
     # modules.
-    renamed = sorted(old for old, (_path, name) in successor.items() if old != name)
+    renamed = sorted(
+        {old for old, (_path, name) in successor.items() if old != name} | set(removed)
+    )
     if renamed:
         word = re.compile(
             r"(?<![A-Za-z0-9_])(?:"
@@ -763,8 +783,12 @@ def _derive_move_map(
                 _split_content_issue(
                     CHECK_SPLIT_MOVE_MAP,
                     f"{path} still uses {name}, the old name of a rule that the "
-                    f"split renames to {successor[name][1]}; its successor cannot "
-                    "be derived",
+                    + (
+                        f"split renames to {successor[name][1]}; its successor "
+                        "cannot be derived"
+                        if name in successor
+                        else "split removes"
+                    ),
                     module=path,
                     rule=name,
                 )
@@ -775,7 +799,8 @@ def _derive_move_map(
     return MoveMap(
         replaced=replaced,
         modules=tuple(sorted(new)),
-        rules=tuple((name, *successor[name]) for name in sorted(old_rules)),
+        rules=tuple((name, *successor[name]) for name in sorted(successor)),
+        removed=tuple(removed),
         # An old module can read an input that it does not declare, so each
         # input that a new module declares has its homes here too.
         inputs=tuple(
@@ -1083,6 +1108,22 @@ def _still_names(raw: bytes, path: str, replaced: str) -> str | None:
     return None
 
 
+def _require_no_removed_name(payload: object, move_map: MoveMap) -> None:
+    """Refuse a dependent that names a rule that the split removes."""
+    if not move_map.removed:
+        return
+    names = "|".join(
+        re.escape(name) for name in sorted(move_map.removed, key=len, reverse=True)
+    )
+    word = re.compile(rf"(?<![A-Za-z0-9_])(?:{names})(?![A-Za-z0-9_])")
+    for item in _strings(payload):
+        found = word.search(item)
+        if found is not None:
+            raise _NotDerivable(
+                f"{found.group(0)} is removed by the split and is still named here"
+            )
+
+
 def _require_renames_derivable(
     text: str, payload: object, kind: str, move_map: MoveMap
 ) -> None:
@@ -1183,6 +1224,7 @@ def _repoint(raw: bytes, *, path: str, kind: str, move_map: MoveMap) -> bytes:
     out: list[str] = []
     try:
         before = _load(raw, path, CHECK_SPLIT_REPOINT)
+        _require_no_removed_name(before, move_map)
         _require_renames_derivable(text, before, kind, move_map)
         bare = (
             _bare_rewriter(move_map)

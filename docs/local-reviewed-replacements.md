@@ -592,7 +592,35 @@ value:
   case asserts is not admitted as a pair. A module that states one name as a
   rule and as an input refuses.
 
-- **Not covered.** A rule that keeps its name is its own successor, so a
+- **An old rule that no old case asserts** (`unasserted_old_rule`, owner
+  decision of 2026-12-17). A pair may carry one difference of this kind,
+  with no key, a reason and a source span under the span rule below; it
+  stands alone on its pair. A pair `{old, module}` with no `name` declares
+  that the split removes the old rule, and a removal needs this kind.
+  Nothing is inferred: an old rule with no successor and no declaration is
+  a lost rule and refuses. The kind is admitted only when no old case
+  asserts the old rule with a value in a valid period; with such a case the
+  pair is proven by that case and the kind refuses. For a replaced rule, a
+  case of the new module's own companion test asserts the new rule with a
+  value, for a period in a version of the new rule, and does not set the
+  rule; the caller runs that companion on the candidate tree, and every
+  case passes. The record states the class of each pair
+  (`asserted_old_rule` or `unasserted_old_rule`) and carries the old
+  definition (`before`) and the new one (`after`; none for a removed rule)
+  whole, side by side. The old cases still pass translated, an old case
+  that names a removed rule refuses, a new module or a dependent that still
+  names a removed rule refuses, and the importers' tests still give the
+  same outcome on both trees. The move map of a split with a removed rule
+  has its own schema (`.../move-map/v2`); the admission record does not
+  read it yet, so such a split has no admission record in this slice.
+
+- **Not covered.** For `unasserted_old_rule` no value and no key of the
+  two rules is compared (the interface and the dates can differ); the
+  reviewer reads both definitions, and only the importers' tests and the
+  whole-tree slice see a reader of the rule. A declared removal needs no
+  case on the new side, also when a new module states the amount under
+  another name; the record shows the rule as removed, and the reviewer
+  must refuse a removal that is a rename. A rule that keeps its name is its own successor, so a
   same-name rule with another definition that no old case asserts (old
   `net_step: "459"`, new `"999"`) is admitted by this proof; the whole-tree
   slice must catch it.
@@ -645,9 +673,10 @@ value:
 The module is pure. The caller runs the old companion on the base tree, each
 translated companion on a copy of the candidate tree and the importers'
 companions on both, and passes the outcomes. `value_proof_record` returns the
-record (`axiom-encode/reviewed-replacement-split-value-proof/v3`): the move
+record (`axiom-encode/reviewed-replacement-split-value-proof/v4`): the move
 map digest, the digest of each file that the plan was made from, each pair
-with its witness cases, the digest of each translated companion and, for
+with its class and its witness cases, the digest of each translated
+companion, the digest and the cases of each new-side companion and, for
 each importer, the number of passing cases and the cases that fail on both
 trees (`unwitnessed`). Equal values on the cases do not prove equal values for
 every input, so the reviewer of the replacement reads the two definitions of

@@ -120,7 +120,9 @@ def on(monkeypatch):
     monkeypatch.setattr(rra, "REVIEWED_REPLACEMENT_ENABLED", True)
 
 
-def plan(old=OLD_MODULE, cases=OLD_CASES, new=None, pairs=PAIRS, texts=None):
+def plan(
+    old=OLD_MODULE, cases=OLD_CASES, new=None, pairs=PAIRS, texts=None, tests=None
+):
     return value.value_plan(
         OLD,
         old,
@@ -128,6 +130,7 @@ def plan(old=OLD_MODULE, cases=OLD_CASES, new=None, pairs=PAIRS, texts=None):
         {P1: NEW_1, P2: NEW_2} if new is None else new,
         pairs,
         {} if texts is None else texts,
+        {} if tests is None else tests,
     )
 
 
@@ -147,7 +150,12 @@ def refused(match: str, check, **arguments) -> SplitContentError:
 
 def proof_issues(base=PASS_BASE, new=PASS_NEW, required=(IMPORTER,), importers=None):
     return value.value_proof_issues(
-        plan(), base, new, required, PASS_IMPORTERS if importers is None else importers
+        plan(),
+        base,
+        new,
+        required,
+        PASS_IMPORTERS if importers is None else importers,
+        {},
     )
 
 
@@ -162,9 +170,9 @@ class _Unreadable:
 def _entry_points():
     x = _Unreadable()
     return {
-        "value_plan": lambda: value.value_plan(x, x, x, x, x, x),
-        "value_proof_issues": lambda: value.value_proof_issues(x, x, x, x, x),
-        "value_proof_record": lambda: value.value_proof_record(x, x, x, x, x),
+        "value_plan": lambda: value.value_plan(x, x, x, x, x, x, x),
+        "value_proof_issues": lambda: value.value_proof_issues(x, x, x, x, x, x),
+        "value_proof_record": lambda: value.value_proof_record(x, x, x, x, x, x),
     }
 
 
@@ -660,7 +668,7 @@ def test_equal_values_on_every_run_give_the_record(on):
     assert proof_issues() == []
     made = plan()
     record = value.value_proof_record(
-        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
     )
     assert record == {
         "base_cases": ["0:one", "1:three"],
@@ -673,9 +681,11 @@ def test_equal_values_on_every_run_give_the_record(on):
         },
         "importers": {IMPORTER: {"cases": 2, "passing": 1, "unwitnessed": ["b"]}},
         "move_map_sha256": made.move_map.sha256(),
+        "new_side": {},
         "pairs": [
             {
                 "cases": ["0:one", "1:three"],
+                "class": "asserted_old_rule",
                 "differences": [],
                 "module": P2,
                 "name": "separate_limit",
@@ -788,6 +798,7 @@ def test_run_that_does_not_prove_the_pairs_is_refused(on, name):
             arguments.get("new", PASS_NEW),
             arguments.get("required", (IMPORTER,)),
             arguments.get("importers", PASS_IMPORTERS),
+            {},
         )
 
 
@@ -812,7 +823,9 @@ def test_hostile_outcome_is_a_typed_refusal_or_an_issue(on, arguments):
 
 def test_plan_of_another_type_is_refused(on):
     with pytest.raises(SplitContentError, match="input is malformed"):
-        value.value_proof_issues({}, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS)
+        value.value_proof_issues(
+            {}, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
+        )
 
 
 def test_declared_successor_is_not_also_the_static_successor_of_another_rule(on):
@@ -1030,7 +1043,7 @@ def test_declared_end_date_with_a_source_span_is_admitted_and_recorded(on):
     }
     assert made.source_texts == {P2: content._sha256(SOURCE.encode())}
     record = value.value_proof_record(
-        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
     )
     assert record["pairs"][0]["differences"] == [
         dict(made.differences["gross_limit"][0])
@@ -1065,7 +1078,7 @@ def test_declared_interface_change_that_also_changes_a_value_is_refused(on):
     )
     changed = {**PASS_NEW, P2: outcome({"0:one": "pass", "1:three": "fail"})}
     issues = value.value_proof_issues(
-        made, PASS_BASE, changed, [IMPORTER], PASS_IMPORTERS
+        made, PASS_BASE, changed, [IMPORTER], PASS_IMPORTERS, {}
     )
     assert [issue.check for issue in issues] == [CHECK_SPLIT_VALUE_PROOF.id]
     assert "gives another value" in str(issues[0])
@@ -2412,3 +2425,512 @@ def test_one_proving_case_beside_one_that_proves_nothing_is_the_witness(on):
         f"  output:\n    {T}#gross_limit: 2157\n"
     ).encode()
     assert plan(**arguments).witnesses == {"gross_limit": ("asserted", ("2:three",))}
+
+
+# --- An old rule that no old case asserts (owner decision of 2026-12-17) ----------
+
+P2_TEST = "us/policies/usda/snap/standards/page-2.test.yaml"
+T2 = "us:policies/usda/snap/standards/page-2"
+# The old module with a rule that no old case asserts.
+OLD_EXTRA = (
+    OLD_MODULE
+    + (rule("extra_step", "99", kind="parameter", dtype="Money") + "\n").encode()
+)
+# Page 2 states it under another name and with another amount and dtype.
+NEW_2_EXTRA = NEW_2.replace(
+    b"inputs:",
+    (
+        rule("added_amount", "100", kind="parameter", dtype="Count") + "\ninputs:"
+    ).encode(),
+)
+assert NEW_2_EXTRA != NEW_2
+UNASSERTED_SPAN = "Each Additional Member $757"
+EXTRA_TEXTS = {P2: SOURCE}
+
+
+def unasserted(span=UNASSERTED_SPAN, reason="the source states it", **keys):
+    return {
+        "kind": "unasserted_old_rule",
+        "keys": [],
+        "reason": reason,
+        "source_span": span,
+        **keys,
+    }
+
+
+EXTRA_PAIR = {
+    "old": "extra_step",
+    "module": P2,
+    "name": "added_amount",
+    "differences": [unasserted()],
+}
+EXTRA_REMOVAL = {"old": "extra_step", "module": P2, "differences": [unasserted()]}
+
+
+def new_case(
+    name="added", period="2026-01", value_="100", ref=f"{T2}#added_amount", inputs=""
+):
+    head = f"- name: {name}\n" + (f"  period: {period}\n" if period else "")
+    return (f"{head}{inputs}  output:\n    {ref}: {value_}\n").encode()
+
+
+NEW_CASES = new_case()
+PASS_NEW_SIDE = {P2: {"file_error": None, "cases": {"0:added": "pass"}}}
+
+
+def extra_plan(**keys):
+    arguments = {
+        "old": OLD_EXTRA,
+        "new": {P1: NEW_1, P2: NEW_2_EXTRA},
+        "pairs": [PAIRS[0], EXTRA_PAIR],
+        "texts": EXTRA_TEXTS,
+        "tests": {P2: NEW_CASES},
+        **keys,
+    }
+    return plan(**arguments)
+
+
+def extra_refused(match, check=CHECK_SPLIT_DECLARED_DIFFERENCE, **keys):
+    with pytest.raises(SplitContentError, match=match) as caught:
+        extra_plan(**keys)
+    return typed(caught.value, check)
+
+
+def test_unasserted_old_rule_is_replaced_under_a_declared_difference(on):
+    made = extra_plan()
+    assert made.pairs == (
+        ("extra_step", P2, "added_amount"),
+        ("gross_limit", P2, "separate_limit"),
+    )
+    assert made.removed == ()
+    assert made.witnesses == {
+        "extra_step": ("asserted on the new side only", ("0:added",)),
+        "gross_limit": ("asserted", ("0:one", "1:three")),
+    }
+    assert made.new_cases == {P2: ("0:added",)}
+    assert made.sources[P2_TEST] == content._sha256(NEW_CASES)
+    assert made.source_texts == {P2: content._sha256(SOURCE.encode())}
+    record = value.value_proof_record(
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, PASS_NEW_SIDE
+    )
+    assert record["schema"].endswith("/v4")
+    assert record["new_side"] == {
+        P2: {"cases": ["0:added"], "sha256": content._sha256(NEW_CASES)}
+    }
+    by_old = {item["old"]: item for item in record["pairs"]}
+    assert by_old["gross_limit"]["class"] == "asserted_old_rule"
+    pair = by_old["extra_step"]
+    assert pair["class"] == "unasserted_old_rule"
+    assert pair["witness"] == "asserted on the new side only"
+    assert pair["cases"] == ["0:added"]
+    # Both definitions whole, side by side, for the reviewer.
+    (stated,) = pair["differences"]
+    assert stated["kind"] == "unasserted_old_rule" and stated["keys"] == []
+    assert stated["reason"] == "the source states it"
+    assert stated["source_span"] == UNASSERTED_SPAN
+    assert stated["before"]["name"] == "extra_step"
+    assert stated["before"]["dtype"] == "Money"
+    assert stated["before"]["versions"][0]["formula"] == "99"
+    assert stated["after"]["name"] == "added_amount"
+    assert stated["after"]["dtype"] == "Count"
+    assert stated["after"]["versions"][0]["formula"] == "100"
+    json.dumps(record)
+
+
+def test_undeclared_unasserted_rule_is_still_a_lost_rule(on):
+    # Nothing is inferred: without the declaration the split loses the rule.
+    with pytest.raises(
+        SplitContentError, match="extra_step .* a split loses no rule"
+    ) as caught:
+        extra_plan(pairs=PAIRS)
+    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+
+
+def test_unasserted_pair_without_the_class_has_no_witness(on):
+    # The same pair as a plain pair is not admitted: no old case asserts it.
+    plain = {key: EXTRA_PAIR[key] for key in ("old", "module", "name")}
+    new_2 = NEW_2.replace(
+        b"inputs:",
+        (
+            rule("added_amount", "99", kind="parameter", dtype="Money") + "\ninputs:"
+        ).encode(),
+    )
+    extra_refused(
+        "the declared pair of extra_step has no witness",
+        CHECK_SPLIT_VALUE_PROOF,
+        new={P1: NEW_1, P2: new_2},
+        pairs=[PAIRS[0], plain],
+    )
+
+
+ASSERTING_OLD = (
+    OLD_CASES
+    + (
+        f"- name: extra\n  period: 2026-01\n  output:\n    {T}#extra_step: 99\n"
+    ).encode()
+)
+
+
+def test_class_is_refused_when_an_old_case_asserts_the_rule(on):
+    # Not a way around a witness.
+    error = extra_refused(
+        "extra_step is declared as unasserted_old_rule, and a case of .* asserts it",
+        cases=ASSERTING_OLD,
+    )
+    assert [issue.subject.rule for issue in error.issues] == ["extra_step"]
+
+
+def test_old_case_that_proves_nothing_does_not_block_the_class(on):
+    # A case with no value for the rule is no witness, so the class applies;
+    # the case is still translated and must pass on the new side.
+    cases = (
+        OLD_CASES
+        + (
+            f"- name: extra\n  period: 2026-01\n  output:\n    {T}#extra_step: null\n"
+        ).encode()
+    )
+    made = extra_plan(cases=cases)
+    assert made.witnesses["extra_step"] == (
+        "asserted on the new side only",
+        ("0:added",),
+    )
+    assert "2:extra" in made.base_cases
+
+
+def test_class_on_the_asserted_pair_is_refused(on):
+    extra_refused(
+        "gross_limit is declared as unasserted_old_rule, and a case",
+        old=OLD_MODULE,
+        new={P1: NEW_1, P2: NEW_2},
+        pairs=[{**PAIRS[0], "differences": [unasserted()]}],
+        tests={P2: new_case(ref=f"{T2}#separate_limit", value_="2152")},
+    )
+
+
+NO_NEW_SIDE_CASE = {
+    "another-rule": new_case(ref=f"{T2}#gross_step", value_="757"),
+    "rule-of-another-module": new_case(ref=f"{T}/page-1#added_amount"),
+    "no-value": new_case(value_="null"),
+    "list": new_case(value_="[100]"),
+    "empty-text": new_case(value_="''"),
+    "no-period": new_case(period=None),
+    "period-before-the-version": new_case(period="2025-09"),
+    "rule-set-as-an-input": new_case(
+        inputs=f"  input:\n    {T2}#input.added_amount: 100\n"
+    ),
+    "rule-set-by-its-name": new_case(inputs=f"  input:\n    {T2}#added_amount: 100\n"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NO_NEW_SIDE_CASE))
+def test_class_needs_an_asserting_case_on_the_new_side(on, name):
+    error = extra_refused(
+        "no case of the companion test of .*page-2.yaml asserts added_amount with a value",
+        tests={P2: NO_NEW_SIDE_CASE[name]},
+    )
+    assert [(issue.subject.module, issue.subject.rule) for issue in error.issues] == [
+        (P2, "added_amount")
+    ]
+
+
+def test_one_asserting_new_case_beside_others_is_the_witness(on):
+    made = extra_plan(
+        tests={P2: NO_NEW_SIDE_CASE["no-value"] + new_case(name="second")}
+    )
+    assert made.witnesses["extra_step"][1] == ("1:second",)
+    assert made.new_cases == {P2: ("0:added", "1:second")}
+
+
+def test_class_needs_the_companion_test_of_the_new_module(on):
+    extra_refused("its companion test is not given", tests={})
+    extra_refused("its companion test is not given", tests={P1: NEW_CASES})
+
+
+@pytest.mark.parametrize("tests", [None, [], {P2: "text"}, {1: NEW_CASES}], ids=repr)
+def test_new_tests_of_another_shape_are_malformed(on, tests):
+    with pytest.raises(SplitContentError) as caught:
+        value.value_plan(
+            OLD,
+            OLD_EXTRA,
+            OLD_CASES,
+            {P1: NEW_1, P2: NEW_2_EXTRA},
+            [PAIRS[0], EXTRA_PAIR],
+            EXTRA_TEXTS,
+            tests,
+        )
+    typed(caught.value, CHECK_SPLIT_ADMISSION)
+
+
+BAD_CLASS = {
+    "no-span": (unasserted(span="$757"), "has no source span"),
+    "span-not-in-the-text": (
+        unasserted(span="Each Additional Member $758"),
+        "is not text of the source unit",
+    ),
+    "span-cuts-a-number": (
+        unasserted(span="Each Additional Member $7"),
+        "is not text of the source unit",
+    ),
+    "names-a-key": (
+        {**unasserted(), "keys": ["dtype"]},
+        "names no key and stands alone",
+    ),
+    "no-reason": (unasserted(reason=" "), "names no key and stands alone"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_CLASS))
+def test_class_needs_a_source_span_and_a_reason_and_names_no_key(on, name):
+    stated, match = BAD_CLASS[name]
+    extra_refused(match, pairs=[PAIRS[0], {**EXTRA_PAIR, "differences": [stated]}])
+
+
+def test_class_stands_alone_on_its_pair(on):
+    extra_refused(
+        "names no key and stands alone",
+        pairs=[
+            PAIRS[0],
+            {
+                **EXTRA_PAIR,
+                "differences": [
+                    unasserted(),
+                    difference("interface", ("dtype",), UNASSERTED_SPAN),
+                ],
+            },
+        ],
+    )
+
+
+def test_class_needs_the_source_text_of_the_new_module(on):
+    extra_refused("is not text of the source unit", texts={})
+    extra_refused("is not text of the source unit", texts={P1: SOURCE})
+
+
+BAD_CLASS_PAIRS = {
+    "new-name-is-an-old-rule": (
+        {**EXTRA_PAIR, "name": "gross_step"},
+        "is the name of a rule of",
+    ),
+    "new-name-is-no-rule": (
+        {**EXTRA_PAIR, "name": "nothing"},
+        "is not a rule of a new module",
+    ),
+    "new-rule-taken": (
+        {**EXTRA_PAIR, "name": "separate_limit"},
+        "is also the pair of gross_limit",
+    ),
+    "old-is-no-rule": ({**EXTRA_PAIR, "old": "nothing"}, "is not a rule of"),
+    "old-has-a-same-name-successor": (
+        {**EXTRA_PAIR, "old": "gross_step"},
+        "that rule is its successor",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_CLASS_PAIRS))
+def test_class_does_not_change_which_pair_can_be_declared(on, name):
+    pair, match = BAD_CLASS_PAIRS[name]
+    extra_refused(match, CHECK_SPLIT_DECLARED_PAIR, pairs=[PAIRS[0], pair])
+
+
+# --- The new-side run -----------------------------------------------------------
+
+BAD_NEW_SIDE = {
+    "did-not-run": ({}, "did not run for exactly the modules"),
+    "another-module-ran": (
+        {P1: PASS_NEW_SIDE[P2]},
+        "did not run for exactly the modules",
+    ),
+    "one-more-module-ran": (
+        {**PASS_NEW_SIDE, P1: PASS_NEW_SIDE[P2]},
+        "did not run for exactly the modules",
+    ),
+    "case-fails": (
+        {P2: outcome({"0:added": "fail"})},
+        "case 0:added of the companion test of",
+    ),
+    "file-error": (
+        {P2: outcome({"0:added": "pass"}, "compile error")},
+        "the run has a file error",
+    ),
+    "another-case-ran": (
+        {P2: outcome({"0:other": "pass"})},
+        "the cases that ran are not the cases of the plan",
+    ),
+    "no-case-ran": (
+        {P2: outcome({})},
+        "the cases that ran are not the cases of the plan",
+    ),
+    "malformed": (
+        {P2: {"cases": {"0:added": "pass"}}},
+        "the outcome of the run is malformed",
+    ),
+    "no-mapping": (None, "did not run for exactly the modules"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_NEW_SIDE))
+def test_class_needs_the_executed_case_of_the_new_module(on, name):
+    new_side, match = BAD_NEW_SIDE[name]
+    made = extra_plan()
+    issues = value.value_proof_issues(
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, new_side
+    )
+    assert issues and match in "; ".join(str(issue) for issue in issues)
+    assert {issue.check for issue in issues} == {CHECK_SPLIT_DECLARED_DIFFERENCE.id}
+    with pytest.raises(SplitContentError):
+        value.value_proof_record(
+            made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, new_side
+        )
+
+
+def test_plan_with_no_such_rule_takes_no_new_side_run(on):
+    issues = value.value_proof_issues(
+        plan(), PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, PASS_NEW_SIDE
+    )
+    assert [issue.check for issue in issues] == [CHECK_SPLIT_DECLARED_DIFFERENCE.id]
+
+
+@pytest.mark.parametrize(
+    "importer_outcomes, match",
+    [
+        (
+            importers(outcome({"a": "pass"}), outcome({"a": "fail"})),
+            "is pass on the base tree and fail on the candidate tree",
+        ),
+        (
+            importers(
+                outcome({"a": "pass"}),
+                outcome({"a": "pass"}, "unknown name extra_step"),
+            ),
+            "the run has a file error",
+        ),
+        ({}, "did not run for exactly the importers"),
+    ],
+    ids=["case-changes", "file-error-on-candidate", "did-not-run"],
+)
+def test_importers_must_still_pass_for_an_unasserted_rule(on, importer_outcomes, match):
+    for made in (
+        extra_plan(),
+        extra_plan(
+            pairs=[PAIRS[0], EXTRA_REMOVAL], new={P1: NEW_1, P2: NEW_2}, tests={}
+        ),
+    ):
+        new_side = PASS_NEW_SIDE if made.new_cases else {}
+        issues = value.value_proof_issues(
+            made, PASS_BASE, PASS_NEW, [IMPORTER], importer_outcomes, new_side
+        )
+        assert issues and match in "; ".join(str(issue) for issue in issues)
+        with pytest.raises(SplitContentError):
+            value.value_proof_record(
+                made, PASS_BASE, PASS_NEW, [IMPORTER], importer_outcomes, new_side
+            )
+
+
+# --- A declared removal ---------------------------------------------------------
+
+
+def removal_plan(**keys):
+    return extra_plan(
+        **{
+            "pairs": [PAIRS[0], EXTRA_REMOVAL],
+            "new": {P1: NEW_1, P2: NEW_2},
+            "tests": {},
+            **keys,
+        }
+    )
+
+
+def test_declared_removal_of_an_unasserted_rule_is_recorded(on):
+    made = removal_plan()
+    assert made.pairs == (("gross_limit", P2, "separate_limit"),)
+    assert made.removed == (("extra_step", P2),)
+    assert made.move_map.removed == ("extra_step",)
+    assert "extra_step" not in {old for old, _path, _name in made.move_map.rules}
+    assert made.witnesses["extra_step"] == ("removed", ())
+    assert made.new_cases == {}
+    record = value.value_proof_record(
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
+    )
+    pair = {item["old"]: item for item in record["pairs"]}["extra_step"]
+    assert pair["class"] == "unasserted_old_rule"
+    assert pair["name"] is None and pair["module"] == P2
+    assert pair["witness"] == "removed" and pair["cases"] == []
+    (stated,) = pair["differences"]
+    assert stated["before"]["versions"][0]["formula"] == "99"
+    assert stated["after"] is None
+    json.dumps(record)
+
+
+def test_removal_needs_the_class(on):
+    extra_refused(
+        "a rule is removed only under a declared difference of kind unasserted_old_rule",
+        pairs=[PAIRS[0], {"old": "extra_step", "module": P2}],
+        new={P1: NEW_1, P2: NEW_2},
+    )
+    extra_refused(
+        "a rule is removed only under a declared difference of kind unasserted_old_rule",
+        pairs=[
+            PAIRS[0],
+            {"old": "extra_step", "module": P2, "differences": [difference()]},
+        ],
+        new={P1: NEW_1, P2: NEW_2},
+    )
+
+
+def test_removal_names_a_new_module(on):
+    removal_plan()
+    extra_refused(
+        "is not a new module",
+        CHECK_SPLIT_DECLARED_PAIR,
+        pairs=[PAIRS[0], {**EXTRA_REMOVAL, "module": P3}],
+        new={P1: NEW_1, P2: NEW_2},
+    )
+
+
+def test_removal_is_refused_when_an_old_case_names_the_rule(on):
+    for stated in ("99", "null"):
+        cases = (
+            OLD_CASES
+            + (
+                f"- name: extra\n  period: 2026-01\n  output:\n    {T}#extra_step: {stated}\n"
+            ).encode()
+        )
+        with pytest.raises(
+            SplitContentError, match="asserts extra_step, a rule that the split removes"
+        ) as caught:
+            removal_plan(cases=cases)
+        typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
+
+
+def test_removed_rule_with_a_same_name_successor_is_refused(on):
+    extra_refused(
+        "that rule is its successor",
+        CHECK_SPLIT_DECLARED_PAIR,
+        pairs=[PAIRS[0], {**EXTRA_REMOVAL, "old": "gross_step"}],
+        new={P1: NEW_1, P2: NEW_2},
+    )
+
+
+def test_new_module_that_still_uses_a_removed_rule_is_refused(on):
+    new_2 = NEW_2.replace(
+        b"(size - 1) * gross_step", b"(size - 1) * gross_step + extra_step"
+    )
+    assert new_2 != NEW_2
+    with pytest.raises(
+        SplitContentError,
+        match="still uses extra_step, the old name of a rule that the split removes",
+    ) as caught:
+        removal_plan(new={P1: NEW_1, P2: new_2})
+    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+
+
+def test_a_map_with_a_removed_rule_has_another_schema_and_digest(on):
+    made = removal_plan()
+    record = made.move_map.record()
+    assert record["removed"] == ["extra_step"]
+    assert (
+        record["schema"] == content.MOVE_MAP_REMOVAL_SCHEMA != content.MOVE_MAP_SCHEMA
+    )
+    plain = plan().move_map.record()
+    assert "removed" not in plain and plain["schema"] == content.MOVE_MAP_SCHEMA

@@ -65,6 +65,28 @@ to 4 still holds, so a declared interface change that also changes a value
 on an old case refuses. The record carries each difference with the values
 of its keys on both sides, for the reviewer.
 
+**An old rule that no old case asserts** (``unasserted_old_rule``, owner
+decision of 2026-12-17). A pair may carry one difference of this kind, with
+no key, a reason and a source span under the span rule above. It stands
+alone on its pair. A pair of ``{old, module}`` with no ``name`` declares
+that the split removes the old rule; a removal needs this kind. Nothing is
+inferred: an old rule with no successor and no declaration is a lost rule
+and refuses. The kind is admitted only when no case of the old companion
+asserts the old rule with a value in a valid period: with such a case the
+pair is proven by that case, and the kind refuses. For a replaced rule a
+case of the new module's own companion test (given by the caller, bound by
+its digest) asserts the new rule with a value, for a period in a version of
+the new rule, without setting the rule; the caller runs that companion on
+the candidate tree and every case passes. No value and no key of the two
+rules is compared. The record states the class of each pair
+(``asserted_old_rule`` or ``unasserted_old_rule``) and carries the old
+definition (``before``) and the new one (``after``; none for a removed
+rule) whole. 2 and 4 still hold: the old cases pass translated, an old case
+that names a removed rule refuses, a new module or a dependent that still
+names a removed rule refuses, and the importers' tests give the same
+outcome on both trees. The move map of a split with a removed rule has its
+own schema, which the admission record does not read yet.
+
 Equal values on the cases do not prove equal values for every input. The
 record lists each pair, how it is witnessed and by which cases, so that the
 reviewer of the replacement reads the difference of the two definitions.
@@ -86,6 +108,7 @@ import re
 import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final, Mapping
 
 from . import reviewed_replacement_split_content as content
@@ -151,7 +174,10 @@ CHECK_SPLIT_DECLARED_DIFFERENCE = declare_check(
         "Each difference of a declared pair names its kind (interface or "
         "behaviour), exactly the keys that differ, a reason, and a span that "
         "is text of the new module's source unit. The rules differ in the "
-        "declared keys and in no other key."
+        "declared keys and in no other key. An old rule that no old case "
+        "asserts is replaced or removed only under the kind "
+        "unasserted_old_rule: no old case asserts it, and a case of the new "
+        "module's own companion test asserts the new rule and passes."
     ),
     why=(
         "A re-encode can be right where the old module was not (an end date "
@@ -169,15 +195,26 @@ CHECK_SPLIT_DECLARED_DIFFERENCE = declare_check(
     site=_SITE + ":value_plan",
 )
 
-VALUE_PROOF_SCHEMA: Final = "axiom-encode/reviewed-replacement-split-value-proof/v3"
+VALUE_PROOF_SCHEMA: Final = "axiom-encode/reviewed-replacement-split-value-proof/v4"
 MAX_PAIRS: Final = 512
 MAX_CASES: Final = 4096
 WITNESS_DIRECT: Final = "asserted"
+# The witness of an old rule that no old case asserts: a case of the new
+# module's own companion asserts the new rule. No value is compared.
+WITNESS_NEW_SIDE: Final = "asserted on the new side only"
+WITNESS_REMOVED: Final = "removed"
+CLASS_ASSERTED: Final = "asserted_old_rule"
+CLASS_UNASSERTED: Final = "unasserted_old_rule"
 _PAIR_KEYS: Final = frozenset({"old", "module", "name"})
+# A pair with no new name declares that the split removes the old rule.
+_REMOVAL_KEYS: Final = frozenset({"old", "module"})
 _DIFFERENCES: Final = "differences"
 _DIFFERENCE_KEYS: Final = frozenset({"kind", "keys", "reason", "source_span"})
 KIND_INTERFACE: Final = "interface"
 KIND_BEHAVIOUR: Final = "behaviour"
+# Owner decision of 2026-12-17: an old rule that no old case asserts is
+# replaced (or removed) under this declared difference.
+KIND_UNASSERTED: Final = CLASS_UNASSERTED
 MAX_KEYS: Final = 32
 MAX_TEXT: Final = 4000
 # A span shorter than this (without spaces) supports nothing.
@@ -218,6 +255,12 @@ class ValuePlan:
     differences: Mapping[str, tuple[Mapping, ...]]
     # New module path -> SHA-256 of the source text that a span was found in.
     source_texts: Mapping[str, str]
+    # (old rule, new module whose source unit holds the span) of each rule
+    # that the split removes by declaration.
+    removed: tuple[tuple[str, str], ...] = ()
+    # New module path -> the case keys of its own companion test, for each
+    # new module with a rule that is witnessed on the new side only.
+    new_cases: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 _DEFINITION_KEYS: Final = frozenset({"formula", "values"})
@@ -271,8 +314,10 @@ def _checked_pairs(
     new_rules: Mapping[str, Mapping[str, dict]],
     new_inputs: Collection[str],
     source_texts: Mapping[str, str],
-) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[Mapping, ...]]]:
-    from .replacement_check import _interface
+) -> tuple[dict[str, tuple[str, str | None]], dict[str, tuple[Mapping, ...]]]:
+    """Old rule -> (new module, new name or None for a removed rule), and
+    old rule -> its declared differences."""
+    from .replacement_check import _interface, _normal_scalar
 
     if (
         not isinstance(pairs, list)
@@ -280,14 +325,15 @@ def _checked_pairs(
         or len(pairs) > MAX_PAIRS
         or not all(
             isinstance(item, Mapping)
-            and set(item) - {_DIFFERENCES} == _PAIR_KEYS
-            and all(type(item[key]) is str for key in _PAIR_KEYS)
+            and set(item) - {_DIFFERENCES} in (_PAIR_KEYS, _REMOVAL_KEYS)
+            and all(type(item[key]) is str for key in set(item) - {_DIFFERENCES})
             for item in pairs
         )
     ):
         _refuse(
             CHECK_SPLIT_DECLARED_PAIR,
-            "declared pairs are a list of {old, module, name} with text values",
+            "declared pairs are a list of {old, module, name} with text values "
+            "(no name for a rule that the split removes)",
         )
     if not isinstance(source_texts, Mapping) or not all(
         type(path) is str and type(text) is str for path, text in source_texts.items()
@@ -298,15 +344,35 @@ def _checked_pairs(
     differences: dict[str, tuple[Mapping, ...]] = {}
     stated = {name for rules in new_rules.values() for name in rules}
     issues: list[ValidationIssue] = []
-    declared: dict[str, tuple[str, str]] = {}
+    declared: dict[str, tuple[str, str | None]] = {}
     taken: dict[tuple[str, str], str] = {}
+
+    def span_issue(old: str, label: str, path: str, kind: str, raw: str) -> None:
+        span = _SourceText(raw)
+        if len(span.text.replace(" ", "")) < MIN_SPAN or span.words < MIN_SPAN_WORDS:
+            bad(
+                old,
+                f"{label}: the declared {kind} difference has no source span",
+                CHECK_SPLIT_DECLARED_DIFFERENCE,
+            )
+        elif path not in texts or not texts[path].holds(span.text):
+            bad(
+                old,
+                f"{label}: the source span of the declared {kind} difference "
+                f"is not text of the source unit of {path}",
+                CHECK_SPLIT_DECLARED_DIFFERENCE,
+            )
 
     def bad(old: str, message: str, check=CHECK_SPLIT_DECLARED_PAIR) -> None:
         issues.append(_split_content_issue(check, message, module=replaced, rule=old))
 
     for item in pairs:
-        old, path, name = item["old"], item["module"], item["name"]
-        label = f"the pair {old} -> {path}#{name}"
+        old, path, name = item["old"], item["module"], item.get("name")
+        label = (
+            f"the removal of {old}"
+            if name is None
+            else f"the pair {old} -> {path}#{name}"
+        )
         if old in declared:
             bad(old, f"{old} is declared in two pairs")
             continue
@@ -320,7 +386,10 @@ def _checked_pairs(
                 "successor and no pair is declared",
             )
             continue
-        if path not in new_rules or name not in new_rules[path]:
+        if name is None and path not in new_rules:
+            bad(old, f"{label}: {path} is not a new module")
+            continue
+        if name is not None and (path not in new_rules or name not in new_rules[path]):
             bad(old, f"{label}: {name} is not a rule of a new module {path}")
             continue
         if name in old_rules:
@@ -341,6 +410,35 @@ def _checked_pairs(
             bad(old, f"{label}: {path}#{name} is also the pair of {taken[path, name]}")
             continue
         stated_differences = _stated_differences(item.get(_DIFFERENCES, []), label)
+        unasserted = stated_differences.get(KIND_UNASSERTED)
+        if name is None and unasserted is None:
+            bad(
+                old,
+                f"{label}: a rule is removed only under a declared difference "
+                f"of kind {KIND_UNASSERTED}; a split loses no rule",
+                CHECK_SPLIT_DECLARED_DIFFERENCE,
+            )
+            continue
+        if unasserted is not None:
+            # No old case gives a value to compare, so no key is compared:
+            # the record carries both definitions whole, side by side.
+            span_issue(old, label, path, KIND_UNASSERTED, unasserted["source_span"])
+            differences[old] = (
+                {
+                    "after": (
+                        None if name is None else _normal_scalar(new_rules[path][name])
+                    ),
+                    "before": _normal_scalar(old_rules[old]),
+                    "keys": [],
+                    "kind": KIND_UNASSERTED,
+                    "reason": unasserted["reason"],
+                    "source_span": unasserted["source_span"],
+                },
+            )
+            declared[old] = (path, name)
+            if name is not None:
+                taken[path, name] = old
+            continue
         sides = {
             KIND_INTERFACE: (
                 _interface(old_rules[old]),
@@ -392,23 +490,7 @@ def _checked_pairs(
                     f"{label}: a declared interface difference names no key",
                     CHECK_SPLIT_DECLARED_DIFFERENCE,
                 )
-            span = _SourceText(named["source_span"])
-            if (
-                len(span.text.replace(" ", "")) < MIN_SPAN
-                or span.words < MIN_SPAN_WORDS
-            ):
-                bad(
-                    old,
-                    f"{label}: the declared {kind} difference has no source span",
-                    CHECK_SPLIT_DECLARED_DIFFERENCE,
-                )
-            elif path not in texts or not texts[path].holds(span.text):
-                bad(
-                    old,
-                    f"{label}: the source span of the declared {kind} difference "
-                    f"is not text of the source unit of {path}",
-                    CHECK_SPLIT_DECLARED_DIFFERENCE,
-                )
+            span_issue(old, label, path, kind, named["source_span"])
             found.append(
                 {
                     # A key that a side does not have is absent here too.
@@ -582,7 +664,7 @@ def _stated_differences(stated: object, label: str) -> dict[str, Mapping]:
         or not all(
             isinstance(item, Mapping)
             and set(item) == _DIFFERENCE_KEYS
-            and item["kind"] in (KIND_INTERFACE, KIND_BEHAVIOUR)
+            and item["kind"] in (KIND_INTERFACE, KIND_BEHAVIOUR, KIND_UNASSERTED)
             and type(item["kind"]) is str
             and type(item["reason"]) is str
             and item["reason"].strip()
@@ -598,12 +680,18 @@ def _stated_differences(stated: object, label: str) -> dict[str, Mapping]:
             for item in stated
         )
         or len({item["kind"] for item in stated}) != len(stated)
+        # The class of an old rule that no case asserts covers the whole
+        # definition: it names no key and stands alone.
+        or any(
+            item["kind"] == KIND_UNASSERTED and (item["keys"] or len(stated) != 1)
+            for item in stated
+        )
     ):
         _refuse(
             CHECK_SPLIT_DECLARED_DIFFERENCE,
             f"{label}: the declared differences are a list of {{kind, keys, "
             "reason, source_span}, one of each kind, with sorted keys and a "
-            "reason",
+            f"reason; kind {KIND_UNASSERTED} names no key and stands alone",
         )
     return {item["kind"]: item for item in stated}
 
@@ -744,6 +832,43 @@ def _module(raw: bytes, path: str) -> tuple[dict[str, dict], tuple[str, ...]]:
     return rules, inputs
 
 
+def _companion(path: str) -> str:
+    return path.removesuffix(".yaml") + ".test.yaml"
+
+
+def _new_side_cases(
+    path: str, name: str, rule: Mapping, new_tests: Mapping[str, bytes]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(every case key of the companion test of ``path``, the keys of the
+    cases that assert rule ``name`` with a value at a date of the rule)."""
+    companion = _companion(path)
+    if path not in new_tests:
+        _refuse(
+            CHECK_SPLIT_DECLARED_DIFFERENCE,
+            f"{path} has a rule that is declared as {KIND_UNASSERTED}, and its "
+            "companion test is not given",
+            module=path,
+            rule=name,
+        )
+    cases = _cases(new_tests[path], companion)
+    keys = _keys(_case_names(cases, companion))
+    ref = f"{content.target_of(path)}#{name}"
+    proving = []
+    for key, case in zip(keys, cases):
+        label = f"{companion} case {key}"
+        outputs = _block(case, "output", label, companion)
+        inputs = _block(case, "input", label, companion)
+        # A case that sets the rule (by its name or as an input) does not
+        # read its definition.
+        if any(
+            item.rpartition("#")[2].removeprefix("input.") == name for item in inputs
+        ):
+            continue
+        if ref in outputs and _proves(outputs[ref], case.get("period"), rule):
+            proving.append(key)
+    return keys, tuple(proving)
+
+
 @content._typed_arguments
 def value_plan(
     replaced: str,
@@ -752,6 +877,7 @@ def value_plan(
     new: Mapping[str, bytes],
     pairs: list,
     source_texts: Mapping[str, str],
+    new_tests: Mapping[str, bytes],
 ) -> ValuePlan:
     """The move map with the declared pairs, and the translated cases.
 
@@ -759,11 +885,18 @@ def value_plan(
     the pairs, a case that cannot be translated, and a declared pair with no
     witness. The result admits nothing: ``value_proof_record`` does,
     from the outcomes of the runs.
+
+    ``new_tests`` maps a new module to its own companion test on the
+    candidate tree. It is read only for a module with a rule that is
+    declared under ``unasserted_old_rule``.
     """
     content._require_enabled()
     content._require_files({replaced: old_raw} if type(replaced) is str else None, new)
-    if type(old_test_raw) is not bytes:
+    if type(old_test_raw) is not bytes or not all(
+        type(path) is str and type(raw) is bytes for path, raw in new_tests.items()
+    ):
         content._malformed()
+    new_tests = dict(new_tests)  # read once
     old_rules, _old_inputs = _module(old_raw, replaced)
     named = {path: _module(new[path], path) for path in sorted(new)}
     new_rules = {path: named[path][0] for path in named}
@@ -773,7 +906,14 @@ def value_plan(
     declared, differences = _checked_pairs(
         pairs, replaced, old_rules, new_rules, new_inputs, source_texts
     )
-    move_map = content._derive_move_map(replaced, old_raw, new, declared)
+    removed = sorted(old for old in declared if declared[old][1] is None)
+    renamed = {old: declared[old] for old in declared if old not in removed}
+    unasserted = {
+        old
+        for old in declared
+        if differences[old][:1] and differences[old][0]["kind"] == KIND_UNASSERTED
+    }
+    move_map = content._derive_move_map(replaced, old_raw, new, renamed, removed)
     successor = {old: (path, name) for old, path, name in move_map.rules}
     declared_homes = dict(move_map.inputs)
     reads_new = {
@@ -806,6 +946,8 @@ def value_plan(
         by_module: dict[str, dict] = {}
         for ref, value in outputs.items():
             symbol = ref.removeprefix(target + "#")
+            if symbol in removed:
+                refuse(f"asserts {symbol}, a rule that the split removes")
             if symbol == ref or symbol not in successor:
                 refuse(f"the output {ref} is not a rule of the replaced module")
             path, name = successor[symbol]
@@ -849,7 +991,42 @@ def value_plan(
             translated.setdefault(path, []).append(item)
     witnesses: dict[str, tuple[str, tuple[str, ...]]] = {}
     issues: list[ValidationIssue] = []
+    new_cases: dict[str, tuple[str, ...]] = {}
     for old in sorted(declared):
+        path, name = declared[old]
+        if old in unasserted:
+            if old in asserted:
+                # Not a way around a witness: the old cases give its values.
+                issues.append(
+                    _split_content_issue(
+                        CHECK_SPLIT_DECLARED_DIFFERENCE,
+                        f"{old} is declared as {KIND_UNASSERTED}, and a case of "
+                        f"{companion} asserts it; the pair is proven by that "
+                        "case and not by a declared difference",
+                        module=replaced,
+                        rule=old,
+                    )
+                )
+            elif name is None:
+                witnesses[old] = (WITNESS_REMOVED, ())
+            else:
+                found = _new_side_cases(path, name, new_rules[path][name], new_tests)
+                if path not in new_cases:
+                    new_cases[path] = found[0]
+                if found[1]:
+                    witnesses[old] = (WITNESS_NEW_SIDE, found[1])
+                else:
+                    issues.append(
+                        _split_content_issue(
+                            CHECK_SPLIT_DECLARED_DIFFERENCE,
+                            f"{old} is declared as {KIND_UNASSERTED}, and no case "
+                            f"of the companion test of {path} asserts {name} with "
+                            "a value, for a period in a version of the rule",
+                            module=path,
+                            rule=name,
+                        )
+                    )
+            continue
         if old in asserted:
             witnesses[old] = (WITNESS_DIRECT, tuple(asserted[old]))
             continue
@@ -866,7 +1043,9 @@ def value_plan(
         raise SplitContentError(issues)
     return ValuePlan(
         move_map=move_map,
-        pairs=tuple((old, *declared[old]) for old in sorted(declared)),
+        pairs=tuple((old, *renamed[old]) for old in sorted(renamed)),
+        removed=tuple((old, declared[old][0]) for old in removed),
+        new_cases=new_cases,
         base_cases=base_cases,
         companions={path: _dump(translated[path], path) for path in sorted(translated)},
         cases={
@@ -884,7 +1063,12 @@ def value_plan(
         sources={
             path: content._sha256(raw)
             for path, raw in sorted(
-                {replaced: old_raw, companion: old_test_raw, **new}.items()
+                {
+                    replaced: old_raw,
+                    companion: old_test_raw,
+                    **new,
+                    **{_companion(path): new_tests[path] for path in sorted(new_cases)},
+                }.items()
             )
         },
     )
@@ -937,16 +1121,16 @@ def _dump(cases: list[dict], path: str) -> bytes:
 
 
 def _outcome_issues(
-    outcome: object, expected: Collection[str], label: str, module: str
+    outcome: object,
+    expected: Collection[str],
+    label: str,
+    module: str,
+    check=CHECK_SPLIT_VALUE_PROOF,
 ) -> tuple[list[ValidationIssue], dict[str, str]]:
     """Issues of one run that must pass whole, and its case outcomes."""
 
     def one(message: str):
-        return [
-            _split_content_issue(
-                CHECK_SPLIT_VALUE_PROOF, f"{label}: {message}", module=module
-            )
-        ]
+        return [_split_content_issue(check, f"{label}: {message}", module=module)]
 
     if (
         not isinstance(outcome, Mapping)
@@ -973,6 +1157,7 @@ def value_proof_issues(
     candidate_outcomes: Mapping[str, Mapping],
     required_importers: Collection[str],
     importer_outcomes: Mapping[str, Mapping],
+    new_side_outcomes: Mapping[str, Mapping],
 ) -> list[ValidationIssue]:
     """Why the runs do not prove the declared pairs, as issues.
 
@@ -982,6 +1167,8 @@ def value_proof_issues(
     ``importer_outcomes`` maps each module of ``required_importers`` (every
     module with a companion test that names the replaced module, in the
     module or in the test) to ``{"base": outcome, "candidate": outcome}``.
+    ``new_side_outcomes`` maps each new module of ``plan.new_cases`` to the
+    outcome of its own companion test on the candidate tree.
     """
     content._require_enabled()
     if type(plan) is not ValuePlan:
@@ -1026,6 +1213,37 @@ def value_proof_issues(
                 _split_content_issue(
                     CHECK_SPLIT_VALUE_PROOF,
                     f"case {name} of the old module gives another value on {path}",
+                    module=path,
+                )
+                for name in sorted(cases)
+                if cases[name] != "pass"
+            ]
+    if not isinstance(new_side_outcomes, Mapping) or set(new_side_outcomes) != set(
+        plan.new_cases
+    ):
+        issues.append(
+            _split_content_issue(
+                CHECK_SPLIT_DECLARED_DIFFERENCE,
+                "the companion tests of the new modules did not run for exactly "
+                f"the modules with a rule that is declared as {KIND_UNASSERTED}",
+                module=replaced,
+            )
+        )
+    else:
+        for path in sorted(plan.new_cases):
+            found, cases = _outcome_issues(
+                new_side_outcomes[path],
+                plan.new_cases[path],
+                f"the companion test of {path} on the candidate tree",
+                path,
+                CHECK_SPLIT_DECLARED_DIFFERENCE,
+            )
+            issues += found or [
+                _split_content_issue(
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                    f"case {name} of the companion test of {path} does not pass; "
+                    f"a rule that is declared as {KIND_UNASSERTED} has no "
+                    "executed case",
                     module=path,
                 )
                 for name in sorted(cases)
@@ -1091,6 +1309,7 @@ def value_proof_record(
     candidate_outcomes: Mapping[str, Mapping],
     required_importers: Collection[str],
     importer_outcomes: Mapping[str, Mapping],
+    new_side_outcomes: Mapping[str, Mapping],
 ) -> dict:
     """The record of a proven value proof, or refuse with every issue.
 
@@ -1101,7 +1320,12 @@ def value_proof_record(
     """
     content._require_enabled()
     issues = value_proof_issues(
-        plan, base_outcome, candidate_outcomes, required_importers, importer_outcomes
+        plan,
+        base_outcome,
+        candidate_outcomes,
+        required_importers,
+        importer_outcomes,
+        new_side_outcomes,
     )
     if issues:
         raise SplitContentError(issues)
@@ -1130,16 +1354,34 @@ def value_proof_record(
             for path in sorted(_importers(required_importers))
         },
         "move_map_sha256": plan.move_map.sha256(),
+        "new_side": {
+            path: {
+                "cases": list(plan.new_cases[path]),
+                "sha256": plan.sources[_companion(path)],
+            }
+            for path in sorted(plan.new_cases)
+        },
+        # ``class`` says how the pair is trusted. For ``unasserted_old_rule``
+        # no value is compared: the difference carries the old definition
+        # (``before``) and the new one (``after``, none for a removed rule)
+        # whole, for the reviewer.
         "pairs": [
             {
                 "cases": list(plan.witnesses[old][1]),
+                "class": (
+                    CLASS_ASSERTED
+                    if plan.witnesses[old][0] == WITNESS_DIRECT
+                    else CLASS_UNASSERTED
+                ),
                 "differences": [dict(item) for item in plan.differences[old]],
                 "module": path,
                 "name": name,
                 "old": old,
                 "witness": plan.witnesses[old][0],
             }
-            for old, path, name in plan.pairs
+            for old, path, name in sorted(
+                [*plan.pairs, *((old, path, None) for old, path in plan.removed)]
+            )
         ],
         "replaced": plan.move_map.replaced,
         "schema": VALUE_PROOF_SCHEMA,
