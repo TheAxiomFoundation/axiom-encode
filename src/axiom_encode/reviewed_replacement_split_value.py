@@ -30,12 +30,18 @@ only when all of this holds:
    every translated case passes on the candidate tree, with the validation
    engine. One case that differs refuses.
 3. **Each declared pair has a witness**: a case asserts the old rule, or
-   the new rule has the formula or the values of the old rule and each name
-   in the formula reads the same thing on both sides (such a pair needs no
-   case; a formula with a comment, a string literal or a path token is not
-   compared this way). A rule that is only read by an asserted rule has no
-   witness: a read can be dead. The new name is not also an input of a new
-   module.
+   the new rule is the old rule under another name. The second holds only
+   when the pair declares no difference, the whole rule is the same mapping
+   (interface, the one version, formula and values as typed text, not
+   empty), every name in any key or text of the rule is the same thing on
+   both sides (the same rule under the same name, an input with the same
+   declaration, or a name of neither side) and the imports of the new
+   module, without the new modules of the split, are those of the old
+   module. Nothing is substituted: a read of a renamed rule is another text
+   and needs a case, and so does every pair with a declared difference. A
+   rule that is only read by an asserted rule has no witness: a read can be
+   dead. The new name is not also an input of a new module, and no module
+   states one name as a rule and as an input.
 4. **The importers' tests give the same outcome** on the base tree and on
    the candidate tree, case by case, with no file error on either.
 
@@ -49,9 +55,12 @@ second, undeclared difference refuses, and so does a declared key that does
 not differ. A version key that one side does not have differs from a key
 with no value. The unit of a difference is one top-level key (``metadata`` whole;
 its proof atoms are not interface). The span has at least 12 characters
-that are not spaces and must be text of the new module's source unit, from
-word boundary to word boundary (the caller passes the unit text; the
-record binds its digest). The lane does not judge whether the span supports
+that are not spaces and 3 word tokens, and must be text of the new module's
+source unit from token boundary to token boundary, in one normal form
+(NFKC, no zero-width character, single spaces). A number with its sign,
+currency mark, separators, decimal part, percent sign, fraction or range is
+one token, and so is a hyphenated word (the caller passes the unit text;
+the record binds its digest). The lane does not judge whether the span supports
 the difference: the reviewer does. Everything in 2
 to 4 still holds, so a declared interface change that also changes a value
 on an old case refuses. The record carries each difference with the values
@@ -75,6 +84,7 @@ import functools
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final, Mapping
@@ -160,11 +170,11 @@ CHECK_SPLIT_DECLARED_DIFFERENCE = declare_check(
     site=_SITE + ":value_plan",
 )
 
-VALUE_PROOF_SCHEMA: Final = "axiom-encode/reviewed-replacement-split-value-proof/v2"
+VALUE_PROOF_SCHEMA: Final = "axiom-encode/reviewed-replacement-split-value-proof/v3"
 MAX_PAIRS: Final = 512
 MAX_CASES: Final = 4096
 WITNESS_DIRECT: Final = "asserted"
-WITNESS_DEFINITION: Final = "equal formula or values"
+WITNESS_DEFINITION: Final = "equal definition and names"
 _PAIR_KEYS: Final = frozenset({"old", "module", "name"})
 _DIFFERENCES: Final = "differences"
 _DIFFERENCE_KEYS: Final = frozenset({"kind", "keys", "reason", "source_span"})
@@ -174,6 +184,7 @@ MAX_KEYS: Final = 32
 MAX_TEXT: Final = 4000
 # A span shorter than this (without spaces) supports nothing.
 MIN_SPAN: Final = 12
+MIN_SPAN_WORDS: Final = 3
 # A case of another shape (relation tables, an entity id) is not translated.
 _CASE_KEYS: Final = frozenset({"name", "period", "input", "output"})
 _OUTCOMES: Final = frozenset({"pass", "fail"})
@@ -284,8 +295,8 @@ def _checked_pairs(
         type(path) is str and type(text) is str for path, text in source_texts.items()
     ):
         content._malformed()
-    # Each text is read and collapsed once.
-    texts = {path: " ".join(text.split()) for path, text in source_texts.items()}
+    # Each text is read, normalized and split into tokens once.
+    texts = {path: _SourceText(text) for path, text in source_texts.items()}
     differences: dict[str, tuple[Mapping, ...]] = {}
     stated = {name for rules in new_rules.values() for name in rules}
     issues: list[ValidationIssue] = []
@@ -383,14 +394,17 @@ def _checked_pairs(
                     f"{label}: a declared interface difference names no key",
                     CHECK_SPLIT_DECLARED_DIFFERENCE,
                 )
-            span = " ".join(named["source_span"].split())
-            if len(span.replace(" ", "")) < MIN_SPAN:
+            span = _SourceText(named["source_span"])
+            if (
+                len(span.text.replace(" ", "")) < MIN_SPAN
+                or span.words < MIN_SPAN_WORDS
+            ):
                 bad(
                     old,
                     f"{label}: the declared {kind} difference has no source span",
                     CHECK_SPLIT_DECLARED_DIFFERENCE,
                 )
-            elif not _in_text(span, texts.get(path, "")):
+            elif path not in texts or not texts[path].holds(span.text):
                 bad(
                     old,
                     f"{label}: the source span of the declared {kind} difference "
@@ -426,38 +440,64 @@ def _encodes(text: str) -> bool:
     return True
 
 
-def _word(char: str) -> bool:
-    return char.isalnum() or char == "_"
+# Marks that open or close a phrase. They are tokens of their own at the ends
+# of a run of characters that has no space; anything else in the run stays
+# with it. So a number with its sign, currency mark, separators, decimal
+# part, percent sign, fraction or range (``-5``, ``$1,305``, ``.5``, ``10%``,
+# ``1/2``, ``1-2``) is one token, and so is a hyphenated word.
+_OPENING: Final = frozenset("([{\"'\u2018\u201c\u00ab")
+_CLOSING: Final = frozenset(".,;:!?)]}\"'\u2019\u201d\u00bb")
+_DIGIT_GROUP: Final = re.compile(r"[0-9]{3}(?![0-9])")
 
 
-def _in_text(span: str, text: str) -> bool:
-    """``span`` is in ``text`` and does not start or end inside a word or a
-    number of the text (``1`` of ``1,305`` and of ``1.5`` is inside)."""
-    start = text.find(span)
-    while start != -1:
-        end = start + len(span)
-        left = text[max(start - 2, 0) : start]
-        right = text[end : end + 2]
-        inside = (
-            (_word(span[0]) and left[-1:] != "" and _word(left[-1]))
-            or (_word(span[-1]) and right[:1] != "" and _word(right[0]))
-            or (
-                span[0].isdigit()
-                and len(left) == 2
-                and left[1] in ".,"
-                and left[0].isdigit()
-            )
-            or (
-                span[-1].isdigit()
-                and len(right) == 2
-                and right[0] in ".,"
-                and right[1].isdigit()
-            )
+class _SourceText:
+    """A source text (or a span) in one normal form, with its tokens.
+
+    The form is NFKC without format characters (zero width) and with single
+    spaces. ``edges`` are the offsets where a token starts or ends, and
+    ``words`` is the number of tokens that hold a letter.
+    """
+
+    def __init__(self, raw: str) -> None:
+        normal = unicodedata.normalize("NFKC", raw)
+        self.text = " ".join(
+            "".join(c for c in normal if unicodedata.category(c) != "Cf").split()
         )
-        if not inside:
-            return True
-        start = text.find(span, start + 1)
-    return False
+        tokens: list[list[int]] = []
+        for run in re.finditer(r"\S+", self.text):
+            start, end = run.span()
+            head: list[list[int]] = []
+            tail: list[list[int]] = []
+            while start < end and self.text[start] in _OPENING:
+                head.append([start, start + 1])
+                start += 1
+            while start < end and self.text[end - 1] in _CLOSING:
+                tail.append([end - 1, end])
+                end -= 1
+            if (
+                tokens
+                and self.text[start - 2].isdigit()
+                and _DIGIT_GROUP.match(self.text, start, end)
+            ):
+                # ``1 305``: a space is a thousands separator.
+                tokens[-1][1] = end
+            elif start < end:
+                head.append([start, end])
+            tokens += head + tail[::-1]
+        self.edges = frozenset(edge for token in tokens for edge in token)
+        self.words = sum(
+            any(c.isalpha() for c in self.text[start:end]) for start, end in tokens
+        )
+
+    def holds(self, span: str) -> bool:
+        """``span`` (normal form) is text of this text from a token boundary
+        to a token boundary."""
+        start = self.text.find(span)
+        while start != -1:
+            if start in self.edges and start + len(span) in self.edges:
+                return True
+            start = self.text.find(span, start + 1)
+        return False
 
 
 def _stated_differences(stated: object, label: str) -> dict[str, Mapping]:
@@ -552,58 +592,156 @@ def _refuse_case(label: str, companion: str, message: str) -> None:
     _refuse(CHECK_SPLIT_VALUE_PROOF, f"{label}: {message}", module=companion)
 
 
-def _body(rule: Mapping, names: Mapping[str, str]) -> str:
+def _body(rule: Mapping) -> str:
     """The formula and the values of the one version, typed, as text.
 
-    ``names`` maps a new rule name to the old name it succeeds; those are
-    substituted in the formula, outside string literals. Nothing else is
-    normalized: another spelling of a number is another body.
+    Nothing is normalized and no name is substituted: another spelling of a
+    number, or a read of a renamed rule, is another body.
     """
     version = rule["versions"][0]
     return json.dumps(
         content._typed_rule(
-            {key: version[key] for key in version if key in _DEFINITION_KEYS},
-            content._formula_names(names) if names else None,
+            {key: version[key] for key in version if key in _DEFINITION_KEYS}, None
         ),
         sort_keys=True,
     )
 
 
-# A formula with a comment, a string literal or a path token is compared by
-# a case only: the name substitution is not the engine's lexer.
-_PLAIN_FORMULA: Final = re.compile(r"[^#'\"/\\]*")
+@dataclass(frozen=True)
+class _Module:
+    """What a name can be in one module."""
+
+    rules: Mapping[str, dict]
+    # {input name: canonical declaration}
+    inputs: Mapping[str, str]
+    imports: object
 
 
-def _same_body(
-    old_rule: Mapping,
-    new_rule: Mapping,
-    back: Mapping[str, str],
+def _module(raw: bytes, path: str) -> _Module:
+    from .replacement_check import _module_inputs
+
+    rules, _names = content._names(raw, path)
+    payload = content._load(raw, path, CHECK_SPLIT_DECLARED_PAIR)
+    module = _Module(rules, _module_inputs(payload, path), payload.get("imports"))
+    both = sorted(set(module.rules) & set(module.inputs))
+    if both:
+        _refuse(
+            CHECK_SPLIT_DECLARED_PAIR,
+            f"{path} states {both[0]} as a rule and as an input; a read of the "
+            "name is not one thing",
+            module=path,
+        )
+    return module
+
+
+def _stated(version: Mapping) -> bool:
+    """The version has a formula or values, and neither is empty."""
+    formula = version.get("formula")
+    values = version.get("values")
+    if "formula" in version and (
+        isinstance(formula, bool)
+        or not isinstance(formula, (str, int, float))
+        or not str(formula).strip()
+    ):
+        return False
+    if "values" in version and (not isinstance(values, (dict, list)) or not values):
+        return False
+    return "formula" in version or "values" in version
+
+
+def _mentions(rule: Mapping) -> set[str]:
+    """Each identifier in any key or text of a rule but its name, source,
+    summary and proof atoms. More than the engine reads: also a word of a
+    comment, of a string literal or of a path."""
+    from .replacement_check import _interface_metadata
+
+    body = {key: rule[key] for key in rule if key not in content._NOT_DEFINITION}
+    if "metadata" in body:
+        body["metadata"] = _interface_metadata(body["metadata"])
+    return {
+        name
+        for text in content._strings(body)
+        for name in content._IDENTIFIER.findall(unicodedata.normalize("NFKC", text))
+    }
+
+
+def _import_list(imports: object) -> list[str] | None:
+    if imports is None:
+        return []
+    if isinstance(imports, list) and all(type(item) is str for item in imports):
+        return list(imports)
+    return None
+
+
+def _outside_imports(path: str, new: Mapping[str, _Module]) -> list[str] | None:
+    """The imports of ``path`` that are not new modules of the split, in
+    order. None when an import list cannot be read, or when a new module
+    that ``path`` reaches by imports has an import that ``path`` does not."""
+    targets = {content.target_of(item): item for item in new}
+    own = _import_list(new[path].imports)
+    if own is None:
+        return None
+    outside = [item for item in own if item.partition("#")[0] not in targets]
+    seen = {path}
+    reach = [targets[item.partition("#")[0]] for item in own if item not in outside]
+    while reach:
+        module = reach.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        theirs = _import_list(new[module].imports)
+        if theirs is None:
+            return None
+        for item in theirs:
+            if item.partition("#")[0] in targets:
+                reach.append(targets[item.partition("#")[0]])
+            elif item not in outside:
+                return None
+    return outside
+
+
+def _same_definition(
+    old: str,
+    path: str,
+    name: str,
+    old_module: _Module,
+    new: Mapping[str, _Module],
     successor: Mapping[str, tuple[str, str]],
-    stated: Collection[str],
-    new_inputs: Collection[str],
 ) -> bool:
-    """The new rule has the formula or values of the old rule, and each name
-    that its formula reads is the same thing on both sides.
+    """The new rule is the old rule under another name: the same mapping,
+    and each name in it is the same thing on both sides.
 
-    Equal text is not enough: a name that was a rule of the old module must
-    be read as its successor rule (not as an input of that name), and a name
-    that was no rule of the old module must not be a rule now.
+    The caller passes a pair with no declared difference, so the interface
+    and the frame of the one version are equal (``_checked_pairs``). The
+    formula and the values are equal as typed text and are not empty. A name that the rule mentions anywhere is, on both sides, the
+    same rule under the same name, or an input with the same declaration, or
+    a name of neither side that resolves through equal imports. Anything
+    else is no witness, and the pair needs a case.
     """
-    version = new_rule["versions"][0]
-    body = {key: version[key] for key in version if key in _DEFINITION_KEYS}
-    if not body or _body(old_rule, {}) != _body(new_rule, back):
+    old_rule, new_rule = old_module.rules[old], new[path].rules[name]
+    if _body(old_rule) != _body(new_rule) or not _stated(new_rule["versions"][0]):
         return False
-    formula = body.get("formula")
-    if formula is None:
-        return True
-    if not isinstance(formula, str) or _PLAIN_FORMULA.fullmatch(formula) is None:
+    before = _import_list(old_module.imports)
+    outside = _outside_imports(path, new)
+    if before is None or outside != before:
         return False
-    for name in content._IDENTIFIER.findall(formula):
-        before = back.get(name, name)
-        if before in successor:
-            if successor[before][1] != name or name in new_inputs:
+    here = new[path]
+    whole = _import_list(here.imports) or []
+    new_rules = {item for module in new.values() for item in module.rules}
+    new_inputs = {item for module in new.values() for item in module.inputs}
+    for item in sorted(_mentions(old_rule) | _mentions(new_rule)):
+        if item in old_module.rules:
+            home, after = successor.get(item, (None, None))
+            if after != item or item in new_inputs:
                 return False
-        elif name in stated:
+            # A rule of another new module is read through a whole import
+            # of that module, and nothing else can state the name.
+            if home != path and (outside or content.target_of(str(home)) not in whole):
+                return False
+        elif item in old_module.inputs:
+            if item in new_rules or here.inputs.get(item) != old_module.inputs[item]:
+                return False
+        elif item in new_rules or item in new_inputs:
             return False
     return True
 
@@ -628,10 +766,11 @@ def value_plan(
     content._require_files({replaced: old_raw} if type(replaced) is str else None, new)
     if type(old_test_raw) is not bytes:
         content._malformed()
-    old_rules, _old_inputs = content._names(old_raw, replaced)
-    named = {path: content._names(new[path], path) for path in sorted(new)}
-    new_rules = {path: named[path][0] for path in named}
-    new_inputs = {name for path in named for name in named[path][1]}
+    old_module = _module(old_raw, replaced)
+    old_rules = old_module.rules
+    named = {path: _module(new[path], path) for path in sorted(new)}
+    new_rules = {path: named[path].rules for path in named}
+    new_inputs = {name for path in named for name in named[path].inputs}
     if isinstance(source_texts, Mapping):
         source_texts = dict(source_texts)  # read once
     declared, differences = _checked_pairs(
@@ -710,9 +849,6 @@ def value_plan(
                     refuse("sets one input of a new module twice")
             item["output"] = by_module[path]
             translated.setdefault(path, []).append(item)
-    stated = {name for rules in new_rules.values() for name in rules}
-    # A new name read in a formula stands for the old name it succeeds.
-    back = {name: old for old, _path, name in move_map.rules if old != name}
     witnesses: dict[str, tuple[str, tuple[str, ...]]] = {}
     issues: list[ValidationIssue] = []
     for old in sorted(declared):
@@ -720,19 +856,20 @@ def value_plan(
         if old in asserted:
             witnesses[old] = (WITNESS_DIRECT, tuple(asserted[old]))
             continue
-        if _same_body(
-            old_rules[old], new_rules[path][name], back, successor, stated, new_inputs
+        if not differences[old] and _same_definition(
+            old, path, name, old_module, named, successor
         ):
-            # The formula or the values are the same text and each name
-            # reads the same thing. No case is needed.
+            # No difference is declared, the rule is the same mapping and
+            # each name in it is the same thing. No case is needed.
             witnesses[old] = (WITNESS_DEFINITION, ())
             continue
         issues.append(
             _split_content_issue(
                 CHECK_SPLIT_VALUE_PROOF,
                 f"the declared pair of {old} has no witness: no case of {companion} "
-                "asserts it, and its formula or values are not those of the old "
-                "rule",
+                "asserts it, and it is not the old rule under another name (the "
+                "same mapping with no declared difference, each name in it the "
+                "same thing on both sides)",
                 module=replaced,
                 rule=old,
             )

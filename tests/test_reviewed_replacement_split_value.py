@@ -35,6 +35,7 @@ OLD = "us/policies/usda/snap/standards.yaml"
 OLD_TEST = "us/policies/usda/snap/standards.test.yaml"
 P1 = "us/policies/usda/snap/standards/page-1.yaml"
 P2 = "us/policies/usda/snap/standards/page-2.yaml"
+P3 = "us/policies/usda/snap/standards/page-3.yaml"
 T = "us:policies/usda/snap/standards"
 IMPORTER = "us/regulations/7-cfr/273/9.yaml"
 
@@ -339,9 +340,9 @@ def test_pair_that_is_only_read_by_an_asserted_rule_has_no_witness(on):
     )
 
 
-def test_pair_with_the_old_formula_and_a_declared_difference_needs_no_case(on):
-    # The step is never asserted. Its formula is the old one; the pair
-    # exists for the declared end date.
+def test_pair_with_the_old_formula_and_a_declared_difference_needs_a_case(on):
+    # The step is never asserted. Its formula is the old one, but the pair
+    # declares an end date: equal text is no witness of a declared difference.
     new_2 = module(
         rule(
             "added_member", "757", kind="parameter", dtype="Money", until="2026-09-30"
@@ -357,11 +358,16 @@ def test_pair_with_the_old_formula_and_a_declared_difference_needs_no_case(on):
             "differences": [difference()],
         }
     ]
-    made = plan(new={P1: NEW_1, P2: new_2}, pairs=pairs, texts=TEXTS)
-    assert made.witnesses == {"gross_step": ("equal formula or values", ())}
+    refused(
+        "has no witness",
+        CHECK_SPLIT_VALUE_PROOF,
+        new={P1: NEW_1, P2: new_2},
+        pairs=pairs,
+        texts=TEXTS,
+    )
 
 
-def test_formula_over_a_renamed_rule_is_the_old_formula(on):
+def test_formula_over_a_renamed_rule_needs_a_case(on):
     # The limit reads the renamed step and has an end date.
     new_2 = module(
         rule("added_member", "757", kind="parameter", dtype="Money"),
@@ -376,13 +382,14 @@ def test_formula_over_a_renamed_rule_is_the_old_formula(on):
     cases = OLD_CASES.replace(f"    {T}#gross_limit: 2152\n".encode(), b"").split(
         b"- name: three"
     )[0]
-    made = plan(
+    refused(
+        "has no witness",
+        CHECK_SPLIT_VALUE_PROOF,
         cases=cases,
         new={P1: NEW_1, P2: new_2},
         pairs=with_differences(difference()),
         texts=TEXTS,
     )
-    assert made.witnesses == {"gross_limit": ("equal formula or values", ())}
 
 
 def test_pair_that_no_case_reaches_is_refused(on):
@@ -1143,23 +1150,30 @@ BAD_DIFFERENCES = {
         "has no source span",
         CHECK_SPLIT_DECLARED_DIFFERENCE,
     ),
+    "span-of-two-words": (
+        NEW_2_END,
+        [difference(span="Household Size")],
+        TEXTS,
+        "has no source span",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
     "span-ends-inside-a-number": (
         NEW_2_END,
-        [difference(span="through September 3")],
+        [difference(span="October 1, 2025 through September 3")],
         TEXTS,
         "is not text of the source unit",
         CHECK_SPLIT_DECLARED_DIFFERENCE,
     ),
     "span-ends-before-a-thousands-separator": (
         NEW_2_END,
-        [difference(span="Household Size 1 $2")],
+        [difference(span="September 30, 2026. Household Size 1 $2")],
         TEXTS,
         "is not text of the source unit",
         CHECK_SPLIT_DECLARED_DIFFERENCE,
     ),
     "span-starts-inside-a-word": (
         NEW_2_END,
-        [difference(span="ffective October 1, 2025")],
+        [difference(span="ffective October 1, 2025 through")],
         TEXTS,
         "is not text of the source unit",
         CHECK_SPLIT_DECLARED_DIFFERENCE,
@@ -1167,7 +1181,7 @@ BAD_DIFFERENCES = {
     # A span that is not text of the unit.
     "span-not-in-the-unit": (
         NEW_2_END,
-        [difference(span="through September 30, 2027")],
+        [difference(span="October 1, 2025 through September 30, 2027")],
         TEXTS,
         "is not text of the source unit",
         CHECK_SPLIT_DECLARED_DIFFERENCE,
@@ -1308,9 +1322,10 @@ def _unasserted_limit(
     }
 
 
-def test_unasserted_pair_with_the_old_formula_over_successors_needs_no_case(on):
-    made = plan(**_unasserted_limit("2152 + added_member + net_step"))
-    assert made.witnesses == {"gross_limit": ("equal formula or values", ())}
+def test_unasserted_pair_with_the_old_formula_over_successors_needs_a_case(on):
+    with pytest.raises(SplitContentError, match="has no witness") as caught:
+        plan(**_unasserted_limit("2152 + added_member + net_step"))
+    typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
 
 
 @pytest.mark.parametrize(
@@ -1370,3 +1385,631 @@ def test_pair_with_no_formula_and_no_values_has_no_definition_witness(on):
     arguments["new"] = {P1: arguments["new"][P1], P2: strip(arguments["new"][P2])}
     with pytest.raises(SplitContentError, match="has no witness"):
         plan(**arguments)
+
+
+# --- Source span: token alignment (review round 5) ------------------------------
+
+NO_SPAN = "has no source span"
+NOT_TEXT = "is not text of the source unit"
+SPANS_REFUSED = {
+    # A number with its separators, decimal part, sign and marks is one token.
+    "ends-after-a-thousands-comma": (
+        "the net limit is $1,",
+        "the net limit is $1,305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-a-thousands-comma": (
+        "the net limit is $1",
+        "the net limit is $1,305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-second-group": (
+        "the net limit is 1,305",
+        "the net limit is 1,305,000 dollars",
+        NOT_TEXT,
+    ),
+    "ends-after-a-decimal-point": (
+        "the net rate is 1.",
+        "the net rate is 1.5 percent",
+        NOT_TEXT,
+    ),
+    "starts-at-a-thousands-comma": (
+        ",305 dollars per month",
+        "the net limit is $1,305 dollars per month",
+        NOT_TEXT,
+    ),
+    "starts-at-a-decimal-point": (
+        ".5 percent of income",
+        "the rate is 1.5 percent of income",
+        NOT_TEXT,
+    ),
+    "starts-after-a-leading-point": (
+        "5 percent of income",
+        "the rate is .5 percent of income",
+        NOT_TEXT,
+    ),
+    "starts-after-a-leading-point-at-the-start": (
+        "5 percent of income",
+        ".5 percent of income applies",
+        NOT_TEXT,
+    ),
+    "starts-inside-a-currency-amount": (
+        "50 for each member",
+        "add $.50 for each member",
+        NOT_TEXT,
+    ),
+    "drops-a-percent-sign": (
+        "the deduction is 10",
+        "the deduction is 10% of income",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-fraction": (
+        "the deduction is 1",
+        "the deduction is 1/2 of income",
+        NOT_TEXT,
+    ),
+    "starts-inside-a-fraction": (
+        "2 of the shelter cost",
+        "deduct 1/2 of the shelter cost",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-range-with-a-dash": (
+        "households of size 1",
+        "households of size 1\u20132 persons",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-range-with-a-hyphen": (
+        "households of size 1",
+        "households of size 1-2 persons",
+        NOT_TEXT,
+    ),
+    "drops-a-minus-sign": (
+        "5 dollars per month",
+        "adjust by -5 dollars per month",
+        NOT_TEXT,
+    ),
+    "ends-before-a-space-separator": (
+        "the net limit is 1",
+        "the net limit is 1 305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-a-no-break-space-separator": (
+        "the net limit is 1",
+        "the net limit is 1\u00a0305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-a-thin-space-separator": (
+        "the net limit is 1",
+        "the net limit is 1\u2009305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-before-an-apostrophe-separator": (
+        "the net limit is 1",
+        "the net limit is 1'305 dollars",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-full-width-number": (
+        "the net limit is \uff11",
+        "the net limit is \uff11\uff0c\uff13\uff10\uff15 dollars",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-ratio": (
+        "applies a ratio of 1",
+        "applies a ratio of 1:3 here",
+        NOT_TEXT,
+    ),
+    "ends-inside-an-ordinal": (
+        "payment is due on the 1",
+        "payment is due on the 1st day of the month",
+        NOT_TEXT,
+    ),
+    "starts-inside-a-section-number": (
+        "305 dollars per month",
+        "under \u00a71305 dollars per month",
+        NOT_TEXT,
+    ),
+    # A hyphenated word is one token.
+    "drops-the-first-part-of-a-hyphenated-word": (
+        "exempt households shall",
+        "non-exempt households shall comply",
+        NOT_TEXT,
+    ),
+    "ends-inside-a-hyphenated-word": (
+        "the households are non",
+        "the households are non-exempt",
+        NOT_TEXT,
+    ),
+    "starts-inside-a-word-of-zero-width-parts": (
+        "exempt households shall",
+        "non\u200bexempt households shall comply",
+        NOT_TEXT,
+    ),
+    # A span holds words.
+    "punctuation-only": ("." * 12, "Size 1 ............ $2,152", NO_SPAN),
+    "zero-width-only": ("\u200b" * 12, "abc " + "\u200b" * 12 + " def", NO_SPAN),
+    "numbers-only": ("$2,152 $2,909 $3,666", "1 $2,152 $2,909 $3,666", NO_SPAN),
+    "three-short-words": ("due on the", "payment is due on the 1st day", NO_SPAN),
+    "two-words-and-numbers": (
+        "Household Size 1 $2,152",
+        "Household Size 1 $2,152",
+        NO_SPAN,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SPANS_REFUSED))
+def test_span_that_is_not_token_aligned_or_has_no_words_is_refused(on, name):
+    span, text, match = SPANS_REFUSED[name]
+    with pytest.raises(SplitContentError) as caught:
+        plan(
+            new={P1: NEW_1, P2: NEW_2_END},
+            pairs=with_differences(difference(span=span)),
+            texts={P2: text},
+        )
+    typed(caught.value, CHECK_SPLIT_DECLARED_DIFFERENCE)
+    assert [str(issue).split(": ", 1)[-1] for issue in caught.value.issues] == [
+        "the declared behaviour difference has no source span"
+        if match == NO_SPAN
+        else "the source span of the declared behaviour difference is not text "
+        f"of the source unit of {P2}"
+    ]
+
+
+SPANS_HELD = {
+    "whole-amount": ("the net limit is $1,305", "the net limit is $1,305 dollars"),
+    "amount-at-a-sentence-end": (
+        "the net limit is $1,305",
+        "(the net limit is $1,305.)",
+    ),
+    "amount-before-a-comma": (
+        "the net limit is 1",
+        "the net limit is 1, and 305 dollars",
+    ),
+    "whole-decimal": ("the net rate is 1.5", "the net rate is 1.5 percent"),
+    "whole-leading-point": (
+        ".5 percent of income",
+        "the rate is .5 percent of income",
+    ),
+    "whole-percent": ("the deduction is 10%", "the deduction is 10% of income"),
+    "whole-range": ("households of size 1-2", "households of size 1-2 persons"),
+    "whole-space-separated-number": (
+        "the net limit is 1 305",
+        "the net limit is 1\u2009305 dollars",
+    ),
+    "number-before-a-group-of-four-digits": (
+        "the net limit is 1",
+        "the net limit is 1 3050 dollars",
+    ),
+    "number-after-a-word": (
+        "please see the table",
+        "please see the table 305 dollars",
+    ),
+    "group-at-the-start-of-the-text": (
+        "305 households get the limit",
+        "305 households get the limit of 12",
+    ),
+    "group-after-a-comma": (
+        "the net limit is 1",
+        "the net limit is 1, 305 dollars",
+    ),
+    "group-after-an-opening-mark": (
+        "the net limit is 1",
+        "the net limit is 1 (305 dollars)",
+    ),
+    "whole-hyphenated-word": (
+        "non-exempt households shall",
+        "non-exempt households shall comply",
+    ),
+    "quoted-words": ("exempt households shall", "'exempt households shall' comply"),
+    "full-width-text": (
+        "the net limit is 1,305",
+        "the net limit is \uff11\uff0c\uff13\uff10\uff15 dollars",
+    ),
+    "zero-width-and-no-break-space-in-the-text": (
+        "ends on September 30",
+        "The limit ends\u00a0on Sep\u200btember 30, 2026.",
+    ),
+    "second-occurrence-is-aligned": (
+        "the net limit is 1",
+        "the net limit is 1,305 or the net limit is 1 dollar",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SPANS_HELD))
+def test_span_from_token_boundary_to_token_boundary_is_admitted(on, name):
+    span, text = SPANS_HELD[name]
+    made = plan(
+        new={P1: NEW_1, P2: NEW_2_END},
+        pairs=with_differences(difference(span=span)),
+        texts={P2: text},
+    )
+    assert made.differences["gross_limit"][0]["source_span"] == span
+
+
+# --- Definition witness: the old rule under another name (review round 5) -------
+
+SIBLING = f"imports:\n  - {T}/page-1\n"
+STATUTE = "imports:\n  - us:statutes/7/2014\n"
+TABLE = "values:\n          1: 100\n          2: 200\n"
+PARAMETER = {"kind": "parameter", "dtype": "Money"}
+
+
+def _unasserted(
+    old_limit="2152 + 5",
+    new_limit=None,
+    *,
+    old_head="",
+    p1_head="",
+    p2_head="",
+    old_inputs=("size",),
+    p1_inputs=("size",),
+    p2_inputs=("size",),
+    old_keys=None,
+    new_keys=None,
+    extra=(),
+    old_body=None,
+    new_body=None,
+    differences=(),
+    third=None,
+):
+    """No case asserts the old limit; page 2 states it as ``separate_limit``.
+
+    ``old_body`` and ``new_body`` replace the formula line of the limit.
+    """
+    old_keys = MONEY if old_keys is None else old_keys
+    new_keys = old_keys if new_keys is None else new_keys
+    steps = (
+        rule("net_step", "459", kind="parameter", dtype="Money"),
+        rule("net_limit", "1305 + max(size - 1, 0) * net_step", **MONEY),
+    )
+    old = module(*steps, rule("gross_limit", "X", **old_keys), inputs=old_inputs)
+    new_1 = module(*steps, inputs=p1_inputs)
+    new_2 = module(rule("separate_limit", "X", **new_keys), *extra, inputs=p2_inputs)
+    new_limit = old_limit if new_limit is None else new_limit
+    old_body = f"formula: {json.dumps(old_limit)}\n" if old_body is None else old_body
+    if new_body is None:
+        new_body = (
+            f"formula: {json.dumps(new_limit)}\n" if old_limit != "X" else old_body
+        )
+    line = b'formula: "X"\n'
+    assert old.count(line) == 1 and new_2.count(line) == 1
+    arguments = {
+        "old": old_head.encode() + old.replace(line, old_body.encode()),
+        "cases": (
+            f"- name: one\n  input:\n    {T}#input.size: 1\n"
+            f"  output:\n    {T}#net_limit: 1305\n"
+        ).encode(),
+        "new": {
+            P1: p1_head.encode() + new_1,
+            P2: p2_head.encode() + new_2.replace(line, new_body.encode()),
+        },
+        "pairs": [{**PAIRS[0], "differences": list(differences)}]
+        if differences
+        else PAIRS,
+    }
+    if differences:
+        arguments["texts"] = {P2: "The limit applies per person and per year."}
+    if third is not None:
+        # A third new module: (text before the module, rule name, inputs).
+        head, stated, inputs = third
+        arguments["new"][P3] = head.encode() + module(
+            rule(stated, "1", kind="parameter", dtype="Count"), inputs=inputs
+        )
+    return arguments
+
+
+def _per(*keys):
+    return difference("interface", keys, "applies per person and per year")
+
+
+DEFINITION_WITNESS = {
+    "no-name": _unasserted(),
+    "input-with-the-same-declaration": _unasserted("2152 + size"),
+    "rule-of-the-same-module": _unasserted(
+        "2152 + bonus",
+        extra=(rule("bonus", "5", kind="parameter", dtype="Money"),),
+        old_head="",
+    ),
+    "rule-of-a-new-module-that-is-imported-whole": _unasserted(
+        "2152 + net_step", p2_head=SIBLING
+    ),
+    "name-of-neither-side-with-equal-imports": _unasserted(
+        "2152 + ext", old_head=STATUTE, p2_head=STATUTE
+    ),
+    "new-modules-that-import-each-other": _unasserted(
+        "2152 + net_step",
+        p1_head=f"imports:\n  - {T}/page-2\n",
+        p2_head=SIBLING,
+    ),
+    "values-in-another-order": _unasserted(
+        "X",
+        old_keys=PARAMETER,
+        old_body="values:\n          1: 100\n          2: 200\n",
+        new_body="values:\n          2: 200\n          1: 100\n",
+    ),
+    "table-indexed-by-an-input-with-the-same-declaration": _unasserted(
+        "X", old_keys={**PARAMETER, "indexed_by": "size"}, old_body=TABLE
+    ),
+    "number-as-a-formula": _unasserted("X", old_body="formula: 757\n"),
+    "one-symbol-of-a-new-module-is-imported": _unasserted(
+        p2_head=f"imports:\n  - {T}/page-1#net_step\n"
+    ),
+    "proof-atoms-that-name-a-rule": _unasserted(
+        old_keys={**MONEY, "metadata": "{proof: {claim: net_limit}}"}
+    ),
+    "new-module-that-is-not-reached-has-another-import": _unasserted(
+        "2152 + ext", third=(STATUTE, "page_3_note", ())
+    ),
+}
+# The same-module rule exists in the old module too.
+DEFINITION_WITNESS["rule-of-the-same-module"]["old"] = DEFINITION_WITNESS[
+    "rule-of-the-same-module"
+]["old"].replace(
+    b"rules:\n",
+    b"rules:\n" + rule("bonus", "5", kind="parameter", dtype="Money").encode() + b"\n",
+)
+
+
+@pytest.mark.parametrize("name", sorted(DEFINITION_WITNESS))
+def test_old_rule_under_another_name_needs_no_case(on, name):
+    made = plan(**DEFINITION_WITNESS[name])
+    assert made.witnesses == {"gross_limit": ("equal definition and names", ())}
+    assert made.witnesses["gross_limit"][0] == value.WITNESS_DEFINITION
+
+
+def _other_input(arguments, path, declaration):
+    arguments["new"][path] = arguments["new"][path].replace(
+        b"  - name: size\n    dtype: Count\n",
+        b"  - name: size\n" + declaration,
+    )
+    return arguments
+
+
+NO_DEFINITION_WITNESS = {
+    # Another text.
+    "another-number": _unasserted("2152 + 5", "2153 + 5"),
+    "another-spelling-of-a-number": _unasserted("2152 + 5", "2152 + 5.0"),
+    "read-of-a-renamed-rule": _unasserted(
+        "2152 + net_step",
+        "2152 + step",
+        extra=(rule("step", "459", kind="parameter", dtype="Money"),),
+    ),
+    "values-with-a-key-of-another-type": _unasserted(
+        "X",
+        old_keys=PARAMETER,
+        old_body="values:\n          1: 100\n",
+        new_body="values:\n          '1': 100\n",
+    ),
+    # Nothing is stated.
+    "formula-with-no-value": _unasserted("X", old_body="formula: null\n"),
+    "blank-formula": _unasserted("X", old_body="formula: '  '\n"),
+    "formula-that-is-a-mapping": _unasserted(
+        "X", old_body="formula:\n          formula: '2152 + 5'\n"
+    ),
+    "formula-that-is-a-truth-value": _unasserted("X", old_body="formula: true\n"),
+    "values-with-no-entry": _unasserted("X", old_body="values: {}\n"),
+    "values-with-no-value": _unasserted("X", old_body="values: null\n"),
+    "values-that-are-text": _unasserted("X", old_body="values: text\n"),
+    "formula-with-empty-values": _unasserted(
+        "X", old_body="formula: '5'\n        values: {}\n"
+    ),
+    "no-formula-and-no-values": _unasserted("X", old_body="note: x\n"),
+    # A name that is another thing on the new side.
+    "old-rule-is-an-input-of-the-new-module": _unasserted(
+        "X",
+        old_keys={**PARAMETER, "indexed_by": "net_step"},
+        old_body=TABLE,
+        p2_inputs=("size", "net_step"),
+        p2_head=SIBLING,
+    ),
+    "old-rule-is-an-input-of-another-new-module": _unasserted(
+        "2152 + net_step", p2_head=SIBLING, third=("", "page_3_note", ("net_step",))
+    ),
+    "old-rule-of-a-new-module-that-is-not-imported": _unasserted("2152 + net_step"),
+    "old-rule-of-a-new-module-imported-by-one-symbol": _unasserted(
+        "2152 + net_step", p2_head=f"imports:\n  - {T}/page-1#net_step\n"
+    ),
+    "old-rule-of-a-new-module-beside-another-import": _unasserted(
+        "2152 + net_step",
+        old_head=STATUTE,
+        p2_head=STATUTE + f"  - {T}/page-1\n",
+    ),
+    "old-input-is-a-new-rule": _unasserted(
+        "X",
+        old_keys={**PARAMETER, "indexed_by": "size"},
+        old_body=TABLE,
+        p1_inputs=(),
+        p2_inputs=(),
+        extra=(rule("size", "7", kind="parameter", dtype="Count"),),
+    ),
+    "old-input-is-a-rule-of-another-new-module": _unasserted(
+        "2152 + ext",
+        old_inputs=("size", "ext"),
+        p2_inputs=("size", "ext"),
+        third=("", "ext", ()),
+    ),
+    "old-input-is-not-declared-in-the-new-module": _unasserted(
+        "2152 + size", p2_inputs=()
+    ),
+    "old-input-is-declared-in-another-new-module-only": _unasserted(
+        "2152 + size", p2_inputs=(), p2_head=SIBLING
+    ),
+    "old-input-with-another-declaration": _other_input(
+        _unasserted("2152 + size"),
+        P2,
+        b"    dtype: Money\n    entity: Person\n    period: Year\n",
+    ),
+    "name-of-neither-old-kind-is-a-new-input": _unasserted(
+        "2152 + ext", p2_inputs=("size", "ext")
+    ),
+    "name-of-neither-old-kind-is-an-input-of-another-new-module": _unasserted(
+        "2152 + ext", p1_inputs=("size", "ext")
+    ),
+    "name-of-neither-old-kind-is-a-new-rule": _unasserted(
+        "2152 + max(size, 1)",
+        extra=(rule("max", "7", kind="parameter", dtype="Count"),),
+    ),
+    "undeclared-old-name-is-a-new-input": _unasserted("2152 + size", old_inputs=()),
+    "name-in-a-version-key": _unasserted(
+        "X",
+        old_body='formula: "5"\n        when: "net_step > 1"\n',
+        p2_inputs=("size", "net_step"),
+    ),
+    "name-in-text-under-values": _unasserted(
+        "X",
+        old_keys=PARAMETER,
+        old_body='values:\n          a: "net_step + 1"\n',
+        p2_inputs=("size", "net_step"),
+    ),
+    "name-in-a-key-under-values": _unasserted(
+        "X",
+        old_keys=PARAMETER,
+        old_body="values:\n          net_step: 1\n",
+        p2_inputs=("size", "net_step"),
+    ),
+    "name-in-a-formula-nested-under-values": _unasserted(
+        "X",
+        old_keys=PARAMETER,
+        old_body='values:\n          a:\n            formula: "net_step + 1"\n',
+        p2_inputs=("size", "net_step"),
+    ),
+    "name-in-a-string-literal": _unasserted(
+        "2152 + len('net_step')", p2_inputs=("size", "net_step")
+    ),
+    "name-beside-a-number": _unasserted(
+        "2152 + 2e3",
+        extra=(rule("e3", "7", kind="parameter", dtype="Count"),),
+    ),
+    "name-in-full-width-letters": _unasserted(
+        "2152 + \uff4e\uff45\uff54_step", p2_inputs=("size", "net_step")
+    ),
+    "name-in-a-rule-key": _unasserted(
+        "2152 + 5",
+        old_keys={**MONEY, "unit": "net_step"},
+        p2_inputs=("size", "net_step"),
+    ),
+    "name-in-the-metadata": _unasserted(
+        "2152 + 5",
+        old_keys={**MONEY, "metadata": "{scope: net_step}"},
+        p2_inputs=("size", "net_step"),
+    ),
+    # Imports that a name can resolve through.
+    "another-import": _unasserted(
+        "2152 + ext",
+        old_head=STATUTE,
+        p2_head="imports:\n  - us:statutes/9/9999\n",
+    ),
+    "import-added": _unasserted("2152 + ext", p2_head=STATUTE),
+    "import-removed": _unasserted("2152 + ext", old_head=STATUTE),
+    "imports-in-another-order": _unasserted(
+        "2152 + ext",
+        old_head=STATUTE + "  - us:statutes/9/9999\n",
+        p2_head="imports:\n  - us:statutes/9/9999\n  - us:statutes/7/2014\n",
+    ),
+    "old-input-now-resolved-by-an-import": _unasserted(
+        "2152 + ext",
+        old_inputs=("size", "ext"),
+        p2_head="imports:\n  - us:statutes/9/9999\n",
+    ),
+    "import-of-an-imported-new-module": _unasserted(
+        "2152 + ext", p1_head=STATUTE, p2_head=SIBLING
+    ),
+    "import-of-a-new-module-that-is-reached-through-another": _unasserted(
+        "2152 + ext",
+        p1_head=f"imports:\n  - {T}/page-3\n",
+        p2_head=SIBLING,
+        third=(STATUTE, "page_3_note", ()),
+    ),
+    "old-imports-that-are-not-a-list-of-text": _unasserted(
+        "2152 + ext", old_head="imports:\n  a: 1\n", p2_head="imports:\n  a: 1\n"
+    ),
+    "new-imports-that-are-not-a-list-of-text": _unasserted(
+        "2152 + ext", p2_head="imports:\n  - 1\n"
+    ),
+    "imports-of-an-imported-new-module-that-are-not-a-list": _unasserted(
+        "2152 + ext", p1_head="imports: text\n", p2_head=SIBLING
+    ),
+    # A declared difference always needs a case.
+    "declared-entity": _unasserted(
+        "2152 + size",
+        new_keys={**MONEY, "entity": "Person"},
+        differences=[_per("entity")],
+    ),
+    "declared-period": _unasserted(
+        "2152 + size",
+        new_keys={**MONEY, "period": "Year"},
+        differences=[_per("period")],
+    ),
+    "declared-unit": _unasserted(
+        "2152 + size", new_keys={**MONEY, "unit": "EUR"}, differences=[_per("unit")]
+    ),
+    "declared-dtype": _unasserted(
+        "2152 + size", new_keys={**MONEY, "dtype": "Rate"}, differences=[_per("dtype")]
+    ),
+    "declared-indexed-by": _unasserted(
+        "X",
+        old_keys={**PARAMETER, "indexed_by": "size"},
+        new_keys={**PARAMETER, "indexed_by": "net_step"},
+        old_body=TABLE,
+        p2_head=SIBLING,
+        differences=[_per("indexed_by")],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NO_DEFINITION_WITNESS))
+def test_pair_that_is_not_the_old_rule_under_another_name_needs_a_case(on, name):
+    with pytest.raises(SplitContentError) as caught:
+        plan(**NO_DEFINITION_WITNESS[name])
+    typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
+    assert [
+        (issue.subject.rule, str(issue).split(": ", 1)[-1])
+        for issue in caught.value.issues
+    ] == [
+        (
+            "gross_limit",
+            f"no case of {OLD_TEST} asserts it, and it is not the old rule under "
+            "another name (the same mapping with no declared difference, each "
+            "name in it the same thing on both sides)",
+        )
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(NO_DEFINITION_WITNESS))
+def test_pair_that_needs_a_case_is_admitted_with_one(on, name):
+    arguments = dict(NO_DEFINITION_WITNESS[name])
+    arguments["cases"] += f"    {T}#gross_limit: 2157\n".encode()
+    made = plan(**arguments)
+    assert made.witnesses == {"gross_limit": ("asserted", ("0:one",))}
+
+
+@pytest.mark.parametrize("side", ["old", P1, P2])
+def test_module_with_a_rule_and_an_input_of_one_name_is_refused(on, side):
+    arguments = _unasserted("2152 + net_step", p2_head=SIBLING)
+    clash = b"inputs:\n  - name: net_step\n    dtype: Count\n"
+    if side == "old":
+        arguments["old"] = arguments["old"].replace(b"inputs:\n", clash)
+        path = OLD
+    elif side == P1:
+        arguments["new"][P1] = arguments["new"][P1].replace(b"inputs:\n", clash)
+        path = P1
+    else:
+        arguments["new"][P2] = arguments["new"][P2].replace(
+            b"inputs:\n", b"inputs:\n  - name: separate_limit\n    dtype: Count\n"
+        )
+        path = P2
+    name = "separate_limit" if side == P2 else "net_step"
+    with pytest.raises(SplitContentError) as caught:
+        plan(**arguments)
+    typed(caught.value, CHECK_SPLIT_DECLARED_PAIR)
+    assert [
+        (issue.subject.module, str(issue).split(": ", 1)[-1])
+        for issue in caught.value.issues
+    ] == [
+        (
+            path,
+            f"{path} states {name} as a rule and as an input; a read of the name "
+            "is not one thing",
+        )
+    ]

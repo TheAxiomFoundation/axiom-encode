@@ -578,13 +578,23 @@ value:
   that declares it (or reads it, when no new module declares it). The values
   are read as the test executor reads them and do not change. Every case
   passes on the base tree and every translated case passes on the candidate
-  tree, with the validation engine; each declared pair is asserted by a case,
-  or has the formula or the values of the old rule with each name read as
-  the same thing (a rule that is only read by an asserted rule has no
-  witness); and every test of an importer gives
+  tree, with the validation engine; each declared pair has a witness
+  (below); and every test of an importer gives
   the same outcome on both trees, case by case, with no file error. One case
   that differs refuses. A case with relation tables or another key than
   `name`, `period`, `input`, `output` is not translated and refuses.
+- **Witness.** A case of the old companion asserts the old rule, or the new
+  rule is the old rule under another name. The second holds only when the
+  pair declares no difference; the whole rule is the same mapping (interface,
+  the one version, `formula` and `values` as typed text, with a formula or
+  values that are not empty); every name in any key or text of the rule is
+  the same thing on both sides (the same rule under the same name, an input
+  with the same declaration in the new module, or a name of neither side);
+  and the imports of the new module, without the new modules of the split,
+  are the imports of the old module. A read of a renamed rule is another
+  text, so such a pair needs a case. A pair with a declared difference
+  always needs a case. A rule that is only read by an asserted rule has no
+  witness. A module that states one name as a rule and as an input refuses.
 
 - **Declared difference**
   (`manifest:reviewed-replacement/split-declared-difference`, owner decision
@@ -597,10 +607,14 @@ value:
   that does not differ. A version key that one side does not have differs
   from a key with no value. The unit of a difference is one top-level key
   (`metadata` whole). The span has at least 12 characters that are not
-  spaces and is text of the new module's source unit, from word boundary to
-  word boundary (it does not end inside a number such as `1,305`; text
-  without spaces between words does not match); the caller passes that text and the record binds its
-  digest. The lane does not judge whether the span supports the difference;
+  spaces and 3 word tokens, and is text of the new module's source unit from
+  token boundary to token boundary. Text and span are compared in one form
+  (NFKC, no zero-width character, single spaces). A token is a run of
+  characters with no space, without the marks that open or close a phrase at
+  its ends; so a number with its sign, currency mark, separators, decimal
+  part, percent sign, fraction or range (`$1,305`, `.5`, `10%`, `1/2`,
+  `1-2`, also `1 305`) is one token, and so is a hyphenated word. The caller
+  passes that text and the record binds its digest. The lane does not judge whether the span supports the difference;
   the reviewer does. The equal-values rule above still holds for every
   old case and every importer test, so a declared interface change that also
   changes a value on a case refuses. The record carries each difference with
@@ -610,7 +624,7 @@ value:
 The module is pure. The caller runs the old companion on the base tree, each
 translated companion on a copy of the candidate tree and the importers'
 companions on both, and passes the outcomes. `value_proof_record` returns the
-record (`axiom-encode/reviewed-replacement-split-value-proof/v2`): the move
+record (`axiom-encode/reviewed-replacement-split-value-proof/v3`): the move
 map digest, the digest of each file that the plan was made from, each pair
 with its witness cases, the digest of each translated companion and, for
 each importer, the number of passing cases and the cases that fail on both
