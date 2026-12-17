@@ -19,7 +19,9 @@ from pathlib import Path
 import pytest
 
 import axiom_encode.cli as cli
+import axiom_encode.retired_source_metadata_workflow as publication_slice
 from axiom_encode import validation_waiver_migration as transition_rules
+from axiom_encode.checks import ValidationIssue
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA_V2,
     RetiredSourceMetadataError,
@@ -817,4 +819,131 @@ def test_build_waiver_transition_classifies_measured_results():
                     "outcome": POST_OUTCOME,
                 }
             },
+        )
+
+
+# --- the stack below: typed issues, the rebuilt plan, the publication slice ---
+
+
+def typed(issues, check) -> bool:
+    """Every issue is a ``ValidationIssue`` of exactly this declared check."""
+
+    return bool(issues) and all(
+        isinstance(issue, ValidationIssue) and issue.check == check.id
+        for issue in issues
+    )
+
+
+def test_every_guard_and_audit_refusal_names_its_declared_check(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    repo = checkout.repo
+    paths = changed(report)
+    ledger = (repo / LEDGER).read_bytes()
+    # One foreign line: the ledger is no longer the computed postimage.
+    (repo / LEDGER).write_bytes(ledger.replace(OTHER_FP.encode(), IMPORTER_FP.encode()))
+
+    found = cli._guard_migration_waiver_transition_issues(
+        repo, base_ref=checkout.base, changed=paths, base_bytes=checkout.base_ledger
+    )
+    assert typed(found, transition_rules.GUARD_TRANSITION_CHECK)
+    assert typed(
+        audit(checkout, tmp_path, paths), transition_rules.AUDIT_TRANSITION_CHECK
+    )
+    # The audit's other refusal: an operation for a file outside the change.
+    (repo / LEDGER).write_bytes(ledger)
+    assert typed(
+        audit(checkout, tmp_path, [path for path in paths if path != PRIMARY]),
+        transition_rules.AUDIT_TRANSITION_CHECK,
+    )
+    # An unreadable receipt is refused by the audit with the same check.
+    (repo / report["receipt_path"]).write_text("{")
+    assert typed(
+        audit(checkout, tmp_path, paths), transition_rules.AUDIT_TRANSITION_CHECK
+    )
+
+
+@pytest.mark.parametrize(
+    "measurements",
+    [
+        {PRIMARY: POST_FP, IMPORTER: IMPORTER_FP},
+        {PRIMARY: None, IMPORTER: None},
+        {PRIMARY: OTHER_FP, IMPORTER: None},
+        {IMPORTER: None},
+    ],
+    ids=["still-fails", "now-passes", "other-failure", "no-measurement"],
+)
+def test_every_measurement_refusal_names_its_declared_check(
+    tmp_path, monkeypatch, capsys, measurements
+):
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    receipt = Path(report["receipt_path"])
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    migration, _ = cli._retired_source_metadata_replay(checkout.repo, receipt)
+
+    def fingerprint(modules, **_):
+        return [
+            {
+                "path": Path(module).as_posix(),
+                "passed": measurements[Path(module).as_posix()] is None,
+                "fingerprint": measurements[Path(module).as_posix()],
+            }
+            for module in modules
+            if Path(module).as_posix() in measurements
+        ]
+
+    monkeypatch.setattr(cli, "_fingerprint_validation_waiver_modules", fingerprint)
+    found = cli._retired_source_metadata_waiver_measurement_issues(
+        checkout.repo,
+        migration,
+        corpus_path=checkout.args.corpus_path,
+        axiom_rules_path=checkout.args.axiom_rules_path,
+    )
+    assert typed(found, transition_rules.LANE_MEASUREMENT_CHECK)
+
+
+def test_the_plan_rebuilt_for_the_corpus_binding_still_installs_the_ledger(
+    tmp_path, monkeypatch, capsys
+):
+    """The signed command builds the plan again after it binds the primaries."""
+
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    receipt = json.loads((checkout.repo / report["receipt_path"]).read_text())
+    assert "corpus_binding" in receipt
+    assert (checkout.repo / LEDGER).read_bytes() != checkout.base_ledger
+    assert report["waiver_paths"] == [TOOLCHAIN, LEDGER]
+
+
+def test_the_publication_slice_lists_the_ledger_and_its_digest_as_modified(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    repo = checkout.repo
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    inventory = publication_slice.migration_changes(
+        repo, checkout.base, request=checkout.args.plan
+    )
+    by_path = {item["path"]: item for item in inventory["changes"]}
+    for relative in (LEDGER, TOOLCHAIN):
+        assert by_path[relative] == {
+            "path": relative,
+            "status": "M",
+            "sha256": hashlib.sha256((repo / relative).read_bytes()).hexdigest(),
+        }
+    assert sorted(by_path) == changed(report)
+
+    # A ledger that Git reports as added is not a change of the base ledger.
+    statuses = publication_slice._statuses(repo, checkout.base)
+    monkeypatch.setattr(
+        publication_slice, "_statuses", lambda *_: {**statuses, LEDGER: "A"}
+    )
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    with pytest.raises(ValueError, match="waiver postimage must modify a base file"):
+        publication_slice.migration_changes(
+            repo, checkout.base, request=checkout.args.plan
         )

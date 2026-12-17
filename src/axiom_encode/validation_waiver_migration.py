@@ -39,6 +39,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Final
 
+from .checks import declare_check
 from .validation_waivers import (
     DEFAULT_WAIVER_PATH,
     FINGERPRINT_RE,
@@ -47,6 +48,70 @@ from .validation_waivers import (
     WaiverEntry,
     WaiverTransitionError,
     load_validation_waivers_bytes,
+)
+
+_TRANSITION_WHY = (
+    "A metadata-only migration changes the bytes of waived files, so their "
+    "ledger records must change in the same change. The ledger is waiver "
+    "authority: it may change only as the receipt's bound operations compute "
+    "it from the protected base, never as supplied bytes."
+)
+_TRANSITION_FIX = (
+    "Run the migration again from the protected base so that the tool writes "
+    "the ledger, or remove every ledger edit that the receipt does not compute. "
+    "Submit any other waiver change in a separate reviewed change."
+)
+GUARD_TRANSITION_CHECK = declare_check(
+    "guard:waiver/migration-transition",
+    title="A migration changes the waiver ledger only as its receipt computes",
+    requires=(
+        "At most one introduced migration receipt with a waiver transition, "
+        "one that replays against the base, and a waiver ledger equal byte for "
+        "byte to the protected-base ledger with its bound operations applied."
+    ),
+    why=_TRANSITION_WHY,
+    fix=_TRANSITION_FIX,
+    cause="encoder_output",
+    gate="guard-generated",
+    site="axiom_encode/cli.py:_guard_migration_waiver_transition_issues",
+)
+AUDIT_TRANSITION_CHECK = declare_check(
+    "validation-waivers:migration-transition/ledger",
+    title="The audited ledger is the one a changed migration receipt computes",
+    requires=(
+        "At most one changed migration receipt with a waiver transition, whose "
+        "operations name only files it migrates in this change, and a head "
+        "ledger equal byte for byte to the protected-base ledger with those "
+        "operations applied."
+    ),
+    why=_TRANSITION_WHY,
+    fix=_TRANSITION_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/cli.py:_audit_migration_waiver_transition_issues",
+)
+LANE_MEASUREMENT_CHECK = declare_check(
+    "migrate:waiver-transition/measurement",
+    title="Each migrated file measures as the computed ledger records it",
+    requires=(
+        "On the installed tree, every migrated file with an active waiver "
+        "fails with exactly that record's fingerprint, and every other "
+        "migrated file passes."
+    ),
+    why=(
+        "The lane keeps a transaction with a waiver transition only when the "
+        "measured tree agrees with the ledger it installs; otherwise the "
+        "waiver audit fails on the migrated tree, or a waiver covers a failure "
+        "its owner did not approve."
+    ),
+    fix=(
+        "Correct the plan's operation for the file: retire a waiver of a file "
+        "that now passes, and state the observed fingerprint for a file that "
+        "still fails. A file that gains a failure does not belong in the plan."
+    ),
+    cause="encoder_output",
+    gate="manifest",
+    site="axiom_encode/cli.py:_retired_source_metadata_waiver_measurement_issues",
 )
 
 TRANSITION_SCHEMA: Final = "axiom-encode/migration-waiver-transition/v1"

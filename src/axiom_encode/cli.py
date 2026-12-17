@@ -6235,6 +6235,9 @@ def _audit_migration_waiver_transition_issues(
     cannot authorize a change of any other ledger.
     """
 
+    def refused(message: str) -> ValidationIssue:
+        return ValidationIssue(message, check=_waiver_migration.AUDIT_TRANSITION_CHECK)
+
     receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
     transitions = []
     for path in sorted(changed_paths):
@@ -6261,7 +6264,7 @@ def _audit_migration_waiver_transition_issues(
                 )
             )
         except (OSError, ValueError, UnsafeCorpusPathError) as exc:
-            return [f"{path}: cannot read the migration receipt: {exc}"]
+            return [refused(f"{path}: cannot read the migration receipt: {exc}")]
         if transition is not None:
             # Each operation must name a file that this receipt migrates and
             # that this change contains.
@@ -6273,26 +6276,31 @@ def _audit_migration_waiver_transition_issues(
             outside = sorted(transition.paths - (migrated & changed_paths))
             if outside:
                 return [
-                    f"{path}: waiver operations name files that the receipt "
-                    "does not migrate in this change: " + ", ".join(outside)
+                    refused(
+                        f"{path}: waiver operations name files that the receipt "
+                        "does not migrate in this change: " + ", ".join(outside)
+                    )
                 ]
             transitions.append(transition)
     if not transitions:
         return None
     prefix = "migration waiver transition is invalid: "
     if len(transitions) != 1:
-        return [prefix + "one change may introduce only one waiver transition"]
+        return [refused(prefix + "one change may introduce only one waiver transition")]
     try:
         expected = _waiver_migration.waiver_ledger_postimage(
             Path(protected_base_file).read_bytes(), transitions[0]
         )
         live = waiver_file.read_bytes()
     except (OSError, _validation_waivers.ValidationWaiverError) as exc:
-        return [prefix + str(exc)]
+        return [refused(prefix + str(exc))]
     if live != expected:
         return [
-            prefix + f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from the "
-            "ledger that the receipt's operations compute from the protected base"
+            refused(
+                prefix + f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from "
+                "the ledger that the receipt's operations compute from the "
+                "protected base"
+            )
         ]
     return []
 
@@ -27662,27 +27670,31 @@ def _retired_source_metadata_waiver_measurement_issues(
         axiom_rules_path=axiom_rules_path,
     )
     issues: list[str] = []
+
+    def refuse(message: str) -> None:
+        issues.append(
+            ValidationIssue(message, check=_waiver_migration.LANE_MEASUREMENT_CHECK)
+        )
+
     by_path = {str(result["path"]): result for result in results}
     for item in migration.files:
         path = item.path.as_posix()
         result = by_path.get(path)
         if result is None:
-            issues.append(f"{path}: no measurement")
+            refuse(f"{path}: no measurement")
             continue
         entry = waivers.entries.get(path)
         active = entry.active if entry is not None else None
         if active is None:
             if result["passed"] is not True:
-                issues.append(
+                refuse(
                     f"{path}: fails after the migration and the computed ledger "
                     "holds no active waiver for it"
                 )
         elif result["passed"] is True:
-            issues.append(
-                f"{path}: passes after the migration; its waiver must be retired"
-            )
+            refuse(f"{path}: passes after the migration; its waiver must be retired")
         elif result["fingerprint"] != active.fingerprint:
-            issues.append(
+            refuse(
                 f"{path}: observed failure {result['fingerprint']} differs from "
                 f"the computed ledger's active record {active.fingerprint}"
             )
@@ -27788,6 +27800,10 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 )
                 planned = {item.path: item.after for item in migration.files}
                 planned[migration.receipt_relative] = migration.receipt_bytes
+                # The rebuilt plan starts again from the files and the receipt:
+                # the ledger and the toolchain digest depend only on the plan
+                # and the base, so the computed postimages go back in.
+                planned.update(waiver_postimages)
 
                 def release_text(citation: str) -> str | None:
                     try:
@@ -33207,20 +33223,25 @@ def _guard_migration_waiver_transition_issues(
     ledger with the bound operations applied; any other ledger line fails.
     """
 
+    def refused(message: str) -> ValidationIssue:
+        return ValidationIssue(message, check=_waiver_migration.GUARD_TRANSITION_CHECK)
+
     try:
         transitions = _retired_source_metadata_introduced_transitions(
             repo_path, changed, base_ref=base_ref
         )
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
-        return [f"cannot replay a migration receipt of this change: {exc}"]
+        return [refused(f"cannot replay a migration receipt of this change: {exc}")]
     if not transitions:
         return None
     if len(transitions) != 1:
-        return ["one change may introduce only one migration waiver transition"]
+        return [
+            refused("one change may introduce only one migration waiver transition")
+        ]
     try:
         expected = _waiver_migration.waiver_ledger_postimage(base_bytes, transitions[0])
     except _validation_waivers.ValidationWaiverError as exc:
-        return [str(exc)]
+        return [refused(str(exc))]
     try:
         live = read_bounded_regular_file(
             repo_path,
@@ -33229,11 +33250,14 @@ def _guard_migration_waiver_transition_issues(
             max_bytes=16 * 1024 * 1024,
         )
     except (OSError, ValueError, UnsafeCorpusPathError) as exc:
-        return [f"cannot read the waiver ledger: {exc}"]
+        return [refused(f"cannot read the waiver ledger: {exc}")]
     if live != expected:
         return [
-            f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from the ledger "
-            "that the migration receipt's operations compute from the protected base"
+            refused(
+                f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from the ledger "
+                "that the migration receipt's operations compute from the "
+                "protected base"
+            )
         ]
     return []
 
