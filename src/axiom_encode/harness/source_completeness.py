@@ -30124,7 +30124,7 @@ def _companion_test_issues(
                 },
             )
             if row_case_originals
-            else None
+            else _RowExceptionAllocation({}, {}, set())
         )
         student_exception_branches = tuple(
             branch
@@ -30579,10 +30579,9 @@ def _companion_test_issues(
                     corpus_citation_path=corpus_citation_path,
                 )
             )
-            if row_allocation is not None:
-                missing_exception_branches = row_allocation.unmatched(
-                    missing_exception_branches
-                )
+            missing_exception_branches = row_allocation.unmatched(
+                missing_exception_branches
+            )
         if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
@@ -32286,6 +32285,7 @@ def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
     *,
     previously_missing: Sequence[Any] = (),
+    supplemental_candidates: Mapping[Any, set[Any]] | None = None,
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
@@ -32312,6 +32312,19 @@ def _unmatched_evidence_obligations(
     ):
         if not assign(obligation, set()):
             missing.append(obligation)
+    if supplemental_candidates and missing:
+        # Freeze the actual assignments. Adding edges before the sort can
+        # change which branch loses a contested witness, even when another
+        # check will independently discharge that branch.
+        spare = {
+            obligation: supplemental_candidates[obligation].difference(
+                assigned_obligation_by_witness
+            )
+            for obligation in missing
+            if obligation in supplemental_candidates
+        }
+        credited = spare.keys() - set(_unmatched_evidence_obligations(spare))
+        return tuple(obligation for obligation in missing if obligation not in credited)
     return tuple(missing)
 
 
@@ -43604,6 +43617,9 @@ class _RowExceptionAllocation:
         default_factory=dict
     )
     missing: tuple[SourceStructureBranch, ...] = ()
+    item_candidates: dict[SourceStructureBranch, set[tuple[int, Any]]] = (
+        dataclass_field(default_factory=dict)
+    )
 
     def unmatched(
         self, remaining: tuple[SourceStructureBranch, ...]
@@ -43617,6 +43633,11 @@ class _RowExceptionAllocation:
             _unmatched_evidence_obligations(
                 self.candidates,
                 previously_missing=self.missing,
+                supplemental_candidates={
+                    branch: witnesses
+                    for branch, witnesses in self.item_candidates.items()
+                    if branch in pending
+                },
             )
         )
         credited = (missing & pending) - still_missing
@@ -43653,21 +43674,24 @@ def _unwitnessed_exception_branches(
         else ()
     )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
+    witnesses_for = functools.partial(
+        _exception_witnesses_for_branch,
+        source_text=source_text,
+        input_declarations=input_declarations,
+        formula_environment=formula_environment,
+        parameter_rules=parameter_rules,
+        corpus_citation_path=corpus_citation_path,
+        principal_rules=principal_rules,
+        principal_rule_paths=principal_rule_paths,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    )
+    flat_witnesses = functools.partial(
+        witnesses_for,
+        asserted_by_rule=asserted_by_rule,
+        toggled_exception_selectors=toggled_exception_selectors,
+    )
     for branch in exception_branches:
-        witnesses = _exception_witnesses_for_branch(
-            branch,
-            source_text=source_text,
-            input_declarations=input_declarations,
-            formula_environment=formula_environment,
-            parameter_rules=parameter_rules,
-            corpus_citation_path=corpus_citation_path,
-            principal_rules=principal_rules,
-            principal_rule_paths=principal_rule_paths,
-            asserted_by_rule=asserted_by_rule,
-            toggled_exception_selectors=toggled_exception_selectors,
-            extract_numeric_occurrences=extract_numeric_occurrences,
-            source_branches=source_branches,
-        )
+        witnesses = flat_witnesses(branch)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -43737,32 +43761,52 @@ def _unwitnessed_exception_branches(
         missing = _unmatched_evidence_obligations(normalized)
     elif certified_replacement is not None:
         missing = _unmatched_evidence_obligations(augmented_witnesses)
-    if row_allocation is not None and row_allocation.witnesses and missing:
+    # Only an unallocated chapeau can use an item. Keep these edges out of
+    # both original graphs until the flat and row witnesses have been assigned.
+    chapeaus = [
+        branch
+        for branch in missing
+        if source_branches
+        and _IF_LIST_CHAPEAU_PATTERN.fullmatch(
+            _collapse_text(_source_exception_condition_text(branch.text)).lower()
+        )
+    ]
+    if (
+        row_allocation is not None
+        and (row_allocation.witnesses or chapeaus)
+        and missing
+    ):
         if certified_composition is None:
             normalized = {
                 branch: {(0, witness) for witness in witnesses}
                 for branch, witnesses in augmented_witnesses.items()
             }
-        for branch, resources in normalized.items():
-            witnesses = _exception_witnesses_for_branch(
-                branch,
-                source_text=source_text,
-                input_declarations=input_declarations,
-                formula_environment=formula_environment,
-                parameter_rules=parameter_rules,
-                corpus_citation_path=corpus_citation_path,
-                principal_rules=principal_rules,
-                principal_rule_paths=principal_rule_paths,
-                asserted_by_rule=row_allocation.assertions,
-                toggled_exception_selectors=row_allocation.witnesses,
-                extract_numeric_occurrences=extract_numeric_occurrences,
-                source_branches=source_branches,
-            )
-            resources.update(
-                (0, _original_row_pair(witness, row_allocation.originals))
-                for witness in witnesses
+        row_witnesses = functools.partial(
+            witnesses_for,
+            asserted_by_rule=row_allocation.assertions,
+            toggled_exception_selectors=row_allocation.witnesses,
+        )
+        if row_allocation.witnesses:
+            for branch, resources in normalized.items():
+                resources.update(
+                    (0, _original_row_pair(witness, row_allocation.originals))
+                    for witness in row_witnesses(branch)
+                    if branch.required_principal_output in (None, witness.rule_name)
+                )
+        for branch in chapeaus:
+            items = flat_witnesses(branch, source_branches=source_branches)
+            if row_allocation.witnesses:
+                items.update(
+                    _original_row_pair(witness, row_allocation.originals)
+                    for witness in row_witnesses(
+                        branch, source_branches=source_branches
+                    )
+                )
+            row_allocation.item_candidates[branch] = {
+                (0, witness)
+                for witness in items
                 if branch.required_principal_output in (None, witness.rule_name)
-            )
+            } - normalized[branch]
         row_allocation.candidates = normalized
         row_allocation.missing = missing
     # New operation evidence cannot retroactively authorize annual evidence
@@ -45875,11 +45919,20 @@ _LIST_ITEM_NEGATION_CUE = re.compile(
 # alien" as it reads "Not paid to a resident alien", and `resident_alien`
 # false, though the item needs it true. Each one counts as a negation too, and
 # so does each word the reader takes as negative only in a selector's own
-# name, such as "disqualified" (``_INHERENTLY_NEGATIVE_SELECTOR_WORD``) or
-# "missing" (``_NEGATIVE_STATE_SELECTOR_WORD``).
+# name, such as "disqualified" or "missing" (``_NEGATIVE_STATE_SELECTOR_WORD``).
 _UNREAD_LIST_ITEM_NEGATION = re.compile(
     r"\b(?:lack(?:s|ed)|fail(?:ed|ing)\s+to|refus\w+|free\s+of)\b"
     r"|\bnon(?:-|(?=[a-z]{4}))"
+)
+# Refusal forms already count above. These additional denials block the item
+# within the selector's clause, including when the excerpt omits them.
+_LIST_ITEM_DENIAL = re.compile(
+    r"\b(?:den(?:y(?:ing)?|ied|ies|ials?)|withh(?:old(?:s|ing)?|eld)"
+    r"|revo(?:ke[sd]?|king|cations?)|reject(?:s|ed|ing|ions?)?)\b"
+)
+# One character in, one character out so spans still index the same words.
+_LIST_HYPHENS = str.maketrans(
+    dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u00ad", "-")
 )
 # One of ``_NEGATIVE_STATE_SELECTOR_TOKENS`` as a whole word.
 _NEGATIVE_STATE_SELECTOR_WORD = re.compile(
@@ -45910,7 +45963,8 @@ _SENTENCE_START_AFTER_PERIOD = re.compile(r"\s*\Z|\s+[A-Z]")
 def _list_negation_spans(text: str) -> tuple[tuple[int, int], ...]:
     """Where ``text`` holds a negation of any kind the item checks know.
 
-    That is one of the negators the reader reads past
+    That includes denial words such as "denied" or "revoked"
+    (``_LIST_ITEM_DENIAL``), one of the negators the reader reads past
     (``_UNREAD_LIST_ITEM_NEGATOR``), such as "never" or "cannot", or any form
     ``_list_item_negation_count`` counts: a cue the reader knows or "n't", a
     cue it reads after a name's word, a word it takes as negative only in a
@@ -45922,14 +45976,14 @@ def _list_negation_spans(text: str) -> tuple[tuple[int, int], ...]:
     as the count reads it.
     """
 
-    lowered = text.lower()
+    lowered = text.lower().translate(_LIST_HYPHENS)
     return tuple(
         match.span()
         for pattern in (
             _UNREAD_LIST_ITEM_NEGATOR,
+            _LIST_ITEM_DENIAL,
             _LIST_ITEM_NEGATION_CUE,
             _POSTPOSED_SELECTOR_NEGATION,
-            rf"\b{_INHERENTLY_NEGATIVE_SELECTOR_WORD}\b",
             _NEGATIVE_STATE_SELECTOR_WORD,
             _UNREAD_LIST_ITEM_NEGATION,
         )
@@ -46110,6 +46164,19 @@ def _negation_follows_in_clause(text: str, wording: str) -> bool:
     )
 
 
+def _ambiguous_period_before_negation(text: str) -> bool:
+    """A short unknown abbreviation may hide negation later in this item."""
+
+    periods = _legal_abbreviation_periods(text)
+    for match in re.finditer(r"\b[A-Za-z]{1,5}\.(?=\s*\S)", text):
+        index = match.end() - 1
+        if index not in periods and not _CLAUSE_ABBREVIATION_WORD.search(
+            text, match.start(), index
+        ):
+            return bool(_list_negation_spans(text[index + 1 :]))
+    return False
+
+
 def _rule_excerpts_under_branch(
     rule: dict[str, Any],
     branch: SourceStructureBranch,
@@ -46130,7 +46197,11 @@ def _rule_excerpts_under_branch(
     wording's end or another negation follows it in its clause.
     """
 
-    items = _chapeau_list_items(branch, source_branches)
+    items = tuple(
+        item
+        for item in _chapeau_list_items(branch, source_branches)
+        if not _ambiguous_period_before_negation(item.text)
+    )
     if not items:
         return ()
     depth = len(branch.path)
@@ -46174,22 +46245,15 @@ def _list_item_negation_count(wording: str, selector_name: str) -> int:
       absent" (``_POSTPOSED_SELECTOR_NEGATION``). Such a cue may hold one of
       the first kind, as "is not present" holds "not", and then the two count
       once;
-    - each word or form that negates without being a cue to the reader: the
-      words it takes as negative only in a selector's own name
-      (``_INHERENTLY_NEGATIVE_SELECTOR_WORD`` and
-      ``_NEGATIVE_STATE_SELECTOR_WORD``, such as "disqualified" and
-      "missing"), and the forms in ``_UNREAD_LIST_ITEM_NEGATION``. One of
-      these doesn't count where the reader matches it as one of the name's own
-      words. There the reader reads it as the name's concept, so "Not
-      disqualified" needs ``disqualified`` false and "Not refused by the
-      agency" needs ``refused_by_agency`` false.
+    - negative states and other unread forms outside the name's own words.
+      The separate item guards also check negative states in the name and
+      the scope of any remaining cue.
 
-    A negation that more than one of these patterns matches, as both lists
-    of negative words match "disqualified" and a cue and a negative word both
-    match "lacking", counts once.
+    Overlapping matches count once, as when "lacking" is both a cue and
+    a negative state.
     """
 
-    text = wording.lower()
+    text = wording.lower().translate(_LIST_HYPHENS)
     postposed = [
         match.span() for match in re.finditer(_POSTPOSED_SELECTOR_NEGATION, text)
     ]
@@ -46207,7 +46271,6 @@ def _list_item_negation_count(wording: str, selector_name: str) -> int:
     unread = [
         match.span()
         for pattern in (
-            rf"\b{_INHERENTLY_NEGATIVE_SELECTOR_WORD}\b",
             _NEGATIVE_STATE_SELECTOR_WORD,
             _UNREAD_LIST_ITEM_NEGATION,
         )
@@ -46250,70 +46313,97 @@ def _prefix_cue_misses_a_name_word(wording: str, selector_name: str) -> bool:
     )
 
 
+# Admit only one known modifier between a cue and the first name word.
+# A free-form gap could attach "no" in "no cost by a provider" to "provider".
+_LIST_CUE_GAP = re.compile(
+    r"\s+(?:(?:a|an|the|any|each|this|that|these|those|its|their|his|her"
+    r"|longer|yet|already|currently|previously|directly|fully|otherwise)\s+)?"
+)
+
+
 def _negation_the_reader_reads_past(wording: str, selector_name: str) -> bool:
-    """Whether a negation in reach of the name's words has no effect on the reader.
+    """Reject negation unless the reader applied a direct prefix to the name.
 
-    The reader applies a cue to one of the name's words, or reads a "does ...
-    not" or "fails to" before the selector's verb. When it does neither, it
-    reads the words as they stand, so any negation beside them
-    (``_list_negation_spans``) is one it read past: "Lacks a social security
-    number", "Owes no tax", "Paid to a person not consenting" and "Paid to a
-    person whose consent was not given". Any negation before the last of the
-    name's words counts, and any after it through the end of its clause
-    (``_excerpt_clause_end``). These don't count:
-
-    - one of the name's own words, such as "disqualified" for
-      ``disqualified_person``;
-    - a "non" that joins some other word, as in "a nonprofit employer" for
-      ``employer``;
-    - the "No." of a number, as in "Form No. 5";
-    - the "not" of a contrast that repeats the preposition before the name's
-      last word, as in "Subject to withholding, not to tax".
+    Keep the inline reader's limits and also check what the cue governs.
+    A negation after the name in its clause, or separated from the name by
+    another phrase, cannot settle the item's direction. A number marker and
+    an unrelated word like "nonprofit" are not negations of the selector.
     """
 
     collapsed = _collapse_text(wording)
     text = collapsed.lower()
+    spans = _list_negation_spans(text)
+    if not spans:
+        return False
     name = _normalized_selector_name(selector_name)
-    if (
-        _source_age_relative_deviation_predicate(text, name) is not None
-        or _source_impairment_expectation_predicate(text, name) is not None
-        or _source_selector_has_explicitly_negated_action(text, name)
-        or _source_selector_has_failed_action(text, name)
-    ):
-        return False
     readings = _source_selector_concept_readings(text, name)
-    if not readings or any(negated for _match, _inherent, negated in readings):
-        return False
-    last = readings[-1][0]
-    # The clause's end needs the capitals, and the spans index the lower case.
     limit = (
-        _excerpt_clause_end(collapsed, last.end())
-        if len(text) == len(collapsed)
+        _excerpt_clause_end(collapsed, readings[-1][0].end())
+        if readings and len(text) == len(collapsed)
         else len(text)
     )
-    contrast = re.match(r"\s*,\s*(not)\s+(to|from|by|for|in|on)\b", text[last.end() :])
-    contrasted = (
-        last.end() + contrast.start(1)
-        if contrast and text[: last.start()].endswith(f" {contrast[2]} ")
-        else None
-    )
-    name_words = [match.span() for match, _inherent, _negated in readings]
-
-    def counts(start: int, end: int) -> bool:
-        if start >= limit or start == contrasted:
-            return False
-        if any(start < word_end and word < end for word, word_end in name_words):
-            return False
-        if text[start:end] == "no" and text.startswith(".", end):
-            return False
-        if text[start:end].rstrip("-") == "non":
-            return any(
+    for start, end in spans:
+        if start >= limit:
+            continue
+        cue = text[start:end]
+        if cue == "no" and text.startswith(".", end):
+            continue
+        # In a name like subject_to_withholding the word is the object.
+        if cue == "withholding" and "withholding" in name.split("_"):
+            continue
+        if (
+            cue == "non"
+            and not any(
                 len(token) >= 4 and text.startswith(token, end)
                 for token in name.split("_")
             )
+            and not any(match.start() == start for match, _, _ in readings)
+        ):
+            continue
+        if not _LIST_ITEM_NEGATION_CUE.fullmatch(cue):
+            return True
+        if len(text) != len(collapsed):
+            return True
+        clause_end = _excerpt_clause_end(collapsed, end)
+        if readings and readings[-1][0].end() > clause_end:
+            return True
+        # An inflection may establish relevance without a literal reading.
+        if not _source_selector_distinctive_concept_matches(text[end:clause_end], name):
+            return True
+        if readings:
+            first, _, negated = readings[0]
+            if negated and _LIST_CUE_GAP.fullmatch(text, end, first.start()):
+                continue
+        # The action reader also recognizes inflections such as "consent"
+        # for person_consents, even when only "person" matched literally.
+        if cue == "not" and _source_selector_has_explicitly_negated_action(text, name):
+            if not text.startswith(" be ", end):
+                continue
+        if cue in {"fail to", "fails to"} and _source_selector_has_failed_action(
+            text, name
+        ):
+            continue
         return True
+    return False
 
-    return any(counts(*span) for span in _list_negation_spans(text))
+
+def _list_item_matches_negative_state(wording: str, name: str) -> bool:
+    """Check both literal name matches and inflections such as lacks/lacking."""
+
+    if _NEGATIVE_STATE_SELECTOR_TOKENS.intersection(name.split("_")):
+        return True
+    states = _NEGATIVE_STATE_SELECTOR_WORD.findall(wording.lower())
+    if not states:
+        return False
+    tokens = _source_selector_distinctive_tokens(name)
+    return any(
+        match.group().lower() in _NEGATIVE_STATE_SELECTOR_TOKENS
+        for match in _source_selector_concept_matches(wording, name)
+    ) or any(
+        _source_selector_token_matches(word, token, selector_tokens=tokens)
+        for word in states
+        for token in tokens
+    )
 
 
 def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
@@ -46322,6 +46412,8 @@ def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
     The shared reader reads the value from the item's wording through the
     excerpt. The item gives none, and so can't pair the chapeau, when:
 
+    - the name or a matched word denotes a negative state. The identifier
+      and wording readers can disagree on words such as "missing";
     - its wording holds a negator the reader reads past, such as "never" or
       "cannot" (``_UNREAD_LIST_ITEM_NEGATOR``);
     - its wording holds two or more negations, which the reader doesn't
@@ -46345,8 +46437,8 @@ def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
       them, or another predicate starts between them
       (``_prefix_cue_misses_a_name_word``), as in "Not, in the agency's
       view, subject to withholding";
-    - the reader applies no negation, though the wording holds one before the
-      name's words or after them in their clause
+    - a negation in the clause does not directly precede the name's words,
+      or the reader fails to apply it
       (``_negation_the_reader_reads_past``), as in "Lacks a social security
       number" and "consent was not given";
     - a lead-in that comes before some of the excerpt holds a negation of any
@@ -46361,8 +46453,10 @@ def _list_item_value(item: _ListItemExcerpt, selector_name: str) -> bool | None:
     selector's name, whichever way the item points.
     """
 
+    name = _normalized_selector_name(selector_name)
     if (
         item.negation_follows
+        or _list_item_matches_negative_state(item.wording, name)
         or _UNREAD_LIST_ITEM_NEGATOR.search(item.wording)
         or _list_item_negation_count(item.wording, selector_name) > 1
         or _prefix_cue_misses_a_name_word(item.wording, selector_name)
@@ -46494,10 +46588,21 @@ def _exception_witnesses_for_branch(
             for rule_name in affecting_rules
             if rule_name in principal_rules
         }
+        # A change alone accepts either direction. Only the original
+        # condition can supply evidence when the effect is that ambiguous.
         if source_branches
+        and requirement != "change"
         and _IF_LIST_CHAPEAU_PATTERN.fullmatch(_collapse_text(condition_text).lower())
         else {}
     )
+
+    def witness_items(witness: _ExceptionWitness) -> tuple[_ListItemExcerpt, ...]:
+        # For a numeric result, enable and exclude both allow any change.
+        # Only an explicit zero requirement fixes the result in that case.
+        if not witness.boolean_effect and requirement != "zero":
+            return ()
+        return item_excerpts_by_rule.get(witness.rule_name, ())
+
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
         extract_numeric_occurrences=extract_numeric_occurrences,
@@ -46591,7 +46696,7 @@ def _exception_witnesses_for_branch(
                         in _list_item_active_values(
                             condition_text,
                             witness.selector_name,
-                            item_excerpts_by_rule.get(witness.rule_name, ()),
+                            witness_items(witness),
                         )
                     )
                 )
@@ -46611,7 +46716,7 @@ def _exception_witnesses_for_branch(
                         excerpt
                         for excerpt, _value in _list_item_values(
                             witness.selector_name,
-                            item_excerpts_by_rule.get(witness.rule_name, ()),
+                            witness_items(witness),
                         )
                     ),
                 )

@@ -1,7 +1,7 @@
 """A list chapeau ending "if they are:" takes its condition from its items.
 
 A provision may state its exclusions only in a list below a chapeau such as
-"The renewal tally leaves out course hours if they are:". The exception-pair
+"Course hours are excluded from the renewal tally if they are:". The exception-pair
 check asks for a case pair whose toggled selector the condition names, and the
 condition here is only "if they are:". These tests pin the rule that a
 selector named by a cited excerpt of one of the chapeau's own items satisfies
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import functools
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -33,8 +34,8 @@ from axiom_encode.harness import validator_pipeline as validator_module
 
 CITATION = "us/regulation/99/990/99"
 MODULE = "us:regulations/99-cfr/990/99"
-CHAPEAU = "The renewal tally leaves out course hours if they are:"
-CHAPEAU_EXCERPT = "renewal tally leaves out course hours if they are:"
+CHAPEAU = "Course hours are excluded from the renewal tally if they are:"
+CHAPEAU_EXCERPT = "excluded from the renewal tally if they are:"
 APPROVED = "Earned in a course the board approved in writing"
 NOT_FINISHED = "Not finished by the course deadline"
 FEE_SENTENCE = "The board must post its license fee on its website."
@@ -53,7 +54,7 @@ NESTED_SOURCE = (
 )
 APPROVED_INPUT = "earned_in_course_board_approved_in_writing"
 NOT_FINISHED_INPUT = "not_finished_by_course_deadline"
-OUTPUT = "course_hour_left_out_of_renewal_tally"
+OUTPUT = "course_hour_excluded_from_renewal_tally"
 RENEWAL_OUTPUT = "licensee_keeps_active_license"
 # The list after "are:" names what the election allows. The condition is the
 # election, which the chapeau states itself.
@@ -65,7 +66,7 @@ DEPENDENT_CARE = "A dependent care deduction for a dependent child"
 ELECTION_SOURCE = (
     f"(a) Elective deductions. {ELECTION_CHAPEAU}\n\n(1) {MEDICAL}; and\n\n"
     f"(2) {DEPENDENT_CARE}.\n\n"
-    "(b) Records. The household must keep a record of each deduction.\n"
+    "(b) Records. The household must keep a written record of each deduction.\n"
 )
 ELECTION_INPUT = "household_elects_deductions"
 MEDICAL_INPUT = "medical_expense_deduction_for_elderly_or_disabled_member"
@@ -74,7 +75,7 @@ DEDUCTION_OUTPUT = "household_deduction_allowed"
 SSI_INPUT = "receives_supplemental_security_income"
 SSI_ITEM = "receives Supplemental Security Income"
 # A paragraph (a)(3) follows the list (a)(1)-(a)(2) under the same chapeau.
-RECORDS = "The board must keep a record of each hour a licensee reports"
+RECORDS = "The board must keep a written record of each hour a licensee reports"
 RECORDS_INPUT = "keeps_record_of_each_hour_reported_by_licensee"
 SIBLING_SOURCE = (
     f"{HEADING} {CHAPEAU}\n\n(1) {APPROVED}; or\n\n(2) {NOT_FINISHED}.\n\n"
@@ -119,7 +120,7 @@ EMPLOYER = "Paid by a former employer"
 DISABLED_SOURCE = (
     f"(a) Excluded payments. {DISABLED_CHAPEAU}\n\n(1) {PENSION}; or\n\n"
     f"(2) {EMPLOYER}.\n\n"
-    "(b) Records. The household must keep a record of each payment.\n"
+    "(b) Records. The household must keep a written record of each payment.\n"
 )
 DISABLED_INPUT = "member_is_disabled"
 PENSION_INPUT = "received_from_pension_fund"
@@ -129,7 +130,7 @@ PAYMENT_OUTPUT = "payment_excluded_from_income"
 EXCLUSION_CHAPEAU = "Payments are excluded from income if they are:"
 UNWITHHELD = "Not subject to withholding"
 UNREPORTED = "Not reported to the agency"
-PAYMENT_RECORDS = "(b) Records. The household must keep a record of each payment.\n"
+PAYMENT_RECORDS = "(b) Records. The household must keep a written record of each payment.\n"
 NEGATIVE_ITEMS_SOURCE = (
     f"(a) Excluded payments. {EXCLUSION_CHAPEAU}\n\n(1) {UNWITHHELD}; or\n\n"
     f"(2) {UNREPORTED}.\n\n{PAYMENT_RECORDS}"
@@ -144,7 +145,9 @@ POSITIVE_ITEMS_SOURCE = (
 # and (ii) of the "if they are:" list end with a bare ";", and item (ii) holds
 # a comma and an "and". Item (iv) ends with a cross-reference whose last label
 # stands alone.
-SECTION_CHAPEAU = "The board's renewal count leaves out course hours if they are:"
+SECTION_CHAPEAU = (
+    "Course hours are excluded from the board's renewal count if they are:"
+)
 TAUGHT = "Taught by the licensee as the course's instructor"
 NAMED_PROVIDER = "Given by a provider the board named under § 990.31(e)(4)(ii) or (iv)"
 TAUGHT_INPUT = "taught_by_licensee_as_instructor"
@@ -178,8 +181,8 @@ SECTION_SOURCE = (
 # The same section with a cross-reference to another paragraph inside its
 # "if they are:" chapeau.
 SECTION_XREF_CHAPEAU = (
-    "The board's renewal count under paragraph (b)(1) of this section leaves "
-    "out course hours if they are:"
+    "Course hours are excluded from the board's renewal count under "
+    "paragraph (b)(1) of this section if they are:"
 )
 SECTION_XREF_SOURCE = SECTION_SOURCE.replace(SECTION_CHAPEAU, SECTION_XREF_CHAPEAU)
 
@@ -352,9 +355,11 @@ def _election_material(*, pair_the_election: bool) -> tuple[dict, list[dict]]:
     return _doc(inputs, [rule]), cases
 
 
-def _issues(doc: dict, cases: list[dict], source: str = SOURCE) -> tuple[str, ...]:
+def _issues(
+    doc: dict, cases: list[dict], source: str = SOURCE, *, citation: str = CITATION
+) -> tuple[str, ...]:
     content = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
-    profile = validator_module._numeric_profile_for_citation_path(CITATION)
+    profile = validator_module._numeric_profile_for_citation_path(citation)
     bindings = completeness_module.collect_artifact_numeric_bindings(
         content,
         extract_named_scalars=validator_module.extract_named_scalar_occurrences,
@@ -363,8 +368,8 @@ def _issues(doc: dict, cases: list[dict], source: str = SOURCE) -> tuple[str, ..
     result = completeness_module.analyze_complete_source_unit(
         content,
         source,
-        corpus_citation_path=CITATION,
-        source_context={CITATION: source},
+        corpus_citation_path=citation,
+        source_context={citation: source},
         test_cases=cases,
         extract_numeric_occurrences=functools.partial(
             validator_module.extract_typed_numeric_inventory_occurrences_from_text,
@@ -621,7 +626,7 @@ def test_rule_excerpts_under_branch_keeps_the_branchs_own_items():
         "true",
         [
             _atom("must complete forty course hours", kind="predicate"),
-            _atom("renewal tally leaves out course hours"),
+            _atom("excluded from the renewal tally"),
             _atom(APPROVED),
             _atom(NOT_FINISHED),
             _atom(NOT_FINISHED, citation="us/regulation/99/990/98"),
@@ -846,7 +851,7 @@ def test_a_bare_outline_list_keeps_its_items():
         "1\nA payment is excluded from income if it is—\n"
         "a\none that is not reported to the agency; or\n"
         "b\none that is paid by a former employer.\n"
-        "2\nThe agency must keep a record of each payment.\n"
+        "2\nThe agency must keep a written record of each payment.\n"
     )
 
     assert _item_paths(source, ("1",)) == {("1", "a"), ("1", "b")}
@@ -877,6 +882,64 @@ def test_a_separator_before_a_closing_quote_leaves_the_list_without_items(
 
     assert _item_paths(source, ("a",)) == frozenset()
     assert _chapeau_is_unpaired(_issues(doc, cases, source))
+
+
+def _permit_issues(*, rows: bool, item: str, condition: str, reservation: str):
+    citation = "nz/statute/act/public/2025/0101/section/17"
+    chapeau = "Course hours are allowed if the permit is:"
+    other = f"The credit applies if the form is {condition}."
+    external = (
+        f"This section is subject to clause 7 ({reservation} review) of Schedule 4."
+    )
+    source = f"(1) {chapeau}\n(a) {item}.\n(2) {other}\n(3) {external}"
+    rule = _rule(
+        "course_credit",
+        citation,
+        "permit or stamped",
+        [_atom(text, citation=citation) for text in (chapeau, item, other, external)],
+    )
+    doc = _doc(("permit", "stamped"), [rule])
+    doc["module"]["source_verification"]["corpus_citation_path"] = citation
+    cases = [
+        _case(name, {"permit": permit, "stamped": stamp}, {"course_credit": result})
+        for name, permit, stamp, result in (
+            ("ordinary", False, False, "not_holds"),
+            ("permit", True, False, "holds"),
+            ("stamp", False, True, "holds"),
+        )
+    ]
+    if rows:
+        for case in cases:
+            case["tables"] = {"Person": [case.pop("input")]}
+            case["output"] = {key: [value] for key, value in case["output"].items()}
+    return _issues(doc, cases, source, citation=citation)
+
+
+@pytest.mark.parametrize("rows", (False, True))
+def test_cited_item_cannot_cost_the_permit_its_pair(rows: bool):
+    assert not _permit_issues(
+        rows=rows,
+        item="Stamped by the board",
+        condition="stamped",
+        reservation="Permit",
+    )
+
+
+@settings(deadline=None)
+@given(
+    rows=st.booleans(),
+    item=st.sampled_from(("Stamped by the board", "Approved by the board")),
+    condition=st.sampled_from(("stamped", "signed")),
+    reservation=st.sampled_from(("Permit", "Stamped", "Fee")),
+)
+def test_citing_an_item_never_adds_an_issue(rows, item, condition, reservation):
+    section = dict(rows=rows, item=item, condition=condition, reservation=reservation)
+    # With no item excerpts the analyzer follows the original allocation.
+    with patch.object(
+        completeness_module, "_rule_excerpts_under_branch", return_value=()
+    ):
+        original = _permit_issues(**section)
+    assert set(_permit_issues(**section)) <= set(original)
 
 
 def test_cited_item_selectors_pair_the_list_chapeau():
@@ -1147,7 +1210,7 @@ def test_the_chapeaus_own_excerpt_does_not_pair_it():
     # The cited chapeau names this selector in full, but the chapeau isn't one
     # of its own items.
     doc, cases = _toggle_one(
-        "leaves_out_course_hours",
+        "excluded_from_renewal_tally",
         [_atom(CHAPEAU_EXCERPT), _atom(APPROVED), _atom(NOT_FINISHED)],
         "99 CFR 990.99(a); 99 CFR 990.99(a)(1); 99 CFR 990.99(a)(2)",
     )
@@ -1526,6 +1589,107 @@ def _pairs(
     return not _chapeau_is_unpaired(_issues(_doc((selector,), [rule]), cases, source))
 
 
+@pytest.mark.parametrize(
+    ("item", "selector"),
+    (
+        ("Missing documentation", "missing_documentation"),
+        ("Absent from the ledger", "absent_from_ledger"),
+        ("Disqualified by the agency", "disqualified"),
+        ("Lacking a certificate", "lacks_certificate"),
+    ),
+)
+def test_negative_state_items_pair_neither_encoding(item: str, selector: str):
+    assert _paired_directions(item, selector) == set()
+
+
+def _paired_directions(
+    item: str, selector: str, excerpt: str | None = None
+) -> set[bool]:
+    return {
+        direction
+        for direction in (False, True)
+        if _pairs(
+            selector, excerpt or item, _item_source(item), excluded_when=direction
+        )
+    }
+
+
+@settings(deadline=None)
+@given(
+    state=st.sampled_from(sorted(completeness_module._NEGATIVE_STATE_SELECTOR_TOKENS))
+)
+def test_negative_state_in_name_or_matched_word_gives_no_value(state: str):
+    # The shared reader can match a stem or only part of a selector.
+    for item, selector in (
+        ("Documentation", f"{state}_documentation"),
+        (state.capitalize(), state[:-1]),
+        (state.capitalize(), state),
+    ):
+        assert completeness_module._list_item_value(_items(item)[0], selector) is None
+
+
+@pytest.mark.parametrize("short", (False, True))
+def test_denied_consent_gives_no_item_direction(short: bool):
+    stem = "Paid to a person whose consent"
+    item = f"{stem} was denied"
+    excerpt = stem if short else item
+    assert _paired_directions(item, "consent", excerpt) == set()
+
+
+@settings(deadline=None)
+@given(
+    word=st.sampled_from(
+        (
+            "deny",
+            "denies",
+            "denying",
+            "denied",
+            "denial",
+            "denials",
+            "refuse",
+            "refuses",
+            "refusing",
+            "refused",
+            "refusal",
+            "refusals",
+            "withhold",
+            "withholds",
+            "withholding",
+            "withheld",
+            "revoke",
+            "revokes",
+            "revoking",
+            "revoked",
+            "revocation",
+            "revocations",
+            "reject",
+            "rejects",
+            "rejecting",
+            "rejected",
+            "rejection",
+            "rejections",
+        )
+    )
+)
+def test_denial_forms_block_both_full_and_short_citations(word: str):
+    item = f"Course approval marked {word.upper()}"
+    assert not _cited_values(item, "approval", item)
+    assert not _cited_values(item, "approval", "Course approval")
+
+
+@pytest.mark.parametrize(
+    "hyphen", tuple("\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u00ad")
+)
+def test_non_resident_has_the_same_negation_with_each_hyphen(hyphen: str):
+    item = f"Paid to a non{hyphen}resident alien"
+    ascii_item = item.replace(hyphen, "-")
+    assert completeness_module._list_negation_spans(
+        item
+    ) == completeness_module._list_negation_spans(ascii_item)
+    assert completeness_module._list_item_negation_count(item, "resident_alien") == 1
+    assert _paired_directions(item, "resident_alien") == set()
+
+
 @pytest.mark.parametrize("excluded_when", (False, True), ids=("faithful", "inverted"))
 @pytest.mark.parametrize(
     ("item", "selector"),
@@ -1791,13 +1955,10 @@ def test_a_negation_the_reader_reads_past_pairs_neither_encoding(
         # A negation in another clause, before or after "and" or ";".
         ("Paid where consent exists and no fee applies", "consent"),
         ("Reported to the agency; not withheld", "reported_to_agency"),
-        # The "not" of a contrast, with words after it.
-        ("Subject to withholding, not to tax", "subject_to_withholding"),
         # "non" before a word that isn't the name's.
         ("Paid by a nonprofit employer", "paid_by_employer"),
         # A number, and one of the name's own words.
         ("Reported on Form No. 5", "reported_on_form"),
-        ("Disqualified by the agency", "disqualified"),
         ("Work that is not finished", "not_finished"),
     ),
 )
@@ -1892,20 +2053,19 @@ def test_an_item_with_a_cue_out_of_the_readers_reach_pairs_neither_encoding(
     (
         # The cue stands right before the name's words.
         ("Not subject to withholding", "subject_to_withholding", False),
-        ("Without any amount reported to the agency", "reported_to_agency", False),
-        # The cue follows the name's words, so it stands before none of them.
-        ("Subject to withholding, not to tax", "subject_to_withholding", True),
-        # The cue reaches the name's word across other words.
-        ("Not exempt from withholding", "withholding", False),
+        ("Without a certificate", "certificate", False),
+        ("Not yet reported", "reported", False),
+        ("Without any amount reported to the agency", "reported_to_agency", None),
+        ("Subject to withholding, not to tax", "subject_to_withholding", None),
+        ("Not exempt from withholding", "withholding", None),
     ),
 )
-def test_a_cue_that_reaches_the_names_words_or_follows_them_keeps_the_value(
-    item: str, selector: str, value: bool
+def test_only_a_direct_cue_can_negate_the_names_words(
+    item: str, selector: str, value: bool | None
 ):
     assert not completeness_module._prefix_cue_misses_a_name_word(item, selector)
-    assert completeness_module._list_item_values(selector, _items(item)) == (
-        (item, value),
-    )
+    expected = () if value is None else ((item, value),)
+    assert completeness_module._list_item_values(selector, _items(item)) == expected
 
 
 def test_a_cue_before_another_predicate_leaves_an_item_without_a_value():
@@ -2180,24 +2340,16 @@ def test_a_negating_word_in_the_selectors_name_is_not_a_second_negation(
 ):
     # The reader matches "disqualified", "refused", "free", "nonresident",
     # "lacks" or "failed" as one of the name's own words and applies the "Not"
-    # to it, so each item holds one negation and needs the selector false.
+    # to it. A negative-state name still gives no item evidence.
     assert completeness_module._list_item_negation_count(wording, selector) == 1
-    assert completeness_module._list_item_values(selector, _items(wording)) == (
-        (wording, False),
-    )
+    assert completeness_module._list_item_values(selector, _items(wording)) == ()
 
 
-def test_a_cue_with_a_negating_word_outside_the_lists_still_reads_as_negative():
-    # A known limit: "exempt" negates here, but it is neither a cue to the
-    # reader nor one of the forms the count takes. The item holds one
-    # negation by that count, and the reader reads it as negative, though it
-    # needs `withholding` true.
+def test_a_cue_before_an_unrelated_word_gives_no_item_value():
     item = "Not exempt from withholding"
 
     assert completeness_module._list_item_negation_count(item, "withholding") == 1
-    assert completeness_module._list_item_values("withholding", _items(item)) == (
-        (item, False),
-    )
+    assert completeness_module._list_item_values("withholding", _items(item)) == ()
 
 
 @pytest.mark.parametrize(
@@ -2355,14 +2507,17 @@ def test_an_excerpt_that_stops_short_of_a_postposed_negation_pairs_neither_encod
 @pytest.mark.parametrize(
     "item", ("Paid when withholding is absent", "Paid when withholding is not present")
 )
-def test_an_excerpt_that_keeps_a_postposed_negation_pairs_the_faithful_encoding(
-    item: str,
-):
-    # The reader sees the cue whole and reads `withholding` false.
-    source = _item_source(item)
-
-    assert _pairs("withholding", item, source, excluded_when=False)
-    assert not _pairs("withholding", item, source, excluded_when=True)
+def test_a_postposed_negation_cannot_set_item_direction(item: str):
+    # The inline reader still understands the full cue. The list check
+    # requires a prefix, even without a second condition competing for the pair.
+    assert (
+        completeness_module._source_exception_selector_wording_value(
+            item, "withholding"
+        )
+        is False
+    )
+    assert _paired_directions(item, "withholding") == set()
+    assert _paired_directions(item.removeprefix("Paid when "), "withholding") == set()
 
 
 def test_a_negator_after_the_excerpt_that_is_no_postposed_cue_does_not_count():
@@ -2919,6 +3074,12 @@ def test_a_lower_case_citation_word_keeps_a_negation_in_the_clause(
     )
 
 
+@settings(deadline=None)
+@given(word=st.sampled_from(("disqualified", "ineligible", "unable", "unwilling")))
+def test_an_inherently_negative_word_produces_one_span(word: str):
+    assert completeness_module._list_negation_spans(word) == ((0, len(word)),)
+
+
 def test_the_reader_and_the_item_checks_share_their_negation_words():
     # The item checks read the reader's own cues and negative states, so a
     # word added to the reader's lists reaches them too.
@@ -2977,21 +3138,53 @@ def test_an_excerpt_before_a_negation_that_scopes_other_words_gives_no_value():
     assert not _pairs("subject_to_withholding", excerpt, source, excluded_when=False)
 
 
-def test_an_abbreviation_outside_the_lists_ends_the_excerpts_clause():
-    # A known limit: the "Tex." of "Tex. Tax Code" is neither a legal
-    # abbreviation nor one of the short ones, and an upper-case letter follows
-    # it, so the clause ends there and "never" falls outside it. The excerpt
-    # keeps the reader's value, `withholding` true, though the item needs it
-    # false, and the inverted encoding pairs the chapeau.
-    item = "Paid when withholding under Tex. Tax Code 171.0001 is never present"
-    excerpt = "Paid when withholding"
-    text = f"(1) {item}; or"
+@pytest.mark.parametrize(
+    ("item", "selector", "excerpt"),
+    (
+        (
+            "Paid when withholding under Tex. Tax Code 171.0001 is never present",
+            "withholding",
+            "Paid when withholding",
+        ),
+        (
+            "Paid to a person whose consent under Bd. Order was never given",
+            "consent",
+            "Paid to a person whose consent",
+        ),
+    ),
+)
+def test_an_unknown_abbreviation_cannot_hide_a_later_negation(item, selector, excerpt):
+    assert _paired_directions(item, selector, excerpt) == set()
+    assert not _cited_values(item, selector, excerpt)
 
-    assert not completeness_module._negation_follows_in_clause(
-        text, completeness_module._wording_through_excerpt(text, excerpt)
+
+@settings(deadline=None)
+@given(
+    abbreviation=st.sampled_from(("Bd.", "Brd.", "Bord.", "Asst.")),
+    tail=st.sampled_from(("was never given", "and was not recorded", "or was missing")),
+)
+def test_a_later_negation_anywhere_after_an_unknown_abbreviation_blocks_credit(
+    abbreviation: str, tail: str
+):
+    excerpt = "A course whose approval"
+    item = f"{excerpt} under {abbreviation} Order {tail}"
+    assert not _cited_values(item, "approval", excerpt)
+
+
+def _cited_values(
+    item: str, selector: str, excerpt: str
+) -> tuple[tuple[str, bool], ...]:
+    source = _item_source(item)
+    branches = completeness_module.recognize_source_structure(
+        source, corpus_citation_path=CITATION
     )
-    assert _pairs("withholding", excerpt, _item_source(item), excluded_when=True)
-    assert not _pairs("withholding", excerpt, _item_source(item), excluded_when=False)
+    excerpts = completeness_module._rule_excerpts_under_branch(
+        _rule(PAYMENT_OUTPUT, ITEM_REFS, selector, [_atom(excerpt)]),
+        _chapeau_clause(source, branches),
+        source_branches=branches,
+        corpus_citation_path=CITATION,
+    )
+    return completeness_module._list_item_values(selector, excerpts)
 
 
 def test_an_excerpt_before_the_word_no_in_a_form_number_gives_no_value():
@@ -3602,10 +3795,16 @@ def test_a_chapeau_with_a_cross_reference_pairs_with_its_item_pairs():
 
 
 @pytest.mark.parametrize("faithful", (True, False))
-def test_a_change_chapeau_pairs_a_positive_name_in_either_direction(faithful: bool):
-    # "Leave out" reads as a change, which a pair meets in either direction,
-    # as it does when the same words stand inline. So a positive name for
-    # item (i) pairs whichever way the formula reads "Not finished".
+@settings(deadline=None)
+@given(sole_row=st.booleans())
+def test_a_change_chapeau_accepts_neither_item_direction(
+    faithful: bool, sole_row: bool
+):
+    # The item settles the selector value, but "leaves out" supplies no
+    # direction to the effect check. Neither formula can rely on the item.
+    change = "The board's renewal count leaves out course hours if they are:"
+    source = SECTION_SOURCE.replace(SECTION_CHAPEAU, change)
+    assert completeness_module._source_exception_effect_requirement(change) == "change"
     finished = "finished_by_course_deadline"
     inputs = (finished, APPROVED_INPUT, TAUGHT_INPUT, NAMED_PROVIDER_INPUT)
     item_one = f"not {finished}" if faithful else finished
@@ -3614,7 +3813,7 @@ def test_a_change_chapeau_pairs_a_positive_name_in_either_direction(faithful: bo
         SECTION_LIST_REFS,
         "\nor ".join((item_one, *inputs[1:])),
         [
-            _atom(SECTION_CHAPEAU),
+            _atom(change),
             _atom(NOT_FINISHED),
             _atom(APPROVED),
             _atom(TAUGHT),
@@ -3637,9 +3836,31 @@ def test_a_change_chapeau_pairs_a_positive_name_in_either_direction(faithful: bo
         for name, values, result in rows
     ]
 
-    assert not _chapeau_is_unpaired(
-        _issues(_doc(inputs, [rule]), cases, SECTION_SOURCE)
+    if sole_row:
+        for case in cases:
+            case["tables"] = {"Person": [case.pop("input")]}
+            case["output"] = {key: [value] for key, value in case["output"].items()}
+    doc = _doc(inputs, [rule])
+    assert _chapeau_is_unpaired(_issues(doc, cases[:2], source))
+    assert _chapeau_is_unpaired(_issues(doc, cases, source))
+
+
+def test_an_item_needs_a_directional_effect_on_the_output():
+    # The ordinary exclusion check allows any non-Boolean change. That
+    # cannot establish an item's direction.
+    rule = _rule(
+        "course_hours",
+        ITEM_REFS,
+        "if stamped: 8 else: 4",
+        [_atom(CHAPEAU), _atom("Stamped by the board")],
     )
+    rule["dtype"] = "Integer"
+    cases = [
+        _case("ordinary", {"stamped": False}, {"course_hours": 4}),
+        _case("stamped", {"stamped": True}, {"course_hours": 8}),
+    ]
+    source = SOURCE.replace(APPROVED, "Stamped by the board")
+    assert _chapeau_is_unpaired(_issues(_doc(("stamped",), [rule]), cases, source))
 
 
 def test_analysis_leaves_material_unchanged():
@@ -3727,6 +3948,34 @@ def test_an_items_direction_is_its_wording_against_the_selectors_name(
         selector,
         (completeness_module._ListItemExcerpt(excerpt, f"(1) {item}"),),
     ) == {item_is_negative == name_is_negative}
+
+
+@pytest.mark.parametrize(
+    ("item", "selector"),
+    (
+        ("Provided at no cost by an accredited provider", "accredited_provider"),
+        ("Paid without delay to a person who consented", "consented"),
+        ("No stamp and valid permit", "stamp_valid_permit"),
+        ("No stamp and permit", "stamp_permits"),
+        ("No stamp required. Permit granted", "stamp_permits"),
+    ),
+)
+def test_unrelated_negation_cannot_reverse_a_selector(item: str, selector: str):
+    assert _paired_directions(item, selector) == set()
+    assert completeness_module._list_item_values(selector, _items(item)) == ()
+
+
+@settings(deadline=None)
+@given(
+    cue=st.sampled_from(("No", "Without", "Not")),
+    gap=st.sampled_from(
+        ("fee for an", "delay to", "cost by the", "work and", "exempt from")
+    ),
+    word=st.sampled_from(_NONCE_WORDS),
+)
+def test_an_intervening_phrase_prevents_item_credit(cue: str, gap: str, word: str):
+    item = f"{cue} {gap} {word}"
+    assert completeness_module._list_item_values(word, _items(item)) == ()
 
 
 # Words and stops to put between a cue and the name's words. None of them
@@ -4291,13 +4540,7 @@ _POSTPOSED_CUES = (
 def test_an_excerpt_cut_before_the_end_of_a_postposed_cue_gives_no_value(
     words: list[str], cue: str, name_is_negative: bool, data: st.DataObject
 ):
-    """An item gives a value only when its excerpt holds the whole cue.
-
-    The item is "Paid when <words> <cue>", and the excerpt stops anywhere from
-    the end of the words to one character short of the cue's end. Cited
-    whole, the item reads against the selector's name when the name has one
-    word, since the reader applies the cue to the word right before it.
-    """
+    """Neither a partial nor a complete postposed cue establishes direction."""
 
     phrase = " ".join(words)
     item = f"Paid when {phrase} {cue}"
@@ -4321,8 +4564,7 @@ def test_an_excerpt_cut_before_the_end_of_a_postposed_cue_gives_no_value(
         )
 
     assert values(item[:cut]) == ()
-    if len(words) == 1:
-        assert values(item) == ((item, name_is_negative),)
+    assert values(item) == ()
 
 
 # Each tail negates the words before it. The second entry is the negation's
