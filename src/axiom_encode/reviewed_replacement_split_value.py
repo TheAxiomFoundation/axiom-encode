@@ -5,11 +5,11 @@
 imports this module (the check registry loads it to read its declarations).
 
 The split content rules (``reviewed_replacement_split_content``) give each
-rule of the replaced module one successor only when that is static: the new
-rule of the same name, or the one new rule with an equal definition. A
-re-encode also writes a rule in another shape (another formula for the same
-amounts). Such a pair is not derived. It is DECLARED, and it is admitted
-only when all of this holds:
+rule of the replaced module one successor only by name: the new rule of
+the same name. A re-encode also writes a rule under another name, with the
+same or another formula. Such a pair is never derived, also not from an
+equal definition. It is DECLARED, and it is admitted only when all of this
+holds:
 
 1. **The pair can be compared** (``split-declared-pair``). The old rule has
    no same-name successor, the new rule is a rule of one new module and is
