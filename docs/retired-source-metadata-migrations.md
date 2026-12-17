@@ -263,7 +263,18 @@ One operation per changed file that has a waiver, sorted by path:
   post finding must be a base finding of the same validator, counted with
   multiplicity (companion failures the same). Only the fingerprint line of the
   active record changes; owner, issue, expiry and a pending record stay.
-  `removed_findings` must equal the difference of the two outcomes.
+  `removed_findings` must equal the difference of the two outcomes. Both
+  outcomes must have a shape that `validation-waivers fingerprint` can emit: a
+  failing validator has an error or an issue, the validation result agrees
+  with its validators, a companion that does not pass lists each failure, and
+  an absent companion has no result. The companion must be the same file,
+  must still pass if it passed, and must not run fewer cases.
+
+  `reduce` rewrites `active.fingerprint` of a record that the owner approved.
+  It needs no pending record and no owner step in the ledger. The proof is
+  only this: the post findings are a strict subset of the base findings. A
+  person still approves two things: the rulespec pull request that carries
+  the migration and its ledger, and the bump of the verifier pin.
 - `consume`: the post fingerprint equals the pending record that the owner
   staged on the protected base in a waiver-only pull request. The entry
   becomes that record. An expired pending record is refused.
@@ -279,7 +290,15 @@ fingerprints, both outcomes and the removed findings. The signed manifests bind
 the digest of the computed ledger.
 
 Before the lane keeps the transaction it validates every migrated file on the
-installed tree (`--axiom-rules-engine-path` is required): a file with an active
+installed tree. The measurement takes the inputs of `validation-waivers
+audit`: `--axiom-rules-engine-path` (required), `--axiom-compose-path` and
+`--rulespec-dependency-root`. The engine checkout must be a clean Git
+checkout at the commit that the base pins in
+`workflow_toolchain.axiom_rules_engine_ref` (`.axiom/workflow-toolchain.toml`);
+another engine, a changed one, or a base with no pin refuses before a module
+is measured. The command cannot prove that the composer and the dependency
+roots are the ones of CI, so the audit in CI stays the proof: a ledger change
+puts the audit in full scope. On the measured tree a file with an active
 record in the computed ledger must fail with exactly that fingerprint, and
 every other migrated file must pass. A `retire` of a file that still fails, a
 fingerprint that is not the observed failure, and a waived file that the plan
@@ -317,6 +336,29 @@ with an operation). The rules for an importer:
   operation, so the whole plan is refused. Take the cause out of the plan, or
   land the change that removes it first.
 - A change that also modifies a named importer is refused.
+- A waived module that cannot be read (it does not parse, or it reaches a
+  module that does not parse) has imports that cannot be followed. It counts
+  as a reader of every changed file and is measured for every plan.
+
+Not covered. The lane measures the waived modules whose import closure, read
+from top-level `imports` of the base tree, holds a changed file. Other readers
+of a changed file are outside that set:
+
+- a waived module that reads a changed file in another way than a top-level
+  import (a proof pin with no import, a composition input);
+- an importer with no waiver (it passes on the base; the lane does not
+  measure it after the migration);
+- an importer whose ledger entry has only a pending record;
+- a module whose companion test, and not the module, imports a changed file.
+
+A plan that names one of these as an importer is refused ("does not reach a
+file that the migration changes", or no active record). For all four the
+proof is the waiver audit of the pull request, which measures in full scope
+when the ledger changes.
+
+An entry block of the ledger ends at its last record line. A blank line or a
+comment after an entry (also an indented one) stays where it is when the
+entry is retired, reduced or consumed.
 
 The refusals carry declared checks: `guard:waiver/migration-transition`
 (guard), `validation-waivers:migration-transition/ledger` (audit) and
