@@ -18,12 +18,16 @@
   {
    "added_at": "2026-12-17T14:10:19Z",
    "added_by": "PavelMakarchuk",
+   "assigned_to": "hua7450",
    "id": "income_tax-us-ut",
    "jurisdiction": "us-ut",
    "note": "",
+   "one_attempt": true,
    "program": "income_tax",
    "rank": 2,
    "status": "active",
+   "status_at": "2026-12-17T14:10:35Z",
+   "status_by": "PavelMakarchuk",
    "unblock": ""
   }
  ],
