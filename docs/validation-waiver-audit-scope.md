@@ -96,10 +96,29 @@ whether a path exists. A path that existed before and exists now gives every
 such test its earlier answer; an added path does not.
 
 `--protected-base-tree` names a complete checkout of the revision that the
-changed paths are relative to. The audit refuses a tree whose
-`known-validation-gaps.yaml` is not, byte for byte, the `--protected-base`
-file, and a symbolic link or a non-regular file at a path it reads there. No
-workflow passes the option yet.
+changed paths are relative to, and `--protected-base-tree-id` gives the Git
+(SHA-1) tree id of that revision. The audit refuses:
+
+- a tree without a tree id of 40 hexadecimal digits;
+- a directory whose Git tree id is not that id (files, executable bits and
+  symbolic links as Git stores them);
+- a tree that is the audited checkout, is inside it, or holds it. The head
+  checkout given as its own base would make every added path "exist at the
+  base";
+- a tree whose `known-validation-gaps.yaml` is not, byte for byte, the
+  `--protected-base` file;
+- a symbolic link or a non-regular file at a path it reads there.
+
+The tree id binds the directory to the revision that the caller names. The
+audit does not check that this revision is the base of the changed paths:
+that is the caller's statement, as the changed paths are. A path "existed at
+the base" only with its exact spelling: on a filesystem that folds case,
+another spelling is absent. No workflow passes the options yet.
+
+A changed path below a directory whose name ends in `.yaml` or `.yml` (any
+case) forces the full audit, whatever its class. The composer and the
+validator list YAML files by name and read each match; a directory with such
+a name is listed as a file and fails that read for every program.
 
 A changed path that existed at the base is still
 matched against every waiver's read set, so a waiver whose closure names it is
