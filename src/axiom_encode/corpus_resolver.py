@@ -2805,6 +2805,7 @@ def _slice_us_legal_hierarchy(
     rejected_target_seen = False
     ambiguous_unassigned_before_target = False
     recovered_letter = False
+    recovered_roman_list = False
     provisional_levels: set[int] = set()
     ambiguous_deep_advancing_level: int | None = None
     last_structural_end: int | None = None
@@ -2964,7 +2965,20 @@ def _slice_us_legal_hierarchy(
         )
         if not marker_is_structural:
             if (
-                recovered_letter
+                recovered_roman_list
+                and target_level is not None
+                and level <= target_level
+                and directly_structural
+                and ordinal == stack[level][2] + 1
+                and re.search(
+                    r"\.\s*$", _bounded_structural_prefix(first_scope, match.start())
+                )
+            ):
+                raise CorpusSourceSliceError(
+                    "Uncertain ending after statute Roman list"
+                )
+            if (
+                (recovered_letter or recovered_roman_list)
                 and target_level is not None
                 and level <= target_level
                 and has_strong_boundary
@@ -3010,9 +3024,38 @@ def _slice_us_legal_hierarchy(
             # An (i) that skips letters, sits mid-line or directly follows
             # another marker is more likely the first item of a Roman list
             # than the letter after (h). Ending here would drop that list.
+            if _statute_has_nested_roman_list(
+                first_scope,
+                marker_matches,
+                marker_index,
+                last_structural_end=last_structural_end,
+                target_level=target_level,
+                stack_depth=len(stack),
+                delimiter_enclosed_starts=delimiter_enclosed_starts,
+                evidence_budget=evidence_budget,
+            ):
+                # The list belongs to this span. Flattening can hide whole
+                # levels, so don't invent a path for its individual clauses.
+                recovered_roman_list = True
+                continue
             raise CorpusSourceSliceError(
                 "Statute paragraph would end at a marker that may start a Roman list"
             )
+        if (
+            recovered_roman_list
+            and target_level is not None
+            and level <= target_level
+            and (
+                not has_strong_boundary
+                or ordinal != stack[level][2] + 1
+                or re.search(
+                    r"—\s*$", _bounded_structural_prefix(first_scope, match.start())
+                )
+            )
+        ):
+            # A later numeral can still look like an advancing letter.
+            # Require an anchored successor outside the list.
+            raise CorpusSourceSliceError("Uncertain ending after statute Roman list")
         stack = stack[:level]
         provisional_levels = {
             provisional_level
@@ -3081,7 +3124,7 @@ def _slice_us_legal_hierarchy(
             raise CorpusSourceSliceError(
                 "Ambiguous advancing legal marker below provisional scope"
             )
-        if recovered_letter:
+        if recovered_letter or recovered_roman_list:
             # Only an unbounded slice needs proof that open prose did not
             # hide its ending. A later malformed paragraph is irrelevant.
             _delimiter_enclosed_marker_starts(first_scope, (), check_end=True)
@@ -3134,6 +3177,79 @@ def _marker_begins_roman_sequence(
         next_match.start("marker"),
         delimiter_enclosed_starts=delimiter_enclosed_starts,
     )
+
+
+def _statute_has_nested_roman_list(
+    text: str,
+    matches: tuple[re.Match[str], ...],
+    index: int,
+    *,
+    last_structural_end: int | None,
+    target_level: int,
+    stack_depth: int,
+    delimiter_enclosed_starts: AbstractSet[int],
+    evidence_budget: _HierarchyEvidenceBudget,
+) -> bool:
+    """Check for a Roman pair inside an otherwise ambiguous statute span."""
+
+    if not index:
+        return False
+    first = matches[index]
+    token = first.group("token")
+    parent = matches[index - 1]
+    parent_kind = "upper_alpha" if token == "i" else "lower_roman"
+    parent_level = 2 if token == "i" else 3
+    if re.search(r"—[ \t]*\n\s*$", _bounded_structural_prefix(text, first.start())):
+        # A list introduced on the preceding line can belong to the
+        # subsection even when its immediate parent is unclear. It cannot
+        # establish which of the subsection's children contains the list.
+        if token != "i" or target_level != 0 or stack_depth < 2:
+            return False
+    else:
+        parent_kinds = dict(_legal_marker_kind_ordinals(parent.group("token")))
+        if (
+            parent.start() in delimiter_enclosed_starts
+            or parent_kind not in parent_kinds
+            # A flattened parent could be a sibling of the target itself.
+            or (parent.end() != last_structural_end and parent_level <= target_level)
+        ):
+            return False
+        heading = text[parent.end() : first.start()]
+        if heading.strip():
+            if "\n" in heading or not heading.rstrip().endswith(".—"):
+                return False
+        elif parent.end() != last_structural_end:
+            return False
+
+    for later in range(index + 1, len(matches)):
+        evidence_budget.consume()
+        match = matches[later]
+        start = match.start()
+        if start in delimiter_enclosed_starts:
+            continue
+        direct = _parenthetical_marker_is_structural(
+            text, start, delimiter_enclosed_starts=delimiter_enclosed_starts
+        )
+        if match.group("token") == token * 2:
+            # A reference such as "clause (ii) of this paragraph" is not
+            # the sibling. Look for a sentence or list boundary instead.
+            prefix = _bounded_structural_prefix(text, start)
+            if direct and prefix.rstrip().endswith("."):
+                return True
+            if re.search(r"[,;]\s+(?:and|or)\s+$", prefix):
+                return not _parenthetical_marker_is_in_reference_list(prefix)
+        # A clause can introduce its own subclauses and items before (ii).
+        # Never look through a line-start marker that could end this span.
+        if (
+            token == "i"
+            and match.group("token") in {"I", "aa"}
+            and not _parenthetical_marker_has_strong_boundary(text, start)
+            and _bounded_structural_prefix(text, start).rstrip().endswith("—")
+        ):
+            continue
+        if direct:
+            return False
+    return False
 
 
 def _statute_letter_successor(

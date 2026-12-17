@@ -192,19 +192,106 @@ ROMAN_LIST = (
 
 
 @pytest.mark.parametrize(
+    "target, prefix, expected, following",
+    [
+        (
+            "h/1/C",
+            "(h) Reports.\n\n(1) Requirements.\n\n",
+            "(C) Filing dates.— (i) In general .— Except as provided in clause "
+            "(ii) of this subparagraph, file in May. (ii) Exception .— File in June.",
+            "(D) Records.\n\n(i) Other reports.",
+        ),
+        (
+            "f",
+            "(e) Earlier.\n\n",
+            "(f) Reports (1) Rules. (A) Filing dates.— (i) In general .— "
+            "Subject to clauses (ii) and (iii), file in May. "
+            "(ii) Extension .— File in June. (iii) Waiver .— No filing is due.",
+            "(g) Later.",
+        ),
+        (
+            "a/1/H",
+            "(a) Reports.\n\n(1) Requirements.\n\n",
+            "(H) Dates.— (iv) Extensions.— (I) In general .— "
+            "Subject to subclause (II) of this clause, file in June. "
+            "(II) Exception .— File in July.",
+            "(I) Records.",
+        ),
+        (
+            "h/1/B",
+            "(h) Reports.\n\n(1) A member who—\n\n(A) paid dues,\n\n",
+            "(B) (i) submitted a form, and (ii) received a receipt,",
+            "(C) may vote.\n\n(i) Other reports.",
+        ),
+        (
+            "f",
+            "(e) E.\n\n",
+            "(f) F (1) (A) First rule. (B) Second rule. "
+            f"(C) Frequency of reporting.— {ROMAN_LIST}",
+            "(g) G.",
+        ),
+        (
+            "h/1/B",
+            "(h) H.\n\n(1) One who—\n\n(A) meets a test,\n\n",
+            "(B) (i) meets a second test, and (ii) meets a third,",
+            "(C) is paid.\n\n(i) I.",
+        ),
+        (
+            "f",
+            "(e) Earlier.\n\n",
+            "(f) Reports (1) Rules. (A) Details.— (i) In general .— Submit— "
+            "(I) a form listing— (aa) names, and (bb) dates; and (II) a fee. "
+            "(ii) Exception .— A member may apply for a waiver.",
+            "(g) Later.",
+        ),
+        (
+            "d",
+            "(c) Earlier.\n\n",
+            "(d) Records.\n\n(3) Each member shall file—\n\n"
+            "(i) A notice.\n\n(ii)(I) A receipt.\n\n(4) Timing.",
+            "(e) Later.",
+        ),
+        (
+            "b",
+            "(a) Earlier.\n\n",
+            "(b) Membership.\n\n(5) An applicant must—\n\n"
+            "(A) (i) pay dues, and (ii) qualify; and (B) show that—\n    "
+            "(i) a form was filed; and (ii) a receipt was issued.",
+            "(c) Later.",
+        ),
+    ],
+    ids=[
+        "reference",
+        "flattened",
+        "upper-roman",
+        "adjacent",
+        "skipped-letters-nested",
+        "adjacent-in-h",
+        "nested-subclauses",
+        "list-after-paragraph",
+        "list-after-dash",
+    ],
+)
+def test_statute_keeps_inline_roman_list(tmp_path, target, prefix, expected, following):
+    paragraph = _statute(tmp_path, f"{prefix}{expected}\n\n{following}")
+    assert paragraph(target) == expected
+
+
+@pytest.mark.parametrize(
     "target, body",
     [
         ("f", f"(e) E.\n\n(f) Frequency of reporting.— {ROMAN_LIST}\n\n(g) G."),
         (
             "f",
             "(e) E.\n\n(f) F (1) (A) First rule. (B) Second rule. "
-            f"(C) Frequency of reporting.— {ROMAN_LIST}\n\n(g) G.",
+            "(C) Frequency of reporting.— (i) In general .— "
+            "See clause (ii) for details.\n\n(g) G.",
         ),
         ("h", f"(g) G.\n\n(h) Frequency of reporting.— {ROMAN_LIST}\n\n(i) I."),
         (
             "h/1/B",
             "(h) H.\n\n(1) One who—\n\n(A) meets a test,\n\n"
-            "(B) (i) meets a second test, and (ii) meets a third,\n\n"
+            "(B) (i) meets a second test under clause (ii) of this section,\n\n"
             "(C) is paid.\n\n(i) I.",
         ),
     ],
@@ -213,6 +300,46 @@ ROMAN_LIST = (
 def test_statute_refuses_to_end_at_a_possible_roman_list(tmp_path, target, body):
     with pytest.raises(CorpusSourceSliceError, match="may start a Roman list"):
         _statute(tmp_path, body)(target)
+
+
+@pytest.mark.parametrize(
+    "target, body",
+    [
+        (
+            "h/1/B",
+            "(h) Reports.\n\n(1) Requirements.\n\n(B) Forms. (C) Dates.— "
+            "(i) In general .— Subject to clause (ii) below, file in May. "
+            "(ii) Exception .— File in June.\n\n(D) Records.",
+        ),
+        (
+            "h/1/B",
+            "(h) Reports.\n\n(1) Requirements.\n\n"
+            "(B) (i) meets a test, and (ii) files a form. "
+            "(C) Other requirements.\n\n(D) Records.",
+        ),
+        (
+            "h/1/H",
+            "(h) Reports.\n\n(1) Requirements.\n\n(H) (i) provides—\n\n"
+            "(I) a form, and (II) a receipt. (ii) Files a report.\n\n(I) Records.",
+        ),
+        (
+            "h/1/H",
+            "(h) Reports.\n\n(1) Requirements.\n\n"
+            "(H) (i) applies, and (ii) provides—\n\n"
+            "(I) a form.\n\n(II) a receipt.\n\n(I) Records.",
+        ),
+        (
+            "f",
+            f"(f) Reports (1) Rules. (A) Filing dates.— {ROMAN_LIST}\n\n"
+            "(iv) Fourth.\n\n(v) Fifth.\n\n(g) Records.",
+        ),
+    ],
+    ids=["sibling-before", "sibling-after", "line-start-I", "second-clause", "later-v"],
+)
+def test_statute_refuses_uncertain_end_around_inline_list(tmp_path, target, body):
+    paragraph = _statute(tmp_path, body)
+    with pytest.raises(CorpusSourceSliceError):
+        paragraph(target)
 
 
 def test_statute_still_ends_h_at_line_start_i(tmp_path):
