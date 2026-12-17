@@ -64,3 +64,27 @@ OLD_LAYOUT_OWNER_CHECK = declare_check(
     gate="guard-generated",
     site="axiom_encode/cli.py:_guard_old_layout_owner_issues",
 )
+
+LEGACY_V1_OWNER_SHAPE_CHECK = declare_check(
+    "guard:owner/legacy-v1-shape",
+    title="A v1 owner that a metadata migration binds has the exact v1 shape",
+    requires=(
+        "A historical v1 owner manifest that is strict JSON with the v1 schema "
+        "label, a tool name and the v1 signature shape, that carries no lineage "
+        "field of the signed lane, and whose applied_files entries are exact "
+        "path and sha256 pairs equal to the base bytes of the files it covers."
+    ),
+    why=(
+        "The guard does not verify a v1 signature, so the manifest is untrusted "
+        "lineage. Only its structure and the exact base bytes it binds can show "
+        "that a metadata-only migration replaces the owner of the same files."
+    ),
+    fix=(
+        "Do not edit the v1 manifest. Take the module out of the migration plan "
+        "and change it through a lane that replaces a v1 owner (a re-encode "
+        "with a reviewed replacement), which writes a verified owner."
+    ),
+    cause="encoder_output",
+    gate="guard-generated",
+    site="axiom_encode/retired_source_metadata.py:legacy_owner_manifest_issues",
+)

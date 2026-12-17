@@ -21,12 +21,14 @@ import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from yaml.tokens import AliasToken, AnchorToken
 
+from .checks import ValidationIssue
 from .constants import RULESPEC_ATOMIC_MODULE_ROOTS
 from .corpus_resolver import (
     normalize_corpus_identifier,
     require_canonical_corpus_citation_path,
 )
 from .harness.validator_pipeline import _parse_rulespec_target
+from .owner_checks import LEGACY_V1_OWNER_SHAPE_CHECK
 from .proof_hash_migration import (
     _proof_import_scalar_nodes,
     _ProofImportScan,
@@ -171,11 +173,15 @@ def legacy_owner_manifest_issues(
     if not isinstance(payload, dict):
         return None, ["legacy owner manifest is not a JSON object"]
     issues: list[str] = []
+
+    def refuse(message: str) -> None:
+        issues.append(ValidationIssue(message, check=LEGACY_V1_OWNER_SHAPE_CHECK))
+
     if payload.get("schema_version") != LEGACY_OWNER_SCHEMA:
-        issues.append("legacy owner manifest is not schema v1")
+        refuse("legacy owner manifest is not schema v1")
     tool = payload.get("tool")
     if not isinstance(tool, str) or not tool.strip():
-        issues.append("legacy owner manifest names no tool")
+        refuse("legacy owner manifest names no tool")
     signature = payload.get("signature")
     if (
         not isinstance(signature, dict)
@@ -183,13 +189,13 @@ def legacy_owner_manifest_issues(
         or not isinstance(signature.get("key_id"), str)
         or not isinstance(signature.get("value"), str)
     ):
-        issues.append("legacy owner manifest does not have the v1 signature shape")
+        refuse("legacy owner manifest does not have the v1 signature shape")
     if any(field in payload for field in _LEGACY_OWNER_FORBIDDEN_FIELDS):
-        issues.append("legacy owner manifest claims signed-lane lineage")
+        refuse("legacy owner manifest claims signed-lane lineage")
     entries = payload.get("applied_files")
     actual: dict[str, str] = {}
     if not isinstance(entries, list) or not entries:
-        issues.append("legacy owner manifest applied_files is malformed")
+        refuse("legacy owner manifest applied_files is malformed")
     else:
         for index, entry in enumerate(entries):
             if (
@@ -200,15 +206,13 @@ def legacy_owner_manifest_issues(
                 or re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is None
                 or entry["path"] in actual
             ):
-                issues.append(
-                    f"legacy owner manifest applied_files[{index}] is malformed"
-                )
+                refuse(f"legacy owner manifest applied_files[{index}] is malformed")
                 continue
             actual[entry["path"]] = entry["sha256"]
     # ``None``: a stale record at an old owner position. It is deleted, not
     # carried, so it must have the v1 shape but need not bind current bytes.
     if expected_files is not None and actual != dict(expected_files):
-        issues.append(
+        refuse(
             "legacy owner manifest does not bind the exact base bytes of the "
             "files it covers"
         )
