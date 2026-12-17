@@ -3,52 +3,49 @@
  "schema": "axiom-encode/central-queue/ledger/v2",
  "units": {
   "us-pa/statute/act-1971-2/article-3/section-307.21": {
-   "attempts": 0,
-   "claimed_at": "2026-12-17T20:41:06Z",
+   "attempts": 1,
+   "category": "ci:complete-source-unit:numeric-recall/value-unnamed",
+   "closed_lease_id": "income_tax-us-pa:6b3c885a07cd40469489f8e4c874ea2f",
    "encoder_version": "0.2.2454",
-   "heartbeat_at": "2026-12-17T20:41:13Z",
-   "lease_expires_at": "2026-12-17T21:11:13Z",
-   "lease_id": "income_tax-us-pa:6b3c885a07cd40469489f8e4c874ea2f",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T204105Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T20:41:13Z"
+   "refused_versions": [
+    "0.2.2454"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-17T20:44:16Z"
   },
   "us-pa/statute/act-1971-2/article-3/section-307.7": {
-   "attempts": 0,
-   "claimed_at": "2026-12-17T20:41:06Z",
+   "attempts": 1,
+   "category": "ci:complete-source-unit:numeric-recall/value-unnamed",
+   "closed_lease_id": "income_tax-us-pa:5f45153976b048208ed0142bb1a7ae46",
    "encoder_version": "0.2.2454",
-   "heartbeat_at": "2026-12-17T20:41:13Z",
-   "lease_expires_at": "2026-12-17T21:11:13Z",
-   "lease_id": "income_tax-us-pa:5f45153976b048208ed0142bb1a7ae46",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T204105Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T20:41:13Z"
+   "refused_versions": [
+    "0.2.2454"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-17T20:44:16Z"
   },
   "us-pa/statute/act-1971-2/article-3/section-308": {
-   "attempts": 0,
-   "claimed_at": "2026-12-17T20:41:06Z",
+   "attempts": 1,
+   "category": "ci:complete-source-unit:deferral/reason-imprecise",
+   "closed_lease_id": "income_tax-us-pa:142816015f364700af47531e697aaeef",
    "encoder_version": "0.2.2454",
-   "heartbeat_at": "2026-12-17T20:41:13Z",
-   "lease_expires_at": "2026-12-17T21:11:13Z",
-   "lease_id": "income_tax-us-pa:142816015f364700af47531e697aaeef",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T204105Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T20:41:13Z"
+   "refused_versions": [
+    "0.2.2454"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-17T20:44:16Z"
   }
  }
 }
