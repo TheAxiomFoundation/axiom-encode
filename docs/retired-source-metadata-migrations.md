@@ -40,8 +40,10 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   paths are kept in `checked_paths` by the same rules. V1 and v2 drop them
   when the module has no record.
 - A list without such an ancestor spans units. V3 then requires that the
-  first listed path is a unit that the module's own rules cite: at least one
-  `corpus_citation_path` binding under `rules` must equal it. A module whose
+  first listed path is a unit that the module's own rules cite: the source of
+  at least one proof atom (`proof.atoms[].source.corpus_citation_path`) must
+  equal it. A `corpus_citation_path` key elsewhere under `rules`, for example
+  in a note, is no proof binding and does not count. A module whose
   rules cite no unit, or cite only other listed units, is refused. Its primary
   citation needs a reviewed decision; the tool does not choose one. The
   receipt records the units that the rules cite (`rule_cited_paths`).
@@ -86,6 +88,32 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   reviewed decision (one module for each unit, or a waiver). The check reads
   the bound release and calls no model. A dry run has no corpus and does not
   run it. A replay does not repeat it.
+- On the signed path, no changed module may gain a validator finding of any
+  check. The numeric check above reads one check. The validator reads no
+  module source text from a plural list, so every check that reads that text
+  is silent on the base bytes and can report on the migrated bytes. The
+  command therefore runs the whole CI stage of the validator that needs no
+  rules engine (`static_ci_findings`) on two scratch copies of the checkout:
+  the base tree, and the base tree with every planned file. It does that for
+  every file that the migration changes, the importers with rewritten pins
+  included. A finding is identified by its typed check id, subject and
+  expected value, or by its message when it has no type; the name of the
+  module's own unit is left out, so "no text of `<no unit>`" and "no text of
+  `<primary>`" are one finding. A gained finding refuses the whole plan.
+- A finding that the migrated module no longer has refuses the plan too,
+  unless the retired layout explains it. Three explanations are accepted, each
+  only on a migrated module: the two findings that the layout causes ("Plural
+  corpus source paths are not supported" and "Rule source locator required");
+  a finding that names the missing unit of a module whose plural list is
+  removed; a "Source verification value missing" finding on a module whose
+  `values` are removed. Any other finding that goes is a validator result that
+  the one primary changed (a check that its text now satisfies or exempts)
+  and needs the same reviewed decision as a gained one. The command prints
+  each accepted one with its explanation in `validator_finding_changes`. The
+  field is `null` for a dry run and for a plan before v3, which are not
+  compared. The compile result and the executed companion tests are not part
+  of the comparison: it runs no engine, no oracle and no model. A replay does
+  not repeat it.
 - The guard compares the release in `corpus_binding` (name and content
   digest) with the corpus release that the receipt's own base commit pins in
   `.axiom/toolchain.toml`.

@@ -15,11 +15,15 @@ from axiom_encode.retired_source_metadata import (
     PLURAL_HISTORY_RATIONALE,
     PLURAL_HISTORY_STATUS,
     RECEIPT_SCHEMA_V3,
+    RETIRED_LAYOUT_FINDINGS,
     RetiredSourceMetadataError,
     bind_primaries_to_corpus,
     build_migration,
+    finding_changes,
+    finding_identity,
     load_plan_bytes,
     require_corpus_binding,
+    require_no_new_finding,
     require_no_new_numeric_finding,
     require_values_match_parameters,
     rewrite_source_metadata,
@@ -585,6 +589,62 @@ def test_the_rules_of_a_module_name_the_units_they_cite():
     assert rule_cited_paths(payload) == (FIRST,)
 
 
+def test_only_a_proof_atom_source_makes_a_unit_a_cited_unit():
+    """A ``corpus_citation_path`` key in a note is no proof binding.
+
+    The kept case of confirm round 2: the list names the statute first and the
+    regulation second, the one proof atom cites the regulation, and a rule's
+    ``notes`` name the statute. The statute must not become the primary.
+    """
+
+    rules = (
+        "rules:\n  - name: cited_rule\n    kind: derived\n"
+        f"    notes:\n      corpus_citation_path: {SECOND}\n"
+        "    metadata:\n      proof:\n        atoms:\n          - source:\n"
+        f"              corpus_citation_path: {FIRST}\n"
+    )
+    before = _module(_plural(SECOND, FIRST), rules=rules)
+    assert rule_cited_paths(yaml.safe_load(before)) == (FIRST,)
+    with pytest.raises(RetiredSourceMetadataError, match="needs a reviewed decision"):
+        rewrite_source_metadata(before, plan_schema=PLAN_SCHEMA_V3)
+    # With the regulation listed first the same module is admitted, and the
+    # receipt names the one unit that a proof atom cites.
+    admitted = _module(_plural(FIRST, SECOND), rules=rules)
+    rewrite = rewrite_source_metadata(admitted, plan_schema=PLAN_SCHEMA_V3)
+    assert rewrite.corpus_citation_path == FIRST
+    assert rewrite.rule_cited_paths == (FIRST,)
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "    source:\n      corpus_citation_path: PATH\n",
+        "    metadata:\n      corpus_citation_path: PATH\n",
+        "    metadata:\n      proof:\n        corpus_citation_path: PATH\n",
+        "    metadata:\n      proof:\n        atoms:\n"
+        "          - corpus_citation_path: PATH\n",
+        "    metadata:\n      proof:\n        atoms:\n          - import:\n"
+        "              corpus_citation_path: PATH\n",
+    ],
+    ids=["rule-source", "metadata", "proof", "atom", "atom-import"],
+)
+def test_a_citation_key_outside_an_atom_source_is_not_counted(place):
+    rules = "rules:\n  - name: other\n    kind: derived\n" + place.replace(
+        "PATH", SECOND
+    )
+    assert rule_cited_paths(yaml.safe_load(_module(_plural(FIRST), rules=rules))) == ()
+
+
+def test_a_rule_level_proof_counts_when_the_rule_has_no_metadata_proof():
+    rules = (
+        "rules:\n  - name: other\n    kind: derived\n    proof:\n      atoms:\n"
+        f"        - source:\n            corpus_citation_path: {SECOND}\n"
+    )
+    assert rule_cited_paths(yaml.safe_load(_module(_plural(FIRST), rules=rules))) == (
+        SECOND,
+    )
+
+
 @pytest.mark.parametrize(
     "rules",
     ["rules: []\n", CITES_FIRST.replace(FIRST, SECOND)],
@@ -968,3 +1028,285 @@ def test_a_module_without_a_promoted_primary_is_not_checked():
     require_no_new_numeric_finding(
         _v3_migration(before), base_files={PRIMARY: before}, source_text=never
     )
+
+
+# ---- no changed module may gain or lose a validator finding unseen ----
+
+IMPORTER = "us/statutes/26/importer.yaml"
+PLURAL_FINDING, LOCATOR_FINDING = RETIRED_LAYOUT_FINDINGS
+
+
+def _untyped(message: str, mode: str = "blocking") -> dict:
+    return {
+        "mode": mode,
+        "check": None,
+        "subject": {},
+        "expected": None,
+        "message": message,
+    }
+
+
+def _typed(check: str, *, rule: str, expected: str, message: str, **subject) -> dict:
+    return {
+        "mode": "blocking",
+        "check": check,
+        "subject": {"rule": rule, **subject},
+        "expected": expected,
+        "message": message,
+    }
+
+
+LIMITATION = _untyped(
+    "Source limitation not applied: `credit_amount` is a final amount-style output."
+)
+KEPT = _typed(
+    "proof:source/unresolved",
+    rule="cited_rule",
+    expected="a unit of the release",
+    message="Rule `cited_rule` cites a unit that the release does not hold.",
+)
+RETIRED = [_untyped(PLURAL_FINDING), _untyped(LOCATOR_FINDING)]
+
+
+def _with_importer():
+    """A plural module and one importer whose pin the cascade rewrites."""
+
+    import hashlib
+
+    before = _module(_plural(FIRST, SECOND))
+    importer = (
+        "format: rulespec/v1\nimports:\n  - us:statutes/26/example#amount\n"
+        "rules:\n  - name: result\n    metadata:\n      proof:\n        atoms:\n"
+        "          - kind: import\n            import:\n"
+        "              target: us:statutes/26/example#amount\n"
+        f"              hash: sha256:{hashlib.sha256(before).hexdigest()}\n"
+    ).encode()
+    plan = load_plan_bytes(
+        json.dumps(
+            {
+                "schema_version": PLAN_SCHEMA_V3,
+                "base_commit": BASE,
+                "modules": [PRIMARY],
+            }
+        ).encode()
+    )
+    migration = build_migration(
+        plan, base_tree=TREE, base_files={PRIMARY: before, IMPORTER: importer}
+    )
+    assert sorted(item.path.as_posix() for item in migration.files) == [
+        PRIMARY,
+        IMPORTER,
+    ]
+    return migration
+
+
+def _compare(table: dict, migration=None):
+    """Run the check with the findings of ``table[(path, side)]``."""
+
+    calls = []
+
+    def findings(path, side):
+        calls.append((path, side))
+        return table.get((path, side), [])
+
+    report = require_no_new_finding(migration or _with_importer(), findings=findings)
+    return report, calls
+
+
+def test_every_changed_file_is_compared_on_both_trees():
+    report, calls = _compare(
+        {(PRIMARY, "before"): [KEPT, *RETIRED], (PRIMARY, "after"): [KEPT]}
+    )
+    assert calls == [
+        (PRIMARY, "before"),
+        (PRIMARY, "after"),
+        (IMPORTER, "before"),
+        (IMPORTER, "after"),
+    ]
+    assert [
+        (item["path"], item["findings_before"], item["findings_after"])
+        for item in report
+    ] == [
+        (PRIMARY, 3, 1),
+        (IMPORTER, 0, 0),
+    ]
+    # The two findings of the retired layout go, and the report names both.
+    assert [
+        (item["message"], item["reason"]) for item in report[0]["removed_findings"]
+    ] == [(PLURAL_FINDING, "retired-layout"), (LOCATOR_FINDING, "retired-layout")]
+    assert report[1]["removed_findings"] == []
+
+
+def test_a_gained_source_text_finding_that_is_not_numeric_refuses_the_plan():
+    """The known-bad case: a check reads the primary's text and now speaks."""
+
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        _compare(
+            {
+                (PRIMARY, "before"): [KEPT, *RETIRED],
+                (PRIMARY, "after"): [KEPT, LIMITATION],
+            }
+        )
+    message = str(refusal.value)
+    assert message.startswith(PRIMARY + ": the migration changes")
+    assert "1 gained, 0 gone" in message and "checks: untyped" in message
+    assert "Source limitation not applied" in message
+    assert "needs a reviewed decision" in message
+
+
+def test_a_gained_finding_of_an_importer_refuses_the_plan():
+    with pytest.raises(RetiredSourceMetadataError, match="^" + IMPORTER + ": "):
+        _compare({(IMPORTER, "after"): [LIMITATION]})
+
+
+@pytest.mark.parametrize("mode", ["advisory", "report"])
+def test_a_gained_advisory_or_report_finding_refuses_the_plan(mode):
+    gained = {**KEPT, "mode": mode, "subject": {"rule": "another_rule"}}
+    with pytest.raises(RetiredSourceMetadataError, match="1 gained"):
+        _compare({(PRIMARY, "before"): [KEPT], (PRIMARY, "after"): [KEPT, gained]})
+
+
+def test_a_second_finding_with_one_identity_is_a_gained_finding():
+    with pytest.raises(RetiredSourceMetadataError, match="1 gained"):
+        _compare({(PRIMARY, "before"): [KEPT], (PRIMARY, "after"): [KEPT, KEPT]})
+    _compare({(PRIMARY, "before"): [KEPT, KEPT], (PRIMARY, "after"): [KEPT, KEPT]})
+
+
+def test_a_finding_that_goes_and_is_not_of_the_retired_layout_refuses_the_plan():
+    """A number that only the primary's text grounds is a changed result."""
+
+    with pytest.raises(RetiredSourceMetadataError) as refusal:
+        _compare({(PRIMARY, "before"): [KEPT, LIMITATION], (PRIMARY, "after"): [KEPT]})
+    assert "0 gained, 1 gone that the retired layout does not explain" in str(
+        refusal.value
+    )
+
+
+@pytest.mark.parametrize("message", RETIRED_LAYOUT_FINDINGS)
+def test_a_retired_layout_finding_may_go_only_on_a_primary(message):
+    _compare({(PRIMARY, "before"): [_untyped(message)]})
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare({(IMPORTER, "before"): [_untyped(message)]})
+    # The exception is the exact untyped text, not a text that contains it.
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare({(PRIMARY, "before"): [_untyped(message + " More.")]})
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare(
+            {
+                (PRIMARY, "before"): [
+                    _typed("some:check", rule="r", expected="e", message=message)
+                ]
+            }
+        )
+
+
+NO_UNIT = {
+    **KEPT,
+    "mode": "report",
+    "expected": "verbatim excerpt of the module unit",
+    "message": "Rule `cited_rule` quotes no text of `<no unit>`: 1 excerpt(s) "
+    "cite another unit.",
+}
+VALUE_MISSING = _untyped(
+    f"Source verification value missing: `{FIRST}` does not contain `rate` = 0.2."
+)
+
+
+def test_a_finding_about_the_missing_unit_may_go_with_the_plural_list():
+    """The excerpt of the rule cites the primary, so the finding is answered."""
+
+    report, _ = _compare(
+        {(PRIMARY, "before"): [NO_UNIT, KEPT], (PRIMARY, "after"): [KEPT]}
+    )
+    assert [
+        (item["check"], item["reason"]) for item in report[0]["removed_findings"]
+    ] == [("report:proof:source/unresolved", "no-module-unit")]
+    # Not on an importer, and not on a module that keeps its one citation.
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare({(IMPORTER, "before"): [NO_UNIT]})
+    values_only = _v3_migration(_module(_rate_only("0.2"), rules=RULES))
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare({(PRIMARY, "before"): [NO_UNIT]}, values_only)
+
+
+def test_a_values_finding_may_go_only_with_the_values_of_the_module():
+    values_only = _v3_migration(_module(_rate_only("0.2"), rules=RULES))
+    report, _ = _compare({(PRIMARY, "before"): [VALUE_MISSING]}, values_only)
+    assert [item["reason"] for item in report[0]["removed_findings"]] == [
+        "removed-values"
+    ]
+    # A module that removes no ``values`` cannot lose such a finding.
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare({(PRIMARY, "before"): [VALUE_MISSING]})
+    # Another finding of the same check family is not explained.
+    other = _untyped("Source verification source missing: `x` was not found.")
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare({(PRIMARY, "before"): [other]}, values_only)
+    with pytest.raises(RetiredSourceMetadataError, match="1 gone"):
+        _compare(
+            {(PRIMARY, "before"): [{**VALUE_MISSING, "check": "some:check"}]},
+            values_only,
+        )
+
+
+def test_a_failed_run_is_a_refusal_and_never_an_empty_list():
+    def findings(path, side):
+        if side == "after":
+            raise RuntimeError("static CI stage did not run its checks")
+        return []
+
+    with pytest.raises(
+        RetiredSourceMetadataError, match="cannot compare validator findings"
+    ):
+        require_no_new_finding(_with_importer(), findings=findings)
+
+
+def test_a_typed_finding_is_identified_by_check_subject_and_expected():
+    base = finding_identity(KEPT)
+    assert base[0] == "proof:source/unresolved" and len(base[1]) == 16
+    assert finding_identity({**KEPT, "message": "Other words."}) == base
+    assert finding_identity({**KEPT, "subject": {"rule": "another"}}) != base
+    assert finding_identity({**KEPT, "expected": "another"}) != base
+    assert finding_identity({**KEPT, "check": "proof:other"}) != base
+    assert finding_identity({**KEPT, "mode": "report"}) == (
+        "report:proof:source/unresolved",
+        base[1],
+    )
+    untyped = finding_identity(LIMITATION)
+    assert untyped[0] == "untyped"
+    assert finding_identity(_untyped("Another message.")) != untyped
+
+
+def test_the_name_of_the_module_unit_is_no_part_of_a_finding():
+    """One finding names no unit on the base and the primary after."""
+
+    def excerpt(unit, citation=None):
+        return _typed(
+            "proof:source-evidence/excerpt-required",
+            rule="cited_rule",
+            expected=f"verbatim excerpt of {unit}",
+            message=f"Rule `cited_rule` quotes no text of `{unit}`.",
+            **({"citation": citation} if citation else {}),
+        )
+
+    before, after = excerpt("the module unit"), excerpt(FIRST, FIRST)
+    assert finding_changes([before], [after], module_unit=FIRST) == ([], [])
+    # Without the primary, and with another unit, the two are not one finding.
+    gained, removed = finding_changes([before], [after])
+    assert len(gained) == len(removed) == 1
+    other = excerpt(SECOND, SECOND)
+    gained, removed = finding_changes([before], [other], module_unit=FIRST)
+    assert [item["check"] for item in gained] == [
+        "proof:source-evidence/excerpt-required"
+    ]
+    assert len(removed) == 1
+    # An untyped message that names the missing unit is matched the same way.
+    assert finding_changes(
+        [_untyped("No text of `<no unit>` is quoted.")],
+        [_untyped(f"No text of `{FIRST}` is quoted.")],
+        module_unit=FIRST,
+    ) == ([], [])
+    # The command gives the check the primary of the receipt.
+    _compare({(PRIMARY, "before"): [before], (PRIMARY, "after"): [after]})
+    with pytest.raises(RetiredSourceMetadataError, match="1 gained, 1 gone"):
+        _compare({(IMPORTER, "before"): [before], (IMPORTER, "after"): [after]})

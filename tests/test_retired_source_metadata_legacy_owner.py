@@ -19,12 +19,16 @@ import pytest
 
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_pin_cascade as pin_cascade
+from axiom_encode.checks import ValidationIssue
 from axiom_encode.harness.evals import resolve_corpus_source_unit
+from axiom_encode.owner_checks import LEGACY_V1_OWNER_SHAPE_CHECK
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA,
     PLAN_SCHEMA_V2,
     PLAN_SCHEMA_V3,
     RECEIPT_SCHEMA_V3,
+    RetiredSourceMetadataError,
+    legacy_owner_manifest_issues,
 )
 from tests.test_cli import TestGuardGenerated as _GuardFixtures
 from tests.test_cli import _bind_test_corpus_release
@@ -849,7 +853,10 @@ def plural_checkout(tmp_path, monkeypatch, first: str, **options):
         citation_block=(
             f"    corpus_citation_paths:\n      - {first}\n      - us/statute/26/2\n"
         ),
-        rules=RULES
+        # A rate that needs no grounding: the corpus text of the fixture states
+        # no number, and the signed path refuses a migration that changes the
+        # module's validator findings.
+        rules=RULES.replace("formula: '0.20'", "formula: '0'")
         + "    metadata:\n      proof:\n        atoms:\n          - source:\n"
         f"              corpus_citation_path: {first}\n",
         **options,
@@ -1011,3 +1018,98 @@ def test_an_owner_state_that_changes_between_plan_and_install_is_refused(
     checkout.args.dry_run = False
     with pytest.raises(SystemExit, match="base_commit does not match RuleSpec HEAD"):
         cli.cmd_migrate_retired_source_metadata(checkout.args)
+
+
+# ---- the v1 owner shape check keeps its check id up to the guard output ----
+
+LEGACY_SHAPE_CHECK = "guard:owner/legacy-v1-shape"
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        (b'{"schema_version": 1, "schema_version": 2}', "is not strict JSON"),
+        (b"\xff", "is not strict JSON"),
+        (b"[]", "is not a JSON object"),
+        (b"{}", "is not schema v1"),
+    ],
+)
+def test_every_v1_owner_shape_issue_is_typed_with_its_check(raw, message):
+    """No shape message is a bare string, the two early returns included."""
+
+    payload, issues = legacy_owner_manifest_issues(raw, expected_files=None)
+    assert payload is None and message in issues[0]
+    assert [type(issue) for issue in issues] == [ValidationIssue] * len(issues)
+    assert {issue.check for issue in issues} == {LEGACY_SHAPE_CHECK}
+    assert issues[0].definition() is LEGACY_V1_OWNER_SHAPE_CHECK
+
+
+def test_a_refusal_carries_only_the_typed_issues_of_its_check():
+    typed = ValidationIssue("shape", check=LEGACY_V1_OWNER_SHAPE_CHECK)
+    error = RetiredSourceMetadataError("refused: shape", issues=["plain", typed])
+    assert str(error) == "refused: shape" and error.issues == (typed,)
+    assert RetiredSourceMetadataError("refused").issues == ()
+    message = "owner.json retired source metadata replay failed: refused: shape"
+    issue = cli._retired_source_metadata_refusal_issue(message, error)
+    assert type(issue) is ValidationIssue and issue == message
+    assert issue.check == LEGACY_SHAPE_CHECK
+    # A refusal that wraps a typed one keeps the check; a plain one has none.
+    try:
+        raise RuntimeError("outer") from error
+    except RuntimeError as outer:
+        assert (
+            cli._retired_source_metadata_refusal_issue("outer", outer).check
+            == LEGACY_SHAPE_CHECK
+        )
+    plain = cli._retired_source_metadata_refusal_issue("m", ValueError("x"))
+    assert type(plain) is str and plain == "m"
+
+
+@pytest.mark.parametrize(
+    ("build", "message"),
+    [
+        ({"primary_owner": "legacy_no_tool"}, "names no tool"),
+        ({"old_layout": ("historical-root-v5-label",)}, "is not schema v1"),
+    ],
+    ids=["legacy-owner", "old-layout-owner"],
+)
+def test_the_guard_output_names_the_v1_owner_shape_check(
+    tmp_path, monkeypatch, capsys, build, message
+):
+    """A landed migration over a v1 owner of the wrong shape, at the guard.
+
+    The command refuses such an owner, so the shape check is switched off for
+    the install only. The guard then replays the receipt against the base
+    owner and must report the refusal as a typed issue of the declared check.
+    """
+
+    checkout = build_checkout(tmp_path, monkeypatch, **build)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            cli,
+            "retired_source_metadata_legacy_owner_issues",
+            lambda raw, *, expected_files: (json.loads(raw), []),
+        )
+        report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    issues = guard(checkout, changed(report))
+    typed = [issue for issue in issues if getattr(issue, "check", None)]
+    shaped = [issue for issue in typed if issue.check == LEGACY_SHAPE_CHECK]
+    assert shaped, issues
+    assert all(type(issue) is ValidationIssue for issue in shaped)
+    assert all(message in issue for issue in shaped)
+    assert any("retired source metadata" in issue for issue in shaped)
+    # The manifest replay of the guard reports the same refusal, typed too.
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    manifest_label = owner_path(PRIMARY).as_posix()
+    replayed = cli._retired_source_metadata_manifest_issues(
+        json.loads((checkout.repo / manifest_label).read_bytes()),
+        repo_path=checkout.repo,
+        manifest_label=manifest_label,
+    )
+    assert [type(issue) for issue in replayed] == [ValidationIssue]
+    assert replayed[0].check == LEGACY_SHAPE_CHECK
+    assert "replay failed" in replayed[0] and message in replayed[0]
+    # The guard's own document keeps the check id of each of them.
+    records = cli.typed_issue_document([("guard-generated", shaped)])
+    assert LEGACY_SHAPE_CHECK in json.dumps(records)
