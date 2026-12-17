@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import datetime
 import hashlib
 import inspect
 
@@ -321,6 +322,10 @@ def _entry_points():
             ignored_at_position=x,
         ),
         "record_issues": lambda: content.record_issues(x),
+        "deleted_file_waiver_operations": lambda: (
+            content.deleted_file_waiver_operations(x, x)
+        ),
+        "waiver_postimage_issues": lambda: content.waiver_postimage_issues(x, x, x),
         "record_change_set_issues": lambda: content.record_change_set_issues(x, x),
         "verify_split_candidate": lambda: content.verify_split_candidate(x, fetch=x),
     }
@@ -2234,3 +2239,145 @@ def test_jurisdictions_list_that_aliases_a_scope_list_is_refused(on):
     _repoint_refused(
         raw, "two program scopes share one list", path=PROGRAM, kind="program"
     )
+
+
+# --- Waivers of deleted files -----------------------------------------------------------
+
+CHECK_SPLIT_WAIVER = content.CHECK_SPLIT_WAIVER
+FP_OLD = "sha256:" + "b7" * 32
+FP_OTHER = "sha256:" + "c1" * 32
+OTHER = "us/regulations/7-cfr/273/7.yaml"
+# The ledger refuses an expiry more than 90 days ahead.
+EXPIRES = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+
+
+def ledger(entries: dict) -> bytes:
+    """``{path: {"active": fingerprint, "pending": fingerprint}}`` as ledger bytes."""
+    lines = ["validate_failures:"]
+    for path in sorted(entries):
+        lines.append(f'  "{path}":')
+        for state in ("active", "pending"):
+            if state in entries[path]:
+                lines += [
+                    f"    {state}:",
+                    f'      fingerprint: "{entries[path][state]}"',
+                    '      owner: "@owner"',
+                    '      issue: "https://github.com/TheAxiomFoundation/rulespec-us/issues/1"',
+                    f'      expires: "{EXPIRES}"',
+                ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+BASE_LEDGER = ledger({OLD: {"active": FP_OLD}, OTHER: {"active": FP_OTHER}})
+POST_LEDGER = ledger({OTHER: {"active": FP_OTHER}})
+
+
+def test_deleted_module_with_a_waiver_gets_one_retire_operation(on):
+    record = admit()
+    assert content.deleted_file_waiver_operations(record, BASE_LEDGER) == [
+        {
+            "base_fingerprint": FP_OLD,
+            "base_outcome": None,
+            "operation": "retire",
+            "path": OLD,
+            "post_fingerprint": None,
+            "post_outcome": None,
+            "removed_findings": [],
+        }
+    ]
+    assert content.waiver_postimage_issues(record, BASE_LEDGER, POST_LEDGER) == []
+
+
+def test_deleted_module_with_no_waiver_needs_no_operation(on):
+    record = admit()
+    assert content.deleted_file_waiver_operations(record, POST_LEDGER) == []
+    assert content.waiver_postimage_issues(record, POST_LEDGER, POST_LEDGER) == []
+
+
+def test_expired_waiver_of_a_deleted_module_is_still_retired(on):
+    expired = BASE_LEDGER.replace(EXPIRES.encode(), b"2001-01-01")
+    assert expired != BASE_LEDGER
+    operations = content.deleted_file_waiver_operations(admit(), expired)
+    assert [item["path"] for item in operations] == [OLD]
+
+
+WAIVER_BAD = {
+    "entry-stays": (BASE_LEDGER, BASE_LEDGER, OLD, "its waiver entry stays"),
+    "entry-stays-with-another-fingerprint": (
+        BASE_LEDGER,
+        ledger({OLD: {"active": FP_OTHER}, OTHER: {"active": FP_OTHER}}),
+        OLD,
+        "its waiver entry stays",
+    ),
+    "new-module-waived": (
+        BASE_LEDGER,
+        ledger({A: {"active": FP_OLD}, OTHER: {"active": FP_OTHER}}),
+        A,
+        "a new module must pass",
+    ),
+    "waiver-added": (
+        BASE_LEDGER,
+        ledger(
+            {OTHER: {"active": FP_OTHER}, "us/statutes/7/2014.yaml": {"active": FP_OLD}}
+        ),
+        "us/statutes/7/2014.yaml",
+        "a split adds no waiver",
+    ),
+    "pending-record": (
+        ledger({OLD: {"active": FP_OLD, "pending": FP_OTHER}}),
+        ledger({}),
+        OLD,
+        "has a pending record",
+    ),
+    "pending-only": (
+        ledger({OLD: {"pending": FP_OTHER}}),
+        ledger({}),
+        OLD,
+        "has no active record",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(WAIVER_BAD))
+def test_ledger_that_does_not_retire_the_deleted_module_is_refused(on, name):
+    base, post, module_path, match = WAIVER_BAD[name]
+    issues = content.waiver_postimage_issues(admit(), base, post)
+    assert [issue.check for issue in issues] == [CHECK_SPLIT_WAIVER.id]
+    assert match in str(issues[0]) and issues[0].subject.module == module_path
+
+
+@pytest.mark.parametrize("name", ["pending-record", "pending-only"])
+def test_retire_is_not_built_for_an_entry_with_a_pending_record(on, name):
+    with pytest.raises(SplitContentError, match="retire removes only") as caught:
+        content.deleted_file_waiver_operations(admit(), WAIVER_BAD[name][0])
+    typed(caught.value, CHECK_SPLIT_WAIVER)
+
+
+def test_ledger_that_cannot_be_read_is_a_typed_refusal(on):
+    record = admit()
+    companion_waived = ledger({companion(C6): {"active": FP_OLD}})
+    for raw in (
+        b"validate_failures: [\n",
+        b"other: {}\n",
+        b"\xff",
+        companion_waived,
+        "text",
+        None,
+    ):
+        with pytest.raises(SplitContentError):
+            content.deleted_file_waiver_operations(record, raw)
+        issues = content.waiver_postimage_issues(record, BASE_LEDGER, raw)
+        assert len(issues) == 1 and issues[0].check in {
+            CHECK_SPLIT_WAIVER.id,
+            CHECK_SPLIT_ADMISSION.id,
+        }
+
+
+def test_waiver_rules_refuse_a_record_that_is_not_valid(on):
+    record = admit()
+    record["removed"] = [OLD]
+    with pytest.raises(SplitContentError) as caught:
+        content.deleted_file_waiver_operations(record, BASE_LEDGER)
+    typed(caught.value, CHECK_SPLIT_RECORD)
+    with pytest.raises(SplitContentError):
+        content.waiver_postimage_issues(record, BASE_LEDGER, POST_LEDGER)

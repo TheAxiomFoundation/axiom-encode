@@ -520,6 +520,20 @@ Everything is derived from bytes. The candidate declares nothing.
   leaves it `null`; a record that carries one is refused.
   `record_change_set_issues` refuses a change set with a deletion, an
   addition or a modification that the record does not name.
+- **Waivers of deleted files**
+  (`manifest:reviewed-replacement/split-waiver-retire`). A split deletes the
+  replaced module, so an entry of `known-validation-gaps.yaml` for a deleted
+  file must go in the same landing. `deleted_file_waiver_operations` builds,
+  from the record and the protected base ledger, one `retire` operation per
+  waived deleted file, in the shape of the migration lane's waiver
+  transition; that lane's rule applies unchanged (an active record that the
+  operation binds by its fingerprint, and no pending record). Only `retire`
+  is built: it removes a waiver and can never add or widen one. An entry
+  with a pending record refuses; the owner withdraws it on the protected
+  base first. `waiver_postimage_issues` refuses a ledger after the landing
+  in which an entry stays for a deleted file, a new module has an entry, or an entry exists that the protected base does not have.
+  The candidate does not edit the ledger (the split scope refuses that): the
+  signing run computes the ledger after the landing.
 - **Live reads** (`manifest:reviewed-replacement/split-admission`).
   `verify_split_candidate` reads the pull request identity, base, ancestry
   and branch tip as `verify_replacement_candidate` does, then the blobs of

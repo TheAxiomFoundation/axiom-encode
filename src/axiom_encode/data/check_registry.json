@@ -1646,6 +1646,18 @@
       "why": "A split deletes signed rules from main and lands their replacements under one signature. What moves where must follow from the bytes, so that no rule is lost, doubled or re-pointed by a claim of the candidate."
     },
     {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Compute the ledger after the landing from the protected base ledger and the retire operations. Withdraw a pending record of the replaced module on the protected base first.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/split-waiver-retire",
+      "requires": "The waiver entry of each file that the split deletes is retired in the same landing: it has an active record and no pending record on the protected base, and the ledger after the landing has no entry for a deleted file, no entry for a new module and no entry that the protected base does not have.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_split_content.py:deleted_file_waiver_operations",
+      "title": "A waiver of a module that a split deletes is not retired",
+      "why": "A split deletes the replaced module, so its waiver entry would name a file that is gone. Retiring removes a waiver. A landing must never add one or carry one over to a new module."
+    },
+    {
       "category": "producer-guidance:manifest-binding",
       "cause": "encoder_output",
       "fix": "Inspect the cited manifest and guidance context; regenerate against the reviewed immutable producer and authenticated source after correcting the mismatch.",

@@ -150,6 +150,31 @@ CHECK_SPLIT_RECORD = declare_check(
     site=_SITE + ":record_issues",
 )
 
+CHECK_SPLIT_WAIVER = declare_check(
+    "manifest:reviewed-replacement/split-waiver-retire",
+    title="A waiver of a module that a split deletes is not retired",
+    requires=(
+        "The waiver entry of each file that the split deletes is retired in "
+        "the same landing: it has an active record and no pending record on "
+        "the protected base, and the ledger after the landing has no entry "
+        "for a deleted file, no entry for a new module and no entry that the "
+        "protected base does not have."
+    ),
+    why=(
+        "A split deletes the replaced module, so its waiver entry would name "
+        "a file that is gone. Retiring removes a waiver. A landing must never "
+        "add one or carry one over to a new module."
+    ),
+    fix=(
+        "Compute the ledger after the landing from the protected base ledger "
+        "and the retire operations. Withdraw a pending record of the replaced "
+        "module on the protected base first."
+    ),
+    cause="encoder_output",
+    gate="manifest",
+    site=_SITE + ":deleted_file_waiver_operations",
+)
+
 
 class SplitContentError(ValueError):
     """The content is not one admissible split. Carries typed issues."""
@@ -1814,6 +1839,138 @@ def record_change_set_issues(
                 f"the change set shows {state!s}",
                 module=path,
             )
+        )
+    return issues
+
+
+# --- Waivers of deleted files ---------------------------------------------------
+
+
+def _waiver_set(raw: object, label: str):
+    from .validation_waivers import (
+        ValidationWaiverError,
+        load_validation_waivers_bytes,
+    )
+
+    try:
+        # A retire removes authority, so an expired record does not stop it,
+        # and the paths are those of two trees: neither is required here.
+        return load_validation_waivers_bytes(
+            raw, source=label, allow_expired=True, require_paths=False
+        )
+    except ValidationWaiverError as exc:
+        raise SplitContentError(
+            [_split_content_issue(CHECK_SPLIT_WAIVER, f"{label}: {exc}")]
+        ) from exc
+
+
+def _require_valid_record(record: object) -> None:
+    issues = _record_issues(record)
+    if issues:
+        raise SplitContentError(issues)
+
+
+@_typed_arguments
+def deleted_file_waiver_operations(
+    record: Mapping, base_ledger_raw: bytes
+) -> list[dict]:
+    """The ``retire`` operation for each deleted file that the ledger waives.
+
+    For the signing run. A split deletes the replaced module, so an entry of
+    the waiver ledger for it must go in the same landing. The operation has
+    the shape of a waiver transition operation of the migration lane
+    (``retire``: the base fingerprint is the protected base's active record,
+    no post fingerprint, no outcomes), and that lane's rule applies
+    unchanged: the entry has an active record and no pending record. Only
+    ``retire`` is built here: it removes a waiver and can never add or widen
+    one. An entry with a pending record refuses; the owner withdraws it on
+    the protected base first.
+    """
+    _require_enabled()
+    _require_valid_record(record)
+    base = _waiver_set(base_ledger_raw, "protected base ledger")
+    operations: list[dict] = []
+    issues: list[ValidationIssue] = []
+    for path in record["removed"]:
+        entry = base.entries.get(path)
+        if entry is None:
+            continue
+        if entry.active is None or entry.pending is not None:
+            issues.append(
+                _split_content_issue(
+                    CHECK_SPLIT_WAIVER,
+                    f"{path} is deleted by the split and its waiver entry has "
+                    + (
+                        "no active record"
+                        if entry.active is None
+                        else "a pending record"
+                    )
+                    + "; retire removes only an entry with an active record and "
+                    "no pending record",
+                    module=path,
+                )
+            )
+            continue
+        operations.append(
+            {
+                "base_fingerprint": entry.active.fingerprint,
+                "base_outcome": None,
+                "operation": "retire",
+                "path": path,
+                "post_fingerprint": None,
+                "post_outcome": None,
+                "removed_findings": [],
+            }
+        )
+    if issues:
+        raise SplitContentError(issues)
+    return operations
+
+
+@_typed_arguments
+def waiver_postimage_issues(
+    record: Mapping, base_ledger_raw: bytes, post_ledger_raw: bytes
+) -> list[ValidationIssue]:
+    """The ledger after the landing against the split, as issues.
+
+    Refuses an entry that stays for a deleted file, an entry for a new module
+    (the ledger itself refuses a companion path), an entry that the protected base does not have, and a
+    record of a deleted file that ``retire`` cannot remove. An entry of
+    another file that changes or goes is the migration lane's transition
+    (``reduce``, ``retire``, ``consume``) and is not judged here.
+    """
+    _require_enabled()
+    _require_valid_record(record)
+    try:
+        deleted_file_waiver_operations(record, base_ledger_raw)
+    except SplitContentError as exc:
+        if any(issue.check != CHECK_SPLIT_WAIVER.id for issue in exc.issues):
+            raise
+        return list(exc.issues)
+    base = _waiver_set(base_ledger_raw, "protected base ledger")
+    try:
+        post = _waiver_set(post_ledger_raw, "ledger after the landing")
+    except SplitContentError as exc:
+        return list(exc.issues)
+    added = {item["path"] for item in record["added"]}
+    issues: list[ValidationIssue] = []
+    for path in sorted(post.entries):
+        if path in record["removed"]:
+            reason = "is deleted by the split and its waiver entry stays"
+        elif path in added:
+            reason = (
+                "is a new module of the split and has a waiver entry; a new "
+                "module must pass"
+            )
+        elif path not in base.entries:
+            reason = (
+                "has a waiver entry that the protected base does not have; a "
+                "split adds no waiver"
+            )
+        else:
+            continue
+        issues.append(
+            _split_content_issue(CHECK_SPLIT_WAIVER, f"{path} {reason}", module=path)
         )
     return issues
 

@@ -96,6 +96,7 @@
     "manifest:reviewed-replacement/split-repoint": "out_of_encoder",
     "manifest:reviewed-replacement/split-scope": "out_of_encoder",
     "manifest:reviewed-replacement/split-source-pin": "out_of_encoder",
+    "manifest:reviewed-replacement/split-waiver-retire": "out_of_encoder",
     "producer-guidance:manifest-binding": "out_of_encoder",
     "producer-guidance:primary-manifest": "out_of_encoder",
     "proof:operator-support/default-unstated": "stating_text",
