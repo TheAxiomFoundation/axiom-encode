@@ -1150,6 +1150,13 @@ BAD_DIFFERENCES = {
         "is not text of the source unit",
         CHECK_SPLIT_DECLARED_DIFFERENCE,
     ),
+    "span-ends-before-a-thousands-separator": (
+        NEW_2_END,
+        [difference(span="Household Size 1 $2")],
+        TEXTS,
+        "is not text of the source unit",
+        CHECK_SPLIT_DECLARED_DIFFERENCE,
+    ),
     "span-starts-inside-a-word": (
         NEW_2_END,
         [difference(span="ffective October 1, 2025")],
@@ -1260,3 +1267,106 @@ def test_text_that_yaml_1_2_reads_as_a_number_stays_text(on):
     raw = plan(cases=cases).companions[P2]
     assert b'"1e5"' in raw
     assert yaml.safe_load(raw)[1]["input"]["us:statutes/7/2014#input.elderly"] == "1e5"
+
+
+def _unasserted_limit(
+    new_formula,
+    *,
+    inputs=("size",),
+    p1_inputs=("size",),
+    old_formula="2152 + gross_step + net_step",
+    bonus=False,
+):
+    """The old limit is never asserted; page 2 states it with an end date."""
+    old = module(
+        rule("net_step", "459", kind="parameter", dtype="Money"),
+        rule("net_limit", "1305 + max(size - 1, 0) * net_step", **MONEY),
+        rule("gross_step", "757", kind="parameter", dtype="Money"),
+        rule("gross_limit", old_formula, **MONEY),
+    )
+    new_1 = module(
+        rule("net_step", "459", kind="parameter", dtype="Money"),
+        rule("net_limit", "1305 + max(size - 1, 0) * net_step", **MONEY),
+        inputs=p1_inputs,
+    )
+    new_2 = module(
+        rule("added_member", "757", kind="parameter", dtype="Money"),
+        rule("separate_limit", new_formula, until="2026-09-30", **MONEY),
+        *([rule("bonus", "5", kind="parameter", dtype="Money")] if bonus else []),
+        inputs=inputs,
+    )
+    cases = (
+        f"- name: one\n  input:\n    {T}#input.size: 1\n"
+        f"  output:\n    {T}#net_limit: 1305\n"
+    ).encode()
+    return {
+        "old": old,
+        "cases": cases,
+        "new": {P1: new_1, P2: new_2},
+        "pairs": with_differences(difference()),
+        "texts": TEXTS,
+    }
+
+
+def test_unasserted_pair_with_the_old_formula_over_successors_needs_no_case(on):
+    made = plan(**_unasserted_limit("2152 + added_member + net_step"))
+    assert made.witnesses == {"gross_limit": ("equal formula or values", ())}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        # A name that was a rule is an input of a new module now.
+        {
+            "new_formula": "2152 + added_member + net_step",
+            "inputs": ("size", "net_step"),
+        },
+        {
+            "new_formula": "2152 + added_member + net_step",
+            "p1_inputs": ("size", "added_member"),
+        },
+        # A name that was an input of the old module is a rule now.
+        {
+            "new_formula": "2152 + added_member + net_step + added_member",
+            "old_formula": "2152 + gross_step + net_step + added_member",
+        },
+        {
+            "new_formula": "2152 + added_member + net_step + bonus",
+            "old_formula": "2152 + gross_step + net_step + bonus",
+            "bonus": True,
+        },
+        # Not compared as text: a comment, a string literal, a path token.
+        {
+            "new_formula": "2152 + added_member + net_step # note",
+            "old_formula": "2152 + gross_step + net_step # note",
+        },
+        {
+            "new_formula": "2152 + added_member + net_step + len('x')",
+            "old_formula": "2152 + gross_step + net_step + len('x')",
+        },
+        {
+            "new_formula": "2152 + tables/added_member + net_step",
+            "old_formula": "2152 + tables/gross_step + net_step",
+        },
+    ],
+)
+def test_equal_text_that_may_read_another_thing_is_no_witness(on, arguments):
+    with pytest.raises(SplitContentError, match="has no witness") as caught:
+        plan(**_unasserted_limit(**arguments))
+    typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
+
+
+def test_pair_with_no_formula_and_no_values_has_no_definition_witness(on):
+    arguments = _unasserted_limit("2152 + added_member + net_step")
+
+    def strip(raw: bytes) -> bytes:
+        for name in (b"gross_step", b"added_member"):
+            raw = raw.replace(
+                b'        formula: "2152 + ' + name + b' + net_step"\n', b""
+            )
+        return raw
+
+    arguments["old"] = strip(arguments["old"])
+    arguments["new"] = {P1: arguments["new"][P1], P2: strip(arguments["new"][P2])}
+    with pytest.raises(SplitContentError, match="has no witness"):
+        plan(**arguments)

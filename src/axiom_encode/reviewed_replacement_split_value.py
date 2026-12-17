@@ -30,10 +30,12 @@ only when all of this holds:
    every translated case passes on the candidate tree, with the validation
    engine. One case that differs refuses.
 3. **Each declared pair has a witness**: a case asserts the old rule, or
-   the formula or the values of the new rule are those of the old rule (the
-   pair then exists for a declared difference of another key). A rule that
-   is only read by an asserted rule has no witness: a read can be dead. The
-   new name is not also an input of a new module. A pair that no case reaches on both sides has no evidence.
+   the new rule has the formula or the values of the old rule and each name
+   in the formula reads the same thing on both sides (such a pair needs no
+   case; a formula with a comment, a string literal or a path token is not
+   compared this way). A rule that is only read by an asserted rule has no
+   witness: a read can be dead. The new name is not also an input of a new
+   module.
 4. **The importers' tests give the same outcome** on the base tree and on
    the candidate tree, case by case, with no file error on either.
 
@@ -44,8 +46,8 @@ interface keys that differ, such as an added ``period``) and one of kind
 when the formulas differ only outside the old cases). Each names a reason
 and a source span. The rules must differ in exactly the declared keys: a
 second, undeclared difference refuses, and so does a declared key that does
-not differ. A key that one side does not have differs from a key with no
-value. The unit of a difference is one top-level key (``metadata`` whole;
+not differ. A version key that one side does not have differs from a key
+with no value. The unit of a difference is one top-level key (``metadata`` whole;
 its proof atoms are not interface). The span has at least 12 characters
 that are not spaces and must be text of the new module's source unit, from
 word boundary to word boundary (the caller passes the unit text; the
@@ -424,10 +426,38 @@ def _encodes(text: str) -> bool:
     return True
 
 
+def _word(char: str) -> bool:
+    return char.isalnum() or char == "_"
+
+
 def _in_text(span: str, text: str) -> bool:
     """``span`` is in ``text`` and does not start or end inside a word or a
-    number of the text."""
-    return re.search(r"(?<![^\W_])" + re.escape(span) + r"(?![^\W_])", text) is not None
+    number of the text (``1`` of ``1,305`` and of ``1.5`` is inside)."""
+    start = text.find(span)
+    while start != -1:
+        end = start + len(span)
+        left = text[max(start - 2, 0) : start]
+        right = text[end : end + 2]
+        inside = (
+            (_word(span[0]) and left[-1:] != "" and _word(left[-1]))
+            or (_word(span[-1]) and right[:1] != "" and _word(right[0]))
+            or (
+                span[0].isdigit()
+                and len(left) == 2
+                and left[1] in ".,"
+                and left[0].isdigit()
+            )
+            or (
+                span[-1].isdigit()
+                and len(right) == 2
+                and right[0] in ".,"
+                and right[1].isdigit()
+            )
+        )
+        if not inside:
+            return True
+        start = text.find(span, start + 1)
+    return False
 
 
 def _stated_differences(stated: object, label: str) -> dict[str, Mapping]:
@@ -539,6 +569,45 @@ def _body(rule: Mapping, names: Mapping[str, str]) -> str:
     )
 
 
+# A formula with a comment, a string literal or a path token is compared by
+# a case only: the name substitution is not the engine's lexer.
+_PLAIN_FORMULA: Final = re.compile(r"[^#'\"/\\]*")
+
+
+def _same_body(
+    old_rule: Mapping,
+    new_rule: Mapping,
+    back: Mapping[str, str],
+    successor: Mapping[str, tuple[str, str]],
+    stated: Collection[str],
+    new_inputs: Collection[str],
+) -> bool:
+    """The new rule has the formula or values of the old rule, and each name
+    that its formula reads is the same thing on both sides.
+
+    Equal text is not enough: a name that was a rule of the old module must
+    be read as its successor rule (not as an input of that name), and a name
+    that was no rule of the old module must not be a rule now.
+    """
+    version = new_rule["versions"][0]
+    body = {key: version[key] for key in version if key in _DEFINITION_KEYS}
+    if not body or _body(old_rule, {}) != _body(new_rule, back):
+        return False
+    formula = body.get("formula")
+    if formula is None:
+        return True
+    if not isinstance(formula, str) or _PLAIN_FORMULA.fullmatch(formula) is None:
+        return False
+    for name in content._IDENTIFIER.findall(formula):
+        before = back.get(name, name)
+        if before in successor:
+            if successor[before][1] != name or name in new_inputs:
+                return False
+        elif name in stated:
+            return False
+    return True
+
+
 @content._typed_arguments
 def value_plan(
     replaced: str,
@@ -551,8 +620,8 @@ def value_plan(
     """The move map with the declared pairs, and the translated cases.
 
     Refuses a pair that cannot be compared, a rule that is still lost with
-    the pairs, a case that cannot be translated, and a declared pair that no
-    case reaches. The result admits nothing: ``value_proof_record`` does,
+    the pairs, a case that cannot be translated, and a declared pair with no
+    witness. The result admits nothing: ``value_proof_record`` does,
     from the outcomes of the runs.
     """
     content._require_enabled()
@@ -641,6 +710,7 @@ def value_plan(
                     refuse("sets one input of a new module twice")
             item["output"] = by_module[path]
             translated.setdefault(path, []).append(item)
+    stated = {name for rules in new_rules.values() for name in rules}
     # A new name read in a formula stands for the old name it succeeds.
     back = {name: old for old, _path, name in move_map.rules if old != name}
     witnesses: dict[str, tuple[str, tuple[str, ...]]] = {}
@@ -650,9 +720,11 @@ def value_plan(
         if old in asserted:
             witnesses[old] = (WITNESS_DIRECT, tuple(asserted[old]))
             continue
-        if _body(old_rules[old], {}) == _body(new_rules[path][name], back):
-            # The formula or the values are the same text; the pair exists
-            # for a declared difference of another key. No case is needed.
+        if _same_body(
+            old_rules[old], new_rules[path][name], back, successor, stated, new_inputs
+        ):
+            # The formula or the values are the same text and each name
+            # reads the same thing. No case is needed.
             witnesses[old] = (WITNESS_DEFINITION, ())
             continue
         issues.append(

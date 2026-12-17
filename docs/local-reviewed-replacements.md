@@ -579,8 +579,9 @@ value:
   are read as the test executor reads them and do not change. Every case
   passes on the base tree and every translated case passes on the candidate
   tree, with the validation engine; each declared pair is asserted by a case,
-  or has the formula or the values of the old rule (a rule that is only read
-  by an asserted rule has no witness); and every test of an importer gives
+  or has the formula or the values of the old rule with each name read as
+  the same thing (a rule that is only read by an asserted rule has no
+  witness); and every test of an importer gives
   the same outcome on both trees, case by case, with no file error. One case
   that differs refuses. A case with relation tables or another key than
   `name`, `period`, `input`, `output` is not translated and refuses.
@@ -593,11 +594,12 @@ value:
   when the formulas differ only outside the old cases). Each names `keys`, a
   `reason` and a `source_span`. The rules must differ in exactly the declared
   keys: a second, undeclared difference refuses, and so does a declared key
-  that does not differ. A key that one side does not have differs from a
-  key with no value. The unit of a difference is one top-level key
+  that does not differ. A version key that one side does not have differs
+  from a key with no value. The unit of a difference is one top-level key
   (`metadata` whole). The span has at least 12 characters that are not
   spaces and is text of the new module's source unit, from word boundary to
-  word boundary; the caller passes that text and the record binds its
+  word boundary (it does not end inside a number such as `1,305`; text
+  without spaces between words does not match); the caller passes that text and the record binds its
   digest. The lane does not judge whether the span supports the difference;
   the reviewer does. The equal-values rule above still holds for every
   old case and every importer test, so a declared interface change that also
