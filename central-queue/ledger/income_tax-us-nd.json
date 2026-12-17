@@ -3,36 +3,34 @@
  "schema": "axiom-encode/central-queue/ledger/v2",
  "units": {
   "us-nd/statute/57/57-38-29.3": {
-   "attempts": 0,
-   "claimed_at": "2026-12-17T15:36:19Z",
+   "attempts": 1,
+   "category": "ci:embedded_source",
+   "closed_lease_id": "income_tax-us-nd:e4bb08e745684597959a27b55d65cfa3",
    "encoder_version": "0.2.2453",
-   "heartbeat_at": "2026-12-17T15:36:24Z",
-   "lease_expires_at": "2026-12-17T16:06:24Z",
-   "lease_id": "income_tax-us-nd:e4bb08e745684597959a27b55d65cfa3",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T153617Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T15:36:24Z"
+   "refused_versions": [
+    "0.2.2453"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-17T15:41:29Z"
   },
   "us-nd/statute/57/57-38-49": {
-   "attempts": 0,
-   "claimed_at": "2026-12-17T15:36:19Z",
+   "attempts": 1,
+   "category": "ci:complete-source-unit:numeric-recall/value-unnamed",
+   "closed_lease_id": "income_tax-us-nd:6cc9bb1189b44939ba8e6555a6ff516c",
    "encoder_version": "0.2.2453",
-   "heartbeat_at": "2026-12-17T15:36:24Z",
-   "lease_expires_at": "2026-12-17T16:06:24Z",
-   "lease_id": "income_tax-us-nd:6cc9bb1189b44939ba8e6555a6ff516c",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261217T153617Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-17T15:36:24Z"
+   "refused_versions": [
+    "0.2.2453"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-17T15:41:29Z"
   }
  }
 }
