@@ -3,12 +3,16 @@
   {
    "added_at": "2026-12-17T14:09:57Z",
    "added_by": "PavelMakarchuk",
+   "assigned_to": "hua7450",
    "id": "income_tax-us-nd",
    "jurisdiction": "us-nd",
    "note": "",
+   "one_attempt": true,
    "program": "income_tax",
    "rank": 1,
    "status": "active",
+   "status_at": "2026-12-17T14:10:12Z",
+   "status_by": "PavelMakarchuk",
    "unblock": ""
   }
  ],
