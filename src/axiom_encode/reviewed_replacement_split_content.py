@@ -635,6 +635,9 @@ class MoveMap:
     inputs: tuple[tuple[str, tuple[str, ...]], ...]
     _seal: InitVar[object] = None
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a move map is sealed: it has no subclass")
+
     def __post_init__(self, _seal: object) -> None:
         if _seal is not _MOVE_MAP_SEAL:
             raise SplitContentError(
@@ -1191,7 +1194,7 @@ def repoint(raw: bytes, *, path: str, kind: str, move_map: MoveMap) -> bytes:
     if (
         not isinstance(raw, bytes)
         or not isinstance(path, str)
-        or not isinstance(move_map, MoveMap)
+        or type(move_map) is not MoveMap
         or kind
         not in {
             split.DEPENDENT_MODULE,
@@ -1285,7 +1288,7 @@ def dependent_issues(
     _require_enabled()
     _require_files(base_files, head_files)
     if (
-        not isinstance(move_map, MoveMap)
+        type(move_map) is not MoveMap
         or not isinstance(dependents, (list, tuple))
         or not all(
             isinstance(item, tuple)
@@ -1432,6 +1435,8 @@ def split_admission_record(
     from the protected base ledger with the migration lane's rules.
     """
     _require_enabled()
+    if type(move_map) is not MoveMap:
+        _malformed()
     removed = sorted(
         {scope.replaced}
         | ({scope.replaced_companion} if scope.replaced_companion else set())
