@@ -617,6 +617,119 @@ def test_verifier_restate_refuses_consumption_and_pending_changes():
         assert all(issue.subject.module == PATH for issue in issues)
 
 
+def test_verifier_restate_activates_an_exact_pending_only_record():
+    from axiom_encode.validation_waivers import verifier_restate_transition_issues
+
+    # An owner-approved pending record for a module that the earlier
+    # verifier passes, activated by the switch to the verifier that fails it.
+    base = _set(
+        _entry(PATH, pending=_metadata("p")),
+        _entry(OTHER_PATH, active=_metadata("a")),
+    )
+    head = _set(
+        _entry(PATH, active=_metadata("p")),
+        _entry(OTHER_PATH, active=_metadata("b")),
+    )
+    assert verifier_restate_transition_issues(base, head, today=TODAY) == ()
+    assert (
+        protected_base_transition_issues(
+            base, head, changed_paths={"x"}, today=TODAY, verifier_restate=True
+        )
+        == ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_entries", "head_entries", "check"),
+    [
+        # A different fingerprint than the approved one.
+        (
+            lambda: (_entry(PATH, pending=_metadata("p")),),
+            lambda: (_entry(PATH, active=_metadata("q")),),
+            "metadata-changed",
+        ),
+        # Other owner, issue or expiry than the approval.
+        (
+            lambda: (_entry(PATH, pending=_metadata("p")),),
+            lambda: (_entry(PATH, active=_metadata("p", owner="@other")),),
+            "metadata-changed",
+        ),
+        (
+            lambda: (_entry(PATH, pending=_metadata("p")),),
+            lambda: (_entry(PATH, active=_metadata("p", expires="2026-09-01")),),
+            "metadata-changed",
+        ),
+        # The record is kept after activation.
+        (
+            lambda: (_entry(PATH, pending=_metadata("p")),),
+            lambda: (_entry(PATH, active=_metadata("p"), pending=_metadata("p")),),
+            "metadata-changed",
+        ),
+        # The pending record changed instead of activated.
+        (
+            lambda: (_entry(PATH, pending=_metadata("p")),),
+            lambda: (_entry(PATH, pending=_metadata("q")),),
+            "metadata-changed",
+        ),
+        # The record is absent on the base and present on the head.
+        (
+            lambda: (),
+            lambda: (_entry(PATH, active=_metadata("p")),),
+            "new-entry",
+        ),
+        # The approval names another path.
+        (
+            lambda: (_entry(OTHER_PATH, pending=_metadata("p")),),
+            lambda: (
+                _entry(OTHER_PATH, pending=_metadata("p")),
+                _entry(PATH, active=_metadata("p")),
+            ),
+            "new-entry",
+        ),
+        # The approval expired.
+        (
+            lambda: (_entry(PATH, pending=_metadata("p", expires="2026-07-10")),),
+            lambda: (_entry(PATH, active=_metadata("p", expires="2026-07-10")),),
+            "expired-approval",
+        ),
+        # Beside an active record, consumption stays an ordinary transition.
+        (
+            lambda: (_entry(PATH, active=_metadata("a"), pending=_metadata("p")),),
+            lambda: (_entry(PATH, active=_metadata("p")),),
+            "metadata-changed",
+        ),
+    ],
+)
+def test_verifier_restate_refuses_any_other_activation(
+    base_entries, head_entries, check
+):
+    from axiom_encode.validation_waivers import verifier_restate_transition_issues
+
+    issues = verifier_restate_transition_issues(
+        _set(*base_entries()), _set(*head_entries()), today=TODAY
+    )
+    assert len(issues) == 1, issues
+    assert issues[0].check == f"validation-waivers:verifier-restate/{check}"
+    assert issues[0].subject.module == PATH
+
+
+def test_a_ledger_with_two_records_for_one_path_does_not_load(tmp_path):
+    root = tmp_path / "rulespec-us"
+    (root / "us/statutes/26").mkdir(parents=True)
+    (root / PATH).write_text("format: rulespec/v1\n")
+    ledger = root / "known-validation-gaps.yaml"
+    record = (
+        "    pending:\n"
+        f'      fingerprint: "sha256:{"p" * 64}"\n'
+        '      owner: "@owner"\n'
+        '      issue: "https://github.com/TheAxiomFoundation/rulespec-us/issues/1"\n'
+        f'      expires: "{EXPIRY}"\n'
+    )
+    ledger.write_text(f'validate_failures:\n  "{PATH}":\n{record}  "{PATH}":\n{record}')
+    with pytest.raises(WaiverSchemaError):
+        load_validation_waivers(ledger, repo_root=root, today=TODAY)
+
+
 def _repin_ledger(active: str | None, pending: str | None) -> ValidationWaiverSet:
     if active is None and pending is None:
         return _set()
