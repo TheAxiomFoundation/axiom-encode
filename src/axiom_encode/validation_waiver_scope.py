@@ -252,6 +252,13 @@ def _changed_path_kind(path: str) -> str | None:
 # landings.
 COMPOSER_FILE_BYTES_LIMIT = 16 * 1024 * 1024
 
+# The composer parses each file in its own process, with its own call stack.
+# A file that nests deeply could parse here and raise a recursion error there,
+# or the reverse. Over this nesting depth, counted on the event stream before
+# anything is constructed, the load is a refusal: every composition is then
+# selected. Real corpus files nest less than 20 levels.
+COMPOSER_DEPTH_LIMIT = 64
+
 
 def composer_reads(path: str) -> bool:
     """Tell whether the composer's corpus load reads a file with this path.
@@ -281,13 +288,25 @@ def composer_loads(raw: bytes) -> bool:
 
     The composer reads with the locale's encoding and this reads UTF-8. Bytes
     that are not UTF-8 are a refusal. So are bytes that are not ASCII when
-    the locale is not UTF-8: the composer then reads another text.
+    the locale is not UTF-8: the composer then reads another text. A file
+    that nests over ``COMPOSER_DEPTH_LIMIT`` levels is a refusal too: the two
+    parses run at different call depths.
     """
 
     if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
         return False
     try:
-        payload = yaml.safe_load(raw.decode("utf-8")) or {}
+        text = raw.decode("utf-8")
+        depth = 0
+        # PyYAML produces the event stream without recursion.
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                depth += 1
+                if depth > COMPOSER_DEPTH_LIMIT:
+                    return False
+            elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                depth -= 1
+        payload = yaml.safe_load(text) or {}
     except Exception:  # noqa: BLE001 - every load failure is a refusal
         return False
     if not isinstance(payload, dict):
