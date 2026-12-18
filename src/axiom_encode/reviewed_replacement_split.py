@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Final, Sequence
 
 from .checks import IssueSubject, ValidationIssue, declare_check
+from .constants import RULESPEC_ATOMIC_MODULE_ROOTS
 
 # --- The switch. OFF. ---------------------------------------------------------
 #
@@ -154,15 +155,16 @@ def child_prefix(primary: str) -> str:
 def _is_country_module(path: str, country: str, is_jurisdiction) -> bool:
     """A module of ``country``: ``<jurisdiction>/<root>/.../<name>.yaml``.
 
-    The jurisdiction is the country or starts with ``<country>-``; at least
-    three parts; no part starts with a dot (so no ``.github``, no empty
-    stem); not a companion.
+    The jurisdiction is the country or starts with ``<country>-``; the root
+    is one of ``RULESPEC_ATOMIC_MODULE_ROOTS``; at least three parts; no part
+    starts with a dot (so no ``.github``, no empty stem); not a companion.
     """
     parts = path.split("/")
     return (
         len(parts) >= 3
         and (parts[0] == country or parts[0].startswith(country + "-"))
         and is_jurisdiction(parts[0])
+        and parts[1] in RULESPEC_ATOMIC_MODULE_ROOTS
         and not any(part.startswith(".") for part in parts)
         and path.endswith(".yaml")
         and not path.endswith(".test.yaml")
@@ -208,10 +210,12 @@ def split_scope(
     - one to ``MAX_SPLIT_UNITS`` new modules, each ``added`` with its
       companion, each at a child path of the replaced module
       (``child_prefix``), none with an owner manifest on ``main`` in any of
-      the three owner layouts;
+      the three owner layouts, and none nesting in or containing a module
+      under that prefix that is not one of them, on either tree;
     - dependents: ``modified`` modules and companions of the selector's
-      country, and program files under ``programs/``, that are regular
-      100644 blobs on ``main``. This function only names them;
+      country under a module root, and program files under ``programs/``,
+      that are regular 100644 blobs on ``main``; a companion's module is on
+      ``main`` too. This function only names them;
     - at most the derived index ``INDEX_PATH`` (``added`` or ``modified``), as
       the new-module lane permits it.
 
@@ -452,6 +456,16 @@ def split_scope(
                         module=path,
                     )
                 )
+            elif kind == DEPENDENT_COMPANION and not regular(
+                base_all.get(path.removesuffix(".test.yaml") + ".yaml")
+            ):
+                issues.append(
+                    _split_scope_issue(
+                        f"candidate PR modifies the companion {path}, whose module "
+                        "is not a regular 100644 blob on main",
+                        module=path,
+                    )
+                )
             else:
                 dependents.append((path, kind))
     if INDEX_PATH in status and status[INDEX_PATH] == "removed":
@@ -487,6 +501,30 @@ def split_scope(
                     _split_scope_issue(
                         f"{path} already has the owner manifest {owner}; a split "
                         "adds only modules that no manifest owns",
+                        module=path,
+                    )
+                )
+    # A new module neither nests in nor contains a module under the prefix
+    # that is not part of the split, on either tree: such a module stays, and
+    # the split would land a second module for the same text.
+    added_set = set(added)
+    staying = sorted(
+        path
+        for path in base_all.keys() | head_all
+        if path.startswith(prefix)
+        and path.endswith(".yaml")
+        and not path.endswith(".test.yaml")
+        and path not in added_set
+    )
+    for path in added:
+        for other in staying:
+            if path.startswith(child_prefix(other)) or other.startswith(
+                child_prefix(path)
+            ):
+                issues.append(
+                    _split_scope_issue(
+                        f"candidate PR adds {path}, which nests in or contains "
+                        f"the module {other} that is not part of the split",
                         module=path,
                     )
                 )
