@@ -417,6 +417,7 @@ from .harness.validator_pipeline import (
     numeric_value_is_grounded,
     repair_nonnegative_amount_reductions,
     repair_source_table_band_scalar_parameters,
+    static_ci_findings,
 )
 from .legacy_exact_dependent_concepts import (
     LegacyExactDependentConceptError,
@@ -600,6 +601,9 @@ from .retired_source_metadata import (
     RetiredSourceMetadataError,
 )
 from .retired_source_metadata import (
+    bind_primaries_to_corpus as bind_retired_source_metadata_primaries_to_corpus,
+)
+from .retired_source_metadata import (
     build_migration as build_retired_source_metadata_migration,
 )
 from .retired_source_metadata import (
@@ -607,6 +611,15 @@ from .retired_source_metadata import (
 )
 from .retired_source_metadata import (
     load_plan_bytes as load_retired_source_metadata_plan_bytes,
+)
+from .retired_source_metadata import (
+    require_corpus_binding as require_retired_source_metadata_corpus_binding,
+)
+from .retired_source_metadata import (
+    require_no_new_finding as require_retired_source_metadata_no_new_finding,
+)
+from .retired_source_metadata import (
+    require_no_new_numeric_finding as require_retired_source_metadata_numeric_grounding,
 )
 from .retired_source_metadata import (
     verify_migration_replay as verify_retired_source_metadata_replay,
@@ -689,6 +702,7 @@ from .toolchain import (
     local_corpus_release_verification,
     local_signing_public_key,
     local_verification_active,
+    parse_rulespec_toolchain_bytes,
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
@@ -26992,6 +27006,41 @@ _RETIRED_SOURCE_METADATA_REPLAY_CACHE: dict[
 ] = {}
 
 
+def _retired_source_metadata_require_pinned_corpus_binding(
+    repo_path: Path, migration
+) -> None:
+    """Require a v3 receipt's corpus binding, for the release its base pins.
+
+    A replay has no corpus, so it cannot resolve the bound rows again. It can
+    compare the recorded release with the corpus release that the receipt's
+    own base commit pins in ``.axiom/toolchain.toml``.
+    """
+
+    require_retired_source_metadata_corpus_binding(migration)
+    binding = migration.receipt.get("corpus_binding")
+    if binding is None:
+        return
+    try:
+        pinned = parse_rulespec_toolchain_bytes(
+            _rulespec_migration_base_blob(
+                repo_path, migration.plan.base_commit, Path(".axiom/toolchain.toml")
+            ),
+            root=repo_path,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RetiredSourceMetadataError(
+            f"cannot read the corpus release pin of the migration base: {exc}"
+        ) from exc
+    if (binding["release_name"], binding["release_content_sha256"]) != (
+        pinned.corpus_release,
+        pinned.corpus_release_content_sha256,
+    ):
+        raise RetiredSourceMetadataError(
+            "migration corpus binding names another release than the pin of "
+            "its base commit"
+        )
+
+
 def _retired_source_metadata_replay(
     repo_path: Path,
     receipt_relative: Path,
@@ -27082,6 +27131,7 @@ def retired_source_metadata_change_set(
         "receipt_path": receipt_relative.as_posix(),
         "receipt_sha256": migration.receipt_sha256,
     }
+    _retired_source_metadata_require_pinned_corpus_binding(repo_path, migration)
     for item in migration.files:
         live = read_bounded_regular_file(
             repo_path,
@@ -27169,6 +27219,7 @@ def _retired_source_metadata_manifest_issues(
             raise RetiredSourceMetadataError(
                 "receipt digest does not match manifest binding"
             )
+        _retired_source_metadata_require_pinned_corpus_binding(repo_path, migration)
         entries = _retired_source_metadata_manifest_entries(migration, base_files)
         expected = entries.get(Path(manifest_label))
         if expected is None or payload.get("applied_files") != expected:
@@ -27372,6 +27423,64 @@ def cmd_migrate_retired_source_metadata(args) -> None:
         _cmd_migrate_retired_source_metadata(args)
 
 
+@contextlib.contextmanager
+def _retired_source_metadata_finding_trees(
+    repo_path: Path,
+    migration,
+    local_release: LocalCorpusRelease,
+):
+    """Yield ``findings(path, side)`` over two scratch copies of the checkout.
+
+    ``before`` is the checkout as it is (its tracked files equal the base
+    commit); ``after`` is the same copy with every file that the migration
+    changes. Both copies are made the same way and have the checkout's
+    directory name, so a difference between two runs comes from the planned
+    bytes alone. Each call runs the engine-free CI stage of the validator on
+    one module; the scratch root is cut from every message.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="axiom-migration-findings-") as directory:
+        roots: dict[str, Path] = {}
+        for side in ("before", "after"):
+            root = Path(directory).resolve() / side / repo_path.name
+            shutil.copytree(
+                repo_path,
+                root,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
+            roots[side] = root
+        for item in migration.files:
+            target = roots["after"] / item.path
+            if not target.is_file() or target.is_symlink():
+                raise RetiredSourceMetadataError(
+                    f"{item.path.as_posix()}: changed file is not a regular file"
+                )
+            target.write_bytes(item.after)
+
+        def findings(path: str, side: str) -> list[dict[str, Any]]:
+            root = roots[side]
+            module = root / path
+            content_root = find_policy_repo_root(module)
+            if content_root is None:
+                raise RetiredSourceMetadataError(
+                    f"{path}: module is not inside a jurisdiction root"
+                )
+            return [
+                {
+                    **finding,
+                    "message": finding["message"].replace(str(root), "<checkout>"),
+                }
+                for finding in static_ci_findings(
+                    module,
+                    policy_repo_path=content_root,
+                    local_corpus_release=local_release,
+                )
+            ]
+
+        yield findings
+
+
 def _cmd_migrate_retired_source_metadata(args) -> None:
     repo_path = _resolve_canonical_rulespec_checkout(
         args.policy_repo_path, label="RuleSpec checkout"
@@ -27417,6 +27526,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
     dry_run = bool(getattr(args, "dry_run", False))
     planned = {item.path: item.after for item in migration.files}
     planned[migration.receipt_relative] = migration.receipt_bytes
+    finding_changes = None
     expected_identity = None
     waiver_sha256 = None
     release_identity = None
@@ -27432,6 +27542,53 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             local_release.content_sha256,
             local_release.selector_sha256,
         )
+        try:
+            if "corpus_binding" in migration.receipt:
+                # Each promoted primary must be its own exact row: the
+                # resolver's parent-row fallback is off, and the receipt
+                # records the release and the row that the path is bound to.
+                migration = build_retired_source_metadata_migration(
+                    plan,
+                    base_tree=tree,
+                    base_files=base_files,
+                    prior_manifests=_retired_source_metadata_owner_bindings(owners),
+                    corpus_binding=bind_retired_source_metadata_primaries_to_corpus(
+                        migration,
+                        lambda citation: resolve_local_corpus_source(
+                            citation, local_release, _exact_only=True
+                        ),
+                        release_name=local_release.name,
+                        release_content_sha256=local_release.content_sha256,
+                        release_selector_sha256=local_release.selector_sha256,
+                    ),
+                )
+                planned = {item.path: item.after for item in migration.files}
+                planned[migration.receipt_relative] = migration.receipt_bytes
+
+                def release_text(citation: str) -> str | None:
+                    try:
+                        return resolve_local_corpus_source(citation, local_release).body
+                    except CorpusResolutionError:
+                        return None
+
+                # One primary citation must not make a number ungrounded that
+                # the listed units ground together.
+                require_retired_source_metadata_numeric_grounding(
+                    migration, base_files=base_files, source_text=release_text
+                )
+                # No changed module may gain a finding of any check: the whole
+                # engine-free CI stage runs on the base tree and on the tree
+                # with every planned file.
+                with _retired_source_metadata_finding_trees(
+                    repo_path, migration, local_release
+                ) as static_findings:
+                    finding_changes = require_retired_source_metadata_no_new_finding(
+                        migration, findings=static_findings
+                    )
+        except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
+            raise SystemExit(
+                f"Cannot bind migrated citations to the corpus release: {exc}"
+            ) from exc
         waiver_sha256 = verify_rulespec_validation_waiver_set(repo_path)
         expected_identity = _current_guard_encoder_execution_identity()
         provenance = _require_clean_axiom_encode_git_provenance()
@@ -27557,6 +27714,10 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "files": migration.receipt["files"],
                 "primaries": migration.receipt["primaries"],
                 "cascade_rewrites": list(migration.cascade_rewrites),
+                # None: not compared (a dry run, or a plan before v3). Else
+                # one record for each changed file, with every finding that
+                # the migrated file no longer has.
+                "validator_finding_changes": finding_changes,
                 "manifest_paths": sorted(
                     relative.as_posix()
                     for relative in planned
