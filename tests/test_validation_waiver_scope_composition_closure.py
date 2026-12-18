@@ -854,38 +854,156 @@ TREE_ENTRIES = {
 }
 
 
-def test_real_composer_loads_a_file_at_the_size_limit_as_a_small_one(
+_LARGE = "oracle-coverage-pending.yaml"
+_BREAKS_THE_LOAD = b"imports: 5\n"
+
+
+def _dense(size: int, tail: bytes = b"") -> bytes:
+    """A data file of exactly ``size`` bytes with entries to its last line."""
+
+    lines = [b"entries:\n"]
+    used = len(lines[0]) + len(tail)
+    number = 0
+    while True:
+        line = b"  - {id: %08d, state: pending, note: an entry of the list}\n" % number
+        if used + len(line) + 3 > size:
+            break
+        lines.append(line)
+        used += len(line)
+        number += 1
+    lines.append(b"#" + b"x" * (size - used - 2) + b"\n")
+    data = b"".join(lines) + tail
+    assert len(data) == size and number > size // 100
+    return data
+
+
+def test_the_composer_file_limit_is_sixteen_mebibytes():
+    assert scope.COMPOSER_FILE_BYTES_LIMIT == 16 * 1024 * 1024
+
+
+def test_real_composer_and_selector_agree_on_a_dense_file_at_the_size_limit(
     real_composer: Path, tmp_path: Path
 ):
-    # The limit is not a guess: the pinned composer composes the same
-    # program when a file outside the program grows to the limit. Known
-    # cost of a lower limit: a 2 MiB file of rulespec-us that changes in
-    # most landings selected every composition.
+    # The limit is where the evidence ends. A dense file of exactly the
+    # limit composes the same program, and the same file with a last line
+    # that breaks the composer's load fails the composition. The scope must
+    # read to that last line: a parse that stops early, or that is skipped
+    # for a large file, misses it.
     root = _composer_repository(tmp_path)
-    # The real case: a large data file at the top that is not a module.
-    changed = "oracle-coverage-pending.yaml"
-    small = "entries: []\n"
-    (root / changed).write_text(small, encoding="utf-8")
+    (root / _LARGE).write_bytes(b"entries: []\n")
     base_tree = tmp_path / "base" / "rulespec-us"
     shutil.copytree(root, base_tree)
     waiver = "us-az/policies/demo/composition.yaml"
     before = _compose(real_composer, root)
     assert before[0] == 0 and before[1]
-    padding = scope.COMPOSER_FILE_BYTES_LIMIT - len(small) - 3
-    (root / changed).write_text(small + "# " + "x" * padding + "\n", encoding="utf-8")
-    assert (root / changed).stat().st_size == scope.COMPOSER_FILE_BYTES_LIMIT
+
+    def select():
+        return select_validation_waiver_scope(
+            [waiver],
+            root=root,
+            changed_paths={_LARGE},
+            base_content=scope.protected_base_tree_reader(
+                base_tree, ledger=b"validate_failures: {}\n"
+            ),
+        )
+
+    (root / _LARGE).write_bytes(_dense(scope.COMPOSER_FILE_BYTES_LIMIT))
+    assert _compose(real_composer, root) == before
+    selection = select()
+    assert selection.scope == "incremental" and waiver not in selection.paths
+
+    (root / _LARGE).write_bytes(
+        _dense(scope.COMPOSER_FILE_BYTES_LIMIT, _BREAKS_THE_LOAD)
+    )
+    after = _compose(real_composer, root)
+    assert after[0] != 0 and after != before
+    selection = select()
+    assert selection.paths == (waiver,)
+    assert selection.reasons[waiver] == [
+        f"composer cannot load changed file as a corpus file: {_LARGE}"
+    ]
+
+
+def test_a_large_base_version_that_broke_the_load_selects_the_composition(
+    real_composer: Path, tmp_path: Path
+):
+    # The base is over 1 MiB, dense, and its last line breaks the load: the
+    # composer failed at the base and the head repairs it.
+    root = _composer_repository(tmp_path)
+    waiver = "us-az/policies/demo/composition.yaml"
+    earlier = _dense(3 * 1024 * 1024, _BREAKS_THE_LOAD)
+    (root / _LARGE).write_bytes(earlier)
+    assert _compose(real_composer, root)[0] != 0
+    (root / _LARGE).write_bytes(_dense(3 * 1024 * 1024))
+    assert _compose(real_composer, root)[0] == 0
+
+    selection = select_validation_waiver_scope(
+        [waiver], root=root, changed_paths={_LARGE}, base_content=lambda path: earlier
+    )
+
+    assert selection.paths == (waiver,)
+    assert selection.reasons[waiver] == [
+        f"composer could not load the base version of changed file: {_LARGE}"
+    ]
+
+
+def test_a_base_version_over_the_size_limit_selects_the_composition(tmp_path: Path):
+    root = _composer_repository(tmp_path)
+    waiver = "us-az/policies/demo/composition.yaml"
+    (root / _LARGE).write_bytes(b"entries: []\n")
+    at_limit = b"entries: []\n#" + b"x" * (scope.COMPOSER_FILE_BYTES_LIMIT - 14) + b"\n"
+    assert len(at_limit) == scope.COMPOSER_FILE_BYTES_LIMIT
+
+    def select(earlier: bytes):
+        return select_validation_waiver_scope(
+            [waiver],
+            root=root,
+            changed_paths={_LARGE},
+            base_content=lambda path: earlier,
+        )
+
+    assert select(at_limit).paths == ()
+    over = select(at_limit + b"#\n")
+    assert over.paths == (waiver,)
+    assert over.reasons[waiver] == [
+        "composer loaded a base version over "
+        f"{scope.COMPOSER_FILE_BYTES_LIMIT} bytes of changed file: {_LARGE}"
+    ]
+
+
+@pytest.mark.parametrize("where", ["head", "base"])
+@pytest.mark.parametrize("encoding", ["ascii locale", "not utf-8 bytes"])
+def test_a_file_the_composer_reads_as_another_text_selects_the_composition(
+    tmp_path: Path, monkeypatch, where: str, encoding: str
+):
+    # The composer reads with the locale's encoding; the scope reads UTF-8.
+    root = _composer_repository(tmp_path)
+    waiver = "us-az/policies/demo/composition.yaml"
+    plain = b"entries: []\n"
+    if encoding == "ascii locale":
+        odd = "entries: [caf\u00e9]\n".encode()
+        monkeypatch.setattr(scope.locale, "getencoding", lambda: "US-ASCII")
+    else:
+        odd = b"entries: [caf\xe9]\n"
+    (root / _LARGE).write_bytes(odd if where == "head" else plain)
 
     selection = select_validation_waiver_scope(
         [waiver],
         root=root,
-        changed_paths={changed},
-        base_content=scope.protected_base_tree_reader(
-            base_tree, ledger=b"validate_failures: {}\n"
-        ),
+        changed_paths={_LARGE},
+        base_content=lambda path: plain if where == "head" else odd,
     )
 
-    assert _compose(real_composer, root) == before
-    assert selection.scope == "incremental" and waiver not in selection.paths
+    assert selection.scope == "full" or waiver in selection.paths
+    # The same bytes are no reason with a UTF-8 locale, when they are UTF-8.
+    monkeypatch.setattr(scope.locale, "getencoding", lambda: "UTF-8")
+    again = select_validation_waiver_scope(
+        [waiver],
+        root=root,
+        changed_paths={_LARGE},
+        base_content=lambda path: plain if where == "head" else odd,
+    )
+    assert (waiver in again.paths) is (encoding == "not utf-8 bytes")
 
 
 @pytest.mark.parametrize("case", sorted(TREE_ENTRIES))
@@ -986,5 +1104,6 @@ def test_changed_composer_file_over_the_size_limit_selects_a_composition(
     (root / changed).write_text(text + "#x" + "x" * padding + "\n", encoding="utf-8")
     assert select().paths == (waiver,)
     assert select().reasons[waiver] == [
-        f"composer loads a changed file over 16777216 bytes: {changed}"
+        "composer loads a changed file over "
+        f"{scope.COMPOSER_FILE_BYTES_LIMIT} bytes: {changed}"
     ]

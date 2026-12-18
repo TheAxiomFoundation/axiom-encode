@@ -10,6 +10,7 @@ deleting or introducing a module cannot evade selection.
 from __future__ import annotations
 
 import hashlib
+import locale
 import os
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -136,9 +137,11 @@ _SHARED_SURFACE_PARTS = frozenset({".axiom", ".github", RULESPEC_COMPOSITION_SPE
 # reader opens a path of one of these classes, and the incremental shadow
 # record names every such path that a hosted audit opened
 # (`validation_waiver_read_trace`). A path of no class stays unclassified and
-# forces the full audit. The composer is not traced and scans YAML files of the
-# whole checkout, so a changed YAML file of these classes still selects every
-# composition waiver.
+# forces the full audit. The composer is not traced and loads the YAML files
+# of the whole checkout. A changed YAML file of these classes selects a
+# composition waiver only when the composer's load of it could end another
+# way than at the base (see ``composer_loads``), or when it is part of the
+# composed program's closure.
 AUDIT_UNREAD_ROOT_FILES = frozenset(
     {
         "LICENSE",
@@ -237,10 +240,14 @@ def _changed_path_kind(path: str) -> str | None:
     return kind
 
 
-# The pinned composer loads a file of this size as it loads a small one (a
-# test runs it). `oracle-coverage-pending.yaml` of rulespec-us is about 2 MiB
-# and changes in most landings, so a lower limit selects every composition
-# for most landings.
+# Up to this size, at the head and at the base, the scope decides with its
+# own parse whether the composer's load succeeds. The pinned composer was run
+# with a dense file of this size: the same composed program, about 10 s more
+# for one composer run and about 700 MiB of memory for the parse, against a
+# composer timeout of 300 s. Over this size nothing is concluded.
+# `oracle-coverage-pending.yaml` of rulespec-us is about 2 MiB and changes in
+# most landings, so a limit below it selects every composition for most
+# landings.
 COMPOSER_FILE_BYTES_LIMIT = 16 * 1024 * 1024
 
 
@@ -269,8 +276,14 @@ def composer_loads(raw: bytes) -> bool:
     not ``<prefix>:<path>``. This mirrors that load and is stricter where the
     two could differ: any error, and an import that is not a string, is a
     refusal. A file that this accepts, the composer loads without an error.
+
+    The composer reads with the locale's encoding and this reads UTF-8. Bytes
+    that are not UTF-8 are a refusal. So are bytes that are not ASCII when
+    the locale is not UTF-8: the composer then reads another text.
     """
 
+    if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
+        return False
     try:
         payload = yaml.safe_load(raw.decode("utf-8")) or {}
     except Exception:  # noqa: BLE001 - every load failure is a refusal
@@ -1293,7 +1306,13 @@ def select_validation_waiver_scope(
                     )
                 else:
                     earlier = base_content(changed)
-                    if earlier is not None and not composer_loads(earlier):
+                    if earlier is not None and len(earlier) > COMPOSER_FILE_BYTES_LIMIT:
+                        # As at the head: nothing is concluded from it.
+                        composer_load_changes[changed] = (
+                            "composer loaded a base version over "
+                            f"{COMPOSER_FILE_BYTES_LIMIT} bytes of changed file"
+                        )
+                    elif earlier is not None and not composer_loads(earlier):
                         composer_load_changes[changed] = (
                             "composer could not load the base version of changed file"
                         )
