@@ -65,6 +65,19 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     and the unit must hold exactly one such line. A header inside
     a sentence, a second header line and ``10/24`` in body text keep their
     demand.
+``example-span/marked-illustration``
+    A worked example that the document marks: ``EXAMPLE:``, ``EXAMPLE 2:``,
+    ``Example:`` or ``Example 2:`` at the start of a line or after the end of a
+    sentence. The span runs from the marker to the next structural boundary:
+    a paragraph break, the next example marker, another capital label
+    (``NOTE:``), the sentence before a section heading's revision stamp, or
+    the end of the unit. It is released only when the module is known, quotes
+    the unit in at least one proof excerpt, and no proof excerpt of any of its
+    rules touches the span, and when the span is
+    at most ``EXAMPLE_SPAN_WINDOW`` characters long (a longer span has no
+    proven end). A number before the marker, a span that a proof atom quotes
+    and the same value outside the span keep their demand. Without the
+    module's proof excerpts no example span is released.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -83,6 +96,7 @@ RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_RUNNING_HEADER = "running-header/document-page-line"
+RULE_EXAMPLE_SPAN = "example-span/marked-illustration"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
@@ -100,6 +114,9 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_RUNNING_HEADER: (
         "the one whole line that prints the document's recorded page header"
+    ),
+    RULE_EXAMPLE_SPAN: (
+        "a marked example span that holds no proof excerpt of the module"
     ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
@@ -872,6 +889,82 @@ def running_header_discharges(
     return ()
 
 
+# -- R6: marked example spans ----------------------------------------------------
+#
+# A manual illustrates a rule with a worked example that it marks as one. The
+# amounts of the example are facts of an invented case, not values of the rule.
+# This rule reads the module too: a rule whose proof quotes the example span
+# encodes that text, so the span is then no illustration for this module and
+# nothing in it is released. Example spans never remove a branch obligation.
+
+#: A marked example span that is longer than this has no proven end.
+EXAMPLE_SPAN_WINDOW = 900
+# `EXAMPLE:`, `EXAMPLE 2:`, `Example B:`. A plural (`Examples:`) opens a list of
+# cases that the rule names, not a worked example, and is no marker.
+_EXAMPLE_MARKER = re.compile(
+    r"(?:^[ \t]*|(?<=[.;)][ \t]))(?:EXAMPLE|Example)(?:[ \t]+(?:[1-9]\d?|[A-Z]))?"
+    r"[ \t]*:",
+    re.MULTILINE,
+)
+# Another label of the document in capitals: `NOTE:`, `EXCEPTION:`.
+_CAPITAL_LABEL = re.compile(
+    r"(?:^[ \t]*|(?<=[.;)][ \t]))[A-Z]{3,}(?:[ \t]+[A-Z]{2,}){0,3}[ \t]*:",
+    re.MULTILINE,
+)
+_PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
+# The revision stamp of a section heading (`SNAP Manual 07/01/98`).
+_HEADING_STAMP = re.compile(
+    r"(?<![A-Za-z])[A-Z]{2,6}[ \t]+(?:Manual|MANUAL)[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/(?:(?:19|20)[0-9]{2}|[0-9]{2})"
+)
+_SENTENCE_STOP = re.compile(r"[.!?][)\]\"”’]?[ \t]+")
+
+
+def example_span_discharges(
+    text: str,
+    *,
+    corpus_citation_path: str,
+    proof_spans: Sequence[tuple[int, int]] | None,
+) -> tuple[StructuralLabelDischarge, ...]:
+    """Marked example spans that no proof excerpt of the module touches.
+
+    ``proof_spans`` are the positions in ``text`` of every proof excerpt of the
+    module's rules; ``None`` means they are not known, and nothing is released.
+    A module that quotes nothing of the unit proves nothing about which text
+    its rules encode, so it releases nothing either.
+    """
+
+    if not proof_spans or not _is_us(corpus_citation_path):
+        return ()
+    found = []
+    markers = list(_EXAMPLE_MARKER.finditer(text))
+    for index, marker in enumerate(markers):
+        start = marker.start() + len(marker.group(0)) - len(marker.group(0).lstrip())
+        end = len(text)
+        if index + 1 < len(markers):
+            end = markers[index + 1].start()
+        for boundary in (_PARAGRAPH_BREAK, _CAPITAL_LABEL):
+            match = boundary.search(text, marker.end(), end)
+            if match is not None:
+                end = match.start()
+        stamp = _HEADING_STAMP.search(text, marker.end(), end)
+        if stamp is not None:
+            # The heading starts after the last sentence before its stamp.
+            stops = list(_SENTENCE_STOP.finditer(text, marker.end(), stamp.start()))
+            if not stops:
+                continue
+            end = stops[-1].end()
+        end = len(text[:end].rstrip())
+        if end - start > EXAMPLE_SPAN_WINDOW or end <= marker.end():
+            continue
+        if any(low < end and start < high for low, high in proof_spans):
+            continue
+        found.append(
+            StructuralLabelDischarge(RULE_EXAMPLE_SPAN, (start, end), (start, end))
+        )
+    return tuple(found)
+
+
 # -- digit joiner records --------------------------------------------------------
 
 _DIGIT_JOINER_DASHES = "-\u2010\u2011\u2012\u2013\u2212"
@@ -920,11 +1013,14 @@ def structural_label_discharges(
     source_text: str,
     *,
     corpus_citation_path: str,
+    proof_spans: Sequence[tuple[int, int]] | None = None,
 ) -> tuple[StructuralLabelDischarge, ...]:
     """Every proven structural label of a US unit, in source order.
 
     ``source_text`` is the stripped authoritative text; spans are positions in
-    it. Units outside the US have none.
+    it. Units outside the US have none. ``proof_spans`` are the positions of
+    the module's proof excerpts in ``source_text``; without them no example
+    span is discharged.
     """
 
     if not _is_us(corpus_citation_path):
@@ -945,6 +1041,11 @@ def structural_label_discharges(
         ),
         *running_header_discharges(
             source_text, corpus_citation_path=corpus_citation_path
+        ),
+        *example_span_discharges(
+            source_text,
+            corpus_citation_path=corpus_citation_path,
+            proof_spans=proof_spans,
         ),
     ]
     return tuple(sorted(found, key=lambda item: (item.span, item.rule)))

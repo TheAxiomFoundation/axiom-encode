@@ -3402,6 +3402,47 @@ def numeric_occurrences_without_us_bibliographic_locators(
     return inventory.kept if inventory.consistent else inventory.occurrences
 
 
+def _module_proof_excerpt_spans(
+    module: str | dict[str, Any] | None,
+    source_text: str,
+    *,
+    corpus_citation_path: str,
+) -> tuple[tuple[int, int], ...] | None:
+    """Where the proof excerpts of a module's rules lie in ``source_text``.
+
+    ``None`` when the positions are not known: no module, a module that does
+    not parse, or an excerpt of this unit that the source does not hold. An
+    example span is discharged only against known positions.
+    """
+
+    if module is None:
+        return None
+    if isinstance(module, str):
+        try:
+            module = yaml.safe_load(module)
+        except yaml.YAMLError:
+            return None
+    rules = module.get("rules") if isinstance(module, dict) else None
+    if not isinstance(rules, list):
+        return None
+    unit = corpus_citation_path.strip("/").casefold()
+    spans: list[tuple[int, int]] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            return None
+        for _path, citation_path, excerpt in _rule_source_excerpt_atoms(rule):
+            cited = citation_path.strip("/").casefold()
+            if cited != unit and not cited.startswith(unit + "/"):
+                continue
+            located = _source_proof_evidence_spans(
+                source_text=source_text, evidence_text=excerpt
+            )
+            if not located:
+                return None
+            spans.extend(located)
+    return tuple(spans)
+
+
 def complete_source_numeric_recall_occurrences(
     authoritative_source_text: str,
     *,
@@ -3409,6 +3450,7 @@ def complete_source_numeric_recall_occurrences(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     exempt_source_spans: Iterable[tuple[int, int]] = (),
     discharge_records: list[dict[str, Any]] | None = None,
+    content: str | None = None,
 ) -> tuple[NumericOccurrenceLike, ...]:
     """Return the source numbers a complete-source occurrence count demands.
 
@@ -3433,6 +3475,9 @@ def complete_source_numeric_recall_occurrences(
     ``discharge_records``, when given, receives one record per applied
     structural label discharge and per digit-joiner reading (positions in the
     stripped source text), as `CompleteSourceUnitAnalysis` records them.
+
+    ``content`` is the module under evaluation. A marked example span is
+    discharged only with it: the span must hold no proof excerpt of its rules.
     """
 
     source_text = authoritative_source_text.strip()
@@ -3449,7 +3494,11 @@ def complete_source_numeric_recall_occurrences(
         source_text, corpus_citation_path=corpus_citation_path
     )
     label_discharges = structural_label_discharges(
-        source_text, corpus_citation_path=corpus_citation_path
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        proof_spans=_module_proof_excerpt_spans(
+            content, source_text, corpus_citation_path=corpus_citation_path
+        ),
     )
     exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
@@ -9839,6 +9888,9 @@ def _analyze_rulespec_payload(
     label_discharges = structural_label_discharges(
         source_text,
         corpus_citation_path=corpus_citation_path,
+        proof_spans=_module_proof_excerpt_spans(
+            payload, source_text, corpus_citation_path=corpus_citation_path
+        ),
     )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:
