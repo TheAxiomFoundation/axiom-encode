@@ -98,11 +98,15 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   the encode path refuses every candidate whose module carries it ("is
   written by the retired source metadata migration only"): a model result of
   any backend value, a promoted candidate and a tests-only repair (the digest
-  that those two carry is the digest of the candidate itself). Two results
-  are not refused: a manifest refresh, which revalidates the landed bytes of
-  the checkout and holds them to their digest, and a reviewed repair, which
-  is held to its registered postimage. The validator reads the record from
-  the module alone and does not look for a migration receipt.
+  that those two carry is the digest of the candidate itself) and a manifest
+  refresh (a module that this command wrote is covered by a migration
+  manifest, and a refresh takes only a model apply manifest, so no real
+  refresh meets it). One result is not refused: a reviewed repair, which is
+  held to its registered postimage. A registered patch may declare a
+  `module` change, so a reviewed repair can add the record; only the code
+  review of the patch registry stops that (known residual). The validator
+  reads the record from the module alone and does not look for a migration
+  receipt.
 - On the signed path, one primary citation must not make a number
   ungrounded. A plural list let every listed unit ground the module's
   numbers. The command runs the validator's scoped grounding check twice for each

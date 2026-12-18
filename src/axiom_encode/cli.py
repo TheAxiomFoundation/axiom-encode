@@ -66736,10 +66736,12 @@ def _refuse_plural_history_record_for_apply(result, output_file: Path) -> None:
     cite them, and only the retired source metadata migration writes it. So
     no candidate of the encode path may bring it: not a model result of any
     backend, not a promoted candidate, not a tests-only repair (its digest
-    is the digest of a rejected model candidate). One result is not a
-    candidate: a manifest refresh, which revalidates the landed bytes of the
-    checkout and holds them to their digest. A reviewed repair is held to
-    its registered postimage before this point.
+    is the digest of a rejected model candidate), not a manifest refresh (a
+    module that the migration wrote is covered by a migration manifest, and
+    a refresh takes only a model apply manifest, so a refresh never brings
+    the record; one that does is refused here too). A reviewed repair never
+    reaches this point: the caller holds it to its registered postimage and
+    returns first.
     """
 
     try:
@@ -66760,13 +66762,6 @@ def _refuse_plural_history_record_for_apply(result, output_file: Path) -> None:
     if (
         not isinstance(record, dict)
         or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
-    ):
-        return
-    expected = vars(result).get(_IMMUTABLE_RULESPEC_SHA256_ATTR)
-    if (
-        vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is True
-        and isinstance(expected, str)
-        and _immutable_rulespec_digest_issue(result, output_file) is None
     ):
         return
     raise RuntimeError(

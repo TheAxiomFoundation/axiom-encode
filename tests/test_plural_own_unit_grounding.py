@@ -898,45 +898,75 @@ def refresh(**changes) -> dict:
     }
 
 
-def test_a_manifest_refresh_of_a_landed_migrated_module_is_the_one_exemption(
-    tmp_path, monkeypatch
-):
-    """A refresh holds the bytes of the checkout to their digest: no candidate."""
-
-    assert stamp(tmp_path, monkeypatch, MIGRATED, **refresh()) == MIGRATED
-
-
 @pytest.mark.parametrize(
     "changes",
     [
+        {},
         {cli._MANIFEST_ONLY_REFRESH_ATTR: False},
-        {cli._MANIFEST_ONLY_REFRESH_ATTR: "true"},
-        {cli._MANIFEST_ONLY_REFRESH_ATTR: 1},
         {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: "0" * 64},
-        {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: None},
-        {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: ""},
-        {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: MIGRATED_SHA256.upper()},
         {
             cli._REVIEWED_CANDIDATE_PROMOTION_ATTR: True,
             cli._MANIFEST_ONLY_REFRESH_ATTR: None,
         },
     ],
-    ids=[
-        "refresh-false",
-        "refresh-text",
-        "refresh-one",
-        "another-digest",
-        "no-digest",
-        "empty-digest",
-        "digest-in-capitals",
-        "promotion-mark",
-    ],
+    ids=["refresh", "refresh-false", "another-digest", "promotion-mark"],
 )
-def test_no_other_mark_exempts_a_result_with_the_record(tmp_path, monkeypatch, changes):
-    """The exemption set is one exact shape: refresh is True and the digest holds."""
+def test_no_mark_exempts_a_result_with_the_record(tmp_path, monkeypatch, changes):
+    """Not even a manifest refresh with the digest of the bytes it holds.
+
+    A module that the migration wrote is covered by a migration manifest, and
+    a refresh takes only a model apply manifest (the test below), so no real
+    refresh brings the record. The stamp has no exemption for one.
+    """
 
     with pytest.raises(RuntimeError, match=REFUSAL):
         stamp(tmp_path, monkeypatch, MIGRATED, **refresh(**changes))
+    assert (tmp_path / "standards.yaml").read_text() == MIGRATED
+
+
+def test_a_manifest_refresh_takes_only_a_model_apply_manifest():
+    """Pin the reason that a refresh never meets a migrated module."""
+
+    source = inspect.getsource(cli._historical_manifest_refresh_inputs)
+    assert 'payload.get("tool") != APPLIED_ENCODING_MODEL_TOOL' in source
+    assert "historical apply manifest is not a model apply manifest" in source
+    assert cli.RETIRED_SOURCE_METADATA_TOOL != cli.APPLIED_ENCODING_MODEL_TOOL
+
+
+def test_a_reviewed_repair_whose_registered_postimage_has_the_record_is_taken(
+    tmp_path, monkeypatch
+):
+    """The one result that may carry the record: a reviewed, registered patch.
+
+    A registered patch may declare a ``module`` change, so a reviewed repair
+    can add the record. It is held to its registered postimage, and the patch
+    registry is code reviewed; the stamp does not refuse it. Known residual:
+    nothing but that review stops a registered patch from adding the record.
+    """
+
+    from axiom_encode import reviewed_repair_patch
+
+    stub_attestation(monkeypatch)
+    generated = tmp_path / "standards.yaml"
+    generated.write_text(MIGRATED, encoding="utf-8")
+    package = SimpleNamespace(manifest={"citation": "us/x"})
+    monkeypatch.setattr(
+        reviewed_repair_patch,
+        "verify_repair_binding",
+        lambda binding: (package, (MIGRATED.encode("utf-8"), b"")),
+    )
+    result = reviewed_repair_patch.ReviewedRepairResult(
+        output_file=str(generated),
+        citation="us/x",
+        source_attestation=dict(ATTESTATION),
+        context_manifest_file=str(tmp_path / "context.json"),
+        review_binding={},
+    )
+    cli._stamp_generated_source_attestation_for_apply(result, generated)
+    assert generated.read_text(encoding="utf-8") == MIGRATED
+    # The same bytes as a model candidate are refused.
+    with pytest.raises(RuntimeError, match=REFUSAL):
+        stamp(tmp_path, monkeypatch, MIGRATED, backend="claude")
 
 
 def test_the_refusal_is_the_first_step_of_the_stamp_after_a_reviewed_repair():
@@ -948,6 +978,8 @@ def test_the_refusal_is_the_first_step_of_the_stamp_after_a_reviewed_repair():
     )
     assert source.index("isinstance(result, ReviewedRepairResult)") < refusal
     assert refusal < source.index("backend = ")
-    exemption = inspect.getsource(cli._refuse_plural_history_record_for_apply)
-    assert exemption.count("return\n") == 3
-    assert "_REVIEWED_CANDIDATE_PROMOTION_ATTR" not in exemption
+    refusal_source = inspect.getsource(cli._refuse_plural_history_record_for_apply)
+    # Two returns: bytes that do not parse, and a module without the record.
+    assert refusal_source.count("return\n") == 2
+    assert "_REVIEWED_CANDIDATE_PROMOTION_ATTR" not in refusal_source
+    assert "_MANIFEST_ONLY_REFRESH_ATTR" not in refusal_source
