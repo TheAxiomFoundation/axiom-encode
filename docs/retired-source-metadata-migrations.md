@@ -268,7 +268,12 @@ One operation per changed file that has a waiver, sorted by path:
   failing validator has an error or an issue, the validation result agrees
   with its validators, a companion that does not pass lists each failure, and
   an absent companion has no result. The companion must be the same file,
-  must still pass if it passed, and must not run fewer cases.
+  must still pass if it passed, and must not run fewer cases. A validator
+  error counts as a finding on both sides. The measured outcome of a failing
+  validator names one of its own listed findings as the error; a post error
+  that is not one of the post validator's listed findings is refused (an
+  errored validator is not a measured subset), and a base error that is no
+  listed finding and is gone is a removed finding.
 
   `reduce` rewrites `active.fingerprint` of a record that the owner approved.
   It needs no pending record and no owner step in the ledger. The proof is

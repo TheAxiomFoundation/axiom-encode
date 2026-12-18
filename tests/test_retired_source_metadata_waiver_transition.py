@@ -510,19 +510,110 @@ def test_a_companion_that_runs_fewer_cases_is_refused():
     )
 
 
-def test_a_post_error_that_the_base_does_not_hold_is_refused():
-    """The error text of a validator is a finding too."""
-
-    post = copy.deepcopy(POST_OUTCOME)
-    post["validate"]["validators"]["ci"]["error"] = "A new error."
-    assert subset_refusal(BASE_OUTCOME, post) == (
-        f"{PRIMARY}: validator `ci` reports an error after the migration that "
-        "the active waiver does not cover: A new error."
+def _with_validator(base: dict, validator: str, error, issues: list[str]) -> dict:
+    changed = copy.deepcopy(base)
+    changed["validate"]["validators"][validator] = {
+        "error": error,
+        "issues": list(issues),
+    }
+    return json.loads(
+        canonicalize_outcome(
+            {"passed": False, "validators": changed["validate"]["validators"]},
+            changed["companion"],
+        )
     )
-    # An error that is a base issue, or the base error, is covered.
-    for known in (ALSO_KEPT, BASE_OUTCOME["validate"]["validators"]["ci"]["error"]):
-        post["validate"]["validators"]["ci"]["error"] = known
-        assert transition_rules.removed_findings(BASE_OUTCOME, post, path=PRIMARY)
+
+
+NOT_MEASURED = (
+    f"{PRIMARY}: validator `ci` reports an error after the migration that is "
+    "not one of its listed findings; an errored validator is not a measured "
+    "subset: "
+)
+
+
+@pytest.mark.parametrize(
+    "error",
+    ["A new error.", KEPT, LOAD_FAILURE],
+    ids=["new-text", "a-base-issue", "the-base-error"],
+)
+@pytest.mark.parametrize("issues", [[], [ALSO_KEPT]], ids=["no-issue", "one-issue"])
+def test_a_post_error_that_is_not_a_listed_post_finding_is_refused(error, issues):
+    """Known bad: `{error: a, issues: []}` against the base issues [a, b].
+
+    The measured outcome of a failing validator names one of its own findings
+    as the error. A validator that gives an error and not its findings did
+    not measure, so its outcome proves no subset, whatever the error says.
+    """
+
+    post = _with_validator(POST_OUTCOME, "ci", error, issues)
+    assert subset_refusal(BASE_OUTCOME, post) == NOT_MEASURED + error
+
+
+def test_a_post_error_that_is_a_listed_post_finding_is_the_measured_shape():
+    for error in (KEPT, ALSO_KEPT):
+        post = _with_validator(POST_OUTCOME, "ci", error, [KEPT, ALSO_KEPT])
+        assert transition_rules.removed_findings(BASE_OUTCOME, post, path=PRIMARY) == (
+            {"validator": "ci", "finding": LOAD_FAILURE},
+        )
+
+
+def test_a_base_error_that_is_no_listed_finding_and_is_gone_is_a_removed_finding():
+    """Known bad: the error of the base vanished and no record named it."""
+
+    base = _with_validator(BASE_OUTCOME, "ci", "The base error.", [KEPT, ALSO_KEPT])
+    assert transition_rules.removed_findings(base, POST_OUTCOME, path=PRIMARY) == (
+        {"validator": "ci", "finding": "The base error."},
+    )
+    # A validator that had only an error and no longer fails.
+    base = _with_validator(BASE_OUTCOME, "review", "The review did not run.", [])
+    assert transition_rules.removed_findings(base, BASE_OUTCOME, path=PRIMARY) == (
+        {"validator": "review", "finding": "The review did not run."},
+    )
+    # The base error is counted once when it is also a listed finding.
+    assert transition_rules.removed_findings(
+        BASE_OUTCOME, POST_OUTCOME, path=PRIMARY
+    ) == ({"validator": "ci", "finding": LOAD_FAILURE},)
+    # An error of the post side that the base holds only as its error.
+    post = _with_validator(POST_OUTCOME, "ci", "The base error.", ["The base error."])
+    base = _with_validator(BASE_OUTCOME, "ci", "The base error.", [KEPT])
+    assert transition_rules.removed_findings(base, post, path=PRIMARY) == (
+        {"validator": "ci", "finding": KEPT},
+    )
+
+
+def test_a_finding_that_the_post_outcome_holds_more_often_is_refused():
+    """Mutation: findings are counted; base [a] does not cover post [a, a]."""
+
+    assert subset_refusal(outcome([KEPT]), outcome([KEPT, KEPT])) == (
+        f"{PRIMARY}: validator `ci` reports a finding after the migration "
+        f"that the active waiver does not cover: {KEPT}"
+    )
+    assert transition_rules.removed_findings(
+        outcome([KEPT, KEPT]), outcome([KEPT]), path=PRIMARY
+    ) == ({"validator": "ci", "finding": KEPT},)
+
+
+def test_a_reduce_with_equal_findings_and_another_fingerprint_is_refused(
+    tmp_path, monkeypatch
+):
+    """Mutation: the companion runs one more case; no finding is removed."""
+
+    post = with_companion(BASE_OUTCOME, cases=2)
+    assert transition_rules.removed_findings(BASE_OUTCOME, post, path=PRIMARY) == ()
+    assert transition_rules.outcome_fingerprint(post) != BASE_FP
+    checkout = waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        operations=[
+            plain_operation(IMPORTER, "retire", IMPORTER_FP),
+            reduce_operation(
+                post_outcome=post,
+                post_fingerprint=transition_rules.outcome_fingerprint(post),
+                removed_findings=[],
+            ),
+        ],
+    )
+    refused(checkout, "reduce removes no finding and still changes the fingerprint")
 
 
 def _emptied(base: dict, validator: str = "ci") -> dict:
@@ -1895,3 +1986,21 @@ def test_the_plan_builder_classifies_importers_and_never_consumes_for_them():
         transition_rules.build_waiver_transition(
             raw, base_results=base_results, post_results=post, importers=[OTHER]
         )
+
+
+def test_a_reduce_to_the_same_fingerprint_is_refused(tmp_path, monkeypatch):
+    """Mutation: the refusal names the unchanged fingerprint, not the findings."""
+
+    checkout = waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        operations=[
+            plain_operation(IMPORTER, "retire", IMPORTER_FP),
+            reduce_operation(
+                post_outcome=copy.deepcopy(BASE_OUTCOME),
+                post_fingerprint=BASE_FP,
+                removed_findings=[],
+            ),
+        ],
+    )
+    refused(checkout, "reduce does not change the fingerprint")

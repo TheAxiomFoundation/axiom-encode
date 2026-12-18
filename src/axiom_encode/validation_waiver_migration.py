@@ -357,7 +357,10 @@ def removed_findings(
     Raise unless every post finding is a base finding of the same validator,
     counted with multiplicity, and every post companion failure is a base
     companion failure. A validator that did not fail on the base must not fail
-    on the post side. A companion that passed must still pass, its file must
+    on the post side. A validator error counts as a finding on both sides: a
+    post error that is not one of the post validator's own listed findings is
+    refused (the validator did not measure), and a base error that is no
+    listed finding and is gone is returned as a removed finding. A companion that passed must still pass, its file must
     be the same file, and it must not run fewer cases. Both outcomes must have
     a shape that the producer can emit (``_require_producer_shape``).
     """
@@ -384,7 +387,23 @@ def removed_findings(
     for name in sorted(base_validators):
         base_result = base_validators[name]
         post_result = post_validators.get(name)
+        if post_result is not None and post_result["error"] not in (
+            None,
+            *post_result["issues"],
+        ):
+            # The measured outcome of a failing validator names one of its own
+            # findings as the error. An error that is no listed finding means
+            # the validator did not give its findings: nothing was measured.
+            raise WaiverTransitionError(
+                f"{path}: validator `{name}` reports an error after the "
+                "migration that is not one of its listed findings; an errored "
+                "validator is not a measured subset: "
+                f"{post_result['error'][:400]}"
+            )
         base_issues = Counter(base_result["issues"])
+        if base_result["error"] is not None and not base_issues[base_result["error"]]:
+            # An error of the base that is no listed finding is a finding.
+            base_issues[base_result["error"]] += 1
         post_issues = Counter(post_result["issues"]) if post_result else Counter()
         new = post_issues - base_issues
         if new:
@@ -393,16 +412,6 @@ def removed_findings(
                 f"{path}: validator `{name}` reports a finding after the migration "
                 f"that the active waiver does not cover: {first[:400]}"
             )
-        if post_result is not None and post_result["error"] is not None:
-            known = set(base_result["issues"])
-            if base_result["error"] is not None:
-                known.add(base_result["error"])
-            if post_result["error"] not in known:
-                raise WaiverTransitionError(
-                    f"{path}: validator `{name}` reports an error after the "
-                    "migration that the active waiver does not cover: "
-                    f"{post_result['error'][:400]}"
-                )
         for text, count in sorted((base_issues - post_issues).items()):
             removed.extend({"validator": name, "finding": text} for _ in range(count))
     base_companion = _companion(base_outcome, label=f"{path} base")
