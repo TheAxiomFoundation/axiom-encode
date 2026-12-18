@@ -82,6 +82,12 @@ TYPED_ISSUE_FACTORIES = frozenset(
         "_cascade_issue",
         "_pin_semantic_issue",
         "_refresh_issue",
+        # reviewed_replacement_split: wraps ValidationIssue with the module's
+        # declared split scope check.
+        "_split_scope_issue",
+        # reviewed_replacement_split_content: wraps ValidationIssue with one
+        # of the module's declared split checks.
+        "_split_content_issue",
     }
 )
 

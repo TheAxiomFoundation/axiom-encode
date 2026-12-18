@@ -193,6 +193,7 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
     # The only deletions a migration may make: old-layout owner records that
     # its receipt binds by path, content digest and size.
     deleted_owners = {item["path"]: item for item in evidence["deleted_owners"]}
+    waiver_paths = set(evidence.get("waiver_paths", ()))
     changes = []
     for path in sorted(expected):
         if path in deleted_owners:
@@ -221,6 +222,13 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
             raise ValueError(f"migration file is not its receipt postimage: {path}")
         if path in file_digests and statuses[path] != "M":
             raise ValueError(f"migration postimage must modify a base file: {path}")
+        # The waiver ledger and its toolchain digest: the change set has
+        # already compared their bytes with the recomputed postimage; here
+        # each must be a modification of a base file, never an addition.
+        if path in waiver_paths and statuses[path] != "M":
+            raise ValueError(
+                f"migration waiver postimage must modify a base file: {path}"
+            )
         changes.append({"path": path, "status": statuses[path], "sha256": digest})
     return {
         "schema": CHANGES_SCHEMA,
