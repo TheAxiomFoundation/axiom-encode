@@ -110,45 +110,52 @@ def test_the_rule_sees_the_signing_workflow_reads() -> None:
     assert routing["env"]["GH_TOKEN"] == WORKFLOW_TOKEN
 
 
-def _one_step_workflow(env: dict | None, permissions: object) -> dict:
-    step: dict = {
-        "name": "Read run",
-        "run": 'gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"',
-    }
-    if env is not None:
-        step["env"] = env
-    return {"permissions": permissions, "jobs": {"job": {"steps": [step]}}}
+def _one_step_workflow(token: str | None, permissions: object) -> dict:
+    # Built from YAML text, as the workflow files are, with the step's token
+    # line given as a string.
+    token_line = "" if token is None else f"        GH_TOKEN: {token!r}\n"
+    text = (
+        "jobs:\n"
+        "  job:\n"
+        "    steps:\n"
+        "    - name: Read run\n"
+        + ("      env:\n" + token_line if token is not None else "")
+        + '      run: gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"\n'
+    )
+    workflow = yaml.safe_load(text)
+    workflow["permissions"] = permissions
+    return workflow
 
 
 @pytest.mark.parametrize(
-    "env",
+    "token",
     [
         None,
-        {},
-        {"GH_TOKEN": "${{ secrets.AXIOM_REPO_TOKEN }}"},
-        {"GH_TOKEN": "${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}"},
+        "${{ secrets.AXIOM_REPO_TOKEN }}",
+        "${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}",
+        "${{ secrets.GITHUB_TOKEN }}",
     ],
-    ids=["no-env", "no-token", "personal-token", "personal-token-fallback"],
+    ids=["no-token", "personal-token", "personal-token-fallback", "other-spelling"],
 )
-def test_the_rule_fails_without_the_workflow_token(env: dict | None) -> None:
-    found = violations(_one_step_workflow(env, {"actions": "read"}))
+def test_the_rule_fails_without_the_workflow_token(token: str | None) -> None:
+    found = violations(_one_step_workflow(token, {"actions": "read"}))
     assert len(found) == 1
     assert "GH_TOKEN" in found[0]
 
 
 @pytest.mark.parametrize("permissions", [{"contents": "read"}, None, {}])
 def test_the_rule_fails_without_an_actions_permission(permissions: object) -> None:
-    found = violations(_one_step_workflow({"GH_TOKEN": WORKFLOW_TOKEN}, permissions))
+    found = violations(_one_step_workflow(WORKFLOW_TOKEN, permissions))
     assert found == ["job: Read run: the job token has no actions permission"]
 
 
 def test_the_rule_accepts_the_workflow_token_with_actions_read() -> None:
-    workflow = _one_step_workflow({"GH_TOKEN": WORKFLOW_TOKEN}, {"actions": "read"})
+    workflow = _one_step_workflow(WORKFLOW_TOKEN, {"actions": "read"})
     assert violations(workflow) == []
 
 
 def test_the_rule_reads_job_permissions_before_workflow_permissions() -> None:
-    workflow = _one_step_workflow({"GH_TOKEN": WORKFLOW_TOKEN}, {"actions": "read"})
+    workflow = _one_step_workflow(WORKFLOW_TOKEN, {"actions": "read"})
     workflow["jobs"]["job"]["permissions"] = {"contents": "read"}
     assert violations(workflow) == [
         "job: Read run: the job token has no actions permission"
@@ -156,23 +163,12 @@ def test_the_rule_reads_job_permissions_before_workflow_permissions() -> None:
 
 
 def test_the_rule_ignores_reads_of_other_repositories() -> None:
-    workflow = {
-        "permissions": {"contents": "read"},
-        "jobs": {
-            "job": {
-                "steps": [
-                    {
-                        "name": "Read corpus run",
-                        "env": {"GH_TOKEN": "${{ secrets.AXIOM_REPO_TOKEN }}"},
-                        "run": (
-                            'gh api "repos/TheAxiomFoundation/axiom-corpus/'
-                            'actions/runs/$RUN"'
-                        ),
-                    }
-                ]
-            }
-        },
-    }
+    workflow = _one_step_workflow(
+        "${{ secrets.AXIOM_REPO_TOKEN }}", {"contents": "read"}
+    )
+    workflow["jobs"]["job"]["steps"][0]["run"] = (
+        'gh api "repos/TheAxiomFoundation/axiom-corpus/actions/runs/$RUN"'
+    )
     assert violations(workflow) == []
 
 
@@ -233,7 +229,7 @@ def test_the_rule_sees_every_same_repository_call_form(run: str) -> None:
     ],
 )
 def test_the_rule_requires_actions_write_for_writes(run: str) -> None:
-    workflow = _one_step_workflow({"GH_TOKEN": WORKFLOW_TOKEN}, {"actions": "read"})
+    workflow = _one_step_workflow(WORKFLOW_TOKEN, {"actions": "read"})
     workflow["jobs"]["job"]["steps"][0]["run"] = run
     assert violations(workflow) == [
         "job: Read run: the job token has no actions: write"
@@ -250,7 +246,7 @@ def test_the_rule_requires_actions_write_for_writes(run: str) -> None:
     ],
 )
 def test_the_rule_reads_shorthand_permissions(permissions: str, expected: list) -> None:
-    workflow = _one_step_workflow({"GH_TOKEN": WORKFLOW_TOKEN}, permissions)
+    workflow = _one_step_workflow(WORKFLOW_TOKEN, permissions)
     assert violations(workflow) == expected
     workflow["jobs"]["job"]["steps"][0]["run"] = 'gh run cancel "$RUN"'
     if permissions == "read-all":
