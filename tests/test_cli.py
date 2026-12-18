@@ -46296,6 +46296,7 @@ class TestGuardGenerated:
         expected, issues = self._verifier_restate_identity(repo, base_ref, current)
         assert expected == current
         assert len(issues) == 1 and "cannot read the kind of ledger change" in issues[0]
+        assert "Cannot run Git" in issues[0]
 
     def test_guard_refuses_a_ledger_change_whose_base_is_not_a_commit(self, tmp_path):
         import axiom_encode.cli as cli
