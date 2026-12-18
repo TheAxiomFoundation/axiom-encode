@@ -29045,9 +29045,12 @@ def _open_guard_attestation_carry(
 ) -> tuple[_attestation_carry.GuardCarry | None, dict[str, object] | None]:
     """Open the carry when the protected base turns it on; (None, None) when off.
 
-    The refs are validated first, exactly as the guard validates them; any
-    failure before the switch is known to be on means off, so the guard then
-    runs and reports exactly as without the carry.
+    The refs are validated first, exactly as the guard validates them; a ref
+    that does not validate means off, so the guard then runs and reports
+    exactly as without the carry, and so does a switch file that is too
+    large or not regular. A Git read of the switch that is refused or fails
+    also leaves the carry off, but with a report that says so: a refusal
+    must not look like an absent switch.
     """
 
     try:
@@ -29055,14 +29058,27 @@ def _open_guard_attestation_carry(
         frozen_base, frozen_head = _resolve_guard_git_refs(
             repo_path, base_ref=base_ref, head_ref=head_ref
         )
-        if frozen_base is None:
-            return None, None
+    except Exception:
+        return None, None
+    if frozen_base is None:
+        return None, None
+    try:
         raw = _carry_protected_blob(
             repo_path,
             frozen_base,
             _attestation_carry.GUARD_SWITCH_PATH,
             max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
         )
+    except RuntimeError as exc:
+        # _rulespec_migration_git_bytes: the Git query was refused or failed.
+        return None, {
+            "switch": "unreadable",
+            "active": False,
+            "reason": (
+                "cannot read the switch at the protected base: "
+                f"{type(exc).__name__}: {exc}"
+            ),
+        }
     except Exception:
         return None, None
     state = _attestation_carry.guard_carry_switch_state(raw)

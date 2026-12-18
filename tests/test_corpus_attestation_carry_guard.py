@@ -1046,6 +1046,48 @@ def test_wrapper_ignores_a_switch_set_only_at_head(tmp_path, monkeypatch):
     assert seen == [None] and report == {}
 
 
+def test_a_switch_that_cannot_be_read_leaves_the_carry_off_with_a_report(
+    tmp_path, monkeypatch
+):
+    # A refused Git read of the switch (the trusted git wrapper refuses a
+    # read shape) must not look like an absent switch.
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / ".axiom").mkdir()
+    (repo / WORKFLOW).write_text(SWITCH)
+    _git(repo, "add", "-A")
+    _git(
+        repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "base"
+    )
+    base = _git(repo, "rev-parse", "HEAD")
+
+    def refused(*_args, **_kwargs):
+        raise RuntimeError("Cannot inspect RuleSpec Git identity: refused")
+
+    monkeypatch.setattr(cli, "_carry_protected_blob", refused)
+    seen = []
+    monkeypatch.setattr(
+        cli,
+        "_guard_generated_change_issues",
+        lambda repo_path, **kwargs: (
+            seen.append(carry_module._ACTIVE_GUARD_CARRY.get()) or []
+        ),
+    )
+    report: dict = {}
+    assert (
+        _carry_guard(
+            repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+        )
+        == []
+    )
+    assert seen == [None]
+    assert report["active"] is False and report["switch"] == "unreadable"
+    assert "cannot read the switch at the protected base" in report["reason"]
+    assert "refused" in report["reason"]
+    assert "inactive" in guard_carry_report_text(report)
+
+
 def test_wrapper_with_base_switch_activates_the_carry(world, monkeypatch):
     corpus, old, new, repo, holder = world
     seen = []
