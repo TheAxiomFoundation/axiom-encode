@@ -249,7 +249,9 @@ def test_other_values_of_the_page_stay_demanded():
             id="words",
         ),
         pytest.param(
-            lambda count: "Fiscal Year" + " " * count + "(FY) 2026",
+            # A run of blanks is cheap to scan: 50 per count keeps the small
+            # scan several times above the CPU-seconds floor of the helper.
+            lambda count: "Fiscal Year" + " " * (50 * count) + "(FY) 2026",
             lambda count: 1,
             id="blanks",
         ),
