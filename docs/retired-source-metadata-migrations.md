@@ -291,7 +291,8 @@ One operation per changed file that has a waiver, sorted by path:
   raises is recorded as a companion failure with the exception text, the
   same channel that the case runner uses for a deliberate case refusal, so
   a case that raises the same text on both sides reads as an unchanged
-  companion failure and does not refuse a `reduce`. A
+  companion failure and does not refuse a `reduce` (follow-up:
+  axiom-encode#2652). A
   validator that joins several issues into one error (`amendment_timing`)
   reads as errored with two or more issues and is refused; no waiver
   outcome holds it today, because `validation-waivers fingerprint` gives the
