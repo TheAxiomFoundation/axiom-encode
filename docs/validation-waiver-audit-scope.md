@@ -546,7 +546,8 @@ kind of entry is run with the pinned composer in
 | `a.test.yaml`, `a.test.yml` | skips it | not a composer file |
 | A YAML file that is not UTF-8 | fails for every program | the load predicate refuses it |
 | A symbolic link (to a file, to nothing, a directory loop) | follows or fails | full audit: a link is never classified |
-| A YAML file over 16 MiB | reads it | selects every composition (the load is proven with the pinned composer up to that size only) |
+| A YAML file over 16 MiB, at the head or at the base | reads it | selects every composition (over that size the scope concludes nothing) |
+| A YAML file that is not UTF-8, or not ASCII when the locale is not UTF-8 | reads it with the locale's encoding | selects every composition |
 | A name that is not UTF-8 | reads it | full audit: the path is not classified (run on Linux only; macOS cannot hold the name) |
 
 Argued, not run: a file that the job cannot read (Git stores no read
@@ -558,6 +559,14 @@ The validator's own listings (the placement index, the sibling scan, the
 child fragment scans, the same-section scan) list `*.yaml` by name too. They
 skip a match that they cannot read, and a path below a directory named as a
 YAML file forces the full audit before any of them matters.
+
+The 16 MiB limit is where the evidence ends, not a size that costs nothing.
+The pinned composer was run on a dense 16 MiB file (list entries to the last
+line): it composes the same program, one composer run takes about 10 s more,
+and the parse needs about 700 MiB of memory. The composer's timeout is 300 s.
+A test at the limit puts a line that breaks the load at the very end of such
+a file: the composer fails and the scope selects the composition. The
+largest real file (`oracle-coverage-pending.yaml`) is about 2 MiB.
 
 ## Adoption in a RuleSpec repository
 
