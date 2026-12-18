@@ -1,1 +1,1 @@
-The US Code slicer keeps nested Roman lists when it can identify the second item and the paragraph boundaries. It still refuses ambiguous slices, including those with a possible inline sibling or a wrapped citation at the boundary.
+The US Code slicer keeps nested Roman lists in bounded subsections and lettered subparagraphs when a second item and a unique successor are clear. It refuses recovery when hidden markers, nearby citation cues or unfinished introductions make the boundary uncertain.

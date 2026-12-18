@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from axiom_encode.corpus_resolver import (
     CorpusSourceSliceError,
+    _slice_parent_body,
     resolve_local_corpus_source,
 )
 from tests.test_corpus_resolver import _release, _scope, _write_rows, _write_selector
@@ -191,7 +192,7 @@ ROMAN_LIST = (
 )
 
 
-@pytest.mark.parametrize(
+_ROMAN_RECOVERIES = pytest.mark.parametrize(
     "target, prefix, expected, following",
     [
         (
@@ -272,9 +273,108 @@ ROMAN_LIST = (
         "list-after-dash",
     ],
 )
+
+
+@_ROMAN_RECOVERIES
 def test_statute_keeps_inline_roman_list(tmp_path, target, prefix, expected, following):
     paragraph = _statute(tmp_path, f"{prefix}{expected}\n\n{following}")
     assert paragraph(target) == expected
+
+
+def _assert_roman_refusal(target, body):
+    with pytest.raises(CorpusSourceSliceError, match="may start a Roman list"):
+        _slice_parent_body(
+            body, requested_path=f"{SECTION}/{target}", resolved_path=SECTION
+        )
+
+
+@_ROMAN_RECOVERIES
+def test_statute_roman_recovery_needs_clear_markers(
+    target, prefix, expected, following
+):
+    second = "(ii)" if "(ii)" in expected else "(II)"
+    successor = following.split(" ", 1)[0]
+    body = f"{prefix}{expected}\n\n{following}"
+    # Exercise the same slicer as the public tests without rebuilding a
+    # signed release for each individual mutation.
+    for marker, start in (
+        (second, len(prefix) + expected.rindex(second)),
+        (successor, len(prefix) + len(expected) + 2),
+    ):
+        end = start + len(marker)
+        if body.startswith("(I)", end):
+            end += len("(I)")
+        assert body[end] == " "
+        for gap in ("", "\u200b ", "\t", "\u00a0"):
+            _assert_roman_refusal(target, body[:end] + gap + body[end + 1 :])
+    _assert_roman_refusal(
+        target, f"{prefix}{expected}\n\n{successor} More.\n\n{following}"
+    )
+    open_intro = expected.rstrip(".,") + " supplies these documents"
+    _assert_roman_refusal(target, f"{prefix}{open_intro}\n\n{following}")
+
+
+@_ROMAN_RECOVERIES
+@settings(deadline=None, database=None, derandomize=True)
+@given(
+    cue=st.sampled_from(
+        "through to and or section subsection paragraph subparagraph clause title "
+        "chapter of above below this that".split()
+    )
+)
+def test_statute_roman_recovery_needs_clear_context(
+    target, prefix, expected, following, cue
+):
+    second = "(ii)" if "(ii)" in expected else "(II)"
+    left, _, right = expected.rpartition(second)
+    successor, rest = following.split(" ", 1)
+    join = next(s for s in (", and ", "; and ", ".\n\n", ". ") if left.endswith(s))
+    first, tail = expected.split(" ", 1)
+    if tail.startswith("(i) "):
+        first += " (i)"
+        tail = tail[4:]
+    # Inserting a word into a heading can make the original walk succeed
+    # without recovery. Pin those returns as well as the refusals.
+    modified = f"{first} {cue} {tail}"
+    body = f"{prefix}{modified}\n\n{following}"
+    if (
+        target in {"h/1/C", "a/1/H"}
+        and cue
+        in {
+            "section",
+            "subsection",
+            "paragraph",
+            "subparagraph",
+            "clause",
+            "title",
+            "chapter",
+        }
+    ) or (target == "f" and cue in {"above", "below"}):
+        assert (
+            _slice_parent_body(
+                body, requested_path=f"{SECTION}/{target}", resolved_path=SECTION
+            )
+            == modified
+        )
+    else:
+        _assert_roman_refusal(target, body)
+    for before, after in (
+        (cue, cue),
+        (f"{cue.upper()}\nall local forms", f"all local forms\n{cue.upper()}"),
+    ):
+        before_second = left.removesuffix(join) + f" {before}" + join
+        if right.startswith("(I) "):
+            _assert_roman_refusal(
+                target, f"{prefix}{left}{second}(I) {after}{right[3:]}\n\n{following}"
+            )
+        for body in (
+            f"{prefix.rstrip()} {before}.\n\n{expected}\n\n{following}",
+            f"{prefix}{before_second}{second}{right}\n\n{following}",
+            f"{prefix}{left}{second} {after}{right}\n\n{following}",
+            f"{prefix}{expected.rstrip('.,')} {before}.\n\n{following}",
+            f"{prefix}{expected}\n\n{successor} {after} {rest}",
+        ):
+            _assert_roman_refusal(target, body)
 
 
 @pytest.mark.parametrize(
@@ -361,6 +461,46 @@ def test_statute_refuses_inline_successor_after_list(tmp_path_factory, separator
         _statute(tmp_path_factory.mktemp("inline"), body)("h/1/B")
 
 
+@pytest.mark.parametrize("gap", ["\u200b ", ""], ids=["zero-width", "missing"])
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_statute_refuses_hidden_sibling(tmp_path, gap, side):
+    if side == "before":
+        target = "h/1"
+        body = (
+            f"(h) Reports.\n\n(1) First rule. (2){gap}Other rules. "
+            "(A) Dates.— (i) In general .— Except as provided in clause "
+            "(ii) of this subparagraph, file in May. (ii) Exception .— File in June."
+            "\n\n(i) Other reports."
+        )
+    else:
+        target = "h/1/B"
+        body = (
+            "(h) Reports.\n\n(1) Requirements.\n\n"
+            f"(B) (i) file a form, and (ii) pay a fee; and (C){gap}provide proof."
+            "\n\n(2) Records."
+        )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)(target)
+
+
+def test_statute_keeps_existing_slice_without_roman_recovery(tmp_path):
+    expected = f"(1) First rule. (2)\u200b Other rules. (A) Dates.— {ROMAN_LIST}"
+    body = f"(h) Reports.\n\n{expected}\n\n(i) Other reports."
+    assert _statute(tmp_path, body)("h/1") == expected
+
+
+@pytest.mark.parametrize(
+    "gap", ["\u200b", "\u2060", "\u00ad", "\u00a0", "\u202f", "\u034f"]
+)
+def test_statute_refuses_invisible_character_in_list(tmp_path, gap):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        f"(B) (i) file a{gap}form, and (ii) pay a fee.\n\n(C) Records."
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/B")
+
+
 @settings(deadline=None, database=None, derandomize=True)
 @example(intro=":", second=True)
 @example(intro="--", second=True)
@@ -378,6 +518,40 @@ def test_statute_refuses_nested_I_after_list(tmp_path_factory, intro, second):
         body += "\n\n(II) a receipt."
     with pytest.raises(CorpusSourceSliceError):
         _statute(tmp_path_factory.mktemp("nested"), body + "\n\n(I) Records.")("h/1/H")
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "files the following documents\n\n(I) a form.\n\n(I) Records.",
+        "files the following documents\n\n(I) a form.\n\n(II)\u200b a receipt."
+        "\n\n(I) Records.",
+        "files all required papers\n\n(I) a form.",
+        "files a form.\n\n(I) a receipt.\n\n(I) Records.",
+        "files a form.\n\n(I) a receipt.\n\n(II)\u200b Records.",
+    ],
+)
+def test_statute_refuses_ambiguous_nested_successor(tmp_path, ending):
+    body = f"(h) Reports.\n\n(1) Requirements.\n\n(H) (i) qualifies, and (ii) {ending}"
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/H")
+
+
+@pytest.mark.parametrize(
+    "middle",
+    [
+        "\n\n(I) An applicant must furnish—\n\n(i) details.",
+        " See subparagraph (I) for more filing details.",
+        "\n\n(I) “Items needed for adult members.\n\n  (2) A receipt.”",
+    ],
+)
+def test_statute_refuses_hidden_duplicate_successor(tmp_path, middle):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        f"(H) (i) files a form, and (ii) pays a fee.{middle}\n\n(I) Records."
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/H")
 
 
 def test_statute_refuses_roman_pair_without_introducer(tmp_path):
@@ -404,6 +578,25 @@ def test_statute_refuses_wrapped_reference_after_list(tmp_path_factory, label, w
     )
     with pytest.raises(CorpusSourceSliceError):
         _statute(tmp_path_factory.mktemp("wrapped"), body)("h/1/B")
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "subparagraphs (A) through\n(C) of this paragraph.\n\n(C) Other rules.",
+        "subparagraphs (A) to\n(C) of this paragraph.\n\n(C) Other rules.",
+        "section 123\n(i) of this title.\n\n(C) Other rules.",
+        "SECTION 123\nrequires filing.\n(C) Other rules.",
+        "a local rule.\n(C) Records kept here\nBELOW.",
+    ],
+)
+def test_statute_refuses_wrapped_boundary_context(tmp_path, reference):
+    body = (
+        "(h) Reports.\n\n(1) Requirements.\n\n"
+        f"(B) (i) qualifies, and (ii) complies with {reference}"
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/B")
 
 
 @settings(deadline=None, database=None, derandomize=True)
@@ -450,6 +643,21 @@ def test_statute_refuses_reference_list_as_second_item(tmp_path_factory, referen
     )
     with pytest.raises(CorpusSourceSliceError):
         _statute(tmp_path_factory.mktemp("references"), body)("h/1/B")
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        "meets the requirements of (iii) above, and (ii) of subparagraph (A).",
+        "meets the requirements of (iii) above. (ii) of that subparagraph does not apply.",
+        "meets (iii) under SECTION 123\nfor details. (ii) A member files a form.",
+        "meets (iii) here. (ii) A member applies\nBELOW for a new form.",
+    ],
+)
+def test_statute_refuses_citation_as_only_second_item(tmp_path, items):
+    body = f"(h) Reports.\n\n(1) Requirements.\n\n(B) (i) {items}\n\n(C) Records."
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/B")
 
 
 @pytest.mark.parametrize(

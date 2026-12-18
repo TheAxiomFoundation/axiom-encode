@@ -15,6 +15,7 @@ import re
 import stat
 import sys
 import threading
+import unicodedata
 import weakref
 from bisect import bisect_left
 from collections import OrderedDict
@@ -2777,6 +2778,110 @@ def _body_starts_with_legal_marker_after_preamble(text: str, token: str) -> bool
     return False
 
 
+_STATUTE_ROMAN_REFUSAL = (
+    "Statute paragraph would end at a marker that may start a Roman list"
+)
+_STATUTE_ROMAN_CUES = frozenset(
+    "through to and or section subsection paragraph subparagraph clause title chapter "
+    "of above below this that".split()
+)
+
+
+def _statute_roman_has_cue(
+    text: str, match: re.Match[str], *, second_item: bool = False
+) -> bool:
+    """Check both four-word windows, including words on adjacent lines."""
+
+    limit = _MAX_PRECEDING_REFERENCE_CONTEXT_CHARS
+    start = max(0, match.start() - limit)
+    after_start = match.end()
+    prefix = text[start : match.start()]
+    if second_item:
+        # The right window starts after the entire clause/subclause label.
+        if match[0] == "(ii)" and text.startswith("(I) ", after_start):
+            after_start += len("(I)")
+        # A punctuated list join is syntax. An extra conjunction is a cue.
+        prefix = re.sub(r"[,;] and $", "", prefix)
+        # The label of an earlier explicit reference and the join of a
+        # nested pair belong to those markers, not to this second item.
+        prefix = re.sub(
+            r"\b(?:sub)?clause \((?:ii|II)\)"
+            r"(?: of (?:section \w+(?:\(\w+\))* of )?this (?:subparagraph|clause|title))?,"
+            r"|; and \(II\) ",
+            " (ii) ",
+            prefix,
+        )
+    before = re.findall(r"\w+", prefix)
+    end = after_start + limit
+    after = re.findall(r"\w+", text[after_start:end])
+    # If a window reaches the work bound, its outer word may be incomplete.
+    return (
+        (start > 0 and len(before) <= 4)
+        or (end < len(text) and len(after) <= 4)
+        or any(word.lower() in _STATUTE_ROMAN_CUES for word in before[-4:] + after[:4])
+    )
+
+
+def _statute_roman_spacing_is_safe(span: str) -> bool:
+    """Inspect raw text, including labels the hierarchy tokenizer skipped."""
+
+    if any(
+        not char.isascii()
+        and (char.isspace() or unicodedata.category(char) in {"Cf", "Mn", "Me"})
+        for char in span
+    ):
+        return False
+    for match in re.finditer(r"\([A-Za-z0-9]+\)(?! )", span):
+        # A joined clause/subclause has one separator after both labels.
+        if span.startswith("(ii)(I) ", match.start()) and _bounded_structural_prefix(
+            span, match.start()
+        ).rstrip().endswith("."):
+            continue
+        # Punctuation on an explicit reference isn't a marker separator.
+        if span[match.end() : match.end() + 1] in {",", ".", "("} and (
+            _statute_inline_citation(span, match)
+            or _parenthetical_marker_is_in_reference_list(
+                _bounded_structural_prefix(span, match.start())
+            )
+        ):
+            continue
+        return False
+    return True
+
+
+def _statute_roman_end_is_unique(
+    text: str,
+    match: re.Match[str],
+    stack: list[tuple[str, str, int]],
+    level: int,
+    list_start: int,
+    delimiter_enclosed_starts: AbstractSet[int],
+) -> bool:
+    """Look for competing labels, including ones missing their separator."""
+
+    token = match.group("token")
+    end = len(text)
+    if level == 2:
+        # Only a clear new paragraph can reset the letter sequence. In
+        # particular, a line-leading (i) may still be inside the same parent.
+        number = stack[1][2] + 1
+        parent_end = re.compile(rf"(?m)^[ \t]*(\({number}\))(?= )").search(
+            text, match.end()
+        )
+        if (
+            parent_end
+            and parent_end.start(1) not in delimiter_enclosed_starts
+            and _bounded_structural_prefix(text, parent_end.start())
+            .rstrip()
+            .endswith(".")
+            and not _statute_roman_has_cue(text, parent_end)
+        ):
+            end = parent_end.start()
+    return text.count(match[0], list_start, end) == 1 and (
+        token not in {"i", "I"} or text.find(f"({token * 2})", match.end(), end) < 0
+    )
+
+
 def _slice_us_legal_hierarchy(
     text: str,
     fragments: tuple[str, ...],
@@ -2799,13 +2904,14 @@ def _slice_us_legal_hierarchy(
         stack.append((kind, token, ordinal))
     last_strong_top_level_ordinal = stack[0][2] if stack else None
     target_start: int | None = None
+    target_marker: re.Match[str] | None = None
     target_level: int | None = None
     target_kind: str | None = None
     target_ordinal: int | None = None
     rejected_target_seen = False
     ambiguous_unassigned_before_target = False
     recovered_letter = False
-    recovered_roman_list = False
+    roman_list_start: int | None = None
     skipped_statute_boundary = False
     provisional_levels: set[int] = set()
     ambiguous_deep_advancing_level: int | None = None
@@ -2900,6 +3006,8 @@ def _slice_us_legal_hierarchy(
                 same_level_ordinal = ordinals.get(target_kind)
                 if same_level_ordinal is not None:
                     if same_level_ordinal > target_ordinal:
+                        if roman_list_start is not None:
+                            raise CorpusSourceSliceError(_STATUTE_ROMAN_REFUSAL)
                         sibling_start = _bracket_aware_marker_start(
                             first_scope,
                             match.start("marker"),
@@ -2981,10 +3089,8 @@ def _slice_us_legal_hierarchy(
                 for parent_kind, _, previous in stack[: target_level + 1]
             ):
                 skipped_statute_boundary = True
-                if recovered_roman_list:
-                    raise CorpusSourceSliceError(
-                        "Uncertain ending after statute Roman list"
-                    )
+                if roman_list_start is not None:
+                    raise CorpusSourceSliceError(_STATUTE_ROMAN_REFUSAL)
         if not marker_is_structural:
             if (
                 recovered_letter
@@ -3045,32 +3151,33 @@ def _slice_us_legal_hierarchy(
             ):
                 # The list belongs to this span. Flattening can hide whole
                 # levels, so don't invent a path for its individual clauses.
-                recovered_roman_list = True
+                if roman_list_start is None:
+                    roman_list_start = match.end()
                 continue
-            raise CorpusSourceSliceError(
-                "Statute paragraph would end at a marker that may start a Roman list"
-            )
-        if recovered_roman_list and target_level is not None and level <= target_level:
-            prefix = _bounded_structural_prefix(first_scope, match.start())
+            raise CorpusSourceSliceError(_STATUTE_ROMAN_REFUSAL)
+        if (
+            roman_list_start is not None
+            and target_level is not None
+            and level <= target_level
+        ):
             if (
-                not has_strong_boundary
+                level != target_level
+                or not has_strong_boundary
                 or ordinal != stack[level][2] + 1
-                # A wrap after "subparagraph" can put its citation at
-                # the start of a line, even without an explicit "see".
-                or _NONSTRUCTURAL_PARENTHETICAL_REFERENCE_PREFIX.search(prefix)
-                or re.search(r"\)\s*[,;]?\s*(?:and|or)?\s*$", prefix, re.IGNORECASE)
-                or re.search(r"(?:[:—–-]|\bthe\s+following)\s*$", prefix, re.IGNORECASE)
-                or (
-                    token in {"i", "I"}
-                    and any(
-                        later.group("token") == token * 2
-                        for later in marker_matches[marker_index + 1 :]
-                    )
+                or not first_scope.startswith(" ", match.end())
+                or target_marker is None
+                or _statute_roman_has_cue(first_scope, target_marker)
+                or _statute_roman_has_cue(first_scope, match)
+                or not _statute_roman_end_is_unique(
+                    first_scope,
+                    match,
+                    stack,
+                    level,
+                    roman_list_start,
+                    delimiter_enclosed_starts,
                 )
             ):
-                raise CorpusSourceSliceError(
-                    "Uncertain ending after statute Roman list"
-                )
+                raise CorpusSourceSliceError(_STATUTE_ROMAN_REFUSAL)
         stack = stack[:level]
         provisional_levels = {
             provisional_level
@@ -3118,6 +3225,7 @@ def _slice_us_legal_hierarchy(
                 target_start = _bracket_aware_marker_start(
                     first_scope, match.start("marker")
                 )
+                target_marker = match
                 target_level = level
                 target_kind = kind
                 target_ordinal = ordinal
@@ -3132,14 +3240,26 @@ def _slice_us_legal_hierarchy(
             sibling_start = _bracket_aware_marker_start(
                 first_scope, match.start("marker")
             )
-            return first_scope[target_start:sibling_start]
+            span = first_scope[target_start:sibling_start]
+            if roman_list_start is not None:
+                parallel_pair = token != "I" and re.fullmatch(
+                    r"\([A-Z]\) \(i\) [^()\n]+, and \(ii\) [^()\n]+,",
+                    span.rstrip(),
+                )
+                if not _statute_roman_spacing_is_safe(span) or (
+                    not span.rstrip().endswith(".") and not parallel_pair
+                ):
+                    raise CorpusSourceSliceError(_STATUTE_ROMAN_REFUSAL)
+            return span
 
     if target_start is not None:
+        if roman_list_start is not None:
+            raise CorpusSourceSliceError(_STATUTE_ROMAN_REFUSAL)
         if ambiguous_deep_advancing_level is not None:
             raise CorpusSourceSliceError(
                 "Ambiguous advancing legal marker below provisional scope"
             )
-        if recovered_letter or recovered_roman_list:
+        if recovered_letter:
             # Only an unbounded slice needs proof that open prose did not
             # hide its ending. A later malformed paragraph is irrelevant.
             _delimiter_enclosed_marker_starts(first_scope, (), check_end=True)
@@ -3217,9 +3337,21 @@ def _statute_has_nested_roman_list(
     delimiter_enclosed_starts: AbstractSet[int],
     evidence_budget: _HierarchyEvidenceBudget,
 ) -> bool:
-    """Check for a Roman pair inside an otherwise ambiguous statute span."""
+    """Recover only a bounded subsection or lettered subparagraph.
 
-    if not index:
+    A Roman pair follows its parent marker, a same-line .— heading, or
+    a preceding line's em dash inside a subsection. The second item starts
+    after a period or a punctuated 'and' join. Explicit inline references
+    cannot prove the pair. Labels take ordinary spaces, with (ii)(I) a
+    single composite label. Check the four words on each side of the
+    target, second item and unique line-start successor for citation or
+    range cues, ignoring list joins and earlier complete references.
+    The span ends in a period, or in a comma for a parallel inline pair
+    before an unambiguous letter. Never recover across a skipped sibling,
+    invisible character, or open-ended introducer.
+    """
+
+    if not index or target_level not in {0, 2}:
         return False
     first = matches[index]
     token = first.group("token")
@@ -3261,9 +3393,13 @@ def _statute_has_nested_roman_list(
             # A reference such as "clause (ii) of this paragraph" is not
             # the sibling. Look for a sentence or list boundary instead.
             prefix = _bounded_structural_prefix(text, start)
-            if direct and prefix.rstrip().endswith("."):
-                return True
-            if re.search(r"\w\s*[,;]\s+(?:and|or)\s+$", prefix):
+            sentence = direct and prefix.rstrip().endswith(".")
+            joined = re.search(r"\w[,;] and $", prefix)
+            if sentence or joined:
+                if _statute_roman_has_cue(text, match, second_item=True):
+                    return False
+                if sentence:
+                    return True
                 # A citation list can wrap or use semicolons. Inspect the
                 # whole first clause so its legal label cannot fall away.
                 if start - first.end() > _MAX_PRECEDING_REFERENCE_CONTEXT_CHARS:
