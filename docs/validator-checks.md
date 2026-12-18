@@ -96,9 +96,11 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- One check is advisory:
+- Two checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300). A test pins that list.
+  #2300) and `program:entity/cross-entity-read` (a report-only check of a
+  compiled program, `axiom-encode program-entity-reads`; no validation path
+  calls it). A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
