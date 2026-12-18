@@ -339,6 +339,11 @@ def test_module_that_the_composer_refuses_at_the_head_selects_every_composition(
         (b"a: [\n", False),
         (b"a: 2026-13-45\n", False),
         (b"\xff", False),
+        # Nesting (the root mapping is level 1): at the limit it loads; one
+        # level more is a refusal, also in a value that no other rule reads.
+        (b"a: " + b"[" * 63 + b"]" * 63 + b"\n", True),
+        (b"a: " + b"[" * 64 + b"]" * 64 + b"\n", False),
+        (b"note: " + b"{a: " * 70 + b"1" + b"}" * 70 + b"\n", False),
     ],
 )
 def test_composer_load_predicate(text: bytes, loads: bool):
