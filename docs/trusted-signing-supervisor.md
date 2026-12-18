@@ -1128,7 +1128,22 @@ fails closed at startup.
 
 Before rotating the root, the owner freezes protected main for each affected
 repository, records its exact commit SHA, and builds and reviews an inventory of
-the historical attestations that remain in use. Provision that inventory with
+the historical attestations that remain in use. Run the following command
+from the encoder checkout with the base64 Ed25519 public key, repeating
+`--repo CHECKOUT FULL_SHA` for each complete checkout with an up-to-date
+`origin/HEAD`.
+
+```bash
+python scripts/build_retired_apply_inventory.py \
+  --repo "$RULESPEC_CHECKOUT" "$CUTOFF_SHA" \
+  --retired-apply-root "$RETIRED_APPLY_PUBLIC_ROOT" \
+  --output "$OWNER_FROZEN_APPLY_INVENTORY"
+```
+
+Review every exclusion before rerunning with one `--allow-unlisted REPOSITORY:PATH`
+per accepted omission, using the exact repository and path printed in the report.
+Check the counts and SHA-256 before copying the inventory into protected storage.
+Provision that inventory with
 the retired **public** roots into the protected runner trust file:
 
 ```bash
