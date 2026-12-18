@@ -292,6 +292,10 @@ def _payload_owner_class(payload: object, *, depth: int) -> str:
         if tool == "axiom-encode migrate-retired-source-metadata" and isinstance(
             prior, dict
         ):
+            if "kind" in prior:
+                # A legacy or absent prior owner is lineage only (equal to
+                # ``cli._applied_manifest_counts_as_generated``).
+                return OWNER_NOT_GENERATED
             prior = prior.get("manifest")
         return (
             OWNER_GENERATED

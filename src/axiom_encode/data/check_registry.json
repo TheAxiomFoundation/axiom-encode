@@ -482,6 +482,30 @@
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
     },
     {
+      "category": "guard:migration",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt, the manifest or a migrated file by hand. Discard the change, and run migrate-retired-source-metadata again on the current base commit with a plan of the same modules.",
+      "gate": "guard-generated",
+      "id": "guard:migration/retired-source-metadata-receipt",
+      "requires": "A migration receipt and manifest whose plan replays byte for byte on the receipt's base commit, whose prior owners equal the verified base blobs, and that land with their exact Git change set.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_retired_source_metadata_refusal_issue",
+      "title": "A retired source metadata migration receipt replays on its base",
+      "why": "The guard trusts no byte of a migration that it cannot rebuild from the plan and the base commit. A receipt that does not replay, or a change set with a missing or an extra path, can carry an edit that the migration did not make."
+    },
+    {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Do not edit the v1 manifest. Take the module out of the migration plan and change it through a lane that replaces a v1 owner (a re-encode with a reviewed replacement), which writes a verified owner.",
+      "gate": "guard-generated",
+      "id": "guard:owner/legacy-v1-shape",
+      "requires": "A historical v1 owner manifest that is strict JSON with the v1 schema label, a tool name and the v1 signature shape, that carries no lineage field of the signed lane, and whose applied_files entries are exact path and sha256 pairs equal to the base bytes of the files it covers.",
+      "severity": "important",
+      "site": "axiom_encode/retired_source_metadata.py:legacy_owner_manifest_issues",
+      "title": "A v1 owner that a metadata migration binds has the exact v1 shape",
+      "why": "The guard does not verify a v1 signature, so the manifest is untrusted lineage. Only its structure and the exact base bytes it binds can show that a metadata-only migration replaces the owner of the same files."
+    },
+    {
       "category": "guard:owner",
       "cause": "encoder_output",
       "fix": "Delete the stale old-layout owner record in the same change, or repair it so it can be read for coverage.",
@@ -1670,6 +1694,19 @@
       "why": "Missing or duplicate primary records cannot bind the reviewed guidance to one signed transaction."
     },
     {
+      "category": "program:entity",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Do not edit the rule text. Find which side the source states: re-encode the module whose rule is declared on the wrong entity, or, when both declarations are right, bind the name in the program through a relation aggregate over the read rule's entity.",
+      "gate": "ci",
+      "id": "program:entity/cross-entity-read",
+      "requires": "In a compiled program, a derived rule reads another derived rule directly, or through `Scalar` rules, only when both are declared on the same entity. A value of another entity is read through a relation aggregate.",
+      "severity": "important",
+      "site": "axiom_encode/program_entity_reads.py:cross_entity_read_issues",
+      "title": "A program rule reads a rule of another entity without a relation",
+      "why": "The engine evaluates a directly read rule on the reader's record, not on the record of the entity that the rule is declared on. The result is a missing-input error, or a value from the wrong record with no error."
+    },
+    {
       "category": "proof:operator-support",
       "cause": "encoder_output",
       "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible', 'shall receive nothing'), or (pending owner decision) one that restricts the amount to the condition's population ('shall be limited to those households whose ...'); a sentence of another unit is admissible only when the module imports that unit's module or its own text cites that unit. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
@@ -1764,6 +1801,66 @@
       "site": "axiom_encode/encode_apply_checks.py:review_finding_noop",
       "title": "Replacement leaves the mandatory review finding unaddressed",
       "why": "An unchanged replacement leaves the reviewed problem in the repository."
+    },
+    {
+      "category": "rulespec:engine-unread-key",
+      "cause": "encoder_output",
+      "fix": "Keep the table in one rule (versions with `values` only) and put the formula in a separate derived rule that reads the table.",
+      "gate": "ci",
+      "id": "rulespec:engine-unread-key/formula-beside-values",
+      "requires": "In a rule in which a version has `values`, no version has a `formula`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/engine_read_keys.py:find_engine_unread_key_issues",
+      "title": "A table rule has a version formula the engine drops",
+      "why": "The engine lowers a rule with `values` as a table and reads only the `values` of its versions. A `formula` in such a rule is dropped without a message."
+    },
+    {
+      "category": "rulespec:engine-unread-key",
+      "cause": "encoder_output",
+      "fix": "Write each key of the merged mapping out in the rule or the version itself and remove the `<<` line.",
+      "gate": "ci",
+      "id": "rulespec:engine-unread-key/merge-key",
+      "requires": "No rule and no rule version has a YAML merge key (`<<`).",
+      "severity": "important",
+      "site": "axiom_encode/harness/engine_read_keys.py:find_engine_unread_key_issues",
+      "title": "A rule or a rule version uses a YAML merge key",
+      "why": "The engine's YAML reader does not apply a merge key: it sees one unknown key `<<` and ignores it. Every key the merge would supply (an end date, a formula) is dropped without a message, while the encoder's own YAML reader applies the merge and sees the key."
+    },
+    {
+      "category": "rulespec:engine-unread-key",
+      "cause": "encoder_output",
+      "fix": "Rename the key to the one the engine reads, or remove it. Put a note, a proof or a tooling flag (for example `private: true`) under the rule's `metadata`; the expected field lists the keys the engine reads in a rule.",
+      "gate": "ci",
+      "id": "rulespec:engine-unread-key/rule",
+      "requires": "Every key of a rule and of a rule version is a key the pinned Axiom rules engine reads, or the rule's `metadata` or `proof` block.",
+      "severity": "important",
+      "site": "axiom_encode/harness/engine_read_keys.py:find_engine_unread_key_issues",
+      "title": "A rule has a key the rules engine does not read",
+      "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
+    },
+    {
+      "category": "rulespec:engine-unread-key",
+      "cause": "encoder_output",
+      "fix": "Move the date or the formula into the version it applies to (`versions[].effective_to`, `versions[].formula`) and remove it from the rule.",
+      "gate": "ci",
+      "id": "rulespec:engine-unread-key/rule-field-beside-versions",
+      "requires": "A rule with a non-empty `versions` list has no rule-level `effective_from`, `from`, `effective_to`, `to` or `formula`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/engine_read_keys.py:find_engine_unread_key_issues",
+      "title": "A rule states a date or a formula beside its versions",
+      "why": "The engine reads a rule-level date or formula only when the rule has no versions. Beside a version list it drops them without a message: a rule-level end date ends nothing."
+    },
+    {
+      "category": "rulespec:engine-unread-key",
+      "cause": "encoder_output",
+      "fix": "Rename the key to the one the engine reads, or remove it. A version holds only `effective_from` (alias `from`), `effective_to` (alias `to`), `formula` and `values`. Write the last day a version applies as `effective_to: 'YYYY-MM-DD'`. Put a note or provenance in the rule's `metadata`, not in a version.",
+      "gate": "ci",
+      "id": "rulespec:engine-unread-key/version",
+      "requires": "Every key of a rule and of a rule version is a key the pinned Axiom rules engine reads, or the rule's `metadata` or `proof` block.",
+      "severity": "important",
+      "site": "axiom_encode/harness/engine_read_keys.py:find_engine_unread_key_issues",
+      "title": "A rule version has a key the rules engine does not read",
+      "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
     },
     {
       "category": "rulespec:unread-input",
