@@ -311,11 +311,21 @@ def test_a_module_that_stays_under_the_prefix_without_nesting_is_admitted(on):
     assert case.run().added == tuple(sorted(CHILDREN))
 
 
-def test_new_modules_that_nest_in_each_other_are_not_this_finding(on):
-    """The nesting rule is about modules outside the split only."""
+def test_new_modules_that_nest_in_each_other_are_refused(on):
+    """An outer new module would state the text of an inner one again."""
     case = Case()
     _add_pair("us/regulations/7-cfr/273/4/a/6.yaml")(case)
-    assert "us/regulations/7-cfr/273/4/a/6.yaml" in case.run().added
+    refused(
+        case,
+        "candidate PR adds us/regulations/7-cfr/273/4/a/6.yaml and "
+        "us/regulations/7-cfr/273/4/a/6/iii.yaml, which nests in it",
+    )
+
+
+def test_new_modules_side_by_side_are_not_nested(on):
+    case = Case()
+    _add_pair("us/regulations/7-cfr/273/4/a/7.yaml")(case)
+    assert "us/regulations/7-cfr/273/4/a/7.yaml" in case.run().added
 
 
 def test_a_companion_dependent_needs_a_regular_module_on_main(on):
