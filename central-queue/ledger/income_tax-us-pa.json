@@ -46,6 +46,46 @@
    ],
    "state": "refused",
    "updated_at": "2026-12-17T20:44:16Z"
+  },
+  "us-pa/statute/act-1971-2/article-3/section-315.1": {
+   "attempts": 0,
+   "category": "excluded",
+   "reported_by": "PavelMakarchuk",
+   "state": "blocked",
+   "unblock": "excluded (glossary): defines 'Department' and 'Individual income tax' only; no test or value; reviewed 2026-12-18, pending a classification record",
+   "updated_at": "2026-12-18T19:21:44Z"
+  },
+  "us-pa/statute/act-1971-2/article-3/section-337": {
+   "attempts": 0,
+   "category": "excluded",
+   "reported_by": "PavelMakarchuk",
+   "state": "blocked",
+   "unblock": "excluded (payment procedure): pays the amount already stated in a notice and demand; computes nothing; reviewed 2026-12-18, pending a classification record",
+   "updated_at": "2026-12-18T19:21:44Z"
+  },
+  "us-pa/statute/act-1971-2/article-3/section-343": {
+   "attempts": 0,
+   "category": "excluded",
+   "reported_by": "PavelMakarchuk",
+   "state": "blocked",
+   "unblock": "excluded (agency procedure): directs the department to collect under existing collection law; computes nothing; reviewed 2026-12-18, pending a classification record",
+   "updated_at": "2026-12-18T19:21:44Z"
+  },
+  "us-pa/statute/act-1971-2/article-3/section-354": {
+   "attempts": 0,
+   "category": "excluded",
+   "reported_by": "PavelMakarchuk",
+   "state": "blocked",
+   "unblock": "excluded (agency authority): grants rulemaking and enforcement power; computes nothing; reviewed 2026-12-18, pending a classification record",
+   "updated_at": "2026-12-18T19:21:44Z"
+  },
+  "us-pa/statute/act-1971-2/article-3/section-357": {
+   "attempts": 0,
+   "category": "excluded",
+   "reported_by": "PavelMakarchuk",
+   "state": "blocked",
+   "unblock": "excluded (appropriation): appropriates tax proceeds for refunds and administration; computes nothing; reviewed 2026-12-18, pending a classification record",
+   "updated_at": "2026-12-18T19:21:44Z"
   }
  }
 }
