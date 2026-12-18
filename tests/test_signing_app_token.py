@@ -476,9 +476,9 @@ def test_the_personal_token_is_named_only_by_the_switched_consumers(
     # token, so a step cannot reach one through `env.`.
     loaded = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
     # Job outputs cannot carry a minted token to another job.
-    outputs = str(loaded["jobs"][job].get("outputs") or {}).lower()
-    assert "outputs.token" not in outputs
-    assert re.search(r"\bsteps\b(?!\.[a-z_][a-z0-9_-]*)", outputs) is None
+    outputs = {"outputs": loaded["jobs"][job].get("outputs") or {}}
+    for _field, _today, mint_id, *_rest in consumers.values():
+        assert not may_read_step_output(outputs, mint_id), mint_id
     for scope in (loaded.get("env") or {}, loaded["jobs"][job].get("env") or {}):
         text = str(scope).lower()
         assert PERSONAL.lower() not in text
