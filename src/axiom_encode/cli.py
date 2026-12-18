@@ -552,6 +552,9 @@ from .owner_checks import (
     OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
 )
 from .owner_checks import (
+    RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+)
+from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
 )
 from .producer_review_guidance import (
@@ -591,6 +594,21 @@ from .retired_source_metadata import (
     MIGRATION_TOOL as RETIRED_SOURCE_METADATA_TOOL,
 )
 from .retired_source_metadata import (
+    OWNER_KIND_ABSENT as RETIRED_SOURCE_METADATA_OWNER_ABSENT,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_LEGACY as RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_MIGRATED as RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_OLD_LAYOUT as RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
+)
+from .retired_source_metadata import (
+    PLAN_SCHEMA_V3 as RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3,
+)
+from .retired_source_metadata import (
     RECEIPT_DIR as RETIRED_SOURCE_METADATA_RECEIPT_DIR,
 )
 from .retired_source_metadata import (
@@ -604,6 +622,9 @@ from .retired_source_metadata import (
 )
 from .retired_source_metadata import (
     canonical_json_bytes as retired_source_metadata_canonical_bytes,
+)
+from .retired_source_metadata import (
+    legacy_owner_manifest_issues as retired_source_metadata_legacy_owner_issues,
 )
 from .retired_source_metadata import (
     load_plan_bytes as load_retired_source_metadata_plan_bytes,
@@ -26632,33 +26653,23 @@ def _retired_source_metadata_manifest_entries(migration, base_files):
     return result
 
 
-def _retired_source_metadata_prior_owners(
-    repo_path: Path, migration, base_files, **verification_context
-) -> dict[str, dict[str, object]]:
-    """Require exactly one verified generator owner in the immutable base.
+# A v3 plan may migrate a module that no v5 generator owns. The two extra
+# owner kinds are recorded in the binding, so replay refuses a receipt whose
+# kind differs from the immutable base, and neither kind ever makes the
+# migrated module generator-owned (``_applied_manifest_counts_as_generated``).
+RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS = frozenset(
+    {
+        RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+        RETIRED_SOURCE_METADATA_OWNER_ABSENT,
+        RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+        RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
+    }
+)
 
-    Inspect parsed claims from every manifest, including non-v5 and invalid
-    owners: an invalid second claim must not disappear during verification.
-    """
 
-    expected = _retired_source_metadata_manifest_entries(migration, base_files)
-    # The v5 verifier loads these through the toolchain module. This class
-    # never changes either file, so require its live verification context to
-    # be identical to the authenticated base rather than accepting new policy.
-    for relative in (Path(".axiom/toolchain.toml"), Path("known-validation-gaps.yaml")):
-        base_raw = _rulespec_migration_base_blob(
-            repo_path, migration.plan.base_commit, relative
-        )
-        live_raw = read_bounded_regular_file(
-            repo_path,
-            repo_path / relative,
-            label="migration owner verification context",
-            max_bytes=16 * 1024 * 1024,
-        )
-        if base_raw != live_raw:
-            raise RetiredSourceMetadataError(
-                f"prior owner verification context differs from base: {relative}"
-            )
+def _retired_source_metadata_manifest_claims(base_files) -> dict[str, list[Path]]:
+    """Map every live file to all base manifests that claim it, valid or not."""
+
     claims: dict[str, list[Path]] = defaultdict(list)
     roots = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
     for path, raw in sorted(base_files.items()):
@@ -26683,6 +26694,220 @@ def _retired_source_metadata_prior_owners(
         }
         for path in live_paths:
             claims[path].append(relative)
+    return claims
+
+
+def _retired_source_metadata_refusal_issue(message: str, exc: BaseException) -> str:
+    """Return the guard's typed issue for a refusal of a migration receipt.
+
+    A refusal that a declared check caused carries the typed issues of that
+    check (``RetiredSourceMetadataError.issues``). The guard's message then
+    takes the check, subject and expected value of the first one, so the check
+    id of the cause reaches the guard output. Every other refusal (a receipt
+    that does not replay, a change set that is not exact) is an issue of the
+    receipt check itself: no refusal of a receipt is a bare string.
+    """
+
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        typed = getattr(current, "issues", ())
+        if typed and isinstance(typed[0], ValidationIssue):
+            return retype(typed[0], message)
+        current = current.__cause__
+    return ValidationIssue(message, check=RETIRED_SOURCE_METADATA_RECEIPT_CHECK)
+
+
+def _retired_source_metadata_legacy_owner(
+    *, path: str, owner_path: Path, scope: set[str], base_files
+) -> dict[str, object]:
+    """Bind one historical v1 owner as untrusted lineage (v3 plans only).
+
+    The v1 signature is not trusted and no field of the manifest is read as
+    authority: it must have the v1 shape and bind the exact base bytes of every
+    file it covers. The binding carries kind ``legacy``, which keeps the
+    migrated module out of generator ownership whatever the v1 manifest names.
+    """
+
+    raw = base_files[owner_path.as_posix()]
+    payload, issues = retired_source_metadata_legacy_owner_issues(
+        raw,
+        expected_files={
+            covered: hashlib.sha256(base_files[covered]).hexdigest()
+            for covered in sorted(scope)
+        },
+    )
+    if payload is None or issues:
+        raise RetiredSourceMetadataError(
+            f"{path} prior owner is neither a verified v5 generator owner nor "
+            f"an exact v1 legacy owner: {'; '.join(issues)}",
+            issues=issues,
+        )
+    return {
+        "path": owner_path.as_posix(),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "manifest": payload,
+        "kind": RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+    }
+
+
+# Blobs of an exact commit never change, so one process may read each
+# old-layout position once; replay and the guard ask again for every manifest.
+_RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE: dict[tuple[str, str, str], bytes | None] = {}
+
+
+def _retired_source_metadata_optional_base_blob(
+    repo_path: Path, commit: str, relative: Path
+) -> bytes | None:
+    """One regular base blob, or None when the base tree has no such path."""
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RetiredSourceMetadataError(
+            "migration base_commit must be an exact Git SHA"
+        )
+    key = (str(repo_path.resolve()), commit, relative.as_posix())
+    if key not in _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE:
+        listing = _rulespec_migration_git_bytes(
+            repo_path,
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            "--",
+            commit,
+            relative.as_posix(),
+        )
+        raw = (
+            _rulespec_migration_base_blob(repo_path, commit, relative)
+            if [record for record in listing.split(b"\0") if record]
+            else None
+        )
+        if len(_RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE) >= 4096:
+            _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE.clear()
+        _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE[key] = raw
+    return _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE[key]
+
+
+def _retired_source_metadata_superseded_owners(
+    repo_path: Path, commit: str, primary: Path, scope: set[str], base_files
+) -> list[dict[str, str]]:
+    """Old-layout owner records of one module that the migration must delete.
+
+    The guard refuses a canonical owner beside a jurisdiction-layout or
+    historical-root record that covers the same module
+    (``_guard_old_layout_owner_issues``). Coverage follows
+    ``_old_layout_owner_coverage``, read from the immutable base instead of
+    the working tree, so the answer is the same before and after the install.
+    A record that also names a file outside this module is refused: deleting
+    it would drop another module's record.
+    """
+
+    jurisdiction = primary.parts[0]
+    jurisdictions = {
+        Path(path).parts[0]
+        for path in base_files
+        if _OWNER_LAYOUT_JURISDICTION.fullmatch(Path(path).parts[0])
+    }
+    result: list[dict[str, str]] = []
+    for layout, owner in _old_layout_owner_paths(primary):
+        try:
+            raw = _retired_source_metadata_optional_base_blob(repo_path, commit, owner)
+        except RuntimeError as exc:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} is not a regular base blob"
+            ) from exc
+        if raw is None:
+            continue
+        payload, issues = retired_source_metadata_legacy_owner_issues(
+            raw, expected_files=None
+        )
+        if payload is None or issues:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} cannot be superseded: "
+                + "; ".join(issues),
+                issues=issues,
+            )
+        covered: set[str] = set()
+        for entry in payload["applied_files"]:
+            path = entry["path"]
+            if layout == "jurisdiction":
+                covered.add(f"{jurisdiction}/{path}")
+                continue
+            covered.add(path)
+            if path.split("/", 1)[0] in jurisdictions:
+                continue
+            if not any(
+                f"{other}/{path}" in base_files
+                for other in jurisdictions
+                if other != jurisdiction
+            ):
+                covered.add(f"{jurisdiction}/{path}")
+        if not covered & scope:
+            # Another module's record at this position; the guard ignores it too.
+            continue
+        named = {
+            entry["path"]
+            if layout == "historical-root"
+            and entry["path"].split("/", 1)[0] in jurisdictions
+            else f"{jurisdiction}/{entry['path']}"
+            for entry in payload["applied_files"]
+        }
+        if not named <= scope:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} also names files outside "
+                f"this module: {sorted(named - scope)}"
+            )
+        result.append(
+            {
+                "layout": layout,
+                "path": owner.as_posix(),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "size": len(raw),
+            }
+        )
+    return result
+
+
+def _retired_source_metadata_prior_owners(
+    repo_path: Path, migration, base_files, **verification_context
+) -> dict[str, dict[str, object]]:
+    """Require exactly one owner state per changed file in the immutable base.
+
+    Plans v1 and v2: exactly one verified v5 generator owner. A v3 plan also
+    admits a file whose only owner records are historical v1 manifests (kind
+    ``legacy``: at the canonical position, at an old-layout position that the
+    migration deletes, or both), a file with no owner record at all (kind
+    ``absent``), and a file whose owner is the verified manifest of an earlier
+    migration with one of these kinds (kind ``migrated``). The kind is bound
+    in the receipt and the signed manifest.
+
+    Inspect parsed claims from every manifest, including non-v5 and invalid
+    owners: an invalid second claim must not disappear during verification.
+    """
+
+    expected = _retired_source_metadata_manifest_entries(migration, base_files)
+    non_generator_admitted = (
+        migration.plan.payload.get("schema_version")
+        == RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3
+    )
+    # The v5 verifier loads these through the toolchain module. This class
+    # never changes either file, so require its live verification context to
+    # be identical to the authenticated base rather than accepting new policy.
+    for relative in (Path(".axiom/toolchain.toml"), Path("known-validation-gaps.yaml")):
+        base_raw = _rulespec_migration_base_blob(
+            repo_path, migration.plan.base_commit, relative
+        )
+        live_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / relative,
+            label="migration owner verification context",
+            max_bytes=16 * 1024 * 1024,
+        )
+        if base_raw != live_raw:
+            raise RetiredSourceMetadataError(
+                f"prior owner verification context differs from base: {relative}"
+            )
+    claims = _retired_source_metadata_manifest_claims(base_files)
 
     result = {}
     for item in migration.files:
@@ -26690,8 +26915,39 @@ def _retired_source_metadata_prior_owners(
         owner_path = _applied_encoding_manifest_path(item.path)
         # Unchanged companions retain exactly the same coverage, too.
         scope = {entry["path"] for entry in expected[owner_path]}
+        superseded = (
+            _retired_source_metadata_superseded_owners(
+                repo_path, migration.plan.base_commit, item.path, scope, base_files
+            )
+            if non_generator_admitted
+            else []
+        )
+        superseded_paths = {Path(record["path"]) for record in superseded}
+
+        def claimants(covered: str) -> list[Path]:
+            return [
+                claimant
+                for claimant in claims.get(covered, [])
+                if claimant not in superseded_paths
+            ]
+
+        if (
+            non_generator_admitted
+            and owner_path.as_posix() not in base_files
+            and not any(claimants(covered) for covered in scope)
+        ):
+            result[path] = {
+                "path": owner_path.as_posix(),
+                "kind": (
+                    RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT
+                    if superseded
+                    else RETIRED_SOURCE_METADATA_OWNER_ABSENT
+                ),
+                **({"superseded": superseded} if superseded else {}),
+            }
+            continue
         for covered in sorted(scope):
-            if claims.get(covered) != [owner_path]:
+            if claimants(covered) != [owner_path]:
                 raise RetiredSourceMetadataError(
                     f"{covered} must have exactly one generator owner at {owner_path}; "
                     f"found {claims.get(covered, [])} (existing v5 owner would go stale)"
@@ -26702,35 +26958,95 @@ def _retired_source_metadata_prior_owners(
             base_commit=migration.plan.base_commit,
             **verification_context,
         )
-        if (
-            payload is None
-            or issues
-            or not _applied_manifest_counts_as_generated(payload)
-        ):
+        if payload is not None and not issues:
+            earlier = payload.get("prior_manifest")
+            # The verified manifest of an earlier migration of this module (a
+            # cascade importer of two plans, for example) that itself has a
+            # non-generator kind: the lineage continues, still not generated.
+            migrated = (
+                non_generator_admitted
+                and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+                and isinstance(earlier, dict)
+                and earlier.get("kind")
+                in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            )
+            if not migrated and not _applied_manifest_counts_as_generated(payload):
+                raise RetiredSourceMetadataError(
+                    f"{path} prior owner is not a verified v5 generator owner: "
+                    f"{owner_path}"
+                )
+            if superseded:
+                # Not this route: a verified v5 owner beside an old-layout
+                # record is a state the guard already refuses to touch.
+                raise RetiredSourceMetadataError(
+                    f"{path} has a verified v5 owner and an old-layout owner "
+                    f"record: {sorted(record['path'] for record in superseded)}"
+                )
+            live_paths = {
+                entry["path"]
+                for entry in payload["applied_files"]
+                if entry.get("deleted") is not True
+            }
+            if live_paths != scope:
+                raise RetiredSourceMetadataError(
+                    f"migration would change existing v5 owner coverage: {owner_path}"
+                )
+            result[path] = {
+                "path": owner_path.as_posix(),
+                "sha256": digest,
+                "manifest": payload,
+                **(
+                    {"kind": RETIRED_SOURCE_METADATA_OWNER_MIGRATED} if migrated else {}
+                ),
+            }
+            continue
+        if not non_generator_admitted:
             raise RetiredSourceMetadataError(
                 f"{path} prior owner is not a verified v5 generator owner: "
                 + ("; ".join(issues) or str(owner_path))
             )
-        live_paths = {
-            entry["path"]
-            for entry in payload["applied_files"]
-            if entry.get("deleted") is not True
-        }
-        if live_paths != scope:
-            raise RetiredSourceMetadataError(
-                f"migration would change existing v5 owner coverage: {owner_path}"
-            )
         result[path] = {
-            "path": owner_path.as_posix(),
-            "sha256": digest,
-            "manifest": payload,
+            **_retired_source_metadata_legacy_owner(
+                path=path, owner_path=owner_path, scope=scope, base_files=base_files
+            ),
+            **({"superseded": superseded} if superseded else {}),
         }
     return result
 
 
+def _retired_source_metadata_superseded_paths(owners) -> list[Path]:
+    """Every old-layout owner record the transaction deletes, sorted."""
+
+    return sorted(
+        {
+            Path(record["path"])
+            for owner in owners.values()
+            for record in owner.get("superseded", ())
+        }
+    )
+
+
+def _retired_source_metadata_superseded_records(owners) -> list[dict[str, object]]:
+    """Path, digest and size of every deleted old-layout record, sorted."""
+
+    records: dict[str, dict[str, object]] = {}
+    for owner in owners.values():
+        for record in owner.get("superseded", ()):
+            bound = {key: record[key] for key in ("path", "sha256", "size")}
+            if records.setdefault(record["path"], bound) != bound:
+                raise RetiredSourceMetadataError(
+                    f"old-layout owner record is bound twice: {record['path']}"
+                )
+    return [records[path] for path in sorted(records)]
+
+
 def _retired_source_metadata_owner_bindings(owners):
     return {
-        path: {"path": owner["path"], "sha256": owner["sha256"]}
+        path: {
+            key: owner[key]
+            for key in ("path", "sha256", "kind", "superseded")
+            if key in owner
+        }
         for path, owner in owners.items()
     }
 
@@ -26904,15 +27220,27 @@ def retired_source_metadata_change_set(
                 f"migration manifest differs from replay: {manifest_path}"
             )
     manifest_paths = sorted(path.as_posix() for path in manifest_entries)
+    deleted_owners = _retired_source_metadata_superseded_records(owners)
+    deleted_owner_paths = [record["path"] for record in deleted_owners]
+    for path in deleted_owner_paths:
+        if not _is_unambiguously_absent_repo_path(repo_path, Path(path)):
+            raise RetiredSourceMetadataError(
+                f"migration did not delete the superseded old-layout owner: {path}"
+            )
     return {
         "receipt_path": receipt_relative.as_posix(),
         "receipt_sha256": migration.receipt_sha256,
         "files": migration.receipt["files"],
         "manifest_paths": manifest_paths,
+        "deleted_owner_paths": deleted_owner_paths,
+        # Path, content digest and size of each old-layout owner record the
+        # receipt binds: the only deletions the publication slice admits.
+        "deleted_owners": deleted_owners,
         "changed_paths": sorted(
             [
                 receipt_relative.as_posix(),
                 *manifest_paths,
+                *deleted_owner_paths,
                 *(item.path.as_posix() for item in migration.files),
             ]
         ),
@@ -26974,7 +27302,11 @@ def _retired_source_metadata_manifest_issues(
                 "manifest prior owner differs from verified base blob"
             )
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
-        return [f"{manifest_label} retired source metadata replay failed: {exc}"]
+        return [
+            _retired_source_metadata_refusal_issue(
+                f"{manifest_label} retired source metadata replay failed: {exc}", exc
+            )
+        ]
     return []
 
 
@@ -27145,9 +27477,46 @@ def _retired_source_metadata_change_set_issues(
                 )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             issues.append(
-                f"{path} retired source metadata change set is invalid: {exc}"
+                _retired_source_metadata_refusal_issue(
+                    f"{path} retired source metadata change set is invalid: {exc}",
+                    exc,
+                )
             )
     return issues
+
+
+def _retired_source_metadata_admitted_manifests(
+    repo_path: Path, changed: list[str], *, base_ref: str | None
+) -> frozenset[str]:
+    """Owner manifests of the migration transactions this change introduces.
+
+    Call only after ``_retired_source_metadata_change_set_issues`` returned no
+    issue: it has replayed every receipt and required the exact change set. A
+    receipt that the protected base already holds is settled history and
+    admits nothing.
+    """
+
+    if base_ref is None:
+        return frozenset()
+    receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+    admitted: set[str] = set()
+    for path in sorted({Path(label).as_posix() for label in changed}):
+        if Path(path).parts[: len(receipt_dir.parts)] != receipt_dir.parts:
+            continue
+        try:
+            if _rulespec_migration_git_bytes(
+                repo_path, "ls-tree", "-z", "--full-tree", "--", base_ref, path
+            ):
+                continue
+            admitted.update(
+                retired_source_metadata_change_set(repo_path, Path(path))[
+                    "manifest_paths"
+                ]
+            )
+        except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError):
+            # Fail closed: an unreadable transaction admits nothing.
+            return frozenset()
+    return frozenset(admitted)
 
 
 def cmd_migrate_retired_source_metadata(args) -> None:
@@ -27352,6 +27721,17 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             planned[manifest_path] = (
                 json.dumps(payload, indent=2, sort_keys=True) + "\n"
             ).encode()
+        # The canonical owner written above replaces every old-layout record
+        # of the same module; the receipt binds each deleted record's bytes.
+        for superseded_path in _retired_source_metadata_superseded_paths(owners):
+            if superseded_path in planned:
+                raise SystemExit(
+                    f"Migration would both write and delete {superseded_path}"
+                )
+            planned[superseded_path] = None
+    deleted_owner_paths = sorted(
+        relative for relative, raw in planned.items() if raw is None
+    )
     tracked = _rulespec_migration_tracked_files(repo_path)
     expected_originals: dict[Path, str | None] = {}
     for relative in planned:
@@ -27404,9 +27784,10 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     f"migration postimage differs from replay: {item.path}"
                 )
         if not dry_run:
-            for relative in planned:
+            for relative, planned_raw in planned.items():
                 if (
-                    relative.parent == Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+                    planned_raw is None
+                    or relative.parent == Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
                     or relative.suffix != ".json"
                 ):
                     continue
@@ -27436,6 +27817,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
         expected_originals=expected_originals,
         pre_install_check=pre_install_check,
         post_install_check=post_install_check,
+        historical_manifest_deletions=frozenset(
+            repo_path / relative for relative in deleted_owner_paths
+        ),
     )
     print(
         json.dumps(
@@ -27448,14 +27832,18 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "files": migration.receipt["files"],
                 "primaries": migration.receipt["primaries"],
                 "cascade_rewrites": list(migration.cascade_rewrites),
+                "deleted_owner_paths": [
+                    relative.as_posix() for relative in deleted_owner_paths
+                ],
                 # None: not compared (a dry run, or a plan before v3). Else
                 # one record for each changed file, with every finding that
                 # the migrated file no longer has.
                 "validator_finding_changes": finding_changes,
                 "manifest_paths": sorted(
                     relative.as_posix()
-                    for relative in planned
-                    if _is_applied_encoding_manifest_path(
+                    for relative, planned_raw in planned.items()
+                    if planned_raw is not None
+                    and _is_applied_encoding_manifest_path(
                         relative, roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
                     )
                 ),
@@ -28884,6 +29272,9 @@ def _guard_generated_change_issues(
     )
     if retired_metadata_change_issues:
         return retired_metadata_change_issues
+    admitted_metadata_migration_manifests = _retired_source_metadata_admitted_manifests(
+        repo_path, changed, base_ref=base_ref
+    )
     if all_files and not protected:
         return [
             "--all found no protected RuleSpec YAML files or changed deletions; "
@@ -29057,6 +29448,9 @@ def _guard_generated_change_issues(
             expected_legacy_replacement_waiver_set_sha256=current_waiver_set_sha256,
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
     manifest_issues.extend(
@@ -29163,6 +29557,9 @@ def _guard_generated_change_issues(
             expected_legacy_replacement_waiver_set_sha256=(current_waiver_set_sha256),
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
 
@@ -30120,6 +30517,84 @@ def _unreceipted_retirement_current_ownership_issues(
     )
 
 
+# OWNER DECISION B2 (confirmed by the owner, 2026-12-16): only a module that
+# was locked before its metadata migration stays locked after it. This
+# constant is the one place that states the choice.
+#
+# - ``legacy`` (the value below): the module had a canonical v1 owner. A plain
+#   re-encode of it is refused before the migration and stays refused after
+#   it; it changes only through another metadata migration or a lane that
+#   replaces a v1 owner.
+# - ``absent`` and ``old-layout`` are NOT locked: before the migration a plain
+#   signed re-encode of such a module is admitted (for ``old-layout``, with the
+#   deletion of the stale record), and it stays admitted after it. The three
+#   federal SNAP COLA tables are ``absent`` and need a re-encode or a split
+#   later, and the replacement and pin-refresh lanes are off today.
+#
+# To lock every first owner state, add the two other kinds here.
+RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS = frozenset(
+    {RETIRED_SOURCE_METADATA_OWNER_LEGACY}
+)
+
+
+def _retired_source_metadata_first_owner_kind(payload: object) -> str | None:
+    """The owner kind of the first migration in a chain of migration manifests.
+
+    Kind ``migrated`` names the manifest of an earlier migration; the chain is
+    followed through ``prior_manifest.manifest`` to the first kind that is not
+    ``migrated``. Returns ``None`` when the chain is not well formed.
+    """
+
+    for _ in range(64):
+        prior = payload.get("prior_manifest") if isinstance(payload, dict) else None
+        kind = prior.get("kind") if isinstance(prior, dict) else None
+        if kind != RETIRED_SOURCE_METADATA_OWNER_MIGRATED:
+            return kind if isinstance(kind, str) else None
+        payload = prior.get("manifest")
+    return None
+
+
+def _retired_source_metadata_locked_base_issue(
+    raw: bytes, *, manifest_path: str
+) -> str | None:
+    """The reason an ordinary head manifest may not displace this base owner.
+
+    A v3 metadata migration writes an owner manifest for a module that no
+    generator owns (prior kind ``legacy``, ``old-layout``, ``absent`` or
+    ``migrated``). The migration changed no rule, so the module keeps the
+    lock of a v1-owned module: a plain re-encode or a swap of the manifest is
+    refused. Only another metadata migration that names these exact base
+    bytes, or a lane that replaces a v1 owner by its exact base bytes, may
+    displace the manifest. Returns ``None`` for every other base manifest.
+    """
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        return None
+    prior = payload.get("prior_manifest") if isinstance(payload, dict) else None
+    if (
+        isinstance(payload, dict)
+        and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+        and isinstance(prior, dict)
+        and "kind" in prior
+    ):
+        first = _retired_source_metadata_first_owner_kind(payload)
+        if (
+            first in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            and first not in RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS
+        ):
+            # A known first owner state that the owner decision leaves open.
+            return None
+        return (
+            f"{manifest_path} at the immutable base is the owner record of a "
+            "metadata migration for a module without a generator owner; only "
+            "another metadata migration or a lane that replaces a v1 owner "
+            "may displace it"
+        )
+    return None
+
+
 def _guard_base_manifest_claims(
     raw: bytes,
     *,
@@ -30158,6 +30633,13 @@ def _guard_base_manifest_claims(
             APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
             APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
             APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
+            # The owner an earlier metadata migration wrote. It is verified
+            # here so that it is an ordering authority and its claims are
+            # obligations for the head. Which head manifest may displace it
+            # is decided by ``_retired_source_metadata_locked_base_issue``:
+            # a migration manifest with a non-generator kind keeps the lock
+            # of a v1 owner.
+            RETIRED_SOURCE_METADATA_TOOL,
         }
     ):
         return set(), [f"{label} has no allowlisted tool/backend contract"]
@@ -30351,6 +30833,7 @@ def _guard_changed_manifest_coverage_issues(
     expected_legacy_replacement_waiver_set_sha256: str,
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
+    admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Require verified head ownership for every changed base receipt claim."""
 
@@ -30405,6 +30888,16 @@ def _guard_changed_manifest_coverage_issues(
             snapshot_commit=base_ref or head_ref,
             proof_cache=path_migration_receipt_proof_cache,
         )
+        if not receipt_issues:
+            locked = _retired_source_metadata_locked_base_issue(
+                raw, manifest_path=manifest_path
+            )
+            if locked is not None:
+                # Like an unverifiable v1 owner: only a head manifest that
+                # names these exact base bytes authenticates it. A manifest
+                # that the head leaves unchanged is not refused; the test
+                # of the manifest swap asserts that first.
+                receipt_issues = [locked]
         if receipt_issues:
             replacement_bases[manifest_path] = (
                 hashlib.sha256(raw).hexdigest(),
@@ -30558,6 +31051,33 @@ def _guard_changed_manifest_coverage_issues(
                 if base and binding.get("legacy_manifest_sha256") == base[0]:
                     replacement_claimants[base_path].append(manifest_path)
                     claimants.append(manifest_path)
+        prior = payload.get("prior_manifest")
+        if (
+            payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            and isinstance(prior, dict)
+            and prior.get("kind")
+            in {
+                RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+                RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+            }
+            and prior.get("path") == manifest_path
+        ):
+            # A v3 metadata migration replaces a manual v1 owner in place. It
+            # names that owner's exact base bytes; its own full verification
+            # below replays the receipt, which re-proves the v1 owner's shape
+            # and that it bound the exact base bytes of the files it covers.
+            #
+            # Kind ``migrated``: the base owner is the manifest of an earlier
+            # metadata migration with a non-generator kind. That manifest is
+            # locked (``_retired_source_metadata_locked_base_issue``), so no
+            # ordinary head manifest can take its place: a plain re-encode or
+            # a manifest swap is refused, as for a v1 owner. Only another
+            # metadata migration that names its exact base bytes, or a lane
+            # that replaces a v1 owner, authenticates it.
+            base = replacement_bases.get(manifest_path)
+            if base and prior.get("sha256") == base[0]:
+                replacement_claimants[manifest_path].append(manifest_path)
+                claimants.append(manifest_path)
         if _replacement_receipt.enabled():
             # A reviewed replacement supersedes every recorded owner whose
             # exact base bytes failed verification; it authenticates them
@@ -30736,6 +31256,9 @@ def _guard_changed_manifest_coverage_issues(
             ),
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
     return issues
@@ -32797,8 +33320,18 @@ def _generated_provenance_gate_issues(
     expected_legacy_replacement_waiver_set_sha256: str,
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
+    admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Reject protected files authorized only by manual attestations."""
+    """Reject protected files authorized only by manual attestations.
+
+    One exception, for the change that lands it only: a file whose owner is a
+    retired-source-metadata migration manifest of this change's own verified
+    receipt, with a ``legacy`` or ``absent`` prior owner. The receipt replay
+    has proved that the file is the deterministic metadata-only rewrite of
+    its base bytes, so the change adds no rule content. The file does not
+    become generator-owned: once the receipt is in the protected base, the
+    file is refused here again like any other non-generator file.
+    """
 
     coverage = _manifest_coverage_by_file(
         repo_path,
@@ -32835,6 +33368,13 @@ def _generated_provenance_gate_issues(
             continue
         if _pin_cascade.readers_enabled() and all(
             _pin_refresh_owner_satisfies_provenance(record) for record in records
+        ):
+            continue
+        if all(
+            record["manifest"] in admitted_metadata_migration_manifests
+            and record.get("metadata_migration_prior_kind")
+            in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            for record in records
         ):
             continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
@@ -33143,6 +33683,11 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
         if tool == expected_tool:
             prior = payload.get(field)
             if tool == RETIRED_SOURCE_METADATA_TOOL and isinstance(prior, dict):
+                if "kind" in prior:
+                    # A legacy or absent prior owner (v3 plans) is recorded
+                    # lineage, never generator ownership: a v1 payload is not
+                    # v5-verified, whatever backend it names.
+                    return False
                 prior = prior.get("manifest")
             return isinstance(prior, dict) and _applied_manifest_counts_as_generated(
                 prior, depth=depth + 1
@@ -33216,6 +33761,13 @@ def _manifest_coverage_by_file(
             and isinstance(refresh, dict)
             else None
         )
+        prior_owner = payload.get("prior_manifest")
+        metadata_migration_prior_kind = (
+            prior_owner.get("kind")
+            if payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            and isinstance(prior_owner, dict)
+            else None
+        )
         applied_files = payload.get("applied_files")
         if not isinstance(applied_files, list):
             continue
@@ -33234,6 +33786,7 @@ def _manifest_coverage_by_file(
                     "backend": backend,
                     "is_generated": is_generated,
                     "pin_refresh_prior": pin_refresh_prior,
+                    "metadata_migration_prior_kind": metadata_migration_prior_kind,
                 }
             )
     return dict(result)

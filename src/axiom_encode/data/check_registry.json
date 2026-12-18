@@ -482,6 +482,30 @@
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
     },
     {
+      "category": "guard:migration",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt, the manifest or a migrated file by hand. Discard the change, and run migrate-retired-source-metadata again on the current base commit with a plan of the same modules.",
+      "gate": "guard-generated",
+      "id": "guard:migration/retired-source-metadata-receipt",
+      "requires": "A migration receipt and manifest whose plan replays byte for byte on the receipt's base commit, whose prior owners equal the verified base blobs, and that land with their exact Git change set.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_retired_source_metadata_refusal_issue",
+      "title": "A retired source metadata migration receipt replays on its base",
+      "why": "The guard trusts no byte of a migration that it cannot rebuild from the plan and the base commit. A receipt that does not replay, or a change set with a missing or an extra path, can carry an edit that the migration did not make."
+    },
+    {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Do not edit the v1 manifest. Take the module out of the migration plan and change it through a lane that replaces a v1 owner (a re-encode with a reviewed replacement), which writes a verified owner.",
+      "gate": "guard-generated",
+      "id": "guard:owner/legacy-v1-shape",
+      "requires": "A historical v1 owner manifest that is strict JSON with the v1 schema label, a tool name and the v1 signature shape, that carries no lineage field of the signed lane, and whose applied_files entries are exact path and sha256 pairs equal to the base bytes of the files it covers.",
+      "severity": "important",
+      "site": "axiom_encode/retired_source_metadata.py:legacy_owner_manifest_issues",
+      "title": "A v1 owner that a metadata migration binds has the exact v1 shape",
+      "why": "The guard does not verify a v1 signature, so the manifest is untrusted lineage. Only its structure and the exact base bytes it binds can show that a metadata-only migration replaces the owner of the same files."
+    },
+    {
       "category": "guard:owner",
       "cause": "encoder_output",
       "fix": "Delete the stale old-layout owner record in the same change, or repair it so it can be read for coverage.",

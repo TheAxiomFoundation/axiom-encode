@@ -137,6 +137,101 @@ identity is ambiguous), repeated or non-canonical listed paths, a flow-style
 a comment or blank line between two items, and a record that is not exactly
 `status`, `checked_paths` and `rationale` with string status and rationale.
 
+## Owner states (plan v3)
+
+Plans v1 and v2 require that every changed file has exactly one verified v5
+generator owner at the canonical position. A v3 plan also admits four other
+owner states. Each one is bound in the receipt (`files[].prior_manifest.kind`)
+and in the signed manifest (`prior_manifest.kind`):
+
+- `legacy`: the only owner records of the module are historical v1 manifests.
+  A v1 manifest carries an HMAC that the guard does not verify, so no field of
+  it is read as authority. The rule is structural: strict JSON, the v1 schema
+  label with the v1 signature shape, no lineage field of the signed lane, and
+  at the canonical position `applied_files` equal to the exact base bytes of
+  the module and its companion.
+- `old-layout`: no owner record at the canonical position, and one or more
+  v1 records at old-layout positions (see below). These records are stale by
+  their position. Each must have the v1 shape and name only files of this
+  module, but none is required to bind the current bytes. The migration
+  deletes them.
+- `absent`: no manifest at any owner position names the module.
+- `migrated`: the owner is the verified manifest of an earlier migration that
+  itself has one of these kinds (an importer that two plans rewrite, for
+  example). The lineage continues and stays outside generator ownership.
+
+Old-layout owner records (`<jurisdiction>/.axiom/encoding-manifests/...` and
+the historical-root position `.axiom/encoding-manifests/<path without
+jurisdiction>`) that cover the module are deleted in the same transaction,
+because the guard refuses a canonical owner beside such a record. The receipt
+binds the layout, path, content digest and size of each deleted record
+(`prior_manifest.superseded`). A record that also names a file of another
+module is refused.
+
+The publication slice (`prepare_retired_source_metadata.py`) admits exactly
+these deletions and no other. A deleted path must be a record that the
+receipt binds, its base blob must be a regular file with the bound digest and
+size, and its Git status must be `D`. A deletion that the receipt does not
+bind, a bound record that is still present, and a rename (one deletion and
+one addition) are refused. The inventory lists each deletion with status `D`
+and the digest of the deleted base bytes; the committed tree must not hold
+the path.
+
+A migration manifest with a `kind` never counts as a generator owner, whatever
+its embedded v1 manifest names. The guard admits its files through the
+protected-content gate only in the change that introduces the receipt, after
+the exact-transaction replay has proved that each file is the deterministic
+metadata-only rewrite of its base bytes. Once the receipt is in the protected
+base the files are refused again as files that no generator owns. A later edit
+of such a file needs a generator owner like any other file.
+
+Still refused: two canonical-directory manifests that name one file, a v1
+owner whose hashes differ from the base, a verified v5 owner that is neither a
+generator owner nor an earlier migration with a kind (a pin refresh or a
+manual v5 manifest, for example), a verified v5 owner beside an old-layout
+record, and every non-generator state under plans v1 and v2.
+
+### What may change a migrated module (owner decision of 2026-12-16)
+
+A migration changes no rule, so a module with a v1 owner keeps the lock of a
+v1-owned module after it. The guard verifies the migration
+manifest at the protected base (it is an ordering authority and its claims
+are obligations for the head). A migration manifest whose first owner state
+is `legacy` may be displaced only by:
+
+- another metadata migration whose signed manifest names the exact base bytes
+  of that manifest (`prior_manifest.path` and `prior_manifest.sha256`, kind
+  `migrated`), or
+- a lane that replaces a v1 owner by its exact base bytes (the legacy
+  replacement lane and its dependents, a reviewed replacement receipt, a pin
+  refresh).
+
+A plain re-encode with a generator manifest and a swap of only the manifest
+are refused. An unchanged migration manifest needs nothing.
+
+Only a module that was locked before its migration is locked after it (owner
+decision of 2026-12-16). The lock holds for a module whose first owner state
+is `legacy`: it had a canonical v1 owner, and a plain re-encode of it is
+refused before the migration too. A module whose first owner state is `absent`
+or `old-layout` is not locked: a plain signed re-encode of it is admitted
+before the migration (for `old-layout`, with the deletion of the stale
+record) and stays admitted after it. A chain of migrations (kind `migrated`)
+takes the answer of its first owner state. The choice is one constant,
+`RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS` in `cli.py`; tests cover
+this value and the value that locks all three states.
+
+The legacy replacement lane finds the owner of a migrated module: after the
+migration exactly one owner record exists, at the canonical position. That
+lane's planner accepts only the two historical v1 owner classes today, so it
+does not yet plan a replacement whose base owner is a migration manifest.
+Until that lane has an owner class for it, a migrated module changes only
+through another metadata migration or the reviewed replacement and pin
+refresh lanes.
+
+A migration manifest without a `kind` (the owner was a verified generator
+owner) is an ordinary predecessor: the module stays generator-owned and a
+later generator manifest may displace it.
+
 Other metadata, executable rules, source proofs, dates, and companion files
 remain unchanged. The existing complete proof-pin cascade updates affected
 import hashes and records each change. Replay reconstructs the entire change

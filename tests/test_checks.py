@@ -168,7 +168,7 @@ def _untyped_issue_collections() -> int:
 #: ``return [<bare string>, ...]`` and ``return [<bare string> for ...]`` in a
 #: function whose name ends in ``issues``: the issue loses its check id the
 #: same way as an untyped ``append`` (review round 2 of #2424, finding 5).
-UNTYPED_ISSUE_RETURN_BASELINE = 110
+UNTYPED_ISSUE_RETURN_BASELINE = 109
 #: Modules where no untyped issue return may exist at all.
 TYPED_ISSUE_RETURN_MODULES = (
     "reviewed_replacement_pin_cascade.py",
