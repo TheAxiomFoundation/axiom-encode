@@ -1336,6 +1336,35 @@ _NUMERIC_FINDING: Final = re.compile(
 )
 
 
+def _has_evidence_atom_without_citation(content: bytes) -> bool:
+    """Say whether a proof atom carries evidence text and cites no unit."""
+
+    try:
+        payload = yaml.safe_load(content.decode("utf-8"))
+    except (UnicodeError, yaml.YAMLError):
+        return True
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    for rule in rules if isinstance(rules, list) else ():
+        metadata = rule.get("metadata") if isinstance(rule, dict) else None
+        proof = metadata.get("proof") if isinstance(metadata, dict) else None
+        if not isinstance(proof, dict) and isinstance(rule, dict):
+            proof = rule.get("proof")
+        atoms = proof.get("atoms") if isinstance(proof, dict) else None
+        for atom in atoms if isinstance(atoms, list) else ():
+            source = atom.get("source") if isinstance(atom, dict) else None
+            if not isinstance(source, dict):
+                continue
+            cited = source.get("corpus_citation_path")
+            if isinstance(cited, str) and cited.strip():
+                continue
+            if any(
+                isinstance(source.get(field), str) and source[field].strip()
+                for field in ("excerpt", "quote")
+            ) or isinstance(source.get("table"), dict):
+                return True
+    return False
+
+
 def own_unit_grounded_numbers(
     after: bytes, *, listed_paths: "Sequence[str]", source_text
 ) -> frozenset[str]:
@@ -1351,10 +1380,18 @@ def own_unit_grounded_numbers(
     that the module writes in several places is in the result only when every
     place is grounded this way.
 
+    The validator accepts an excerpt, a quote or a table cell of an atom that
+    cites no unit as it is written, with no unit text to hold it to. Such an
+    atom states a number that no listed unit is known to state, so a module
+    that has one gets the empty result: the function cannot tell which
+    numbers that atom grounded.
+
     Each number is named as the validator's finding names it (``0.20 (0.2)``).
     ``source_text`` returns the release text of one citation path, or ``None``.
     """
 
+    if _has_evidence_atom_without_citation(after):
+        return frozenset()
     texts = {path: source_text(path) for path in listed_paths}
     grounded: dict[str, bool] = {}
     for _line, raw, value, is_grounded in evaluate_numeric_grounding_values_scoped(

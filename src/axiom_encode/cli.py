@@ -364,6 +364,7 @@ from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
+    PLURAL_CITATION_HISTORY_STATUS,
     ExistingTargetOracleContract,
     RuleSpecCompanionActuals,
     ValidationResult,
@@ -66818,6 +66819,21 @@ def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> 
             "Cannot apply model result: "
             "module.source_verification.corpus_citation_paths is not supported; "
             "encode other sources separately and import them"
+        )
+    upstream_source_check = source_verification.get("upstream_source_check")
+    if (
+        isinstance(upstream_source_check, dict)
+        and upstream_source_check.get("status") == PLURAL_CITATION_HISTORY_STATUS
+        and vars(result).get(_IMMUTABLE_RULESPEC_SHA256_ATTR) is None
+    ):
+        # The validator reads the listed units of this record for the atoms
+        # that cite them. Only the retired source metadata migration writes
+        # it; bytes that a model or a promotion brings cannot claim it.
+        raise RuntimeError(
+            "Cannot apply model result: "
+            "module.source_verification.upstream_source_check with the status "
+            f"{PLURAL_CITATION_HISTORY_STATUS} is written by the retired source "
+            "metadata migration only; remove the record"
         )
     declared_paths = _source_verification_citation_paths(source_verification)
     attested_paths = {

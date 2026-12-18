@@ -596,3 +596,195 @@ def test_a_module_whose_list_is_not_removed_gets_no_numeric_explanation():
 
     with pytest.raises(RetiredSourceMetadataError, match="0 gained, 1 gone"):
         require_no_new_finding(migration, findings=findings, source_text=TEXTS.get)
+
+
+# ---- review round 1 of the rule ----
+
+
+def two_atom_body() -> str:
+    """One rule, two atoms at two paths, each citing another listed unit.
+
+    The atom at ``versions[0].values`` cites page 1 for the gross numbers,
+    which only page 2 states. The atom at ``versions[1].values`` cites page 2
+    for the net numbers, which only page 1 states.
+    """
+
+    body = rules(second_cites=PAGE_1)
+    start = body.index("  - name: gross_table")
+    versions = body.index("    versions:", start)
+    body = (
+        body[:versions] + "          - path: versions[1].values\n"
+        "            source:\n"
+        f"              corpus_citation_path: {PAGE_2}\n" + body[versions:]
+    )
+    anchor = body.index("  - name: household_is_large")
+    return (
+        body[:anchor] + "      - effective_from: '2026-10-01'\n        values:\n"
+        "          1: 1305\n          2: 1763\n" + body[anchor:]
+    )
+
+
+def test_the_text_of_a_listed_unit_stays_at_the_path_of_the_atom_that_cites_it():
+    """Mutation: a unit's text must not reach the other atom paths of a rule."""
+
+    content = module(history(PAGE_1, PAGE_2), two_atom_body())
+    assert issues(content) == [finding(2152), finding(2909)]
+    values = evaluate_numeric_grounding_values_scoped(
+        content, module_source_text=None, proof_source_texts=dict(TEXTS)
+    )
+    assert [(raw, grounded) for _line, raw, _value, grounded in values] == [
+        ("1305", True),
+        ("1763", True),
+        ("2152", False),
+        ("2909", False),
+        ("1305", False),
+        ("1763", False),
+    ]
+    assert (
+        own_unit_grounded_numbers(
+            content.encode(), listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
+        )
+        == frozenset()
+    )
+
+
+UNCITED = {
+    "excerpt": "            source:\n              excerpt: The limit is $9,999.\n",
+    "quote": "            source:\n              quote: The limit is $9,999.\n",
+    "table": "            source:\n              table:\n                cell: 9999\n",
+}
+
+
+@pytest.mark.parametrize("field", sorted(UNCITED))
+def test_a_module_with_evidence_that_cites_no_unit_has_no_own_unit_number(field):
+    """The validator accepts such evidence as written: no unit states it."""
+
+    uncited = (
+        "  - name: other_limit\n    kind: parameter\n    dtype: Money\n"
+        "    metadata:\n      proof:\n        atoms:\n"
+        "          - path: versions[0].formula\n"
+        + UNCITED[field]
+        + "    versions:\n      - effective_from: '2025-10-01'\n"
+        "        formula: '9999'\n"
+    )
+    content = module(history(PAGE_1, PAGE_2), rules() + uncited)
+    values = evaluate_numeric_grounding_values_scoped(
+        content, module_source_text=None, proof_source_texts=dict(TEXTS)
+    )
+    assert ("9999", True) in [(raw, grounded) for _l, raw, _v, grounded in values]
+    assert (
+        own_unit_grounded_numbers(
+            content.encode(), listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
+        )
+        == frozenset()
+    )
+    # The same module without that atom keeps its own-unit numbers.
+    assert own_unit_grounded_numbers(
+        MIGRATED.encode(), listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
+    ) == {"1305", "1763", "2152", "2909"}
+
+
+def test_a_module_that_is_not_yaml_has_no_own_unit_number():
+    assert migration_rules._has_evidence_atom_without_citation(b"rules: [") is True
+    assert migration_rules._has_evidence_atom_without_citation(b"\xff") is True
+
+
+# ---- the encode path does not accept the record ----
+
+ATTESTATION = {
+    "requested_corpus_citation_path": PAGE_1,
+    "resolved_corpus_citation_path": PAGE_1,
+    "source_sha256": "a" * 64,
+}
+
+
+def stamp(tmp_path, monkeypatch, content: str, **attributes):
+    from types import SimpleNamespace
+
+    from axiom_encode import cli
+
+    monkeypatch.setattr(
+        cli, "_generated_result_source_attestation", lambda result: ATTESTATION
+    )
+    monkeypatch.setattr(
+        cli, "_source_attestation_structure_issues", lambda attestation: []
+    )
+    monkeypatch.setattr(
+        cli, "_source_attestation_binding_issues", lambda attestation, found: []
+    )
+    generated = tmp_path / "standards.yaml"
+    generated.write_text(content, encoding="utf-8")
+    result = SimpleNamespace(**attributes)
+    cli._stamp_generated_source_attestation_for_apply(result, generated)
+    return generated.read_text(encoding="utf-8")
+
+
+REFUSAL = (
+    "upstream_source_check with the status plural_citation_history is "
+    "written by the retired source metadata migration only"
+)
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex", "openai"])
+def test_the_encode_path_refuses_a_model_candidate_with_the_record(
+    tmp_path, monkeypatch, backend
+):
+    """Known bad: a model writes the record to get its listed units read."""
+
+    with pytest.raises(RuntimeError, match=REFUSAL):
+        stamp(tmp_path, monkeypatch, MIGRATED, backend=backend)
+    assert (tmp_path / "standards.yaml").read_text() == MIGRATED
+
+
+def test_the_encode_path_refuses_a_promoted_candidate_with_the_record(
+    tmp_path, monkeypatch
+):
+    from axiom_encode import cli
+
+    with pytest.raises(RuntimeError, match=REFUSAL):
+        stamp(
+            tmp_path,
+            monkeypatch,
+            MIGRATED,
+            backend="codex",
+            **{cli._REVIEWED_CANDIDATE_PROMOTION_ATTR: True},
+        )
+
+
+def test_the_encode_path_refuses_the_record_with_any_list(tmp_path, monkeypatch):
+    """The refusal reads the status alone, not the shape that grants the rule."""
+
+    content = module(history(PAGE_1, PAGE_2).replace(f"      - {PAGE_2}\n", ""))
+    with pytest.raises(RuntimeError, match=REFUSAL):
+        stamp(tmp_path, monkeypatch, content, backend="claude")
+
+
+def test_the_encode_path_takes_a_candidate_with_another_record(tmp_path, monkeypatch):
+    content = module(history(PAGE_1, PAGE_2, status="source_text_checked"))
+    stamped = stamp(tmp_path, monkeypatch, content, backend="claude")
+    assert "source_sha256: " + "a" * 64 in stamped
+    assert plural_history_unit_paths(__import__("yaml").safe_load(stamped)) == set()
+
+
+def test_hash_bound_bytes_of_a_migrated_module_are_not_a_model_candidate(
+    tmp_path, monkeypatch
+):
+    """A tests-only repair holds the module to the digest of the landed bytes."""
+
+    import hashlib
+
+    from axiom_encode import cli
+
+    stamped = stamp(
+        tmp_path,
+        monkeypatch,
+        MIGRATED,
+        backend="claude",
+        **{
+            cli._IMMUTABLE_RULESPEC_SHA256_ATTR: hashlib.sha256(
+                MIGRATED.encode()
+            ).hexdigest(),
+            cli._MANIFEST_ONLY_REFRESH_ATTR: True,
+        },
+    )
+    assert stamped == MIGRATED

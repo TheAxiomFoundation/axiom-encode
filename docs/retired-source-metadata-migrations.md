@@ -94,7 +94,12 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   record gets the same issues as before, from `validate`, the encoder CI gate
   and the waiver audit; on rulespec-us main no module has the record. Known
   limit: the module stays one module for two pages; per-page modules come
-  later through the replacement lane.
+  later through the replacement lane. Only this command writes the record:
+  the encode path refuses a model candidate or a promoted candidate whose
+  module carries it ("is written by the retired source metadata migration
+  only"). Bytes that a tests-only repair or a manifest refresh holds to the
+  digest of a landed module are not a candidate and pass. The validator reads
+  the record from the module alone and does not look for a migration receipt.
 - On the signed path, one primary citation must not make a number
   ungrounded. A plural list let every listed unit ground the module's
   numbers. The command runs the validator's scoped grounding check twice for each
@@ -127,7 +132,10 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   such number with the validator's grounding function and no module source
   text: only the proof atom at the number's own path can ground it, only the
   listed units are read, and a number that the module writes in several
-  places is explained only when every place is grounded. A "Numeric source
+  places is explained only when every place is grounded. A module with an
+  atom that has an excerpt, a quote or a table and cites no unit gets no such
+  explanation: the validator accepts that evidence as written, and no listed
+  unit is known to state it. A "Numeric source
   required" finding (a module with no numeric evidence at all on the base) is
   not explained. The first three: the two findings that the layout causes ("Plural
   corpus source paths are not supported" and "Rule source locator required");
