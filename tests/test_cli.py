@@ -9936,6 +9936,52 @@ def test_closest_exact_source_excerpt_rejects_unrelated_numeric_text():
     assert repaired is None
 
 
+@pytest.mark.parametrize(
+    "rule_source,expected",
+    (
+        (
+            "Le taux est de 5 % du montant. La majoration est de 28 pour cent du montant.",
+            "Le taux est de 5 du montant.",
+        ),
+        ("Le taux est de 28 pour cent du montant.", None),
+        ("Annexe. Le taux est de 28 pour cent du montant.", None),
+        (
+            "Le taux est de 5 % du montant. Le taux est de 28 pour cent du montant.",
+            "Le taux est de 5 du montant.",
+        ),
+    ),
+)
+def test_legacy_exact_dependent_reanchor_query_ignores_belgian_rates(
+    rule_source, expected
+):
+    from axiom_encode import cli
+
+    for profile in ("legacy", "be-BE"):
+        assert (
+            cli._legacy_exact_dependent_reanchor_query(
+                "Le taux est de … % du montant.",
+                rule_source=rule_source,
+                numeric_profile=profile,
+            )
+            == expected
+        )
+
+
+@pytest.mark.parametrize("prefix", ["Le plafond ", "Le plafond : "])
+def test_closest_exact_source_excerpt_ignores_belgian_rates(prefix):
+    tail = " 1,250Prozentpunkten est fixé pour chaque année civile."
+    source = prefix + "moins" + tail
+    for profile in ("legacy", "be-BE"):
+        assert (
+            _closest_exact_source_excerpt(
+                source_text=source,
+                excerpt=prefix + "de" + tail,
+                numeric_profile=profile,
+            )
+            == source
+        )
+
+
 def test_closest_exact_source_excerpt_reanchors_belgian_structural_number():
     exact = "La cotisation mensuelle est exigible (17)."
     assert (

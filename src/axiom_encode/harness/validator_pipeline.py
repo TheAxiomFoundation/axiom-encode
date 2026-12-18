@@ -18243,22 +18243,21 @@ _BELGIAN_ABBREVIATION_BASIS = re.compile(
     re.IGNORECASE,
 )
 _BELGIAN_ABBREVIATION_END = re.compile(r"\s*(?:[.;)\]]\s*)?\Z")
-_BELGIAN_ABBREVIATION_DUTCH_END = re.compile(r"\s*genieten\b", re.IGNORECASE)
 _BE_SPACE = r"[ \u00a0\u202f]"
-# The sole set of permitted left contexts, matched against the original
-# text up to (but outside) the figure's parentheses. An optional opener
-# cannot hide the preceding token. A list separator needs a previous marker.
-# Match whole words at explicit boundaries, including French elision, so a
-# combining mark or an invisible character cannot create a new word boundary.
+# Match the entire clause before the figure, never just its last word.
+# An excerpt can start anywhere and a line can wrap after a modifier.
+# Require punctuation (or the end of a pipe row before a line break), then
+# one to four permitted words, e.g. "Le taux est de". A list separator
+# inherits its context only from the preceding accepted figure.
 _BELGIAN_PERCENT_LEFT = re.compile(
     r"(?:"
-    rf"(?:\A|(?<=\s);){_BE_SPACE}?|"
     rf"(?P<separator>,|{_BE_SPACE}(?:et|ou|en|und)){_BE_SPACE}|"
-    r"(?:\A|(?<=[ \u00a0\u202f\r\n;(\[«“„\"']))(?:"
+    rf"(?:[.!?]{_BE_SPACE}|[;:]{_BE_SPACE}?|(?<=[.!?;:|])(?:\r\n?|\n){_BE_SPACE}?)"
+    rf"(?:[(\[]{_BE_SPACE}?)?(?:(?:le|la|het|der|the) )?(?:"
     rf"d['’]{_BE_SPACE}?|"
     r"(?:(?P<lead>tarief(?: van)?|taux (?:est )?de|Satz (?:von|betr[äÄ]gt)|rate (?:of|is))|"
-    rf"(?P<dutch>ten minste)|de|[àÀ]|pour|van|von|of|betr[äÄ]gt|bedraagt|is){_BE_SPACE}"
-    rf"))(?:[(\[«“„\"'‘]{_BE_SPACE}?)?\Z",
+    r"(?:cotisation )?(?:est )?de|[àÀ]|pour|van|von|of|betr[äÄ]gt|"
+    rf"(?:tarief )?(?:bedraagt|is)){_BE_SPACE}))\Z",
     re.IGNORECASE | re.ASCII,
 )
 # An integer in parentheses is often a label. (1,250) may group thousands,
@@ -18299,7 +18298,6 @@ def _belgian_abbreviation_is_qualified(
     return bool(
         _BELGIAN_ABBREVIATION_BASIS.match(text, end)
         or (left["lead"] and _BELGIAN_ABBREVIATION_END.match(text, end))
-        or (left["dutch"] and _BELGIAN_ABBREVIATION_DUTCH_END.match(text, end))
     )
 
 
@@ -18338,7 +18336,6 @@ def _belgian_percent_rates(text: str) -> list[NumericOccurrence]:
 
     pipe_rows = _SpanList(row.span() for row in _BELGIAN_PIPE_ROW.finditer(text))
     closing: dict[int, bool] = {}
-    ends: set[int] = set()
     twin_rates: set[tuple[int, int, float]] = set()
     # Build a single "%" twin. Track the offset of each candidate in that
     # twin as we go, so an unrelated rate cannot vouch for the same value.
@@ -18354,14 +18351,9 @@ def _belgian_percent_rates(text: str) -> list[NumericOccurrence]:
             continue
         pieces.extend((text[previous : marker.start()], "%"))
         previous = marker.end()
-        ends.add(previous)
         offset = shift
         shift += len(marker[0]) - 1
         if not figure or not left or pipe_rows.overlaps(figure.span()):
-            continue
-        if left["separator"] and left.start() not in ends:
-            continue
-        if left["dutch"] and not key:
             continue
         restated = figure["restated"] is not None
         start, end = figure.span("restated" if restated else "plain")
@@ -18379,11 +18371,11 @@ def _belgian_percent_rates(text: str) -> list[NumericOccurrence]:
             has_rate_context=True,
             requires_rate_context=True,
         )
-        candidates.append(
-            (occurrence, None if restated else (start - offset, end - offset, rate))
-        )
+        span = None if restated else (start - offset, end - offset, rate)
+        predecessor = left.start() if left["separator"] else None
+        candidates.append((occurrence, span, predecessor, marker.end()))
 
-    if any(span is not None for _, span in candidates):
+    if any(span is not None for _, span, _, _ in candidates):
         pieces.append(text[previous:])
         twin = _tokenize_numeric_occurrences_from_text("".join(pieces))
         twin_rates = {
@@ -18391,7 +18383,15 @@ def _belgian_percent_rates(text: str) -> list[NumericOccurrence]:
             for item in twin.grounding
             if item.has_rate_context and not item.requires_month_context
         }
-    return [item for item, span in candidates if span is None or span in twin_rates]
+    rates = []
+    last_end = None
+    for item, span, predecessor, marker_end in candidates:
+        if predecessor is not None and predecessor != last_end:
+            continue
+        if span is None or span in twin_rates:
+            rates.append(item)
+            last_end = marker_end
+    return rates
 
 
 def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:

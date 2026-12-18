@@ -55813,6 +55813,8 @@ def _legacy_exact_dependent_reanchor_query(
         return excerpt
     if not isinstance(rule_source, str) or not rule_source.strip():
         return None
+    if numeric_profile in _LEGACY_NUMERIC_PROFILES:
+        numeric_profile = "legacy"
     rate_occurrences = [
         occurrence
         for occurrence in extract_typed_numeric_occurrences_from_text(
@@ -56231,6 +56233,8 @@ def _closest_exact_source_excerpt(
             return None
         return _safe_wrapped_direct_source_match(source, direct_match)
 
+    if numeric_profile in _LEGACY_NUMERIC_PROFILES:
+        numeric_profile = "legacy"
     query_tokens = _proof_excerpt_match_tokens(query)
     query_numbers = _proof_excerpt_numeric_occurrence_counter(
         query,
@@ -56240,9 +56244,7 @@ def _closest_exact_source_excerpt(
         query,
         profile=numeric_profile,
     ) or (
-        numeric_profile not in _LEGACY_NUMERIC_PROFILES
-        and re.search(r"\d", query)
-        and not query_numbers
+        numeric_profile != "legacy" and re.search(r"\d", query) and not query_numbers
     ):
         return None
     scored: list[tuple[float, _SourceExcerptCandidate]] = []

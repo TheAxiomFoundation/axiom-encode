@@ -1,6 +1,7 @@
 """The Belgian numeric profile may add only locally stated percentage rates."""
 
 import json
+import re
 import string
 from functools import partial
 
@@ -18,24 +19,32 @@ def _citation(country):
     return f"{country}/statute/example/1"
 
 
-def _grounds(text, value, dtype, country="be"):
-    content = json.dumps(
-        {
-            "format": "rulespec/v1",
-            "rules": [
-                {
-                    "name": "rate",
-                    "kind": "parameter",
-                    "dtype": dtype,
-                    "versions": [
-                        {"effective_from": "2026-01-01", "formula": str(value)}
-                    ],
-                }
-            ],
-        }
-    )
+def _grounds(text, value, dtype, country="be", *, excerpt=None):
+    payload = {
+        "format": "rulespec/v1",
+        "rules": [
+            {
+                "name": "rate",
+                "kind": "parameter",
+                "dtype": dtype,
+                "versions": [{"effective_from": "2026-01-01", "formula": str(value)}],
+            }
+        ],
+    }
+    citation = _citation(country)
+    if excerpt is not None:
+        source = {"corpus_citation_path": citation, "excerpt": excerpt}
+        atom = {"path": "versions[0].formula", "source": source}
+        payload["module"] = {"source_verification": {"corpus_citation_path": citation}}
+        payload["rules"][0]["metadata"] = {"proof": {"atoms": [atom]}}
+        return not gate.find_ungrounded_numeric_issues_scoped(
+            json.dumps(payload),
+            module_source_text=text,
+            module_citation_path=citation,
+            proof_source_texts={citation: text},
+        )
     return not gate.find_ungrounded_numeric_issues(
-        content, source_text=text, source_citation_path=_citation(country)
+        json.dumps(payload), source_text=text, source_citation_path=citation
     )
 
 
@@ -82,15 +91,14 @@ def _assert_legacy(text, value, marker, country="be"):
         assert _tokens(source, "be-BE") == _tokens(source, "legacy"), source
 
 
-# Keep the figure separate so the property test inserts tokens outside any
-# parentheses, including in "suspendu (pour ...)".
+# Keep the figure separate so insertions stay outside its parentheses.
 _POSITIVES = (
-    ("suspendu (pour ", "28", " pour cent) pour", 0.28, "be"),
-    ("suspendu de ", "28", " pourcent", 0.28, "be"),
-    ("", "(14,75)", " p.c.du montant", 0.1475, "be"),
-    ("tarief ", "9", " procent", 0.09, "be"),
+    ("pour ", "28", " pour cent pour chaque enfant", 0.28, "be"),
+    ("La cotisation est de ", "28", " pourcent", 0.28, "be"),
+    ("de ", "(14,75)", " p.c.du montant", 0.1475, "be"),
+    ("tarief ", "9", " procent", 0.09, "be-vlg"),
     ("tarief ", "9", " pct.", 0.09, "be"),
-    ("augmentées de ", "20", " pour cent pour chaque enfant", 0.20, "be"),
+    ("Le taux est de ", "20", " pour cent pour chaque enfant", 0.20, "be"),
     ("Der Satz beträgt ", "15", " v. H.", 0.15, "be-dg"),
     ("taux de ", "1,250", " pour cent du montant", 0.0125, "be"),
     ("taux de ", "(0,125)", " pour cent du montant", 0.00125, "be"),
@@ -99,7 +107,7 @@ _POSITIVES = (
 
 @pytest.mark.parametrize("lead,figure,tail,value,country", _POSITIVES)
 def test_belgian_percent_table(lead, figure, tail, value, country):
-    text = lead + figure + tail
+    text = "Annexe. " + lead + figure + tail
     for dtype in ("Rate", "Number"):
         assert not _grounds(text, value, dtype, "us")
         assert _grounds(text, value, dtype, country)
@@ -116,11 +124,145 @@ def test_belgian_profile_requires_canonical_country():
             gate._numeric_profile_for_citation_path(_citation(jurisdiction)) == "be-BE"
         )
         assert _grounds(
-            "een tarief van 2,5 procent van het bedrag", 0.025, "Rate", jurisdiction
+            "Bijlage: het tarief van 2,5 procent van het bedrag",
+            0.025,
+            "Rate",
+            jurisdiction,
         )
     assert not gate._has_malformed_profiled_numeric_envelope(
         "1.2345,6", profile="be-BE"
     )
+
+
+@pytest.mark.parametrize(
+    "text,value,marker",
+    (
+        ("suspendu (pour 28 pour cent) pour", 0.28, "pour cent"),
+        ("suspendu de 28 pourcent", 0.28, "pourcent"),
+        ("(14,75) p.c.du montant", 0.1475, "p.c."),
+        ("tarief 9 procent", 0.09, "procent"),
+        ("tarief 9 pct.", 0.09, "pct."),
+        ("augmentées de 20 pour cent pour chaque enfant", 0.20, "pour cent"),
+        ("Der Satz beträgt 15 v. H.", 0.15, "v. H."),
+        ("taux de 1,250 pour cent du montant", 0.0125, "pour cent"),
+        ("taux de (0,125) pour cent du montant", 0.00125, "pour cent"),
+        ("ten minste 60 pct. genieten", 0.6, "pct."),
+        ("ten minste 60 pct genieten", 0.6, "pct"),
+        ("Bijlage: ten minste 60 pct. genieten", 0.6, "pct."),
+        ("Bijlage: ten minste 60 pct genieten", 0.6, "pct"),
+        ("« 1,250Prozentpunkten sur deux", 0.0125, "Prozentpunkten"),
+        ("tarief 9 procent; 7 personen", 0.09, "procent"),
+        ("2 pour cent, 3 pour cent et 4 pour cent du montant", 0.04, "pour cent"),
+    ),
+)
+def test_unbounded_percentages_follow_legacy(text, value, marker):
+    _assert_legacy(text, value, marker)
+
+
+# The left and right parts join at the exact start of the proof excerpt.
+@pytest.mark.parametrize(
+    "left,excerpt,country",
+    (
+        ("Le montant est diminué de moins ", "14,75 pour cent.", "be"),
+        ("Le montant est diminué de moins ", "(14,75) pour cent.", "be"),
+        *(
+            (f"Le taux est de {op} ", "(14,75) pour cent du montant.", "be")
+            for op in ("1 fois", "1 divisé par", "1 plus", "moins ;", "1 ;")
+        ),
+        ("Le montant est de EUR ", "(14,75) pour cent du montant.", "be"),
+        ("Le taux est de négatif ", "28 pour cent.", "be"),
+        ("Het tarief is negatief ", "(14,75) procent van het bedrag.", "be-vlg"),
+        ("Der Satz beträgt negativ ", "(14,75) v. H. des Betrags.", "be-dg"),
+        ("Der Satz beträgt minus ", "28 v. H. des Betrags.", "be-dg"),
+        ("Le taux d'intérêt négatif ", "de (14,75) pour cent du montant.", "be"),
+        ("Un taux négatif ", "de 28 pour cent du montant.", "be"),
+        *(
+            (left, f"{lead} {figure} {tail}", country)
+            for left, lead, tail, country in (
+                ("Een negatief ", "tarief van", "procent van het bedrag.", "be-vlg"),
+                ("Ein negativer ", "Satz von", "v. H. des Betrags.", "be-dg"),
+            )
+            for figure in ("(14,75)", "28")
+        ),
+        ("A negative ", "rate of (14,75) pct. of income.", "be"),
+        *(
+            (f"Le taux {op} ", "de (14,75) pour cent du montant.", "be")
+            for op in ("est l'inverse", "est le double", "est 1", "n'est pas")
+        ),
+        *(
+            (
+                f"Le montant est {comparison} ",
+                f"{lead} (14,75) pour cent du revenu.",
+                "be",
+            )
+            for comparison, lead in (
+                ("inférieur", "à"),
+                ("supérieur", "à"),
+                ("de moins", "de"),
+                ("de plus", "de"),
+            )
+        ),
+        ("Le taux peut aller jusqu'", "à (14,75) pour cent du montant.", "be"),
+    ),
+)
+def test_whole_and_scoped_percentage_witnesses(left, excerpt, country):
+    value = 0.28 if "28" in excerpt else 0.1475
+    text = left + excerpt
+    assert gate._source_evidence_fragment_is_body_bound(excerpt, text)
+    for dtype in ("Rate", "Number"):
+        assert _grounds(text, value, dtype, country, excerpt=excerpt) == _grounds(
+            text, value, dtype, "us", excerpt=excerpt
+        )
+    for source in (text, "Annexe. " + text, excerpt):
+        _assert_legacy(source, value, None, country)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "moins\nde",
+        "moins de",
+        "négatif de",
+        "moins ;",
+        "moins (de",
+        "augmentées de",
+        "le le taux est de",
+    ],
+)
+def test_percentage_clause_cannot_hide_a_modifier(clause):
+    _assert_legacy(
+        f"Annexe. {clause} (14,75) pour cent du montant.", 0.1475, "pour cent"
+    )
+
+
+@pytest.mark.parametrize(
+    "text,marker,country",
+    [
+        (
+            "Een negatief\ntarief van (14,75) procent van het bedrag.",
+            "procent",
+            "be-vlg",
+        ),
+        ("Ein negativer\r\nSatz von (14,75) v. H. des Betrags.", "v. H.", "be-dg"),
+    ],
+)
+def test_wrapped_negative_rate_follows_legacy(text, marker, country):
+    _assert_legacy(text, 0.1475, marker, country)
+
+
+@pytest.mark.parametrize("separator", [", ", " et ", " ou ", " en ", " und "])
+def test_percentage_list_requires_an_accepted_predecessor(separator):
+    rest = f"9 procent{separator}7 procent{separator}3 procent"
+    for lead in (
+        "",
+        "tarief ",
+        "Bijlage: negatief tarief van ",
+        "Bijlage: tarief 0 procent" + separator,
+        "Bijlage: tarief 31,500000 procent" + separator,
+    ):
+        _assert_legacy(lead + rest, 0.03, "procent", "be-vlg")
+    for rate in (0.09, 0.07, 0.03):
+        assert _grounds("Bijlage: tarief " + rest, rate, "Rate", "be-vlg")
 
 
 @pytest.mark.parametrize(
@@ -294,6 +436,7 @@ def test_signed_divided_and_labelled_figures_follow_legacy(token):
 )
 def test_ambiguous_abbreviations_follow_legacy(text, marker, value):
     _assert_legacy(text, value, marker)
+    _assert_legacy("Annexe. " + text, value, marker)
 
 
 _PERMITTED_WORDS = (
@@ -318,6 +461,23 @@ _INSERTIONS = (
     *_ROUND_13,
     *_LABELS,
     *_PERMITTED_WORDS,
+    "negative",
+    "negativer",
+    "inverse",
+    "double",
+    "inférieur",
+    "supérieur",
+    "jusqu",
+    "jusqu'à",
+    "pas",
+    "niet",
+    "nicht",
+    "not",
+    "moins de",
+    "plus de",
+    "n'est pas de",
+    "ten minste",
+    "augmentées",
     "plus",
     "fois",
     "divisé",
@@ -384,42 +544,80 @@ _INSERTIONS = (
 def test_inserted_token_limits_percentage_evidence(
     lead, figure, tail, value, country, token
 ):
+    vocabulary = set("le la het der the taux cotisation tarief satz rate est".split())
+    vocabulary.update(
+        word.lower() for phrase in _PERMITTED_WORDS for word in phrase.split()
+    )
+    words = lead.split()
     digits = figure.strip("()")
-    for shown in (digits, f"({digits})"):
-        text = f"{lead}{token} {shown}{tail}"
-        baseline = _tokens(text, "legacy")
-        for jurisdiction, expected in (
-            ("us", "legacy"),
-            ("uk", "legacy"),
-            ("de", "de-DE"),
-        ):
-            profile = gate._numeric_profile_for_citation_path(_citation(jurisdiction))
-            assert _tokens(text, profile) == _tokens(text, expected)
-        actual = _tokens(text, gate._numeric_profile_for_citation_path(_citation("be")))
-        assert actual == _tokens(
-            text, gate._numeric_profile_for_citation_path(_citation(country))
+    for position in range(len(words) + 1):
+        clause = words[:position] + token.split() + words[position:]
+        # A colon starts another clause. The signed/labelled cases also
+        # exercise colons immediately before the figure, with no lead.
+        prefix = "Annexe. " + " ".join(clause) + " "
+        remaining = prefix.rpartition(":")[2].split() if ":" in prefix else clause
+        permitted = 1 <= len(remaining) <= 4 and all(
+            word.lower() in vocabulary for word in remaining
         )
-        assert actual == _tokens(text, "be-BE")
-        if token not in _PERMITTED_WORDS:
-            assert actual == baseline
-            assert _issues(text, value) == _issues(text, value, "us")
-        else:
-            assert actual.grounding[: len(baseline.grounding)] == baseline.grounding
-            for item in actual.grounding[len(baseline.grounding) :]:
-                assert item.has_rate_context and item.value == pytest.approx(value)
-        if gate.numeric_value_is_grounded(
-            value, actual.grounding
-        ) and not gate.numeric_value_is_grounded(value, baseline.grounding):
-            assert token in _PERMITTED_WORDS
+        for shown in (digits, f"({digits})"):
+            text = f"{prefix}{shown}{tail}"
+            baseline = _tokens(text, "legacy")
+            for jurisdiction, expected in (
+                ("us", "legacy"),
+                ("uk", "legacy"),
+                ("de", "de-DE"),
+            ):
+                profile = gate._numeric_profile_for_citation_path(
+                    _citation(jurisdiction)
+                )
+                assert profile == expected
+                assert _tokens(text, profile) == _tokens(text, expected)
+            actual = _tokens(
+                text, gate._numeric_profile_for_citation_path(_citation("be"))
+            )
+            assert actual == _tokens(
+                text, gate._numeric_profile_for_citation_path(_citation(country))
+            )
+            assert actual == _tokens(text, "be-BE")
+            if not permitted:
+                assert actual == baseline
+                assert _issues(text, value) == _issues(text, value, "us")
+            else:
+                assert actual.grounding[: len(baseline.grounding)] == baseline.grounding
+                for item in actual.grounding[len(baseline.grounding) :]:
+                    assert item.has_rate_context and item.value == pytest.approx(value)
+            if gate.numeric_value_is_grounded(
+                value, actual.grounding
+            ) and not gate.numeric_value_is_grounded(value, baseline.grounding):
+                assert permitted
+
+
+@pytest.mark.parametrize("lead,figure,tail,value,country", _POSITIVES)
+def test_percentage_excerpt_never_gains_evidence(lead, figure, tail, value, country):
+    for prefix in ("Annexe. ", "Annexe. moins "):
+        source = prefix + lead + figure + tail
+        whole = gate._belgian_percent_rates(source)
+        for start in re.finditer(r"\b|(?=\()", source):
+            excerpt = source[start.start() :]
+            for item in gate._belgian_percent_rates(excerpt):
+                assert any(
+                    other.value == item.value
+                    and other.start == start.start() + item.start
+                    for other in whole
+                )
+            if start.start() > source.index("."):
+                assert _tokens(excerpt, "be-BE") == _tokens(excerpt, "legacy")
 
 
 @pytest.mark.parametrize("lead", _PERMITTED_WORDS)
 def test_permitted_lead_alone_or_with_opener(lead):
     for figure in ("14,75", "(14,75)"):
-        assert _grounds(f"{lead} {figure} pour cent du montant.", 0.1475, "Rate")
-        assert _grounds(f"{lead} « {figure} pour cent »", 0.1475, "Number")
+        assert _grounds(
+            f"Annexe. {lead} {figure} pour cent du montant.", 0.1475, "Rate"
+        )
+        assert _grounds(f"Annexe. [{lead} {figure} pour cent]", 0.1475, "Number")
         for insertion in ("plus ", "plus « ", "moins [", "1 × (", "&minus; ", " "):
-            source = f"{lead} {insertion}{figure} pour cent du montant."
+            source = f"Annexe. {lead} {insertion}{figure} pour cent du montant."
             assert _tokens(source, "be-BE") == _tokens(source, "legacy")
 
 
@@ -428,8 +626,6 @@ def test_permitted_lead_alone_or_with_opener(lead):
     (
         ("d'(14,75) pour cent", 0.1475),
         ("d’(14,75) pour cent", 0.1475),
-        ("ten minste 60 pct. genieten", 0.6),
-        ("ten minste 60 pct genieten", 0.6),
         ("tarief van (0,5) pct.", 0.005),
         ("The rate is 5 pct of income", 0.05),
         ("taux de 2,5 pourcents.", 0.025),
@@ -447,6 +643,7 @@ def test_permitted_lead_alone_or_with_opener(lead):
     ),
 )
 def test_markers_in_affirmative_context(text, value):
+    text = "Annexe: " + text
     assert _grounds(text, value, "Rate")
     assert not _issues(text, value)
     assert gate.numeric_value_is_grounded(value, _tokens(text, "be-BE").grounding)
@@ -476,7 +673,8 @@ def test_markers_in_affirmative_context(text, value):
     ),
 )
 def test_unsupported_figures_retain_both_streams(figure, gap, value):
-    _assert_legacy(f"taux de {figure}{gap}pour cent", value, "pour cent")
+    for prefix in ("", "Annexe. "):
+        _assert_legacy(f"{prefix}taux de {figure}{gap}pour cent", value, "pour cent")
 
 
 def test_no_table_or_cross_figure_credit():
@@ -489,6 +687,7 @@ def test_no_table_or_cross_figure_credit():
         "taux de 28 pour cent kilogrammes",
     ):
         _assert_legacy(text, 0.28, "pour cent")
+        _assert_legacy("Annexe. " + text, 0.28, "pour cent")
     assert _grounds("| autre |\ntaux de 28 pour cent", 0.28, "Rate")
 
 
@@ -521,10 +720,13 @@ def test_pour_cent_needs_a_closing_context(continuation):
         _assert_legacy(
             f"un droit de {figure} pour cent{continuation}", 0.025, "pour cent"
         )
+        _assert_legacy(
+            f"Annexe. taux de {figure} pour cent{continuation}", 0.025, "pour cent"
+        )
 
 
 def test_shared_list_closing_context(monkeypatch):
-    source = "2 pour cent, 3 pour cent et 4 pour cent du montant"
+    source = "Annexe: taux de 2 pour cent, 3 pour cent et 4 pour cent du montant"
     for value in (0.02, 0.03, 0.04):
         assert _grounds(source, value, "Rate")
     closing = gate._FRENCH_RATE_CLOSING
@@ -537,13 +739,13 @@ def test_shared_list_closing_context(monkeypatch):
             return closing.match(text, position)
 
     monkeypatch.setattr(gate, "_FRENCH_RATE_CLOSING", CountingClosing())
-    text = "2 pour cent" + " et 3 pour cent" * 6399 + " kilogrammes"
+    text = "Annexe: taux de 2 pour cent" + " et 3 pour cent" * 6399 + " kilogrammes"
     assert not gate._belgian_percent_rates(text)
     assert len(positions) == 6400
 
 
 def test_verification_checks_legacy_first_and_only_adds_scalars(monkeypatch):
-    source = "La cotisation est de 14,75 pour cent. Plafond de 2500 euros."
+    source = "Annexe. La cotisation est de 14,75 pour cent. Plafond de 2500 euros."
     assert _issues(source, 0.1475, "us")
     assert not _issues(source, 0.1475)
     values = {"rate": 0.1475, "cap": 2500}
@@ -556,23 +758,26 @@ def test_verification_checks_legacy_first_and_only_adds_scalars(monkeypatch):
     assert not _issues("Le taux est de moins 28 pour cent. Plafond de 400 euros.", 0.28)
 
 
-def test_recall_excludes_zero_and_preserves_division_operand():
-    source = "Le taux est de 0 pour cent. Le plafond est de 5 euros."
+@pytest.mark.parametrize("prefix", ["", "Annexe. "])
+def test_recall_excludes_zero_and_preserves_division_operand(prefix):
+    source = prefix + "Le taux est de 0 pour cent. Le plafond est de 5 euros."
     assert [item.value for item in _recall(source, "legacy")] == [5.0]
     assert _recall(source, "be-BE") == _recall(source, "legacy")
-    assert not _recall("Le taux est de 0 pour cent.", "be-BE")
+    assert not _recall(prefix + "Le taux est de 0 pour cent.", "be-BE")
     _assert_legacy(source, 0.0, "pour cent")
-    source = "Le taux est de 1 ÷ 2 pour cent du montant."
+    source = prefix + "Le taux est de 1 ÷ 2 pour cent du montant."
     _assert_legacy(source, 0.02, "pour cent")
     main = _recall(source, "legacy")
-    assert any(i.raw == "÷ 2" and i.span == (17, 20) for i in main)
+    assert any(
+        i.raw == "÷ 2" and i.span == (17 + len(prefix), 20 + len(prefix)) for i in main
+    )
     assert _recall(source, "be-BE") == main
 
 
 def test_recall_preserves_overlap_and_distinct_values():
     for source, old_span, old_value, new_span in (
-        ("« 1,250Prozentpunkten sur deux", (2, 4), 1.0, (2, 7)),
-        ("taux de 1,250 pour cent", (8, 13), 1250, (8, 13)),
+        ("A: de 1,250Prozentpunkten sur deux", (6, 8), 1.0, (6, 11)),
+        ("A: taux de 1,250 pour cent", (11, 16), 1250, (11, 16)),
     ):
         main = _recall(source, "legacy")
         assert [(item.span, item.value) for item in main] == [(old_span, old_value)]
@@ -586,11 +791,11 @@ def test_recall_preserves_overlap_and_distinct_values():
 
 
 def test_recall_retypes_exact_plain_entry_in_place():
-    source = "tarief 9 procent; 7 personen"
+    source = "A: tarief 9 procent; 7 personen"
     main = _recall(source, "legacy")
     belgian = _recall(source, "be-BE")
     assert belgian[1:] == main[1:]
     assert [(item.span, item.value, item.has_rate_context) for item in belgian] == [
-        ((7, 8), 9.0, True),
-        ((18, 19), 7.0, False),
+        ((10, 11), 9.0, True),
+        ((21, 22), 7.0, False),
     ]

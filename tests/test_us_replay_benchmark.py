@@ -1768,7 +1768,7 @@ def _replay_case_with(candidate: str) -> ReplayCase:
 def test_replay_belgian_percentage_satisfies_numeric_recall():
     case = dataclasses.replace(
         _replay_case_with(CONTEXT_MODULE),
-        source="Der Satz beträgt 15 v. H.",
+        source="Anlage. Der Satz beträgt 15 v. H.",
         context={},
     )
     for country, missing in (("us", 1), ("be-dg", 0)):
