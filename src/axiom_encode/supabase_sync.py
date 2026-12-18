@@ -24,6 +24,7 @@ from .harness.encoding_db import (
     TOKEN_USAGE_FIELDS,
     TokenUsage,
 )
+from .supabase_keys import protect_project_key, supabase_headers
 
 ENCODINGS_SCHEMA = "encodings"
 TELEMETRY_SCHEMA = "telemetry"
@@ -107,7 +108,12 @@ def get_supabase_client(*, require_write: bool = True) -> Client:
             "(or AXIOM_ENCODE_SUPABASE_ANON_KEY for read-only)."
         )
 
-    return create_client(url, key)
+    with protect_project_key(key):
+        client = create_client(url, key)
+        # PostgREST copies these headers on first use, including the SDK's
+        # default project bearer. Keep any user session bearer intact.
+        supabase_headers(key, client.options.headers)
+        return client
 
 
 def _iteration_usage(iteration: object) -> dict:
@@ -309,10 +315,10 @@ def upsert_encoding_run_payload(client: Client, data: dict) -> bool:
             omitted = [key for key in dropped if key in data]
             print(
                 f"Synced run {data.get('id')} without {'/'.join(omitted)} "
-                f"after Supabase rejected them: {last_error}"
+                f"after Supabase rejected them: {type(last_error).__name__}"
             )
         return len(result.data) > 0
-    print(f"Error syncing run {data.get('id')}: {last_error}")
+    print(f"Error syncing run {data.get('id')}: {type(last_error).__name__}")
     return False
 
 
@@ -612,7 +618,8 @@ def sync_applied_manifest_runs(
         client = get_supabase_client()
     # Never overwrite rows that carry richer telemetry than a manifest
     # reconstruction (e.g. a reviewer_agent run with durations and a session).
-    protected_ids = _non_manifest_run_ids(client)
+    with protect_project_key(getattr(client, "supabase_key", None)):
+        protected_ids = _non_manifest_run_ids(client)
     for run in runs:
         if run.id in protected_ids:
             stats["preserved"] += 1
@@ -670,7 +677,8 @@ def fetch_runs_from_supabase(
 
     query = query.order("timestamp", desc=True).limit(limit)
 
-    result = query.execute()
+    with protect_project_key(getattr(client, "supabase_key", None)):
+        result = query.execute()
     return result.data
 
 
@@ -752,7 +760,7 @@ def sync_transcripts_to_supabase(
             else:
                 failed += 1
         except Exception as e:
-            print(f"Error syncing transcript {row['tool_use_id']}: {e}")
+            print(f"Error syncing transcript {row['tool_use_id']}: {type(e).__name__}")
             failed += 1
 
     conn.close()
@@ -914,7 +922,7 @@ def sync_agent_sessions_to_supabase(
                 print(
                     f"  Synced session {session['id']} without "
                     f"{'/'.join(stripped)} after Supabase rejected them: "
-                    f"{session_error}"
+                    f"{type(session_error).__name__}"
                 )
 
             # Upsert events (in batches of 100)
@@ -928,7 +936,7 @@ def sync_agent_sessions_to_supabase(
             print(f"  Synced session {session['id']} ({len(events)} events)")
 
         except Exception as e:
-            print(f"  Error syncing session {session['id']}: {e}")
+            print(f"  Error syncing session {session['id']}: {type(e).__name__}")
             failed += 1
 
     conn.close()

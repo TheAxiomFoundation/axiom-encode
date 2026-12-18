@@ -554,6 +554,16 @@ def canonical_content_sha256(content: dict[str, Any]) -> str:
     return sha256_bytes(canonical)
 
 
+def registry_rows(url: str, key: str) -> list[dict[str, Any]]:
+    from axiom_encode.supabase_keys import protect_project_key, supabase_headers
+
+    request = urllib.request.Request(
+        url, headers={**supabase_headers(key), "Accept-Profile": "corpus"}
+    )
+    with protect_project_key(key), urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
+        return json.loads(response.read())
+
+
 def fetch_release_object(
     name: str, content_sha256: str, cache_dir: Path | None
 ) -> dict[str, Any]:
@@ -569,16 +579,7 @@ def fetch_release_object(
         f"{url_base.rstrip('/')}/rest/v1/release_objects?select=release_object"
         f"&release_name=eq.{name}&content_sha256=eq.{content_sha256}&limit=2"
     )
-    request = urllib.request.Request(
-        url,
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Accept-Profile": "corpus",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
-        rows = json.loads(response.read())
+    rows = registry_rows(url, key)
     if len(rows) != 1:
         raise RuntimeError(f"registry returned {len(rows)} rows for {name}")
     payload = rows[0]["release_object"]
