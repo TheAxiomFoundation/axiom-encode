@@ -365,6 +365,7 @@ from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
+    CHECK_RULES_ENGINE_COMPILE_CRASHED,
     VALIDATOR_CRASHED_DETAIL,
     ExistingTargetOracleContract,
     RuleSpecCompanionActuals,
@@ -5613,6 +5614,26 @@ def _fingerprint_validation_waiver_modules(
         )
 
 
+def _validation_waiver_validator_crashed(validation) -> bool:
+    """Whether a validator raised or its engine could not be run.
+
+    Two structural marks, no message text: the detail that the pipeline sets
+    when a validator raised (``VALIDATOR_CRASHED_DETAIL``), and an issue of the
+    typed check ``compile:rules-engine/crashed`` (the engine did not judge the
+    artifact; the CI step reports its own engine crash that way, with the
+    shape of one measured finding).
+    """
+
+    if (getattr(validation, "details", None) or {}).get(
+        VALIDATOR_CRASHED_DETAIL
+    ) is True:
+        return True
+    return any(
+        getattr(issue, "check", None) == CHECK_RULES_ENGINE_COMPILE_CRASHED.id
+        for issue in (getattr(validation, "issues", None) or ())
+    )
+
+
 def _fingerprint_validation_waiver_modules_impl(
     modules: list[Path],
     *,
@@ -5742,10 +5763,7 @@ def _fingerprint_validation_waiver_modules_impl(
                     row["crashed_validators"] = sorted(
                         str(name)
                         for name, validation in pipeline_result.results.items()
-                        if (getattr(validation, "details", None) or {}).get(
-                            VALIDATOR_CRASHED_DETAIL
-                        )
-                        is True
+                        if _validation_waiver_validator_crashed(validation)
                     )
                 fingerprints.append(row)
     return fingerprints
@@ -27819,6 +27837,10 @@ def _retired_source_metadata_waiver_measurement_issues(
     ledger. An importer whose findings change text, or that gains a finding,
     cannot have a ``retire`` or ``reduce`` operation, so its observed failure
     differs from the computed ledger and the whole plan is refused.
+
+    A ``reduce`` is a subset proof of measured findings, so the measurement
+    of a path with a ``reduce`` must report its crashed validators, and a
+    crashed validator refuses the plan (``_validation_waiver_validator_crashed``).
 
     The measurement takes the inputs that ``validation-waivers audit`` takes:
     the engine checkout, which must be the base's pin, the composer and the
