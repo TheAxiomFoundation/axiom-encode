@@ -40,6 +40,7 @@ A = "us/regulations/7-cfr/273/4/a.yaml"
 C6 = "us/regulations/7-cfr/273/4/c/6.yaml"
 IMPORTER = "us-ny/regulations/18-nycrr/387/9/a/2.yaml"
 IMPORTER_TEST = "us/policies/usda/snap/composition.test.yaml"
+IMPORTER_TEST_MODULE = "us/policies/usda/snap/composition.yaml"
 PROGRAM = "programs/us-az/snap/fy-2026.yaml"
 OWNER = ".axiom/encoding-manifests/us/regulations/7-cfr/273/4.json"
 SELECTOR = ReplacementSelector("us", 7, HEAD, CITATION, OLD, "codex/split")
@@ -148,6 +149,7 @@ def base_files() -> dict[str, bytes]:
         OLD_TEST: b"- name: old case\n",
         IMPORTER: IMPORTER_BASE,
         IMPORTER_TEST: TEST_BASE,
+        IMPORTER_TEST_MODULE: b"format: rulespec/v1\nrules: []\n",
         PROGRAM: PROGRAM_BASE,
         "README.md": b"readme\n",
     }

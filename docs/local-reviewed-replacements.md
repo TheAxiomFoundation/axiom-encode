@@ -382,18 +382,22 @@ two Git trees, never file content.
 The change set of a split must be exactly:
 
 - the replaced primary, a module of the selector's country (a jurisdiction
-  directory of that country, at least three path parts, no part that starts
-  with a dot), on `main` as a regular 100644 blob, `removed`; its
+  directory of that country, a module root `legislation`, `policies`,
+  `regulations` or `statutes` as the second part, at least three path parts,
+  no part that starts with a dot), on `main` as a regular 100644 blob, `removed`; its
   companion `removed` too when it is on `main`. A primary that stays at its
   path (a thin parent) is an in-place replacement and is refused here;
 - one to 64 new modules (`MAX_SPLIT_UNITS`), each `added` with its companion,
   each under the directory named after the replaced module
   (`us/regulations/7-cfr/273/4.yaml` → `us/regulations/7-cfr/273/4/`). A new
   path that has an owner manifest on `main` in any of the three owner layouts
-  is refused: it is not a new module;
+  is refused: it is not a new module. A new module that nests in or contains
+  a module under that directory that is not one of the new modules, on either
+  tree (`4/a.yaml` stays and the split adds `4/a/6/iii.yaml`, or the
+  reverse), is refused;
 - dependents: `modified` modules and companions of the selector's country
   (the same module rule), and `modified` program files under `programs/`, each a regular 100644 blob
-  on `main`. The scope only names them. Its record marks each
+  on `main`; the module of a modified companion is on `main` too. The scope only names them. Its record marks each
   `proven: false`: a later slice must show that the bytes are exactly the
   derived edit (the new import paths, and refreshed proof-import pins);
 - at most the derived index `.axiom/index/provisions_to_rules.json`, `added`
