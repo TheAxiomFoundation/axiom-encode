@@ -1165,6 +1165,23 @@ def test_an_error_that_is_not_from_git_leaves_the_carry_inactive(tmp_path, monke
     assert report["active"] is False and "cannot_inspect" not in report
 
 
+def test_a_repository_config_work_tree_redirect_fails_the_guard(tmp_path):
+    # The trusted git wrapper accepts no work-tree option, and -c core.worktree
+    # does not override the repository's own value. The defense is the
+    # guard's own work-tree check, which refuses before the carry opens; the
+    # carry's --show-toplevel check is a second one.
+    repo, base = _switch_on_repository(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    _git(repo, "worktree", "add", "-q", "--detach", str(elsewhere), "HEAD")
+    _git(repo, "config", "core.worktree", str(elsewhere))
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert any("Guard requires a Git working tree" in issue for issue in issues)
+    assert report == {}
+
+
 def test_a_checkout_that_does_not_qualify_still_leaves_the_carry_inactive(
     tmp_path, monkeypatch
 ):

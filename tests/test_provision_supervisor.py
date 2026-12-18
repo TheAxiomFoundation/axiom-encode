@@ -3047,7 +3047,7 @@ class TestTrustedGitWrapperCarryReads:
         repository, base, head = self._checkout(tmp_path)
         (repository / ".gitattributes").write_text("* filter=carry-test\n")
         monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
-        with pytest.raises(RuntimeError, match="attribute|refused"):
+        with pytest.raises(RuntimeError, match="refused worktree filter"):
             cli._carry_git(
                 repository,
                 "status",
