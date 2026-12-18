@@ -1099,6 +1099,49 @@ def test_f4_approver_wrote_any_commit_of_the_pr(index, role):
     fails(world, guard.R_AUTHORED_COMMITS)
 
 
+# --- lane pull requests opened by the signing App -------------------------
+#
+# With the signing App switched on (tests/test_signing_app_token.py), the App
+# opens the lane pull request, so its author is a Bot account, not the
+# dispatcher. An independent approval must still pass, and the dispatcher,
+# the App itself and a commit author must still be refused. An author who
+# approves is still refused (test_case_06_author_is_the_only_approver).
+
+SIGNING_APP = (987654321, "axiom-signing-publisher[bot]")
+
+
+def app_authored(**options):
+    world = build(author=SIGNING_APP, **options)
+    world.api[PR]["user"]["type"] = "Bot"
+    return world
+
+
+def test_app_authored_lane_pr_passes_with_an_independent_approval():
+    expect(app_authored(), guard.PASS, guard.R_PASS)
+
+
+def test_app_authored_lane_pr_with_app_attributed_commits_passes():
+    world = app_authored()
+    world.api[PR + "/commits" + PAGE][-1] = commit(H, SIGNING_APP, WEB_FLOW)
+    expect(world, guard.PASS, guard.R_PASS)
+
+
+def test_app_author_does_not_let_the_dispatcher_approve():
+    # Known bad: the author is no longer the dispatcher, but the dispatcher
+    # is still refused by identity with the signing run.
+    fails(app_authored(approver=PAVEL), guard.R_IS_DISPATCHER)
+
+
+def test_the_signing_app_cannot_approve_its_own_lane_pr():
+    world = app_authored()
+    world.reviews([review(11, SIGNING_APP, H, type="Bot")])
+    fails(world, guard.R_NOT_ENROLLED)
+
+
+def test_app_authored_lane_pr_still_refuses_an_approver_who_wrote_commits():
+    fails(app_authored(candidate_author=MAX, approver=MAX), guard.R_AUTHORED_COMMITS)
+
+
 def test_f4_approver_clicked_update_branch():
     # Stated limit: the merge commit is attributed to the approver.
     world = build()
