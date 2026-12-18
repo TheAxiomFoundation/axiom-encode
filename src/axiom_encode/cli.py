@@ -32994,14 +32994,59 @@ def _workflow_toolchain_encoder_verifier(raw: bytes | None) -> str | None:
     return mode if mode in ("pinned", "main") else None
 
 
+def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes | None:
+    """Read one file of a guarded commit, or None when the commit has no such path.
+
+    Every query has a shape that the signing supervisor's trusted Git wrapper
+    accepts; ``git show <ref>:`` with an empty path, for example, is refused
+    there. A ref that is not a commit, a refused or failed query, and an entry
+    that is not a regular file raise RuntimeError, so that a caller never
+    reads a refusal as an absent file.
+    """
+
+    commit = (
+        _rulespec_migration_git_bytes(
+            repo_path, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+        )
+        .decode("ascii", errors="replace")
+        .strip()
+    )
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RuntimeError(f"Cannot resolve the guarded commit {ref}")
+    listing = _rulespec_migration_git_bytes(
+        repo_path, "ls-tree", "-z", "--full-tree", "--", commit, relative
+    )
+    records = [record for record in listing.split(b"\0") if record]
+    if not records:
+        return None
+    try:
+        (record,) = records
+        metadata, encoded_path = record.split(b"\t", 1)
+        mode, object_type, _object_id = metadata.decode("ascii").split(" ")
+        listed_path = encoded_path.decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed") from exc
+    if (
+        mode not in {"100644", "100755"}
+        or object_type != "blob"
+        or listed_path != relative
+    ):
+        raise RuntimeError(f"{relative} at {commit} is not a regular file")
+    return _rulespec_migration_git_bytes(
+        repo_path, "show", "--end-of-options", f"{commit}:{relative}", "--"
+    )
+
+
 def _guard_change_switches_encoder_verifier(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
     """Return whether the guarded change switches the verifier mode.
 
     Both modes are read from Git objects (the working file when no head ref is
-    given). An unreadable or malformed value is never a switch, so the strict
-    waiver rules apply.
+    given). A malformed value is never a switch, so the strict waiver rules
+    apply. A file that cannot be read (a ref that is not a commit, a refused
+    Git query) raises RuntimeError: an absent file means the pinned verifier,
+    so reading a refusal as an absent file could invent or hide a switch.
     """
 
     if base_ref is None:
@@ -33009,10 +33054,8 @@ def _guard_change_switches_encoder_verifier(
     relative = RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE.as_posix()
 
     def at(ref: str) -> str | None:
-        if _git_show_bytes(repo_path, ref, "") is None:
-            return None  # the ref itself does not resolve
         return _workflow_toolchain_encoder_verifier(
-            _git_show_bytes(repo_path, ref, relative)
+            _guard_commit_file_bytes(repo_path, ref, relative)
         )
 
     base_mode = at(base_ref)
@@ -33033,13 +33076,16 @@ def _guard_change_switches_encoder_verifier(
 def _guard_change_moves_corpus_release(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
-    """Read both corpus release identities from the guarded Git objects."""
+    """Read both corpus release identities from the guarded Git objects.
+
+    A file that cannot be read raises RuntimeError, as for the verifier mode.
+    """
     if base_ref is None:
         return False
     relative = ".axiom/toolchain.toml"
     return _validation_waivers.corpus_release_moves(
-        _git_show_bytes(repo_path, base_ref, relative),
-        _git_show_bytes(repo_path, head_ref or "HEAD", relative),
+        _guard_commit_file_bytes(repo_path, base_ref, relative),
+        _guard_commit_file_bytes(repo_path, head_ref or "HEAD", relative),
     )
 
 
@@ -33106,12 +33152,22 @@ def _guard_manifest_waiver_set_identity(
     except _validation_waivers.ValidationWaiverError as exc:
         return current_waiver_set_sha256, [prefix + str(exc)]
 
-    verifier_restate = _guard_change_switches_encoder_verifier(
-        repo_path, base_ref=base_ref, head_ref=head_ref
-    )
-    if verifier_restate or _guard_change_moves_corpus_release(
-        repo_path, base_ref=base_ref, head_ref=head_ref
-    ):
+    try:
+        verifier_restate = _guard_change_switches_encoder_verifier(
+            repo_path, base_ref=base_ref, head_ref=head_ref
+        )
+        moves_corpus_release = not verifier_restate and (
+            _guard_change_moves_corpus_release(
+                repo_path, base_ref=base_ref, head_ref=head_ref
+            )
+        )
+    except RuntimeError as exc:
+        # The kind of ledger change decides which rule applies, so an
+        # unreadable verifier mode or corpus release refuses the change.
+        return current_waiver_set_sha256, [
+            prefix + f"cannot read the kind of ledger change: {exc}"
+        ]
+    if verifier_restate or moves_corpus_release:
         if verifier_restate:
             transition = "verifier restate"
             rider_check = _validation_waivers.VERIFIER_RESTATE_PROTECTED_FILES_CHANGED
