@@ -179,10 +179,22 @@ def _steps() -> list[dict]:
 
 
 def _holds_repository_token(value: str) -> bool:
-    """The personal token, or a token minted by the signing App's steps."""
-    return "AXIOM_REPO_TOKEN" in value.upper() or (
-        re.search(r"steps\.app_token_[a-z_]+\.outputs\.token", value) is not None
-    )
+    """The personal token, or any step's minted token output.
+
+    Context names are case-insensitive and `steps['x']` is `steps.x`; a use
+    of the whole `steps` object can read every output, so it counts too.
+    """
+    if "AXIOM_REPO_TOKEN" in value.upper():
+        return True
+    for expression in re.findall(r"\$\{\{(.*?)\}\}", value, flags=re.S):
+        text = expression.lower()
+        text = re.sub(r"\[\s*['\"]([^'\"]+)['\"]\s*\]", r".\1", text)
+        text = re.sub(r"\s*\.\s*", ".", text)
+        if re.search(r"steps\.[a-z_][a-z0-9_-]*\.outputs\.token\b", text):
+            return True
+        if re.search(r"\bsteps\b(?!\.[a-z_][a-z0-9_-]*)", text):
+            return True
+    return False
 
 
 def test_repo_token_steps_never_invoke_python_helpers() -> None:
@@ -227,12 +239,23 @@ def test_repo_token_detection_is_case_insensitive(
         test_repo_token_steps_never_invoke_python_helpers()
 
 
+@pytest.mark.parametrize(
+    "token_reference",
+    [
+        "${{ steps.app_token_publish_lane.outputs.token }}",
+        "${{ STEPS.App_Token_Publish_Lane.Outputs.Token }}",
+        "${{ steps['app_token_publish_lane'].outputs.token }}",
+        "${{ steps.other_mint.outputs.token }}",
+        "${{ toJSON(steps) }}",
+        "${{ steps.*.outputs.token }}",
+    ],
+)
 def test_app_minted_token_steps_get_the_same_command_allowlist(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, token_reference: str
 ) -> None:
     step = {
         "name": "Regression App publication",
-        "env": {"GH_TOKEN": "${{ steps.app_token_publish_lane.outputs.token }}"},
+        "env": {"GH_TOKEN": token_reference},
         "run": "python -c pass",
     }
     monkeypatch.setattr(f"{__name__}._steps", lambda: [step])

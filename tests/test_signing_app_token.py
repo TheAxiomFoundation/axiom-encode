@@ -394,6 +394,35 @@ def personal_token_on_app_path(steps: list[dict]) -> list[str]:
     return sorted(set(findings))
 
 
+def normalized_expressions(step: dict) -> list[str]:
+    """The step's `${{ }}` expressions, in one spelling.
+
+    Context names are case-insensitive and `steps['x']` is `steps.x`, so
+    both are folded before any text check.
+    """
+    found = []
+    for expression in re.findall(r"\$\{\{(.*?)\}\}", str(step), flags=re.S):
+        text = expression.lower()
+        text = re.sub(r"\[\s*['\"]([^'\"]+)['\"]\s*\]", r".\1", text)
+        text = re.sub(r"\s*\.\s*", ".", text)
+        found.append(text)
+    return found
+
+
+def may_read_step_output(step: dict, mint_id: str) -> bool:
+    """Whether the step can read an output of step ``mint_id``.
+
+    A use of the whole `steps` object (`toJSON(steps)`, `steps.*`, a computed
+    index) can read every output, so it counts too.
+    """
+    for text in normalized_expressions(step):
+        if f"steps.{mint_id.lower()}." in text:
+            return True
+        if re.search(r"\bsteps\b(?!\.[a-z_][a-z0-9_-]*)", text):
+            return True
+    return False
+
+
 def mint_step_problems(
     mint: dict, consumer: dict, spec: tuple, steps: list[dict]
 ) -> list[str]:
@@ -426,7 +455,7 @@ def mint_step_problems(
     references = [
         step.get("name")
         for step in steps
-        if f"steps.{mint_id}." in str(step) and step is not mint
+        if step is not mint and may_read_step_output(step, mint_id)
     ]
     if references != [consumer.get("name")]:
         problems.append(f"token of {mint_id} is read by {references}")
@@ -441,13 +470,16 @@ def test_the_personal_token_is_named_only_by_the_switched_consumers(
     workflow: str, job: str, consumers: dict
 ) -> None:
     steps = _steps(workflow, job)
-    named = {
-        step.get("name")
-        for step in steps
-        if any(PERSONAL in value.upper() for _, value in _expressions(step))
-        or PERSONAL in str(step.get("run", "")).upper()
-    }
+    named = {step.get("name") for step in steps if PERSONAL in str(step).upper()}
     assert named == set(consumers)
+    # No indirection through env: the job and workflow env name neither
+    # token, so a step cannot reach one through `env.`.
+    loaded = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+    for scope in (loaded.get("env") or {}, loaded["jobs"][job].get("env") or {}):
+        text = str(scope).lower()
+        assert PERSONAL.lower() not in text
+        assert "outputs.token" not in text
+        assert "axiom_signing_app_key" not in text
     for step in steps:
         if step.get("name") not in consumers:
             continue
@@ -687,6 +719,31 @@ def test_known_bad_second_reader_of_a_minted_token_is_refused() -> None:
         "run": "true",
     }
     assert mint_step_problems(mint, consumer, spec, [*steps, reader]) != []
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "${{ steps.app_token_publish_lane.outputs.token }}",
+        "${{ STEPS.App_Token_Publish_Lane.outputs.token }}",
+        "${{ steps['app_token_publish_lane'].outputs.token }}",
+        '${{ steps["APP_TOKEN_PUBLISH_LANE"]["outputs"]["token"] }}',
+        "${{ steps . app_token_publish_lane . outputs . token }}",
+        "${{ toJSON(steps) }}",
+        "${{ steps.*.outputs.token }}",
+        "${{ steps[env.MINT].outputs.token }}",
+    ],
+)
+def test_known_bad_reader_spellings_of_a_minted_token_are_found(reference: str) -> None:
+    mint, consumer, spec, steps = _good_mint()
+    reader = {"name": "Another step", "env": {"VALUE": reference}, "run": "true"}
+    assert may_read_step_output(reader, "app_token_publish_lane")
+    assert mint_step_problems(mint, consumer, spec, [*steps, reader]) != []
+
+
+def test_other_step_outputs_are_not_minted_token_reads() -> None:
+    step = {"env": {"REF": "${{ steps.axiom_compose_request.outputs.ref }}"}}
+    assert not may_read_step_output(step, "app_token_publish_lane")
 
 
 def test_known_bad_unswitched_consumer_is_found_by_the_inventory() -> None:
