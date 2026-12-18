@@ -394,7 +394,8 @@ The change set of a split must be exactly:
   is refused: it is not a new module. A new module that nests in or contains
   a module under that directory that is not one of the new modules, on either
   tree (`4/a.yaml` stays and the split adds `4/a/6/iii.yaml`, or the
-  reverse), is refused;
+  reverse), is refused. Two new modules that nest in each other
+  (`4/a/6.yaml` and `4/a/6/iii.yaml`) are refused too;
 - dependents: `modified` modules and companions of the selector's country
   (the same module rule), and `modified` program files under `programs/`, each a regular 100644 blob
   on `main`; the module of a modified companion is on `main` too. The scope only names them. Its record marks each

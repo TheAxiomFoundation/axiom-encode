@@ -210,8 +210,9 @@ def split_scope(
     - one to ``MAX_SPLIT_UNITS`` new modules, each ``added`` with its
       companion, each at a child path of the replaced module
       (``child_prefix``), none with an owner manifest on ``main`` in any of
-      the three owner layouts, and none nesting in or containing a module
-      under that prefix that is not one of them, on either tree;
+      the three owner layouts, none nesting in or containing a module
+      under that prefix that is not one of them, on either tree, and no two
+      of them nesting in each other;
     - dependents: ``modified`` modules and companions of the selector's
       country under a module root, and program files under ``programs/``,
       that are regular 100644 blobs on ``main``; a companion's module is on
@@ -525,6 +526,18 @@ def split_scope(
                     _split_scope_issue(
                         f"candidate PR adds {path}, which nests in or contains "
                         f"the module {other} that is not part of the split",
+                        module=path,
+                    )
+                )
+    # Two new modules do not nest in each other either: the outer one would
+    # state the text of the inner one a second time.
+    for path in added:
+        for other in added:
+            if other != path and other.startswith(child_prefix(path)):
+                issues.append(
+                    _split_scope_issue(
+                        f"candidate PR adds {path} and {other}, which nests in it; "
+                        "the new modules of a split do not nest in each other",
                         module=path,
                     )
                 )
