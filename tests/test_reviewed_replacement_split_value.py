@@ -2915,6 +2915,29 @@ def test_values_of_a_text_are_read_token_by_token():
     ]
 
 
+def test_a_full_stop_at_the_start_is_no_label_and_no_date():
+    # The look back of a date and of a label stops at the start of the text.
+    assert value._SourceText(". 5 members in October").values() == [
+        (value.Decimal("5"), 0, False)
+    ]
+    assert value._SourceText(": 5 members In all").values() == [
+        (value.Decimal("5"), 0, False)
+    ]
+
+
+def test_values_of_a_span_are_read_once():
+    text = value._span_values("each member pays $100 and $200 as due")
+    assert text.values() is text.values()
+    assert text.states(value.Decimal("100")) and text.states(value.Decimal("200"))
+
+
+def test_rate_of_a_percent_is_compared_exactly():
+    text = value._span_values("the amount is 1234567890123456789012345678099% of it")
+    assert not text.states(value.Decimal("12345678901234567890123456780"))
+    assert text.states(value.Decimal("12345678901234567890123456780.99"))
+    assert text.states(value.Decimal("1234567890123456789012345678099"))
+
+
 # Review round 7: a number of the span that is no value does not hold the
 # value of the rule. (formula, span, text after the source)
 NO_VALUE_TOKEN = {
@@ -3007,6 +3030,154 @@ NO_VALUE_TOKEN = {
         "an amount of $5 dollars",
         "With an amount of $5 dollars.",
     ),
+    "number-in-braces": (
+        "2",
+        "see note {2} of this table",
+        "Then see note {2} of this table.",
+    ),
+    "list-marker-after-a-colon": (
+        "5",
+        "the items: 5. each member pays",
+        "Here the items: 5. each member pays.",
+    ),
+    "subscript-mark-on-an-amount": (
+        "1301",
+        "each member pays $130\u2081 as due",
+        "Here each member pays $130\u2081 as due.",
+    ),
+}
+
+# Review round 8: a label whose last part is a full stop, a colon or a
+# closing quote, a number before a capitalised word, more signs of a
+# section or a paragraph, an outer list marker, a circled or stopped number,
+# and a percent with more decimal digits than the value. Each of these was
+# a value before. (formula, span, text after the source)
+NO_VALUE_TOKEN_R8 = {
+    "citation-with-full-stops": (
+        "1382",
+        "as 42 U.S.C. 1382 provides for",
+        "The limit is as 42 U.S.C. 1382 provides for households.",
+    ),
+    "title-of-a-citation-with-full-stops": (
+        "42",
+        "as 42 U.S.C. 1382 provides for",
+        "The limit is as 42 U.S.C. 1382 provides for households.",
+    ),
+    "section-of-a-citation-with-full-stops": (
+        "273.9",
+        "as 7 C.F.R. 273.9 provides for",
+        "The limit is as 7 C.F.R. 273.9 provides for households.",
+    ),
+    "title-of-a-citation": (
+        "7",
+        "as 7 CFR 273.9 provides for",
+        "The limit is as 7 CFR 273.9 provides for households.",
+    ),
+    "short-form-label": (
+        "5",
+        "as Sec. 5 of the act provides",
+        "The limit is as Sec. 5 of the act provides.",
+    ),
+    "number-label": (
+        "12",
+        "see No. 12 of the table",
+        "For the limit see No. 12 of the table.",
+    ),
+    "label-of-two-short-forms": (
+        "117",
+        "under Pub. L. 117 of the act",
+        "It applies under Pub. L. 117 of the act.",
+    ),
+    "label-with-a-colon": (
+        "1",
+        "Household Size: 1 member only",
+        "Household Size: 1 member only.",
+    ),
+    "label-in-quotes": (
+        "1",
+        "the 'Size' 1 member only",
+        "It is the 'Size' 1 member only.",
+    ),
+    "label-in-double-quotes": (
+        "1",
+        'the "Size" 1 member only',
+        'It is the "Size" 1 member only.',
+    ),
+    "label-in-curly-quotes": (
+        "1",
+        "the \u2018Size\u2019 1 member only",
+        "It is the \u2018Size\u2019 1 member only.",
+    ),
+    "label-in-curly-double-quotes": (
+        "1",
+        "the \u201cSize\u201d 1 member only",
+        "It is the \u201cSize\u201d 1 member only.",
+    ),
+    "label-in-guillemets": (
+        "1",
+        "the \u00abSize\u00bb 1 member only",
+        "It is the \u00abSize\u00bb 1 member only.",
+    ),
+    "label-in-quotes-with-a-colon": (
+        "1",
+        "the 'Size': 1 member only",
+        "It is the 'Size': 1 member only.",
+    ),
+    "heading-number": (
+        "1.3",
+        "1.3 Income limits for households",
+        "1.3 Income limits for households apply.",
+    ),
+    "two-section-signs": (
+        "273.9",
+        "as in \u00a7\u00a7 273.9 for households",
+        "The limit is as in \u00a7\u00a7 273.9 for households.",
+    ),
+    "paragraph-sign": (
+        "5",
+        "as in \u00b6 5 for households",
+        "The limit is as in \u00b6 5 for households.",
+    ),
+    "list-marker-after-an-outer-marker": (
+        "5",
+        "(a) 5. each added member",
+        "Here (a) 5. each added member pays.",
+    ),
+    "list-marker-after-an-outer-square-marker": (
+        "5",
+        "[a] 5. each added member",
+        "Here [a] 5. each added member pays.",
+    ),
+    "circled-number": (
+        "1",
+        "\u2460 each member pays the amount",
+        "\u2460 each member pays the amount due.",
+    ),
+    "stopped-number": (
+        "1",
+        "each member \u2488 pays the amount",
+        "Here each member \u2488 pays the amount due.",
+    ),
+    "percent-with-more-decimal-digits": (
+        "1.3",
+        "the rate is 1.300% of income",
+        "Here the rate is 1.300% of income.",
+    ),
+    "rate-with-more-decimal-digits": (
+        "0.013",
+        "the rate is 1.300% of income",
+        "Here the rate is 1.300% of income.",
+    ),
+    "rate-with-one-more-decimal-digit": (
+        "0.013",
+        "the rate is 1.30% of income",
+        "Here the rate is 1.30% of income.",
+    ),
+    "rate-that-a-rounded-quotient-would-equal": (
+        "12345678901234567890123456780",
+        "the amount is 1234567890123456789012345678099% of income",
+        "Here the amount is 1234567890123456789012345678099% of income.",
+    ),
 }
 
 
@@ -3022,6 +3193,16 @@ def _with_span(formula, span, tail):
 @pytest.mark.parametrize("name", sorted(NO_VALUE_TOKEN))
 def test_class_refuses_a_span_whose_number_is_no_value(on, name):
     formula, span, tail = NO_VALUE_TOKEN[name]
+    extra_refused(
+        "the source span of the declared unasserted_old_rule difference does not "
+        f"hold the value of added_amount \\({formula}\\)",
+        **_with_span(formula, span, tail),
+    )
+
+
+@pytest.mark.parametrize("name", sorted(NO_VALUE_TOKEN_R8))
+def test_class_refuses_a_span_whose_number_is_a_label_part_or_more_digits(on, name):
+    formula, span, tail = NO_VALUE_TOKEN_R8[name]
     extra_refused(
         "the source span of the declared unasserted_old_rule difference does not "
         f"hold the value of added_amount \\({formula}\\)",
@@ -3085,6 +3266,56 @@ VALUE_TOKEN = {
         "8",
         "members $2,152 8 or more",
         "For members $2,152 8 or more apply.",
+    ),
+    "number-after-a-sentence-of-plain-words": (
+        "60",
+        "the limit is high. 60 members apply",
+        "Here the limit is high. 60 members apply.",
+    ),
+    "number-after-a-colon-and-a-plain-word": (
+        "5",
+        "the amount in 2026: 5 for each",
+        "Here the amount in 2026: 5 for each member.",
+    ),
+    "amount-in-pounds": (
+        "5",
+        "the fee is \u00a35 for each",
+        "Here the fee is \u00a35 for each member.",
+    ),
+    "amount-in-euros": (
+        "5",
+        "the fee is \u20ac5 for each",
+        "Here the fee is \u20ac5 for each member.",
+    ),
+    "percent-word-with-a-capital": (
+        "0.05",
+        "the rate is 5 Percent of income",
+        "Here the rate is 5 Percent of income.",
+    ),
+    "percent-word-in-capitals": (
+        "0.05",
+        "the rate is 5 PERCENT of income",
+        "Here the rate is 5 PERCENT of income.",
+    ),
+    "rate-of-a-percent-with-a-decimal-part": (
+        "0.013",
+        "the rate is 1.3% of income",
+        "Here the rate is 1.3% of income.",
+    ),
+    "percent-with-the-zeros-of-cents": (
+        "1.3",
+        "the rate is 1.30% of income",
+        "Here the rate is 1.30% of income.",
+    ),
+    "rate-of-a-percent-of-many-digits": (
+        "1.2345678901234567890123456789",
+        "the rate is 123.45678901234567890123456789% of income",
+        "Here the rate is 123.45678901234567890123456789% of income.",
+    ),
+    "ratio-with-a-one-dot-leader": (
+        "1.5",
+        "the factor is 1\u20245 for each",
+        "Here the factor is 1\u20245 for each member.",
     ),
 }
 

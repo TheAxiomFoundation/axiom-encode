@@ -613,11 +613,15 @@ value:
     table of numbers), and the span states each number as a value: a token
     with a currency mark or a percent (`130%`, `130 percent`; a percent is
     also its rate), or a bare number that is not alone in brackets, not a
-    list marker, not a part of a date, not a footnote mark and not after a
-    capitalised word or `§` (`Page 12`, `Size 1`, `CFR 273.9`). Thousands
-    separators and the zeros of cents are not compared; `1.300` is not
-    `1.3`. A new rule that states no number is not replaced under this
-    kind.
+    list marker (`2.`, `(a) 5.`, `①`, `⒈`), not a part of a date, not a
+    footnote mark, not after a capitalised word, `§` or `¶`, also over a
+    full stop, a colon or a closing quote (`Page 12`, `Size: 1`, `CFR
+    273.9`, `U.S.C. 1382`, `Sec. 5`), and not before a capitalised word
+    (`7 CFR`, `1.3 Income limits`). Thousands separators and the zeros of
+    cents are not compared; `1.300` is not `1.3`, and `1.300%` is neither
+    `1.3` nor `0.013` (a rate has two decimal digits more than its percent
+    and is compared exactly). A new rule that states no number is not
+    replaced under this kind.
   - The new rule has one version: a rule with several versions refuses
     under this kind (the pair rule). A case of the new module's own
     companion test asserts the new rule with a value, for a period in that

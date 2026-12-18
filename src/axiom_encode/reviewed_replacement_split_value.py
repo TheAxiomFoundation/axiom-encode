@@ -88,10 +88,15 @@ on the new side; it waits for an owner decision).
   values are a table of numbers), and the span states each of them as a
   value: a token with a currency mark or a percent (``130%``, ``130
   percent``; a percent is also its rate), or a bare number that is not
-  alone in brackets, not a list marker, not a part of a date, not a
-  footnote mark and not after a capitalised word or ``§`` (``Page 12``,
-  ``Size 1``, ``CFR 273.9``). Thousands separators and the zeros of cents
-  are not compared; ``1.300`` is not ``1.3``. Not closed by this rule:
+  alone in brackets, not a list marker (``2.``, ``(a) 5.``, ``①``,
+  ``⒈``), not a part of a date, not a footnote mark, not after a
+  capitalised word, ``§`` or ``¶``, also over a full stop, a colon or a
+  closing quote (``Page 12``, ``Size: 1``, ``CFR 273.9``, ``U.S.C. 1382``,
+  ``Sec. 5``), and not before a capitalised word (``7 CFR``, ``1.3 Income
+  limits``). Thousands separators and the zeros of cents are not
+  compared; ``1.300`` is not ``1.3``, and ``1.300%`` is neither ``1.3``
+  nor ``0.013`` (a rate has two decimal digits more than its percent and
+  is compared exactly). Not closed by this rule:
   another amount in the same span that happens to be equal, and a bare
   number after a lowercase label (``section 1.3``); the reviewer reads the
   span beside both definitions. A rule that states no number is not
@@ -523,13 +528,13 @@ def _checked_pairs(
             # definitions whole, side by side.
             span_issue(old, label, path, KIND_UNASSERTED, unasserted["source_span"])
             numbers = _stated_numbers(new_rules[path][name])
+            # The values of the span are read once, not once per number.
+            span_values = _span_values(unasserted["source_span"])
             absent = (
                 None
                 if numbers is None
                 else sorted(
-                    number
-                    for number in numbers
-                    if not _span_values(unasserted["source_span"]).states(number)
+                    number for number in numbers if not span_values.states(number)
                 )
             )
             if numbers is None:
@@ -616,6 +621,12 @@ _NUMBER_TOKEN: Final = re.compile(
     r"(?P<percent>%?)"
 )
 _BRACKETS: Final = {"(": ")", "[": "]", "{": "}"}
+# What may stand between a label and its number: the full stop of a short
+# form (``U.S.C.``, ``Sec.``, ``No.``), a colon, a closing quote.
+_LABEL_MARKS: Final = frozenset(".:\"'\u2019\u201d\u00bb")
+# What may stand before a list marker: the start of the text, the end of a
+# sentence or a clause, the closing bracket of an outer marker (``(a) 5.``).
+_BEFORE_MARKER: Final = frozenset({"", ".", ";", ":", ")", "]"})
 _PLAIN_NUMBER: Final = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
@@ -663,12 +674,20 @@ def _stated_numbers(rule: Mapping) -> set[Decimal] | None:
 
 def _span_values(raw: str) -> "_SourceText":
     """The span as a text to read values from: a superscript or subscript
-    character (a footnote mark) is no digit of a value."""
-    return _SourceText(
-        "".join(
-            " " if unicodedata.decomposition(c).startswith(("<super>", "<sub>")) else c
-            for c in raw
-        )
+    character (a footnote mark) and a circled, bracketed or stopped number
+    character (a list marker: ``①``, ``⑴``, ``⒈``) are no digit of a
+    value."""
+    return _SourceText("".join(" " if _number_mark(c) else c for c in raw))
+
+
+def _number_mark(c: str) -> bool:
+    """``c`` is a footnote mark or a list marker that NFKC writes with
+    digits: a superscript or subscript, or a circled, bracketed or stopped
+    number (a fraction is not one: it is no value at all)."""
+    decomposition = unicodedata.decomposition(c)
+    return decomposition.startswith(("<super>", "<sub>")) or (
+        unicodedata.category(c) == "No"
+        and decomposition.startswith(("<circle>", "<compat>"))
     )
 
 
@@ -710,6 +729,7 @@ class _SourceText:
         self.starts = {start: index for index, (start, _end) in enumerate(spans)}
         self.ends = {end: index for index, (_start, end) in enumerate(spans)}
         self.words = sum(any(c.isalpha() for c in token) for token in self.tokens)
+        self._values: list[tuple[Decimal, int, bool]] | None = None
 
     def _token(self, index: int, step: int) -> str:
         """The token at ``index``, or the next one in direction ``step``
@@ -764,12 +784,20 @@ class _SourceText:
         is a bare number in none of these places:
 
         - alone in brackets (``(2)``), or before a full stop or a closing
-          bracket at the start of the text or after ``.``, ``;`` or ``:``
-          (a list marker);
+          bracket at the start of the text or after ``.``, ``;``, ``:``,
+          ``)`` or ``]`` (a list marker: ``2.``, ``(a) 5.``);
         - a part of a date: beside a month name, or the year of a date;
-        - after a word that begins with a capital letter, or after ``§``
-          (a label: ``Page 12``, ``Size 1``, ``CFR 273.9``, ``October 1``).
+        - a part of a label: after a word that begins with a capital
+          letter, or after ``§`` or ``¶``, also over a full stop, a colon or
+          a closing quote between them (``Page 12``, ``Size: 1``, ``CFR
+          273.9``, ``U.S.C. 1382``, ``Sec. 5``, ``October 1``); or before a
+          word that begins with a capital letter (``7 CFR``, ``42 U.S.C.``,
+          ``1.3 Income limits``).
+
+        The values are read once and kept.
         """
+        if self._values is not None:
+            return self._values
         found: list[tuple[Decimal, int, bool]] = []
         for index, token in enumerate(self.tokens):
             match = _NUMBER_TOKEN.fullmatch(token)
@@ -780,13 +808,9 @@ class _SourceText:
             percent = bool(match["percent"]) or after.lower() == "percent"
             if not (match["mark"] or percent) and (
                 (before in _BRACKETS and after in _BRACKETS.values())
-                or (
-                    after in (".", *_BRACKETS.values())
-                    and before in ("", ".", ";", ":")
-                )
+                or (after in (".", *_BRACKETS.values()) and before in _BEFORE_MARKER)
                 or self._date_part(index)
-                or before == "\u00a7"
-                or before[:1].isupper()
+                or self._label_part(index)
             ):
                 continue
             digits = match["digits"].replace(",", "")
@@ -797,7 +821,24 @@ class _SourceText:
                     percent,
                 )
             )
+        self._values = found
         return found
+
+    def _label_part(self, index: int) -> bool:
+        """The bare number at ``index`` is a part of a label: the token
+        before it (over full stops, colons and closing quotes) begins with a
+        capital letter, ``§`` or ``¶``, or the token after it begins with a
+        capital letter."""
+        back = index - 1
+        while back >= 0 and self.tokens[back] in _LABEL_MARKS:
+            back -= 1
+        before = self.tokens[back] if back >= 0 else ""
+        after = self.tokens[index + 1] if index + 1 < len(self.tokens) else ""
+        return (
+            before.startswith(("\u00a7", "\u00b6"))
+            or before[:1].isupper()
+            or after[:1].isupper()
+        )
 
     def _date_part(self, index: int) -> bool:
         """The token at ``index`` is the day or the year of a date."""
@@ -813,15 +854,21 @@ class _SourceText:
 
     def states(self, number: Decimal) -> bool:
         """A token of this text states the value ``number``: the number
-        itself, written with no more decimal digits than ``number`` has (or
-        two, as an amount with cents), or a percent of which it is the rate
-        or the number."""
+        itself, or a percent of which it is the rate, written with no more
+        decimal digits than ``number`` has (or two, as an amount with
+        cents). A percent has two decimal digits more as a rate (``1.3%``
+        is ``0.013``; ``1.300%`` is neither ``1.3`` nor ``0.013``). The rate
+        is compared exactly: it is the digits of the percent with the
+        decimal point two places to the left, not a rounded quotient."""
         precision = max(2, -int(number.as_tuple().exponent))
-        return any(
-            (value == number and (percent or digits <= precision))
-            or (percent and value / 100 == number)
-            for value, digits, percent in self.values()
-        )
+        for value, digits, percent in self.values():
+            if value == number and digits <= precision:
+                return True
+            if percent and digits + 2 <= precision:
+                sign, coefficient, exponent = value.as_tuple()
+                if Decimal((sign, coefficient, int(exponent) - 2)) == number:
+                    return True
+        return False
 
     def holds(self, span: str) -> bool:
         """``span`` (normal form) is text of this text from a token boundary
