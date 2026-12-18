@@ -167,6 +167,83 @@ def test_inline_run_releases_its_labels(
 
 
 KEPT = [
+    # Review round 1: the number counts or keys the item (structural test).
+    pytest.param(
+        "Shelter cap by bedrooms: 1. Bedroom units are capped at $500. "
+        "2. Bedroom units are capped at $700.",
+        BLOCK,
+        [1.0, 2.0, 500.0, 700.0],
+        id="schedule-keyed-by-the-number",
+    ),
+    pytest.param(
+        "Penalty by violation: 1. Violation ends the benefit for one month. "
+        "2. Violations end it for three months. 3. Violations end it for good.",
+        BLOCK,
+        [1.0, 2.0, 3.0],
+        id="number-agrees-with-the-first-noun",
+    ),
+    # Review round 1: a continued run must open with the first `N.` token of
+    # the page, whether or not that token is a label.
+    pytest.param(
+        "Households of size 1. Receive $291. 2. Receive $535. 3. Receive $766. "
+        "4. Receive $900.",
+        PAGE,
+        [1.0, 2.0, 3.0, 4.0, 291.0],
+        id="allotments-after-a-size-that-is-no-label",
+    ),
+    pytest.param(
+        "Households of size 1. Receive the base. 2. Verify the address. "
+        "3. Record the date. 4. Close the case.",
+        PAGE,
+        [1.0, 2.0, 3.0, 4.0],
+        id="continued-run-after-an-earlier-number-token",
+    ),
+    # Review round 1: each refusal guard has a case that no other guard keeps.
+    pytest.param(
+        "The applicable rates: 1. Other rates apply to boats. 2. Verify it.",
+        BLOCK,
+        [1.0, 2.0],
+        id="lead-in-that-names-a-rate",
+    ),
+    pytest.param(
+        "Certification terms: 1. Longer terms need approval. 2. Verify it.",
+        BLOCK,
+        [1.0, 2.0],
+        id="lead-in-that-names-a-term",
+    ),
+    pytest.param(
+        "See pp. 1. Ask the unit. 2. Verify it. 3. Record it.",
+        BLOCK,
+        [1.0, 2.0, 3.0],
+        id="number-after-a-page-abbreviation",
+    ),
+    pytest.param(
+        "The office uses Form No. 1. Ask the unit. 2. Verify it. 3. Record it.",
+        BLOCK,
+        [1.0, 2.0, 3.0],
+        id="number-after-a-number-abbreviation",
+    ),
+    pytest.param(
+        "The office checks: 1. Identity of the applicant. Members who must "
+        "sign: 2. Other members may sign too.",
+        BLOCK,
+        [1.0, 2.0],
+        id="later-member-after-a-new-colon",
+    ),
+    pytest.param(
+        "The steps are listed below. 1. Ask the unit. 2. Verify it. Members "
+        "who must sign: 3. Other members may sign.",
+        BLOCK,
+        [1.0, 2.0, 3.0],
+        id="third-member-after-a-new-colon",
+    ),
+    pytest.param(
+        "The office checks: 1. Identity of the applicant. 4520 Boats FOOD "
+        "Manual 07/01/98 2. Other boats count as resources.",
+        BLOCK,
+        [1.0, 2.0],
+        id="later-member-after-a-heading-stamp",
+    ),
     pytest.param(
         "Children aged 2. The household applies at the office.",
         BLOCK,
