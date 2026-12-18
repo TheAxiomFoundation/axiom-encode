@@ -1,3 +1,10 @@
+## 0.2.2459
+
+- Admit a metadata-only migration of a module without a generator owner (#2600)
+- Support publishable and secret Supabase keys alongside legacy JWTs (#2637)
+- Report direct reads across entities in a compiled program (rulespec-us#2335) (#2625)
+- Time the year-label scaling test with the collector off, best of five (#2634)
+
 ## 0.2.2458
 
 - Read a prohibition's condition from its own clause (#2584)
