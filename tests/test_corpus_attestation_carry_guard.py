@@ -1076,10 +1076,14 @@ def test_a_switch_that_cannot_be_read_fails_the_guard(tmp_path, monkeypatch):
     # read shape) must look neither like an absent switch nor like an off one.
     repo, base = _switch_on_repository(tmp_path)
 
-    def refused(*_args, **_kwargs):
-        raise RuntimeError("Cannot inspect RuleSpec Git identity: refused")
+    real_git_bytes = cli._rulespec_migration_git_bytes
 
-    monkeypatch.setattr(cli, "_carry_protected_blob", refused)
+    def refuse_ls_tree(repo_path, *arguments):
+        if "ls-tree" in arguments:
+            raise RuntimeError("Cannot inspect RuleSpec Git identity: refused")
+        return real_git_bytes(repo_path, *arguments)
+
+    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", refuse_ls_tree)
     seen = _guard_runs(monkeypatch)
     report: dict = {}
     issues = _carry_guard(
@@ -1098,14 +1102,14 @@ def test_a_refused_read_under_an_enabled_switch_fails_the_guard(tmp_path, monkey
     # The switch reads as on; a later Git read of the change is refused.
     # Before, the carry reported "inactive" and the guard ran without it.
     repo, base = _switch_on_repository(tmp_path)
-    real_carry_git = cli._carry_git
+    real_git_bytes = cli._rulespec_migration_git_bytes
 
     def refuse_diff_tree(repo_path, *arguments):
-        if arguments[:1] == ("diff-tree",):
+        if "diff-tree" in arguments:
             raise RuntimeError("trusted git wrapper refused command: diff-tree")
-        return real_carry_git(repo_path, *arguments)
+        return real_git_bytes(repo_path, *arguments)
 
-    monkeypatch.setattr(cli, "_carry_git", refuse_diff_tree)
+    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", refuse_diff_tree)
     seen = _guard_runs(monkeypatch)
     report: dict = {}
     issues = _carry_guard(
@@ -1117,6 +1121,48 @@ def test_a_refused_read_under_an_enabled_switch_fails_the_guard(tmp_path, monkey
     assert seen == []
     assert report["switch"] == carry_module.GUARD_SWITCH_ON
     assert report["active"] is False and report["cannot_inspect"] is True
+
+
+def test_git_that_cannot_start_under_an_enabled_switch_fails_the_guard(
+    tmp_path, monkeypatch
+):
+    repo, base = _switch_on_repository(tmp_path)
+    real_git_bytes = cli._rulespec_migration_git_bytes
+
+    def no_git_after_the_switch(repo_path, *arguments):
+        if "diff-tree" in arguments:
+            raise FileNotFoundError("git")
+        return real_git_bytes(repo_path, *arguments)
+
+    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", no_git_after_the_switch)
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert len(issues) == 1 and "FileNotFoundError" in issues[0]
+    assert seen == [] and report["cannot_inspect"] is True
+
+
+def test_an_error_that_is_not_from_git_leaves_the_carry_inactive(tmp_path, monkeypatch):
+    # A RuntimeError subclass from parsing (RecursionError) is no Git
+    # refusal: the carry stays inactive and the stricter guard runs.
+    repo, base = _switch_on_repository(tmp_path)
+
+    def deep(*_args, **_kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(cli, "_carry_change_paths", deep)
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    assert (
+        _carry_guard(
+            repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+        )
+        == []
+    )
+    assert seen == [None]
+    assert report["active"] is False and "cannot_inspect" not in report
 
 
 def test_a_checkout_that_does_not_qualify_still_leaves_the_carry_inactive(
@@ -1912,6 +1958,19 @@ class TestReviewR2(TestGuardEndToEnd):
         assert report["active"] is False
         assert wrapped == unwrapped
 
+    def test_p1_b_ignored_nested_repository_refuses_the_carry(self, tmp_path):
+        # Git lists a nested repository as "vendor/" and none of its files.
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        nested = repo / "vendor"
+        nested.mkdir()
+        _git(nested, "init", "-q")
+        (nested / "2.json").write_text("{}\n")
+        (repo / ".gitignore").write_text("vendor/\n.gitignore\n")
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert "vendor/" in report["reason"]
+        assert wrapped == unwrapped
+
     def test_p1_b_core_worktree_redirect_refuses_the_carry(self, tmp_path):
         repo, corpus, base, _h2, old = self._world(tmp_path)
         clean = tmp_path / "clean"
@@ -2181,6 +2240,7 @@ class TestSkipWorktree(TestReviewR2):
     test_p1_b_ignored_untracked_manifest_refuses_the_carry = None
     test_p1_b_gitignored_manifest_refuses_the_carry = None
     test_p1_b_core_worktree_redirect_refuses_the_carry = None
+    test_p1_b_ignored_nested_repository_refuses_the_carry = None
     test_p1_b_replace_ref_does_not_hide_a_change = None
     test_include_if_config_cannot_weaken_the_reader = None
     test_head_tree_binding_refuses_a_manifest_that_is_not_the_head_blob = None

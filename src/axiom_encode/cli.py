@@ -28892,13 +28892,22 @@ _CARRY_GIT_CONFIG = (
 _CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
 
 
+class _CarryGitError(RuntimeError):
+    """A Git read of the carry was refused, failed, or could not start."""
+
+
 def _carry_git(repo_path: Path, *arguments: str) -> bytes:
     # No work-tree option: ``-c core.worktree`` does not override a
     # repository's own core.worktree when Git finds the repository itself.
     # The carry instead requires ``rev-parse --show-toplevel`` to be the
     # checkout before it reads the work tree.
-    with _rulespec_migration_clean_ambient_git():
-        return _rulespec_migration_git_bytes(repo_path, *_CARRY_GIT_CONFIG, *arguments)
+    try:
+        with _rulespec_migration_clean_ambient_git():
+            return _rulespec_migration_git_bytes(
+                repo_path, *_CARRY_GIT_CONFIG, *arguments
+            )
+    except (OSError, RuntimeError) as exc:
+        raise _CarryGitError(f"{type(exc).__name__}: {exc}") from exc
 
 
 _CARRY_MAX_BLOB_BYTES = 16 * 1024 * 1024
@@ -29033,8 +29042,12 @@ def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
     others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
     for entry in others.split(b"\0"):
         name = entry.decode("utf-8", errors="replace")
+        # A nested repository is listed as "dir/" and Git lists none of its
+        # files, so no suffix test can see what it holds.
         if name and (
-            name.startswith(".axiom/") or name.endswith((".yaml", ".yml", ".json"))
+            name.endswith("/")
+            or name.startswith(".axiom/")
+            or name.endswith((".yaml", ".yml", ".json"))
         ):
             raise ValueError(f"untracked or ignored file {name}")
     return sorted(paths)
@@ -29050,8 +29063,8 @@ def _open_guard_attestation_carry(
     exactly as without the carry, and so does a switch file that is too
     large or not regular.
 
-    A Git read that is refused or fails (RuntimeError) while the switch is on,
-    or while the switch cannot be read, gives a report with ``cannot_inspect``: the
+    A Git read that is refused, fails or cannot start (_CarryGitError) while
+    the switch is on, or while the switch cannot be read, gives a report with ``cannot_inspect``: the
     guard then fails instead of running without the carry, because a
     refusal must look neither like an absent switch nor like a checkout
     that does not qualify.
@@ -29073,8 +29086,8 @@ def _open_guard_attestation_carry(
             _attestation_carry.GUARD_SWITCH_PATH,
             max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
         )
-    except RuntimeError as exc:
-        # _rulespec_migration_git_bytes: the Git query was refused or failed.
+    except _CarryGitError as exc:
+        # The Git query was refused, failed or could not start.
         return None, {
             "switch": "unreadable",
             "active": False,
@@ -29155,7 +29168,7 @@ def _open_guard_attestation_carry(
                 repo_path, head_commit, path
             )
         return carry, report
-    except RuntimeError as exc:
+    except _CarryGitError as exc:
         _carry, refused = inactive(
             f"cannot inspect the change: {type(exc).__name__}: {exc}"
         )
