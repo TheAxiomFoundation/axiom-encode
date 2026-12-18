@@ -30554,6 +30554,8 @@ def _companion_test_issues(
         )
         missing_exception_branches = _unwitnessed_exception_branches(
             ordinary_exception_branches,
+            source_branches=branches,
+            deferred_paths=deferred_paths,
             certified_composition=certified_composition,
             certified_replacement=certified_replacement,
             certified_paths=certified_paths,
@@ -32644,6 +32646,7 @@ def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
     *,
     previously_missing: Sequence[Any] = (),
+    matched_resources: set[Any] | None = None,
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
@@ -32670,6 +32673,9 @@ def _unmatched_evidence_obligations(
     ):
         if not assign(obligation, set()):
             missing.append(obligation)
+    if matched_resources is not None:
+        matched_resources.clear()
+        matched_resources.update(assigned_obligation_by_witness)
     return tuple(missing)
 
 
@@ -44098,6 +44104,8 @@ class _RowExceptionAllocation:
 def _unwitnessed_exception_branches(
     exception_branches: Sequence[SourceStructureBranch],
     *,
+    source_branches: Sequence[SourceStructureBranch] = (),
+    deferred_paths: set[tuple[str, ...]] | None = None,
     certified_replacement: BoundWorksheetReplacement | None = None,
     certified_composition: BoundWorksheetComposition | None = None,
     source_text: str = "",
@@ -44123,21 +44131,22 @@ def _unwitnessed_exception_branches(
         if bare_outline(source_text, corpus_citation_path=corpus_citation_path)
         else ()
     )
+    witnesses_for_branch = functools.partial(
+        _exception_witnesses_for_branch,
+        source_text=source_text,
+        input_declarations=input_declarations,
+        formula_environment=formula_environment,
+        parameter_rules=parameter_rules,
+        corpus_citation_path=corpus_citation_path,
+        principal_rules=principal_rules,
+        principal_rule_paths=principal_rule_paths,
+        asserted_by_rule=asserted_by_rule,
+        toggled_exception_selectors=toggled_exception_selectors,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
-        witnesses = _exception_witnesses_for_branch(
-            branch,
-            source_text=source_text,
-            input_declarations=input_declarations,
-            formula_environment=formula_environment,
-            parameter_rules=parameter_rules,
-            corpus_citation_path=corpus_citation_path,
-            principal_rules=principal_rules,
-            principal_rule_paths=principal_rule_paths,
-            asserted_by_rule=asserted_by_rule,
-            toggled_exception_selectors=toggled_exception_selectors,
-            extract_numeric_occurrences=extract_numeric_occurrences,
-        )
+        witnesses = witnesses_for_branch(branch)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -44157,7 +44166,10 @@ def _unwitnessed_exception_branches(
             candidate_witnesses[scoped] = {
                 witness for witness in witnesses if witness.rule_name == rule_name
             }
-    missing = _unmatched_evidence_obligations(candidate_witnesses)
+    assigned: set[Any] = set()
+    missing = _unmatched_evidence_obligations(
+        candidate_witnesses, matched_resources=assigned
+    )
     if represented_annual_spans is not None:
         for branch, witnesses in candidate_witnesses.items():
             if branch in missing:
@@ -44204,9 +44216,14 @@ def _unwitnessed_exception_branches(
             resource = certified_composition.resource_for(branch, principal_rules)
             if resource is not None:
                 resources.add((1, resource))
-        missing = _unmatched_evidence_obligations(normalized)
+        missing = _unmatched_evidence_obligations(
+            normalized, matched_resources=assigned
+        )
+        assigned = {witness for tag, witness in assigned if tag == 0}
     elif certified_replacement is not None:
-        missing = _unmatched_evidence_obligations(augmented_witnesses)
+        missing = _unmatched_evidence_obligations(
+            augmented_witnesses, matched_resources=assigned
+        )
     if row_allocation is not None and row_allocation.witnesses and missing:
         if certified_composition is None:
             normalized = {
@@ -44273,7 +44290,87 @@ def _unwitnessed_exception_branches(
             )
         )
 
+    if missing and source_branches and not corpus_citation_path.startswith("nz/"):
+        paired = _lists_with_child_pairs(
+            missing,
+            source_text=source_text,
+            branches=source_branches,
+            deferred_paths=deferred_paths or set(),
+            witnesses_for_branch=witnesses_for_branch,
+            used_pairs={w.case_pair_identity for w in assigned},
+        )
+        return tuple(branch for branch in missing if branch not in paired)
     return missing
+
+
+def _exception_list_items(
+    branch: SourceStructureBranch,
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
+) -> tuple[SourceStructureBranch, ...]:
+    """Read a complete, flat list within the paragraph containing this cue."""
+    if not re.fullmatch(
+        r"(?:if|when)(?:\s+(?:i|you|he|she|it|we|they|this|that|these|those|"
+        r"(?:a|an|the|this|that|these|those|any|each|every|such|"
+        r"my|your|his|her|its|our|their)\s+\w+)"
+        r"\s+(?:is|are|be))?\s*[-–—:]",
+        _source_exception_condition_text(branch.text).strip(),
+        re.IGNORECASE,
+    ):
+        return ()
+    owner = _most_specific_containing_branch(
+        branch.start, branch.end, branches=branches
+    )
+    end = owner.end if owner else len(source_text)
+    items = []
+    for item in branches:
+        if not (branch.end <= item.start < item.end <= end):
+            continue
+        if item.path and item.path[:-1] == branch.path:
+            items.append(item)
+        elif len(item.path) > len(branch.path) + 1:
+            return ()  # Nested list.
+    if len(items) < 2 or source_text[branch.end : items[0].start].strip():
+        return ()
+    introduction = branch.text.rstrip()[:-1].rstrip()
+    inline = []
+    for item in items:
+        text = _strip_source_clause_marker(item.text).strip()
+        tail = r"[.!?]" if item is items[-1] else r"[;,](?:\s+(?:and|or))?"
+        if not re.fullmatch(r"[^;.!?]+" + tail, text, re.IGNORECASE):
+            return ()
+        inline.append(replace(item, text=f"{introduction} {text}"))
+    return tuple(inline)
+
+
+def _lists_with_child_pairs(
+    missing: Sequence[SourceStructureBranch],
+    *,
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
+    deferred_paths: set[tuple[str, ...]],
+    witnesses_for_branch: Callable[[SourceStructureBranch], set[_ExceptionWitness]],
+    used_pairs: set[tuple[int, ...]],
+) -> set[SourceStructureBranch]:
+    """Only a fully matched list consumes pairs left by the ordinary assignment."""
+    paired = set()
+    for branch in missing:
+        candidates = {
+            item: {
+                w.case_pair_identity
+                for w in witnesses_for_branch(item)
+                if w.case_pair_identity and w.case_pair_identity not in used_pairs
+            }
+            for item in _exception_list_items(branch, source_text, branches)
+            if not _path_is_deferred(item.path, deferred_paths)
+        }
+        allocated: set[tuple[int, ...]] = set()
+        if candidates and not _unmatched_evidence_obligations(
+            candidates, matched_resources=allocated
+        ):
+            used_pairs.update(allocated)
+            paired.add(branch)
+    return paired
 
 
 def _bare_definition_condition_outputs(
