@@ -46655,10 +46655,47 @@ def _source_qualification_exception_idiom(
     )
 
 
+_REFERENCE_UNIT = r"(?:(?:sub)?(?:paragraph|clause|section)|part|chapter|title)"
+_REFERENCE_LABEL = r"(?:\d+[a-z]?(?:\([a-z0-9]+\))*|(?:\([a-z0-9]+\))+)"
+_BARE_REFERENCE_LEAD = re.compile(
+    r"except as (?:otherwise )?provided (?:in|by|under) "
+    rf"{_REFERENCE_UNIT}s? {_REFERENCE_LABEL}"
+    # Consume the entire list. Never backtrack to an earlier comma if the
+    # final citation has a qualifier such as "for members".
+    rf"(?:(?:, *(?:(?:and|or) )?| (?:and|or|through) )"
+    rf"(?:{_REFERENCE_UNIT}s? )?{_REFERENCE_LABEL})*+"
+    rf"(?: of this {_REFERENCE_UNIT})? *, *",
+    flags=re.IGNORECASE,
+)
+
+
 def _source_exception_effect_requirement(text: str) -> str:
     """Classify the minimum isolated effect expressly required by one clause."""
 
     collapsed = _collapse_text(text)
+    requirement = _clause_effect_requirement(collapsed)
+    if requirement != "exclude":
+        return requirement
+    lead = _BARE_REFERENCE_LEAD.match(collapsed)
+    if lead is None:
+        return requirement
+    remainder = collapsed[lead.end() :]
+    if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
+        r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
+    ):
+        return requirement
+    non_conditions = _non_conditional_if_spans(remainder)
+    if any(
+        cue.group().lower() in {"if", "when"}
+        and not _inside_spans(cue.start(), non_conditions)
+        for cue in _source_exception_or_applicability_matches(remainder)
+    ) and _clause_effect_requirement(remainder) in {"change", "enable"}:
+        # A citation alone cannot select a direction. Keep both toggles valid.
+        return "change"
+    return requirement
+
+
+def _clause_effect_requirement(collapsed: str) -> str:
     if _source_has_greater_alternative_condition(collapsed):
         # Selecting the greater amount is an arithmetic condition.  The
         # principal predicate can change in either direction, depending on
