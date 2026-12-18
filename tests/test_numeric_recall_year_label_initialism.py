@@ -14,9 +14,7 @@ All source text here is synthetic.
 from __future__ import annotations
 
 import functools
-import gc
 import re
-import time
 from collections import Counter
 
 import pytest
@@ -30,6 +28,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.scaling import assert_linear_growth, lowest_work
 
 GUIDANCE = "us/guidance/agency/office/income-standards/page-1"
 PREFIX = "[complete-source-unit:numeric-recall] Authoritative corpus numeric value "
@@ -232,37 +231,43 @@ def test_other_values_of_the_page_stay_demanded():
 
 
 @pytest.mark.parametrize(
-    "build",
+    ("build", "matches"),
     [
-        pytest.param(lambda count: "Fiscal Year (FY) 2026. " * count, id="labels"),
-        pytest.param(lambda count: "Fiscal Year (" * count, id="open-parentheses"),
-        pytest.param(lambda count: "Fiscal " * count + "Year (FY) 2026", id="words"),
         pytest.param(
-            lambda count: "Fiscal Year" + " " * count + "(FY) 2026", id="blanks"
+            lambda count: "Fiscal Year (FY) 2026. " * count,
+            lambda count: count,
+            id="labels",
+        ),
+        pytest.param(
+            lambda count: "Fiscal Year (" * count,
+            lambda count: 0,
+            id="open-parentheses",
+        ),
+        pytest.param(
+            lambda count: "Fiscal " * count + "Year (FY) 2026",
+            lambda count: 1,
+            id="words",
+        ),
+        pytest.param(
+            lambda count: "Fiscal Year" + " " * count + "(FY) 2026",
+            lambda count: 1,
+            id="blanks",
         ),
     ],
 )
-def test_label_pattern_scales_linearly(build):
-    def elapsed(count: int) -> float:
-        # Timed as timeit times: the garbage collector off and the best of
-        # five runs. Each match is a tracked object, so 40,000 of them can
-        # start a full collection, and late in a long pytest process that
-        # walks millions of objects: 0.85 s in CI for a scan that takes under
-        # 0.01 s. That is the collector, not the pattern growing.
+def test_label_pattern_scales_linearly(build, matches):
+    # Work, not seconds: instructions or CPU time of this process, the lowest
+    # of several scans, with the collector off. A wait for a core or a
+    # collection of the whole test process does not count as pattern work.
+    def work(count: int):
         text = build(count)
-        runs = []
-        enabled = gc.isenabled()
-        gc.disable()
-        try:
-            for _ in range(5):
-                started = time.perf_counter()
-                list(vp._TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text))
-                runs.append(time.perf_counter() - started)
-        finally:
-            if enabled:
-                gc.enable()
-        return min(runs)
 
-    small, large = elapsed(10_000), elapsed(40_000)
-    assert large < 5.0
-    assert large < 12 * max(small, 0.01)
+        def check(found):
+            assert len(found) == matches(count)
+
+        return lowest_work(
+            lambda: list(vp._TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text)),
+            check,
+        )
+
+    assert_linear_growth(work(10_000), work(40_000), input_ratio=4)
