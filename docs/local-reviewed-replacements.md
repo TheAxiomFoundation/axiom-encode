@@ -443,7 +443,14 @@ Everything is derived from bytes. The candidate declares nothing.
   `<citation>/a/6/iii`) and carries a 64-character lowercase hex
   `source_sha256`. A replaced module in the retired plural form
   (`corpus_citation_paths`, no `corpus_citation_path`) must name only parts
-  of the selector's citation, and each new module must be one of them.
+  of the selector's citation, each exactly one segment below it
+  (`<citation>/page-1`, `<citation>/page-2`), and each new module must be
+  one of them. This branch serves only a module that is not migrated, and
+  such a module no longer compiles on `main`. A module that the v3 migration
+  rewrote has one `corpus_citation_path` (its first unit) and the other units
+  in `upstream_source_check.checked_paths`; the strict reader reads that
+  path, so the split of such a module is refused (it fails closed) until a
+  later slice reads `checked_paths`.
   Whether a pin is the right one is the protected binding
   check of the signing run, as for a new module.
 - **Move map** (`manifest:reviewed-replacement/split-move-map`). Each rule of
@@ -457,7 +464,11 @@ Everything is derived from bytes. The candidate declares nothing.
   admission of this slice declares none, so it admits no rename. With a
   declared rename, a new module that still uses the old name of the renamed
   rule, under any key, refuses, and one new rule is the successor of one
-  old rule. No rule name is stated by two new modules. Each input
+  old rule. No rule name is stated by two new modules, and no name is both
+  a rule of a new module and an input that a new module declares. A move map
+  is built only by `derive_move_map` (and by the value proof through its
+  private derivation): a map built by hand, or with `dataclasses.replace`,
+  is refused. Each input
   that the replaced module or a new module declares is mapped to the new
   modules that declare it (a module can read an input that it does not
   declare). A same-name successor is not
@@ -511,7 +522,8 @@ Everything is derived from bytes. The candidate declares nothing.
   record has one spelling (no `.` or `..` part). The record does not
   carry the rule names of the replaced module, so it does not by itself
   prove that no rule is lost: `derive_move_map` proves that from the bytes
-  the record binds. `changed_paths` names every path of `main` whose bytes
+  the record binds. A move map that renames a rule is refused in the record:
+  a rename needs the value proof, which this record does not carry. `changed_paths` names every path of `main` whose bytes
   change or disappear, other than the derived index, which is only flagged
   (`index_changed`) and not read here. It is the key set of
   a waiver ledger transition (`retire`, `reduce`, `consume`, one operation
