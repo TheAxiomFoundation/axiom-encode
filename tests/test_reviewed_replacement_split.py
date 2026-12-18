@@ -35,6 +35,7 @@ CHILDREN = (
 )
 IMPORTER = "us-ny/regulations/18-nycrr/387/9/a/2.yaml"
 IMPORTER_TEST = "us/policies/usda/snap/state-plan-composition.test.yaml"
+IMPORTER_TEST_MODULE = "us/policies/usda/snap/state-plan-composition.yaml"
 PROGRAM = "programs/us-az/snap/fy-2026.yaml"
 OLD_OWNER = ".axiom/encoding-manifests/us/regulations/7-cfr/273/4.json"
 LEDGER = "known-validation-gaps.yaml"
@@ -57,6 +58,7 @@ def base_files() -> dict[str, bytes]:
         OLD_TEST: b"old tests\n",
         IMPORTER: b"imports us:regulations/7-cfr/273/4\n",
         IMPORTER_TEST: b"reads us:regulations/7-cfr/273/4#input.x\n",
+        IMPORTER_TEST_MODULE: b"composition\n",
         PROGRAM: b"scope: regulations/7-cfr/273/4\n",
         OLD_OWNER: b"{}\n",
         LEDGER: b"entries: {}\n",
@@ -301,6 +303,27 @@ def test_valid_split_is_named_exactly(on):
     }
 
 
+def test_a_module_that_stays_under_the_prefix_without_nesting_is_admitted(on):
+    """Only an ancestor or a descendant of a new module refuses, not a sibling."""
+    case = Case()
+    _keep("us/regulations/7-cfr/273/4/a/6/ii.yaml")(case)
+    _keep("us/regulations/7-cfr/273/4/b.yaml")(case)
+    assert case.run().added == tuple(sorted(CHILDREN))
+
+
+def test_new_modules_that_nest_in_each_other_are_not_this_finding(on):
+    """The nesting rule is about modules outside the split only."""
+    case = Case()
+    _add_pair("us/regulations/7-cfr/273/4/a/6.yaml")(case)
+    assert "us/regulations/7-cfr/273/4/a/6.yaml" in case.run().added
+
+
+def test_a_companion_dependent_needs_a_regular_module_on_main(on):
+    case = Case()
+    case.base_tree = tree(case.base, {IMPORTER_TEST_MODULE: "120000"})
+    refused(case, f"{IMPORTER_TEST}, whose module is not a regular 100644 blob")
+
+
 def test_split_without_dependents_and_without_an_old_companion(on):
     case = Case()
     del case.base[OLD_TEST]
@@ -470,6 +493,16 @@ def _add_dependent(case):
     case.head["us-ny/regulations/18-nycrr/387/9/a/3.yaml"] = b"m\n"
 
 
+def _keep(path):
+    def mutate(case):
+        case.base[path] = b"stays\n"
+        case.head[path] = b"stays\n"
+        case.base[companion(path)] = b"stays t\n"
+        case.head[companion(path)] = b"stays t\n"
+
+    return mutate
+
+
 def _remove_index(case):
     case.base[INDEX_PATH] = b"{}\n"
     case.head.pop(INDEX_PATH, None)
@@ -574,6 +607,33 @@ KNOWN_BAD = {
     "program-directory-non-yaml": (
         _modify("programs/us-az/snap/notes.txt"),
         "notes.txt, which is not",
+    ),
+    "dependent-outside-a-module-root": (
+        _modify("us/config/known-validation-gaps.yaml"),
+        "us/config/known-validation-gaps.yaml, which is not",
+    ),
+    "dependent-companion-outside-a-module-root": (
+        _modify("us/config/x.test.yaml"),
+        "us/config/x.test.yaml, which is not",
+    ),
+    "dependent-companion-without-its-module-on-main": (
+        _modify("us/regulations/z/orphan.test.yaml"),
+        "orphan.test.yaml, whose module is not a regular",
+    ),
+    "new-module-nests-in-a-staying-module": (
+        _keep("us/regulations/7-cfr/273/4/a.yaml"),
+        "4/a/6/iii.yaml, which nests in or contains the module "
+        "us/regulations/7-cfr/273/4/a.yaml",
+    ),
+    "new-module-nests-in-a-staying-intermediate-module": (
+        _keep("us/regulations/7-cfr/273/4/a/6.yaml"),
+        "4/a/6/iv.yaml, which nests in or contains the module "
+        "us/regulations/7-cfr/273/4/a/6.yaml",
+    ),
+    "new-module-contains-a-staying-module": (
+        _keep("us/regulations/7-cfr/273/4/c/6/i.yaml"),
+        "4/c/6.yaml, which nests in or contains the module "
+        "us/regulations/7-cfr/273/4/c/6/i.yaml",
     ),
     "companion-chain": (_add_companion_chain, "without its module"),
     "child-with-empty-stem": (
@@ -710,6 +770,7 @@ def test_tree_that_is_not_a_list_is_a_typed_refusal(on, side, broken):
         ("us/sources.yaml", "us"),
         ("usa/statutes/7/1.yaml", "us"),
         ("us/statutes/.x/1.yaml", "us"),
+        ("us/config/x/1.yaml", "us"),
     ],
 )
 def test_selector_that_names_no_module_of_its_country_is_refused(on, path, country):
