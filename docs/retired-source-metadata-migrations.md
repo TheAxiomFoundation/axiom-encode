@@ -25,6 +25,118 @@ The v2 schema is `axiom-encode/retired-source-metadata-migration-plan/v2`;
 its receipt uses `axiom-encode/retired-source-metadata-migration-receipt/v2`.
 V1 receipts are replayed under v1 semantics and remain byte-identical.
 
+- Plan/receipt v3 additionally migrate a plural citation list that has no
+  unique ancestor (owner decision of 2026-12-02 and 2026-12-16). The first
+  listed path becomes the one `corpus_citation_path`. No listed path is lost:
+  each one is kept in `upstream_source_check.checked_paths`. An existing
+  three-field record keeps its status and rationale and gets the missing paths
+  appended in listed order. A module without a record gets one with the fixed
+  status `plural_citation_history` and a fixed rationale. A singular citation
+  beside the plural list is admitted only when it equals the first listed
+  path. The indentless block list (`    - path`) is admitted as well as the
+  indented one.
+- A list with one path that is the ancestor of every other listed path takes
+  that ancestor as its `corpus_citation_path`, as under v1. Under v3 the child
+  paths are kept in `checked_paths` by the same rules. V1 and v2 drop them
+  when the module has no record.
+- A list without such an ancestor spans units. V3 then requires that the
+  first listed path is a unit that the module's own rules cite: the source of
+  at least one proof atom (`proof.atoms[].source.corpus_citation_path`) must
+  equal it. A `corpus_citation_path` key elsewhere under `rules`, for example
+  in a note, is no proof binding and does not count. A module whose
+  rules cite no unit, or cite only other listed units, is refused. Its primary
+  citation needs a reviewed decision; the tool does not choose one. The
+  receipt records the units that the rules cite (`rule_cited_paths`).
+- V3 refuses to remove a `values` history that the module does not restate:
+  each removed entry must name exactly one `kind: parameter` rule of the same
+  module. A removed entry carries no date, so it is compared with the latest
+  version of that rule only (the one greatest `effective_from`). An earlier
+  version never satisfies the proof. A table compares as a whole. A number
+  matches only a number or a formula that is one ASCII numeric literal; a
+  null never matches. The receipt records the matched date for each entry
+  (`removed_values_versions`). A `values` block that contains a comment or a
+  `#` character is refused.
+- V1 and v2 remove a `values` history with no proof: they record the removed
+  mapping and its text in the receipt and compare nothing with the module's
+  rules. Use v3 for every new plan. V1 and v2 stay accepted so that landed
+  receipts replay.
+- V3 states the neutrality proof twice, by two methods that share no parsed
+  object. First, the constructed document must equal the expected structure.
+  Second, both byte strings are composed again as YAML nodes, and every node
+  outside `module.source_verification` must have the same tags, order and
+  scalar text as the base.
+- On the signed path, each primary path that v3 promotes from a plural list
+  must be its own exact row in the bound corpus release. The resolver's
+  parent-row lookup is off: a path that only a parent row contains is
+  refused. The receipt records the release (name, content digest, selector
+  digest) and, for each promoted primary, the resolved path, the row id and
+  the stored body digest (`corpus_binding`). A replay has no corpus, so the
+  guard checks the shape and coverage of this record and that it is present;
+  the receipt identity and the signed manifests bind its bytes. A dry run has
+  no corpus and writes `corpus_binding: null`; the guard refuses a signed
+  manifest that binds such a receipt.
+
+- On the signed path, one primary citation must not make a number
+  ungrounded. A plural list let every listed unit ground the module's
+  numbers. With one primary, a rule whose proof atom has table cells and no
+  excerpt is grounded by the module source only, because a table atom counts
+  as explicit evidence and the validator does not then read the cited unit.
+  The command runs the validator's scoped grounding check twice for each
+  promoted module: on the base bytes with the text of all listed units as the
+  module source, and on the migrated bytes with the text of the primary. A
+  finding that only the second run has refuses the module: it needs a
+  reviewed decision (one module for each unit, or a waiver). The check reads
+  the bound release and calls no model. A dry run has no corpus and does not
+  run it. A replay does not repeat it.
+- On the signed path, no changed module may gain a validator finding of any
+  check. The numeric check above reads one check. The validator reads no
+  module source text from a plural list, so every check that reads that text
+  is silent on the base bytes and can report on the migrated bytes. The
+  command therefore runs the whole CI stage of the validator that needs no
+  rules engine (`static_ci_findings`) on two scratch copies of the checkout:
+  the base tree, and the base tree with every planned file. It does that for
+  every file that the migration changes, the importers with rewritten pins
+  included. A finding is identified by its typed check id, subject and
+  expected value, or by its message when it has no type; the name of the
+  module's own unit is left out, so "no text of `<no unit>`" and "no text of
+  `<primary>`" are one finding. A gained finding refuses the whole plan.
+- A finding that the migrated module no longer has refuses the plan too,
+  unless the retired layout explains it. Three explanations are accepted, each
+  only on a migrated module: the two findings that the layout causes ("Plural
+  corpus source paths are not supported" and "Rule source locator required");
+  a finding of the check `proof:source-evidence/excerpt-required` that names
+  the missing unit of a module whose plural list is removed (a finding of
+  another check with the same words is not explained); a "Source verification
+  value missing" finding on a module whose
+  `values` are removed. Any other finding that goes is a validator result that
+  the one primary changed (a check that its text now satisfies or exempts)
+  and needs the same reviewed decision as a gained one. The command prints
+  each accepted one with its explanation in `validator_finding_changes`. The
+  field is `null` for a dry run and for a plan before v3, which are not
+  compared. The static checks of the companion cases (exception coverage,
+  zero branches, derived and judgment outputs, input assignments) are part of
+  the comparison: `validate` runs them only when the module compiles, and the
+  comparison runs them on the cases as written, because some read the module
+  source text. The compile result and the executed companion tests are not
+  part of the comparison: it runs no engine, no oracle and no model. A replay
+  does not repeat it.
+- The guard compares the release in `corpus_binding` (name and content
+  digest) with the corpus release that the receipt's own base commit pins in
+  `.axiom/toolchain.toml`.
+
+The v3 schema is `axiom-encode/retired-source-metadata-migration-plan/v3`; its
+receipt uses `axiom-encode/retired-source-metadata-migration-receipt/v3`. The
+receipt has the top-level field `corpus_binding` and records
+`added_checked_paths`, `created_upstream_source_check`,
+`removed_values_versions` and `rule_cited_paths` for each primary. V1 and v2
+receipts replay unchanged.
+
+Still refused under v3: a plural list with a `source_sha256` (the aggregate
+identity is ambiguous), repeated or non-canonical listed paths, a flow-style
+`checked_paths` list, a `checked_paths` list with a comment after any item or
+a comment or blank line between two items, and a record that is not exactly
+`status`, `checked_paths` and `rationale` with string status and rationale.
+
 Other metadata, executable rules, source proofs, dates, and companion files
 remain unchanged. The existing complete proof-pin cascade updates affected
 import hashes and records each change. Replay reconstructs the entire change
