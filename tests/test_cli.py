@@ -46254,6 +46254,7 @@ class TestGuardGenerated:
         refused_commit = base_ref if refused_side == "base" else head
         real_run = cli.subprocess.run
 
+        @hides_environment
         def refusing_run(command, *args, **kwargs):
             if (
                 isinstance(command, list)
@@ -46287,6 +46288,7 @@ class TestGuardGenerated:
         )
         real_run = cli.subprocess.run
 
+        @hides_environment
         def missing_git(command, *args, **kwargs):
             if isinstance(command, list) and "rev-parse" in command:
                 raise FileNotFoundError("git")
