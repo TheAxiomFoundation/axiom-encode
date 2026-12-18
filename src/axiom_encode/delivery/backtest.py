@@ -3,7 +3,7 @@
 For each cutoff and each cell (a program, and each layer of it with units),
 the scope is the bundle membership of the cutoff day, the history is the
 landings before the cutoff, and the target is the number of those scope
-units done at the horizon. The model gives a distribution (throughput
+units done at the horizon, cut to whole weeks after the cutoff. The model gives a distribution (throughput
 resampling); the baseline gives one number (the linear 4-week pace, the
 formula of the /ops tier table). Scores per cell: inside the P10-P90 band,
 P50 absolute error, band width, CRPS; for the baseline its absolute error
@@ -11,7 +11,10 @@ P50 absolute error, band width, CRPS; for the baseline its absolute error
 beats the baseline.
 
 Minimums are not enforced here (every cell is scored); the report counts how
-many cells the minimums would have shown as "no date".
+many cells the minimums would have shown as "no date". Cells are grouped only
+by what was known at the cutoff, never by what happened after it. The band
+share is also given for cells whose band has width, because a cell with no
+history and no landings is trivially "inside" a zero-width band.
 """
 
 from __future__ import annotations
@@ -67,6 +70,12 @@ class CellScore:
     baseline_abs_error: float
     gate: str | None
     regime_weeks: int
+    regime_landed: int
+    horizon: str
+
+    @property
+    def band_has_width(self) -> bool:
+        return self.p90 > self.p10
 
 
 def score_cell(
@@ -85,7 +94,8 @@ def score_cell(
     done_cutoff = done_count(events, units, cutoff)
     actual = done_count(events, units, horizon)
     regime = regime_at(config, events, units, cutoff, history_start)
-    weeks = max(1, round((horizon - cutoff) / WEEK))
+    weeks = max(1, int((horizon - cutoff) / WEEK))
+    horizon = cutoff + weeks * WEEK  # score exactly the forecast span
     if regime.weekly:
         totals = simulate_totals(regime.weekly, weeks, rng, simulations)
     else:
@@ -113,6 +123,8 @@ def score_cell(
         baseline_abs_error=abs(baseline - actual),
         gate=gate_reason(config, cap, regime),
         regime_weeks=regime.weeks,
+        regime_landed=sum(regime.weekly),
+        horizon=horizon.isoformat(),
     )
 
 
@@ -157,26 +169,24 @@ def backtest(
                 )
     return {
         "horizon": horizon.isoformat(),
-        "cells": [c.__dict__ for c in cells],
+        "cells": [{**c.__dict__, "band_has_width": c.band_has_width} for c in cells],
         "summary": summarize(cells),
     }
 
 
 def summarize(cells: Sequence[CellScore]) -> list[dict]:
-    """Per cutoff, for program-level cells and for layer cells with movement."""
+    """Per cutoff: program cells, and layer cells with landings in the regime.
+
+    Both groups are chosen from what was known at the cutoff.
+    """
     out: list[dict] = []
     for cutoff in sorted({c.cutoff for c in cells}):
+        at_cutoff = [c for c in cells if c.cutoff == cutoff]
         for kind, chosen in (
-            ("program", [c for c in cells if c.cutoff == cutoff and c.layer == "all"]),
+            ("program", [c for c in at_cutoff if c.layer == "all"]),
             (
-                "layer-with-change",
-                [
-                    c
-                    for c in cells
-                    if c.cutoff == cutoff
-                    and c.layer != "all"
-                    and (c.actual != c.done_at_cutoff or c.p50 != c.done_at_cutoff)
-                ],
+                "layer-active",
+                [c for c in at_cutoff if c.layer != "all" and c.regime_landed > 0],
             ),
         ):
             if not chosen:
@@ -184,12 +194,23 @@ def summarize(cells: Sequence[CellScore]) -> list[dict]:
             n = len(chosen)
             model = sum(c.model_crps for c in chosen) / n
             base = sum(c.baseline_abs_error for c in chosen) / n
+            wide = [c for c in chosen if c.band_has_width]
             out.append(
                 {
                     "cutoff": cutoff,
                     "cells": kind,
                     "n": n,
                     "in_band_share": round(sum(c.in_band for c in chosen) / n, 3),
+                    "band_with_width": len(wide),
+                    "in_band_share_with_width": (
+                        round(sum(c.in_band for c in wide) / len(wide), 3)
+                        if wide
+                        else None
+                    ),
+                    "moved": sum(c.actual != c.done_at_cutoff for c in chosen),
+                    "moved_in_band": sum(
+                        c.in_band for c in chosen if c.actual != c.done_at_cutoff
+                    ),
                     "model_mean_crps": round(model, 2),
                     "baseline_mean_abs_error": round(base, 2),
                     "model_beats_baseline": model < base,

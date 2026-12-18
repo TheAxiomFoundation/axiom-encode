@@ -22,6 +22,8 @@ from typing import Iterable, Iterator
 import yaml
 
 MODULE_PATHSPECS = ("us/**/*.yaml", "us-*/**/*.yaml")
+# Bump when the replay rules change, so cached events are not reused.
+REPLAY_VERSION = 2
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
@@ -161,21 +163,32 @@ def replay_done_events(repo: str | Path, ref: str = "origin/main") -> list[DoneE
     events: list[DoneEvent] = []
     for sha, epoch, changes in commits:
         at = datetime.fromtimestamp(epoch, tz=UTC)
+        touched: set[str] = set()
+        before: dict[str, bool] = {}
         for status, path in changes:
             new = frozenset() if status == "D" else module_citations(next(blobs))
             old = module_units.get(path, frozenset())
-            for unit in sorted(new - old):
+            for unit in new ^ old:
+                if unit not in before:
+                    before[unit] = citers[unit] > 0
+                touched.add(unit)
+            for unit in new - old:
                 citers[unit] += 1
-                if citers[unit] == 1:
-                    events.append(DoneEvent(at, unit, +1, sha))
-            for unit in sorted(old - new):
+            for unit in old - new:
                 citers[unit] -= 1
-                if citers[unit] == 0:
-                    events.append(DoneEvent(at, unit, -1, sha))
             if new:
                 module_units[path] = new
             else:
                 module_units.pop(path, None)
+        # One event per unit per commit, on the net change: a module moved or
+        # split inside one commit does not take a unit back and give it again.
+        for unit in sorted(touched):
+            after = citers[unit] > 0
+            if after != before[unit]:
+                events.append(DoneEvent(at, unit, 1 if after else -1, sha))
+    # Committer times on the first-parent line are not guaranteed to grow;
+    # readers stop at the first later event, so keep the list time-ordered.
+    events.sort(key=lambda event: event.at)
     return events
 
 

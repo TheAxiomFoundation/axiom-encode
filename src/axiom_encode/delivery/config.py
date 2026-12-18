@@ -28,7 +28,6 @@ FIRMNESS = ("hard", "soft")
 MINIMUM_KEYS = {
     "regime_weeks": int,
     "regime_nonzero_weeks": int,
-    "stage_events": int,
     "cell_attempts": int,
     "reference_mix_coverage": float,
     "horizon_weeks": int,
@@ -200,6 +199,8 @@ def parse_config(document: Any) -> DeliveryConfig:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             raise ConfigError(f"minimums.{key}: a non-negative number")
         minimums[key] = kind(value)
+    if minimums["cell_attempts"] < 1:
+        raise ConfigError("minimums.cell_attempts: at least 1")
 
     return DeliveryConfig(
         tuple(programs), tuple(milestones), coverage, tuple(breaks), minimums

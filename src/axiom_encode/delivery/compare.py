@@ -4,9 +4,11 @@ Two encoder versions run by the production queue see different units: the
 queue draws from different pools over time. Their raw pass rates are not
 comparable (a "19% vs 10%" pair can come from mix alone). This module never
 returns a raw cross-version rate. It standardizes each version's per-cell
-rates to one pinned reference mix, and it refuses ("not comparable: mix
-differs") when the cells both versions cover hold too little of the mix, or
-when a covered cell has fewer attempts than the minimum.
+rates to one pinned reference mix. A reference cell counts as covered only
+when both versions have at least the minimum attempts in it. The comparison
+is refused ("not comparable: mix differs") when the covered cells hold less
+than the minimum share of the mix; otherwise both rates are standardized over
+the same covered cells, so the uncovered part never favors one version.
 """
 
 from __future__ import annotations

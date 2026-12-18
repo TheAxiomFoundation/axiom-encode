@@ -15,7 +15,7 @@ from .attempts import outcomes_of, read_attempts
 from .backtest import backtest
 from .compare import compare_versions, load_reference_mix
 from .config import load_config
-from .landings import DoneEvent, replay_done_events
+from .landings import REPLAY_VERSION, DoneEvent, replay_done_events
 from .projection import first_event_time, project_milestone, project_scope
 from .scope import load_corpus_units, program_scopes
 
@@ -43,11 +43,16 @@ def _events(args: argparse.Namespace) -> tuple[list[DoneEvent], str, datetime]:
     cache = Path(args.events_cache) if args.events_cache else None
     if cache and cache.exists():
         document = json.loads(cache.read_text(encoding="utf-8"))
-        if document.get("schema") == EVENTS_CACHE_SCHEMA and document.get("ref") == sha:
+        if (
+            document.get("schema") == EVENTS_CACHE_SCHEMA
+            and document.get("ref") == sha
+            and document.get("replay_version") == REPLAY_VERSION
+        ):
             events = [
                 DoneEvent(datetime.fromisoformat(e[0]), e[1], int(e[2]), e[3])
                 for e in document["events"]
             ]
+            events.sort(key=lambda event: event.at)
             return events, sha, head_time
     events = replay_done_events(args.rulespec, sha)
     if cache:
@@ -56,6 +61,7 @@ def _events(args: argparse.Namespace) -> tuple[list[DoneEvent], str, datetime]:
                 {
                     "schema": EVENTS_CACHE_SCHEMA,
                     "ref": sha,
+                    "replay_version": REPLAY_VERSION,
                     "events": [
                         [e.at.isoformat(), e.citation, e.delta, e.commit]
                         for e in events
@@ -150,6 +156,11 @@ def cmd_project(args: argparse.Namespace) -> int:
         "milestones": milestones,
     }
     lines = [f"# Delivery projection, as of {at.date().isoformat()}", ""]
+    if not enforce:
+        lines += [
+            "Minimums off (diagnostic): dates below the minimums are shown, marked.",
+            "",
+        ]
     lines += ["| Milestone | Due | Stage date | Landed part |", "|---|---|---|---|"]
     for m in milestones:
         stage = _cell(m["stage_date"]) if m["stage_date"] else "-"
@@ -192,14 +203,22 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     )
     report["rulespec_ref"] = sha
     report["corpus_units_release"] = corpus.release
+    report["scope_basis"] = (
+        "bundle membership at each cutoff; corpus rows of one release"
+        f" ({corpus.release}), so units ingested after a cutoff are in its scope"
+    )
     lines = [f"# Backtest to {horizon.date().isoformat()}", ""]
+    lines += [f"Scope: {report['scope_basis']}.", ""]
     lines += [
-        "| Cutoff | Cells | n | In P10-P90 | Model CRPS | Baseline abs. error | Model beats baseline | Landed: actual / model P50 / baseline | Would show no date |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Cutoff | Cells | n | In P10-P90 (all / band with width) | Moved: in band | Model CRPS | Baseline abs. error | Model beats baseline | Landed: actual / model P50 / baseline | Would show no date |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in report["summary"]:
+        wide = s["in_band_share_with_width"]
+        wide_text = "-" if wide is None else f"{wide:.0%}"
         lines.append(
-            f"| {s['cutoff']} | {s['cells']} | {s['n']} | {s['in_band_share']:.0%} | {s['model_mean_crps']} | "
+            f"| {s['cutoff']} | {s['cells']} | {s['n']} | {s['in_band_share']:.0%} / {wide_text} of {s['band_with_width']} | "
+            f"{s['moved_in_band']} of {s['moved']} | {s['model_mean_crps']} | "
             f"{s['baseline_mean_abs_error']} | {'yes' if s['model_beats_baseline'] else 'no'} ({s['model_wins']} of {s['n']}) | "
             f"{s['actual_landed']} / {s['model_p50_landed']} / {s['baseline_landed']} | {s['gated_no_date']} |"
         )

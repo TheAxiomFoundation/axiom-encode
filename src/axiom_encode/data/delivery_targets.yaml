@@ -111,7 +111,6 @@ regime_breaks:
 minimums:
   regime_weeks: 6
   regime_nonzero_weeks: 3
-  stage_events: 10
   cell_attempts: 20
   reference_mix_coverage: 0.8
   horizon_weeks: 520

@@ -13,6 +13,7 @@ in this model, so they are always "no date" here, with the reason.
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -71,7 +72,8 @@ def weekly_landed(
         if event.at > end:
             break
         if event.citation in units:
-            index = min(weeks - 1, int((event.at - first) / WEEK))
+            # Week k covers (first + k*WEEK, first + (k+1)*WEEK].
+            index = min(weeks - 1, math.ceil((event.at - first) / WEEK) - 1)
             counts[index] += event.delta
     return tuple(counts)
 
@@ -142,12 +144,14 @@ def simulate_finish_weeks(
 
 
 def _blocks(weekly: Sequence[int]) -> list[tuple[int, ...]]:
+    """Circular blocks, so every week of the regime has the same weight."""
     values = list(weekly)
+    if not values:
+        return [(0,)]
     if len(values) < BLOCK_WEEKS:
-        return [tuple(values)] if values else [(0,)]
-    return [
-        tuple(values[i : i + BLOCK_WEEKS]) for i in range(len(values) - BLOCK_WEEKS + 1)
-    ]
+        return [tuple(values)]
+    n = len(values)
+    return [tuple(values[(i + j) % n] for j in range(BLOCK_WEEKS)) for i in range(n)]
 
 
 def quantile(values: Sequence[float], q: float) -> float:
@@ -281,8 +285,13 @@ def layer_finish_samples(
     *,
     rng: random.Random,
     simulations: int,
+    enforce_minimums: bool = True,
 ) -> dict[str, tuple[list[int | None] | None, str | None]]:
-    """Per layer: finish-week samples, or None with the reason it cannot be dated."""
+    """Per layer: finish-week samples, or None with the reason it cannot be dated.
+
+    With minimums on, a layer that is not done and whose own regime is below
+    the minimums cannot be dated, as for a program.
+    """
     horizon = int(config.minimums["horizon_weeks"])
     samples: dict[str, tuple[list[int | None] | None, str | None]] = {}
     for code, layer in scope.layers.items():
@@ -294,6 +303,10 @@ def layer_finish_samples(
         regime = regime_at(config, events, units, cutoff, history_start)
         if remaining <= 0:
             samples[code] = ([0] * simulations, None)
+            continue
+        reason = gate_reason(config, len(units), regime)
+        if reason and enforce_minimums:
+            samples[code] = (None, reason)
         elif sum(regime.weekly) <= 0:
             samples[code] = (None, "no landings in the current regime")
         else:
@@ -346,6 +359,7 @@ def project_milestone(
     )
 
     landed_reason: str | None = None
+    gates: list[str] = []
     for program in milestone.programs:
         scope = scopes.get(program)
         if scope is None or scope.basis == "unknown":
@@ -356,12 +370,13 @@ def project_milestone(
                 f"{program}: no scope: no in-scope document has text in the corpus"
             )
             break
-        if enforce_minimums:
-            regime = regime_at(config, events, scope.units, cutoff, history_start)
-            reason = gate_reason(config, len(scope.units), regime)
-            if reason:
-                landed_reason = f"{program}: {reason}"
-                break
+        regime = regime_at(config, events, scope.units, cutoff, history_start)
+        reason = gate_reason(config, len(scope.units), regime)
+        if reason and enforce_minimums:
+            landed_reason = f"{program}: {reason}"
+            break
+        if reason:
+            gates.append(f"{program}: {reason}")
     if landed_reason:
         result["landed_part"] = {"status": "no_date", "reason": landed_reason}
         return result
@@ -377,6 +392,7 @@ def project_milestone(
             history_start,
             rng=rng,
             simulations=simulations,
+            enforce_minimums=enforce_minimums,
         )
         federal, federal_reason = samples.pop(FEDERAL, ([0] * simulations, None))
         if federal is None:
@@ -421,6 +437,10 @@ def project_milestone(
         / simulations,
         3,
     )
+    if gates:
+        landed["gate"] = "; ".join(gates)
+    elif not enforce_minimums:
+        landed["gate"] = "minimums off"
     result["landed_part"] = landed
     return result
 
