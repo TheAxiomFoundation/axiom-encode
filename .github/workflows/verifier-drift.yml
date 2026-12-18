@@ -17,7 +17,9 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "src/axiom_encode/**.py"
+      - "src/axiom_encode/**"
+      - "uv.lock"
+      - "pyproject.toml"
       - "scripts/verifier_drift_report.py"
       - ".github/workflows/verifier-drift.yml"
   # Replays a past change, for example base = the parent of a merge and
@@ -133,6 +135,9 @@ jobs:
 
       - name: Scan the stored modules with the base and head checks
         if: steps.select.outputs.run == 'true'
+        env:
+          # The same set iteration order in every worker.
+          PYTHONHASHSEED: "0"
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/rulespec-us"
@@ -148,7 +153,10 @@ jobs:
             --pending "$root/.axiom/pending-validation-fingerprints.json" \
             --out "$RUNNER_TEMP/result.json"
 
+      # Also when the scan failed: the summary then shows the plan and says
+      # that the scan did not finish.
       - name: Write the drift summary
+        if: ${{ !cancelled() && steps.select.outcome == 'success' }}
         env:
           BASE_SHA: ${{ steps.refs.outputs.base }}
           HEAD_SHA: ${{ steps.refs.outputs.head }}

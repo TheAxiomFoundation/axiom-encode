@@ -65,6 +65,15 @@ FINGERPRINT_SINKS = (
     "axiom_encode.cli:_validation_waiver_validate_outcome",
     "axiom_encode.cli:_validation_waiver_path_replacements",
 )
+# Roots of everything else that decides a waiver outcome.
+UNMEASURED_ROOTS = (
+    f"{PIPELINE_MODULE}:{CI_CLASS}.validate",
+    f"{PIPELINE_MODULE}:{CI_CLASS}.{CI_METHOD}",
+    "axiom_encode.cli:_fingerprint_validation_waiver_modules_impl",
+    "axiom_encode.cli:_validation_waiver_companion_outcome",
+    "axiom_encode.cli:_validation_waiver_validate_outcome",
+)
+DEPENDENCY_FILES = ("uv.lock", "pyproject.toml")
 JURISDICTION_RE = re.compile(r"^[a-z]{2}(-[a-z0-9-]+)*$")
 CONTENT_DIRS = ("statutes", "regulations", "policies", "legislation")
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
@@ -83,6 +92,7 @@ COUNT_ORDER = (
     "waiver_fingerprints_moved",
     "moved_finding_set_changed",
     "moved_text_only",
+    "pending_fingerprints_moved",
     "scan_seconds_base",
     "scan_seconds_head",
 )
@@ -187,17 +197,25 @@ def build_graph(package_root: Path) -> dict[str, _Node]:
         is_package = path.name == "__init__.py"
         modules.add(module)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        import_statements = _top_level_imports(tree.body)
         top_imports = _imports_in(
-            ast.Module(
-                body=[
-                    s for s in tree.body if isinstance(s, (ast.Import, ast.ImportFrom))
-                ],
-                type_ignores=[],
-            ),
+            ast.Module(body=import_statements, type_ignores=[]),
             module,
             is_package,
         )
         defined = module_names.setdefault(module, set())
+        # Each imported name is a node too, so a re-export (``from .a import
+        # f`` in ``b``, then ``from .b import f``) leads on to the definition.
+        for alias, target in top_imports.items():
+            raw[f"{module}:{alias}"] = (
+                module,
+                ast.Constant(value=f"import {target}"),
+                alias,
+                is_package,
+                {alias: target},
+                None,
+            )
+            defined.add(alias)
         unnamed = 0
         for statement in tree.body:
             if isinstance(statement, (ast.Import, ast.ImportFrom)):
@@ -272,8 +290,16 @@ def build_graph(package_root: Path) -> dict[str, _Node]:
                 )
                 unnamed += 1
 
+    methods: dict[str, set[str]] = {}
+    for key, (module, _tree, name, _pkg, _imports, owner) in raw.items():
+        if owner is not None and key != f"{module}:{owner}":
+            methods.setdefault(f"{module}:{owner}", set()).add(key)
     nodes: dict[str, _Node] = {}
     for key, (module, tree, _name, is_package, top_imports, owner) in raw.items():
+        if isinstance(tree, ast.Constant):  # an import alias node
+            [(alias, target)] = top_imports.items()
+            nodes[key] = _Node(key, tree.value, {_target_node(target, modules)})
+            continue
         local = dict(top_imports)
         local.update(_imports_in(tree, module, is_package))
         names, chains, self_attrs = _references(tree)
@@ -298,9 +324,37 @@ def build_graph(package_root: Path) -> dict[str, _Node]:
             refs.add(f"{module}:{owner}")
             for attribute in self_attrs:
                 refs.add(f"{module}:{owner}.{attribute}")
+        # A class depends on all of its methods: a user that builds the class
+        # or calls a method through an instance refers only to the class.
+        refs.update(methods.get(key, ()))
         refs.discard(key)
         nodes[key] = _Node(key, ast.dump(tree, include_attributes=False), refs)
     return nodes
+
+
+def _top_level_imports(body: list[ast.stmt]) -> list[ast.stmt]:
+    """Imports of a module body, also inside ``if``/``try``/``with`` blocks."""
+    found: list[ast.stmt] = []
+    for statement in body:
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            found.append(statement)
+        elif isinstance(
+            statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            continue
+        else:
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                inner = getattr(statement, field, None)
+                if isinstance(inner, list):
+                    nested = [
+                        item
+                        for part in inner
+                        for item in (
+                            part.body if isinstance(part, ast.ExceptHandler) else [part]
+                        )
+                    ]
+                    found.extend(_top_level_imports(nested))
+    return found
 
 
 def _target_node(target: str, modules: set[str]) -> str:
@@ -329,14 +383,17 @@ def changed_nodes(base: Mapping[str, _Node], head: Mapping[str, _Node]) -> set[s
 
 
 def forward_closure(
-    seeds: Iterable[str], graphs: Iterable[Mapping[str, _Node]]
+    seeds: Iterable[str],
+    graphs: Iterable[Mapping[str, _Node]],
+    stops: frozenset[str] | set[str] = frozenset(),
 ) -> set[str]:
+    """Everything ``seeds`` can use; a node in ``stops`` is not entered."""
     graphs = list(graphs)
     reached: set[str] = set()
     stack = list(seeds)
     while stack:
         key = stack.pop()
-        if key in reached:
+        if key in reached or key in stops:
             continue
         reached.add(key)
         for graph in graphs:
@@ -446,82 +503,86 @@ def _entry_node(name: str) -> str:
     return f"{PIPELINE_MODULE}:{name}"
 
 
+def _file_changes(base_root: Path, head_root: Path) -> list[str]:
+    """Non-Python package files and dependency files that differ."""
+
+    def files(root: Path) -> dict[str, bytes]:
+        found = {
+            path.relative_to(root.parent.parent).as_posix(): path.read_bytes()
+            for path in root.rglob("*")
+            if path.is_file()
+            and path.suffix not in (".py", ".pyc")
+            and "__pycache__" not in path.parts
+        }
+        for name in DEPENDENCY_FILES:
+            path = root.parent.parent / name
+            if path.is_file():
+                found[name] = path.read_bytes()
+        return found
+
+    base, head = files(base_root), files(head_root)
+    return sorted(k for k in set(base) | set(head) if base.get(k) != head.get(k))
+
+
 def select(base_root: Path, head_root: Path) -> dict[str, Any]:
-    base_graph = build_graph(base_root)
-    head_graph = build_graph(head_root)
-    changed = changed_nodes(base_graph, head_graph)
-    reached = reverse_closure(changed, (base_graph, head_graph))
+    graphs = (build_graph(base_root), build_graph(head_root))
+    changed = changed_nodes(*graphs)
     base_entries = ci_entries(base_root)
     head_entries = ci_entries(head_root)
-
-    def entry_reached(
-        name: str, graph: Mapping[str, _Node], entries: Mapping[str, Any]
-    ) -> bool:
-        if _entry_node(name) in reached:
-            return True
-        # An entry imported into validator_pipeline: match the defining node
-        # by name in any module (over-selection only costs scan time).
-        return any(node_key.endswith(f":{name}") for node_key in reached)
-
+    entries = sorted(set(base_entries["measurable"]) | set(head_entries["measurable"]))
+    entry_nodes = frozenset(_entry_node(name) for name in entries)
+    # A measured check is selected when the changed code is in its closure,
+    # or when only one side runs it.
     measurable = sorted(
         {
             name
-            for entries, graph in (
-                (base_entries, base_graph),
-                (head_entries, head_graph),
-            )
-            for name in entries["measurable"]
-            if entry_reached(name, graph, entries)
+            for name in entries
+            if forward_closure({_entry_node(name)}, graphs) & changed
         }
         | (set(head_entries["measurable"]) ^ set(base_entries["measurable"]))
     )
-    unmeasurable = sorted(
-        {
-            name
-            for entries, graph in (
-                (base_entries, base_graph),
-                (head_entries, head_graph),
-            )
-            for name in entries["unmeasurable"]
-            if entry_reached(name, graph, entries)
-        }
-        | (set(head_entries["unmeasurable"]) ^ set(base_entries["unmeasurable"]))
+    # Everything else that decides a waiver outcome: the CI method and its
+    # callers up to ``validate`` (other checks, post-filters, wrappers) and
+    # the waiver commands' outcome code. The measured checks are not entered,
+    # so a change counts here only when unmeasured code can reach it.
+    unmeasured = sorted(
+        key
+        for key in forward_closure(UNMEASURED_ROOTS, graphs, entry_nodes) & changed
+        if not key.endswith(":*")
     )
-    ci_node = f"{PIPELINE_MODULE}:{CI_CLASS}.{CI_METHOD}"
-    # Methods reached only because they call the CI method are not drift.
-    callers = reverse_closure({ci_node}, (base_graph, head_graph))
-    pipeline_other = sorted(
-        key.partition(":")[2]
-        for key in reached - callers
-        if key.startswith(f"{PIPELINE_MODULE}:{CI_CLASS}.")
-        and f"self.{key.partition(':')[2].split('.', 1)[1]}" not in unmeasurable
-    )
-    entry_list_changed = f"{PIPELINE_MODULE}:{CI_CLASS}.{CI_METHOD}" in changed
+    # The canonicalization code, without the pipeline it is fed from (that
+    # is the subject of the two lists above).
+    pipeline_nodes = frozenset(
+        key
+        for graph in graphs
+        for key in graph
+        if key.startswith(f"{PIPELINE_MODULE}:")
+    ) | {f"{PIPELINE_MODULE}:*"}
     fingerprint_code = sorted(
         key
-        for key in forward_closure(FINGERPRINT_SINKS, (base_graph, head_graph))
-        & changed
+        for key in forward_closure(FINGERPRINT_SINKS, graphs, pipeline_nodes) & changed
+        if not key.endswith(":*")
     )
+    file_changes = _file_changes(base_root, head_root)
+    entry_list_changed = f"{PIPELINE_MODULE}:{CI_CLASS}.{CI_METHOD}" in changed
     changed_display = sorted(k for k in changed if not k.endswith(":*"))
     run = bool(measurable)
     if run:
         reason = f"verifier change reaches {len(measurable)} measurable check(s)"
-    elif unmeasurable or pipeline_other or fingerprint_code or entry_list_changed:
-        reason = "verifier change reaches only code this job cannot measure (see below)"
+    elif unmeasured or fingerprint_code or file_changes:
+        reason = "the change reaches only code or files this job cannot measure"
     else:
-        reason = (
-            "no RuleSpec CI check or fingerprint code is reached by the changed code"
-        )
+        reason = "the changed code is not reachable from RuleSpec validation or the waiver fingerprint"
     return {
         "schema": SCHEMA,
         "run_scan": run,
         "reason": reason,
         "changed_definitions": changed_display,
         "measurable_checks": measurable,
-        "unmeasurable_checks": unmeasurable,
-        "unmeasured_pipeline_code": pipeline_other,
+        "unmeasured_reach": unmeasured,
         "ci_entry_list_changed": entry_list_changed,
         "fingerprint_code_reached": fingerprint_code,
+        "file_changes": file_changes,
         "base_measurable": base_entries["measurable"],
         "head_measurable": head_entries["measurable"],
     }
@@ -564,19 +625,35 @@ def _scan_init(
     import importlib
 
     pipeline = importlib.import_module(PIPELINE_MODULE)
-    loaded = {}
-    for name in checks:
-        function = getattr(pipeline, name, None)
-        if function is not None and name in signatures:
-            loaded[name] = (function, signatures[name])
     module_file = Path(pipeline.__file__).resolve()
     if not module_file.is_relative_to(Path(src).resolve()):
         raise SystemExit(f"{PIPELINE_MODULE} loaded from {module_file}, not from {src}")
-    _SCAN_STATE.update(root=Path(root), checks=loaded, module_file=str(module_file))
+    loaded = {}
+    for name in checks:
+        function = getattr(pipeline, name, None)
+        if not callable(function):
+            # A selected check that does not load would read as "no drift".
+            raise SystemExit(f"{PIPELINE_MODULE} has no callable {name}")
+        loaded[name] = (function, signatures[name])
+    # CI keeps only blocking issues for the waiver outcome; apply the same
+    # partition, from the tree under test, when the tree has one.
+    try:
+        partition = importlib.import_module(
+            "axiom_encode.checks"
+        ).partition_by_enforcement
+    except (ImportError, AttributeError):
+        partition = None
+    _SCAN_STATE.update(
+        root=Path(root),
+        checks=loaded,
+        module_file=str(module_file),
+        partition=partition,
+    )
 
 
 def _scan_one(rel: str) -> list[dict[str, Any]]:
     root: Path = _SCAN_STATE["root"]
+    partition = _SCAN_STATE["partition"]
     path = root / rel
     content = path.read_text(encoding="utf-8")
     values = {
@@ -589,9 +666,12 @@ def _scan_one(rel: str) -> list[dict[str, Any]]:
         args = [values[a] for a in signature["args"]]
         kwargs = {k: values[k] for k in signature["kwargs"]}
         try:
-            issues = [str(issue) for issue in function(*args, **kwargs)]
+            raw = list(function(*args, **kwargs))
+            if partition is not None:
+                raw = list(partition(raw)[0])
+            issues = [str(issue) for issue in raw]
         except Exception as exc:  # recorded as a finding of its own
-            issues = [f"<check raised {type(exc).__name__}>"]
+            issues = [f"<check raised {type(exc).__name__}: {str(exc)[:200]}>"]
         if issues:
             rows.append(
                 {
@@ -678,12 +758,20 @@ def declared_rule_names(text: str) -> set[str]:
     return names
 
 
-def finding_key(check: str, message: str, rules: set[str]) -> tuple[str, str]:
-    """(check, rule): the first backticked token that names a rule of the module."""
+def finding_key(check: str, message: str, rules: set[str]) -> tuple[str, str, str]:
+    """(check, rule, template) of one finding.
+
+    The rule is the first backticked token that names a rule of the module. A
+    finding that names no rule keeps its message template (backticked tokens
+    and numbers blanked), so two unrelated findings of one check never share a
+    key; a wording change of such a finding then counts as a changed finding
+    set, the strict reading.
+    """
     for token in BACKTICK_RE.findall(message):
         if token in rules:
-            return (check, token)
-    return (check, "")
+            return (check, token, "")
+    template = re.sub(r"\d+", "#", BACKTICK_RE.sub("`…`", " ".join(message.split())))
+    return (check, "", template)
 
 
 def load_waivers(ledger: Path | None) -> dict[str, str]:
@@ -699,34 +787,32 @@ def load_waivers(ledger: Path | None) -> dict[str, str]:
     return waivers
 
 
-def load_pending(pending: Path | None) -> set[str]:
+def load_pending(pending: Path | None) -> dict[str, str]:
+    """``modules.<path>.fingerprint`` of the pending fingerprint file."""
     if pending is None or not pending.is_file():
-        return set()
-    try:
-        document = json.loads(pending.read_text(encoding="utf-8"))
-    except ValueError:
-        return set()
-    found: set[str] = set()
-
-    def walk(value: Any) -> None:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if isinstance(key, str) and key.endswith((".yaml", ".yml")):
-                    found.add(key)
-                if key == "path" and isinstance(item, str):
-                    found.add(item)
-                walk(item)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-
-    walk(document)
-    return found
+        return {}
+    document = json.loads(pending.read_text(encoding="utf-8"))
+    modules = document.get("modules") if isinstance(document, dict) else None
+    if not isinstance(modules, dict):
+        raise SystemExit(f"{pending}: no 'modules' mapping")
+    return {
+        str(path): str(record.get("fingerprint", ""))
+        for path, record in modules.items()
+        if isinstance(record, dict)
+    }
 
 
 def _one_line(text: str) -> str:
     text = " ".join(text.split())
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 1] + "…"
+
+
+def _waiver_state(
+    rel: str, waivers: Mapping[str, str], pending: Mapping[str, str]
+) -> str:
+    if rel in waivers:
+        return "active"
+    return "pending only" if rel in pending else "none"
 
 
 def compare(
@@ -740,7 +826,7 @@ def compare(
     base_summary, base = _read_scan(base_scan)
     head_summary, head = _read_scan(head_scan)
     waivers = load_waivers(ledger)
-    pending_paths = load_pending(pending)
+    pending_records = load_pending(pending)
     gained: list[dict[str, Any]] = []
     lost: list[dict[str, Any]] = []
     cleared: list[dict[str, Any]] = []
@@ -749,11 +835,12 @@ def compare(
     for rel in sorted(set(base) | set(head)):
         before = base.get(rel, {})
         after = head.get(rel, {})
-        before_texts = Counter((c, t) for c, issues in before.items() for t in issues)
-        after_texts = Counter((c, t) for c, issues in after.items() for t in issues)
-        if before_texts == after_texts:
+        if before == after:
             continue
         changed_files += 1
+        state = _waiver_state(rel, waivers, pending_records)
+        before_texts = Counter((c, t) for c, issues in before.items() for t in issues)
+        after_texts = Counter((c, t) for c, issues in after.items() for t in issues)
         rules = declared_rule_names((root / rel).read_text(encoding="utf-8"))
         before_keys = Counter(
             finding_key(c, t, rules) for (c, t) in before_texts.elements()
@@ -763,7 +850,6 @@ def compare(
         )
         new_keys = after_keys - before_keys
         gone_keys = before_keys - after_keys
-        waived = rel in waivers
         for check, text in (after_texts - before_texts).elements():
             key = finding_key(check, text, rules)
             if new_keys[key] > 0:
@@ -774,8 +860,7 @@ def compare(
                         "check": check,
                         "rule": key[1],
                         "message": _one_line(text),
-                        "waived": waived,
-                        "pending": rel in pending_paths,
+                        "waiver": state,
                     }
                 )
         for check, text in (before_texts - after_texts).elements():
@@ -788,24 +873,30 @@ def compare(
                         "check": check,
                         "rule": key[1],
                         "message": _one_line(text),
-                        "waived": waived,
+                        "waiver": state,
                     }
                 )
         if before_texts and not after_texts:
-            cleared.append({"file": rel, "waived": waived})
-        if waived:
-            finding_set_changed = (after_keys - before_keys) or (
-                before_keys - after_keys
-            )
-            moved.append(
-                {
-                    "file": rel,
-                    "kind": "finding set changed"
-                    if finding_set_changed
-                    else "text only",
-                    "fingerprint": waivers[rel],
-                }
-            )
+            cleared.append({"file": rel, "waiver": state})
+        if after_keys != before_keys:
+            kind = "finding set changed"
+        elif after_texts != before_texts:
+            kind = "text only"
+        else:
+            # Same texts in another order. The outcome's ``error`` field is the
+            # validator's first issue, so this moves the fingerprint when a
+            # measured check emits that first issue.
+            kind = "text only (order)"
+        for record, fingerprints in (("ledger", waivers), ("pending", pending_records)):
+            if rel in fingerprints:
+                moved.append(
+                    {
+                        "file": rel,
+                        "record": record,
+                        "kind": kind,
+                        "fingerprint": fingerprints[rel],
+                    }
+                )
     counts = {
         "files_scanned": head_summary["files"],
         "jurisdictions": head_summary["jurisdictions"],
@@ -813,15 +904,24 @@ def compare(
         "files_with_any_change": changed_files,
         "findings_gained": len(gained),
         "files_gaining": len({g["file"] for g in gained}),
-        "findings_gained_unwaived": sum(1 for g in gained if not g["waived"]),
-        "files_gaining_unwaived": len({g["file"] for g in gained if not g["waived"]}),
+        "findings_gained_unwaived": sum(1 for g in gained if g["waiver"] != "active"),
+        "files_gaining_unwaived": len(
+            {g["file"] for g in gained if g["waiver"] != "active"}
+        ),
         "findings_lost": len(lost),
         "files_clearing_all_measured_findings": len(cleared),
-        "waiver_fingerprints_moved": len(moved),
+        "waiver_fingerprints_moved": sum(1 for m in moved if m["record"] == "ledger"),
         "moved_finding_set_changed": sum(
-            1 for m in moved if m["kind"] == "finding set changed"
+            1
+            for m in moved
+            if m["record"] == "ledger" and m["kind"] == "finding set changed"
         ),
-        "moved_text_only": sum(1 for m in moved if m["kind"] == "text only"),
+        "moved_text_only": sum(
+            1
+            for m in moved
+            if m["record"] == "ledger" and m["kind"].startswith("text only")
+        ),
+        "pending_fingerprints_moved": sum(1 for m in moved if m["record"] == "pending"),
         "scan_seconds_base": base_summary["seconds"],
         "scan_seconds_head": head_summary["seconds"],
     }
@@ -856,6 +956,8 @@ def render(
     out.append("")
     if not plan["run_scan"]:
         out.append(f"**Skipped:** {plan['reason']}.")
+    elif result is None:
+        out.append("**The scan did not finish.** See the job log; no drift result.")
     _not_measured(out, plan)
     if result is None:
         _changed(out, plan)
@@ -866,7 +968,7 @@ def render(
     out.append("|---|---|")
     for key in COUNT_ORDER:
         out.append(f"| {key.replace('_', ' ')} | {c[key]} |")
-    if not (result["gained"] or result["lost"] or result["moved"]):
+    if c["files_with_any_change"] == 0:
         out += ["", "**No drift** in the measured checks."]
     _table(
         out,
@@ -877,9 +979,7 @@ def render(
                 g["file"],
                 g["check"],
                 g["rule"] or "-",
-                "active"
-                if g["waived"]
-                else ("pending only" if g["pending"] else "**none**"),
+                g["waiver"] if g["waiver"] != "none" else "**none**",
                 g["message"],
             ]
             for g in result["gained"]
@@ -889,28 +989,25 @@ def render(
         out,
         "(b) Modules that lose every measured finding (a waiver here may go stale)",
         ["File", "Waiver"],
-        [[x["file"], "active" if x["waived"] else "none"] for x in result["cleared"]],
+        [[x["file"], x["waiver"]] for x in result["cleared"]],
     )
     _table(
         out,
         "(b') Findings lost",
         ["File", "Check", "Rule", "Waiver", "Message"],
         [
-            [
-                x["file"],
-                x["check"],
-                x["rule"] or "-",
-                "active" if x["waived"] else "none",
-                x["message"],
-            ]
+            [x["file"], x["check"], x["rule"] or "-", x["waiver"], x["message"]]
             for x in result["lost"]
         ],
     )
     _table(
         out,
-        "(c) Waiver fingerprints that move",
-        ["File", "Class", "Recorded fingerprint"],
-        [[m["file"], m["kind"], m["fingerprint"][:19] + "…"] for m in result["moved"]],
+        "(c) Waiver fingerprints that move (ledger and pending records)",
+        ["File", "Record", "Class", "Recorded fingerprint"],
+        [
+            [m["file"], m["record"], m["kind"], m["fingerprint"][:19] + "…"]
+            for m in result["moved"]
+        ],
     )
     _changed(out, plan)
     return "\n".join(out) + "\n"
@@ -922,16 +1019,13 @@ def _not_measured(out: list[str], plan: Mapping[str, Any]) -> None:
         f"Measured checks: {', '.join(f'`{c}`' for c in plan['measurable_checks']) or 'none'}.",
     ]
     notes = []
-    if plan["unmeasurable_checks"]:
+    if plan["unmeasured_reach"]:
+        shown = plan["unmeasured_reach"][:15]
+        more = len(plan["unmeasured_reach"]) - len(shown)
         notes.append(
-            "checks that need the engine, the corpus or pipeline state: "
-            + ", ".join(f"`{c}`" for c in plan["unmeasurable_checks"])
-        )
-    if plan["unmeasured_pipeline_code"]:
-        shown = plan["unmeasured_pipeline_code"][:15]
-        more = len(plan["unmeasured_pipeline_code"]) - len(shown)
-        notes.append(
-            "other pipeline code: "
+            "changed code that RuleSpec CI or the waiver commands can also reach "
+            "through code this job does not run (engine, corpus, other checks, "
+            "pipeline wrappers, companion tests): "
             + ", ".join(f"`{c}`" for c in shown)
             + (f" and {more} more" if more > 0 else "")
         )
@@ -941,6 +1035,11 @@ def _not_measured(out: list[str], plan: Mapping[str, Any]) -> None:
         notes.append(
             "**the waiver fingerprint code** (every waiver fingerprint can move): "
             + ", ".join(f"`{c}`" for c in plan["fingerprint_code_reached"])
+        )
+    if plan["file_changes"]:
+        notes.append(
+            "changed data or dependency files (both trees run with the head's "
+            "dependencies): " + ", ".join(f"`{c}`" for c in plan["file_changes"][:15])
         )
     if notes:
         out += ["", "**Not measured.** The change also reaches:"]
