@@ -136,7 +136,21 @@ def main():
             raise ValueError(
                 "live PR promotion checkout differs from exact reviewed head"
             )
-        admission.verify_reviewed_pr(selector)
+        # The preflight is the one process of a signing job that may wait for
+        # the reset of the anonymous rate limit: no signing step has started.
+        # It also waits when the budget left would not cover the later reads.
+        admission.verify_reviewed_pr(
+            selector,
+            may_wait_for_reset=True,
+            reserve_reads=admission.reads_after_preflight(
+                len(selector.unit_selectors())
+                if isinstance(selector, admission.BatchPromotionSelector)
+                else 1,
+                # The same parsed value the review-record switch step reads.
+                review_records=transaction.get("promotion_review_record_required")
+                is True,
+            ),
+        )
         with args.selector.open("x") as stream:
             json.dump(selector_payload, stream, sort_keys=True)
             stream.write("\n")
