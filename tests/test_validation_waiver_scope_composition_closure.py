@@ -22,13 +22,16 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode import validation_waiver_scope as scope
 from axiom_encode.validation_waiver_scope import (
     _ReadSets,
+    composer_index_work,
     composer_loads,
     select_validation_waiver_scope,
 )
@@ -352,10 +355,91 @@ def test_module_that_the_composer_refuses_at_the_head_selects_every_composition(
         (b"a: " + b"[" * 63 + b"]" * 63 + b"\n", True),
         (b"a: " + b"[" * 64 + b"]" * 64 + b"\n", False),
         (b"note: " + b"{a: " * 70 + b"1" + b"}" * 70 + b"\n", False),
+        # An alias repeats a value without its bytes: neither the size nor
+        # the composer's work is bounded by the file.
+        (b"a: &x 1\nb: *x\n", False),
+        (b"a: &x 1\n", False),
+        (b"rules: &r []\n", False),
     ],
 )
 def test_composer_load_predicate(text: bytes, loads: bool):
     assert composer_loads(text) is loads
+
+
+def _formula_file(identifiers: int, *, rules: int = 1, prefix: str = "v") -> str:
+    body = "".join(
+        f"- name: r{rule}\n  kind: derived\n  versions:\n  - formula: '"
+        + " + ".join(f"{prefix}{rule}_{index}" for index in range(identifiers))
+        + "'\n"
+        for rule in range(rules)
+    )
+    return "rules:\n" + body
+
+
+def test_composer_index_work_bounds_the_composers_quadratic_cost():
+    # One rule with k unique identifiers: the composer checks each against
+    # its list of the rule's identifiers and of the file's identifiers.
+    small = composer_index_work(yaml.safe_load(_formula_file(100)))
+    large = composer_index_work(yaml.safe_load(_formula_file(10_000)))
+
+    assert small >= 100 * 100
+    assert large >= 10_000 * 10_000
+    assert large > scope.COMPOSER_INDEX_WORK_LIMIT
+    assert composer_index_work({"rules": "text"}) == 0
+    assert composer_index_work({"pending": [1, 2]}) == 0
+
+
+def test_a_changed_file_with_heavy_formulas_selects_every_composition(
+    tmp_path: Path,
+):
+    # The file loads, but the composer's index of it would take long enough
+    # to reach the composer's timeout, which fails every composition.
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "oracle-coverage-pending.yaml"
+    (root / changed).write_text(_formula_file(10_100), encoding="utf-8")
+
+    heavy = _select(root, {changed}, base=lambda path: b"pending: []\n")
+    (root / changed).write_text(_formula_file(100), encoding="utf-8")
+    light = _select(root, {changed}, base=lambda path: b"pending: []\n")
+
+    assert heavy.scope == light.scope == "incremental"
+    assert set(heavy.paths) == {COMPOSITION, TARIFF}
+    assert heavy.reasons[TARIFF] == [
+        "composer index work of the changed files is over "
+        f"{scope.COMPOSER_INDEX_WORK_LIMIT}: {changed}"
+    ]
+    assert light.paths == ()
+
+
+def test_the_composer_bounds_hold_for_all_changed_files_together(
+    tmp_path: Path, monkeypatch
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    first, second = "tests/fixtures/one.yaml", "tests/fixtures/two.yaml"
+    (root / "tests/fixtures").mkdir(parents=True)
+    for changed in (first, second):
+        (root / changed).write_text(_formula_file(30), encoding="utf-8")
+    one = composer_index_work(yaml.safe_load(_formula_file(30)))
+    size = len(_formula_file(30).encode())
+
+    def select(changed):
+        return _select(root, changed, base=lambda path: b"pending: []\n")
+
+    monkeypatch.setattr(scope, "COMPOSER_INDEX_WORK_LIMIT", one + one // 2)
+    assert select({first}).paths == ()
+    by_work = select({first, second})
+    monkeypatch.setattr(scope, "COMPOSER_INDEX_WORK_LIMIT", 10**12)
+    monkeypatch.setattr(scope, "COMPOSER_FILE_BYTES_LIMIT", size + size // 2)
+    assert select({first}).paths == ()
+    by_bytes = select({first, second})
+
+    assert set(by_work.paths) == set(by_bytes.paths) == {COMPOSITION, TARIFF}
+    assert by_work.reasons[TARIFF][0].startswith("composer index work")
+    assert by_bytes.reasons[TARIFF][0].startswith(
+        f"composer loads changed files of over {size + size // 2} bytes in all"
+    )
 
 
 def test_unread_yaml_selects_a_composition_only_when_the_load_can_change(
@@ -935,6 +1019,36 @@ def test_real_composer_and_selector_agree_on_a_dense_file_at_the_size_limit(
     assert selection.reasons[waiver] == [
         f"composer cannot load changed file as a corpus file: {_LARGE}"
     ]
+
+
+def test_real_composer_indexes_a_file_at_the_work_bound_well_inside_its_timeout(
+    real_composer: Path, tmp_path: Path
+):
+    # The work bound must keep the composer far from its 300 s timeout. The
+    # file has the largest single-rule formula that the bound accepts.
+    identifiers = 100
+    while (
+        composer_index_work(yaml.safe_load(_formula_file(identifiers + 100)))
+        <= scope.COMPOSER_INDEX_WORK_LIMIT
+    ):
+        identifiers += 100
+    root = _composer_repository(tmp_path)
+    (root / _LARGE).write_bytes(b"entries: []\n")
+    started = time.monotonic()
+    before = _compose(real_composer, root)
+    baseline = time.monotonic() - started
+    (root / _LARGE).write_text(_formula_file(identifiers), encoding="utf-8")
+    assert (
+        composer_index_work(yaml.safe_load((root / _LARGE).read_text()))
+        <= scope.COMPOSER_INDEX_WORK_LIMIT
+    )
+
+    started = time.monotonic()
+    after = _compose(real_composer, root)
+    extra = time.monotonic() - started - baseline
+
+    assert after == before
+    assert extra < 30, extra
 
 
 def test_a_large_base_version_that_broke_the_load_selects_the_composition(

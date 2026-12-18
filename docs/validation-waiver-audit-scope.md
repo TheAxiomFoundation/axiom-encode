@@ -179,7 +179,9 @@ counts as its module.
 2. Validation reads the changed path: it is in the transitive closure of the
    waived module and its companion over imports and canonical targets. The
    closure keeps every candidate path of every target, present or absent, so a
-   target that is added or deleted is covered.
+   target that is added or deleted is covered. The modules below `<module>/`
+   are starts of that walk too: the child-fragment check reads the exported
+   rule names of every module that a child imports, wherever it is.
 3. Validation searches the changed module: the changed module is in the
    waiver's own jurisdiction or in an ancestor jurisdiction, and one of these
    holds (see "Search rule"):
@@ -501,10 +503,21 @@ module's own read set:
    and their imports.
 
 So a file that no ProgramSpec scope reaches can change a composition's result
-in one way only: by changing whether the composer's load succeeds. Rule 4
-covers steps 1 and 3 and what the composer reads after its load. Rule 5 covers
-the load. The selector's `composer_loads` mirrors the load and refuses more
-than the composer does. It needs the file's base version too: a file that the
+in one way only: by changing whether the composer's load succeeds, or whether
+the composer finishes before its 300 s timeout. Rule 4 covers steps 1 and 3
+and what the composer reads after its load. Rule 5 covers the load. The
+selector's `composer_loads` mirrors the load and refuses more than the
+composer does; it also refuses any anchor or alias, which repeats a value
+without its bytes.
+
+The composer's corpus index walks the formulas of every rule of every file it
+loads, with a cost that grows with the product of a file's identifier
+occurrences and its unique identifiers. A file that loads can still take the
+composer past its timeout. The selector computes an upper bound of that work
+(`composer_index_work`) and of the bytes over all changed composer files of a
+change set. Over 200,000,000 units of work (the largest real file needs about
+190,000; the pinned composer takes about 1.5 to 3.5 ns for each unit) or over
+16 MiB in all, every composition is selected. It needs the file's base version too: a file that the
 composer refused at the base made every composition fail there, and repairing
 it changes every composition's result. `programs/**` and the composer
 executable are not classified: a change of either forces the full audit.
@@ -526,6 +539,8 @@ with one program:
   that the program uses, and a module with the name of the program's output;
 - each kind of file that the composer refuses fails the program, and
   `composer_loads` refuses each one;
+- a file with the largest single-rule formula that the work bound accepts
+  composes the same program, less than 30 s slower;
 - for each case, a change of the composer's result is a selected waiver.
 
 Known-bad cases, each of which must select: a changed scope target, a module
