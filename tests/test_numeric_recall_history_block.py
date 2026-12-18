@@ -132,9 +132,9 @@ RELEASED = [
     ),
     pytest.param(
         f"{RULE_TEXT} {MARKER} {ADOPTION} {SEE} "
-        "Text formerly codified at 99:9-1.7 was replaced. The rules on hearings "
-        "were deleted.",
-        [ADOPTION, SEE, "99:9-1.7"],
+        "Text formerly codified at 98:76-1.7, deleted and replaced. The rules "
+        "on hearings were deleted.",
+        [ADOPTION, SEE, "98:76-1.7"],
         [15.0],
         id="sentences-that-name-a-section-or-hold-no-digit",
     ),
@@ -246,6 +246,113 @@ def test_note_that_does_not_parse_as_an_adoption_keeps_its_numbers():
     for profile in PROFILES:
         on_view, on_typed = _readings(source, RULE_UNIT, profile)
         assert on_view == [15.0, 45.0] and on_typed == {15.0, 45.0}
+
+
+# Review round 1. (the sentence after the notes, the released spans, the values
+# that stay demanded). A designator must end its clause; a number that a word
+# follows is a quantity. A note with a tail that is no note form is no note.
+QUANTITIES = [
+    pytest.param(
+        "Amended the rate, which was originally 12.5 percent, to 15 percent.",
+        [ADOPTION, SEE],
+        [12.5, 0.125],
+        id="was-originally-a-rate",
+    ),
+    pytest.param(
+        "Amended the multiplier, recodified to 1.5 times the limit.",
+        [ADOPTION, SEE],
+        [1.5],
+        id="recodified-to-a-multiplier",
+    ),
+    pytest.param(
+        "Added income of (b)5 dollars.",
+        [ADOPTION, SEE],
+        [5.0],
+        id="paragraph-letter-before-an-amount",
+    ),
+    pytest.param(
+        "Deleted office hours 10:30-4.30 daily.",
+        [ADOPTION, SEE],
+        [4.3],
+        id="time-range-in-the-form-of-a-section-code",
+    ),
+    pytest.param(
+        "Amended by R.1989 d.121, effective when the fee reaches $500.",
+        [ADOPTION, SEE],
+        [500.0],
+        id="adoption-note-with-a-tail-that-is-no-date",
+    ),
+    pytest.param(
+        "Amended by R.1989 d.121, effective February 21, 1989 for a fee of $500.",
+        [ADOPTION, SEE],
+        [500.0],
+        id="adoption-note-that-goes-on-after-the-date",
+    ),
+    pytest.param(
+        "Substituted (a)2 units for (a)12 units.",
+        [ADOPTION, SEE],
+        [2.0, 12.0],
+        id="paragraph-form-before-a-word",
+    ),
+]
+
+
+@pytest.mark.parametrize(("sentence", "spans", "demanded"), QUANTITIES)
+def test_quantity_in_an_editorial_note_keeps_its_demand(sentence, spans, demanded):
+    source = f"{RULE_TEXT} {MARKER} {ADOPTION} {SEE} {sentence}"
+    assert _block_spans(source, RULE_UNIT) == spans
+    for profile in PROFILES:
+        view, typed = _readings(source, RULE_UNIT, profile)
+        # Every value that the sentence demands with no History block before it.
+        alone_view, alone_typed = _readings(
+            f"{RULE_TEXT} {sentence}", RULE_UNIT, profile
+        )
+        assert set(alone_view) <= set(view) and alone_typed <= typed, (profile, view)
+        assert set(demanded) & set(view), (profile, view)
+
+
+# Review round 1: a sentence of this kind voids the whole block.
+VOIDING = [
+    pytest.param(
+        "See: 30 N.J.R. 100(a) and the resource limit of $3,000.",
+        id="see-note-with-a-tail",
+    ),
+    pytest.param(
+        "See: 30 N.J.R. 100(a), 31 N.J.R. 200(b), and $3,000.",
+        id="see-note-with-an-amount-in-its-list",
+    ),
+    pytest.param("Staffing at 1:20-25 is kept.", id="ratio-and-range"),
+    pytest.param(
+        "The limit under 98:76-1.7 is 3 vehicles.",
+        id="section-name-and-a-quantity",
+    ),
+    pytest.param("The household has 2 months to respond", id="unterminated-tail"),
+]
+
+
+@pytest.mark.parametrize("sentence", VOIDING)
+def test_sentence_that_is_no_note_voids_the_block(switched_off, sentence):
+    source = f"{RULE_TEXT} {MARKER} {ADOPTION} {SEE} {sentence}"
+    assert _block_spans(source, RULE_UNIT) == []
+    for profile in PROFILES:
+        assert _readings(source, RULE_UNIT, profile) == switched_off(
+            source, RULE_UNIT, profile
+        )
+
+
+def test_text_before_the_marker_is_not_read(switched_off):
+    """A note form before the marker, and a lower-case marker, release nothing."""
+
+    before = f"{ADOPTION} {RULE_TEXT} {MARKER} {SEE}"
+    assert _block_spans(before, RULE_UNIT) == [SEE]
+    lower = f"{RULE_TEXT} history HISTORY: {ADOPTION} {SEE}"
+    assert _block_spans(lower, RULE_UNIT) == []
+    two = f"{RULE_TEXT} HISTORY: {ADOPTION} {MARKER} {SEE}"
+    assert _block_spans(two, RULE_UNIT) == []
+    no_note = f"{RULE_TEXT} {MARKER} Rewrote (a)2. Former N.J.A.C. 99:9-1.6, repealed."
+    assert _block_spans(no_note, RULE_UNIT) == []
+    opens_with_prose = f"Rewrote (a)2. {ADOPTION} {SEE}"
+    assert _block_spans(opens_with_prose, RULE_UNIT) == []
 
 
 def test_discharge_records_name_the_rule_and_the_note():

@@ -27,9 +27,15 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     characters between two labels. The run needs an opening proof (see
     ``_inline_run_is_proven``): label 1 directly follows the colon of a
     lead-in clause, the revision stamp of a section heading or the end of a
-    sentence, or the unit is a page whose first label continues a run from
-    the page before. A number directly after a word is never a label, and a
-    run with a gap is not a run.
+    sentence, or the unit is a page whose first ``N.`` token (label or not)
+    opens a run that continues from the page before. A number directly after
+    a word is never a label, and a run with a gap is not a run. A run whose
+    numbers count or key its items is refused by two structural tests: number
+    agreement (``1. Violation ... 2. Violations``) and one template (items
+    that are the same text when digits are masked). The refusal word lists
+    (quantity words after a label or at the end of a lead-in, abbreviations
+    before a number) only tighten; no release rests on them, and they are no
+    proof that every quantity is caught.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -400,15 +406,14 @@ class _InlineLabel:
     # The item starts with a capital letter and not with a unit of quantity
     # (`30. Days`).
     item: bool
-    # The first word of the item, lower case, without a plural `s`.
-    stem: str
-    # A count noun or `per ...` after the label (`2. Adults`).
-    count_word: bool
+    # The first word of the item, lower case.
+    word: str
+    # The first sentence of the item, with every digit group masked.
+    template: str
 
 
 def _inline_labels(text: str) -> list[_InlineLabel]:
     from axiom_encode.harness.source_completeness import (
-        _MORE_VALUE_AFTER,
         _US_LOCATOR_QUANTITY_WORD,
         _US_MANUAL_ABBREVIATION_BEFORE,
         _US_MANUAL_QUANTITY_WORD,
@@ -437,7 +442,7 @@ def _inline_labels(text: str) -> list[_InlineLabel]:
             ) or _INLINE_LEAD_NAMES_QUANTITY.search(final_words):
                 continue
         word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
-        stem = word.group(1).lower() if word else ""
+        sentence = re.match(r"[^\n]*?[.!?;:](?=[ \t\n]|\Z)|[^\n]*", text[match.end() :])
         found.append(
             _InlineLabel(
                 int(match["n"]),
@@ -447,15 +452,50 @@ def _inline_labels(text: str) -> list[_InlineLabel]:
                 item["first"].isupper()
                 and re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :])
                 is None,
-                stem[:-1] if stem.endswith("s") else stem,
-                _MORE_VALUE_AFTER.match(text, match.end()) is not None,
+                word.group(1).lower() if word else "",
+                re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
             )
         )
     return found
 
 
+def _plural_of(word: str) -> set[str]:
+    forms = {word + "s", word + "es"}
+    if word.endswith("y"):
+        forms.add(word[:-1] + "ies")
+    return forms
+
+
+def _inline_run_counts_its_items(run: Sequence[_InlineLabel]) -> bool:
+    """The numbers of the run are quantities of its items, not ordinals.
+
+    Two structural tests, with no list of nouns:
+
+    - Number agreement: the first word of the item is in the singular at 1
+      and the same word in the plural at every higher number (`1. Violation
+      ... 2. Violations ... 3. Violations`). The number then counts that
+      word. A run that starts above 1 with the same plural word at every
+      member is read the same way.
+    - One template: the first sentences of all items are the same text when
+      every digit group is masked (`1. Bedroom units are capped at $500. 2.
+      Bedroom units are capped at $700.`). The number is then the key of a
+      schedule, and the items differ only in their values.
+    """
+
+    if len(run) < 2:
+        return False
+    if len({label.template for label in run}) == 1:
+        return True
+    words = [label.word for label in run]
+    if not all(words):
+        return False
+    if run[0].value == 1:
+        return len(set(words[1:])) == 1 and words[1] in _plural_of(words[0])
+    return len(set(words)) == 1 and words[0].endswith("s")
+
+
 def _inline_run_is_proven(
-    run: Sequence[_InlineLabel], *, first_label: bool, page_unit: bool
+    run: Sequence[_InlineLabel], *, first_token: bool, page_unit: bool
 ) -> bool:
     """The opening proof and the size of a run of labels in list positions.
 
@@ -466,25 +506,21 @@ def _inline_run_is_proven(
     - Sentence run: label 1 follows the end of a sentence. Three members
       prove it.
     - Continued run: the unit is a page, the run starts above 1 and its first
-      label is the first label of the page (the list opened on the page
-      before). Three members prove it.
+      label is the first `N.` token of the page, in a list position or not
+      (the list opened on the page before). Three members prove it.
 
     Every later member follows the end of a sentence or an item separator, or
-    opens a line. A series of one count noun (`1. Adult 2. Adults`) counts,
-    it numbers no items.
+    opens a line. A run whose numbers count or key its items is no list (see
+    `_inline_run_counts_its_items`).
     """
 
     if not run or any(label.position in {"lead", "stamp"} for label in run[1:]):
         return False
     first = run[0]
-    if (
-        len(run) > 1
-        and len({label.stem for label in run}) == 1
-        and all(label.count_word for label in run[1:])
-    ):
+    if _inline_run_counts_its_items(run):
         return False
     if first.value != 1:
-        return page_unit and first_label and len(run) >= 3
+        return page_unit and first_token and len(run) >= 3
     if first.position == "lead":
         return len(run) >= 2
     return first.position in {"stamp", "stop"} and len(run) >= 3
@@ -494,6 +530,9 @@ def inline_list_ordinal_discharges(
     text: str, *, corpus_citation_path: str
 ) -> tuple[StructuralLabelDischarge, ...]:
     labels = _inline_labels(text)
+    # The first `N.` token of the unit at all, whether or not it is a label in
+    # a list position (`Households of size 1. Receive ...`).
+    first_token = _LIST_FORMS["dot"].search(text)
     page_unit = (
         _PAGE_UNIT.fullmatch(corpus_citation_path.strip("/").rsplit("/", 1)[-1])
         is not None
@@ -522,7 +561,10 @@ def inline_list_ordinal_discharges(
                 items += 1
             for size in range(items, 0, -1):
                 if _inline_run_is_proven(
-                    run[:size], first_label=index == 0, page_unit=page_unit
+                    run[:size],
+                    first_token=first_token is not None
+                    and first_token.span() == run[0].label,
+                    page_unit=page_unit,
                 ):
                     found.extend(
                         StructuralLabelDischarge(
@@ -617,8 +659,10 @@ _NJ_ADOPTION = r"R\.(?:19|20)\d{2}[ \t]+d\.[ \t]?\d{1,4}"
 _NJ_CODE = r"\d{1,2}:\d{1,3}[A-Z]?(?:-\d{1,3}(?:\.\d{1,3})?)?(?:\([a-z0-9]{1,3}\))*"
 _NJ_CODE_CITE = rf"N\.J\.A\.C\.[ \t]+{_NJ_CODE}"
 # A section of the code named in full without the code's name: `10:87-11.27`.
+# The title and the chapter have two digits or more (`10:87-`), so a ratio or a
+# time range (`1:20-25`) is no section code.
 _NJ_SECTION_CODE = (
-    r"(?<![\w:.\-])\d{1,2}:\d{1,3}[A-Z]?-\d{1,3}[A-Z]?(?:\.\d{1,3})?"
+    r"(?<![\w:.\-])\d{2}:\d{2,3}[A-Z]?-\d{1,3}[A-Z]?(?:\.\d{1,3})?"
     r"(?:\([a-z0-9]{1,3}\))*(?![\w:]|[.\-]\d)"
 )
 _NJ_SHORT_CODE = r"\d{1,2}\.\d{1,3}(?:\([a-z0-9]{1,3}\))*"
@@ -671,12 +715,17 @@ _NJ_EDITORIAL_NOTE = re.compile(
     r"|The[ \t]+[Aa]mendments?[ \t]+(?:is|are|was|were)[ \t]+pursuant[ \t]+to\b"
 )
 _NJ_SENTENCE_END = re.compile(r"\.[\"”)]?(?=[ \t\r\n]+[A-Z(\"“]|[ \t\r\n]*\Z)")
-# The code designators of an editorial note.
+# The code designators of an editorial note. A designator with no `N.J.A.C.`
+# before it must end its clause: `.`, `,`, `;` or `)` follows it directly. A
+# number that a word follows (`originally 12.5 percent`, `(b)5 dollars`,
+# `recodified to 1.5 times`) is a quantity and keeps its demand.
+_NJ_CLAUSE_END = r"(?=[.,;)])"
 _NJ_DESIGNATOR = re.compile(
-    rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}|(?<=Former[ \t]){_NJ_CODE}"
+    rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}{_NJ_CLAUSE_END}"
+    rf"|(?<=Former[ \t]){_NJ_CODE}{_NJ_CLAUSE_END}"
     rf"|(?:(?<=[Rr]ecodified[ \t]from[ \t])|(?<=[Rr]ecodified[ \t]to[ \t])"
-    rf"|(?<=was[ \t]originally[ \t])){_NJ_SHORT_CODE}"
-    r"|\([a-z]\)[1-9]\d?(?!\d)"
+    rf"|(?<=was[ \t]originally[ \t])){_NJ_SHORT_CODE}{_NJ_CLAUSE_END}"
+    rf"|\([a-z]\)[1-9]\d?(?!\d){_NJ_CLAUSE_END}"
     # A public law number, and the year of the act that it follows.
     r"|P\.L\.[ \t]+\d{2,3}-\d{1,3}(?!\d)"
     r"|(?<=[ \t]of[ \t])(?:19|20)\d{2}(?=[ \t]+\(P\.L\.[ \t]+\d)"
