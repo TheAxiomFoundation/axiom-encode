@@ -663,10 +663,10 @@ class _ReadSets:
     def child_modules(self, module: Path) -> list[Path]:
         """Return the modules below ``<module>/`` that validation parses.
 
-        The child-fragment check parses each of them and resolves its imports
-        to read the exported rule names of every module that a child imports,
-        wherever that module is. So a child's imports are inputs of the
-        waived module. The walk from a child follows its whole closure, which
+        The child-fragment check parses each of them and reads the exported
+        rule names of every module that a child imports (it drops the
+        import's prefix, see ``import_candidates``). So a child's imports are
+        inputs of the waived module. The walk from a child follows its whole closure, which
         is more than the one hop the check reads.
         """
         child_root = module.with_suffix("")
@@ -841,8 +841,9 @@ class _ReadSets:
     ) -> tuple[Path, ...]:
         """Return the import resolver's ordered candidates, present or not.
 
-        A jurisdiction-prefixed import routes only through candidate content
-        roots, which this reader resolves once per jurisdiction. An unprefixed
+        A jurisdiction-prefixed import routes through candidate content roots,
+        which this reader resolves once per jurisdiction, and also through the
+        unprefixed candidates that the static checks read. An unprefixed
         import depends on the importing file, so it keeps the validator's own
         candidate function.
         """
@@ -871,13 +872,29 @@ class _ReadSets:
             or normalized_path.parts[0] not in RULESPEC_ATOMIC_MODULE_ROOTS
         ):
             return ()
+        # Some static checks (the child-fragment check, transitive import
+        # cover) drop the prefix and resolve the path as an unprefixed import
+        # of the importing file. Keep those candidates too.
+        unprefixed = tuple(
+            _rulespec_import_file_candidates_static(
+                normalized,
+                rules_file=rules_file,
+                policy_repo_path=resolution_root,
+                rulespec_dependency_roots=self.dependency_roots,
+            )
+        )
         target_ref = _parse_rulespec_target(imported)
         if target_ref is None:
             return ()
-        return self.target_candidates(
+        routed = self.target_candidates(
             (target_ref.repo_name, target_ref.prefix, target_ref.relative_path),
             resolution_root,
         )
+        if not routed:
+            # No checkout holds the jurisdiction: the import stays
+            # unclassifiable, and its waiver is audited on every run.
+            return ()
+        return tuple(dict.fromkeys((*routed, *unprefixed)))
 
     def node(self, current: Path, content_root: Path) -> _Node:
         """Return one existing file's direct dependencies for one caller root."""

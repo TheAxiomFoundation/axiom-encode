@@ -181,7 +181,9 @@ counts as its module.
    closure keeps every candidate path of every target, present or absent, so a
    target that is added or deleted is covered. The modules below `<module>/`
    are starts of that walk too: the child-fragment check reads the exported
-   rule names of every module that a child imports, wherever it is.
+   rule names of every module that a child imports. Some static checks drop
+   a jurisdiction prefix and resolve the path as an unprefixed import, so
+   the walk keeps those candidates for a prefixed import as well.
 3. Validation searches the changed module: the changed module is in the
    waiver's own jurisdiction or in an ancestor jurisdiction. The validator's
    placement check indexes every module of those jurisdictions.

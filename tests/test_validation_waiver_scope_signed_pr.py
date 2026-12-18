@@ -19,10 +19,12 @@ from axiom_encode import cli
 from axiom_encode import validation_waiver_scope as scope
 from axiom_encode.harness.validator_pipeline import (
     _extract_import_items_from_content,
+    _normalize_rulespec_import_path_static,
     _parse_rulespec_target,
     _resolve_rulespec_import_file_static,
     _resolve_rulespec_target_file,
     _rulespec_import_file_candidates_static,
+    _rulespec_import_prefix_static,
     _rulespec_resolution_cache_scope,
     _rulespec_target_file_candidates,
     _safe_load_unique_keys,
@@ -619,23 +621,29 @@ def _resolver_closure(reader: _ReadSets, module: Path, content_root: Path) -> se
         if isinstance(declared, list):
             imports.extend(item for item in declared if isinstance(item, str))
         for imported in dict.fromkeys(imports):
-            for resolution_root in resolution_roots:
-                dependencies.update(
-                    _rulespec_import_file_candidates_static(
-                        imported,
+            # Static checks such as the child-fragment check drop the prefix
+            # and resolve the path as an unprefixed import.
+            spellings = [imported]
+            if _rulespec_import_prefix_static(imported):
+                spellings.append(_normalize_rulespec_import_path_static(imported))
+            for spelling in spellings:
+                for resolution_root in resolution_roots:
+                    dependencies.update(
+                        _rulespec_import_file_candidates_static(
+                            spelling,
+                            rules_file=current,
+                            policy_repo_path=resolution_root,
+                            rulespec_dependency_roots=roots,
+                        )
+                    )
+                    target = _resolve_rulespec_import_file_static(
+                        spelling,
                         rules_file=current,
                         policy_repo_path=resolution_root,
                         rulespec_dependency_roots=roots,
                     )
-                )
-                target = _resolve_rulespec_import_file_static(
-                    imported,
-                    rules_file=current,
-                    policy_repo_path=resolution_root,
-                    rulespec_dependency_roots=roots,
-                )
-                if target is not None:
-                    pending.append(target)
+                    if target is not None:
+                        pending.append(target)
         for value in scope._yaml_strings(payload):
             target_ref = _parse_rulespec_target(value)
             if target_ref is None:
@@ -715,12 +723,30 @@ def test_import_candidates_equal_the_validator_resolver_candidates(
     with _rulespec_routing_cache_scope(), _rulespec_resolution_cache_scope():
         reader = _ReadSets(root, ())
         for resolution_root in (root / "us-ca", root / "us", root / "us-ny"):
-            expected = tuple(
+            # The resolver's candidates, then those of the same path without
+            # its prefix, which static checks such as the child-fragment
+            # check read.
+            routed = tuple(
                 _rulespec_import_file_candidates_static(
                     imported,
                     rules_file=rules_file,
                     policy_repo_path=resolution_root,
                     rulespec_dependency_roots=(),
+                )
+            )
+            spellings = [imported]
+            if routed and _rulespec_import_prefix_static(imported):
+                spellings.append(_normalize_rulespec_import_path_static(imported))
+            expected = tuple(
+                dict.fromkeys(
+                    candidate
+                    for spelling in spellings
+                    for candidate in _rulespec_import_file_candidates_static(
+                        spelling,
+                        rules_file=rules_file,
+                        policy_repo_path=resolution_root,
+                        rulespec_dependency_roots=(),
+                    )
                 )
             )
             actual = reader.import_candidates(
@@ -1035,7 +1061,15 @@ def test_absent_candidate_is_a_dependency_with_a_name_key(tmp_path: Path):
     assert absent in node.dependencies
     assert node.targets == ()
     assert ("name", os.path.abspath(absent).casefold()) in keys
-    assert keys == frozenset({("name", os.path.abspath(absent).casefold())})
+    # The same path without its prefix, as static checks resolve it: beside
+    # the jurisdiction root and beside the importing file.
+    unprefixed = {
+        root / "us-ca/statutes/gone.yaml",
+        root / "us-ca/statutes/statutes/gone.yaml",
+    }
+    assert keys == frozenset(
+        ("name", os.path.abspath(path).casefold()) for path in {absent, *unprefixed}
+    )
 
 
 def test_target_in_a_dependency_checkout_is_read_from_that_checkout(tmp_path: Path):
