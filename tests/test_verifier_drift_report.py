@@ -157,7 +157,9 @@ def test_a_method_used_through_an_instance_is_followed(tmp_path):
 
 def test_an_import_inside_a_try_block_is_followed(tmp_path):
     plan = _select(tmp_path, {"harness/optional.py": ('"on"', '""')})
-    assert plan["measurable_checks"] == ["find_scope_issues"]
+    # The try block is a module-level statement of the pipeline module, so
+    # every check of that module reaches it (over-selection, the strict side).
+    assert "find_scope_issues" in plan["measurable_checks"]
 
 
 def test_a_comment_or_format_change_skips_with_a_reason(tmp_path):
@@ -463,3 +465,120 @@ def test_the_report_states_its_inputs_and_the_report_only_rule(tmp_path):
     assert "**Skipped:**" in rendered
     unfinished = drift.render({**plan, "run_scan": True}, None, {})
     assert "The scan did not finish" in unfinished
+
+
+# --- review round 2 ---------------------------------------------------------
+
+
+def test_a_function_wired_by_a_module_level_call_is_followed(tmp_path):
+    edits = {
+        "harness/helpers.py": (
+            "class Formatter:",
+            "def _hook(text):\n    return text\n\n\n"
+            "HOOKS = []\nHOOKS.append(_hook)\n\n\nclass Formatter:",
+        )
+    }
+    base = _package(tmp_path, "base", edits)
+    head = _package(
+        tmp_path,
+        "head",
+        {
+            "harness/helpers.py": (
+                edits["harness/helpers.py"][0],
+                edits["harness/helpers.py"][1].replace(
+                    "return text\n", "return text + '!'\n", 1
+                ),
+            )
+        },
+    )
+    plan = drift.select(base, head)
+    assert plan["changed_definitions"] == ["axiom_encode.harness.helpers:_hook"]
+    assert plan["run_scan"] is True
+
+
+def test_a_check_that_reads_the_corpus_binding_is_not_measured(tmp_path):
+    binding = "_AUTHORITATIVE_CORPUS_RELEASE = None\n\n\ndef find_scope_issues(content):\n    _AUTHORITATIVE_CORPUS_RELEASE\n"
+    edits = {PIPE: ("def find_scope_issues(content):\n", binding)}
+    base = _package(tmp_path, "base", edits)
+    head = _package(
+        tmp_path, "head", {PIPE: (edits[PIPE][0], binding.replace("None", "0"))}
+    )
+    plan = drift.select(base, head)
+    assert plan["measurable_checks"] == []
+    assert plan["unmeasured_checks"] == ["find_scope_issues"]
+
+
+def test_a_check_measurable_on_one_side_only_is_not_measured(tmp_path):
+    plan = _select(
+        tmp_path,
+        {
+            PIPE: (
+                "issues.extend(find_scope_issues(content))",
+                "issues.extend(find_scope_issues(content, self.source_text))",
+            )
+        },
+    )
+    assert "find_scope_issues" not in plan["measurable_checks"]
+    assert "find_scope_issues" in plan["unmeasured_checks"]
+
+
+def test_a_raising_check_is_counted_and_never_reads_as_no_drift(tmp_path):
+    root = _rulespec(tmp_path)
+    rel = "us-ma/regulations/b.yaml"
+    mark = f"{drift.UNMEASURED_MARK} raised ValueError: x>"
+    base = _scan_file(
+        tmp_path / "b.jsonl", [{"file": rel, "check": "c", "issues": [mark]}]
+    )
+    head = _scan_file(
+        tmp_path / "h.jsonl", [{"file": rel, "check": "c", "issues": [mark]}]
+    )
+    result = drift.compare(base, head, root, {"measurable_checks": ["c"]}, None, None)
+    assert result["counts"]["module_checks_not_measured"] == 1
+    rendered = drift.render({**_select(tmp_path, {}), "run_scan": True}, result, {})
+    assert "**No drift**" not in rendered
+    assert "Not measured on 1 module" in rendered
+
+
+def test_a_replaced_typed_finding_on_one_rule_is_not_text_only(tmp_path):
+    root = _rulespec(tmp_path)
+    rel = "us-ma/regulations/b.yaml"
+    base = _scan_file(
+        tmp_path / "b.jsonl",
+        [
+            {
+                "file": rel,
+                "check": "c",
+                "issues": ["`rule_a` is on Person"],
+                "typed": ["scope:a"],
+            }
+        ],
+    )
+    head = _scan_file(
+        tmp_path / "h.jsonl",
+        [
+            {
+                "file": rel,
+                "check": "c",
+                "issues": ["`rule_a` has no test"],
+                "typed": ["tests:b"],
+            }
+        ],
+    )
+    result = drift.compare(
+        base,
+        head,
+        root,
+        {"measurable_checks": ["c"]},
+        root / "known-validation-gaps.yaml",
+        None,
+    )
+    assert [m["kind"] for m in result["moved"]] == ["finding set changed"]
+
+
+def test_the_scan_refuses_a_checkout_not_named_like_the_country_repo(tmp_path):
+    root = _rulespec(tmp_path)
+    other = root.rename(tmp_path / "rulespec-us-copy")
+    plan = _select(tmp_path, {"harness/helpers.py": ('"zzz"', '"yyy"')})
+    completed, _ = _run_scan(tmp_path, "head", tmp_path / "head" / "src", plan, other)
+    assert completed.returncode != 0
+    assert "rulespec-<country>" in completed.stderr

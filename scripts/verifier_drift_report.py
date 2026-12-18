@@ -39,6 +39,7 @@ import ast
 import json
 import os
 import re
+import signal
 import sys
 import time
 from collections import Counter
@@ -74,10 +75,20 @@ UNMEASURED_ROOTS = (
     "axiom_encode.cli:_validation_waiver_validate_outcome",
 )
 DEPENDENCY_FILES = ("uv.lock", "pyproject.toml")
+# Context set up only by a full validate; a check that reads it is unmeasured.
+CONTEXT_BINDINGS = (
+    "_AUTHORITATIVE_CORPUS_RELEASE",
+    "_AUTHORITATIVE_RULESPEC_DEPENDENCY_ROOTS",
+)
 JURISDICTION_RE = re.compile(r"^[a-z]{2}(-[a-z0-9-]+)*$")
 CONTENT_DIRS = ("statutes", "regulations", "policies", "legislation")
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 MESSAGE_LIMIT = 220
+# Per check and module. A check that raises or overruns is not measured on that
+# module; the summary counts such modules and never prints "No drift" then.
+CHECK_SECONDS = 20
+UNMEASURED_MARK = "<check not measured:"
+ROOT_NAME_RE = re.compile(r"^rulespec-[a-z]{2}$")
 COUNT_ORDER = (
     "files_scanned",
     "jurisdictions",
@@ -93,6 +104,7 @@ COUNT_ORDER = (
     "moved_finding_set_changed",
     "moved_text_only",
     "pending_fingerprints_moved",
+    "module_checks_not_measured",
     "scan_seconds_base",
     "scan_seconds_head",
 )
@@ -179,6 +191,8 @@ def _assigned_names(statement: ast.stmt) -> list[str]:
         targets = list(statement.targets)
     elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
         targets = [statement.target]
+    elif isinstance(statement, getattr(ast, "TypeAlias", ())):
+        targets = [statement.name]
     names: list[str] = []
     for target in targets:
         for node in ast.walk(target):
@@ -382,6 +396,19 @@ def changed_nodes(base: Mapping[str, _Node], head: Mapping[str, _Node]) -> set[s
     return changed
 
 
+_MODULE_INDEX: dict[int, dict[str, list[str]]] = {}
+
+
+def _nodes_by_module(graph: Mapping[str, _Node]) -> dict[str, list[str]]:
+    index = _MODULE_INDEX.get(id(graph))
+    if index is None:
+        index = {}
+        for key in graph:
+            index.setdefault(key.partition(":")[0], []).append(key)
+        _MODULE_INDEX[id(graph)] = index
+    return index
+
+
 def forward_closure(
     seeds: Iterable[str],
     graphs: Iterable[Mapping[str, _Node]],
@@ -389,23 +416,35 @@ def forward_closure(
 ) -> set[str]:
     """Everything ``seeds`` can use; a node in ``stops`` is not entered."""
     graphs = list(graphs)
+    indexes = [_nodes_by_module(graph) for graph in graphs]
     reached: set[str] = set()
+    entered_modules: set[str] = set()
     stack = list(seeds)
     while stack:
         key = stack.pop()
         if key in reached or key in stops:
             continue
         reached.add(key)
+        module, _, name = key.partition(":")
+        first = module not in entered_modules
+        members = (
+            [k for index in indexes for k in index.get(module, ())]
+            if first or name == "*"
+            else []
+        )
+        # A module-level call (a registration, a constructor hook) is used by
+        # whoever uses its module; nothing refers to it by name.
+        if first:
+            entered_modules.add(module)
+            stack.extend(
+                k for k in members if k.partition(":")[2].startswith("<statement ")
+            )
         for graph in graphs:
             node = graph.get(key)
             if node is not None:
                 stack.extend(node.refs - reached)
-        module, _, name = key.partition(":")
         if name == "*":
-            for graph in graphs:
-                stack.extend(
-                    k for k in graph if k.startswith(f"{module}:") and k not in reached
-                )
+            stack.extend(k for k in members if k not in reached)
     return reached
 
 
@@ -531,16 +570,28 @@ def select(base_root: Path, head_root: Path) -> dict[str, Any]:
     head_entries = ci_entries(head_root)
     entries = sorted(set(base_entries["measurable"]) | set(head_entries["measurable"]))
     entry_nodes = frozenset(_entry_node(name) for name in entries)
-    # A measured check is selected when the changed code is in its closure,
-    # or when only one side runs it.
-    measurable = sorted(
-        {
-            name
-            for name in entries
-            if forward_closure({_entry_node(name)}, graphs) & changed
-        }
-        | (set(head_entries["measurable"]) ^ set(base_entries["measurable"]))
-    )
+    bindings = {f"{PIPELINE_MODULE}:{name}" for name in CONTEXT_BINDINGS}
+    measurable_set: set[str] = set()
+    unmeasured_checks: set[str] = set()
+    for name in entries:
+        closure = forward_closure({_entry_node(name)}, graphs)
+        one_sided = (name in base_entries["measurable"]) != (
+            name in head_entries["measurable"]
+        )
+        if closure & bindings:
+            # The check reads the corpus or dependency-root binding that only
+            # a full validate sets up: the scan cannot run it faithfully.
+            if closure & changed or one_sided:
+                unmeasured_checks.add(name)
+        elif one_sided and (
+            name in base_entries["unmeasurable"] or name in head_entries["unmeasurable"]
+        ):
+            # Measurable on one side only (its arguments changed): scanning
+            # one side would report every finding as gained or lost.
+            unmeasured_checks.add(name)
+        elif closure & changed or one_sided:
+            measurable_set.add(name)
+    measurable = sorted(measurable_set)
     # Everything else that decides a waiver outcome: the CI method and its
     # callers up to ``validate`` (other checks, post-filters, wrappers) and
     # the waiver commands' outcome code. The measured checks are not entered,
@@ -569,7 +620,7 @@ def select(base_root: Path, head_root: Path) -> dict[str, Any]:
     run = bool(measurable)
     if run:
         reason = f"verifier change reaches {len(measurable)} measurable check(s)"
-    elif unmeasured or fingerprint_code or file_changes:
+    elif unmeasured or unmeasured_checks or fingerprint_code or file_changes:
         reason = "the change reaches only code or files this job cannot measure"
     else:
         reason = "the changed code is not reachable from RuleSpec validation or the waiver fingerprint"
@@ -580,6 +631,7 @@ def select(base_root: Path, head_root: Path) -> dict[str, Any]:
         "changed_definitions": changed_display,
         "measurable_checks": measurable,
         "unmeasured_reach": unmeasured,
+        "unmeasured_checks": sorted(unmeasured_checks),
         "ci_entry_list_changed": entry_list_changed,
         "fingerprint_code_reached": fingerprint_code,
         "file_changes": file_changes,
@@ -643,6 +695,7 @@ def _scan_init(
         ).partition_by_enforcement
     except (ImportError, AttributeError):
         partition = None
+    signal.signal(signal.SIGALRM, _on_alarm)
     _SCAN_STATE.update(
         root=Path(root),
         checks=loaded,
@@ -665,22 +718,40 @@ def _scan_one(rel: str) -> list[dict[str, Any]]:
     for name, (function, signature) in _SCAN_STATE["checks"].items():
         args = [values[a] for a in signature["args"]]
         kwargs = {k: values[k] for k in signature["kwargs"]}
+        typed: list[str] = []
+        signal.alarm(CHECK_SECONDS)
         try:
             raw = list(function(*args, **kwargs))
             if partition is not None:
                 raw = list(partition(raw)[0])
             issues = [str(issue) for issue in raw]
-        except Exception as exc:  # recorded as a finding of its own
-            issues = [f"<check raised {type(exc).__name__}: {str(exc)[:200]}>"]
+            typed = [str(getattr(issue, "check", "") or "") for issue in raw]
+        except _Overrun:
+            issues = [f"{UNMEASURED_MARK} exceeded {CHECK_SECONDS} s>"]
+        except Exception as exc:
+            issues = [
+                f"{UNMEASURED_MARK} raised {type(exc).__name__}: {str(exc)[:200]}>"
+            ]
+        finally:
+            signal.alarm(0)
         if issues:
-            rows.append(
-                {
-                    "file": rel,
-                    "check": name,
-                    "issues": [_scrub(i, root) for i in issues],
-                }
-            )
+            row = {
+                "file": rel,
+                "check": name,
+                "issues": [_scrub(i, root) for i in issues],
+            }
+            if any(typed):
+                row["typed"] = typed
+            rows.append(row)
     return rows
+
+
+class _Overrun(Exception):
+    pass
+
+
+def _on_alarm(_signum, _frame):
+    raise _Overrun()
 
 
 def _scrub(text: str, root: Path) -> str:
@@ -690,6 +761,12 @@ def _scrub(text: str, root: Path) -> str:
 def scan(
     src: Path, root: Path, plan: Mapping[str, Any], side: str, out: Path, workers: int
 ) -> dict[str, Any]:
+    if not ROOT_NAME_RE.match(root.name):
+        # The checks refuse a checkout that is not named like the country
+        # repository, and every refusal would read as "not measured".
+        raise SystemExit(
+            f"the rulespec checkout must be named rulespec-<country>: {root}"
+        )
     signatures = plan[f"{side}_measurable"]
     checks = [c for c in plan["measurable_checks"] if c in signatures]
     files = stored_modules(root)
@@ -731,13 +808,19 @@ def scan(
 # --------------------------------------------------------------------------
 
 
-def _read_scan(path: Path) -> tuple[dict[str, Any], dict[str, dict[str, list[str]]]]:
+def _read_scan(
+    path: Path, typed: dict[tuple[str, str, str], str] | None = None
+) -> tuple[dict[str, Any], dict[str, dict[str, list[str]]]]:
     lines = path.read_text(encoding="utf-8").splitlines()
     summary = json.loads(lines[0])["summary"]
     findings: dict[str, dict[str, list[str]]] = {}
     for line in lines[1:]:
         row = json.loads(line)
         findings.setdefault(row["file"], {})[row["check"]] = row["issues"]
+        if typed is not None:
+            for text, check_id in zip(row["issues"], row.get("typed", ())):
+                if check_id:
+                    typed[(row["file"], row["check"], text)] = check_id
     return summary, findings
 
 
@@ -772,6 +855,11 @@ def finding_key(check: str, message: str, rules: set[str]) -> tuple[str, str, st
             return (check, token, "")
     template = re.sub(r"\d+", "#", BACKTICK_RE.sub("`…`", " ".join(message.split())))
     return (check, "", template)
+
+
+def _key(rel, check, text, rules, typed) -> tuple[str, str, str, str]:
+    # The typed check id keeps two findings on one rule apart.
+    return (*finding_key(check, text, rules), typed.get((rel, check, text), ""))
 
 
 def load_waivers(ledger: Path | None) -> dict[str, str]:
@@ -823,8 +911,18 @@ def compare(
     ledger: Path | None,
     pending: Path | None,
 ) -> dict[str, Any]:
-    base_summary, base = _read_scan(base_scan)
-    head_summary, head = _read_scan(head_scan)
+    typed: dict[tuple[str, str, str], str] = {}
+    base_summary, base = _read_scan(base_scan, typed)
+    head_summary, head = _read_scan(head_scan, typed)
+    unmeasured_pairs = sorted(
+        {
+            (rel, check)
+            for side in (base, head)
+            for rel, checks in side.items()
+            for check, issues in checks.items()
+            if any(text.startswith(UNMEASURED_MARK) for text in issues)
+        }
+    )
     waivers = load_waivers(ledger)
     pending_records = load_pending(pending)
     gained: list[dict[str, Any]] = []
@@ -843,15 +941,15 @@ def compare(
         after_texts = Counter((c, t) for c, issues in after.items() for t in issues)
         rules = declared_rule_names((root / rel).read_text(encoding="utf-8"))
         before_keys = Counter(
-            finding_key(c, t, rules) for (c, t) in before_texts.elements()
+            _key(rel, c, t, rules, typed) for (c, t) in before_texts.elements()
         )
         after_keys = Counter(
-            finding_key(c, t, rules) for (c, t) in after_texts.elements()
+            _key(rel, c, t, rules, typed) for (c, t) in after_texts.elements()
         )
         new_keys = after_keys - before_keys
         gone_keys = before_keys - after_keys
         for check, text in (after_texts - before_texts).elements():
-            key = finding_key(check, text, rules)
+            key = _key(rel, check, text, rules, typed)
             if new_keys[key] > 0:
                 new_keys[key] -= 1
                 gained.append(
@@ -864,7 +962,7 @@ def compare(
                     }
                 )
         for check, text in (before_texts - after_texts).elements():
-            key = finding_key(check, text, rules)
+            key = _key(rel, check, text, rules, typed)
             if gone_keys[key] > 0:
                 gone_keys[key] -= 1
                 lost.append(
@@ -922,6 +1020,7 @@ def compare(
             if m["record"] == "ledger" and m["kind"].startswith("text only")
         ),
         "pending_fingerprints_moved": sum(1 for m in moved if m["record"] == "pending"),
+        "module_checks_not_measured": len(unmeasured_pairs),
         "scan_seconds_base": base_summary["seconds"],
         "scan_seconds_head": head_summary["seconds"],
     }
@@ -932,6 +1031,7 @@ def compare(
         "lost": lost,
         "cleared": cleared,
         "moved": moved,
+        "not_measured": [{"file": f, "check": c} for f, c in unmeasured_pairs],
     }
 
 
@@ -968,7 +1068,16 @@ def render(
     out.append("|---|---|")
     for key in COUNT_ORDER:
         out.append(f"| {key.replace('_', ' ')} | {c[key]} |")
-    if c["files_with_any_change"] == 0:
+    if c["module_checks_not_measured"]:
+        shown = result["not_measured"][:10]
+        out += [
+            "",
+            f"**Not measured on {c['module_checks_not_measured']} module and check "
+            "pair(s)**: the check raised or overran there (on either side), so its "
+            "drift on those modules is unknown. For example: "
+            + ", ".join(f"`{x['file']}` ({x['check']})" for x in shown),
+        ]
+    elif c["files_with_any_change"] == 0:
         out += ["", "**No drift** in the measured checks."]
     _table(
         out,
@@ -1019,6 +1128,12 @@ def _not_measured(out: list[str], plan: Mapping[str, Any]) -> None:
         f"Measured checks: {', '.join(f'`{c}`' for c in plan['measurable_checks']) or 'none'}.",
     ]
     notes = []
+    if plan.get("unmeasured_checks"):
+        notes.append(
+            "checks whose code changed but that need the corpus, dependency "
+            "roots or arguments this job cannot supply: "
+            + ", ".join(f"`{c}`" for c in plan["unmeasured_checks"])
+        )
     if plan["unmeasured_reach"]:
         shown = plan["unmeasured_reach"][:15]
         more = len(plan["unmeasured_reach"]) - len(shown)
