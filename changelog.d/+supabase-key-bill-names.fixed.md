@@ -1,0 +1,1 @@
+Local run sync no longer refuses a row that names a Senate bill such as `sb_1383_...` or `sb-1383-...`. The secret check flagged any 20-character token after a bare `sb` prefix as an API key; it now flags only the `sb_publishable_` and `sb_secret_` key formats, as before.

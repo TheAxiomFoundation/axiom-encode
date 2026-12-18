@@ -745,6 +745,17 @@ class TestPrivacy:
         assert result.rows == []
         assert f"auth_material:{kind}" in result.refusals[0]["kinds"]
 
+    def test_row_naming_a_senate_bill_is_kept(self, tmp_path):
+        message = "encoded us-ca/statute/sb-1383-short-lived-climate-pollutants"
+        run_dir = make_run_folder(
+            tmp_path, [attempt_row()], [encoder_run(message=message)]
+        )
+
+        result = plan(run_dir)
+
+        assert result.refusals == []
+        assert len(result.rows) == 1
+
     def test_short_machine_names_are_not_used_as_tokens(self):
         row = {"note": "the max benefit"}
 

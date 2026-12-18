@@ -124,8 +124,10 @@ _AUTH_MATERIAL_RES = (
     (
         "api_key",
         re.compile(
+            # Supabase project keys. A bare ``sb`` prefix is not a key:
+            # "sb_1383_..." and "sb-1383-..." are bill names.
             r"\bsb_(?:secret|publishable)[-_][A-Za-z0-9_-]+"
-            r"|\b(?:sk|sbp|sb|sess|ghp|gho|ghu|ghs|ghr|github_pat)"
+            r"|\b(?:sk|sbp|sess|ghp|gho|ghu|ghs|ghr|github_pat)"
             r"[-_][A-Za-z0-9_-]{20,}"
             r"|\bAKIA[0-9A-Z]{16}\b"
             r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"

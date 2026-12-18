@@ -207,6 +207,42 @@ def test_local_sync_refuses_project_keys():
         ]
 
 
+# Made-up strings in the shape of the two key formats; not real keys. Built
+# at run time so that no key-shaped literal is in the source.
+KEY_SHAPED = tuple(
+    prefix + body
+    for prefix, body in (
+        ("sb_publishable_", "Q7xvT2mNcR9pLw4KdY8sFb_3hJk1ZeA"),
+        ("sb_secret_", "Vn5cK8rTq2LwXe9HbZ4pMj_7GdUa0Ys"),
+        ("sb_secret-", "Vn5cK8rTq2LwXe9HbZ4pMj"),
+    )
+)
+
+
+@pytest.mark.parametrize("key", KEY_SHAPED)
+def test_local_sync_refuses_key_shaped_text(key):
+    for text in (key, f"apikey {key} in a log line", json.dumps({"k": key})):
+        assert local_run_sync.privacy_violations({"note": text}, ()) == [
+            "auth_material:api_key"
+        ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Bill names in rule names and citation paths are not keys.
+        "sb_1383_organic_waste_reduction_target",
+        "us-ca/statute/sb-1383-short-lived-climate-pollutants",
+        "sb_9_2021_lot_split_minimum_parcel_size",
+        "us-ca/legislation/sb-951-paid-family-leave-wage-replacement",
+        "us-tx/session-laws/sb-1-2023-property-tax-relief-homestead",
+        "rule sb_1162_pay_scale_disclosure_employer_threshold applies",
+    ],
+)
+def test_local_sync_keeps_bill_names(text):
+    assert local_run_sync.privacy_violations({"note": text}, ()) == []
+
+
 def test_registry_and_sdk_errors_hide_project_keys(monkeypatch, capsys):
     monkeypatch.setenv("AXIOM_ENCODE_SUPABASE_URL", URL)
     monkeypatch.setenv(verifier.REGISTRY_URL_ENV, URL)
