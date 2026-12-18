@@ -18,6 +18,24 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     list grammar as a whole: a line list, an enumeration (``when: 1) ...; 2)
     ...; and 3) ...``) or a sentence list that opens a line (see
     ``_run_is_proven``). Lists flattened into running text are not admitted.
+``list-ordinal/inline-run``
+    A list flattened into running text, as the corpus stores the body of a
+    manual page: labels ``N.`` in strict sequence, each in a list position
+    (after the end of a sentence, an item separator, a lead-in colon or a
+    section heading's revision stamp), each item starting with a capital
+    letter and not with a unit of quantity, at most ``INLINE_RUN_WINDOW``
+    characters between two labels. The run needs an opening proof (see
+    ``_inline_run_is_proven``): label 1 directly follows the colon of a
+    lead-in clause, the revision stamp of a section heading or the end of a
+    sentence, or the unit is a page whose first ``N.`` token (label or not)
+    opens a run that continues from the page before. A number directly after
+    a word is never a label, and a run with a gap is not a run. A run whose
+    numbers count or key its items is refused by two structural tests: number
+    agreement (``1. Violation ... 2. Violations``) and one template (items
+    that are the same text when digits are masked). The refusal word lists
+    (quantity words after a label or at the end of a lead-in, abbreviations
+    before a number) only tighten; no release rests on them, and they are no
+    proof that every quantity is caught.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -45,6 +63,7 @@ from dataclasses import dataclass
 from typing import Any
 
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
+RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_SECTION_LABEL = "section-label/own-document"
 #: Not a discharge: the record of a number read after a digit joiner
@@ -54,6 +73,9 @@ RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
 #: The registered rules and what each proves.
 STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_LIST_ORDINAL: "a label of a proven consecutive list run 1..k",
+    RULE_INLINE_LIST_ORDINAL: (
+        "a label of a proven list run that is flattened into running text"
+    ),
     RULE_REGISTER_HISTORY: "a whole state register history note citation",
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
@@ -289,6 +311,226 @@ def list_ordinal_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
     return tuple(found)
 
 
+# -- R1b: list runs flattened into running text ---------------------------------
+
+# The position of an inline label, read from the text before it on its line.
+# `lead`: the colon of a lead-in clause. `stamp`: the revision stamp that ends
+# a section heading (`<PROGRAM> Manual <m>/<d>/<y>`), so the label opens the
+# body of the section. `stop`: the end of a sentence (a full stop, then a
+# blank; a number after `?` or `!` can be an answer); the stop of a one-letter
+# initial (`Mr. G. 2.`) ends no sentence. `semicolon` and `line`: as in the
+# line grammars. A number in none of these positions (directly after a word:
+# `aged 2. The`, `alone 2. Bob`) is no label.
+_INLINE_POSITIONS = (
+    ("line", re.compile(r"\A[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
+    ("lead", re.compile(r":[ \t]*\Z")),
+    ("semicolon", re.compile(r";[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
+    (
+        "stamp",
+        re.compile(
+            r"(?<![A-Za-z])[A-Z]{2,6}[ \t]+(?:Manual|MANUAL)[ \t]+"
+            r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/"
+            r"(?:(?:19|20)[0-9]{2}|[0-9]{2})[ \t]+\Z"
+        ),
+    ),
+    (
+        "stop",
+        re.compile(r"(?:[^\W_]{2}|[)\]\"”’%][^\W_]?|[0-9])[.][)\]\"”’]?[ \t]+\Z"),
+    ),
+)
+# Refusal only. A lead-in clause whose last words name a quantity (`Minimum
+# household size: 1.`) states the value of that quantity, it opens no list.
+_INLINE_LEAD_NAMES_QUANTITY = re.compile(
+    r"(?i:(?<![A-Za-z])(?:sizes?|numbers?|counts?|totals?|rates?|ages?|values?|"
+    r"factors?|quantit(?:y|ies)|levels?|terms?|periods?))(?![A-Za-z])"
+)
+_PAGE_UNIT = re.compile(r"page-[0-9]+\Z")
+#: The longest distance between two labels of one inline run. An item of a
+#: flattened list can be a whole paragraph.
+INLINE_RUN_WINDOW = 1200
+
+
+@dataclass(frozen=True)
+class _InlineLabel:
+    value: int
+    digits: tuple[int, int]
+    label: tuple[int, int]
+    # One of `_INLINE_POSITIONS`.
+    position: str
+    # The item starts with a capital letter and not with a unit of quantity
+    # (`30. Days`).
+    item: bool
+    # The first word of the item, lower case.
+    word: str
+    # The first sentence of the item, with every digit group masked.
+    template: str
+
+
+def _inline_labels(text: str) -> list[_InlineLabel]:
+    from axiom_encode.harness.source_completeness import (
+        _US_LOCATOR_QUANTITY_WORD,
+        _US_MANUAL_ABBREVIATION_BEFORE,
+        _US_MANUAL_QUANTITY_WORD,
+    )
+
+    found = []
+    for match in _LIST_FORMS["dot"].finditer(text):
+        item = _ITEM_LETTER.match(text, match.end())
+        if item is None:
+            continue  # an item that starts with a number or an amount
+        line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+        if _US_MANUAL_ABBREVIATION_BEFORE.search(line[-12:].rstrip(" \t")):
+            continue  # `pp. 4.`, `e.g. 1.`: a number after an abbreviation
+        position = next(
+            (name for name, pattern in _INLINE_POSITIONS if pattern.search(line)),
+            None,
+        )
+        if position is None:
+            continue
+        if position == "lead":
+            final_words = " ".join(
+                re.split(r"[.!?;][ \t]+", line.rstrip(" \t:"))[-1].split()[-4:]
+            )
+            if _US_LOCATOR_QUANTITY_WORD.search(
+                final_words
+            ) or _INLINE_LEAD_NAMES_QUANTITY.search(final_words):
+                continue
+        word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
+        sentence = re.match(r"[^\n]*?[.!?;:](?=[ \t\n]|\Z)|[^\n]*", text[match.end() :])
+        found.append(
+            _InlineLabel(
+                int(match["n"]),
+                match.span("n"),
+                match.span(),
+                position,
+                item["first"].isupper()
+                and re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :])
+                is None,
+                word.group(1).lower() if word else "",
+                re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
+            )
+        )
+    return found
+
+
+def _plural_of(word: str) -> set[str]:
+    forms = {word + "s", word + "es"}
+    if word.endswith("y"):
+        forms.add(word[:-1] + "ies")
+    return forms
+
+
+def _inline_run_counts_its_items(run: Sequence[_InlineLabel]) -> bool:
+    """The numbers of the run are quantities of its items, not ordinals.
+
+    Two structural tests, with no list of nouns:
+
+    - Number agreement: the first word of the item is in the singular at 1
+      and the same word in the plural at every higher number (`1. Violation
+      ... 2. Violations ... 3. Violations`). The number then counts that
+      word. A run that starts above 1 with the same plural word at every
+      member is read the same way.
+    - One template: the first sentences of all items are the same text when
+      every digit group is masked (`1. Bedroom units are capped at $500. 2.
+      Bedroom units are capped at $700.`). The number is then the key of a
+      schedule, and the items differ only in their values.
+    """
+
+    if len(run) < 2:
+        return False
+    if len({label.template for label in run}) == 1:
+        return True
+    words = [label.word for label in run]
+    if not all(words):
+        return False
+    if run[0].value == 1:
+        return len(set(words[1:])) == 1 and words[1] in _plural_of(words[0])
+    return len(set(words)) == 1 and words[0].endswith("s")
+
+
+def _inline_run_is_proven(
+    run: Sequence[_InlineLabel], *, first_token: bool, page_unit: bool
+) -> bool:
+    """The opening proof and the size of a run of labels in list positions.
+
+    - Lead-in run: label 1 directly follows the colon of a lead-in clause. Two
+      members prove it.
+    - Section body run: label 1 directly follows the revision stamp of a
+      section heading. Three members prove it.
+    - Sentence run: label 1 follows the end of a sentence. Three members
+      prove it.
+    - Continued run: the unit is a page, the run starts above 1 and its first
+      label is the first `N.` token of the page, in a list position or not
+      (the list opened on the page before). Three members prove it.
+
+    Every later member follows the end of a sentence or an item separator, or
+    opens a line. A run whose numbers count or key its items is no list (see
+    `_inline_run_counts_its_items`).
+    """
+
+    if not run or any(label.position in {"lead", "stamp"} for label in run[1:]):
+        return False
+    first = run[0]
+    if _inline_run_counts_its_items(run):
+        return False
+    if first.value != 1:
+        return page_unit and first_token and len(run) >= 3
+    if first.position == "lead":
+        return len(run) >= 2
+    return first.position in {"stamp", "stop"} and len(run) >= 3
+
+
+def inline_list_ordinal_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    labels = _inline_labels(text)
+    # The first `N.` token of the unit at all, whether or not it is a label in
+    # a list position (`Households of size 1. Receive ...`).
+    first_token = _LIST_FORMS["dot"].search(text)
+    page_unit = (
+        _PAGE_UNIT.fullmatch(corpus_citation_path.strip("/").rsplit("/", 1)[-1])
+        is not None
+    )
+    found: list[StructuralLabelDischarge] = []
+    index = 0
+    while index < len(labels):
+        # The maximal strict run from this label: n, n + 1, ... in the window.
+        end = index + 1
+        while (
+            end < len(labels)
+            and labels[end].value == labels[end - 1].value + 1
+            and labels[end].label[0] - labels[end - 1].label[0] <= INLINE_RUN_WINDOW
+        ):
+            end += 1
+        run = labels[index:end]
+        # A gap (`1. 2. 4.`) is no run: the label that follows skips a number.
+        gap = (
+            end < len(labels)
+            and labels[end].value > run[-1].value + 1
+            and labels[end].label[0] - run[-1].label[0] <= INLINE_RUN_WINDOW
+        )
+        if not gap:
+            items = 0
+            while items < len(run) and run[items].item:
+                items += 1
+            for size in range(items, 0, -1):
+                if _inline_run_is_proven(
+                    run[:size],
+                    first_token=first_token is not None
+                    and first_token.span() == run[0].label,
+                    page_unit=page_unit,
+                ):
+                    found.extend(
+                        StructuralLabelDischarge(
+                            RULE_INLINE_LIST_ORDINAL, label.digits, label.label
+                        )
+                        for label in run[:size]
+                    )
+                    break
+        index = end
+    return tuple(found)
+
+
 # -- R3: state register history notes ------------------------------------------
 
 #: Register reporters by jurisdiction: the citation token of each State's own
@@ -493,6 +735,9 @@ def structural_label_discharges(
         return ()
     found = [
         *list_ordinal_discharges(source_text),
+        *inline_list_ordinal_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
         *register_history_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
