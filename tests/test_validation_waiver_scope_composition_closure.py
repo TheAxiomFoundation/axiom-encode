@@ -870,16 +870,17 @@ def test_real_composer_loads_a_file_at_the_size_limit_as_a_small_one(
     # cost of a lower limit: a 2 MiB file of rulespec-us that changes in
     # most landings selected every composition.
     root = _composer_repository(tmp_path)
-    changed = "us-ny/statutes/large.yaml"
-    (root / changed).parent.mkdir(parents=True, exist_ok=True)
-    (root / changed).write_text(_MODULE, encoding="utf-8")
+    # The real case: a large data file at the top that is not a module.
+    changed = "oracle-coverage-pending.yaml"
+    small = "entries: []\n"
+    (root / changed).write_text(small, encoding="utf-8")
     base_tree = tmp_path / "base" / "rulespec-us"
     shutil.copytree(root, base_tree)
     waiver = "us-az/policies/demo/composition.yaml"
     before = _compose(real_composer, root)
     assert before[0] == 0 and before[1]
-    padding = scope.COMPOSER_FILE_BYTES_LIMIT - len(_MODULE.encode()) - 3
-    (root / changed).write_text(_MODULE + "# " + "x" * padding + "\n", encoding="utf-8")
+    padding = scope.COMPOSER_FILE_BYTES_LIMIT - len(small) - 3
+    (root / changed).write_text(small + "# " + "x" * padding + "\n", encoding="utf-8")
     assert (root / changed).stat().st_size == scope.COMPOSER_FILE_BYTES_LIMIT
 
     selection = select_validation_waiver_scope(
@@ -977,8 +978,8 @@ def test_changed_composer_file_over_the_size_limit_selects_a_composition(
 ):
     root = _composer_repository(tmp_path)
     waiver = "us-az/policies/demo/composition.yaml"
-    changed = "us-tx/statutes/outside.yaml"
-    text = (root / changed).read_text(encoding="utf-8")
+    changed = "oracle-coverage-pending.yaml"
+    text = "entries: []\n"
     earlier = text.encode()
 
     def select():
