@@ -249,7 +249,7 @@ own jurisdiction and each ancestor jurisdiction) in four directory scans:
 | --- | --- | --- |
 | Upstream placement index | every module of each search root | the name and the signature of each executable rule (`parameter`, `derived`, `derived_relation`) |
 | Sibling rule names | the modules in the waived module's directory | rule names |
-| Child fragments (two checks) | the modules below `<module>/` | inputs and exception exports |
+| Child fragments (two checks) | the modules below `<module>/`, and the module that each of them imports (one hop; the read set follows the whole closure of each child) | inputs and exception exports; the exported rule names of a child's imports |
 | Same statute section | the modules of `statutes/<a>/<b>/` of the waived module's jurisdiction | defined and deferred symbols |
 
 The last three scans are decided by where the changed module is, and the
@@ -314,9 +314,12 @@ Evidence:
   the real same-section check of a waived module (`206.30` normalized to
   section `206`), and is selected; the same path changed, not added, is not.
 - `tests/test_validation_waiver_rule_lookup_live_trace.py` (real engine): the
-  call stack of every file that a real fingerprint opens. A module of a
-  search root outside the waived module's import closure is opened only by
-  the four scans, and by a scan other than the index only in its place.
+  call stack of every file that a real fingerprint opens. A module outside
+  the waived module's read set (its closure and the closures of its child
+  modules) is opened only by the four scans: by the index only inside the
+  search roots, and by another scan only in its place. A child fragment
+  imports a module outside every place, and a read set without the child
+  modules' imports is reported.
 - `tests/test_validation_waiver_incremental_invariant.py` (real engine): for
   every generated edit the full audit runs at the base and at the head, and
   every waiver with another result is inside the selection, with and without

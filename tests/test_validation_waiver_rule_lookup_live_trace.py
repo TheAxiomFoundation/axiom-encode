@@ -15,6 +15,11 @@ the waived module's own import closure:
 
 A validator change that reads a search-root module by a new route fails here.
 
+An open outside the search roots is checked too, and the index explains an
+open only inside them. A child fragment imports a module outside every place
+of the location rule: the child-fragment check reads it, and the read set
+must hold it.
+
 Limits: the engine child process is not traced; no fixture module is in a
 statute section four levels deep or has child fragments with exception lists,
 so those two scans are checked by place only when they run.
@@ -52,10 +57,11 @@ _CASE = live._CASE
 _FAR = ("us/regulations/9/far.yaml", "us-ca/policies/9/far.yaml")
 # A child fragment of module 2 and a module of a deep statute section.
 _CHILD_FRAGMENT = f"{_CASE.module_path(2).removesuffix('.yaml')}/a.yaml"
-# A module that only the child fragment imports, in a jurisdiction that is no
-# search root of module 2: the child-fragment check reads the exported rule
-# names of a child's imports, wherever they are.
-_CHILD_IMPORT = "us-ny/statutes/9/child-import.yaml"
+# A module that only the child fragment imports, outside every place of the
+# location rule: the child-fragment check reads the exported rule names of a
+# child's imports. (The check drops the import's jurisdiction prefix and
+# resolves it in the child's own jurisdiction.)
+_CHILD_IMPORT = "us-ca/statutes/9/child-import.yaml"
 
 
 class _StackTrace:
@@ -109,7 +115,7 @@ def repository(real_engine, tmp_path_factory):
     for extra in (*_FAR, _CHILD_FRAGMENT, _CHILD_IMPORT):
         payload = invariant._far_payload(_CASE, "unrelated")
         if extra == _CHILD_FRAGMENT:
-            payload["imports"] = ["us-ny:statutes/9/child-import#total_far"]
+            payload["imports"] = ["us-ca:statutes/9/child-import#total_far"]
         invariant._write_yaml(root / extra, payload)
     invariant._write_yaml(
         root / "known-validation-gaps.yaml", {"validate_failures": {}}
