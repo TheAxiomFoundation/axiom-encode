@@ -36,6 +36,17 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     parenthesized date (``13 DE Reg. 1086 (02/01/10)``), at a history position
     (it opens a line or follows the end of a sentence or of another note).
     Every number inside the note is discharged.
+``register-history/annotation-block``
+    The History block that ends the stored body of a New Jersey Administrative
+    Code section: one ``History HISTORY:`` marker after the end of a sentence,
+    then only annotation notes to the end of the unit. Every sentence of the
+    block must parse as an adoption note (``Amended by R.1989 d.121, effective
+    February 21, 1989.``), a register note (``See: 20 N.J.R. 2689(a), 21 New
+    Jersey Register 511(b).``), a scope note or an editorial note; one sentence
+    that does not parse voids the whole block. Adoption, register and scope
+    notes are discharged whole. In an editorial note only the code designators
+    are discharged (``N.J.A.C. 10:87-2.20``, ``(a)2``); a quantity that it
+    quotes keeps its demand. Nothing before the marker is read.
 ``section-label/own-document``
     A cross-reference to a section of the unit's own document: a cue
     (``Section``, ``Sections``, ``§``, ``§§``, or a recorded document cue such as
@@ -59,6 +70,7 @@ from typing import Any
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
+RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
@@ -71,6 +83,9 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
         "a label of a proven list run that is flattened into running text"
     ),
     RULE_REGISTER_HISTORY: "a whole state register history note citation",
+    RULE_HISTORY_BLOCK: (
+        "a note of a New Jersey History block whose every sentence parses"
+    ),
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
@@ -544,6 +559,158 @@ def register_history_discharges(
     )
 
 
+# -- R3b: the History block of a New Jersey rule --------------------------------
+#
+# The stored body of a New Jersey Administrative Code section ends with the
+# code's own annotation block: one `History HISTORY:` marker after the rule
+# text, then the adoption notes of the section to the end of the unit. The
+# block states no rule. Its numbers are rule-making document numbers, register
+# volumes and pages, and adoption dates.
+#
+# A release needs the whole block: exactly one marker, placed after the end of a
+# sentence, and every sentence from the marker to the end of the unit must parse
+# as one of the note forms below. One sentence that does not parse voids the
+# block, and nothing in it is released. Text before the marker is never read by
+# this rule. Inside an editorial note only the code designators are released; a
+# quantity that such a note quotes (`substituted "30 days" for "10 days"`) keeps
+# its demand.
+
+_NJ_HISTORY_MARKER = re.compile(r"(?:\A|(?<=[.)\]][ \t\r\n]))History[ \t\r\n]+HISTORY:")
+_NJ_LONG_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October|"
+    r"November|December)"
+)
+_NJ_DATE = rf"{_NJ_LONG_MONTH}[ \t]+(?:[1-9]|[12]\d|3[01]),[ \t]+(?:19|20)\d{{2}}"
+# A rule-making document number: `R.1989 d.121`.
+_NJ_ADOPTION = r"R\.(?:19|20)\d{2}[ \t]+d\.[ \t]?\d{1,4}"
+_NJ_CODE = r"\d{1,2}:\d{1,3}[A-Z]?(?:-\d{1,3}(?:\.\d{1,3})?)?(?:\([a-z0-9]{1,3}\))*"
+_NJ_CODE_CITE = rf"N\.J\.A\.C\.[ \t]+{_NJ_CODE}"
+# A section of the code named in full without the code's name: `10:87-11.27`.
+_NJ_SECTION_CODE = (
+    r"(?<![\w:.\-])\d{1,2}:\d{1,3}[A-Z]?-\d{1,3}[A-Z]?(?:\.\d{1,3})?"
+    r"(?:\([a-z0-9]{1,3}\))*(?![\w:]|[.\-]\d)"
+)
+_NJ_SHORT_CODE = r"\d{1,2}\.\d{1,3}(?:\([a-z0-9]{1,3}\))*"
+_NJ_ACTION = (
+    r"(?:Amended|Repealed|Adopted|Readopted|New[ \t]+Rule|"
+    r"Repeal[ \t]+and[ \t]+New[ \t]+Rule|"
+    r"As[ \t]+amended(?:[ \t]+on[ \t]+an[ \t]+emergency[ \t]+basis)?|"
+    r"The[ \t]+amendments[ \t]+were[ \t]+readopted|"
+    r"Originally[ \t]+adopted[ \t]+as[ \t]+an[ \t]+Emergency[ \t]+Rule|"
+    rf"Recodified[ \t]+from[ \t]+(?:{_NJ_CODE_CITE}|{_NJ_SHORT_CODE})"
+    r"(?:[ \t]+and[ \t]+amended)?)"
+)
+# `Amended by R.1989 d.121, effective February 21, 1989.`
+_NJ_ADOPTION_NOTE = re.compile(
+    rf"(?:{_NJ_ACTION},?[ \t]+(?:by[ \t]+)?)?{_NJ_ADOPTION},[ \t]+"
+    rf"(?:effective|eff\.)[ \t]+{_NJ_DATE}"
+    rf"(?:[ \t]+\(operative[ \t]+{_NJ_DATE}\)|,[ \t]+operative[ \t]+{_NJ_DATE})?"
+    rf"(?:,[ \t]+expired[ \t]+{_NJ_DATE})?\."
+)
+# `See: 20 N.J.R. 2689(a), 21 New Jersey Register 511(b).`
+_NJ_REGISTER_CITE = (
+    r"[1-9]\d{0,2}[ \t]+(?:N\.J\.R\.|New[ \t]+Jersey[ \t]+Register)[ \t]+"
+    r"[1-9]\d{0,4}\([a-z]\)"
+)
+_NJ_SEE_NOTE = re.compile(
+    rf"See:[ \t]+{_NJ_REGISTER_CITE}(?:,?[ \t]+{_NJ_REGISTER_CITE})*\."
+)
+# `The following annotations apply to N.J.A.C. 10:87-3.18 prior to its repeal by
+# R.2012 d.031:`
+_NJ_SCOPE_NOTE = re.compile(
+    rf"The[ \t]+following[ \t]+annotations[ \t]+apply[ \t]+to[ \t]+{_NJ_CODE_CITE}"
+    r"[ \t]+(?:prior[ \t]+to[ \t]+its[ \t]+repeal|"
+    rf"subsequent[ \t]+to[ \t]+its[ \t]+recodification[ \t]+from[ \t]+{_NJ_CODE_CITE})"
+    rf"[ \t]+by[ \t]+{_NJ_ADOPTION}:"
+)
+# An editorial note states what an adoption changed in the text. It opens with
+# the verb of the change, after an optional paragraph designator, or names the
+# former section.
+_NJ_PARAGRAPH = r"\([a-z]\)(?:[1-9]\d?)?"
+_NJ_EDITORIAL_NOTE = re.compile(
+    rf"(?:In[ \t]+(?:former[ \t]+)?{_NJ_PARAGRAPH}(?:[ \t]+and[ \t]+{_NJ_PARAGRAPH})*"
+    r"[,:]?[ \t]+)?"
+    r"(?i:Amended|Added|Deleted|Inserted|Substituted|Rewrote|Recodified|Revised|"
+    r"Updated|Codified)\b"
+    rf"|Former[ \t]+(?:{_NJ_CODE_CITE}|{_NJ_CODE})"
+    r"|Section[ \t]+was\b|This[ \t]+section[ \t]+was[ \t]+originally\b"
+    r"|Substantially[ \t]+amended\.|Administrative[ \t]+change\."
+    # The authority of an adoption: `The amendments are pursuant to the ... Act
+    # of 1982 (P.L. 97-253).`
+    r"|The[ \t]+[Aa]mendments?[ \t]+(?:is|are|was|were)[ \t]+pursuant[ \t]+to\b"
+)
+_NJ_SENTENCE_END = re.compile(r"\.[\"”)]?(?=[ \t\r\n]+[A-Z(\"“]|[ \t\r\n]*\Z)")
+# The code designators of an editorial note.
+_NJ_DESIGNATOR = re.compile(
+    rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}|(?<=Former[ \t]){_NJ_CODE}"
+    rf"|(?:(?<=[Rr]ecodified[ \t]from[ \t])|(?<=[Rr]ecodified[ \t]to[ \t])"
+    rf"|(?<=was[ \t]originally[ \t])){_NJ_SHORT_CODE}"
+    r"|\([a-z]\)[1-9]\d?(?!\d)"
+    # A public law number, and the year of the act that it follows.
+    r"|P\.L\.[ \t]+\d{2,3}-\d{1,3}(?!\d)"
+    r"|(?<=[ \t]of[ \t])(?:19|20)\d{2}(?=[ \t]+\(P\.L\.[ \t]+\d)"
+)
+
+
+_NJ_SECTION_NAME = re.compile(rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}")
+
+
+def history_block_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    """The notes of a fully parsed New Jersey History block."""
+
+    if not corpus_citation_path.strip("/").lower().startswith("us-nj/regulation/"):
+        return ()
+    markers = list(_NJ_HISTORY_MARKER.finditer(text))
+    if len(markers) == 1 and text.count("HISTORY:") == 1:
+        position = markers[0].end()
+    elif "HISTORY:" not in text and (
+        _NJ_ADOPTION_NOTE.match(text) or _NJ_SEE_NOTE.match(text)
+    ):
+        # The body of a section with no current text is its History block alone.
+        position = 0
+    else:
+        return ()
+    found: list[StructuralLabelDischarge] = []
+    register_notes = 0
+    while True:
+        while position < len(text) and text[position] in " \t\r\n":
+            position += 1
+        if position >= len(text):
+            break
+        note = (
+            _NJ_ADOPTION_NOTE.match(text, position)
+            or _NJ_SEE_NOTE.match(text, position)
+            or _NJ_SCOPE_NOTE.match(text, position)
+        )
+        if note is not None:
+            register_notes += 1
+            found.append(
+                StructuralLabelDischarge(RULE_HISTORY_BLOCK, note.span(), note.span())
+            )
+            position = note.end()
+            continue
+        end = _NJ_SENTENCE_END.search(text, position)
+        if end is None:
+            return ()
+        if _NJ_EDITORIAL_NOTE.match(text, position) is None and re.search(
+            r"\d", _NJ_SECTION_NAME.sub("", text[position : end.end()])
+        ):
+            # A sentence that is no note form may name sections of the code, and
+            # nothing else in digits.
+            return ()
+        sentence = (position, end.end())
+        found.extend(
+            StructuralLabelDischarge(RULE_HISTORY_BLOCK, designator.span(), sentence)
+            for designator in _NJ_DESIGNATOR.finditer(text, position, end.end())
+        )
+        position = end.end()
+    if not register_notes:
+        return ()
+    return tuple(found)
+
+
 # -- R4: labels of the unit's own document's sections --------------------------
 
 
@@ -697,6 +864,9 @@ def structural_label_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *register_history_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+        *history_block_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *section_label_discharges(
