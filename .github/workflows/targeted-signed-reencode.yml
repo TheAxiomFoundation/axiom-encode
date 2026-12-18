@@ -431,6 +431,10 @@ jobs:
 
       - name: Validate country routing input
         env:
+          # Reads this repository's dispatcher run, jobs and artifacts only.
+          # The workflow token (actions: read) has its own per-repository
+          # budget; a personal token here would spend the user's budget.
+          GH_TOKEN: ${{ github.token }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
