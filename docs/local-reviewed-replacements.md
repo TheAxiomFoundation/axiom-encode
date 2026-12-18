@@ -597,29 +597,52 @@ value:
   with no key, a reason and a source span under the span rule below; it
   stands alone on its pair.
   Nothing is inferred: an old rule with no successor and no declaration is
-  a lost rule and refuses. The kind is admitted only when no old case
-  asserts the old rule with a value in a valid period; with such a case the
-  pair is proven by that case and the kind refuses. For a replaced rule, a
-  case of the new module's own companion test asserts the new rule with a
-  value, for a period in a version of the new rule, and does not set the
-  rule; the caller runs that companion on the candidate tree, and every
-  case passes. The record states the class of each pair
+  a lost rule and refuses. A rule is not removed by declaration: a pair
+  with no `name` refuses. The kind is admitted only when all of this holds:
+  - No case of the old companion names the old rule in its output,
+    whatever the form of its period or of its value. A case that names the
+    rule is a case of the rule: the pair is proven by a case or not at all.
+    A rule that is only read by an asserted rule is not named
+    (owner-confirmed reading); the translated case still runs that read on
+    the new side.
+  - The two rules have an equal interface (entity, dtype, unit, period,
+    kind and every other interface key) and an equal version frame, as any
+    pair, and one version each. Only the formula or the values differ. No
+    interface or behaviour difference is declared beside the kind.
+  - The new rule states a number (a formula that is one plain number, or a
+    table of numbers), and the span holds each number as a token, read
+    without a currency mark, thousands separators or trailing zeros; a
+    percent (`130%`, `130 percent`) is also its rate. A new rule that
+    states no number is not replaced under this kind.
+  - Each version of the new rule has a case of the new module's own
+    companion test that asserts the new rule with a value, for a period in
+    that version, and does not set the rule. A case that asserts the rule
+    for a period that begins before the rule does refuses. Every case of
+    that companion has only the keys `name`, `period`, `input` and
+    `output`. The caller runs that companion on the candidate tree, and
+    every case passes.
+
+  A case period is a year, a month, a day or the executor's mapping
+  (`period_kind`, `start`, `end`). The record states the class of each pair
   (`asserted_old_rule` or `unasserted_old_rule`) and carries the old
   definition (`before`) and the new one (`after`) whole, side by side. The
   old cases still pass translated, and the importers' tests still give the
-  same outcome on both trees. A rule is not removed by declaration: a pair
-  with no `name` refuses.
+  same outcome on both trees.
 
-- **Not covered.** For `unasserted_old_rule` no value and no key of the
-  two rules is compared (the interface and the dates can differ); the
-  reviewer reads both definitions, and only the importers' tests and the
-  whole-tree slice see a reader of the rule. A declared removal (an old
-  rule with no new rule) is not built and needs an owner decision: it
-  would need no case on the new side, also when a new module states the
-  amount under another name. A rule that keeps its name is its own successor, so a
-  same-name rule with another definition that no old case asserts (old
-  `net_step: "459"`, new `"999"`) is admitted by this proof; the whole-tree
-  slice must catch it.
+- **Not covered.** The outcomes of the runs are the caller's word: this
+  module does not bind an outcome to the bytes of the candidate tree, so
+  the admission slice must bind them (run the plan's companions itself, on
+  the tree of the digests in `sources`). The unit text of a span is the
+  caller's too: the record binds its digest, and no check here reads the
+  corpus. No reader refuses a record of schema v1 to v3 yet. For
+  `unasserted_old_rule` no old value is compared; the reviewer reads both
+  definitions, and only the importers' tests and the whole-tree slice see a
+  reader of the rule. A declared removal (an old rule with no new rule) is
+  not built and needs an owner decision: it would need no case on the new
+  side, also when a new module states the amount under another name. A
+  rule that keeps its name is its own successor, so a same-name rule with
+  another definition that no old case asserts (old `net_step: "459"`, new
+  `"999"`) is admitted by this proof; the whole-tree slice must catch it.
 
 - **Declared difference**
   (`manifest:reviewed-replacement/split-declared-difference`, owner decision

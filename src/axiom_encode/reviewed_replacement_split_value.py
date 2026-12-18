@@ -32,7 +32,8 @@ holds:
 3. **Each declared pair has a witness**: a case of the old companion
    asserts the old rule with a value (a truth value, a number or text; no
    value, a list and a mapping prove nothing) for a period that lies in a
-   version of the old rule (a case with no period proves no date). There is no other witness: equal text of the two
+   version of the old rule (a case with no period proves no date). There
+   is no other witness: equal text of the two
    rules is not one (a name in it can be another thing on the new side),
    and a rule that is only read by an asserted rule has none (a read can be
    dead). The new name is not also an input of a new module, and no module
@@ -71,14 +72,36 @@ no key, a reason and a source span under the span rule above. It stands
 alone on its pair. Nothing is inferred: an old rule with no successor and
 no declaration is a lost rule and refuses. A rule is not removed by
 declaration: a pair with no ``name`` refuses (a removal would need no case
-on the new side; it waits for an owner decision). The kind is admitted only when no case of the old companion
-asserts the old rule with a value in a valid period: with such a case the
-pair is proven by that case, and the kind refuses. For a replaced rule a
-case of the new module's own companion test (given by the caller, bound by
-its digest) asserts the new rule with a value, for a period in a version of
-the new rule, without setting the rule; the caller runs that companion on
-the candidate tree and every case passes. No value and no key of the two
-rules is compared. The record states the class of each pair
+on the new side; it waits for an owner decision).
+
+- The kind is admitted only when no case of the old companion names the
+  old rule in its output, whatever the form of the period or of the value
+  (no value, a list, a period that proves no date). A case that names the
+  rule is a case of the rule: the pair is proven by a case or not at all.
+  A rule that is only read by an asserted rule is not named (owner-confirmed
+  reading; the translated case still runs the read on the new side).
+- The two rules are one rule with another formula or other values: the
+  interface (entity, dtype, unit, period, kind and every other interface
+  key) and the one version's frame are equal, as for any pair, and no key
+  is declared. A new rule of another interface is not its successor.
+- The new rule states a number (its formula is one plain number, or its
+  values are a table of numbers), and the span holds each of them as a
+  token: without a currency mark, thousands separators or trailing zeros;
+  a percent (``130%``, ``130 percent``) is also its rate. A rule that
+  states no number is not replaced under this kind. The lane does not bind
+  the unit text to the corpus: the caller passes it.
+- Each version of the new rule has a case of the new module's own
+  companion test (given by the caller, bound by its digest) that asserts
+  the new rule with a value, for a period in that version, without setting
+  the rule. A case that asserts the rule for a period that begins before
+  the rule does refuses. Every case of that companion has only the keys of
+  an old case (``name``, ``period``, ``input``, ``output``): a tolerance or
+  an expected refusal makes a case pass for another reason. The caller runs
+  the companion on the candidate tree and every case passes.
+
+A case period is a year, a month, a day, or the mapping form of the test
+executor (``period_kind``, ``start``, ``end``); the days are read from
+``start`` and ``end``. The record states the class of each pair
 (``asserted_old_rule`` or ``unasserted_old_rule``) and carries the old
 definition (``before``) and the new one (``after``) whole. 2 and 4 still
 hold: the old cases pass translated, and the importers' tests give the same
@@ -105,6 +128,7 @@ import re
 import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
+from decimal import Decimal
 from types import MappingProxyType
 from typing import Final, Mapping
 
@@ -173,8 +197,10 @@ CHECK_SPLIT_DECLARED_DIFFERENCE = declare_check(
         "is text of the new module's source unit. The rules differ in the "
         "declared keys and in no other key. An old rule that no old case "
         "asserts is replaced only under the kind "
-        "unasserted_old_rule: no old case asserts it, and a case of the new "
-        "module's own companion test asserts the new rule and passes."
+        "unasserted_old_rule: no old case names it, the rules differ only in "
+        "the formula or the values, the span holds the new value, and a case "
+        "of the new module's own companion test asserts each version of the "
+        "new rule and passes."
     ),
     why=(
         "A re-encode can be right where the old module was not (an end date "
@@ -197,7 +223,7 @@ MAX_PAIRS: Final = 512
 MAX_CASES: Final = 4096
 WITNESS_DIRECT: Final = "asserted"
 # The witness of an old rule that no old case asserts: a case of the new
-# module's own companion asserts the new rule. No value is compared.
+# module's own companion asserts the new rule. No old value is compared.
 WITNESS_NEW_SIDE: Final = "asserted on the new side only"
 CLASS_ASSERTED: Final = "asserted_old_rule"
 CLASS_UNASSERTED: Final = "unasserted_old_rule"
@@ -406,23 +432,6 @@ def _checked_pairs(
             continue
         stated_differences = _stated_differences(item.get(_DIFFERENCES, []), label)
         unasserted = stated_differences.get(KIND_UNASSERTED)
-        if unasserted is not None:
-            # No old case gives a value to compare, so no key is compared:
-            # the record carries both definitions whole, side by side.
-            span_issue(old, label, path, KIND_UNASSERTED, unasserted["source_span"])
-            differences[old] = (
-                {
-                    "after": _normal_scalar(new_rules[path][name]),
-                    "before": _normal_scalar(old_rules[old]),
-                    "keys": [],
-                    "kind": KIND_UNASSERTED,
-                    "reason": unasserted["reason"],
-                    "source_span": unasserted["source_span"],
-                },
-            )
-            declared[old] = (path, name)
-            taken[path, name] = old
-            continue
         sides = {
             KIND_INTERFACE: (
                 _interface(old_rules[old]),
@@ -444,7 +453,17 @@ def _checked_pairs(
             )
             named = stated_differences.get(kind)
             undeclared = sorted(set(differs) - set(named["keys"] if named else ()))
-            if undeclared and kind == KIND_INTERFACE:
+            if undeclared and unasserted is not None:
+                # The class stands alone, so it declares no key: the two
+                # rules are one rule with another formula or other values.
+                bad(
+                    old,
+                    f"{label}: the {'interface' if kind == KIND_INTERFACE else 'version'}"
+                    f" differs ({', '.join(undeclared)}); under {KIND_UNASSERTED} "
+                    "only the formula or the values differ",
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                )
+            elif undeclared and kind == KIND_INTERFACE:
                 bad(
                     old,
                     f"{label}: the interface differs ({', '.join(undeclared)}); a "
@@ -488,6 +507,44 @@ def _checked_pairs(
                     "source_span": named["source_span"],
                 }
             )
+        if unasserted is not None:
+            # No old case gives a value to compare. The interface and the
+            # version frame are equal (above); the record carries both
+            # definitions whole, side by side.
+            span_issue(old, label, path, KIND_UNASSERTED, unasserted["source_span"])
+            numbers = _stated_numbers(new_rules[path][name])
+            absent = (
+                None
+                if numbers is None
+                else sorted(numbers - _SourceText(unasserted["source_span"]).numbers())
+            )
+            if numbers is None:
+                bad(
+                    old,
+                    f"{label}: {name} states no number (its formula is not one "
+                    "number and its values are not numbers), so no source span "
+                    f"holds its value; such a rule is not replaced under "
+                    f"{KIND_UNASSERTED}",
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                )
+            elif absent:
+                bad(
+                    old,
+                    f"{label}: the source span of the declared {KIND_UNASSERTED} "
+                    f"difference does not hold the value of {name} "
+                    f"({', '.join(format(number, 'f') for number in absent[:8])})",
+                    CHECK_SPLIT_DECLARED_DIFFERENCE,
+                )
+            found = [
+                {
+                    "after": _normal_scalar(new_rules[path][name]),
+                    "before": _normal_scalar(old_rules[old]),
+                    "keys": [],
+                    "kind": KIND_UNASSERTED,
+                    "reason": unasserted["reason"],
+                    "source_span": unasserted["source_span"],
+                }
+            ]
         differences[old] = tuple(found)
         declared[old] = (path, name)
         taken[path, name] = old
@@ -535,6 +592,58 @@ _MONTH: Final = re.compile(
 )
 _DAY: Final = re.compile(r"\d{1,2}(?:st|nd|rd|th)?")
 _YEAR: Final = re.compile(r"\d{4}(?!\d)")
+
+
+# A token that states one number: a sign, a currency mark, digits (with
+# thousands separators or without), a decimal part, a percent sign.
+_NUMBER_TOKEN: Final = re.compile(
+    r"(?P<sign>-?)[$\u00a3\u20ac]?"
+    r"(?P<digits>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
+    r"(?P<percent>%?)"
+)
+_PLAIN_NUMBER: Final = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+
+
+def _number(value: object) -> Decimal | None:
+    """The number that a definition states: a number, or text that is one
+    plain decimal. A truth value and any other text are no number."""
+    if isinstance(value, (int, float)):
+        # ``True`` and a number that is not finite are no plain decimal.
+        value = repr(value)
+    if type(value) is str and _PLAIN_NUMBER.fullmatch(value.strip()):
+        return Decimal(value.strip())
+    return None
+
+
+def _stated_numbers(rule: Mapping) -> set[Decimal] | None:
+    """Every number that the one version of ``rule`` states: its formula
+    when that is one number, or each value of its table of values. None
+    when the version states another thing (an expression, a truth value,
+    text), and when it has a formula and values."""
+    versions = rule.get("versions")
+    if (
+        not isinstance(versions, list)
+        or len(versions) != 1
+        or not isinstance(versions[0], Mapping)
+        or len(_DEFINITION_KEYS & set(versions[0])) != 1
+    ):
+        return None
+    if "formula" in versions[0]:
+        number = _number(versions[0]["formula"])
+        return None if number is None else {number}
+    todo, found = [versions[0]["values"]], set()
+    if not isinstance(todo[0], Mapping):
+        return None
+    while todo:
+        item = todo.pop()
+        if isinstance(item, Mapping):
+            todo += item.values()
+            continue
+        number = _number(item)
+        if number is None:
+            return None
+        found.add(number)
+    return found or None
 
 
 class _SourceText:
@@ -619,6 +728,23 @@ class _SourceText:
         ) or (
             _DAY.fullmatch(first) is not None and _MONTH.fullmatch(second) is not None
         )
+
+    def numbers(self) -> set[Decimal]:
+        """Each number that a token of this text states, in one form: no
+        currency mark, no thousands separator, no trailing zero. A percent
+        (``130%``, ``130 percent``) is also its rate (``1.3``). A range, a
+        fraction and a token with a letter state no number."""
+        found: set[Decimal] = set()
+        for index, token in enumerate(self.tokens):
+            match = _NUMBER_TOKEN.fullmatch(token)
+            if match is None:
+                continue
+            number = Decimal(match["sign"] + match["digits"].replace(",", ""))
+            found.add(number)
+            following = self.tokens[index + 1 : index + 2]
+            if match["percent"] or (following and following[0].lower() == "percent"):
+                found.add(number / 100)
+        return found
 
     def holds(self, span: str) -> bool:
         """``span`` (normal form) is text of this text from a token boundary
@@ -766,40 +892,86 @@ def _days(period: object) -> tuple[datetime.date, datetime.date] | None:
         return None
 
 
-def _proves(value: object, period: object, rule: Mapping) -> bool:
-    """A case that asserts ``value`` for the old rule is a witness: the
-    value is a truth value, a number or text that is not empty (no value,
-    a list and a mapping prove nothing), and the whole period of the case
-    lies in one version of the rule (a case with no period proves no date).
-    """
+_PERIOD_KEYS: Final = frozenset({"period_kind", "start", "end"})
+
+
+def _period_days(period: object) -> tuple[datetime.date, datetime.date] | None:
+    """The first and the last day of a case period: a year, a month or a
+    day, or the mapping form of the test executor (``period_kind``,
+    ``start`` and ``end``, each one day; a custom period also has a
+    ``name``). The days are read from ``start`` and ``end`` alone."""
+    if not isinstance(period, Mapping):
+        return _days(period)
+    if (
+        not all(type(key) is str for key in period)
+        or set(period) - {"name"} != _PERIOD_KEYS
+        or type(period["period_kind"]) is not str
+    ):
+        return None
+    start, end = _days(period["start"]), _days(period["end"])
+    if (
+        start is None
+        or end is None
+        or start[0] != start[1]
+        or end[0] != end[1]
+        or start[0] > end[0]
+    ):
+        return None
+    return start[0], end[0]
+
+
+def _version_spans(rule: Mapping) -> list[tuple[datetime.date, datetime.date] | None]:
+    """The first and the last day of each version of ``rule``, in order;
+    None for a version whose dates cannot be read."""
+    versions = rule.get("versions")
+    spans: list[tuple[datetime.date, datetime.date] | None] = []
+    for version in versions if isinstance(versions, list) else ():
+        span = None
+        if isinstance(version, Mapping):
+            dates = {
+                _DATE_ALIASES.get(key, key): version[key]
+                for key in version
+                if _DATE_ALIASES.get(key, key) in ("effective_from", "effective_to")
+            }
+            # A date of a version is one value, never a period mapping.
+            start = _days(dates.get("effective_from"))
+            # No end date, or an end date with no value: the version is open.
+            end = dates.get("effective_to")
+            end = _days(datetime.date.max if end is None else end)
+            if start is not None and end is not None:
+                span = (start[0], end[1])
+        spans.append(span)
+    return spans
+
+
+def _valued(value: object) -> bool:
+    """A truth value, a number or text that is not empty: no value, a list
+    and a mapping prove nothing."""
     if not isinstance(value, (bool, int, float, str)):
         return False
-    if isinstance(value, str) and not value.strip():
-        return False
-    days = _days(period)
-    versions = rule.get("versions")
-    if days is None or not isinstance(versions, list):
-        return False
-    for version in versions:
-        if not isinstance(version, Mapping):
-            continue
-        dates = {
-            _DATE_ALIASES.get(key, key): version[key]
-            for key in version
-            if _DATE_ALIASES.get(key, key) in ("effective_from", "effective_to")
-        }
-        start = _days(dates.get("effective_from"))
-        # No end date, or an end date with no value: the version is open.
-        end = dates.get("effective_to")
-        end = _days(datetime.date.max if end is None else end)
-        if (
-            start is not None
-            and end is not None
-            and start[0] <= days[0]
-            and days[1] <= end[1]
-        ):
-            return True
-    return False
+    return not isinstance(value, str) or bool(value.strip())
+
+
+def _proved_versions(value: object, period: object, rule: Mapping) -> list[int]:
+    """The versions of ``rule`` (by index) that a case with ``value`` for
+    ``period`` witnesses: the whole period lies in the version."""
+    days = _period_days(period)
+    if days is None or not _valued(value):
+        return []
+    return [
+        index
+        for index, span in enumerate(_version_spans(rule))
+        if span is not None and span[0] <= days[0] and days[1] <= span[1]
+    ]
+
+
+def _proves(value: object, period: object, rule: Mapping) -> bool:
+    """A case that asserts ``value`` for the rule is a witness: the value
+    is a truth value, a number or text that is not empty (no value, a list
+    and a mapping prove nothing), and the whole period of the case lies in
+    one version of the rule (a case with no period proves no date).
+    """
+    return bool(_proved_versions(value, period, rule))
 
 
 def _module(raw: bytes, path: str) -> tuple[dict[str, dict], tuple[str, ...]]:
@@ -821,11 +993,15 @@ def _companion(path: str) -> str:
 
 
 def _new_side_cases(
-    path: str, name: str, rule: Mapping, new_tests: Mapping[str, bytes]
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    path: str, name: str, rules: Mapping[str, Mapping], new_tests: Mapping[str, bytes]
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """(every case key of the companion test of ``path``, the keys of the
-    cases that assert rule ``name`` with a value at a date of the rule)."""
+    cases that assert rule ``name`` of ``rules`` with a value at a date of
+    the rule, the start of each version of the rule that no such case
+    lies in). Refuses a case with a key that is not translated, and a case
+    that asserts the rule for a period before the rule begins."""
     companion = _companion(path)
+    rule = rules[name]
     if path not in new_tests:
         _refuse(
             CHECK_SPLIT_DECLARED_DIFFERENCE,
@@ -837,9 +1013,23 @@ def _new_side_cases(
     cases = _cases(new_tests[path], companion)
     keys = _keys(_case_names(cases, companion))
     ref = f"{content.target_of(path)}#{name}"
+    spans = _version_spans(rule)
+    begins = min((span[0] for span in spans if span is not None), default=None)
     proving = []
+    reached: set[int] = set()
     for key, case in zip(keys, cases):
         label = f"{companion} case {key}"
+        # The same shape as an old case: a tolerance, an expected refusal
+        # and any other key make a case pass for another reason.
+        extra = sorted(str(item) for item in set(case) - _CASE_KEYS)
+        if extra:
+            _refuse(
+                CHECK_SPLIT_DECLARED_DIFFERENCE,
+                f"{label}: the key {extra[0]} is not a key of a case that "
+                f"witnesses a rule declared as {KIND_UNASSERTED}",
+                module=companion,
+                rule=name,
+            )
         outputs = _block(case, "output", label, companion)
         inputs = _block(case, "input", label, companion)
         # A case that sets the rule (by its name or as an input) does not
@@ -848,9 +1038,27 @@ def _new_side_cases(
             item.rpartition("#")[2].removeprefix("input.") == name for item in inputs
         ):
             continue
-        if ref in outputs and _proves(outputs[ref], case.get("period"), rule):
+        if ref not in outputs:
+            continue
+        days = _period_days(case.get("period"))
+        if days is not None and begins is not None and days[0] < begins:
+            _refuse(
+                CHECK_SPLIT_DECLARED_DIFFERENCE,
+                f"{label}: asserts {name} for a period that begins before the "
+                f"rule does ({begins.isoformat()})",
+                module=companion,
+                rule=name,
+            )
+        versions = _proved_versions(outputs[ref], case.get("period"), rule)
+        if versions:
             proving.append(key)
-    return keys, tuple(proving)
+            reached.update(versions)
+    missing = tuple(
+        "a version with no date" if span is None else span[0].isoformat()
+        for index, span in enumerate(spans)
+        if index not in reached
+    )
+    return keys, tuple(proving), missing
 
 
 @content._typed_arguments
@@ -912,6 +1120,9 @@ def value_plan(
     base_cases = _keys(case_names)
     translated: dict[str, list[dict]] = {}
     asserted: dict[str, list[str]] = {}
+    # Old rule -> the cases that name it in their output, with a value that
+    # proves or with any other value, for any period.
+    named: dict[str, list[str]] = {}
     for key, case_name, case in zip(base_cases, case_names, cases):
         label = f"{companion} case {case_name}"
         refuse = functools.partial(_refuse_case, label, companion)
@@ -932,6 +1143,7 @@ def value_plan(
                 refuse(f"the output {ref} is not a rule of the replaced module")
             path, name = successor[symbol]
             by_module.setdefault(path, {})[f"{content.target_of(path)}#{name}"] = value
+            named.setdefault(symbol, []).append(key)
             if _proves(value, case.get("period"), old_rules[symbol]):
                 asserted.setdefault(symbol, []).append(key)
         own: dict[str, list[tuple[str, object]]] = {path: [] for path in by_module}
@@ -975,23 +1187,26 @@ def value_plan(
     for old in sorted(declared):
         path, name = declared[old]
         if old in unasserted:
-            if old in asserted:
-                # Not a way around a witness: the old cases give its values.
+            if old in named:
+                # Not a way around a witness: a case of the old companion
+                # names the rule, whatever the form of its period or of its
+                # value. The pair is proven by a case or not at all.
                 issues.append(
                     _split_content_issue(
                         CHECK_SPLIT_DECLARED_DIFFERENCE,
                         f"{old} is declared as {KIND_UNASSERTED}, and a case of "
-                        f"{companion} asserts it; the pair is proven by that "
-                        "case and not by a declared difference",
+                        f"{companion} names it in its output ({named[old][0]}); "
+                        "the pair is proven by a case of the old module and not "
+                        "by a declared difference",
                         module=replaced,
                         rule=old,
                     )
                 )
             else:
-                found = _new_side_cases(path, name, new_rules[path][name], new_tests)
+                found = _new_side_cases(path, name, new_rules[path], new_tests)
                 if path not in new_cases:
                     new_cases[path] = found[0]
-                if found[1]:
+                if found[1] and not found[2]:
                     witnesses[old] = (WITNESS_NEW_SIDE, found[1])
                 else:
                     issues.append(
@@ -999,7 +1214,12 @@ def value_plan(
                             CHECK_SPLIT_DECLARED_DIFFERENCE,
                             f"{old} is declared as {KIND_UNASSERTED}, and no case "
                             f"of the companion test of {path} asserts {name} with "
-                            "a value, for a period in a version of the rule",
+                            "a value, for a period in "
+                            + (
+                                f"the version from {', '.join(found[2])}"
+                                if found[1]
+                                else "a version of the rule"
+                            ),
                             module=path,
                             rule=name,
                         )
@@ -1339,9 +1559,9 @@ def value_proof_record(
             for path in sorted(plan.new_cases)
         },
         # ``class`` says how the pair is trusted. For ``unasserted_old_rule``
-        # no value is compared: the difference carries the old definition
-        # (``before``) and the new one (``after``)
-        # whole, for the reviewer.
+        # no old value is compared: the difference carries the old
+        # definition (``before``) and the new one (``after``) whole, for the
+        # reviewer.
         "pairs": [
             {
                 "cases": list(plan.witnesses[old][1]),

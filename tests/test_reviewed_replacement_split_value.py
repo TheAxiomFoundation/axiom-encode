@@ -7,6 +7,7 @@ engine: the module is pure, and the outcomes of the runs are its input.
 
 from __future__ import annotations
 
+import datetime
 import inspect
 import json
 from pathlib import Path
@@ -2383,6 +2384,35 @@ NO_PROOF = {
     "period-in-another-form": _asserting(period="2026-Q1"),
     "period-that-is-a-truth-value": _asserting(period="true"),
     "period-that-is-a-time": _asserting(period="2026-01-01T00:00:00"),
+    "mapping-with-no-kind": _asserting(period="{start: 2026-01-01, end: 2026-01-31}"),
+    "mapping-with-another-key": _asserting(
+        period="{period_kind: month, start: 2026-01-01, end: 2026-01-31, x: 1}"
+    ),
+    "mapping-with-a-kind-that-is-no-text": _asserting(
+        period="{period_kind: 1, start: 2026-01-01, end: 2026-01-31}"
+    ),
+    "mapping-that-ends-before-it-starts": _asserting(
+        period="{period_kind: month, start: 2026-01-31, end: 2026-01-01}"
+    ),
+    "mapping-with-a-month-as-its-start": _asserting(
+        period="{period_kind: month, start: 2026-01, end: 2026-01-31}"
+    ),
+    "mapping-with-a-month-as-its-end": _asserting(
+        period="{period_kind: month, start: 2026-01-01, end: 2026-01}"
+    ),
+    "mapping-with-no-end": _asserting(
+        period="{period_kind: month, start: 2026-01-01, end: null}"
+    ),
+    "mapping-that-starts-before-the-version": _asserting(
+        period="{period_kind: month, start: 2025-09-30, end: 2025-10-31}"
+    ),
+    "mapping-that-ends-after-the-end": _asserting(
+        period="{period_kind: month, start: 2026-09-01, end: 2026-10-01}",
+        until="2026-09-30",
+    ),
+    "end-date-that-is-a-period-mapping": _asserting(
+        until="{period_kind: tax_year, start: 2026-01-01, end: 2026-12-31}"
+    ),
     "end-date-that-is-no-date": _asserting(until="never"),
 }
 
@@ -2410,6 +2440,19 @@ PROOF = {
     "whole-year": _asserting(period="2026"),
     "last-month": _asserting(period="2026-09", until="2026-09-30"),
     "last-day": _asserting(period="2026-09-30", until="2026-09-30"),
+    "mapping-period": _asserting(
+        period="{period_kind: month, start: 2026-01-01, end: 2026-01-31}"
+    ),
+    "mapping-period-with-text-days": _asserting(
+        period="{period_kind: tax_year, start: '2026-01-01', end: '2026-12-31'}"
+    ),
+    "mapping-period-with-a-name": _asserting(
+        period="{period_kind: custom, name: q, start: 2025-10-01, end: 2025-12-31}"
+    ),
+    "mapping-period-to-the-last-day": _asserting(
+        period="{period_kind: month, start: 2026-09-01, end: 2026-09-30}",
+        until="2026-09-30",
+    ),
 }
 
 
@@ -2436,16 +2479,30 @@ OLD_EXTRA = (
     OLD_MODULE
     + (rule("extra_step", "99", kind="parameter", dtype="Money") + "\n").encode()
 )
-# Page 2 states it under another name and with another amount and dtype.
-NEW_2_EXTRA = NEW_2.replace(
-    b"inputs:",
-    (
-        rule("added_amount", "100", kind="parameter", dtype="Count") + "\ninputs:"
-    ).encode(),
+
+
+def new_2_extra(formula="100", name="added_amount", lines=(), **keys):
+    """Page 2 with one more rule (a Money parameter unless ``keys`` say
+    another thing), and ``lines`` in its one version."""
+    keys = {"kind": "parameter", "dtype": "Money", **keys}
+    text = rule(name, formula, **keys)
+    for line in lines:
+        text = text.replace("        formula:", f"        {line}\n        formula:")
+    made = NEW_2.replace(b"inputs:", (text + "\ninputs:").encode())
+    assert made != NEW_2
+    return made
+
+
+# Page 2 states it under another name and with another amount.
+NEW_2_EXTRA = new_2_extra()
+UNASSERTED_SPAN = "Extra Member Amount $100"
+EXTRA_SOURCE = (
+    SOURCE
+    + " "
+    + UNASSERTED_SPAN
+    + " (30 percent of the 1,000.50 base amount) or sizes 1-2 only"
 )
-assert NEW_2_EXTRA != NEW_2
-UNASSERTED_SPAN = "Each Additional Member $757"
-EXTRA_TEXTS = {P2: SOURCE}
+EXTRA_TEXTS = {P2: EXTRA_SOURCE}
 
 
 def unasserted(span=UNASSERTED_SPAN, reason="the source states it", **keys):
@@ -2508,7 +2565,7 @@ def test_unasserted_old_rule_is_replaced_under_a_declared_difference(on):
     }
     assert made.new_cases == {P2: ("0:added",)}
     assert made.sources[P2_TEST] == content._sha256(NEW_CASES)
-    assert made.source_texts == {P2: content._sha256(SOURCE.encode())}
+    assert made.source_texts == {P2: content._sha256(EXTRA_SOURCE.encode())}
     record = value.value_proof_record(
         made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, PASS_NEW_SIDE
     )
@@ -2531,7 +2588,7 @@ def test_unasserted_old_rule_is_replaced_under_a_declared_difference(on):
     assert stated["before"]["dtype"] == "Money"
     assert stated["before"]["versions"][0]["formula"] == "99"
     assert stated["after"]["name"] == "added_amount"
-    assert stated["after"]["dtype"] == "Count"
+    assert stated["after"]["dtype"] == "Money"
     assert stated["after"]["versions"][0]["formula"] == "100"
     json.dumps(record)
 
@@ -2573,36 +2630,284 @@ ASSERTING_OLD = (
 def test_class_is_refused_when_an_old_case_asserts_the_rule(on):
     # Not a way around a witness.
     error = extra_refused(
-        "extra_step is declared as unasserted_old_rule, and a case of .* asserts it",
+        "extra_step is declared as unasserted_old_rule, and a case of .* names it "
+        r"in its output \(2:extra\)",
         cases=ASSERTING_OLD,
     )
     assert [issue.subject.rule for issue in error.issues] == ["extra_step"]
 
 
-def test_old_case_that_proves_nothing_does_not_block_the_class(on):
-    # A case with no value for the rule is no witness, so the class applies;
-    # the case is still translated and must pass on the new side.
-    cases = (
+def _naming(value_="99", period="period: 2026-01\n  "):
+    return (
         OLD_CASES
-        + (
-            f"- name: extra\n  period: 2026-01\n  output:\n    {T}#extra_step: null\n"
-        ).encode()
+        + (f"- name: extra\n  {period}output:\n    {T}#extra_step: {value_}\n").encode()
     )
-    made = extra_plan(cases=cases)
-    assert made.witnesses["extra_step"] == (
+
+
+# Review round 6: a case that names the rule is a case of the rule, also
+# when its period or its value has a form that proves nothing.
+NAMING_OLD = {
+    "no-value": _naming("null"),
+    "list-value": _naming("[99]"),
+    "mapping-value": _naming("{value: 99}"),
+    "empty-text": _naming("''"),
+    "mapping-period": _naming(
+        period="period: {period_kind: month, start: '2026-01-01', end: '2026-01-31'}\n  "
+    ),
+    "period-that-is-a-time": _naming(period="period: 2026-01-15T00:00:00\n  "),
+    "period-before-the-version": _naming(period="period: 1999-01\n  "),
+    "period-in-another-form": _naming(period="period: 2026-Q1\n  "),
+    "no-period": _naming(period=""),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NAMING_OLD))
+def test_class_is_refused_when_an_old_case_names_the_rule(on, name):
+    error = extra_refused(
+        "extra_step is declared as unasserted_old_rule, and a case of .* names it "
+        r"in its output \(2:extra\); the pair is proven by a case of the old module",
+        cases=NAMING_OLD[name],
+    )
+    assert [issue.subject.rule for issue in error.issues] == ["extra_step"]
+
+
+def test_parameter_that_only_feeds_an_asserted_output_counts_as_unasserted(on):
+    # Decision B: net_step is read by net_limit, which the old cases assert
+    # only for size 1 (a dead read). No old case names net_step, so the
+    # class applies; the translated case still runs on the new side.
+    new_1 = NEW_1.replace(b"net_step", b"net_extra").replace(b'"459"', b'"460"')
+    pair = {
+        "old": "net_step",
+        "module": P1,
+        "name": "net_extra",
+        "differences": [unasserted(span="Each Net Member $460")],
+    }
+    made = plan(
+        new={P1: new_1, P2: NEW_2},
+        pairs=[PAIRS[0], pair],
+        texts={P1: "Table 1: Each Net Member $460"},
+        tests={P1: new_case(ref=f"{T}/page-1#net_extra", value_="460")},
+    )
+    assert made.witnesses["net_step"] == (
         "asserted on the new side only",
         ("0:added",),
     )
-    assert "2:extra" in made.base_cases
+    assert made.cases[P1] == ("0:one",)
 
 
-def test_class_on_the_asserted_pair_is_refused(on):
+# --- Decision A: the class changes the formula or the values only ---------------
+
+OTHER_RULE = {
+    "dtype": ({"dtype": "Count"}, "the interface differs \\(dtype\\)"),
+    "entity": ({"entity": "Household"}, "the interface differs \\(entity\\)"),
+    "unit": ({"unit": "USD"}, "the interface differs \\(unit\\)"),
+    "period": ({"period": "Month"}, "the interface differs \\(period\\)"),
+    "kind": ({"kind": "derived"}, "the interface differs \\(kind\\)"),
+    "indexed-by": ({"indexed_by": "size"}, "the interface differs \\(indexed_by\\)"),
+    "truth-valued-helper": (
+        {
+            "formula": True,
+            "kind": "derived",
+            "dtype": "Boolean",
+            "entity": "Household",
+            "period": "Month",
+        },
+        "the interface differs \\(dtype, entity, kind, period\\)",
+    ),
+    "end-date": (
+        {"lines": ("effective_to: '2026-09-30'",)},
+        "the version differs \\(effective_to\\)",
+    ),
+    "end-date-under-another-key": (
+        {"lines": ("effective_until: '2026-09-30'",)},
+        "the version differs \\(effective_until\\)",
+    ),
+    "key-with-no-value": (
+        {"lines": ("effective_to: null",)},
+        "the version differs \\(effective_to\\)",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(OTHER_RULE))
+def test_class_refuses_a_new_rule_with_another_interface_or_frame(on, name):
+    keys, match = OTHER_RULE[name]
+    error = extra_refused(
+        match + "; under unasserted_old_rule only the formula or the values differ",
+        new={P1: NEW_1, P2: new_2_extra(**keys)},
+    )
+    assert {issue.subject.rule for issue in error.issues} == {"extra_step"}
+
+
+def test_class_refuses_a_new_rule_that_begins_at_another_date(on):
+    new_2 = new_2_extra().replace(
+        b"'2025-10-01'\n        formula: \"100\"",
+        b"'2025-11-01'\n        formula: \"100\"",
+    )
+    assert new_2 != NEW_2_EXTRA
     extra_refused(
-        "gross_limit is declared as unasserted_old_rule, and a case",
-        old=OLD_MODULE,
-        new={P1: NEW_1, P2: NEW_2},
-        pairs=[{**PAIRS[0], "differences": [unasserted()]}],
-        tests={P2: new_case(ref=f"{T2}#separate_limit", value_="2152")},
+        "the version differs \\(effective_from\\); under unasserted_old_rule",
+        new={P1: NEW_1, P2: new_2},
+        tests={P2: new_case(period="2026-01")},
+    )
+
+
+def test_class_refuses_a_rule_with_two_versions(on):
+    two = new_2_extra().replace(
+        b'        formula: "100"\n',
+        b"        effective_to: '2026-09-30'\n"
+        b'        formula: "100"\n'
+        b"      - effective_from: '2026-10-01'\n"
+        b'        formula: "123456"\n',
+    )
+    assert two != NEW_2_EXTRA
+    extra_refused(
+        "added_amount does not have exactly one version",
+        CHECK_SPLIT_DECLARED_PAIR,
+        new={P1: NEW_1, P2: two},
+    )
+
+
+def test_class_admits_another_formula_of_one_interface_and_frame(on):
+    assert extra_plan(new={P1: NEW_1, P2: new_2_extra("100.00")}).witnesses[
+        "extra_step"
+    ] == ("asserted on the new side only", ("0:added",))
+
+
+# --- Decision C: the source span holds the new value ----------------------------
+
+SPAN_WITHOUT_THE_VALUE = {
+    "another-amount": ("100", "Each Additional Member $757", "100"),
+    "a-part-of-a-number": ("75", "Each Additional Member $757", "75"),
+    "the-digits-with-another-decimal-part": (
+        "1000",
+        "30 percent of the 1,000.50 base",
+        "1000",
+    ),
+    "a-rate-beside-a-plain-number": ("0.3", "Extra Member Amount $100", "0.3"),
+    "a-percent-read-as-its-hundredfold": (
+        "3000",
+        "30 percent of the 1,000.50 base",
+        "3000",
+    ),
+    "a-range": ("1", "amount) or sizes 1-2 only", "1"),
+    "a-negative-amount": ("-100", "Extra Member Amount $100", "-100"),
+    "one-value-of-a-table": (
+        None,
+        "Household Size 1 $2,152 Each",
+        "757",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SPAN_WITHOUT_THE_VALUE))
+def test_class_refuses_a_span_that_does_not_hold_the_new_value(on, name):
+    formula, span, absent = SPAN_WITHOUT_THE_VALUE[name]
+    new_2 = (
+        new_2_extra("0").replace(
+            b'        formula: "0"\n',
+            b"        values:\n          1: 2152\n          2: 757\n",
+        )
+        if formula is None
+        else new_2_extra(formula)
+    )
+    error = extra_refused(
+        "the source span of the declared unasserted_old_rule difference does not "
+        f"hold the value of added_amount \\({absent}\\)",
+        new={P1: NEW_1, P2: new_2},
+        pairs=[PAIRS[0], {**EXTRA_PAIR, "differences": [unasserted(span=span)]}],
+        tests={P2: new_case(value_=formula or "2152")},
+    )
+    assert [issue.subject.rule for issue in error.issues] == ["extra_step"]
+
+
+SPAN_WITH_THE_VALUE = {
+    "amount-with-a-currency-mark": ("100", UNASSERTED_SPAN),
+    "amount-with-a-decimal-part-of-zeros": ("100.00", UNASSERTED_SPAN),
+    "number-that-yaml-reads": (100, UNASSERTED_SPAN),
+    "amount-with-a-thousands-separator": ("2152", "Household Size 1 $2,152 Each"),
+    "amount-with-a-decimal-part": ("1000.5", "30 percent of the 1,000.50 base"),
+    "percent-sign-as-a-rate": ("1.65", "Income Limit (165% of Federal Poverty Level)"),
+    "percent-sign-as-a-number": ("165", "Income Limit (165% of Federal Poverty Level)"),
+    "percent-word-as-a-rate": ("0.30", "30 percent of the 1,000.50 base"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SPAN_WITH_THE_VALUE))
+def test_class_admits_a_span_that_holds_the_new_value(on, name):
+    formula, span = SPAN_WITH_THE_VALUE[name]
+    made = extra_plan(
+        new={P1: NEW_1, P2: new_2_extra(formula)},
+        pairs=[PAIRS[0], {**EXTRA_PAIR, "differences": [unasserted(span=span)]}],
+        tests={P2: new_case(value_=str(formula))},
+    )
+    assert made.witnesses["extra_step"][0] == "asserted on the new side only"
+
+
+def test_class_admits_a_table_when_the_span_holds_every_value(on):
+    new_2 = new_2_extra("0").replace(
+        b'        formula: "0"\n',
+        b"        values:\n          1: 2152\n          2: 757\n",
+    )
+    old = OLD_EXTRA.replace(
+        b'        formula: "99"\n', b"        values:\n          1: 1\n"
+    )
+    assert old != OLD_EXTRA
+    span = "Household Size 1 $2,152 Each Additional Member $757"
+    made = extra_plan(
+        old=old,
+        new={P1: NEW_1, P2: new_2},
+        pairs=[PAIRS[0], {**EXTRA_PAIR, "differences": [unasserted(span=span)]}],
+    )
+    assert made.witnesses["extra_step"][0] == "asserted on the new side only"
+
+
+NO_NUMBER = {
+    "expression": "100 + 0",
+    "name": "gross_step",
+    "truth-value": True,
+    "text": "'a hundred'",
+    "number-in-another-spelling": "1e2",
+    "number-with-a-sign": "+100",
+}
+
+
+@pytest.mark.parametrize("name", sorted(NO_NUMBER))
+def test_class_refuses_a_new_rule_that_states_no_number(on, name):
+    extra_refused(
+        "added_amount states no number .* such a rule is not replaced under "
+        "unasserted_old_rule",
+        new={P1: NEW_1, P2: new_2_extra(NO_NUMBER[name])},
+    )
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        {"values": {1: 100, 2: "x"}},
+        {"values": {1: True}},
+        {"values": [100]},
+        {"values": {}},
+        {"values": 100},
+        {"formula": "100", "values": {1: 100}},
+        {},
+    ],
+    ids=repr,
+)
+def test_definition_of_another_shape_states_no_number(version):
+    assert value._stated_numbers({"versions": [version]}) is None
+    assert value._stated_numbers({"versions": [{"formula": "100"}] * 2}) is None
+    assert value._stated_numbers({"versions": [{"values": {1: {2: 3.5}}}]}) == {
+        value.Decimal("3.5")
+    }
+
+
+def test_numbers_of_a_text_are_read_token_by_token():
+    numbers = value._SourceText(
+        "$1,305 or 2,50 and 10% of -7.50 plus 3 percent, 1/2, 1-2, 12a, .5 (USD 40)"
+    ).numbers()
+    assert sorted(numbers) == sorted(
+        value.Decimal(item) for item in ("1305", "10", "0.1", "-7.5", "3", "0.03", "40")
     )
 
 
@@ -2613,7 +2918,7 @@ NO_NEW_SIDE_CASE = {
     "list": new_case(value_="[100]"),
     "empty-text": new_case(value_="''"),
     "no-period": new_case(period=None),
-    "period-before-the-version": new_case(period="2025-09"),
+    "period-in-another-form": new_case(period="2026-Q1"),
     "rule-set-as-an-input": new_case(
         inputs=f"  input:\n    {T2}#input.added_amount: 100\n"
     ),
@@ -2630,6 +2935,202 @@ def test_class_needs_an_asserting_case_on_the_new_side(on, name):
     assert [(issue.subject.module, issue.subject.rule) for issue in error.issues] == [
         (P2, "added_amount")
     ]
+
+
+BEFORE_THE_RULE = {
+    "month": "2025-09",
+    "day": "2025-09-30",
+    "year-that-starts-before": "2025",
+    "mapping": "{period_kind: month, start: 2025-09-01, end: 2025-10-31}",
+}
+
+
+@pytest.mark.parametrize("name", sorted(BEFORE_THE_RULE))
+def test_new_side_case_dated_before_the_rule_begins_is_refused(on, name):
+    # Review round 6: also beside a case that is a witness.
+    before = new_case(name="early", period=BEFORE_THE_RULE[name])
+    for tests in (before, NEW_CASES + before):
+        error = extra_refused(
+            "case .*:early: asserts added_amount for a period that begins before "
+            r"the rule does \(2025-10-01\)",
+            tests={P2: tests},
+        )
+        assert [(i.subject.module, i.subject.rule) for i in error.issues] == [
+            (P2_TEST, "added_amount")
+        ]
+
+
+@pytest.mark.parametrize("period", ["2025-10", "2025-10-01", "2025-10-31"])
+def test_new_side_case_from_the_first_day_of_the_rule_is_a_witness(on, period):
+    made = extra_plan(tests={P2: new_case(period=period)})
+    assert made.witnesses["extra_step"][1] == ("0:added",)
+
+
+def test_plan_refuses_a_new_rule_with_no_version_and_no_case(on, monkeypatch):
+    monkeypatch.setattr(value, "_new_side_cases", lambda *_: (("0:added",), (), ()))
+    extra_refused(
+        "no case of the companion test of .*page-2.yaml asserts added_amount with a "
+        "value, for a period in a version of the rule"
+    )
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        {
+            "effective_from": {
+                "period_kind": "month",
+                "start": "2025-10-01",
+                "end": "2025-10-31",
+            }
+        },
+        {
+            "effective_from": "2025-10-01",
+            "effective_to": {
+                "period_kind": "month",
+                "start": "2026-12-01",
+                "end": "2026-12-31",
+            },
+        },
+    ],
+    ids=["start", "end"],
+)
+def test_date_of_a_version_is_never_a_period_mapping(version):
+    assert value._version_spans({"versions": [version]}) == [None]
+    assert not value._proves(1, "2025-10", {"versions": [version]})
+    assert value._proves(1, "2025-10", {"versions": [{"effective_from": "2025-10-01"}]})
+
+
+@pytest.mark.parametrize(
+    "number", [True, False, float("inf"), float("nan"), 1e30, None]
+)
+def test_value_that_is_no_plain_decimal_states_no_number(number):
+    assert value._stated_numbers({"versions": [{"formula": number}]}) is None
+    assert value._stated_numbers({"versions": [{"values": {1: number}}]}) is None
+
+
+def test_new_side_case_under_a_mapping_period_is_a_witness(on):
+    made = extra_plan(
+        tests={
+            P2: new_case(
+                period="{period_kind: month, start: 2026-01-01, end: 2026-01-31}"
+            )
+        }
+    )
+    assert made.witnesses["extra_step"][1] == ("0:added",)
+
+
+TWO_VERSIONS = {
+    "versions": [
+        {"effective_from": "2025-10-01", "to": "2026-09-30", "formula": "100"},
+        {"from": datetime.date(2026, 10, 1), "formula": "123456"},
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    "periods, proving, missing",
+    [
+        (["2026-01"], ("0:c0",), ("2026-10-01",)),
+        (["2026-10"], ("0:c0",), ("2025-10-01",)),
+        (["2026-01", "2026-12"], ("0:c0", "1:c1"), ()),
+        (["2026-01", "2026-02"], ("0:c0", "1:c1"), ("2026-10-01",)),
+        # A period over both versions lies in neither.
+        (["2026"], (), ("2025-10-01", "2026-10-01")),
+        ([None], (), ("2025-10-01", "2026-10-01")),
+    ],
+    ids=repr,
+)
+def test_each_version_of_the_new_rule_needs_its_own_case(periods, proving, missing):
+    # Review round 6: one case for one version is no witness of the other.
+    tests = b"".join(
+        new_case(name=f"c{index}", period=period)
+        for index, period in enumerate(periods)
+    )
+    keys, found, absent = value._new_side_cases(
+        P2, "added_amount", {"added_amount": TWO_VERSIONS}, {P2: tests}
+    )
+    assert (found, absent) == (proving, missing)
+    assert len(keys) == len(periods)
+
+
+def test_version_with_no_readable_date_has_no_case():
+    rules = {"added_amount": {"versions": [{"formula": "100"}, "text"]}}
+    assert value._new_side_cases(P2, "added_amount", rules, {P2: NEW_CASES}) == (
+        ("0:added",),
+        (),
+        ("a version with no date", "a version with no date"),
+    )
+
+
+def test_plan_refuses_a_new_rule_with_a_version_that_no_case_lies_in(on, monkeypatch):
+    # The pair rule admits one version only; the plan also reads the answer
+    # of the new side for each version.
+    monkeypatch.setattr(
+        value,
+        "_new_side_cases",
+        lambda *_: (("0:added",), ("0:added",), ("2026-10-01",)),
+    )
+    error = extra_refused(
+        "no case of the companion test of .*page-2.yaml asserts added_amount with a "
+        "value, for a period in the version from 2026-10-01"
+    )
+    assert [(i.subject.module, i.subject.rule) for i in error.issues] == [
+        (P2, "added_amount")
+    ]
+
+
+def test_new_side_reads_the_new_rule_and_not_the_old_one(on, monkeypatch):
+    seen = []
+    real = value._new_side_cases
+
+    def spy(path, name, rules, tests):
+        seen.append((path, name, rules[name]["versions"][0]["formula"]))
+        return real(path, name, rules, tests)
+
+    monkeypatch.setattr(value, "_new_side_cases", spy)
+    extra_plan()
+    assert seen == [(P2, "added_amount", "100")]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["tolerance: 1000", "expected_refusal: {x: 1}", "anything: true", "tables: {}"],
+)
+def test_new_side_case_takes_no_other_key_than_an_old_case(on, line):
+    # Review round 6: on the case that asserts the rule and on any other
+    # case of the companion (every case must pass).
+    key = line.partition(":")[0]
+    other = new_case(name="other", ref=f"{T2}#gross_step", value_="757")
+    for tests in (
+        NEW_CASES + f"  {line}\n".encode(),
+        NEW_CASES + other + f"  {line}\n".encode(),
+        other + f"  {line}\n".encode() + NEW_CASES,
+    ):
+        error = extra_refused(
+            f"the key {key} is not a key of a case that witnesses a rule declared "
+            "as unasserted_old_rule",
+            tests={P2: tests},
+        )
+        assert [(i.subject.module, i.subject.rule) for i in error.issues] == [
+            (P2_TEST, "added_amount")
+        ]
+
+
+def test_two_unasserted_old_rules_do_not_share_one_new_rule(on):
+    # Review round 6: the pairs are one to one under the class too.
+    old = (
+        OLD_EXTRA
+        + (rule("extra_two", "98", kind="parameter", dtype="Money") + "\n").encode()
+    )
+    error = extra_refused(
+        f"the pair extra_two -> {P2}#added_amount: {P2}#added_amount is also the "
+        "pair of extra_step",
+        CHECK_SPLIT_DECLARED_PAIR,
+        old=old,
+        pairs=[PAIRS[0], EXTRA_PAIR, {**EXTRA_PAIR, "old": "extra_two"}],
+    )
+    assert [issue.subject.rule for issue in error.issues] == ["extra_two"]
 
 
 def test_one_asserting_new_case_beside_others_is_the_witness(on):
@@ -2661,13 +3162,13 @@ def test_new_tests_of_another_shape_are_malformed(on, tests):
 
 
 BAD_CLASS = {
-    "no-span": (unasserted(span="$757"), "has no source span"),
+    "no-span": (unasserted(span="$100"), "has no source span"),
     "span-not-in-the-text": (
-        unasserted(span="Each Additional Member $758"),
+        unasserted(span="Extra Member Amount $101"),
         "is not text of the source unit",
     ),
     "span-cuts-a-number": (
-        unasserted(span="Each Additional Member $7"),
+        unasserted(span="Extra Member Amount $1"),
         "is not text of the source unit",
     ),
     "names-a-key": (
@@ -2702,7 +3203,7 @@ def test_class_stands_alone_on_its_pair(on):
 
 def test_class_needs_the_source_text_of_the_new_module(on):
     extra_refused("is not text of the source unit", texts={})
-    extra_refused("is not text of the source unit", texts={P1: SOURCE})
+    extra_refused("is not text of the source unit", texts={P1: EXTRA_SOURCE})
 
 
 BAD_CLASS_PAIRS = {
