@@ -11,10 +11,16 @@ lists that unit. Nothing else changes: these tests pin both sides.
 
 from __future__ import annotations
 
+import hashlib
+import inspect
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import yaml
 
+from axiom_encode import cli
 from axiom_encode import retired_source_metadata as migration_rules
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import (
@@ -648,30 +654,61 @@ def test_the_text_of_a_listed_unit_stays_at_the_path_of_the_atom_that_cites_it()
     )
 
 
-UNCITED = {
-    "excerpt": "            source:\n              excerpt: The limit is $9,999.\n",
-    "quote": "            source:\n              quote: The limit is $9,999.\n",
-    "table": "            source:\n              table:\n                cell: 9999\n",
+EVIDENCE = {
+    "excerpt": "              excerpt: The limit is $9,999.\n",
+    "quote": "              quote: The limit is $9,999.\n",
+    "table": "              table:\n                cell: 9999\n",
+}
+NO_CITATION = {
+    "absent": "",
+    "blank": "              corpus_citation_path: '   '\n",
+    "empty": "              corpus_citation_path: ''\n",
+    "number": "              corpus_citation_path: 7\n",
+    "list": f"              corpus_citation_path: [{PAGE_1}]\n",
 }
 
 
-@pytest.mark.parametrize("field", sorted(UNCITED))
-def test_a_module_with_evidence_that_cites_no_unit_has_no_own_unit_number(field):
-    """The validator accepts such evidence as written: no unit states it."""
-
-    uncited = (
+def uncited_rule(field: str, citation: str, *, top_level_proof: bool = False) -> str:
+    atoms = (
+        "atoms:\n          - path: versions[0].formula\n            source:\n"
+        + NO_CITATION[citation]
+        + EVIDENCE[field]
+    )
+    if top_level_proof:
+        atoms = atoms.replace("\n    ", "\n")
+        proof = "    proof:\n      " + atoms
+    else:
+        proof = "    metadata:\n      proof:\n        " + atoms
+    return (
         "  - name: other_limit\n    kind: parameter\n    dtype: Money\n"
-        "    metadata:\n      proof:\n        atoms:\n"
-        "          - path: versions[0].formula\n"
-        + UNCITED[field]
+        + proof
         + "    versions:\n      - effective_from: '2025-10-01'\n"
         "        formula: '9999'\n"
     )
-    content = module(history(PAGE_1, PAGE_2), rules() + uncited)
+
+
+@pytest.mark.parametrize("top_level_proof", [False, True], ids=["metadata", "rule"])
+@pytest.mark.parametrize("citation", sorted(NO_CITATION))
+@pytest.mark.parametrize("field", sorted(EVIDENCE))
+def test_a_module_with_evidence_that_cites_no_unit_has_no_own_unit_number(
+    field, citation, top_level_proof
+):
+    """The validator accepts such evidence as written: no unit states it.
+
+    A citation that is blank or is no text cites no unit. The validator reads
+    the proof of a rule from ``metadata.proof`` and from ``proof``.
+    """
+
+    content = module(
+        history(PAGE_1, PAGE_2),
+        rules() + uncited_rule(field, citation, top_level_proof=top_level_proof),
+    )
+    assert yaml.safe_load(content)["rules"][-1]["name"] == "other_limit"
     values = evaluate_numeric_grounding_values_scoped(
         content, module_source_text=None, proof_source_texts=dict(TEXTS)
     )
     assert ("9999", True) in [(raw, grounded) for _l, raw, _v, grounded in values]
+    assert migration_rules._has_evidence_atom_without_citation(content.encode())
     assert (
         own_unit_grounded_numbers(
             content.encode(), listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
@@ -679,6 +716,7 @@ def test_a_module_with_evidence_that_cites_no_unit_has_no_own_unit_number(field)
         == frozenset()
     )
     # The same module without that atom keeps its own-unit numbers.
+    assert not migration_rules._has_evidence_atom_without_citation(MIGRATED.encode())
     assert own_unit_grounded_numbers(
         MIGRATED.encode(), listed_paths=[PAGE_1, PAGE_2], source_text=TEXTS.get
     ) == {"1305", "1763", "2152", "2909"}
@@ -696,13 +734,10 @@ ATTESTATION = {
     "resolved_corpus_citation_path": PAGE_1,
     "source_sha256": "a" * 64,
 }
+MIGRATED_SHA256 = hashlib.sha256(MIGRATED.encode()).hexdigest()
 
 
-def stamp(tmp_path, monkeypatch, content: str, **attributes):
-    from types import SimpleNamespace
-
-    from axiom_encode import cli
-
+def stub_attestation(monkeypatch) -> None:
     monkeypatch.setattr(
         cli, "_generated_result_source_attestation", lambda result: ATTESTATION
     )
@@ -712,6 +747,10 @@ def stamp(tmp_path, monkeypatch, content: str, **attributes):
     monkeypatch.setattr(
         cli, "_source_attestation_binding_issues", lambda attestation, found: []
     )
+
+
+def stamp(tmp_path, monkeypatch, content: str, **attributes):
+    stub_attestation(monkeypatch)
     generated = tmp_path / "standards.yaml"
     generated.write_text(content, encoding="utf-8")
     result = SimpleNamespace(**attributes)
@@ -723,31 +762,113 @@ REFUSAL = (
     "upstream_source_check with the status plural_citation_history is "
     "written by the retired source metadata migration only"
 )
+NO_BACKEND = object()
 
 
-@pytest.mark.parametrize("backend", ["claude", "codex", "openai"])
-def test_the_encode_path_refuses_a_model_candidate_with_the_record(
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "claude",
+        "codex",
+        "openai",
+        "",
+        "claude-api",
+        "manual",
+        "CODEX",
+        None,
+        NO_BACKEND,
+    ],
+    ids=lambda value: "absent" if value is NO_BACKEND else repr(value),
+)
+def test_the_encode_path_refuses_a_candidate_of_any_backend_with_the_record(
     tmp_path, monkeypatch, backend
 ):
-    """Known bad: a model writes the record to get its listed units read."""
+    """Known bad: a candidate writes the record to get its listed units read.
 
+    The refusal comes before the stamp reads the backend, so a result with an
+    empty, missing or unknown backend is refused too.
+    """
+
+    attributes = {} if backend is NO_BACKEND else {"backend": backend}
     with pytest.raises(RuntimeError, match=REFUSAL):
-        stamp(tmp_path, monkeypatch, MIGRATED, backend=backend)
+        stamp(tmp_path, monkeypatch, MIGRATED, **attributes)
     assert (tmp_path / "standards.yaml").read_text() == MIGRATED
 
 
-def test_the_encode_path_refuses_a_promoted_candidate_with_the_record(
+def test_a_real_promotion_of_a_candidate_with_the_record_is_refused(
     tmp_path, monkeypatch
 ):
-    from axiom_encode import cli
+    """The result that the promotion code builds, given to the real stamp.
+
+    A promotion holds the candidate to the digest of its own bytes
+    (``_IMMUTABLE_RULESPEC_SHA256_ATTR``), so that digest is no proof that the
+    bytes are landed.
+    """
+
+    relative = Path("us/policies/usda/snap/example/standards.yaml")
+    companion = Path("us/policies/usda/snap/example/standards.test.yaml")
+    repo = tmp_path / "repo"
+    (repo / relative).parent.mkdir(parents=True)
+    (repo / relative).write_text(MIGRATED, encoding="utf-8")
+    (repo / companion).write_text("[]\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "zero_rule_admission_refusal", lambda content: None)
+    monkeypatch.setattr(
+        cli, "_manifest_primary_source_verifications", lambda **_: ({}, "us")
+    )
+    monkeypatch.setattr(
+        cli,
+        "resolve_corpus_source_unit",
+        lambda citation, release: SimpleNamespace(
+            body="text",
+            source_attestation=dict(ATTESTATION),
+            amendment_documents=(),
+        ),
+    )
+    seen = {}
+
+    def validation(result, **_):
+        stub_attestation(monkeypatch)
+        seen["attributes"] = dict(vars(result))
+        cli._stamp_generated_source_attestation_for_apply(
+            result, Path(result.output_file)
+        )
+        raise AssertionError("the stamp accepted the promoted candidate")
+
+    monkeypatch.setattr(cli, "_run_generated_encoding_overlay_validation", validation)
+    with pytest.raises(RuntimeError, match=REFUSAL):
+        cli._validate_reviewed_candidate_unit(
+            repo_path=repo,
+            citation="us/x",
+            rulespec_relative=relative,
+            companion_relative=companion,
+            before={relative: MIGRATED.encode(), companion: b"[]\n"},
+            local_corpus_release=None,
+            axiom_rules_path=tmp_path,
+            axiom_compose_path=None,
+            dependency_roots=(),
+        )
+    # The shape that production builds: the promotion mark and the digest.
+    assert seen["attributes"][cli._REVIEWED_CANDIDATE_PROMOTION_ATTR] is True
+    assert seen["attributes"][cli._IMMUTABLE_RULESPEC_SHA256_ATTR] == MIGRATED_SHA256
+    assert seen["attributes"]["backend"] == "openai"
+
+
+@pytest.mark.parametrize(
+    "digest", [MIGRATED_SHA256, "0" * 64], ids=["own-digest", "forged-digest"]
+)
+@pytest.mark.parametrize("backend", ["claude", "codex", "openai"])
+def test_a_tests_only_repair_of_a_candidate_with_the_record_is_refused(
+    tmp_path, monkeypatch, backend, digest
+):
+    """Its digest is the digest of a rejected model candidate, landed or not."""
 
     with pytest.raises(RuntimeError, match=REFUSAL):
         stamp(
             tmp_path,
             monkeypatch,
             MIGRATED,
-            backend="codex",
-            **{cli._REVIEWED_CANDIDATE_PROMOTION_ATTR: True},
+            backend=backend,
+            **{cli._IMMUTABLE_RULESPEC_SHA256_ATTR: digest},
         )
 
 
@@ -763,28 +884,70 @@ def test_the_encode_path_takes_a_candidate_with_another_record(tmp_path, monkeyp
     content = module(history(PAGE_1, PAGE_2, status="source_text_checked"))
     stamped = stamp(tmp_path, monkeypatch, content, backend="claude")
     assert "source_sha256: " + "a" * 64 in stamped
-    assert plural_history_unit_paths(__import__("yaml").safe_load(stamped)) == set()
+    assert plural_history_unit_paths(yaml.safe_load(stamped)) == set()
 
 
-def test_hash_bound_bytes_of_a_migrated_module_are_not_a_model_candidate(
+def refresh(**changes) -> dict:
+    """The marks of a manifest refresh, which revalidates landed bytes."""
+
+    return {
+        "backend": "claude",
+        cli._MANIFEST_ONLY_REFRESH_ATTR: True,
+        cli._IMMUTABLE_RULESPEC_SHA256_ATTR: MIGRATED_SHA256,
+        **changes,
+    }
+
+
+def test_a_manifest_refresh_of_a_landed_migrated_module_is_the_one_exemption(
     tmp_path, monkeypatch
 ):
-    """A tests-only repair holds the module to the digest of the landed bytes."""
+    """A refresh holds the bytes of the checkout to their digest: no candidate."""
 
-    import hashlib
+    assert stamp(tmp_path, monkeypatch, MIGRATED, **refresh()) == MIGRATED
 
-    from axiom_encode import cli
 
-    stamped = stamp(
-        tmp_path,
-        monkeypatch,
-        MIGRATED,
-        backend="claude",
-        **{
-            cli._IMMUTABLE_RULESPEC_SHA256_ATTR: hashlib.sha256(
-                MIGRATED.encode()
-            ).hexdigest(),
-            cli._MANIFEST_ONLY_REFRESH_ATTR: True,
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {cli._MANIFEST_ONLY_REFRESH_ATTR: False},
+        {cli._MANIFEST_ONLY_REFRESH_ATTR: "true"},
+        {cli._MANIFEST_ONLY_REFRESH_ATTR: 1},
+        {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: "0" * 64},
+        {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: None},
+        {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: ""},
+        {cli._IMMUTABLE_RULESPEC_SHA256_ATTR: MIGRATED_SHA256.upper()},
+        {
+            cli._REVIEWED_CANDIDATE_PROMOTION_ATTR: True,
+            cli._MANIFEST_ONLY_REFRESH_ATTR: None,
         },
+    ],
+    ids=[
+        "refresh-false",
+        "refresh-text",
+        "refresh-one",
+        "another-digest",
+        "no-digest",
+        "empty-digest",
+        "digest-in-capitals",
+        "promotion-mark",
+    ],
+)
+def test_no_other_mark_exempts_a_result_with_the_record(tmp_path, monkeypatch, changes):
+    """The exemption set is one exact shape: refresh is True and the digest holds."""
+
+    with pytest.raises(RuntimeError, match=REFUSAL):
+        stamp(tmp_path, monkeypatch, MIGRATED, **refresh(**changes))
+
+
+def test_the_refusal_is_the_first_step_of_the_stamp_after_a_reviewed_repair():
+    """Pin: the check runs before the stamp reads the backend."""
+
+    source = inspect.getsource(cli._stamp_generated_source_attestation_for_apply)
+    refusal = source.index(
+        "_refuse_plural_history_record_for_apply(result, output_file)"
     )
-    assert stamped == MIGRATED
+    assert source.index("isinstance(result, ReviewedRepairResult)") < refusal
+    assert refusal < source.index("backend = ")
+    exemption = inspect.getsource(cli._refuse_plural_history_record_for_apply)
+    assert exemption.count("return\n") == 3
+    assert "_REVIEWED_CANDIDATE_PROMOTION_ATTR" not in exemption

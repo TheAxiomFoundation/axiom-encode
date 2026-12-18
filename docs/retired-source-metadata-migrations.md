@@ -95,11 +95,14 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   and the waiver audit; on rulespec-us main no module has the record. Known
   limit: the module stays one module for two pages; per-page modules come
   later through the replacement lane. Only this command writes the record:
-  the encode path refuses a model candidate or a promoted candidate whose
-  module carries it ("is written by the retired source metadata migration
-  only"). Bytes that a tests-only repair or a manifest refresh holds to the
-  digest of a landed module are not a candidate and pass. The validator reads
-  the record from the module alone and does not look for a migration receipt.
+  the encode path refuses every candidate whose module carries it ("is
+  written by the retired source metadata migration only"): a model result of
+  any backend value, a promoted candidate and a tests-only repair (the digest
+  that those two carry is the digest of the candidate itself). Two results
+  are not refused: a manifest refresh, which revalidates the landed bytes of
+  the checkout and holds them to their digest, and a reviewed repair, which
+  is held to its registered postimage. The validator reads the record from
+  the module alone and does not look for a migration receipt.
 - On the signed path, one primary citation must not make a number
   ungrounded. A plural list let every listed unit ground the module's
   numbers. The command runs the validator's scoped grounding check twice for each
