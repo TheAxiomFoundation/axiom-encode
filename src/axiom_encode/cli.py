@@ -28864,7 +28864,13 @@ def guard_generated_change_issues(
     if report is not None and report.get("cannot_inspect") is True:
         # The switch is on or unreadable and Git refused a read: stop, so
         # that the guard never runs as if the carry were simply off.
-        return [f"Attestation carry cannot inspect the checkout: {report['reason']}"]
+        return [
+            ValidationIssue(
+                f"Attestation carry cannot inspect the checkout: {report['reason']}",
+                check=_attestation_carry.GUARD_CARRY_CANNOT_INSPECT,
+                subject=IssueSubject(field="attestation_carry"),
+            )
+        ]
     if carry is None:
         return _guard_generated_change_issues(repo_path, **kwargs)
     with _attestation_carry.active_guard_carry(carry):
