@@ -72,9 +72,16 @@ TEST_ENVIRONMENTS = {
 FULL_RUN_CONDITION = (
     "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 )
+# They also skip on a pull request that the bump-proof job proved to be exactly
+# a version bump; the merge queue runs them on the tree that lands.
+SUITE_RUN_CONDITION = (
+    f"${{{{ !cancelled() && ({FULL_RUN_CONDITION}) && "
+    "!(needs.bump-proof.result == 'success' && "
+    "needs.bump-proof.outputs.short == 'true') }}"
+)
 TEST_JOB_CONDITIONS = {
-    ("ci.yml", "test"): FULL_RUN_CONDITION,
-    ("ci.yml", "real-engine"): FULL_RUN_CONDITION,
+    ("ci.yml", "test"): SUITE_RUN_CONDITION,
+    ("ci.yml", "real-engine"): SUITE_RUN_CONDITION,
     ("ci.yml", "quick-tests"): (
         "github.event_name == 'pull_request' && github.event.pull_request.draft"
     ),

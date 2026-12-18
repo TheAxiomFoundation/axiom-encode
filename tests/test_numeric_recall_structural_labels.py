@@ -169,6 +169,8 @@ def _assert_kept(switched_off, source, citation, kept) -> None:
 def test_every_rule_is_registered():
     assert set(labels.STRUCTURAL_LABEL_RULES) == {
         labels.RULE_LIST_ORDINAL,
+        labels.RULE_INLINE_LIST_ORDINAL,
+        labels.RULE_HISTORY_BLOCK,
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_PA_SECTION_HISTORY,
         labels.RULE_SECTION_LABEL,
@@ -482,6 +484,9 @@ def test_pa_history_keeps_equal_amount_and_time_limit(profile):
         (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("added", "dollars")),
         (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("23,", "39,")),
         (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("P.L.", "P.X.")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("P.L.370, ", "")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("1983", "198")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("Dec.", "Tax")),
         (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace(", No.90", "")),
     ],
 )

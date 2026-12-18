@@ -562,6 +562,15 @@ jobs:
               > /dev/null
           fi
 
+      - name: Pin retired apply trust for the planned signing key change
+        id: retired_apply
+        run: |
+          # Full commit, inventory SHA-256 and space-separated raw base64 public keys.
+          printf '%s\n' \
+            'retired_apply_commit=' \
+            'retired_apply_sha256=' \
+            'retired_apply_roots=' >> "$GITHUB_OUTPUT"
+
       - name: Checkout canonical RuleSpec country
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -2025,6 +2034,9 @@ jobs:
           TRUST_EVAL_ROOT: ${{ vars.AXIOM_ENCODE_EVAL_SIGNING_PUBLIC_KEY }}
           TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
           TRUST_RETIRED_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_RETIRED_PUBLIC_KEY }}
+          RETIRED_APPLY_COMMIT: ${{ steps.retired_apply.outputs.retired_apply_commit }}
+          RETIRED_APPLY_SHA256: ${{ steps.retired_apply.outputs.retired_apply_sha256 }}
+          RETIRED_APPLY_ROOTS: ${{ steps.retired_apply.outputs.retired_apply_roots }}
           LIVE_PR_ADMISSION: ${{ steps.reviewed_pr_admission.outputs.enabled }}
           PROGRAM_ENGINE_ENABLED: ${{ steps.program_engine_request.outputs.enabled }}
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
@@ -2051,6 +2063,9 @@ jobs:
           if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then
             program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
           fi
+          retired_apply_flags="$(sudo .venv/bin/python -I scripts/install_retired_apply_inventory.py \
+            "$RETIRED_APPLY_COMMIT" "$RETIRED_APPLY_SHA256" "$RETIRED_APPLY_ROOTS" "$TRUST_APPLY_ROOT")"
+          IFS=' ' read -r -a retired_apply_args <<< "$retired_apply_flags"
           sudo .venv/bin/python scripts/provision_verification_supervisor.py \
             --destination /opt/axiom-verification \
             --supervisor "$RUNNER_TEMP/axiom-encode-signing-supervisor" \
@@ -2059,6 +2074,7 @@ jobs:
             --eval-root "$TRUST_EVAL_ROOT" \
             --corpus-release-root "$TRUST_CORPUS_RELEASE_ROOT" \
             --retired-corpus-release-root "$TRUST_RETIRED_CORPUS_RELEASE_ROOT" \
+            "${retired_apply_args[@]}" \
             --git /usr/bin/git \
             --encoder-git-root "$GITHUB_WORKSPACE/axiom-encode" \
             --encoder-commit "$AXIOM_ENCODER_COMMIT" \
