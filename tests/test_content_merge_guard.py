@@ -1102,10 +1102,14 @@ def test_f4_approver_wrote_any_commit_of_the_pr(index, role):
 # --- lane pull requests opened by the signing App -------------------------
 #
 # With the signing App switched on (tests/test_signing_app_token.py), the App
-# opens the lane pull request, so its author is a Bot account, not the
-# dispatcher. An independent approval must still pass, and the dispatcher,
-# the App itself and a commit author must still be refused. An author who
-# approves is still refused (test_case_06_author_is_the_only_approver).
+# opens lane pull requests, so their author is a Bot account. The guard binds
+# the manifest's candidate (pull request number and author id) to the pull
+# request it evaluates, and a signing run records the person's candidate pull
+# request. So an App-opened pull request that the manifest does not name
+# fails closed. The other tests model a manifest that binds the App as
+# author, which no writer emits today: the identity rules still refuse the
+# dispatcher, the App itself and commit authors, and an author who approves
+# is still refused (test_case_06_author_is_the_only_approver).
 
 SIGNING_APP = (987654321, "axiom-signing-publisher[bot]")
 
@@ -1116,11 +1120,22 @@ def app_authored(**options):
     return world
 
 
-def test_app_authored_lane_pr_passes_with_an_independent_approval():
+def test_app_opened_pr_that_the_manifest_does_not_name_fails_closed():
+    # The real case today: the manifest names the person's candidate.
+    world = build(author=PAVEL)
+    world.api[PR]["user"] = {
+        "id": SIGNING_APP[0],
+        "login": SIGNING_APP[1],
+        "type": "Bot",
+    }
+    fails(world, guard.R_MANIFEST_CANDIDATE)
+
+
+def test_app_authored_lane_pr_bound_by_the_manifest_passes_with_an_independent_approval():
     expect(app_authored(), guard.PASS, guard.R_PASS)
 
 
-def test_app_authored_lane_pr_with_app_attributed_commits_passes():
+def test_app_authored_lane_pr_bound_by_the_manifest_with_app_commits_passes():
     world = app_authored()
     world.api[PR + "/commits" + PAGE][-1] = commit(H, SIGNING_APP, WEB_FLOW)
     expect(world, guard.PASS, guard.R_PASS)

@@ -475,6 +475,10 @@ def test_the_personal_token_is_named_only_by_the_switched_consumers(
     # No indirection through env: the job and workflow env name neither
     # token, so a step cannot reach one through `env.`.
     loaded = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+    # Job outputs cannot carry a minted token to another job.
+    outputs = str(loaded["jobs"][job].get("outputs") or {}).lower()
+    assert "outputs.token" not in outputs
+    assert re.search(r"\bsteps\b(?!\.[a-z_][a-z0-9_-]*)", outputs) is None
     for scope in (loaded.get("env") or {}, loaded["jobs"][job].get("env") or {}):
         text = str(scope).lower()
         assert PERSONAL.lower() not in text
@@ -486,12 +490,10 @@ def test_the_personal_token_is_named_only_by_the_switched_consumers(
         field, today, mint_id, *_ = consumers[step["name"]]
         section = "with" if field == "token" else "env"
         assert step[section][field] == switched_token(today, mint_id), step["name"]
-        others = [
-            where
-            for where, value in _expressions(step)
-            if PERSONAL in value.upper() and where != f"{section}.{field}"
-        ]
-        assert others == [], step["name"]
+        # Nowhere else in the step: not in another field, `if:` or `run:`.
+        rest = yaml.safe_load(yaml.safe_dump(step))
+        del rest[section][field]
+        assert PERSONAL not in str(rest).upper(), step["name"]
 
 
 @pytest.mark.parametrize(("workflow", "job", "consumers"), SIGNING_JOBS)
