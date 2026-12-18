@@ -1272,11 +1272,17 @@ def _waiver_selection_reasons(
             below_keys.add(
                 aliases.key(reader.root.joinpath(*relative_parts[: index + 3]))
             )
-    # For a module that is not under its jurisdiction's `statutes`, the
-    # validator looks for a `statutes` directory in the absolute path. A
-    # checkout below such a directory makes the whole jurisdiction one
-    # section.
-    whole_jurisdiction = "statutes" in reader.root.parts
+            # The validator scans the section from two roots: the directory
+            # that holds this `statutes`, and the jurisdiction root. For a
+            # `statutes` below the jurisdiction's own, the second is
+            # `<jurisdiction>/statutes/<a>/<b>` with the same `<a>/<b>`.
+            below_keys.add(
+                aliases.key(
+                    reader.root.joinpath(
+                        relative_parts[0], *relative_parts[index : index + 3]
+                    )
+                )
+            )
     selected_reasons: list[str] = []
     for label, kind, matched in meaningful:
         keys = changed_keys[matched]
@@ -1294,8 +1300,7 @@ def _waiver_selection_reasons(
                     reader,
                     module,
                     sibling=sibling_key in parent_keys[matched],
-                    below=whole_jurisdiction
-                    or bool(below_keys & ancestor_keys[matched]),
+                    below=bool(below_keys & ancestor_keys[matched]),
                     changed=changed_facts[matched],
                 )
             )
@@ -1337,7 +1342,17 @@ def _changed_module_facts(
         # As before this rule: every waiver of the search roots.
         return unknown
     earlier = base_content(changed)
-    before = frozenset() if earlier is None else executable_rule_facts(earlier)
+    if earlier is None:
+        # An added module (and any directory it creates) changes the answer
+        # of the validator's existence tests: cross-reference placeholders
+        # and same-section subsection imports look up paths that the waived
+        # module's text names, anywhere in the jurisdiction, with names
+        # normalized. Those tests open nothing, so neither the location nor
+        # the placement pairs bound them. As before this rule: every waiver
+        # of the search roots. A deleted module already forces the full
+        # audit.
+        return f"changed module was added, and validation tests whether paths exist; {unknown}"
+    before = executable_rule_facts(earlier)
     if before is None:
         return (
             "placement rules of the base version of changed module could not "
@@ -1420,6 +1435,13 @@ def select_validation_waiver_scope(
             {path: [f"full audit fallback: {reason}"] for path in ordered},
             reason,
         )
+
+    if "statutes" in root.parts:
+        # For a module that is not under its jurisdiction's own `statutes`,
+        # the validator finds a statute section from the module's absolute
+        # path. Below a `statutes` directory that section can hold the whole
+        # checkout, every jurisdiction included.
+        return full(f"checkout is below a directory named statutes: {root}")
 
     if not changed_paths:
         # An empty change set cannot be told from a change set that was never

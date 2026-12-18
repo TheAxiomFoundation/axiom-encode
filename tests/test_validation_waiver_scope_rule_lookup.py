@@ -11,6 +11,9 @@ changed module of a search root only when:
   a statute section that holds it (the validator's other directory scans), or
 - the changed module has, or had at the base, an executable rule with a
   (name, signature) pair of the waived module, or
+- the changed module was added: the validator tests whether paths that a
+  waived module's text names exist, and an added module (or a directory it
+  creates) changes that answer wherever it is, or
 - the pairs cannot be established, or the base revision was not given.
 
 The tests with ``_real_placement_issues`` run the validator's own check, so a
@@ -81,7 +84,16 @@ def _repository(root: Path) -> None:
     _write(root, FEDERAL_FAR, _rules(("earned_income_rate", "0.34")))
 
 
-def _select(root: Path, changed: set[str], *, base=lambda path: None, waivers=WAIVERS):
+# Unless a test says otherwise, a changed module existed at the base with a
+# rule that no waived module shares: the change is a modification. An added
+# module selects every waiver of its search roots
+# (test_an_added_module_selects_its_search_scope).
+EARLIER = _rules(("earlier_unrelated_rule", "0.25")).encode()
+
+
+def _select(
+    root: Path, changed: set[str], *, base=lambda path: EARLIER, waivers=WAIVERS
+):
     return select_validation_waiver_scope(
         waivers, root=root, changed_paths=changed, base_content=base
     )
@@ -98,7 +110,7 @@ def _real_placement_issues(root: Path, relative: str) -> list[str]:
     )
 
 
-def test_new_federal_module_without_a_shared_rule_selects_no_waiver(tmp_path: Path):
+def test_changed_federal_module_without_a_shared_rule_selects_no_waiver(tmp_path: Path):
     root = (tmp_path / "rulespec-us").resolve()
     _repository(root)
     before = {path: _real_placement_issues(root, path) for path in WAIVERS}
@@ -112,8 +124,10 @@ def test_new_federal_module_without_a_shared_rule_selects_no_waiver(tmp_path: Pa
     assert {path: _real_placement_issues(root, path) for path in WAIVERS} == before
 
 
-# Known-bad: a new module in a search root that adds a colliding rule.
-def test_new_federal_module_with_a_colliding_rule_selects_the_waiver(tmp_path: Path):
+# Known-bad: a changed module in a search root that adds a colliding rule.
+def test_changed_federal_module_with_a_colliding_rule_selects_the_waiver(
+    tmp_path: Path,
+):
     root = (tmp_path / "rulespec-us").resolve()
     _repository(root)
     assert _real_placement_issues(root, STATE) == []
@@ -440,18 +454,107 @@ def test_text_the_index_would_read_in_another_encoding_has_unknown_rules(
     assert len(executable_rule_facts(_rules(("taux", "0.5")).encode())) == 1
 
 
-def test_checkout_below_a_statutes_directory_keeps_the_whole_search_scope(
+def test_checkout_below_a_statutes_directory_forces_the_full_audit(
     tmp_path: Path,
 ):
     # The validator finds a statute section from the absolute path of a
-    # module that is not under its jurisdiction's own `statutes`.
+    # module that is not under its jurisdiction's own `statutes`. Below a
+    # `statutes` directory that section can hold the whole checkout.
     root = (tmp_path / "statutes" / "rulespec-us").resolve()
     _repository(root)
     _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
 
     selection = _select(root, {NEW})
 
+    assert selection.scope == "full"
+    assert selection.fallback_reason.startswith(
+        "checkout is below a directory named statutes"
+    )
     assert set(selection.paths) == set(WAIVERS)
+
+
+def test_an_added_module_selects_its_search_scope(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    _write(root, NEW, _rules(("snap_shelter_cap", "0.5")))
+
+    selection = _select(root, {NEW}, base=lambda path: None)
+
+    # A federal module is in the search roots of every waiver here.
+    assert selection.scope == "incremental"
+    assert set(selection.paths) == set(WAIVERS)
+    assert selection.reasons[STATE] == [
+        "changed module was added, and validation tests whether paths exist; "
+        f"validation searches changed module: {NEW}"
+    ]
+
+
+EXISTENCE_WAIVED = "us-mi/statutes/206.30/3.yaml"
+EXISTENCE_CITED = "us-mi/statutes/206/3/7.yaml"
+
+
+# Known-bad: an added module that is not a sibling, not below the waived
+# module, not in a section key and shares no rule changes the waived module's
+# real result. The validator normalizes `206.30` to section `206` and tests
+# whether the cited subsection exists.
+def test_an_added_module_changes_an_existence_test_of_a_waived_module(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    content = (
+        "format: rulespec/v1\nmodule:\n  summary: >-\n"
+        "    Except as provided in subsection (7), the amount is zero.\n"
+        "rules:\n  - name: amount\n    kind: parameter\n    dtype: Money\n"
+        "    versions:\n      - effective_from: '2020-01-01'\n"
+        "        formula: '0'\n"
+    )
+    _write(root, EXISTENCE_WAIVED, content)
+    jurisdiction = root / "us-mi"
+
+    def issues() -> list[str]:
+        return validator_pipeline.find_missing_same_section_subsection_import_issues(
+            content,
+            rules_file=root / EXISTENCE_WAIVED,
+            policy_repo_path=jurisdiction,
+        )
+
+    assert issues() == []
+    _write(root, EXISTENCE_CITED, _rules())
+    assert len(issues()) == 1 and "statutes/206/3/7" in issues()[0]
+    waivers = [EXISTENCE_WAIVED]
+
+    added = _select(root, {EXISTENCE_CITED}, base=lambda path: None, waivers=waivers)
+    # The same path, changed while it existed at the base: no existence test
+    # changes its answer, and no pair is shared.
+    modified = _select(root, {EXISTENCE_CITED}, waivers=waivers)
+
+    assert added.paths == (EXISTENCE_WAIVED,)
+    assert modified.paths == ()
+
+
+def test_a_nested_statutes_module_is_scanned_from_the_jurisdiction_root_too(
+    tmp_path: Path,
+):
+    # The validator scans the section `statutes/<a>/<b>` of a module below a
+    # nested `statutes` from the directory that holds it and from the
+    # jurisdiction root.
+    root = (tmp_path / "rulespec-us").resolve()
+    _repository(root)
+    waived = _write(
+        root, "us-ca/policies/x/statutes/1/2/3.yaml", _rules(("nested", "0.1"))
+    )
+    changed = _write(root, "us-ca/statutes/1/2/q.yaml", _rules(("other", "0.2")))
+    elsewhere = _write(root, "us-ca/statutes/1/9/q.yaml", _rules(("other", "0.2")))
+
+    selection = _select(root, {changed}, waivers=[waived])
+    unrelated = _select(root, {elsewhere}, waivers=[waived])
+
+    assert selection.paths == (waived,)
+    assert selection.reasons[waived] == [
+        f"validation searches changed module: {changed}"
+    ]
+    assert unrelated.paths == ()
 
 
 def test_waiver_without_a_module_is_selected_by_any_module_of_its_search_roots(

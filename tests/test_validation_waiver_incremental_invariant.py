@@ -587,7 +587,11 @@ def _check_invariant(
         if case.edit == "far_drop_duplicate":
             # The base holds the far copy of module 1; the edit removes it.
             _write_yaml(root / _FAR_MODULE, _far_payload(case, "copy"))
-        elif case.edit == "far_same_name" or case.edit in _ODD_EDITS:
+        elif case.edit in {"far_same_name", "far_duplicate"} or case.edit in _ODD_EDITS:
+            # `far_unrelated` alone adds the far module: an added module
+            # selects every waiver that searches its jurisdiction, because
+            # validation tests whether paths exist. The other far edits
+            # change a module that the base already holds.
             _write_yaml(root / _FAR_MODULE, _far_payload(case, "unrelated"))
         _write_yaml(root / "known-validation-gaps.yaml", {"validate_failures": {}})
         corpus, release = _corpus(parent, case)
@@ -704,7 +708,10 @@ def _check_invariant(
             assert set(selection.paths) == set(waived_paths)
             collides = case.edit in {"far_duplicate", "far_drop_duplicate"}
             assert changed_verdicts == ({copied} if collides else set())
-            assert set(with_base.paths) == changed_verdicts
+            if case.edit == "far_unrelated":
+                assert set(with_base.paths) == set(waived_paths)
+            else:
+                assert set(with_base.paths) == changed_verdicts
             exit_code, incremental = _waiver_audit(
                 root,
                 corpus,
@@ -715,8 +722,8 @@ def _check_invariant(
                 protected_base_tree=base_tree,
             )
             assert incremental["scope"] == "incremental", incremental
-            assert {item["path"] for item in incremental["results"]} == (
-                changed_verdicts
+            assert {item["path"] for item in incremental["results"]} == set(
+                with_base.paths
             )
             assert (exit_code == 0) is (not collides), incremental
             placement = "Upstream placement violation" in json.dumps(
