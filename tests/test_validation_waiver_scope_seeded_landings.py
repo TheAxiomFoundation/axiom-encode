@@ -7,7 +7,8 @@ walks are covered in `test_validation_waiver_scope_signed_pr.py`). The miss
 detector of the incremental audit reported a miss for most of these classes
 only on a synthetic landing of this shape, never on the real landings of
 `rulespec-us` main, so these cases are the evidence that each class is
-guarded. Case s9 is a real miss that a review found on `rulespec-us` data.
+guarded. Cases s9 and s10 are misses that reviews found: s9 on `rulespec-us`
+data, s10 with a real fingerprint on a fixture added to a real checkout.
 
 The last case is the control: a change to the companion of an imported
 module. Validation runs the waived module's own companion only, so that
@@ -40,6 +41,9 @@ CHILD = "us-co/policies/dhs/manual/2/a.yaml"
 # A module that only a child of the waived module imports: the child-fragment
 # check reads the exported rule names of a child's imports.
 CHILD_IMPORT = "us-ny/statutes/43/1/d.yaml"
+# The same import with its prefix dropped: the child-fragment check resolves
+# it as an unprefixed import, in the waived module's own jurisdiction.
+CHILD_IMPORT_UNPREFIXED = "us-co/statutes/43/1/d.yaml"
 # A second waived module, in a statute section, for the section scan.
 SECTION_WAIVED = "us-co/statutes/39/22/104/2.yaml"
 SECTION_MEMBER = "us-co/statutes/39/22/105/a.yaml"
@@ -84,6 +88,7 @@ def _repository(root: Path) -> None:
     _write(root, SIBLING, EMPTY_MODULE)
     _write(root, CHILD, _module("us-ny:statutes/43/1/d#fourth"))
     _write(root, CHILD_IMPORT, EMPTY_MODULE)
+    _write(root, CHILD_IMPORT_UNPREFIXED, EMPTY_MODULE)
     _write(root, SECTION_WAIVED, EMPTY_MODULE)
     _write(root, SECTION_MEMBER, EMPTY_MODULE)
 
@@ -107,6 +112,12 @@ SEARCHES = "validation searches changed module"
         pytest.param(MANIFEST, "module changed", WAIVED, id="s7-applied-manifest"),
         pytest.param(COMPANION_TARGET, READS, WAIVED, id="s8-companion-reference"),
         pytest.param(CHILD_IMPORT, READS, WAIVED, id="s9-import-of-a-child"),
+        pytest.param(
+            CHILD_IMPORT_UNPREFIXED,
+            READS,
+            WAIVED,
+            id="s10-import-of-a-child-without-its-prefix",
+        ),
     ],
 )
 def test_each_dependency_class_selects_the_waived_module(
