@@ -46274,6 +46274,29 @@ class TestGuardGenerated:
             "cannot read the kind of ledger change: "
         ), issues
 
+    def test_guard_refuses_a_ledger_change_when_git_cannot_run(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, current = self._verifier_restate_repo(
+            tmp_path / "repo", head_waiver_text=restated
+        )
+        real_run = cli.subprocess.run
+
+        def missing_git(command, *args, **kwargs):
+            if isinstance(command, list) and "rev-parse" in command:
+                raise FileNotFoundError("git")
+            return real_run(command, *args, **kwargs)
+
+        monkeypatch.setattr(cli.subprocess, "run", missing_git)
+        expected, issues = self._verifier_restate_identity(repo, base_ref, current)
+        assert expected == current
+        assert len(issues) == 1 and "cannot read the kind of ledger change" in issues[0]
+
     def test_guard_refuses_a_ledger_change_whose_base_is_not_a_commit(self, tmp_path):
         import axiom_encode.cli as cli
 

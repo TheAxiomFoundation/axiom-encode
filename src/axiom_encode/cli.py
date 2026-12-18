@@ -32995,15 +32995,28 @@ def _workflow_toolchain_encoder_verifier(raw: bytes | None) -> str | None:
 
 
 def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes | None:
-    """Read one file of a guarded commit, or None when the commit has no such path.
+    """Read one file of a guarded commit, or None when its tree lists no such path.
 
     Every query has a shape that the signing supervisor's trusted Git wrapper
     accepts; ``git show <ref>:`` with an empty path, for example, is refused
-    there. A ref that is not a commit, a refused or failed query, and an entry
-    that is not a regular file raise RuntimeError, so that a caller never
-    reads a refusal as an absent file.
+    there. A ref that is not a commit, a refused or failed query (also Git
+    that cannot run), and an entry that is not a regular file raise
+    RuntimeError, so that a caller never reads a refusal as an absent file.
+    A path under a parent that is a symlink or a gitlink is not listed, so
+    it reads as absent, as ``git show`` read it before.
     """
 
+    try:
+        return _guard_commit_file_bytes_unchecked(repo_path, ref, relative)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Cannot run Git to read {relative} at {ref}: {exc}"
+        ) from exc
+
+
+def _guard_commit_file_bytes_unchecked(
+    repo_path: Path, ref: str, relative: str
+) -> bytes | None:
     commit = (
         _rulespec_migration_git_bytes(
             repo_path, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
@@ -33022,7 +33035,7 @@ def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes 
     try:
         (record,) = records
         metadata, encoded_path = record.split(b"\t", 1)
-        mode, object_type, _object_id = metadata.decode("ascii").split(" ")
+        mode, object_type, object_id = metadata.decode("ascii").split(" ")
         listed_path = encoded_path.decode("utf-8")
     except (ValueError, UnicodeDecodeError) as exc:
         raise RuntimeError(
@@ -33034,9 +33047,10 @@ def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes 
         or listed_path != relative
     ):
         raise RuntimeError(f"{relative} at {commit} is not a regular file")
-    return _rulespec_migration_git_bytes(
-        repo_path, "show", "--end-of-options", f"{commit}:{relative}", "--"
-    )
+    if re.fullmatch(r"[0-9a-f]{40}", object_id) is None:
+        raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed")
+    # The exact listed blob, not a second lookup of the path.
+    return _rulespec_migration_git_bytes(repo_path, "cat-file", "blob", object_id)
 
 
 def _guard_change_switches_encoder_verifier(
