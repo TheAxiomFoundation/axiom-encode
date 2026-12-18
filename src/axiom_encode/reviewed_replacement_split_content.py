@@ -15,10 +15,10 @@ module reads their content and derives, by code and never from a declaration
 of the candidate:
 
 - the **source pins**: the replaced module names the selector's citation (or,
-  in the retired plural form, only parts of it), and each new module names
-  the citation of its own paragraph, which is the replaced module's citation
-  followed by the new module's child path (in the plural form, one of the
-  parts the replaced module names);
+  in the retired plural form, only parts of it, each one segment below it),
+  and each new module names the citation of its own paragraph, which is the
+  replaced module's citation followed by the new module's child path (in
+  the plural form, one of the parts the replaced module names);
 - the **move map**: each rule of the replaced module has exactly one
   successor, and no rule name is stated by two new modules. The successor is
   the new rule of the same name. No rename is derived: a new rule with an
@@ -34,7 +34,8 @@ of the candidate:
   the candidate must be exactly those bytes. Not proven here: that no other
   import of that module supplies a rule of the old name (the whole-tree
   comparison of a later slice compiles and tests the importers);
-- the **record** (admission record v4), which names every deletion.
+- the **record** (admission record v4), which names every deletion and
+  admits no rename.
 
 The complete candidate tree is not read here (the pull request API serves
 only the change set). ``leftover_reference_issues`` is the whole-tree rule
@@ -49,7 +50,7 @@ import functools
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from typing import Callable, Final, Mapping, Sequence
 
 from . import reviewed_replacement_split as split
@@ -516,6 +517,16 @@ def _retired_plural_citations(raw: bytes, path: str) -> list[str] | None:
     )
 
 
+def _one_part_of(item: str, citation: str) -> bool:
+    """``item`` is exactly ``citation`` followed by one more segment."""
+    segment = item.removeprefix(citation + "/")
+    return (
+        item.startswith(citation + "/")
+        and re.fullmatch(r"[A-Za-z0-9._-]+", segment) is not None
+        and segment not in {".", ".."}
+    )
+
+
 @_typed_arguments
 def source_pins(
     replaced: str, citation: str, old_raw: bytes, new: Mapping[str, bytes]
@@ -570,11 +581,12 @@ def source_pins(
     plural = _retired_plural_citations(old_raw, replaced)
     if plural is None:
         pin(old_raw, replaced, citation)
-    elif not plural or not all(item.startswith(citation + "/") for item in plural):
+    elif not plural or not all(_one_part_of(item, citation) for item in plural):
         issues.append(
             _split_content_issue(
                 CHECK_SPLIT_SOURCE_PIN,
-                f"{replaced} names citations that are not parts of {citation}",
+                f"{replaced} names citations that are not parts of {citation} "
+                "one segment below it",
                 module=replaced,
             )
         )
@@ -602,9 +614,17 @@ def source_pins(
 # --- Move map -----------------------------------------------------------------
 
 
+# Only ``_derive_move_map`` holds it: a move map that a caller builds by hand
+# (or with ``dataclasses.replace``) is refused, so every map is derived.
+_MOVE_MAP_SEAL: Final = object()
+
+
 @dataclass(frozen=True)
 class MoveMap:
-    """Where each name of the replaced module is stated after the split."""
+    """Where each name of the replaced module is stated after the split.
+
+    Sealed: only ``_derive_move_map`` builds one.
+    """
 
     replaced: str
     modules: tuple[str, ...]
@@ -613,6 +633,18 @@ class MoveMap:
     rules: tuple[tuple[str, str, str], ...]
     # (input name, the new modules that declare it), sorted by name.
     inputs: tuple[tuple[str, tuple[str, ...]], ...]
+    _seal: InitVar[object] = None
+
+    def __post_init__(self, _seal: object) -> None:
+        if _seal is not _MOVE_MAP_SEAL:
+            raise SplitContentError(
+                [
+                    _split_content_issue(
+                        CHECK_SPLIT_MOVE_MAP,
+                        "a move map is derived by derive_move_map, not built",
+                    )
+                ]
+            )
 
     def record(self) -> dict:
         return {
@@ -692,6 +724,20 @@ def _derive_move_map(
                     f"rule {name} is stated by {', '.join(stated[name])}; a split "
                     "states each rule in one module",
                     module=stated[name][0],
+                    rule=name,
+                )
+            )
+        # A name is a rule of one new module or an input, never both: a
+        # reader of the input would not read the successor.
+        readers = declared.get(name, ())
+        if readers:
+            issues.append(
+                _split_content_issue(
+                    CHECK_SPLIT_MOVE_MAP,
+                    f"rule {name} of {stated[name][0]} is declared as an input by "
+                    f"{', '.join(readers)}; a split states a name as a rule or "
+                    "as an input",
+                    module=readers[0],
                     rule=name,
                 )
             )
@@ -782,6 +828,7 @@ def _derive_move_map(
             (name, tuple(declared.get(name, ())))
             for name in sorted({*old_inputs, *declared})
         ),
+        _seal=_MOVE_MAP_SEAL,
     )
 
 
@@ -1642,6 +1689,18 @@ def _record_issues(record: object) -> list[ValidationIssue]:
         issues.extend(bad("split admission record maps two rules to one successor"))
     for name, successor in sorted(move_map["rules"].items()):
         target = successor["module"]
+        if successor["name"] != name:
+            # A rename needs the value proof of a later slice; this record
+            # admits none.
+            issues.append(
+                _split_content_issue(
+                    CHECK_SPLIT_RECORD,
+                    f"move map renames {name} to {successor['name']}; a split "
+                    "admission record admits no rename",
+                    module=path,
+                    rule=name,
+                )
+            )
         if target not in paths:
             issues.append(
                 _split_content_issue(
