@@ -1,3 +1,18 @@
+## 0.2.2457
+
+- Read a year label with its own initialism as a period label (#2610)
+- Migrate plural citation lists with the decided shape (plan schema v3) (#2594)
+
+## 0.2.2456
+
+- Read a person noun qualified by the unit as no unit subject (#2621)
+- Refuse a rule or version key the rules engine does not read (#2617)
+
+## 0.2.2455
+
+- Keep section numbers of the Arkansas SNAP manual's section pages out of numeric recall (#2604)
+- cli.py split, slice 1: move the session and transcript-sync handlers to encoder_cli.py (pure move) (#2605)
+
 ## 0.2.2454
 
 - Wait once for the stated reset of the anonymous rate limit, then read the admission again (contains #2369) (#2392)

@@ -862,6 +862,39 @@ TREE_ENTRIES = {
 }
 
 
+def test_real_composer_loads_a_file_at_the_size_limit_as_a_small_one(
+    real_composer: Path, tmp_path: Path
+):
+    # The limit is not a guess: the pinned composer composes the same
+    # program when a file outside the program grows to the limit. Known
+    # cost of a lower limit: a 2 MiB file of rulespec-us that changes in
+    # most landings selected every composition.
+    root = _composer_repository(tmp_path)
+    changed = "us-ny/statutes/large.yaml"
+    (root / changed).parent.mkdir(parents=True, exist_ok=True)
+    (root / changed).write_text(_MODULE, encoding="utf-8")
+    base_tree = tmp_path / "base" / "rulespec-us"
+    shutil.copytree(root, base_tree)
+    waiver = "us-az/policies/demo/composition.yaml"
+    before = _compose(real_composer, root)
+    assert before[0] == 0 and before[1]
+    padding = scope.COMPOSER_FILE_BYTES_LIMIT - len(_MODULE.encode()) - 3
+    (root / changed).write_text(_MODULE + "# " + "x" * padding + "\n", encoding="utf-8")
+    assert (root / changed).stat().st_size == scope.COMPOSER_FILE_BYTES_LIMIT
+
+    selection = select_validation_waiver_scope(
+        [waiver],
+        root=root,
+        changed_paths={changed},
+        base_content=scope.protected_base_tree_reader(
+            base_tree, ledger=b"validate_failures: {}\n"
+        ),
+    )
+
+    assert _compose(real_composer, root) == before
+    assert selection.scope == "incremental" and waiver not in selection.paths
+
+
 @pytest.mark.parametrize("case", sorted(TREE_ENTRIES))
 def test_real_composer_and_selector_agree_on_a_new_tree_entry(
     real_composer: Path, tmp_path: Path, case: str
@@ -960,5 +993,5 @@ def test_changed_composer_file_over_the_size_limit_selects_a_composition(
     (root / changed).write_text(text + "#x" + "x" * padding + "\n", encoding="utf-8")
     assert select().paths == (waiver,)
     assert select().reasons[waiver] == [
-        f"composer loads a changed file over 1048576 bytes: {changed}"
+        f"composer loads a changed file over 16777216 bytes: {changed}"
     ]

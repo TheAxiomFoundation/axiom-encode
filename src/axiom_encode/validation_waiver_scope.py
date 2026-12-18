@@ -240,7 +240,11 @@ def _changed_path_kind(path: str) -> str | None:
     return kind
 
 
-COMPOSER_FILE_BYTES_LIMIT = 1024 * 1024
+# The pinned composer loads a file of this size as it loads a small one (a
+# test runs it). `oracle-coverage-pending.yaml` of rulespec-us is about 2 MiB
+# and changes in most landings, so a lower limit selects every composition
+# for most landings.
+COMPOSER_FILE_BYTES_LIMIT = 16 * 1024 * 1024
 
 
 def composer_reads(path: str) -> bool:
