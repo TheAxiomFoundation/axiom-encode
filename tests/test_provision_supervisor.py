@@ -3066,6 +3066,8 @@ class TestTrustedGitWrapperCarryReads:
             "extra_setting",
             "changed_setting",
             "reordered_settings",
+            "changed_last_setting",
+            "carry_with_a_normal_shape",
             "show",
             "config_write",
             "diff_tree_options",
@@ -3117,6 +3119,15 @@ class TestTrustedGitWrapperCarryReads:
                 *diff_tree,
             ],
             "reordered_settings": [*prefix[2:4], *prefix[:2], *prefix[4:], *diff_tree],
+            # A wrong value late in the prefix must not count as the prefix.
+            "changed_last_setting": [
+                *prefix[:-1],
+                f"core.hooksPath={tmp_path}",
+                *diff_tree,
+            ],
+            # With the prefix, the normal shapes of a shared command are not
+            # accepted: only the carry's own.
+            "carry_with_a_normal_shape": [*prefix, "ls-files", "-z"],
             "show": [*prefix, "show", f"{head}:.axiom/toolchain.toml"],
             "config_write": [*prefix, "config", "core.sparseCheckout", "true"],
             "diff_tree_options": [*prefix, *diff_tree[:-1], "-p", head],
