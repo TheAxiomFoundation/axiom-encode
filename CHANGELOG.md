@@ -1,3 +1,8 @@
+## 0.2.2461
+
+- Carry the waiver ledger transition inside a metadata-only migration (#2601)
+- Read the queue dispatcher run with the workflow token (#2653)
+
 ## 0.2.2460
 
 - Release the notes of a fully parsed New Jersey History block from numeric recall (#2639)
