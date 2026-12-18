@@ -33025,7 +33025,9 @@ def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes 
         mode, object_type, _object_id = metadata.decode("ascii").split(" ")
         listed_path = encoded_path.decode("utf-8")
     except (ValueError, UnicodeDecodeError) as exc:
-        raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed") from exc
+        raise RuntimeError(
+            f"The tree entry of {relative} at {commit} is malformed"
+        ) from exc
     if (
         mode not in {"100644", "100755"}
         or object_type != "blob"

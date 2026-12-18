@@ -46289,9 +46289,7 @@ class TestGuardGenerated:
                 repo, base_ref=tree, head_ref="HEAD"
             )
         with pytest.raises(RuntimeError, match="rev-parse"):
-            cli._guard_change_moves_corpus_release(
-                repo, base_ref=tree, head_ref="HEAD"
-            )
+            cli._guard_change_moves_corpus_release(repo, base_ref=tree, head_ref="HEAD")
 
     def test_guard_refuses_a_workflow_toolchain_that_is_not_a_regular_file(
         self, tmp_path
