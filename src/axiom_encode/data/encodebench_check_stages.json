@@ -92,6 +92,7 @@
     "manifest:reviewed-replacement/shape": "out_of_encoder",
     "producer-guidance:manifest-binding": "out_of_encoder",
     "producer-guidance:primary-manifest": "out_of_encoder",
+    "program:entity/cross-entity-read": "importer_interface",
     "proof:operator-support/default-unstated": "stating_text",
     "proof:operator-support/floor-unstated": "stating_text",
     "proof:source-evidence/excerpt-required": "stating_text",
