@@ -1208,3 +1208,87 @@ def test_verifier_restate_audit_needs_a_mode_change_and_the_full_scope(tmp_path)
             verifier_restate=True,
             scope="incremental",
         )
+
+
+def test_the_crash_report_is_opt_in_and_leaves_the_fingerprint_alone(tmp_path):
+    """Only the waiver migration lane asks which validators crashed.
+
+    The list comes from the structural detail, never from the message, and it
+    is no part of the outcome: the fingerprint is the same with and without it.
+    """
+
+    from axiom_encode.harness.validator_pipeline import VALIDATOR_CRASHED_DETAIL
+
+    root = tmp_path / "rulespec-us"
+    content_root = root / "us/statutes"
+    content_root.mkdir(parents=True)
+    (content_root / "a.yaml").write_text("format: rulespec/v1\n")
+    engine = _engine(tmp_path)
+    corpus = _bound_corpus(tmp_path, root)
+    crashed_ci = _validator(passed=False, issues=("raised",), error="raised")
+    crashed_ci.details = {VALIDATOR_CRASHED_DETAIL: True}
+    finding_compile = _validator(passed=False, issues=("raised",), error="raised")
+    finding_compile.details = {VALIDATOR_CRASHED_DETAIL: "yes"}
+    _FakePipeline.result = SimpleNamespace(
+        all_passed=False,
+        results={
+            "ci": crashed_ci,
+            "compile": finding_compile,
+            "oracle": _validator(passed=True),
+        },
+    )
+
+    def rows(**flag):
+        with patch.object(cli, "ValidatorPipeline", _FakePipeline):
+            return cli._fingerprint_validation_waiver_modules(
+                [Path("us/statutes/a.yaml")],
+                root=root,
+                corpus_path=corpus,
+                axiom_rules_path=engine,
+                **flag,
+            )
+
+    (plain,) = rows()
+    (reported,) = rows(report_crashed_validators=True)
+    assert "crashed_validators" not in plain
+    # Only a detail that is exactly ``True`` marks a crash.
+    assert reported.pop("crashed_validators") == ["ci"]
+    assert reported == plain
+
+
+def test_an_engine_that_could_not_run_inside_ci_is_reported_as_a_crash(tmp_path):
+    """The CI step reports its own engine crash as one CI issue (error ==
+    issues[0], no detail). The typed check marks it, never the message."""
+
+    from axiom_encode.checks import ValidationIssue
+    from axiom_encode.harness.validator_pipeline import (
+        CHECK_RULES_ENGINE_COMPILE_CRASHED,
+        _rules_engine_compile_crashed_issue,
+    )
+
+    root = tmp_path / "rulespec-us"
+    content_root = root / "us/statutes"
+    content_root.mkdir(parents=True)
+    (content_root / "a.yaml").write_text("format: rulespec/v1\n")
+    engine = _engine(tmp_path)
+    corpus = _bound_corpus(tmp_path, root)
+    crashed = _rules_engine_compile_crashed_issue(
+        TimeoutError("engine timed out"), "us/statutes/a"
+    )
+    assert crashed.check == CHECK_RULES_ENGINE_COMPILE_CRASHED.id
+    same_text = ValidationIssue(str(crashed), check="ci:some-other-check")
+    for issue, expected in ((crashed, ["ci"]), (same_text, []), (str(crashed), [])):
+        ci = _validator(passed=False, issues=(issue,), error=str(issue))
+        ci.details = {}
+        _FakePipeline.result = SimpleNamespace(
+            all_passed=False, results={"ci": ci, "compile": _validator(passed=True)}
+        )
+        with patch.object(cli, "ValidatorPipeline", _FakePipeline):
+            (row,) = cli._fingerprint_validation_waiver_modules(
+                [Path("us/statutes/a.yaml")],
+                root=root,
+                corpus_path=corpus,
+                axiom_rules_path=engine,
+                report_crashed_validators=True,
+            )
+        assert row["crashed_validators"] == expected, issue
