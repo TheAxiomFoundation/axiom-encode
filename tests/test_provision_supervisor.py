@@ -3024,12 +3024,48 @@ class TestTrustedGitWrapperCarryReads:
             == head
         )
 
+    def test_a_carry_read_from_a_relative_checkout_passes_the_wrapper(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, _base, head = self._checkout(tmp_path)
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        relative = Path(repository.name)
+        assert (
+            cli._carry_protected_blob(relative, head, ".axiom/toolchain.toml")
+            == b'corpus_release = "b"\n'
+        )
+        assert cli._carry_tree_names(relative, head, ".axiom") == ["toolchain.toml"]
+
+    def test_the_carry_status_read_keeps_the_worktree_attribute_audit(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, base, head = self._checkout(tmp_path)
+        (repository / ".gitattributes").write_text("* filter=carry-test\n")
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        with pytest.raises(RuntimeError, match="attribute|refused"):
+            cli._carry_git(
+                repository,
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--ignore-submodules=none",
+                "--untracked-files=all",
+            )
+
     @pytest.mark.parametrize(
         "case",
         [
-            "other_worktree",
-            "missing_worktree",
-            "relative_checkout",
+            "worktree_setting",
+            "work_tree_option",
+            "git_dir_option",
+            "extra_setting",
+            "changed_setting",
+            "reordered_settings",
             "show",
             "config_write",
             "diff_tree_options",
@@ -3050,7 +3086,7 @@ class TestTrustedGitWrapperCarryReads:
             Path(sys.executable).resolve(),
             provisioner._resolve_trusted_git(Path(shutil.which("git")).resolve()),
         )
-        prefix = [*provisioner._CARRY_GIT_CONFIG, "-c", f"core.worktree={repository}"]
+        prefix = list(provisioner._CARRY_GIT_CONFIG)
         checkout = str(repository)
         diff_tree = [
             "diff-tree",
@@ -3064,14 +3100,23 @@ class TestTrustedGitWrapperCarryReads:
             head,
         ]
         arguments = {
-            "other_worktree": [
-                *provisioner._CARRY_GIT_CONFIG,
+            # Nothing but a carry command may follow the constant settings.
+            "worktree_setting": [
+                *prefix,
                 "-c",
                 f"core.worktree={tmp_path}",
                 *diff_tree,
             ],
-            "missing_worktree": [*provisioner._CARRY_GIT_CONFIG, *diff_tree],
-            "relative_checkout": None,
+            "work_tree_option": [*prefix, f"--work-tree={tmp_path}", *diff_tree],
+            "git_dir_option": [*prefix, f"--git-dir={tmp_path}", *diff_tree],
+            "extra_setting": [*prefix, "-c", "core.fsmonitor=true", *diff_tree],
+            "changed_setting": [
+                *prefix[:3],
+                "core.checkStat=minimal",
+                *prefix[4:],
+                *diff_tree,
+            ],
+            "reordered_settings": [*prefix[2:4], *prefix[:2], *prefix[4:], *diff_tree],
             "show": [*prefix, "show", f"{head}:.axiom/toolchain.toml"],
             "config_write": [*prefix, "config", "core.sparseCheckout", "true"],
             "diff_tree_options": [*prefix, *diff_tree[:-1], "-p", head],
@@ -3097,15 +3142,6 @@ class TestTrustedGitWrapperCarryReads:
             ],
             "partial_prefix": [*provisioner._CARRY_GIT_CONFIG[:4], *diff_tree],
         }[case]
-        if arguments is None:
-            # The checkout given to -C must itself be the exact real path.
-            checkout = os.path.relpath(repository, tmp_path)
-            arguments = [
-                *provisioner._CARRY_GIT_CONFIG,
-                "-c",
-                f"core.worktree={checkout}",
-                *diff_tree,
-            ]
         result = subprocess.run(
             [str(wrapper), "-C", checkout, *arguments],
             capture_output=True,

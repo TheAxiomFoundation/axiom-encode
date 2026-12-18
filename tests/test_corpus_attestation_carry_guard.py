@@ -1046,11 +1046,7 @@ def test_wrapper_ignores_a_switch_set_only_at_head(tmp_path, monkeypatch):
     assert seen == [None] and report == {}
 
 
-def test_a_switch_that_cannot_be_read_leaves_the_carry_off_with_a_report(
-    tmp_path, monkeypatch
-):
-    # A refused Git read of the switch (the trusted git wrapper refuses a
-    # read shape) must not look like an absent switch.
+def _switch_on_repository(tmp_path):
     repo = tmp_path / "rulespec-us"
     repo.mkdir()
     _git(repo, "init", "-q")
@@ -1060,12 +1056,10 @@ def test_a_switch_that_cannot_be_read_leaves_the_carry_off_with_a_report(
     _git(
         repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "base"
     )
-    base = _git(repo, "rev-parse", "HEAD")
+    return repo, _git(repo, "rev-parse", "HEAD")
 
-    def refused(*_args, **_kwargs):
-        raise RuntimeError("Cannot inspect RuleSpec Git identity: refused")
 
-    monkeypatch.setattr(cli, "_carry_protected_blob", refused)
+def _guard_runs(monkeypatch):
     seen = []
     monkeypatch.setattr(
         cli,
@@ -1074,6 +1068,65 @@ def test_a_switch_that_cannot_be_read_leaves_the_carry_off_with_a_report(
             seen.append(carry_module._ACTIVE_GUARD_CARRY.get()) or []
         ),
     )
+    return seen
+
+
+def test_a_switch_that_cannot_be_read_fails_the_guard(tmp_path, monkeypatch):
+    # A refused Git read of the switch (the trusted git wrapper refuses a
+    # read shape) must look neither like an absent switch nor like an off one.
+    repo, base = _switch_on_repository(tmp_path)
+
+    def refused(*_args, **_kwargs):
+        raise RuntimeError("Cannot inspect RuleSpec Git identity: refused")
+
+    monkeypatch.setattr(cli, "_carry_protected_blob", refused)
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert len(issues) == 1
+    assert issues[0].startswith("Attestation carry cannot inspect the checkout:")
+    assert "cannot read the switch at the protected base" in issues[0]
+    assert seen == []
+    assert report["active"] is False and report["switch"] == "unreadable"
+    assert report["cannot_inspect"] is True
+    assert "inactive" in guard_carry_report_text(report)
+
+
+def test_a_refused_read_under_an_enabled_switch_fails_the_guard(tmp_path, monkeypatch):
+    # The switch reads as on; a later Git read of the change is refused.
+    # Before, the carry reported "inactive" and the guard ran without it.
+    repo, base = _switch_on_repository(tmp_path)
+    real_carry_git = cli._carry_git
+
+    def refuse_diff_tree(repo_path, *arguments):
+        if arguments[:1] == ("diff-tree",):
+            raise RuntimeError("trusted git wrapper refused command: diff-tree")
+        return real_carry_git(repo_path, *arguments)
+
+    monkeypatch.setattr(cli, "_carry_git", refuse_diff_tree)
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert len(issues) == 1
+    assert "cannot inspect the change" in issues[0]
+    assert "diff-tree" in issues[0]
+    assert seen == []
+    assert report["switch"] == carry_module.GUARD_SWITCH_ON
+    assert report["active"] is False and report["cannot_inspect"] is True
+
+
+def test_a_checkout_that_does_not_qualify_still_leaves_the_carry_inactive(
+    tmp_path, monkeypatch
+):
+    # Not a refusal: the checkout differs from the head commit. The carry
+    # stays inactive and the guard runs without it, as before.
+    repo, base = _switch_on_repository(tmp_path)
+    (repo / "untracked.yaml").write_text("x: 1\n")
+    seen = _guard_runs(monkeypatch)
     report: dict = {}
     assert (
         _carry_guard(
@@ -1082,10 +1135,7 @@ def test_a_switch_that_cannot_be_read_leaves_the_carry_off_with_a_report(
         == []
     )
     assert seen == [None]
-    assert report["active"] is False and report["switch"] == "unreadable"
-    assert "cannot read the switch at the protected base" in report["reason"]
-    assert "refused" in report["reason"]
-    assert "inactive" in guard_carry_report_text(report)
+    assert report["active"] is False and "cannot_inspect" not in report
 
 
 def test_wrapper_with_base_switch_activates_the_carry(world, monkeypatch):

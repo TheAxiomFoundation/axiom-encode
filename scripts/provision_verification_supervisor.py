@@ -614,8 +614,11 @@ def _resolve_trusted_git(raw_git: Path) -> Path:
 
 
 # The global options of every Git read of the guard's corpus attestation
-# carry (cli._CARRY_GIT_CONFIG). The wrapper accepts exactly this prefix,
-# followed by core.worktree set to the checkout, for the carry's own reads.
+# carry (cli._CARRY_GIT_CONFIG). The wrapper accepts exactly this prefix, all
+# constants, for the carry's own reads. The wrapper's own options already
+# turn off fsmonitor, hooks and attribute files; the stat settings, the
+# submodule and untracked-file settings are not among them, and the carry's
+# status and index reads need them, so the prefix is not redundant.
 _CARRY_GIT_CONFIG = (
     "-c",
     "core.fsmonitor=false",
@@ -823,23 +826,14 @@ def snapshot_clone(options):
         "        refuse('trusted git wrapper requires a command after -C')\n"
         "    cursor = 2\n"
         "# The guard's corpus attestation carry reads with settings of its own:\n"
-        "# exactly these global options, then core.worktree set to the checkout\n"
-        "# given to -C. Only that prefix is accepted, and only with the carry's\n"
-        "# own read shapes (carry_options below).\n"
+        "# exactly these global options, all constants, and nothing after them\n"
+        "# but a command. Only that prefix is accepted, and only with the\n"
+        "# carry's own read shapes (carry_options below).\n"
         f"CARRY_CONFIG = {list(_CARRY_GIT_CONFIG)!r}\n"
         "carry = False\n"
         "if cursor == 2 and args[2:2 + len(CARRY_CONFIG)] == CARRY_CONFIG:\n"
-        "    repository = args[1]\n"
-        "    worktree = args[2 + len(CARRY_CONFIG):4 + len(CARRY_CONFIG)]\n"
-        "    if (\n"
-        "        worktree != ['-c', 'core.worktree=' + repository]\n"
-        "        or not os.path.isabs(repository)\n"
-        "        or os.path.normpath(repository) != repository\n"
-        "        or os.path.realpath(repository) != repository\n"
-        "    ):\n"
-        "        refuse('trusted git wrapper refused the carry settings')\n"
         "    carry = True\n"
-        "    cursor += len(CARRY_CONFIG) + 2\n"
+        "    cursor += len(CARRY_CONFIG)\n"
         "carry_commands = {\n"
         "    'cat-file', 'config', 'diff-tree', 'ls-files', 'ls-tree',\n"
         "    'rev-parse', 'status',\n"
