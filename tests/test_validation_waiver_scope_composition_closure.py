@@ -997,13 +997,17 @@ def test_the_composer_file_limit_is_sixteen_mebibytes():
 
 
 def test_real_composer_and_selector_agree_on_a_dense_file_at_the_size_limit(
-    real_composer: Path, tmp_path: Path
+    real_composer: Path, tmp_path: Path, monkeypatch
 ):
     # The limit is where the evidence ends. A dense file of exactly the
     # limit composes the same program, and the same file with a last line
     # that breaks the composer's load fails the composition. The scope must
     # read to that last line: a parse that stops early, or that is skipped
     # for a large file, misses it.
+    # This file has about 2.4 million YAML events, over the event bound
+    # (`test_a_small_file_of_many_nodes_selects_every_composition`). Lift that
+    # bound here: this test is about the byte limit and the last line.
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", 10**9)
     root = _composer_repository(tmp_path)
     (root / _LARGE).write_bytes(b"entries: []\n")
     base_tree = tmp_path / "base" / "rulespec-us"
