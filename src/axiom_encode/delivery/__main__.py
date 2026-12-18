@@ -207,17 +207,17 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         "bundle membership at each cutoff; corpus rows of one release"
         f" ({corpus.release}), so units ingested after a cutoff are in its scope"
     )
-    lines = [f"# Backtest to {horizon.date().isoformat()}", ""]
+    lines = [f"# Backtest (latest data {horizon.date().isoformat()})", ""]
     lines += [f"Scope: {report['scope_basis']}.", ""]
     lines += [
-        "| Cutoff | Cells | n | In P10-P90 (all / band with width) | Moved: in band | Model CRPS | Baseline abs. error | Model beats baseline | Landed: actual / model P50 / baseline | Would show no date |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Cutoff | Scored to | Cells | n | In P10-P90 (all / band with width) | Moved: in band | Model CRPS | Baseline abs. error | Model beats baseline | Landed: actual / model P50 / baseline | Would show no date |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in report["summary"]:
         wide = s["in_band_share_with_width"]
         wide_text = "-" if wide is None else f"{wide:.0%}"
         lines.append(
-            f"| {s['cutoff']} | {s['cells']} | {s['n']} | {s['in_band_share']:.0%} / {wide_text} of {s['band_with_width']} | "
+            f"| {s['cutoff']} | {s['scored_to']} | {s['cells']} | {s['n']} | {s['in_band_share']:.0%} / {wide_text} of {s['band_with_width']} | "
             f"{s['moved_in_band']} of {s['moved']} | {s['model_mean_crps']} | "
             f"{s['baseline_mean_abs_error']} | {'yes' if s['model_beats_baseline'] else 'no'} ({s['model_wins']} of {s['n']}) | "
             f"{s['actual_landed']} / {s['model_p50_landed']} / {s['baseline_landed']} | {s['gated_no_date']} |"

@@ -23,7 +23,7 @@ import yaml
 
 MODULE_PATHSPECS = ("us/**/*.yaml", "us-*/**/*.yaml")
 # Bump when the replay rules change, so cached events are not reused.
-REPLAY_VERSION = 2
+REPLAY_VERSION = 3
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
@@ -161,8 +161,13 @@ def replay_done_events(repo: str | Path, ref: str = "origin/main") -> list[DoneE
     module_units: dict[str, frozenset[str]] = {}
     citers: dict[str, int] = defaultdict(int)
     events: list[DoneEvent] = []
+    latest = 0
     for sha, epoch, changes in commits:
-        at = datetime.fromtimestamp(epoch, tz=UTC)
+        # Committer times on the first-parent line are not guaranteed to grow.
+        # A commit that is earlier than its parent counts at its parent's time,
+        # so events stay in commit order and time order at once.
+        latest = max(latest, epoch)
+        at = datetime.fromtimestamp(latest, tz=UTC)
         touched: set[str] = set()
         before: dict[str, bool] = {}
         for status, path in changes:
@@ -186,9 +191,6 @@ def replay_done_events(repo: str | Path, ref: str = "origin/main") -> list[DoneE
             after = citers[unit] > 0
             if after != before[unit]:
                 events.append(DoneEvent(at, unit, 1 if after else -1, sha))
-    # Committer times on the first-parent line are not guaranteed to grow;
-    # readers stop at the first later event, so keep the list time-ordered.
-    events.sort(key=lambda event: event.at)
     return events
 
 

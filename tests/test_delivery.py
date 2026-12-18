@@ -607,3 +607,38 @@ def test_config_refuses_zero_cell_attempts():
     document["minimums"]["cell_attempts"] = 0
     with pytest.raises(ConfigError, match="cell_attempts"):
         parse_config(document)
+
+
+def test_backtest_counts_the_actual_over_the_same_whole_weeks_as_the_forecast():
+    config = _config()
+    units = [f"us/u{i}" for i in range(100)]
+    events = _weekly_events(units, [3] * 8)
+    cutoff = T0 + 6 * WEEK
+    late = DoneEvent(cutoff + 2 * WEEK + timedelta(days=3), "us/u99", 1, "c")
+    cell = score_cell(
+        config,
+        cutoff=cutoff,
+        horizon=cutoff + 2 * WEEK + timedelta(days=4),
+        program="p",
+        layer="all",
+        units=set(units),
+        events=events + [late],
+        history_start=T0,
+        rng=random.Random(0),
+        simulations=50,
+    )
+    assert cell.horizon == (cutoff + 2 * WEEK).isoformat()
+    assert cell.actual == 24  # the event in the leftover days is not counted
+
+
+def test_replay_keeps_commit_order_when_a_committer_time_goes_back(tmp_path):
+    repo = tmp_path / "rs"
+    (repo / "us" / "x").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "us" / "x" / "m.yaml").write_text(_module("us/a"))
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "add", when=T0 + WEEK)
+    (repo / "us" / "x" / "m.yaml").unlink()
+    _git(repo, "commit", "-qam", "remove", when=T0)  # earlier than its parent
+    events = replay_done_events(repo, "main")
+    assert [(e.delta, e.at) for e in events] == [(1, T0 + WEEK), (-1, T0 + WEEK)]

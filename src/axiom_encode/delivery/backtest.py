@@ -92,10 +92,10 @@ def score_cell(
     simulations: int,
 ) -> CellScore:
     done_cutoff = done_count(events, units, cutoff)
-    actual = done_count(events, units, horizon)
     regime = regime_at(config, events, units, cutoff, history_start)
     weeks = max(1, int((horizon - cutoff) / WEEK))
     horizon = cutoff + weeks * WEEK  # score exactly the forecast span
+    actual = done_count(events, units, horizon)
     if regime.weekly:
         totals = simulate_totals(regime.weekly, weeks, rng, simulations)
     else:
@@ -198,6 +198,7 @@ def summarize(cells: Sequence[CellScore]) -> list[dict]:
             out.append(
                 {
                     "cutoff": cutoff,
+                    "scored_to": chosen[0].horizon[:10],
                     "cells": kind,
                     "n": n,
                     "in_band_share": round(sum(c.in_band for c in chosen) / n, 3),
