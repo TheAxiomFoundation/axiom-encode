@@ -721,26 +721,28 @@ def _scan_one(rel: str) -> list[dict[str, Any]]:
         kwargs = {k: values[k] for k in signature["kwargs"]}
         typed: list[str] = []
         started = time.monotonic()
-        signal.alarm(CHECK_SECONDS)
+        overrun = f"{UNMEASURED_MARK} exceeded {CHECK_SECONDS} s>"
         try:
-            raw = list(function(*args, **kwargs))
-            if partition is not None:
-                raw = list(partition(raw)[0])
-            signal.alarm(0)
+            signal.alarm(CHECK_SECONDS)
+            try:
+                raw = list(function(*args, **kwargs))
+                if partition is not None:
+                    raw = list(partition(raw)[0])
+            finally:
+                # Cleared before any handler below runs; an alarm that fires
+                # in this block still lands in the outer handler.
+                signal.alarm(0)
             issues = [str(issue) for issue in raw]
             typed = [str(getattr(issue, "check", "") or "") for issue in raw]
         except _Overrun:
-            issues = []
+            issues = [overrun]
         except Exception as exc:
-            signal.alarm(0)
             issues = [
                 f"{UNMEASURED_MARK} raised {type(exc).__name__}: {str(exc)[:200]}>"
             ]
-        finally:
-            signal.alarm(0)
         # Also by the clock: a check may swallow the alarm in a broad handler.
         if time.monotonic() - started >= CHECK_SECONDS:
-            issues, typed = [f"{UNMEASURED_MARK} exceeded {CHECK_SECONDS} s>"], []
+            issues, typed = [overrun], []
         if issues:
             row = {
                 "file": rel,
@@ -902,12 +904,9 @@ def _one_line(text: str) -> str:
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 1] + "…"
 
 
-def _measured(checks: Mapping[str, list[str]]) -> dict[str, list[str]]:
-    kept = {
-        check: [t for t in issues if not t.startswith(UNMEASURED_MARK)]
-        for check, issues in checks.items()
-    }
-    return {check: issues for check, issues in kept.items() if issues}
+def _measured(checks: Mapping[str, list[str]], skip: set[str]) -> dict[str, list[str]]:
+    """The findings of the checks that were measured on both sides."""
+    return {check: issues for check, issues in checks.items() if check not in skip}
 
 
 def _waiver_state(
@@ -948,8 +947,9 @@ def compare(
     for rel in sorted(set(base) | set(head)):
         # A pair that was not measured is listed under "Not measured" only;
         # its marker text is no finding.
-        before = _measured(base.get(rel, {}))
-        after = _measured(head.get(rel, {}))
+        skip = {check for (path, check) in unmeasured_pairs if path == rel}
+        before = _measured(base.get(rel, {}), skip)
+        after = _measured(head.get(rel, {}), skip)
         if before == after:
             continue
         changed_files += 1

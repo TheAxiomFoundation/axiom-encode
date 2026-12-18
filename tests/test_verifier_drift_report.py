@@ -593,7 +593,7 @@ def test_an_overrun_swallowed_by_a_broad_handler_is_not_measured(tmp_path):
         "    import time\n"
         "    try:\n"
         "        time.sleep(2)\n"
-        "    except Exception:\n"
+        "    except:  # noqa: E722 - swallows the alarm too\n"
         "        pass\n"
         "    return []\n\n\n"
         "def _unused(content):\n"
@@ -654,3 +654,25 @@ def test_a_check_moved_behind_a_helper_is_not_scanned_one_sided(tmp_path):
     )
     assert "find_scope_issues" not in plan["measurable_checks"]
     assert "find_scope_issues" in plan["unmeasured_checks"]
+
+
+def test_a_pair_measured_on_one_side_only_is_no_drift_row(tmp_path):
+    root = _rulespec(tmp_path)
+    rel = "us-ma/regulations/b.yaml"
+    mark = f"{drift.UNMEASURED_MARK} exceeded 20 s>"
+    base = _scan_file(
+        tmp_path / "b.jsonl", [{"file": rel, "check": "c", "issues": ["`rule_a` x"]}]
+    )
+    head = _scan_file(
+        tmp_path / "h.jsonl", [{"file": rel, "check": "c", "issues": [mark]}]
+    )
+    result = drift.compare(
+        base,
+        head,
+        root,
+        {"measurable_checks": ["c"]},
+        root / "known-validation-gaps.yaml",
+        None,
+    )
+    assert result["lost"] == [] and result["cleared"] == [] and result["moved"] == []
+    assert result["counts"]["module_checks_not_measured"] == 1
