@@ -178,7 +178,9 @@ counts as its module.
 2. Validation reads the changed path: it is in the transitive closure of the
    waived module and its companion over imports and canonical targets. The
    closure keeps every candidate path of every target, present or absent, so a
-   target that is added or deleted is covered.
+   target that is added or deleted is covered. The modules below `<module>/`
+   are starts of that walk too: the child-fragment check reads the exported
+   rule names of every module that a child imports, wherever it is.
 3. Validation searches the changed module: the changed module is in the
    waiver's own jurisdiction or in an ancestor jurisdiction. The validator's
    placement check indexes every module of those jurisdictions.

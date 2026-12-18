@@ -2,10 +2,12 @@
 
 Each case changes one path of a fixed repository and asserts that the scope
 selects the waived module, for the reason of that class. A selector that
-drops the class fails its case: the miss detector of the incremental audit
-reported a miss for each of these classes only on a synthetic landing of this
-shape, never on the real landings of `rulespec-us` main, so these cases are
-the evidence that each class is guarded.
+drops the class fails its case (references are tested to depth 3; deeper
+walks are covered in `test_validation_waiver_scope_signed_pr.py`). The miss
+detector of the incremental audit reported a miss for most of these classes
+only on a synthetic landing of this shape, never on the real landings of
+`rulespec-us` main, so these cases are the evidence that each class is
+guarded. Case s9 is a real miss that a review found on `rulespec-us` data.
 
 The last case is the control: a change to the companion of an imported
 module. Validation runs the waived module's own companion only, so that
@@ -30,10 +32,17 @@ MANIFEST = ".axiom/encoding-manifests/us-co/policies/dhs/manual/2.json"
 IMPORTED = "us-ny/statutes/40/1/a.yaml"
 IMPORTED_COMPANION = "us-ny/statutes/40/1/a.test.yaml"
 IMPORTED_TWICE = "us-ny/statutes/41/1/b.yaml"
+IMPORTED_THRICE = "us-ny/statutes/44/1/e.yaml"
 COMPANION_TARGET = "us-ny/statutes/42/1/c.yaml"
 # The validator's directory scans around the waived module.
 SIBLING = "us-co/policies/dhs/manual/3.yaml"
 CHILD = "us-co/policies/dhs/manual/2/a.yaml"
+# A module that only a child of the waived module imports: the child-fragment
+# check reads the exported rule names of a child's imports.
+CHILD_IMPORT = "us-ny/statutes/43/1/d.yaml"
+# A second waived module, in a statute section, for the section scan.
+SECTION_WAIVED = "us-co/statutes/39/22/104/2.yaml"
+SECTION_MEMBER = "us-co/statutes/39/22/105/a.yaml"
 EMPTY_MODULE = "format: rulespec/v1\nrules: []\n"
 
 
@@ -69,33 +78,39 @@ def _repository(root: Path) -> None:
         "- name: case\n  period: 2026-01\n  output:\n"
         "    us-ny:statutes/40/1/a#first: 1\n",
     )
-    _write(root, IMPORTED_TWICE, EMPTY_MODULE)
+    _write(root, IMPORTED_TWICE, _module("us-ny:statutes/44/1/e#fifth"))
+    _write(root, IMPORTED_THRICE, EMPTY_MODULE)
     _write(root, COMPANION_TARGET, EMPTY_MODULE)
     _write(root, SIBLING, EMPTY_MODULE)
-    _write(root, CHILD, EMPTY_MODULE)
+    _write(root, CHILD, _module("us-ny:statutes/43/1/d#fourth"))
+    _write(root, CHILD_IMPORT, EMPTY_MODULE)
+    _write(root, SECTION_WAIVED, EMPTY_MODULE)
+    _write(root, SECTION_MEMBER, EMPTY_MODULE)
+
+
+READS = "validation reads changed path"
+SEARCHES = "validation searches changed module"
 
 
 @pytest.mark.parametrize(
-    ("changed", "reason"),
+    ("changed", "reason", "waived"),
     [
-        pytest.param(WAIVED, "module changed", id="s1-own-module"),
-        pytest.param(COMPANION, "companion changed", id="s2-own-companion"),
-        pytest.param(IMPORTED, "validation reads changed path", id="s3-import"),
-        pytest.param(
-            IMPORTED_TWICE, "validation reads changed path", id="s4-import-of-import"
-        ),
-        pytest.param(SIBLING, "validation searches changed module", id="s5-sibling"),
-        pytest.param(CHILD, "validation searches changed module", id="s6-child"),
-        pytest.param(MANIFEST, "module changed", id="s7-applied-manifest"),
-        pytest.param(
-            COMPANION_TARGET,
-            "validation reads changed path",
-            id="s8-companion-reference",
-        ),
+        pytest.param(WAIVED, "module changed", WAIVED, id="s1-own-module"),
+        pytest.param(COMPANION, "companion changed", WAIVED, id="s2-own-companion"),
+        pytest.param(IMPORTED, READS, WAIVED, id="s3-import"),
+        pytest.param(IMPORTED_TWICE, READS, WAIVED, id="s4-import-of-import"),
+        pytest.param(IMPORTED_THRICE, READS, WAIVED, id="s4b-import-depth-3"),
+        pytest.param(SIBLING, SEARCHES, WAIVED, id="s5-sibling"),
+        pytest.param(SECTION_MEMBER, SEARCHES, SECTION_WAIVED, id="s6-section"),
+        # The child-fragment check lists and parses the modules below.
+        pytest.param(CHILD, SEARCHES, WAIVED, id="s6b-child"),
+        pytest.param(MANIFEST, "module changed", WAIVED, id="s7-applied-manifest"),
+        pytest.param(COMPANION_TARGET, READS, WAIVED, id="s8-companion-reference"),
+        pytest.param(CHILD_IMPORT, READS, WAIVED, id="s9-import-of-a-child"),
     ],
 )
 def test_each_dependency_class_selects_the_waived_module(
-    tmp_path: Path, changed: str, reason: str
+    tmp_path: Path, changed: str, reason: str, waived: str
 ):
     root = (tmp_path / "rulespec-us").resolve()
     _repository(root)
@@ -104,15 +119,15 @@ def test_each_dependency_class_selects_the_waived_module(
     (root / changed).write_bytes(earlier + b"# edited\n")
 
     selection = select_validation_waiver_scope(
-        [WAIVED],
+        [waived],
         root=root,
         changed_paths={changed},
         base_content=lambda path: earlier if path == changed else None,
     )
 
     assert selection.scope == "incremental", selection.fallback_reason
-    assert selection.paths == (WAIVED,)
-    assert selection.reasons[WAIVED][0].startswith(f"{reason}: "), selection.reasons
+    assert selection.paths == (waived,)
+    assert selection.reasons[waived][0].startswith(f"{reason}: "), selection.reasons
 
 
 def test_an_imported_modules_companion_does_not_select_the_importer(
