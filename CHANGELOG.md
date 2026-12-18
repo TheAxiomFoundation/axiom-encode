@@ -1,3 +1,7 @@
+## 0.2.2458
+
+- Read a prohibition's condition from its own clause (#2584)
+
 ## 0.2.2457
 
 - Read a year label with its own initialism as a period label (#2610)
