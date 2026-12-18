@@ -211,6 +211,7 @@ from .dependency_stubs import (
     validate_rulespec_context_file,
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
+from .engine_read_keys import find_engine_unread_key_issues
 from .eval_evidence import scrub_attestation_signing_keys
 from .importer_interface import (
     ImporterInterface,
@@ -8988,6 +8989,18 @@ _TEMPORAL_YEAR_CUE_PATTERN = re.compile(
     rf"{_TEMPORAL_YEAR_BODY}{_TEMPORAL_YEAR_END})*)",
     re.IGNORECASE,
 )
+# A year label that introduces its own initialism before the year: `Fiscal
+# Year (FY) 2026`, `Tax Year (TY) 2025`. The two capitals in the parentheses
+# must be the initials of the qualifier and of `Year`; any other parenthetical
+# (`(a)`, `(XY)`, `(2)`, an amount) leaves the number to the other rules.
+# The class `[A-Z]{2}` only states the shape: the initials check below accepts
+# two capitals and nothing else, so a wider class reads the same texts. The
+# noun may be plural (`Fiscal Years (FY) 2026`); its initial is the same.
+_TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN = re.compile(
+    rf"(?<![\w-])(?P<qualifier>[A-Za-z]+)[ \t]+(?P<noun>[Yy]ears?)[ \t]+"
+    rf"\((?P<initialism>[A-Z]{{2}})\)[ \t]+"
+    rf"(?P<year>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}"
+)
 _TEMPORAL_YEAR_RANGE_PATTERN = re.compile(
     rf"(?<!\w)(?P<start>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}\s*"
     rf"(?:bis(?:\s+(?:einschließlich|einschl\.?))?|to|through|thru|"
@@ -17633,6 +17646,10 @@ def _temporal_numeric_component_spans(
                 match.group("years")
             )
         )
+    for match in _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text):
+        initials = match["qualifier"][0].upper() + match["noun"][0].upper()
+        if match["initialism"] == initials:
+            spans.add(match.span("year"))
     spans.update(span for span, _value in _iter_hebrew_gregorian_month_matches(text))
     return tuple(sorted(spans))
 
@@ -25273,6 +25290,30 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A person noun that opens a one-sentence text and is qualified by the unit:
+# "Participants in households with income ...", "Applicants in households
+# that ...". The unit word is a noun there only when a qualifying
+# continuation follows it; "Recipients of household benefits" names benefits.
+# The member nouns of `_HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN` keep their own,
+# older form there.
+_PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
+    r"\A[ \t]*(?:(?:all|each|every|the|any)[ \t]+)?"
+    r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
+    r"[ \t]+(?:of|in)[ \t]+(?:(?:a|the|such|those|these)[ \t]+)?"
+    r"(?:households?|budgetary[ \t]+units?)[ \t]+"
+    r"(?:with|whose|that|who|which|in[ \t]+which|where)\b"
+    # The text is one sentence on one line: a second sentence can name the
+    # unit by another word ("the group", "it").
+    r"[^.;:!?\n]*\.?[ \t]*\Z",
+    flags=re.IGNORECASE,
+)
+# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural,
+# and the taxpayer that `_TAXPAYER_TAX_UNIT_SOURCE_PATTERN` reads as a tax unit.
+_ANY_UNIT_NOUN_PATTERN = re.compile(
+    r"\b(?:households?|famil(?:y|ies)|taxpayers?|"
+    r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
+    flags=re.IGNORECASE,
+)
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -25477,9 +25518,22 @@ def _classify_source_scope(text: str) -> str | None:
     )
     if _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN.search(classification_text):
         return None
+    if _person_noun_qualified_by_only_unit_noun_opens_text(classification_text):
+        return None
     if person_scoped == unit_scoped:
         return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
+
+
+def _person_noun_qualified_by_only_unit_noun_opens_text(text: str) -> bool:
+    """Whether the text opens with a person noun that its only unit noun qualifies.
+
+    A second unit noun anywhere in the text can be a subject of its own, so
+    the text keeps its reading then.
+    """
+    if _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text) is None:
+        return False
+    return len(_ANY_UNIT_NOUN_PATTERN.findall(text)) == 1
 
 
 def _classify_source_unit_entity(text: str) -> str | None:
@@ -41962,6 +42016,11 @@ class ValidatorPipeline:
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
         issues.extend(find_interval_table_reencoding_issues(content))
+        issues.extend(
+            find_engine_unread_key_issues(
+                content, module=self._compile_issue_module(rules_file)
+            )
+        )
         issues.extend(self._check_embedded_scalar_literals(rules_file))
 
         tmpdir_cm = tempfile.TemporaryDirectory()
