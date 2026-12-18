@@ -1,0 +1,117 @@
+# Delivery targets: the one config the delivery projection reads.
+#
+# Closed schema (axiom_encode.delivery.config). Every key is a slug or a
+# date; there is no free-text field, so no person, partner or funder name can
+# be written here. Milestone ids are neutral labels.
+schema: axiom-encode/delivery-targets/v1
+
+# The core programs. `bundle` is the axiom-corpus program bundle
+# (manifests/program-bundles/<bundle>.yaml); null = no bundle exists, so the
+# program has no scope and gets no date. `layers` limits which bundle layers
+# count: federal (the `us` layer), state (every other layer) or all.
+programs:
+  - id: federal-income-tax
+    bundle: income_tax
+    layers: federal
+  - id: state-income-tax
+    bundle: income_tax
+    layers: state
+  - id: snap
+    bundle: snap
+    layers: all
+  - id: medicaid
+    bundle: medicaid
+    layers: all
+  - id: chip
+    bundle: chip
+    layers: all
+  - id: wic
+    bundle: wic
+    layers: all
+  - id: tanf
+    bundle: tanf
+    layers: all
+  - id: ccdf
+    bundle: ccdf
+    layers: all
+  - id: liheap
+    bundle: liheap
+    layers: all
+  - id: ui
+    bundle: ui
+    layers: all
+  - id: head-start
+    bundle: null
+    layers: all
+  - id: medicare
+    bundle: medicare
+    layers: all
+  - id: housing-assistance
+    bundle: null
+    layers: all
+
+# Milestones. `states` = how many state layers must be done (all = every
+# state of the program's scope); `stage` = what done means for the milestone
+# (parity = reference-model screener parity and served). `due` is a day or a
+# month (the last day of the month counts).
+milestones:
+  - id: snap-first-states
+    programs: [snap]
+    states: 2
+    stage: parity
+    due: 2027-01-31
+    firmness: hard
+  - id: snap-second-line
+    programs: [snap]
+    states: 5
+    stage: parity
+    due: 2027-02
+    firmness: soft
+  - id: snap-all-states
+    programs: [snap]
+    states: all
+    stage: parity
+    due: 2027-05
+    firmness: hard
+  - id: medicaid-chip-all-states
+    programs: [medicaid, chip]
+    states: all
+    stage: parity
+    due: 2027-07-31
+    firmness: hard
+  - id: ui-all-states
+    programs: [ui]
+    states: all
+    stage: parity
+    due: 2027-10-31
+    firmness: hard
+  - id: core-programs-all-states
+    programs: [federal-income-tax, state-income-tax, snap, medicaid, chip, wic, tanf, ccdf, liheap, ui, head-start, medicare, housing-assistance]
+    states: all
+    stage: parity
+    due: 2028-04
+    firmness: hard
+
+# Jurisdictions where the reference model has no baseline for a program:
+# parity has no test there, so the parity date is "no date: no oracle".
+# `covered` lists the jurisdictions that do have one; every other state of
+# the program has none.
+oracle_coverage:
+  - program: ui
+    covered: [us-al, us-nj, us-ny, us-ok, us-pa, us-ut]
+
+# Regime breaks: a change in how units land (lane, queue, encoder line). Only
+# weeks after the last break before a cutoff feed the rate. Add a break only
+# when the record and the landing series both show it.
+regime_breaks:
+  - id: promotion-lane-local-landing
+    date: 2026-11-12
+
+# Below these, a cell shows "no date" with the reason.
+minimums:
+  regime_weeks: 6
+  regime_nonzero_weeks: 3
+  stage_events: 10
+  cell_attempts: 20
+  reference_mix_coverage: 0.8
+  horizon_weeks: 520
