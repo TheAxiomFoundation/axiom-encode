@@ -66766,7 +66766,6 @@ def _refuse_plural_history_record_for_apply(result, output_file: Path) -> None:
     if (
         vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is True
         and isinstance(expected, str)
-        and re.fullmatch(r"[0-9a-f]{64}", expected) is not None
         and _immutable_rulespec_digest_issue(result, output_file) is None
     ):
         return
