@@ -384,10 +384,13 @@ The composer's corpus index walks the formulas of every rule of every file it
 loads, with a cost that grows with the product of a file's identifier
 occurrences and its unique identifiers. A file that loads can still take the
 composer past its timeout. The selector computes an upper bound of that work
-(`composer_index_work`) and of the bytes over all changed composer files of a
-change set. Over 200,000,000 units of work (the largest real file needs about
-190,000; the pinned composer takes about 1.5 to 3.5 ns for each unit) or over
-16 MiB in all, every composition is selected. It needs the file's base version too: a file that the
+(`composer_index_work`), and counts the bytes and the YAML events over all
+changed composer files of a change set. Over 200,000,000 units of work (the
+largest real file needs about 190,000; the pinned composer takes about 1.5 to
+3.5 ns for each unit), over 2,000,000 events (the largest real file has about
+200,000), or over 16 MiB in all, every composition is selected. Bytes alone
+do not bound the parse: a 16 MiB file of one list of short scalars took the
+pinned composer 74 s and 5.2 GiB. It needs the file's base version too: a file that the
 composer refused at the base made every composition fail there, and repairing
 it changes every composition's result. `programs/**` and the composer
 executable are not classified: a change of either forces the full audit.
@@ -467,7 +470,8 @@ YAML file forces the full audit before any of them matters.
 The 16 MiB limit is where the evidence ends, not a size that costs nothing.
 The pinned composer was run on a dense 16 MiB file (list entries to the last
 line): it composes the same program, one composer run takes about 10 s more,
-and the parse needs about 700 MiB of memory. The composer's timeout is 300 s.
+and the parse needs about 700 MiB of memory. That holds for that shape only;
+the event bound above covers files of many small nodes. The composer's timeout is 300 s.
 A test at the limit puts a line that breaks the load at the very end of such
 a file: the composer fails and the scope selects the composition. The
 largest real file (`oracle-coverage-pending.yaml`) is about 2 MiB.

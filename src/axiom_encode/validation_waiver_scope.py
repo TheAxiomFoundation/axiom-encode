@@ -243,10 +243,11 @@ def _changed_path_kind(path: str) -> str | None:
 
 
 # Up to this size, at the head and at the base, the scope decides with its
-# own parse whether the composer's load succeeds. The pinned composer was run
-# with a dense file of this size: the same composed program, about 10 s more
-# for one composer run and about 700 MiB of memory for the parse, against a
-# composer timeout of 300 s. Over this size nothing is concluded.
+# own parse whether the composer's load succeeds. Over this size nothing is
+# concluded. The bytes alone do not bound the composer's time and memory:
+# with the pinned composer a 16 MiB file of one list took 74 s and 5.2 GiB
+# (8.4 million scalars), against about 10 s and 700 MiB for a dense file of
+# long lines. `COMPOSER_EVENT_LIMIT` bounds the parse by YAML events.
 # `oracle-coverage-pending.yaml` of rulespec-us is about 2 MiB and changes in
 # most landings, so a limit below it selects every composition for most
 # landings.
@@ -258,6 +259,12 @@ COMPOSER_FILE_BYTES_LIMIT = 16 * 1024 * 1024
 # anything is constructed, the load is a refusal: every composition is then
 # selected. Real corpus files nest less than 20 levels.
 COMPOSER_DEPTH_LIMIT = 64
+
+# The YAML events (nodes) of all changed composer files of one change set.
+# The composer's parse time and memory grow with them. The largest real file
+# has about 200,000 events (`oracle-coverage-pending.yaml` about 126,000);
+# over this bound every composition is selected.
+COMPOSER_EVENT_LIMIT = 2_000_000
 
 # The composer's corpus index walks the formulas of every rule of every file,
 # and its cost grows with the product of a file's formula identifiers and its
@@ -290,10 +297,10 @@ def composer_reads(path: str) -> bool:
 def composer_loads(raw: bytes) -> bool:
     """Tell whether the composer's corpus load accepts these file bytes."""
 
-    return _composer_payload(raw) is not None
+    return _composer_payload(raw)[0] is not None
 
 
-def _composer_payload(raw: bytes) -> dict | None:
+def _composer_payload(raw: bytes) -> tuple[dict | None, int]:
     """Return the payload when the composer's corpus load accepts the bytes.
 
     The composer loads every ``*.yaml`` and ``*.yml`` file of the checkout
@@ -312,38 +319,42 @@ def _composer_payload(raw: bytes) -> dict | None:
     parses run at different call depths. So is a file with an anchor or an
     alias: an alias repeats a value without its bytes, so neither the size
     nor the composer's work is bounded by the file.
+
+    Also returns the number of YAML events read (0 when none was read).
     """
 
+    events = 0
     if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
-        return None
+        return None, events
     try:
         text = raw.decode("utf-8")
         depth = 0
         # PyYAML produces the event stream without recursion.
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            events += 1
             if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-                return None
+                return None, events
             if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
                 depth += 1
                 if depth > COMPOSER_DEPTH_LIMIT:
-                    return None
+                    return None, events
             elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
                 depth -= 1
         payload = yaml.safe_load(text) or {}
     except Exception:  # noqa: BLE001 - every load failure is a refusal
-        return None
+        return None, events
     if not isinstance(payload, dict):
-        return None
+        return None, events
     imports = payload.get("imports") or ()
     if not isinstance(imports, (list, tuple)):
-        return None
+        return None, events
     for item in imports:
         if not isinstance(item, str):
-            return None
+            return None, events
         prefix, separator, path = item.strip().partition(":")
         if not separator or not prefix or not path.strip().strip("/"):
-            return None
-    return payload
+            return None, events
+    return payload, events
 
 
 def composer_index_work(payload: Mapping[str, Any]) -> int:
@@ -1334,6 +1345,7 @@ def select_validation_waiver_scope(
     # Over one change set: the composer loads and indexes all changed files in
     # one run, so the bounds hold for their sum.
     composer_bytes = 0
+    composer_events = 0
     composer_work = 0
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
@@ -1413,11 +1425,12 @@ def select_validation_waiver_scope(
                 # The composer loads this file itself, whatever its class.
                 head_bytes = (root / changed).read_bytes()
                 composer_bytes += len(head_bytes)
-                head_payload = (
+                head_payload, head_events = (
                     _composer_payload(head_bytes)
                     if len(head_bytes) <= COMPOSER_FILE_BYTES_LIMIT
-                    else None
+                    else (None, 0)
                 )
+                composer_events += head_events
                 if head_payload is not None:
                     composer_work += composer_index_work(head_payload)
                 if len(head_bytes) > COMPOSER_FILE_BYTES_LIMIT:
@@ -1435,6 +1448,11 @@ def select_validation_waiver_scope(
                     composer_load_changes[changed] = (
                         "composer loads changed files of over "
                         f"{COMPOSER_FILE_BYTES_LIMIT} bytes in all"
+                    )
+                elif composer_events > COMPOSER_EVENT_LIMIT:
+                    composer_load_changes[changed] = (
+                        "composer parses changed files of over "
+                        f"{COMPOSER_EVENT_LIMIT} YAML events in all"
                     )
                 elif composer_work > COMPOSER_INDEX_WORK_LIMIT:
                     composer_load_changes[changed] = (
