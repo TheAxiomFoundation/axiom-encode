@@ -33,7 +33,7 @@ from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.toolchain import local_corpus_release_verification
 from axiom_encode.validation_waivers import DEFAULT_WAIVER_PATH
-from tests.environment_assertions import Names
+from tests.environment_assertions import Names, raising
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     write_test_release_object,
@@ -1149,10 +1149,11 @@ def test_an_error_that_is_not_from_git_leaves_the_carry_inactive(tmp_path, monke
     # refusal: the carry stays inactive and the stricter guard runs.
     repo, base = _switch_on_repository(tmp_path)
 
-    def deep(*_args, **_kwargs):
-        raise RecursionError("maximum recursion depth exceeded")
-
-    monkeypatch.setattr(cli, "_carry_change_paths", deep)
+    monkeypatch.setattr(
+        cli,
+        "_carry_change_paths",
+        raising(RecursionError("maximum recursion depth exceeded")),
+    )
     seen = _guard_runs(monkeypatch)
     report: dict = {}
     assert (
