@@ -146,20 +146,30 @@ def default_operations() -> list[dict]:
     return [plain_operation(IMPORTER, "retire", IMPORTER_FP), reduce_operation()]
 
 
-def measured(results: dict[str, str | None]):
-    """A stand-in for validation: ``None`` passes, a fingerprint fails."""
+def measured(
+    results: dict[str, str | None], *, crashed: dict[str, list[str]] | None = None
+):
+    """A stand-in for validation: ``None`` passes, a fingerprint fails.
 
-    def fingerprint(modules, *, root, **_):
+    ``crashed`` names the validators that raised, per path; a row lists them
+    only when the caller asks for the crash report, as the real function does.
+    """
+
+    def fingerprint(modules, *, root, report_crashed_validators=False, **_):
         # The real function takes repository-relative module paths.
         assert all(not Path(module).is_absolute() for module in modules)
-        return [
-            {
-                "path": Path(module).as_posix(),
-                "passed": results[Path(module).as_posix()] is None,
-                "fingerprint": results[Path(module).as_posix()] or "sha256:" + "0" * 64,
+        rows = []
+        for module in modules:
+            path = Path(module).as_posix()
+            row = {
+                "path": path,
+                "passed": results[path] is None,
+                "fingerprint": results[path] or "sha256:" + "0" * 64,
             }
-            for module in modules
-        ]
+            if report_crashed_validators:
+                row["crashed_validators"] = list((crashed or {}).get(path, []))
+            rows.append(row)
+        return rows
 
     return fingerprint
 
@@ -1269,6 +1279,7 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
         "axiom_rules_path": Path(checkout.args.axiom_rules_path),
         "axiom_compose_path": composer.resolve(),
         "rulespec_dependency_roots": tuple(roots),
+        "report_crashed_validators": True,
     }
     # The pin is compared for the engine that measures, and for no other path.
     assert set(identities) == {Path(checkout.args.axiom_rules_path)}
@@ -1531,6 +1542,7 @@ def test_every_measurement_refusal_names_its_declared_check(
                 "path": Path(module).as_posix(),
                 "passed": measurements[Path(module).as_posix()] is None,
                 "fingerprint": measurements[Path(module).as_posix()],
+                "crashed_validators": [],
             }
             for module in modules
             if Path(module).as_posix() in measurements
@@ -2004,3 +2016,193 @@ def test_a_reduce_to_the_same_fingerprint_is_refused(tmp_path, monkeypatch):
         ],
     )
     refused(checkout, "reduce does not change the fingerprint")
+
+
+# --- a crashed validator cannot carry a reduce -------------------------------
+
+CI_CRASH = "the CI step raised before it gave its findings"
+CRASH_BASE_OUTCOME = outcome([LOAD_FAILURE, KEPT], validators=("compile",))
+CRASH_POST_OUTCOME = outcome([KEPT], validators=("compile",))
+for _crash_outcome in (CRASH_BASE_OUTCOME, CRASH_POST_OUTCOME):
+    # The same CI crash on both sides: ``error == issues == [text]``, the shape
+    # of one measured CI finding.
+    _crash_outcome["validate"]["validators"]["ci"] = {
+        "error": CI_CRASH,
+        "issues": [CI_CRASH],
+    }
+CRASH_BASE_FP = transition_rules.outcome_fingerprint(CRASH_BASE_OUTCOME)
+CRASH_POST_FP = transition_rules.outcome_fingerprint(CRASH_POST_OUTCOME)
+
+
+def test_the_bound_outcome_cannot_tell_a_ci_crash_from_a_ci_finding():
+    """Residual of the subset proof, pinned: it reads only the bound outcome.
+
+    A CI crash with the same text on both sides reads as one unchanged CI
+    finding, so a reduce that only removes a compile finding passes the
+    proof. The lane measurement refuses it (the tests below); the proof alone
+    cannot, because the crash marker is no part of the fingerprinted outcome.
+    """
+
+    assert transition_rules.removed_findings(
+        CRASH_BASE_OUTCOME, CRASH_POST_OUTCOME, path=PRIMARY
+    ) == ({"validator": "compile", "finding": LOAD_FAILURE},)
+
+
+def _crash_reduce_checkout(tmp_path, monkeypatch, *, crashed):
+    """A reduce that removes a compile finding beside the same CI crash text."""
+
+    entries = default_entries()
+    entries[PRIMARY] = record("active", CRASH_BASE_FP)
+    checkout = waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        entries=entries,
+        operations=[
+            plain_operation(IMPORTER, "retire", IMPORTER_FP),
+            reduce_operation(
+                base_fingerprint=CRASH_BASE_FP,
+                post_fingerprint=CRASH_POST_FP,
+                base_outcome=copy.deepcopy(CRASH_BASE_OUTCOME),
+                post_outcome=copy.deepcopy(CRASH_POST_OUTCOME),
+                removed_findings=[{"validator": "compile", "finding": LOAD_FAILURE}],
+            ),
+        ],
+    )
+    monkeypatch.setattr(
+        cli,
+        "_fingerprint_validation_waiver_modules",
+        measured({PRIMARY: CRASH_POST_FP, IMPORTER: None}, crashed=crashed),
+    )
+    return checkout
+
+
+def test_a_reduce_whose_post_measurement_has_a_crashed_validator_is_refused(
+    tmp_path, monkeypatch
+):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={PRIMARY: ["ci"]})
+    refused(checkout, "validator\\(s\\) `ci` crashed after the migration")
+
+
+def test_the_same_reduce_is_admitted_when_no_validator_crashed(
+    tmp_path, monkeypatch, capsys
+):
+    """The refusal above is the crash report, not the outcome shape."""
+
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
+    report = migrate(checkout, capsys)
+    assert [
+        (operation["path"], operation["operation"])
+        for operation in report["waiver_operations"]
+    ] == [(IMPORTER, "retire"), (PRIMARY, "reduce")]
+
+
+def test_a_reduce_without_a_crash_report_is_refused(tmp_path, monkeypatch):
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+
+    def fingerprint(modules, **inputs):
+        rows = measured({PRIMARY: POST_FP, IMPORTER: None})(modules, **inputs)
+        for row in rows:
+            row.pop("crashed_validators", None)
+        return rows
+
+    monkeypatch.setattr(cli, "_fingerprint_validation_waiver_modules", fingerprint)
+    refused(checkout, "does not report crashed validators")
+
+
+def test_a_crash_refusal_of_the_lane_names_its_declared_check(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = waiver_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    migration, _ = cli._retired_source_metadata_replay(
+        checkout.repo, Path(report["receipt_path"])
+    )
+    monkeypatch.setattr(
+        cli,
+        "_fingerprint_validation_waiver_modules",
+        measured({PRIMARY: POST_FP, IMPORTER: None}, crashed={PRIMARY: ["ci"]}),
+    )
+    found = cli._retired_source_metadata_waiver_measurement_issues(
+        checkout.repo,
+        migration,
+        corpus_path=checkout.args.corpus_path,
+        axiom_rules_path=checkout.args.axiom_rules_path,
+    )
+    assert len(found) == 1 and "`ci` crashed" in found[0]
+    assert typed(found, transition_rules.LANE_MEASUREMENT_CHECK)
+
+
+def test_an_importer_reduce_with_a_crashed_validator_is_refused(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=reduce_operation(path=READER),
+        observed=POST_FP,
+    )
+    report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    migration, _ = cli._retired_source_metadata_replay(
+        checkout.repo, Path(report["receipt_path"])
+    )
+    monkeypatch.setattr(
+        cli,
+        "_fingerprint_validation_waiver_modules",
+        measured(
+            {PRIMARY: POST_FP, IMPORTER: None, READER: POST_FP},
+            crashed={READER: ["ci"]},
+        ),
+    )
+    found = cli._retired_source_metadata_waiver_measurement_issues(
+        checkout.repo,
+        migration,
+        corpus_path=checkout.args.corpus_path,
+        axiom_rules_path=checkout.args.axiom_rules_path,
+    )
+    assert len(found) == 1 and READER in found[0] and "`ci` crashed" in found[0]
+    assert typed(found, transition_rules.IMPORTER_OUTCOME_CHECK)
+
+
+def _amendment_timing_outcome(issues: list[str]) -> dict:
+    """The shape the pipeline gives ``amendment_timing``: every issue, joined."""
+
+    built = outcome([KEPT])
+    built["validate"]["validators"]["amendment_timing"] = {
+        "error": "\n".join(issues),
+        "issues": sorted(issues),
+    }
+    return built
+
+
+def test_amendment_timing_with_two_issues_on_the_post_side_is_refused_today():
+    """Pinned limit: ``amendment_timing`` joins its issues into ``error``.
+
+    With two or more issues the error is no listed finding, so the post side
+    reads as an errored validator and the reduce is refused, also when the
+    findings are a subset. That is the strict direction. Today no waiver
+    outcome holds ``amendment_timing``: ``validation-waivers fingerprint``
+    builds its pipeline with no amendment documents, and the check runs only
+    with them (the fake pipeline of ``test_validation_waiver_audit_cli`` takes
+    no such argument). A producer that adds them must change this rule first.
+    """
+
+    two = ["amendment timing: first", "amendment timing: second"]
+    base = _amendment_timing_outcome(two)
+    base["validate"]["validators"]["ci"]["issues"].append(LOAD_FAILURE)
+    with pytest.raises(
+        transition_rules.WaiverTransitionError,
+        match="`amendment_timing` reports an error after the migration",
+    ):
+        transition_rules.removed_findings(
+            base, _amendment_timing_outcome(two), path=PRIMARY
+        )
+    # One issue: the joined error is that issue, a measured finding.
+    one = ["amendment timing: first"]
+    assert (
+        transition_rules.removed_findings(
+            _amendment_timing_outcome(one), _amendment_timing_outcome(one), path=PRIMARY
+        )
+        == ()
+    )

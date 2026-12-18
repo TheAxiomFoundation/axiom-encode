@@ -38161,6 +38161,12 @@ class RuleSpecCompanionActuals:
     outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
 
 
+# ``ValidationResult.details`` key, ``True`` when the validator raised instead
+# of giving its findings. A detail is no part of a waiver outcome or its
+# fingerprint.
+VALIDATOR_CRASHED_DETAIL = "validator_crashed"
+
+
 @dataclass
 class ValidationResult:
     """Result from a single validator."""
@@ -39656,11 +39662,15 @@ class ValidatorPipeline:
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
+            # The crash text is the error and the one issue, the shape of a
+            # measured CI finding. ``VALIDATOR_CRASHED_DETAIL`` tells the two
+            # apart without reading the message.
             results["ci"] = ValidationResult(
                 validator_name="ci",
                 passed=False,
                 error=str(e),
                 issues=[str(e)],
+                details={VALIDATOR_CRASHED_DETAIL: True},
             )
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(

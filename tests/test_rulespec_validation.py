@@ -850,6 +850,45 @@ rules:
     )
 
 
+@pytest.mark.parametrize("crashes", [True, False], ids=["ci-raises", "ci-finding"])
+def test_a_crashed_ci_validator_is_marked_and_a_ci_finding_is_not(tmp_path, crashes):
+    """A CI crash has the shape of one measured finding (``error == issues[0]``).
+
+    Only the structural detail tells the two apart; the waiver migration lane
+    reads it, never the message.
+    """
+
+    from axiom_encode.harness.validator_pipeline import (
+        VALIDATOR_CRASHED_DETAIL,
+        ValidationResult,
+    )
+
+    repo = tmp_path / "rulespec-us"
+    rules_file = repo / "us" / "statutes" / "26" / "1.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo / "us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=_write_local_corpus_provision(tmp_path, "us/statute/26/1"),
+    )
+    text = "the same text for a crash and a finding"
+
+    def run_ci(_path):
+        if crashes:
+            raise RuntimeError(text)
+        return ValidationResult("ci", passed=False, issues=[text], error=text)
+
+    pipeline._run_compile_check = lambda _path: ValidationResult("compile", True)
+    pipeline._run_ci = run_ci
+    result = pipeline.validate(rules_file, skip_reviewers=True)
+
+    ci = result.results["ci"]
+    assert (ci.passed, ci.error, ci.issues) == (False, text, [text])
+    assert (ci.details.get(VALIDATOR_CRASHED_DETAIL) is True) is crashes
+
+
 def test_validator_validate_requires_bound_local_release(tmp_path):
     rules_file = tmp_path / "rulespec-us" / "statutes" / "26" / "1.yaml"
     rules_file.parent.mkdir(parents=True)

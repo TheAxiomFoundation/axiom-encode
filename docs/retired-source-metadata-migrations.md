@@ -273,7 +273,21 @@ One operation per changed file that has a waiver, sorted by path:
   validator names one of its own listed findings as the error; a post error
   that is not one of the post validator's listed findings is refused (an
   errored validator is not a measured subset), and a base error that is no
-  listed finding and is gone is a removed finding.
+  listed finding and is gone is a removed finding. This shape rule catches
+  the compile crash (its error is the exception, its issue a wrapped
+  message) and an oracle or reviewer crash (no issue). It cannot catch a CI
+  crash: the pipeline gives the crash text as the error and as the one issue,
+  the shape of one measured CI finding, and the bound outcome keeps no more.
+  So the pipeline marks a crashed CI validator structurally
+  (`ValidationResult.details["validator_crashed"]`, no part of the outcome
+  or its fingerprint), and the lane measurement refuses a `reduce` whose
+  measured post side has a crashed validator, or whose measurement does not
+  report crashed validators. The guard and the audit read only the receipt
+  and the fingerprints; for this they trust the lane measurement. A
+  validator that joins several issues into one error (`amendment_timing`)
+  reads as errored with two or more issues and is refused; no waiver
+  outcome holds it today, because `validation-waivers fingerprint` gives the
+  pipeline no amendment documents.
 
   `reduce` rewrites `active.fingerprint` of a record that the owner approved.
   It needs no pending record and no owner step in the ledger. The proof is
