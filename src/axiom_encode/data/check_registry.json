@@ -1591,7 +1591,7 @@
       "fix": "Declare every key that differs, each with the source text that supports the new rule, or encode the new rule without the difference.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/split-declared-difference",
-      "requires": "Each difference of a declared pair names its kind (interface or behaviour), exactly the keys that differ, a reason, and a span that is text of the new module's source unit. The rules differ in the declared keys and in no other key. An old rule that no old case asserts is replaced only under the kind unasserted_old_rule: no old case names it, the rules differ only in the formula or the values, the span holds the new value, and a case of the new module's own companion test asserts each version of the new rule and passes.",
+      "requires": "Each difference of a declared pair names its kind (interface or behaviour), exactly the keys that differ, a reason, and a span that is text of the new module's source unit. The rules differ in the declared keys and in no other key. An old rule that no old case asserts is replaced only under the kind unasserted_old_rule: no old case names it, the rules differ only in the formula or the values of their one version, the span states the new value, and a case of the new module's own companion test asserts the new rule and passes.",
       "severity": "important",
       "site": "axiom_encode/reviewed_replacement_split_value.py:value_plan",
       "title": "A declared difference of a rename pair is not exact or has no source",

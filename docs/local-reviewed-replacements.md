@@ -610,17 +610,22 @@ value:
     pair, and one version each. Only the formula or the values differ. No
     interface or behaviour difference is declared beside the kind.
   - The new rule states a number (a formula that is one plain number, or a
-    table of numbers), and the span holds each number as a token, read
-    without a currency mark, thousands separators or trailing zeros; a
-    percent (`130%`, `130 percent`) is also its rate. A new rule that
-    states no number is not replaced under this kind.
-  - Each version of the new rule has a case of the new module's own
-    companion test that asserts the new rule with a value, for a period in
-    that version, and does not set the rule. A case that asserts the rule
-    for a period that begins before the rule does refuses. Every case of
-    that companion has only the keys `name`, `period`, `input` and
-    `output`. The caller runs that companion on the candidate tree, and
-    every case passes.
+    table of numbers), and the span states each number as a value: a token
+    with a currency mark or a percent (`130%`, `130 percent`; a percent is
+    also its rate), or a bare number that is not alone in brackets, not a
+    list marker, not a part of a date, not a footnote mark and not after a
+    capitalised word or `§` (`Page 12`, `Size 1`, `CFR 273.9`). Thousands
+    separators and the zeros of cents are not compared; `1.300` is not
+    `1.3`. A new rule that states no number is not replaced under this
+    kind.
+  - The new rule has one version: a rule with several versions refuses
+    under this kind (the pair rule). A case of the new module's own
+    companion test asserts the new rule with a value, for a period in that
+    version, and does not set the rule. A case that asserts the rule for a
+    period that begins before the rule does refuses. Every case of that
+    companion has only the keys `name`, `period`, `input` and `output`.
+    The caller runs that companion on the candidate tree, and every case
+    passes.
 
   A case period is a year, a month, a day or the executor's mapping
   (`period_kind`, `start`, `end`). The record states the class of each pair
@@ -634,7 +639,11 @@ value:
   the admission slice must bind them (run the plan's companions itself, on
   the tree of the digests in `sources`). The unit text of a span is the
   caller's too: the record binds its digest, and no check here reads the
-  corpus. No reader refuses a record of schema v1 to v3 yet. For
+  corpus. No reader refuses a record of schema v1 to v3 yet. The value
+  rule of a span is lexical: another amount in the same span that happens
+  to be equal, and a bare number after a lowercase label (`section 1.3`),
+  still state the value; the reviewer reads the span beside both
+  definitions. For
   `unasserted_old_rule` no old value is compared; the reviewer reads both
   definitions, and only the importers' tests and the whole-tree slice see a
   reader of the rule. A declared removal (an old rule with no new rule) is

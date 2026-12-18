@@ -85,15 +85,25 @@ on the new side; it waits for an owner decision).
   key) and the one version's frame are equal, as for any pair, and no key
   is declared. A new rule of another interface is not its successor.
 - The new rule states a number (its formula is one plain number, or its
-  values are a table of numbers), and the span holds each of them as a
-  token: without a currency mark, thousands separators or trailing zeros;
-  a percent (``130%``, ``130 percent``) is also its rate. A rule that
-  states no number is not replaced under this kind. The lane does not bind
-  the unit text to the corpus: the caller passes it.
-- Each version of the new rule has a case of the new module's own
-  companion test (given by the caller, bound by its digest) that asserts
-  the new rule with a value, for a period in that version, without setting
-  the rule. A case that asserts the rule for a period that begins before
+  values are a table of numbers), and the span states each of them as a
+  value: a token with a currency mark or a percent (``130%``, ``130
+  percent``; a percent is also its rate), or a bare number that is not
+  alone in brackets, not a list marker, not a part of a date, not a
+  footnote mark and not after a capitalised word or ``§`` (``Page 12``,
+  ``Size 1``, ``CFR 273.9``). Thousands separators and the zeros of cents
+  are not compared; ``1.300`` is not ``1.3``. Not closed by this rule:
+  another amount in the same span that happens to be equal, and a bare
+  number after a lowercase label (``section 1.3``); the reviewer reads the
+  span beside both definitions. A rule that states no number is not
+  replaced under this kind. The lane does not bind the unit text to the
+  corpus: the caller passes it.
+- The new rule has one version (a rule with several versions refuses under
+  this kind, by the pair rule), and a case of the new module's own
+  companion test (given by the caller, bound by its digest) asserts the new
+  rule with a value, for a period in that version, without setting the
+  rule. The reader of the new side answers for each version, so a
+  later change of the pair rule cannot leave a version with no case. A
+  case that asserts the rule for a period that begins before
   the rule does refuses. Every case of that companion has only the keys of
   an old case (``name``, ``period``, ``input``, ``output``): a tolerance or
   an expected refusal makes a case pass for another reason. The caller runs
@@ -198,9 +208,9 @@ CHECK_SPLIT_DECLARED_DIFFERENCE = declare_check(
         "declared keys and in no other key. An old rule that no old case "
         "asserts is replaced only under the kind "
         "unasserted_old_rule: no old case names it, the rules differ only in "
-        "the formula or the values, the span holds the new value, and a case "
-        "of the new module's own companion test asserts each version of the "
-        "new rule and passes."
+        "the formula or the values of their one version, the span states the "
+        "new value, and a case of the new module's own companion test "
+        "asserts the new rule and passes."
     ),
     why=(
         "A re-encode can be right where the old module was not (an end date "
@@ -516,7 +526,11 @@ def _checked_pairs(
             absent = (
                 None
                 if numbers is None
-                else sorted(numbers - _SourceText(unasserted["source_span"]).numbers())
+                else sorted(
+                    number
+                    for number in numbers
+                    if not _span_values(unasserted["source_span"]).states(number)
+                )
             )
             if numbers is None:
                 bad(
@@ -597,10 +611,11 @@ _YEAR: Final = re.compile(r"\d{4}(?!\d)")
 # A token that states one number: a sign, a currency mark, digits (with
 # thousands separators or without), a decimal part, a percent sign.
 _NUMBER_TOKEN: Final = re.compile(
-    r"(?P<sign>-?)[$\u00a3\u20ac]?"
+    r"(?P<sign>-?)(?P<mark>[$\u00a3\u20ac]?)"
     r"(?P<digits>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
     r"(?P<percent>%?)"
 )
+_BRACKETS: Final = {"(": ")", "[": "]", "{": "}"}
 _PLAIN_NUMBER: Final = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
@@ -644,6 +659,17 @@ def _stated_numbers(rule: Mapping) -> set[Decimal] | None:
             return None
         found.add(number)
     return found or None
+
+
+def _span_values(raw: str) -> "_SourceText":
+    """The span as a text to read values from: a superscript or subscript
+    character (a footnote mark) is no digit of a value."""
+    return _SourceText(
+        "".join(
+            " " if unicodedata.decomposition(c).startswith(("<super>", "<sub>")) else c
+            for c in raw
+        )
+    )
 
 
 class _SourceText:
@@ -729,22 +755,73 @@ class _SourceText:
             _DAY.fullmatch(first) is not None and _MONTH.fullmatch(second) is not None
         )
 
-    def numbers(self) -> set[Decimal]:
-        """Each number that a token of this text states, in one form: no
-        currency mark, no thousands separator, no trailing zero. A percent
-        (``130%``, ``130 percent``) is also its rate (``1.3``). A range, a
-        fraction and a token with a letter state no number."""
-        found: set[Decimal] = set()
+    def values(self) -> list[tuple[Decimal, int, bool]]:
+        """(number, digits of its decimal part, it is a percent) of each
+        token of this text that states a VALUE. A token states a value when
+        it is one number (a range, a fraction and a token with a letter are
+        none), no neighbour is a mark that joins two parts of a number, and
+        it has a currency mark or a percent (``10%``, ``10 percent``), or it
+        is a bare number in none of these places:
+
+        - alone in brackets (``(2)``), or before a full stop or a closing
+          bracket at the start of the text or after ``.``, ``;`` or ``:``
+          (a list marker);
+        - a part of a date: beside a month name, or the year of a date;
+        - after a word that begins with a capital letter, or after ``§``
+          (a label: ``Page 12``, ``Size 1``, ``CFR 273.9``, ``October 1``).
+        """
+        found: list[tuple[Decimal, int, bool]] = []
         for index, token in enumerate(self.tokens):
             match = _NUMBER_TOKEN.fullmatch(token)
-            if match is None:
+            before = self.tokens[index - 1] if index else ""
+            after = self.tokens[index + 1] if index + 1 < len(self.tokens) else ""
+            if match is None or before in _JOINS or after in _JOINS:
                 continue
-            number = Decimal(match["sign"] + match["digits"].replace(",", ""))
-            found.add(number)
-            following = self.tokens[index + 1 : index + 2]
-            if match["percent"] or (following and following[0].lower() == "percent"):
-                found.add(number / 100)
+            percent = bool(match["percent"]) or after.lower() == "percent"
+            if not (match["mark"] or percent) and (
+                (before in _BRACKETS and after in _BRACKETS.values())
+                or (
+                    after in (".", *_BRACKETS.values())
+                    and before in ("", ".", ";", ":")
+                )
+                or self._date_part(index)
+                or before == "\u00a7"
+                or before[:1].isupper()
+            ):
+                continue
+            digits = match["digits"].replace(",", "")
+            found.append(
+                (
+                    Decimal(match["sign"] + digits),
+                    len(digits.partition(".")[2]),
+                    percent,
+                )
+            )
         return found
+
+    def _date_part(self, index: int) -> bool:
+        """The token at ``index`` is the day or the year of a date."""
+        before = self.tokens[index - 1] if index else ""
+        if before == "." and index > 1:
+            before = self.tokens[index - 2]
+        after = self.tokens[index + 1 : index + 2]
+        return (
+            _MONTH.fullmatch(before) is not None
+            or (bool(after) and _MONTH.fullmatch(after[0]) is not None)
+            or self._one_date(index - 1, index)
+        )
+
+    def states(self, number: Decimal) -> bool:
+        """A token of this text states the value ``number``: the number
+        itself, written with no more decimal digits than ``number`` has (or
+        two, as an amount with cents), or a percent of which it is the rate
+        or the number."""
+        precision = max(2, -int(number.as_tuple().exponent))
+        return any(
+            (value == number and (percent or digits <= precision))
+            or (percent and value / 100 == number)
+            for value, digits, percent in self.values()
+        )
 
     def holds(self, span: str) -> bool:
         """``span`` (normal form) is text of this text from a token boundary

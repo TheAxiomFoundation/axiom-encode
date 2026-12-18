@@ -2902,13 +2902,198 @@ def test_definition_of_another_shape_states_no_number(version):
     }
 
 
-def test_numbers_of_a_text_are_read_token_by_token():
-    numbers = value._SourceText(
-        "$1,305 or 2,50 and 10% of -7.50 plus 3 percent, 1/2, 1-2, 12a, .5 (USD 40)"
-    ).numbers()
-    assert sorted(numbers) == sorted(
-        value.Decimal(item) for item in ("1305", "10", "0.1", "-7.5", "3", "0.03", "40")
+def test_values_of_a_text_are_read_token_by_token():
+    values = value._SourceText(
+        "$1,305 or 2,50 and 10% of -7.50 plus 3 percent, 1/2, 1-2, 12a, .5 (USD 40) "
+        "then 1 - 2 and 3 / 4 and 6 % of it"
+    ).values()
+    assert values == [
+        (value.Decimal("1305"), 0, False),
+        (value.Decimal("10"), 0, True),
+        (value.Decimal("-7.50"), 2, False),
+        (value.Decimal("3"), 0, True),
+    ]
+
+
+# Review round 7: a number of the span that is no value does not hold the
+# value of the rule. (formula, span, text after the source)
+NO_VALUE_TOKEN = {
+    "paragraph-marker": (
+        "2",
+        "under paragraph (2) of this section",
+        "A household under paragraph (2) of this section is eligible.",
+    ),
+    "square-brackets": (
+        "2",
+        "see note [2] of this table",
+        "Then see note [2] of this table.",
+    ),
+    "list-marker": (
+        "2",
+        "table. 2. Each added member",
+        "End of table. 2. Each added member pays.",
+    ),
+    "list-marker-with-a-bracket": (
+        "2",
+        "table; 2) each added member",
+        "End of table; 2) each added member pays.",
+    ),
+    "list-marker-at-the-start": (
+        "2",
+        "2. Each added member",
+        "2. Each added member pays.",
+    ),
+    "year-of-a-date": ("2025", "effective October 1, 2025 through", ""),
+    "day-of-a-date": ("1", "effective October 1, 2025 through", ""),
+    "day-before-the-month": (
+        "30",
+        "ends on 30 september 2026 for",
+        "It ends on 30 september 2026 for all.",
+    ),
+    "year-after-the-month": (
+        "2026",
+        "ends on 30 september 2026 for",
+        "It ends on 30 september 2026 for all.",
+    ),
+    "day-after-a-short-month": (
+        "30",
+        "ends on sept. 30, 2026 for",
+        "It ends on sept. 30, 2026 for all.",
+    ),
+    "citation": (
+        "273.9",
+        "as 7 CFR 273.9 provides for",
+        "The limit is as 7 CFR 273.9 provides for households.",
+    ),
+    "section-sign": (
+        "273.9",
+        "as in § 273.9 for households",
+        "The limit is as in § 273.9 for households.",
+    ),
+    "page-number": (
+        "12",
+        "continued on Page 12 of",
+        "Table continued on Page 12 of 40.",
+    ),
+    "row-label": ("1", "Household Size 1 $2,152 Each", ""),
+    "more-decimal-digits": (
+        "1.3",
+        "the factor is 1.300 for each",
+        "Here the factor is 1.300 for each member.",
+    ),
+    "footnote-mark": (
+        "1",
+        "each member \u00b9 pays the amount",
+        "Here each member \u00b9 pays the amount due.",
+    ),
+    "footnote-mark-on-an-amount": (
+        "1001",
+        "each member pays $100\u00b9 as due",
+        "Here each member pays $100\u00b9 as due.",
+    ),
+    "range-in-parts": ("1", "for sizes 1 - 2 only", "Applies for sizes 1 - 2 only."),
+    "number-without-a-percent": (
+        "1.3",
+        "the factor is 130 for each",
+        "Here the factor is 130 for each member.",
+    ),
+    "percent-of-the-next-sentence": (
+        "0.5",
+        "is 50. Percent values are",
+        "The amount is 50. Percent values are elsewhere.",
+    ),
+    "amount-of-the-other-sign": (
+        "-5",
+        "an amount of $5 dollars",
+        "With an amount of $5 dollars.",
+    ),
+}
+
+
+def _with_span(formula, span, tail):
+    return {
+        "new": {P1: NEW_1, P2: new_2_extra(formula)},
+        "pairs": [PAIRS[0], {**EXTRA_PAIR, "differences": [unasserted(span=span)]}],
+        "texts": {P2: SOURCE + " " + tail},
+        "tests": {P2: new_case(value_=formula)},
+    }
+
+
+@pytest.mark.parametrize("name", sorted(NO_VALUE_TOKEN))
+def test_class_refuses_a_span_whose_number_is_no_value(on, name):
+    formula, span, tail = NO_VALUE_TOKEN[name]
+    extra_refused(
+        "the source span of the declared unasserted_old_rule difference does not "
+        f"hold the value of added_amount \\({formula}\\)",
+        **_with_span(formula, span, tail),
     )
+
+
+VALUE_TOKEN = {
+    "bare-number-after-a-plain-word": (
+        "60",
+        "a member of age 60 or older",
+        "It covers a member of age 60 or older.",
+    ),
+    "amount-in-brackets": (
+        "100",
+        "the amount due ($100) each month",
+        "Pay the amount due ($100) each month.",
+    ),
+    "amount-after-a-label": ("100", "Extra Member Amount $100", UNASSERTED_SPAN),
+    "amount-with-cents": (
+        "100",
+        "the amount is $100.00 for each",
+        "Here the amount is $100.00 for each member.",
+    ),
+    "ratio-with-its-own-zeros": (
+        "1.30",
+        "the factor is 1.30 for each",
+        "Here the factor is 1.30 for each member.",
+    ),
+    "ratio-with-three-digits": (
+        "1.300",
+        "the factor is 1.300 for each",
+        "Here the factor is 1.300 for each member.",
+    ),
+    "amount-with-a-footnote-mark": (
+        "100",
+        "each member pays $100\u00b9 as due",
+        "Here each member pays $100\u00b9 as due.",
+    ),
+    "number-after-an-opening-bracket": (
+        "8",
+        "a group (8 members or more) applies",
+        "Then a group (8 members or more) applies.",
+    ),
+    "amount-before-a-footnote-mark-and-an-amount": (
+        "100",
+        "each member pays $100\u00b9$200 as due",
+        "Here each member pays $100\u00b9$200 as due.",
+    ),
+    "percent-in-brackets": (
+        "0.3",
+        "a share (30%) of the income",
+        "Take a share (30%) of the income.",
+    ),
+    "sentence-end": (
+        "60",
+        "the age limit is 60. Members",
+        "Here the age limit is 60. Members follow.",
+    ),
+    "cell-after-an-amount": (
+        "8",
+        "members $2,152 8 or more",
+        "For members $2,152 8 or more apply.",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(VALUE_TOKEN))
+def test_class_admits_a_span_whose_number_is_a_value(on, name):
+    formula, span, tail = VALUE_TOKEN[name]
+    made = extra_plan(**_with_span(formula, span, tail))
+    assert made.witnesses["extra_step"][0] == "asserted on the new side only"
 
 
 NO_NEW_SIDE_CASE = {
@@ -3063,9 +3248,10 @@ def test_version_with_no_readable_date_has_no_case():
     )
 
 
-def test_plan_refuses_a_new_rule_with_a_version_that_no_case_lies_in(on, monkeypatch):
-    # The pair rule admits one version only; the plan also reads the answer
-    # of the new side for each version.
+def test_plan_reads_the_missing_versions_that_the_new_side_reports(on, monkeypatch):
+    # A rule with two versions refuses under the class before this point
+    # (test_class_refuses_a_rule_with_two_versions). This proves only that
+    # the plan does not drop a missing version that the reader reports.
     monkeypatch.setattr(
         value,
         "_new_side_cases",
