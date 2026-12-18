@@ -52,6 +52,10 @@ _CASE = live._CASE
 _FAR = ("us/regulations/9/far.yaml", "us-ca/policies/9/far.yaml")
 # A child fragment of module 2 and a module of a deep statute section.
 _CHILD_FRAGMENT = f"{_CASE.module_path(2).removesuffix('.yaml')}/a.yaml"
+# A module that only the child fragment imports, in a jurisdiction that is no
+# search root of module 2: the child-fragment check reads the exported rule
+# names of a child's imports, wherever they are.
+_CHILD_IMPORT = "us-ny/statutes/9/child-import.yaml"
 
 
 class _StackTrace:
@@ -102,8 +106,10 @@ def repository(real_engine, tmp_path_factory):
             root / _CASE.companion_path(index),
             invariant._companion_payload(_CASE, index),
         )
-    for extra in (*_FAR, _CHILD_FRAGMENT):
+    for extra in (*_FAR, _CHILD_FRAGMENT, _CHILD_IMPORT):
         payload = invariant._far_payload(_CASE, "unrelated")
+        if extra == _CHILD_FRAGMENT:
+            payload["imports"] = ["us-ny:statutes/9/child-import#total_far"]
         invariant._write_yaml(root / extra, payload)
     invariant._write_yaml(
         root / "known-validation-gaps.yaml", {"validate_failures": {}}
@@ -143,12 +149,7 @@ def _unexplained(root: Path, module: str, opens) -> list[tuple[str, list[str]]]:
     problems = []
     for opened, stack in opens:
         path = PurePosixPath(opened)
-        if (
-            opened in closure
-            or path.suffix != ".yaml"
-            or opened.endswith(".test.yaml")
-            or path.parts[0] not in search_names
-        ):
+        if opened in closure or path.suffix != ".yaml" or opened.endswith(".test.yaml"):
             continue
         scans = stack & _SCANS
         if not scans:
@@ -162,7 +163,9 @@ def _unexplained(root: Path, module: str, opens) -> list[tuple[str, list[str]]]:
             and path.parts[:4] == waived.parts[:4]
         )
         covered = (
-            _INDEX in scans
+            # The index reads the search roots only; an open elsewhere is
+            # not explained by it.
+            (_INDEX in scans and path.parts[0] in search_names)
             or (_SIBLING in scans and sibling)
             or (scans & _CHILD and below)
             or (_SECTION in scans and section)
@@ -208,7 +211,23 @@ def test_child_fragment_scan_reads_below_the_waived_module(repository):
         *(stack & _SCANS for opened, stack in opens if opened == _CHILD_FRAGMENT)
     )
     assert scans & _CHILD, scans
+    # The child's import is read too, and the read set holds it.
+    import_scans = set().union(
+        *(stack & _SCANS for opened, stack in opens if opened == _CHILD_IMPORT)
+    )
+    assert import_scans & _CHILD, import_scans
     assert _unexplained(repository[0], module, opens) == []
+
+
+def test_a_childs_import_outside_the_read_set_is_reported(repository, monkeypatch):
+    """Known-bad: a read set without the child modules' imports."""
+
+    module = _CASE.module_path(2)
+    monkeypatch.setattr(_ReadSets, "child_modules", lambda self, module: [])
+
+    problems = _unexplained(repository[0], module, _fingerprint(repository, module))
+
+    assert [opened for opened, _scans in problems] == [_CHILD_IMPORT]
 
 
 @pytest.mark.parametrize("route", ["new", "sibling-scan-elsewhere"])
