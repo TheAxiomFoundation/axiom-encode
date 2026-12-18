@@ -14,6 +14,7 @@ All source text here is synthetic.
 from __future__ import annotations
 
 import functools
+import gc
 import re
 import time
 from collections import Counter
@@ -243,10 +244,24 @@ def test_other_values_of_the_page_stay_demanded():
 )
 def test_label_pattern_scales_linearly(build):
     def elapsed(count: int) -> float:
+        # Timed as timeit times: the garbage collector off and the best of
+        # five runs. Each match is a tracked object, so 40,000 of them can
+        # start a full collection, and late in a long pytest process that
+        # walks millions of objects: 0.85 s in CI for a scan that takes under
+        # 0.01 s. That is the collector, not the pattern growing.
         text = build(count)
-        started = time.perf_counter()
-        list(vp._TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text))
-        return time.perf_counter() - started
+        runs = []
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
+            for _ in range(5):
+                started = time.perf_counter()
+                list(vp._TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text))
+                runs.append(time.perf_counter() - started)
+        finally:
+            if enabled:
+                gc.enable()
+        return min(runs)
 
     small, large = elapsed(10_000), elapsed(40_000)
     assert large < 5.0
