@@ -11,6 +11,7 @@ import copy
 import dataclasses
 import hashlib
 import inspect
+import types
 
 import pytest
 
@@ -1994,6 +1995,37 @@ def test_move_map_is_built_only_by_its_derivation(on):
             build()
         typed(caught.value, CHECK_SPLIT_MOVE_MAP)
     assert derived.renames() == {}
+
+
+def test_move_map_has_no_subclass_and_entry_points_take_only_a_move_map(on):
+    """A subclass could drop the seal; an object of another type is refused."""
+    with pytest.raises(TypeError, match="sealed"):
+
+        class Unsealed(content.MoveMap):  # noqa: F841
+            pass
+
+    derived = move_map()
+    forged = object.__new__(content.MoveMap)
+    for name in ("replaced", "modules", "rules", "inputs"):
+        object.__setattr__(forged, name, getattr(derived, name))
+    assert type(forged) is content.MoveMap  # in-process tampering only
+    stand_in = types.SimpleNamespace(
+        **{
+            name: getattr(derived, name)
+            for name in ("replaced", "modules", "rules", "inputs")
+        }
+    )
+    stand_in.renames = derived.renames
+    stand_in.record = derived.record
+    for build in (
+        lambda: content.repoint(
+            PROGRAM_BASE, path=PROGRAM, kind="program", move_map=stand_in
+        ),
+        lambda: content.dependent_issues(stand_in, [(IMPORTER, "module")], {}, {}),
+        lambda: _record_of(stand_in),
+    ):
+        with pytest.raises(SplitContentError, match="input is malformed"):
+            build()
 
 
 # --- A replaced module in the retired plural citation form -----------------------------
