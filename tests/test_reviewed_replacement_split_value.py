@@ -7,6 +7,7 @@ engine: the module is pure, and the outcomes of the runs are its input.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import inspect
 import json
@@ -822,6 +823,53 @@ def test_hostile_outcome_is_a_typed_refusal_or_an_issue(on, arguments):
     assert issues and all(isinstance(issue, ValidationIssue) for issue in issues)
 
 
+def test_value_plan_is_made_only_by_value_plan(on):
+    """A hand-built plan, a replaced field or a foreign seal is refused."""
+    made = plan()
+    fields = {
+        field.name: getattr(made, field.name) for field in dataclasses.fields(made)
+    }
+    forged = {
+        "by-hand": lambda: value.ValuePlan(**(fields | {"pairs": ()})),
+        "replace": lambda: dataclasses.replace(made, pairs=()),
+        "foreign-seal": lambda: value.ValuePlan(**fields, _seal=object()),
+    }
+    for name, build in forged.items():
+        with pytest.raises(SplitContentError, match="not built") as caught:
+            build()
+        typed(caught.value, CHECK_SPLIT_DECLARED_PAIR)
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        (),
+        (("gross_limit", P1, "separate_limit"),),
+        (("gross_limit", P2, "separate_limit"), ("gross_limit", P2, "separate_limit")),
+        [("gross_limit", P2, "separate_limit")],
+    ],
+)
+def test_plan_whose_pairs_are_not_the_renames_of_its_map_is_refused(on, pairs):
+    """The record binds the map by digest and lists the pairs: they agree."""
+    made = plan()
+    assert (
+        value.value_proof_issues(
+            made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
+        )
+        == []
+    )
+    object.__setattr__(made, "pairs", pairs)
+    issues = value.value_proof_issues(
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
+    )
+    assert [issue.check for issue in issues] == [CHECK_SPLIT_DECLARED_PAIR.id]
+    assert "renames other rules than its declared pairs" in str(issues[0])
+    with pytest.raises(SplitContentError, match="than its declared pairs"):
+        value.value_proof_record(
+            made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS, {}
+        )
+
+
 def test_plan_of_another_type_is_refused(on):
     with pytest.raises(SplitContentError, match="input is malformed"):
         value.value_proof_issues(
@@ -1387,6 +1435,15 @@ def test_unasserted_pair_with_the_old_formula_over_successors_needs_a_case(on):
     ],
 )
 def test_equal_text_that_may_read_another_thing_is_no_witness(on, arguments):
+    if "inputs" in arguments or "p1_inputs" in arguments:
+        # A rule of one new module is an input of another: the move map
+        # refuses it first (review round 8 of the split content, F5).
+        with pytest.raises(
+            SplitContentError, match="is declared as an input by"
+        ) as caught:
+            plan(**_unasserted_limit(**arguments))
+        typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+        return
     with pytest.raises(SplitContentError, match="has no witness") as caught:
         plan(**_unasserted_limit(**arguments))
     typed(caught.value, CHECK_SPLIT_VALUE_PROOF)
@@ -2297,9 +2354,47 @@ NO_DEFINITION_WITNESS = {
 }
 
 
+# These shapes state a name as a rule of one new module and as an input of
+# another. The move map refuses them before any witness is read (review
+# round 8 of the split content, F5), with or without an asserting case.
+RULE_AND_INPUT_ACROSS_NEW_MODULES = frozenset(
+    {
+        "name-in-a-formula-nested-under-values",
+        "name-in-a-key-under-values",
+        "name-in-a-rule-key",
+        "name-in-a-string-literal",
+        "name-in-a-version-key",
+        "name-in-full-width-letters",
+        "name-in-text-under-values",
+        "name-in-the-metadata",
+        "old-input-is-a-rule-of-another-new-module",
+        "old-rule-is-an-input-of-another-new-module",
+        "old-rule-is-an-input-of-the-new-module",
+    }
+)
+
+
+def _rule_and_input_refused(arguments):
+    for with_case in (False, True):
+        current = dict(arguments)
+        if with_case:
+            current["cases"] += f"    {T}#gross_limit: 2157\n".encode()
+        with pytest.raises(SplitContentError) as caught:
+            plan(**current)
+        typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+        assert any(
+            "is declared as an input by" in str(issue)
+            and "a split states a name as a rule or as an input" in str(issue)
+            for issue in caught.value.issues
+        )
+
+
 @pytest.mark.parametrize("name", sorted(NO_DEFINITION_WITNESS))
 def test_pair_that_no_case_asserts_needs_a_case(on, name):
-    _needs_a_case(NO_DEFINITION_WITNESS[name])
+    if name in RULE_AND_INPUT_ACROSS_NEW_MODULES:
+        _rule_and_input_refused(NO_DEFINITION_WITNESS[name])
+    else:
+        _needs_a_case(NO_DEFINITION_WITNESS[name])
 
 
 def test_there_is_one_witness_kind():

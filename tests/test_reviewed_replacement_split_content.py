@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import dataclasses
 import datetime
 import hashlib
 import inspect
@@ -41,6 +42,7 @@ A = "us/regulations/7-cfr/273/4/a.yaml"
 C6 = "us/regulations/7-cfr/273/4/c/6.yaml"
 IMPORTER = "us-ny/regulations/18-nycrr/387/9/a/2.yaml"
 IMPORTER_TEST = "us/policies/usda/snap/composition.test.yaml"
+IMPORTER_TEST_MODULE = "us/policies/usda/snap/composition.yaml"
 PROGRAM = "programs/us-az/snap/fy-2026.yaml"
 OWNER = ".axiom/encoding-manifests/us/regulations/7-cfr/273/4.json"
 SELECTOR = ReplacementSelector("us", 7, HEAD, CITATION, OLD, "codex/split")
@@ -149,6 +151,7 @@ def base_files() -> dict[str, bytes]:
         OLD_TEST: b"- name: old case\n",
         IMPORTER: IMPORTER_BASE,
         IMPORTER_TEST: TEST_BASE,
+        IMPORTER_TEST_MODULE: b"format: rulespec/v1\nrules: []\n",
         PROGRAM: PROGRAM_BASE,
         "README.md": b"readme\n",
     }
@@ -1546,17 +1549,22 @@ def renamed_map(c6: bytes = NEW_LIMITS, old: bytes = OLD_LIMITS, pairs=None):
     )
 
 
-def not_derived(old: bytes, new: dict, lost: list[str]) -> None:
+def not_derived(
+    old: bytes, new: dict, lost: list[str], first: tuple[str, str] | None = None
+) -> None:
+    """``first``: a finding that comes before the lost rules."""
     with pytest.raises(SplitContentError) as caught:
         content.derive_move_map(OLD, old, new)
     typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+    lost_message = (
+        "is stated by no new module; a split loses no rule"
+        if first
+        else "is stated by no new module, and no rename is derived; a split "
+        "loses no rule"
+    )
     assert [(issue.subject.rule, str(issue)) for issue in caught.value.issues] == [
-        (
-            name,
-            f"rule {name} of {OLD} is stated by no new module, and no rename "
-            "is derived; a split loses no rule",
-        )
-        for name in lost
+        *([first] if first else []),
+        *((name, f"rule {name} of {OLD} {lost_message}") for name in lost),
     ]
 
 
@@ -1767,11 +1775,59 @@ EQUAL_TEXT = {
 }
 
 
+RULE_AND_INPUT = (
+    "step",
+    f"rule step of {A} is declared as an input by {C6}; a split states a name "
+    "as a rule or as an input",
+)
+# In these cases the read rule is an input of another new module, which is a
+# finding of its own before the lost rule.
+INPUT_OF_ANOTHER_MODULE = {
+    "indexed-by-a-rule-that-is-an-input-now",
+    "read-rule-is-an-input-of-the-new-module",
+}
+
+
 @pytest.mark.parametrize("name", sorted(EQUAL_TEXT))
 def test_equal_text_under_another_name_is_never_a_derived_rename(on, name):
     old, new_a, new_c6 = EQUAL_TEXT[name]
     assert old.count(b"module:\n") == 1 and new_c6.count(b"- name: separate\n") == 1
-    not_derived(old, {A: new_a, C6: new_c6}, ["gross"])
+    first = RULE_AND_INPUT if name in INPUT_OF_ANOTHER_MODULE else None
+    not_derived(old, {A: new_a, C6: new_c6}, ["gross"], first)
+
+
+def test_rule_that_another_new_module_declares_as_an_input_is_refused(on):
+    """The map would send the rule to one module and the input to another."""
+    new_c6 = module(
+        CITATION + "/c/6", rules=("deeming", "extra"), inputs=("age", "citizen")
+    )
+    with pytest.raises(SplitContentError) as caught:
+        content.derive_move_map(OLD, OLD_MODULE, {A: NEW_A, C6: new_c6})
+    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+    assert [(issue.subject.module, str(issue)) for issue in caught.value.issues] == [
+        (
+            C6,
+            f"rule citizen of {A} is declared as an input by {C6}; a split "
+            "states a name as a rule or as an input",
+        )
+    ]
+
+
+def test_rule_that_its_own_module_declares_as_an_input_is_refused(on):
+    with pytest.raises(SplitContentError) as caught:
+        content.derive_move_map(
+            OLD,
+            OLD_MODULE,
+            {
+                A: module(CITATION + "/a", rules=("citizen",), inputs=("citizen",)),
+                C6: NEW_C6,
+            },
+        )
+    typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+    assert [str(issue) for issue in caught.value.issues] == [
+        f"rule citizen of {A} is declared as an input by {A}; a split states a "
+        "name as a rule or as an input"
+    ]
 
 
 def test_input_that_only_a_new_module_declares_has_its_home_in_the_map(on):
@@ -1876,6 +1932,80 @@ def test_record_names_the_successor_of_each_rule(on):
     assert "has no move map of its split" in str(content.record_issues(record)[0])
 
 
+def _record_of(mm):
+    scope = split.SplitScope(
+        replaced=OLD,
+        replaced_companion=None,
+        added=(A, C6),
+        dependents=(),
+        index_changed=False,
+    )
+    return content.split_admission_record(
+        repository=SELECTOR.repository,
+        pr=7,
+        base_commit=BASE,
+        candidate_commit=HEAD,
+        citation=CITATION,
+        scope=scope,
+        move_map=mm,
+        pins={
+            path: {"citation": CITATION + suffix, "source_sha256": "d" * 64}
+            for path, suffix in ((A, "/a"), (C6, "/c/6"))
+        },
+        digests={path: "e" * 64 for path in (A, C6, companion(A), companion(C6))},
+        base_digests={OLD: "f" * 64},
+        owners=[],
+        ignored_at_position=[],
+    )
+
+
+def test_admission_record_with_a_declared_rename_is_refused(on):
+    """A rename needs the value proof; the admission record admits none."""
+    assert _record_of(move_map())["move_map"] == move_map().record()
+    with pytest.raises(SplitContentError, match="admits no rename") as caught:
+        _record_of(renamed_map())
+    typed(caught.value, CHECK_SPLIT_RECORD)
+    assert sorted(issue.subject.rule for issue in caught.value.issues) == [
+        "limit_165",
+        "limit_165_table",
+    ]
+
+
+def test_record_whose_move_map_renames_a_rule_is_refused(on):
+    record = admit()
+    record["move_map"]["rules"]["citizen"]["name"] = "citizen_2"
+    record["move_map_sha256"] = content.move_map_sha256(record["move_map"])
+    issues = content.record_issues(record)
+    assert [str(issue) for issue in issues] == [
+        "move map renames citizen to citizen_2; a split admission record admits "
+        "no rename"
+    ]
+
+
+def test_move_map_is_built_only_by_its_derivation(on):
+    """A hand-built map, a replaced field or a foreign seal is refused."""
+    derived = move_map()
+    forged = {
+        "by-hand": lambda: content.MoveMap(
+            OLD,
+            (A, C6),
+            (("citizen", A, "citizen"), ("deeming", C6, "deeming2")),
+            (),
+        ),
+        "replace": lambda: dataclasses.replace(
+            derived, rules=(("citizen", A, "citizen"), ("deeming", C6, "deeming2"))
+        ),
+        "foreign-seal": lambda: content.MoveMap(
+            OLD, derived.modules, derived.rules, derived.inputs, _seal=object()
+        ),
+    }
+    for name, build in forged.items():
+        with pytest.raises(SplitContentError, match="not built") as caught:
+            build()
+        typed(caught.value, CHECK_SPLIT_MOVE_MAP)
+    assert derived.renames() == {}
+
+
 # --- A replaced module in the retired plural citation form -----------------------------
 
 
@@ -1888,13 +2018,74 @@ def plural(paths: list[str]) -> bytes:
     ).encode()
 
 
+C = "us/regulations/7-cfr/273/4/c.yaml"
+NEW_C = module(CITATION + "/c", rules=("deeming", "extra"), inputs=("age",))
+
+
 def test_replaced_module_in_the_plural_form_binds_its_parts(on):
-    old = plural([CITATION + "/a", CITATION + "/c/6"])
-    pins = content.source_pins(OLD, CITATION, old, {A: NEW_A, C6: NEW_C6})
+    old = plural([CITATION + "/a", CITATION + "/c"])
+    pins = content.source_pins(OLD, CITATION, old, {A: NEW_A, C: NEW_C})
     assert {path: pin["citation"] for path, pin in pins.items()} == {
         A: CITATION + "/a",
-        C6: CITATION + "/c/6",
+        C: CITATION + "/c",
     }
+
+
+def test_plural_form_of_the_real_case_binds_its_pages(on):
+    """The one plural module on main lists pages one segment below it."""
+    old_path = "us/policies/usda/snap/snap-fy2026-income-eligibility-standards.yaml"
+    citation = "us/policies/usda/snap/snap-fy2026-income-eligibility-standards"
+    prefix = split.child_prefix(old_path)
+    new = {
+        prefix + page + ".yaml": module(citation + "/" + page)
+        for page in ("page-1", "page-2")
+    }
+    old = plural([citation + "/page-1", citation + "/page-2"])
+    pins = content.source_pins(old_path, citation, old, new)
+    assert sorted(pin["citation"] for pin in pins.values()) == [
+        citation + "/page-1",
+        citation + "/page-2",
+    ]
+
+
+@pytest.mark.parametrize(
+    "citation,listed,new_paths",
+    [
+        # A part two segments below the citation.
+        (
+            CITATION,
+            [CITATION + "/a", CITATION + "/c/6"],
+            ["us/regulations/7-cfr/273/4/c/6.yaml"],
+        ),
+        # The selector names an ancestor of the parts.
+        (
+            "us/regulation/7/273",
+            ["us/regulation/7/273/4/a", "us/regulation/7/273/4/b"],
+            ["us/regulations/7-cfr/273/4/4/a.yaml"],
+        ),
+        # The selector names the country only.
+        (
+            "us",
+            ["us/regulation/7/273/4/a", "us/regulation/7/273/4/b"],
+            ["us/regulations/7-cfr/273/4/regulation/7/273/4/a.yaml"],
+        ),
+        # One segment, but not below the citation.
+        (CITATION, [CITATION + "/a", "c"], [A]),
+        # A part that is the citation with an empty or a dot segment.
+        (CITATION, [CITATION + "/a", CITATION + "/"], [A]),
+        (CITATION, [CITATION + "/a", CITATION + "/.."], [A]),
+    ],
+)
+def test_plural_part_that_is_not_one_segment_below_the_citation_is_refused(
+    on, citation, listed, new_paths
+):
+    new = {
+        path: module(content.child_citation(citation, OLD, path)) for path in new_paths
+    }
+    with pytest.raises(SplitContentError, match="one segment below it") as caught:
+        content.source_pins(OLD, citation, plural(listed), new)
+    typed(caught.value, CHECK_SPLIT_SOURCE_PIN)
+    assert caught.value.issues[0].subject.module == OLD
 
 
 @pytest.mark.parametrize(
