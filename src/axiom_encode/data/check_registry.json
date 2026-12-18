@@ -542,6 +542,18 @@
       "why": "Two signed owners of one file leave the guard to pick one record of provenance and let a stale record survive beside the current one."
     },
     {
+      "category": "guard:waiver",
+      "cause": "encoder_output",
+      "fix": "Run the migration again from the protected base so that the tool writes the ledger, or remove every ledger edit that the receipt does not compute. Submit any other waiver change in a separate reviewed change.",
+      "gate": "guard-generated",
+      "id": "guard:waiver/migration-transition",
+      "requires": "At most one introduced migration receipt with a waiver transition, one that replays against the base, and a waiver ledger equal byte for byte to the protected-base ledger with its bound operations applied.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_migration_waiver_transition_issues",
+      "title": "A migration changes the waiver ledger only as its receipt computes",
+      "why": "A metadata-only migration changes the bytes of waived files, so their ledger records must change in the same change. The ledger is waiver authority: it may change only as the receipt's bound operations compute it from the protected base, never as supplied bytes."
+    },
+    {
       "category": "importer-interface",
       "cause": "encoder_output",
       "fix": "Read the listed name again (as an input of this module) where the source text uses it.",
@@ -1718,6 +1730,30 @@
       "why": "A split deletes the replaced module, so its waiver entry would name a file that is gone. Retiring removes a waiver. A landing must never add one or carry one over to a new module."
     },
     {
+      "category": "migrate:waiver-transition",
+      "cause": "encoder_output",
+      "fix": "Name the importer in the plan with retire or reduce when its outcome only loses findings. When its findings change text or it gains a finding, take the cause out of the plan or land the change that removes it first; the plan cannot carry that importer.",
+      "gate": "manifest",
+      "id": "migrate:waiver-transition/importer-outcome",
+      "requires": "On the installed tree, every waived module that the migration does not change and that reaches a changed file through its imports either fails with exactly the fingerprint of its record in the computed ledger, or passes and has no record there. The plan may change such a record only by retire or by reduce to a sub-multiset of the waived findings.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_retired_source_metadata_waiver_measurement_issues",
+      "title": "A waived importer of a migrated file keeps, reduces or ends its waiver",
+      "why": "A migrated import can change what an unchanged importer reports. A finding with another text, or a finding that the load failure hid, is a failure that the waiver's owner did not approve; a transition may never add or widen a waiver."
+    },
+    {
+      "category": "migrate:waiver-transition",
+      "cause": "encoder_output",
+      "fix": "Correct the plan's operation for the file: retire a waiver of a file that now passes, and state the observed fingerprint for a file that still fails. A file that gains a failure does not belong in the plan.",
+      "gate": "manifest",
+      "id": "migrate:waiver-transition/measurement",
+      "requires": "On the installed tree, every migrated file with an active waiver fails with exactly that record's fingerprint, and every other migrated file passes.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_retired_source_metadata_waiver_measurement_issues",
+      "title": "Each migrated file measures as the computed ledger records it",
+      "why": "The lane keeps a transaction with a waiver transition only when the measured tree agrees with the ledger it installs; otherwise the waiver audit fails on the migrated tree, or a waiver covers a failure its owner did not approve."
+    },
+    {
       "category": "producer-guidance:manifest-binding",
       "cause": "encoder_output",
       "fix": "Inspect the cited manifest and guidance context; regenerate against the reviewed immutable producer and authenticated source after correcting the mismatch.",
@@ -2065,6 +2101,18 @@
       "site": "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues",
       "title": "A waiver ledger change has no verified corpus release move",
       "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:migration-transition",
+      "cause": "encoder_output",
+      "fix": "Run the migration again from the protected base so that the tool writes the ledger, or remove every ledger edit that the receipt does not compute. Submit any other waiver change in a separate reviewed change.",
+      "gate": "ci",
+      "id": "validation-waivers:migration-transition/ledger",
+      "requires": "At most one changed migration receipt with a waiver transition, whose operations name only files it migrates in this change, and a head ledger equal byte for byte to the protected-base ledger with those operations applied.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_audit_migration_waiver_transition_issues",
+      "title": "The audited ledger is the one a changed migration receipt computes",
+      "why": "A metadata-only migration changes the bytes of waived files, so their ledger records must change in the same change. The ledger is waiver authority: it may change only as the receipt's bound operations compute it from the protected base, never as supplied bytes."
     },
     {
       "category": "validation-waivers:verifier-restate",
