@@ -433,7 +433,7 @@ kind of entry is run with the pinned composer in
 | `a.test.yaml`, `a.test.yml` | skips it | not a composer file |
 | A YAML file that is not UTF-8 | fails for every program | the load predicate refuses it |
 | A symbolic link (to a file, to nothing, a directory loop) | follows or fails | full audit: a link is never classified |
-| A YAML file over 1 MiB | reads it | selects every composition (the load of a very large file is not proven) |
+| A YAML file over 16 MiB | reads it | selects every composition (the load is proven with the pinned composer up to that size only) |
 | A name that is not UTF-8 | reads it | full audit: the path is not classified (run on Linux only; macOS cannot hold the name) |
 
 Argued, not run: a file that the job cannot read (Git stores no read
