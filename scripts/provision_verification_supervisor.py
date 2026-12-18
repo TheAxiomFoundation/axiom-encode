@@ -613,6 +613,31 @@ def _resolve_trusted_git(raw_git: Path) -> Path:
     return resolved
 
 
+# The global options of every Git read of the guard's corpus attestation
+# carry (cli._CARRY_GIT_CONFIG). The wrapper accepts exactly this prefix,
+# followed by core.worktree set to the checkout, for the carry's own reads.
+_CARRY_GIT_CONFIG = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.checkStat=default",
+    "-c",
+    "core.trustctime=true",
+    "-c",
+    "core.ignoreStat=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+
+
 def _install_trusted_git_wrapper(
     tool_directory: Path, interpreter: Path, trusted_git: Path
 ) -> Path:
@@ -797,13 +822,37 @@ def snapshot_clone(options):
         "    if len(args) < 3:\n"
         "        refuse('trusted git wrapper requires a command after -C')\n"
         "    cursor = 2\n"
+        "# The guard's corpus attestation carry reads with settings of its own:\n"
+        "# exactly these global options, then core.worktree set to the checkout\n"
+        "# given to -C. Only that prefix is accepted, and only with the carry's\n"
+        "# own read shapes (carry_options below).\n"
+        f"CARRY_CONFIG = {list(_CARRY_GIT_CONFIG)!r}\n"
+        "carry = False\n"
+        "if cursor == 2 and args[2:2 + len(CARRY_CONFIG)] == CARRY_CONFIG:\n"
+        "    repository = args[1]\n"
+        "    worktree = args[2 + len(CARRY_CONFIG):4 + len(CARRY_CONFIG)]\n"
+        "    if (\n"
+        "        worktree != ['-c', 'core.worktree=' + repository]\n"
+        "        or not os.path.isabs(repository)\n"
+        "        or os.path.normpath(repository) != repository\n"
+        "        or os.path.realpath(repository) != repository\n"
+        "    ):\n"
+        "        refuse('trusted git wrapper refused the carry settings')\n"
+        "    carry = True\n"
+        "    cursor += len(CARRY_CONFIG) + 2\n"
+        "carry_commands = {\n"
+        "    'cat-file', 'config', 'diff-tree', 'ls-files', 'ls-tree',\n"
+        "    'rev-parse', 'status',\n"
+        "}\n"
         "allowed = {\n"
         "    'add', 'cat-file', 'diff', 'for-each-ref', 'grep', 'log',\n"
         "    'ls-files', 'ls-tree', 'merge-base',\n"
         "    'remote', 'rev-list', 'rev-parse', 'show', 'show-ref', 'status',\n"
         "    'symbolic-ref', 'clone',\n"
         "}\n"
-        "if cursor >= len(args) or args[cursor] not in allowed:\n"
+        "if cursor >= len(args) or args[cursor] not in (\n"
+        "    carry_commands if carry else allowed\n"
+        "):\n"
         "    selected = args[cursor] if cursor < len(args) else '<missing>'\n"
         "    refuse(f'trusted git wrapper refused command: {selected}')\n"
         "command = args[cursor]\n"
@@ -823,7 +872,54 @@ def snapshot_clone(options):
         "        and not any(character in value for character in '*?[\\\\')\n"
         "        and all(part not in {'', '.', '..'} for part in value.split('/'))\n"
         "    )\n"
+        "def carry_options():\n"
+        "    full = r'[0-9a-f]{40}'\n"
+        "    if command == 'ls-tree':\n"
+        "        if len(options) == 6:\n"
+        "            return (\n"
+        "                options[:3] == ['-z', '-l', '--full-tree']\n"
+        "                and re.fullmatch(full, options[3]) is not None\n"
+        "                and options[4] == '--'\n"
+        "                and safe_path(options[5])\n"
+        "            )\n"
+        "        return (\n"
+        "            len(options) == 5\n"
+        "            and options[:2] == ['-z', '--full-tree']\n"
+        "            and re.fullmatch(full, options[2]) is not None\n"
+        "            and options[3] == '--'\n"
+        "            and options[4].endswith('/')\n"
+        "            and safe_path(options[4][:-1])\n"
+        "        )\n"
+        "    if command == 'cat-file':\n"
+        "        return (\n"
+        "            len(options) == 2\n"
+        "            and options[0] == 'blob'\n"
+        "            and re.fullmatch(full, options[1]) is not None\n"
+        "        )\n"
+        "    if command == 'diff-tree':\n"
+        "        return (\n"
+        "            len(options) == 8\n"
+        "            and options[:6] == [\n"
+        "                '-r', '-z', '--raw', '--no-renames', '--no-ext-diff',\n"
+        "                '--ignore-submodules=none',\n"
+        "            ]\n"
+        "            and all(re.fullmatch(full, value) is not None for value in options[6:])\n"
+        "        )\n"
+        "    if command == 'status':\n"
+        "        return options == [\n"
+        "            '--porcelain=v1', '-z', '--ignore-submodules=none',\n"
+        "            '--untracked-files=all',\n"
+        "        ]\n"
+        "    if command == 'ls-files':\n"
+        "        return options in (['-v', '-z'], ['--others', '-z', '--', '.'])\n"
+        "    if command == 'config':\n"
+        "        return options == ['--bool', '--default', 'false', 'core.sparseCheckout']\n"
+        "    if command == 'rev-parse':\n"
+        "        return options in (['--show-toplevel'], ['--verify', 'HEAD^{commit}'])\n"
+        "    return False\n"
         "def allowed_options():\n"
+        "    if carry:\n"
+        "        return carry_options()\n"
         "    if command == 'add':\n"
         "        repository = args[1] if args[:1] == ['-C'] else ''\n"
         "        return (\n"
