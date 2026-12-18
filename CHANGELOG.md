@@ -1,3 +1,8 @@
+## 0.2.2457
+
+- Read a year label with its own initialism as a period label (#2610)
+- Migrate plural citation lists with the decided shape (plan schema v3) (#2594)
+
 ## 0.2.2456
 
 - Read a person noun qualified by the unit as no unit subject (#2621)
