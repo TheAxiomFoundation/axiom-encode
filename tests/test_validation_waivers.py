@@ -713,6 +713,44 @@ def test_verifier_restate_refuses_any_other_activation(
     assert issues[0].subject.module == PATH
 
 
+def test_verifier_restate_activation_does_not_cover_other_metadata_changes():
+    from axiom_encode.validation_waivers import verifier_restate_transition_issues
+
+    base = _set(
+        _entry(PATH, pending=_metadata("p")),
+        _entry(OTHER_PATH, active=_metadata("a")),
+    )
+    for changed in (
+        _metadata("a", owner="@other"),
+        _metadata(
+            "a", issue="https://github.com/TheAxiomFoundation/rulespec-us/issues/1"
+        ),
+        _metadata("a", expires="2026-09-01"),
+    ):
+        head = _set(
+            _entry(PATH, active=_metadata("p")),
+            _entry(OTHER_PATH, active=changed),
+        )
+        issues = verifier_restate_transition_issues(base, head, today=TODAY)
+        assert [issue.subject.module for issue in issues] == [OTHER_PATH], issues
+        assert issues[0].check == "validation-waivers:verifier-restate/metadata-changed"
+
+
+def test_verifier_restate_refuses_an_approval_that_expired_after_it_landed():
+    from axiom_encode.validation_waivers import verifier_restate_transition_issues
+
+    # Valid on the day it landed, expired on the day of the switch.
+    approval = _metadata("p", expires=(TODAY + timedelta(days=1)).isoformat())
+    base = _set(_entry(PATH, pending=approval))
+    head = _set(_entry(PATH, active=approval))
+    assert verifier_restate_transition_issues(base, head, today=TODAY) == ()
+    for later in (TODAY + timedelta(days=1), TODAY + timedelta(days=30)):
+        issues = verifier_restate_transition_issues(base, head, today=later)
+        assert [issue.check for issue in issues] == [
+            "validation-waivers:verifier-restate/expired-approval"
+        ]
+
+
 def test_a_ledger_with_two_records_for_one_path_does_not_load(tmp_path):
     root = tmp_path / "rulespec-us"
     (root / "us/statutes/26").mkdir(parents=True)

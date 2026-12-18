@@ -1170,7 +1170,8 @@ def test_verifier_restate_activation_requires_the_observed_finding_set(
             == 1
         )
         assert "failure fingerprint drifted" in capsys.readouterr().out
-    # The module passes under the running verifier: nothing to waive.
+    # The module passes under the running verifier (an empty finding set):
+    # nothing to waive, so the activation is refused, not taken.
     assert (
         _activation_audit(
             tmp_path / "passes",
@@ -1180,7 +1181,7 @@ def test_verifier_restate_activation_requires_the_observed_finding_set(
         )
         == 1
     )
-    capsys.readouterr()
+    assert "stale; module now passes" in capsys.readouterr().out
     # Outside a verifier switch the activation is an ordinary consumption,
     # and a module that passes is still refused.
     assert (
