@@ -756,6 +756,17 @@ def test_value_plan_is_made_only_by_value_plan(on):
         typed(caught.value, CHECK_SPLIT_DECLARED_PAIR)
 
 
+def test_value_plan_mappings_are_read_only_and_it_has_no_subclass(on):
+    made = plan()
+    for name in ("companions", "cases", "witnesses", "sources"):
+        with pytest.raises(TypeError):
+            getattr(made, name)["x"] = ()
+    with pytest.raises(TypeError, match="sealed"):
+
+        class Unsealed(value.ValuePlan):  # noqa: F841
+            pass
+
+
 @pytest.mark.parametrize(
     "pairs",
     [
