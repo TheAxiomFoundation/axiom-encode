@@ -571,6 +571,29 @@ jobs:
             'retired_apply_sha256=' \
             'retired_apply_roots=' >> "$GITHUB_OUTPUT"
 
+      # Repository tokens. The variable AXIOM_SIGNING_APP_CLIENT_ID in the
+      # production-signing environment is the switch:
+      # - Not set: every repository step uses the expression it used before
+      #   (AXIOM_REPO_TOKEN, with GITHUB_TOKEN where it had that fallback),
+      #   and every "Create App token" step is skipped.
+      # - Set: each repository step uses only the token that the "Create App
+      #   token" step just before it minted from the signing App's private key
+      #   (secret AXIOM_SIGNING_APP_KEY), limited to that step's repository and
+      #   permissions. The App has its own REST budget, apart from any person.
+      #   No expression falls back to AXIOM_REPO_TOKEN: if a mint fails the
+      #   job fails, and an empty mint output gives an empty token.
+      # tests/test_signing_app_token.py pins both paths.
+      - name: Create App token for checkout canonical RuleSpec country
+        id: app_token_rulespec_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Checkout canonical RuleSpec country
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -578,8 +601,19 @@ jobs:
           ref: ${{ inputs.rulespec_ref }}
           path: rulespec-${{ inputs.country }}
           fetch-depth: 0
-          token: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_rulespec_checkout.outputs.token) || '' }}
           persist-credentials: false
+
+      - name: Create App token for checkout axiom-corpus
+        id: app_token_corpus_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-contents: read
 
       - name: Checkout axiom-corpus
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -588,8 +622,19 @@ jobs:
           ref: ${{ inputs.corpus_ref }}
           path: axiom-corpus
           fetch-depth: 0
-          token: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_corpus_checkout.outputs.token) || '' }}
           persist-credentials: false
+
+      - name: Create App token for checkout axiom-rules-engine
+        id: app_token_rules_engine_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-rules-engine
+          permission-contents: read
 
       - name: Checkout axiom-rules-engine
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -598,7 +643,7 @@ jobs:
           ref: ${{ inputs.rules_engine_ref }}
           path: axiom-rules-engine
           fetch-depth: 0
-          token: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_rules_engine_checkout.outputs.token) || '' }}
           persist-credentials: false
 
       - name: Install uv
@@ -765,10 +810,21 @@ jobs:
           )"
           echo "ref=$compose_ref" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for checkout RuleSpec-pinned axiom-compose
+        id: app_token_compose_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.axiom_compose_request.outputs.ref != '') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-compose
+          permission-contents: read
+
       - name: Checkout RuleSpec-pinned axiom-compose
         id: axiom_compose
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_compose_checkout.outputs.token) || '' }}
           COMPOSE_REF: ${{ steps.axiom_compose_request.outputs.ref }}
         run: |
           set -euo pipefail
@@ -857,6 +913,17 @@ jobs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "ref=$program_engine_ref" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for fetch RuleSpec-pinned program engine
+        id: app_token_program_engine_fetch
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.program_engine_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-rules-engine
+          permission-contents: read
+
       # Two steps: only the network part holds the repository token. The
       # ancestor and clean-tree checks need the exit status of git, which the
       # restricted grammar of token steps cannot read
@@ -865,7 +932,7 @@ jobs:
         id: program_engine_fetch
         if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_program_engine_fetch.outputs.token) || '' }}
         run: |
           set -euo pipefail
           gh repo clone TheAxiomFoundation/axiom-rules-engine axiom-program-rules-engine \
@@ -1688,10 +1755,21 @@ jobs:
             exit 1
           fi
 
+      - name: Create App token for download corpus export metadata
+        id: app_token_corpus_export_metadata
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.corpus_artifact_transport.outputs.run_id != '') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download corpus export metadata
         if: steps.corpus_artifact_transport.outputs.run_id != ''
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_corpus_export_metadata.outputs.token) || '' }}
           EXPORT_RUN: ${{ steps.corpus_artifact_transport.outputs.run_id }}
         run: |
           set -euo pipefail
@@ -1728,13 +1806,24 @@ jobs:
             --artifact-metadata "$RUNNER_TEMP/corpus-export-artifacts.json")"
           echo "artifact_id=$artifact_id" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for download authenticated corpus export archive
+        id: app_token_corpus_export_archive
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.corpus_artifact_transport.outputs.run_id != '') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download authenticated corpus export archive
         if: steps.corpus_artifact_transport.outputs.run_id != ''
         # Metadata is authenticated and <=17 MiB before transfer. The gh transfer
         # uses GitHub's immutable artifact size and job timeout, then the no-token
         # helper independently bounds reads and verifies exact length and digest.
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_corpus_export_archive.outputs.token) || '' }}
           ARTIFACT_ID: ${{ steps.corpus_export_archive.outputs.artifact_id }}
         run: |
           set -euo pipefail
@@ -1832,9 +1921,20 @@ jobs:
           jq -R -s 'split("\n") | map(select(length > 0))' \
             "$RUNNER_TEMP/corpus-provision-run-ids.txt" > "$RUNNER_TEMP/corpus-provision-run-ids.json"
 
+      - name: Create App token for download authenticated provision export metadata
+        id: app_token_provision_export_metadata
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download authenticated provision export metadata
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_provision_export_metadata.outputs.token) || '' }}
         run: |
           set -euo pipefail
           export_run_0="$(jq -r '.[0] // empty' "$RUNNER_TEMP/corpus-provision-run-ids.json")"
@@ -1912,9 +2012,20 @@ jobs:
           jq -R -s 'split("\n") | map(select(length > 0))' \
             "$RUNNER_TEMP/corpus-provision-artifact-ids.txt" > "$RUNNER_TEMP/corpus-provision-artifact-ids.json"
 
+      - name: Create App token for download authenticated provision export archives
+        id: app_token_provision_export_archives
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download authenticated provision export archives
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_provision_export_archives.outputs.token) || '' }}
         run: |
           set -euo pipefail
           artifact_id_0="$(jq -r '.[0] // empty' "$RUNNER_TEMP/corpus-provision-artifact-ids.json")"
@@ -5817,6 +5928,17 @@ jobs:
               commit -m "Add signed encoding manifest for ${CITATION}"
           fi
 
+      - name: Create App token for verify reviewed lane pull request base
+        id: app_token_verify_lane_base
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Recheck live reviewed PR authorization before publication
         id: recheck_live_reviewed_pr_authorization
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' && steps.reviewed_pr_admission.outputs.enabled == 'true' }}
@@ -5829,7 +5951,7 @@ jobs:
         id: verify_reviewed_lane_pull_request_base
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_verify_lane_base.outputs.token) || '' }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -5930,12 +6052,24 @@ jobs:
             echo "promotion_unit_count=$promotion_unit_count"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for push lane branch and open draft pull request
+        id: app_token_publish_lane
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Push lane branch and open draft pull request
         id: publish_lane_pull_request
         if: ${{ !cancelled() && steps.verify_reviewed_lane_pull_request_base.outcome != 'skipped' && inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' }}
         env:
           PRIOR_STATUS: ${{ job.status }}
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_publish_lane.outputs.token) || '' }}
           COUNTRY: ${{ inputs.country }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
@@ -6072,11 +6206,22 @@ jobs:
           "${workflow_python[@]}" "$helper" verify-committed \
             --repo "$RULESPEC_CHECKOUT" --request "$request" --inventory "$inventory"
 
+      - name: Create App token for check retired source metadata publication token
+        id: app_token_check_retired_publication
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Check retired source metadata publication token
         id: check_retired_source_metadata_publication_token
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_check_retired_publication.outputs.token) || '' }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN"
@@ -6096,10 +6241,21 @@ jobs:
             --repo "$RULESPEC_CHECKOUT" --inventory "$inventory" \
             --request "$RUNNER_TEMP/retired-source-metadata-plan.json"
 
+      - name: Create App token for verify retired source metadata pull request base
+        id: app_token_verify_retired_base
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Verify retired source metadata pull request base
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_verify_retired_base.outputs.token) || '' }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -6125,12 +6281,24 @@ jobs:
             "$COUNTRY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for push retired source metadata migration branch and open draft pull request
+        id: app_token_publish_retired
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Push retired source metadata migration branch and open draft pull request
         id: publish_retired_source_metadata_pull_request
         if: ${{ !cancelled() && steps.check_retired_source_metadata_publication_token.outcome != 'skipped' && inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true' }}
         env:
           PRIOR_STATUS: ${{ job.status }}
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_publish_retired.outputs.token) || '' }}
           COUNTRY: ${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}

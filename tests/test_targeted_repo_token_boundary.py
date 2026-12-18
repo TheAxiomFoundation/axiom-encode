@@ -178,11 +178,18 @@ def _steps() -> list[dict]:
     return workflow["jobs"]["encode"]["steps"]
 
 
+def _holds_repository_token(value: str) -> bool:
+    """The personal token, or a token minted by the signing App's steps."""
+    return "AXIOM_REPO_TOKEN" in value.upper() or (
+        re.search(r"steps\.app_token_[a-z_]+\.outputs\.token", value) is not None
+    )
+
+
 def test_repo_token_steps_never_invoke_python_helpers() -> None:
     observed = set()
     for step in _steps():
         if not any(
-            "AXIOM_REPO_TOKEN" in str(value).upper()
+            _holds_repository_token(str(value))
             for value in step.get("env", {}).values()
         ):
             continue
@@ -216,6 +223,22 @@ def test_repo_token_detection_is_case_insensitive(
     with pytest.raises(
         AssertionError,
         match="Regression publication: command is not allowed with the repository token",
+    ):
+        test_repo_token_steps_never_invoke_python_helpers()
+
+
+def test_app_minted_token_steps_get_the_same_command_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    step = {
+        "name": "Regression App publication",
+        "env": {"GH_TOKEN": "${{ steps.app_token_publish_lane.outputs.token }}"},
+        "run": "python -c pass",
+    }
+    monkeypatch.setattr(f"{__name__}._steps", lambda: [step])
+    with pytest.raises(
+        AssertionError,
+        match="Regression App publication: command is not allowed with the repository token",
     ):
         test_repo_token_steps_never_invoke_python_helpers()
 
