@@ -582,3 +582,75 @@ def test_the_scan_refuses_a_checkout_not_named_like_the_country_repo(tmp_path):
     completed, _ = _run_scan(tmp_path, "head", tmp_path / "head" / "src", plan, other)
     assert completed.returncode != 0
     assert "rulespec-<country>" in completed.stderr
+
+
+# --- review round 3 ---------------------------------------------------------
+
+
+def test_an_overrun_swallowed_by_a_broad_handler_is_not_measured(tmp_path):
+    slow = (
+        "def find_scope_issues(content):\n"
+        "    import time\n"
+        "    try:\n"
+        "        time.sleep(2)\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    return []\n\n\n"
+        "def _unused(content):\n"
+    )
+    edits = {PIPE: ("def find_scope_issues(content):\n", slow)}
+    root = _rulespec(tmp_path)
+    base = _package(tmp_path, "base", edits)
+    _package(tmp_path, "head", edits)
+    plan = drift.select(base, base)
+    plan.update(
+        measurable_checks=["find_scope_issues"],
+        head_measurable={"find_scope_issues": {"args": ["content"], "kwargs": []}},
+    )
+    script = tmp_path / "drift_fast.py"
+    script.write_text(
+        SCRIPT.read_text().replace("CHECK_SECONDS = 20", "CHECK_SECONDS = 1")
+    )
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan))
+    out = tmp_path / "head.jsonl"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(script),
+            "scan",
+            "--side",
+            "head",
+            "--src",
+            str(tmp_path / "head" / "src"),
+            "--root",
+            str(root),
+            "--plan",
+            str(plan_path),
+            "--out",
+            str(out),
+            "--workers",
+            "1",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    rows = [json.loads(line) for line in out.read_text().splitlines()[1:]]
+    assert len(rows) == 3
+    assert all(r["issues"][0].startswith(drift.UNMEASURED_MARK) for r in rows)
+
+
+def test_a_check_moved_behind_a_helper_is_not_scanned_one_sided(tmp_path):
+    plan = _select(
+        tmp_path,
+        {
+            PIPE: (
+                "issues.extend(find_scope_issues(content))",
+                "issues.extend(self._source_issues(find_scope_issues(content)))",
+            )
+        },
+    )
+    assert "find_scope_issues" not in plan["measurable_checks"]
+    assert "find_scope_issues" in plan["unmeasured_checks"]

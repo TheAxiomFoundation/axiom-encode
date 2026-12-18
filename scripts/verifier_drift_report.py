@@ -396,16 +396,18 @@ def changed_nodes(base: Mapping[str, _Node], head: Mapping[str, _Node]) -> set[s
     return changed
 
 
-_MODULE_INDEX: dict[int, dict[str, list[str]]] = {}
+_MODULE_INDEX: dict[int, tuple[Mapping[str, _Node], dict[str, list[str]]]] = {}
 
 
 def _nodes_by_module(graph: Mapping[str, _Node]) -> dict[str, list[str]]:
-    index = _MODULE_INDEX.get(id(graph))
-    if index is None:
-        index = {}
-        for key in graph:
-            index.setdefault(key.partition(":")[0], []).append(key)
-        _MODULE_INDEX[id(graph)] = index
+    cached = _MODULE_INDEX.get(id(graph))
+    if cached is not None and cached[0] is graph:
+        return cached[1]
+    index: dict[str, list[str]] = {}
+    for key in graph:
+        index.setdefault(key.partition(":")[0], []).append(key)
+    # The graph is kept with its index, so a reused id never meets a stale one.
+    _MODULE_INDEX[id(graph)] = (graph, index)
     return index
 
 
@@ -583,11 +585,10 @@ def select(base_root: Path, head_root: Path) -> dict[str, Any]:
             # a full validate sets up: the scan cannot run it faithfully.
             if closure & changed or one_sided:
                 unmeasured_checks.add(name)
-        elif one_sided and (
-            name in base_entries["unmeasurable"] or name in head_entries["unmeasurable"]
-        ):
-            # Measurable on one side only (its arguments changed): scanning
-            # one side would report every finding as gained or lost.
+        elif one_sided and all(_entry_node(name) in graph for graph in graphs):
+            # Measurable on one side only while the function exists on both
+            # (its arguments changed, or CI now calls it another way):
+            # scanning one side would report every finding as gained or lost.
             unmeasured_checks.add(name)
         elif closure & changed or one_sided:
             measurable_set.add(name)
@@ -719,21 +720,27 @@ def _scan_one(rel: str) -> list[dict[str, Any]]:
         args = [values[a] for a in signature["args"]]
         kwargs = {k: values[k] for k in signature["kwargs"]}
         typed: list[str] = []
+        started = time.monotonic()
         signal.alarm(CHECK_SECONDS)
         try:
             raw = list(function(*args, **kwargs))
             if partition is not None:
                 raw = list(partition(raw)[0])
+            signal.alarm(0)
             issues = [str(issue) for issue in raw]
             typed = [str(getattr(issue, "check", "") or "") for issue in raw]
         except _Overrun:
-            issues = [f"{UNMEASURED_MARK} exceeded {CHECK_SECONDS} s>"]
+            issues = []
         except Exception as exc:
+            signal.alarm(0)
             issues = [
                 f"{UNMEASURED_MARK} raised {type(exc).__name__}: {str(exc)[:200]}>"
             ]
         finally:
             signal.alarm(0)
+        # Also by the clock: a check may swallow the alarm in a broad handler.
+        if time.monotonic() - started >= CHECK_SECONDS:
+            issues, typed = [f"{UNMEASURED_MARK} exceeded {CHECK_SECONDS} s>"], []
         if issues:
             row = {
                 "file": rel,
@@ -746,8 +753,8 @@ def _scan_one(rel: str) -> list[dict[str, Any]]:
     return rows
 
 
-class _Overrun(Exception):
-    pass
+class _Overrun(BaseException):
+    """Not an ``Exception``, so a check's ``except Exception`` cannot catch it."""
 
 
 def _on_alarm(_signum, _frame):
@@ -895,6 +902,14 @@ def _one_line(text: str) -> str:
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 1] + "…"
 
 
+def _measured(checks: Mapping[str, list[str]]) -> dict[str, list[str]]:
+    kept = {
+        check: [t for t in issues if not t.startswith(UNMEASURED_MARK)]
+        for check, issues in checks.items()
+    }
+    return {check: issues for check, issues in kept.items() if issues}
+
+
 def _waiver_state(
     rel: str, waivers: Mapping[str, str], pending: Mapping[str, str]
 ) -> str:
@@ -931,8 +946,10 @@ def compare(
     moved: list[dict[str, Any]] = []
     changed_files = 0
     for rel in sorted(set(base) | set(head)):
-        before = base.get(rel, {})
-        after = head.get(rel, {})
+        # A pair that was not measured is listed under "Not measured" only;
+        # its marker text is no finding.
+        before = _measured(base.get(rel, {}))
+        after = _measured(head.get(rel, {}))
         if before == after:
             continue
         changed_files += 1
