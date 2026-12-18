@@ -182,6 +182,15 @@ KEPT = [
         [1.0, 2.0, 3.0],
         id="number-agrees-with-the-first-noun",
     ),
+    # Review round 2: a continued run in which every number counts the same
+    # plural word.
+    pytest.param(
+        "2. Violations end the benefit for three months. 3. Violations end it "
+        "for one year. 4. Violations end it for good.",
+        PAGE,
+        [3.0, 4.0],
+        id="continued-run-that-counts-one-plural-word",
+    ),
     # Review round 1: a continued run must open with the first `N.` token of
     # the page, whether or not that token is a label.
     pytest.param(
