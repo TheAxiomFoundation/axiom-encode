@@ -679,9 +679,11 @@ _VERSION_PATTERNS = {
 _REGULAR_FILE = "100644"
 
 
-def _raw_diff(repo: Path, old: str, new: str) -> list[tuple[str, str, str, str, str]]:
-    """``(old mode, new mode, old blob, new blob, status)`` per changed path, as
-    ``(..., path)``: every path, no rename pairing, no hidden submodule."""
+def _raw_diff(
+    repo: Path, old: str, new: str
+) -> list[tuple[str, str, str, str, str, str]]:
+    """``(old mode, new mode, old blob, new blob, status, path)`` per changed
+    path: every path, no rename pairing, no hidden submodule."""
     out = _git(
         repo,
         "diff",
