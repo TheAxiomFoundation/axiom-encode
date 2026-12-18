@@ -12,10 +12,12 @@ from __future__ import annotations
 import hashlib
 import locale
 import os
+import re
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import yaml
 
@@ -257,6 +259,18 @@ COMPOSER_FILE_BYTES_LIMIT = 16 * 1024 * 1024
 # selected. Real corpus files nest less than 20 levels.
 COMPOSER_DEPTH_LIMIT = 64
 
+# The composer's corpus index walks the formulas of every rule of every file,
+# and its cost grows with the product of a file's formula identifiers and its
+# unique identifiers (list membership). A file that loads can still take the
+# composer past its 300 s timeout, which fails every composition. The scope
+# estimates that work from above, over all changed composer files of one
+# change set; over this bound every composition is selected. Measured with the
+# pinned composer: about 1.5 to 3.5 ns for each unit; the largest real file
+# needs about 190,000 units.
+COMPOSER_INDEX_WORK_LIMIT = 200_000_000
+# The composer's identifier pattern (`IDENT_RE`).
+_COMPOSER_IDENTIFIER = re.compile(r"\b([a-z][a-z0-9_]*)\b")
+
 
 def composer_reads(path: str) -> bool:
     """Tell whether the composer's corpus load reads a file with this path.
@@ -274,7 +288,13 @@ def composer_reads(path: str) -> bool:
 
 
 def composer_loads(raw: bytes) -> bool:
-    """Tell whether the composer's corpus load accepts these file bytes.
+    """Tell whether the composer's corpus load accepts these file bytes."""
+
+    return _composer_payload(raw) is not None
+
+
+def _composer_payload(raw: bytes) -> dict | None:
+    """Return the payload when the composer's corpus load accepts the bytes.
 
     The composer loads every ``*.yaml`` and ``*.yml`` file of the checkout
     before it composes any program, and one file it refuses fails every
@@ -282,43 +302,84 @@ def composer_loads(raw: bytes) -> bool:
     mapping, whose ``imports`` is not a list, or that has an import that is
     not ``<prefix>:<path>``. This mirrors that load and is stricter where the
     two could differ: any error, and an import that is not a string, is a
-    refusal. A file that this accepts, the composer loads without an error.
+    refusal. A file that this accepts, the composer loads without an error;
+    the time it takes is bounded separately (``composer_index_work``).
 
     The composer reads with the locale's encoding and this reads UTF-8. Bytes
     that are not UTF-8 are a refusal. So are bytes that are not ASCII when
     the locale is not UTF-8: the composer then reads another text. A file
     that nests over ``COMPOSER_DEPTH_LIMIT`` levels is a refusal too: the two
-    parses run at different call depths.
+    parses run at different call depths. So is a file with an anchor or an
+    alias: an alias repeats a value without its bytes, so neither the size
+    nor the composer's work is bounded by the file.
     """
 
     if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
-        return False
+        return None
     try:
         text = raw.decode("utf-8")
         depth = 0
         # PyYAML produces the event stream without recursion.
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+                return None
             if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
                 depth += 1
                 if depth > COMPOSER_DEPTH_LIMIT:
-                    return False
+                    return None
             elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
                 depth -= 1
         payload = yaml.safe_load(text) or {}
     except Exception:  # noqa: BLE001 - every load failure is a refusal
-        return False
+        return None
     if not isinstance(payload, dict):
-        return False
+        return None
     imports = payload.get("imports") or ()
     if not isinstance(imports, (list, tuple)):
-        return False
+        return None
     for item in imports:
         if not isinstance(item, str):
-            return False
+            return None
         prefix, separator, path = item.strip().partition(":")
         if not separator or not prefix or not path.strip().strip("/"):
-            return False
-    return True
+            return None
+    return payload
+
+
+def composer_index_work(payload: Mapping[str, Any]) -> int:
+    """Return an upper bound of the composer's index work for one file.
+
+    For each rule with a name, the composer collects the unique identifiers
+    of its formulas (each identifier occurrence is checked against the rule's
+    list) and adds each to the file's list (checked against that list). The
+    bound counts every match of the composer's identifier pattern, builtin
+    names included, and any string formula of any version.
+    """
+
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return 0
+    work = 0
+    file_identifiers: set[str] = set()
+    for rule in rules:
+        if not isinstance(rule, Mapping):
+            continue
+        versions = rule.get("versions")
+        if not isinstance(versions, list):
+            continue
+        identifiers: set[str] = set()
+        occurrences = 0
+        for version in versions:
+            if not isinstance(version, Mapping):
+                continue
+            formula = version.get("formula")
+            if isinstance(formula, str):
+                found = _COMPOSER_IDENTIFIER.findall(formula)
+                occurrences += len(found)
+                identifiers.update(found)
+        file_identifiers.update(identifiers)
+        work += (occurrences + len(file_identifiers)) * max(len(identifiers), 1)
+    return work + len(file_identifiers)
 
 
 _YAML_NAME_ENDINGS = (".yaml", ".yml")
@@ -1230,6 +1291,10 @@ def select_validation_waiver_scope(
     # Changed YAML files that can change whether the composer's corpus load
     # succeeds, with the reason. That load is shared by every program.
     composer_load_changes: dict[str, str] = {}
+    # Over one change set: the composer loads and indexes all changed files in
+    # one run, so the bounds hold for their sum.
+    composer_bytes = 0
+    composer_work = 0
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
         if any(
@@ -1307,6 +1372,14 @@ def select_validation_waiver_scope(
             if composer_reads(changed):
                 # The composer loads this file itself, whatever its class.
                 head_bytes = (root / changed).read_bytes()
+                composer_bytes += len(head_bytes)
+                head_payload = (
+                    _composer_payload(head_bytes)
+                    if len(head_bytes) <= COMPOSER_FILE_BYTES_LIMIT
+                    else None
+                )
+                if head_payload is not None:
+                    composer_work += composer_index_work(head_payload)
                 if len(head_bytes) > COMPOSER_FILE_BYTES_LIMIT:
                     # The load of a very large file is not proven to end as
                     # the load of its earlier version did.
@@ -1314,9 +1387,19 @@ def select_validation_waiver_scope(
                         "composer loads a changed file over "
                         f"{COMPOSER_FILE_BYTES_LIMIT} bytes"
                     )
-                elif not composer_loads(head_bytes):
+                elif head_payload is None:
                     composer_load_changes[changed] = (
                         "composer cannot load changed file as a corpus file"
+                    )
+                elif composer_bytes > COMPOSER_FILE_BYTES_LIMIT:
+                    composer_load_changes[changed] = (
+                        "composer loads changed files of over "
+                        f"{COMPOSER_FILE_BYTES_LIMIT} bytes in all"
+                    )
+                elif composer_work > COMPOSER_INDEX_WORK_LIMIT:
+                    composer_load_changes[changed] = (
+                        "composer index work of the changed files is over "
+                        f"{COMPOSER_INDEX_WORK_LIMIT}"
                     )
                 elif base_content is None:
                     composer_load_changes[changed] = (
