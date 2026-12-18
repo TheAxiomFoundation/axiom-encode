@@ -29,6 +29,7 @@ from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
 from axiom_encode.harness.validator_pipeline import (
     _candidate_rulespec_repo_roots,
     _candidate_upstream_rulespec_roots,
+    _executable_rule_facts,
     _extract_import_items_from_content,
     _normalize_rulespec_dependency_roots,
     _normalize_rulespec_import_path_static,
@@ -50,6 +51,7 @@ from axiom_encode.repo_routing import (
     jurisdiction_subdir_names,
     monorepo_checkout_name,
 )
+from axiom_encode.scan_memo import ParseOutcome
 from axiom_encode.validation_waivers import (
     DEFAULT_WAIVER_PATH,
     JURISDICTION_RE,
@@ -382,6 +384,123 @@ def composer_index_work(payload: Mapping[str, Any]) -> int:
     return work + len(file_identifiers)
 
 
+# A module is "plain" when every YAML parse of it, at any call depth and by
+# any reader of the validator, gives the same value or the same refusal. The
+# bounds are far from every limit: real modules nest 9 levels at most.
+PLAIN_MODULE_BYTES_LIMIT = 4 * 1024 * 1024
+PLAIN_MODULE_DEPTH_LIMIT = 32
+
+
+def plain_module_reason(raw: bytes) -> str | None:
+    """Return why a module's bytes are not plain YAML, or ``None``.
+
+    The validator's placement index parses every module of a search root at
+    its own, deeper, call stack, with the locale's encoding and universal
+    line endings. A module that nests deeply parses here and raises
+    ``RecursionError`` there, and that error changes the result of every
+    waiver that searches the module. So nothing is concluded from a module
+    unless its parse cannot depend on the stack, the memory, the reader or
+    the loader. Not plain is: a size over the limit, bytes that are not
+    UTF-8 (or not ASCII when the locale is not UTF-8), a byte order mark, a
+    carriage return, a parse error of any kind, a number of documents other
+    than one, an anchor or an alias, an explicit tag, nesting over the
+    limit, a mapping key that is not a scalar, a merge key, and two keys of
+    one mapping that load as equal values.
+
+    The nesting is counted on the event stream, which PyYAML produces
+    without recursion, before anything is constructed.
+    """
+
+    if len(raw) > PLAIN_MODULE_BYTES_LIMIT:
+        return f"is over {PLAIN_MODULE_BYTES_LIMIT} bytes"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return "is not UTF-8"
+    if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
+        return "is not ASCII and the locale is not UTF-8"
+    if text.startswith("\ufeff"):
+        return "starts with a byte order mark"
+    if "\r" in text:
+        return "has a carriage return"
+    depth = documents = keys = 0
+    # For each open collection: True when the next node is a mapping key.
+    expects_key: list[bool | None] = []
+    try:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                continue
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                expects_key.pop()
+                depth -= 1
+                continue
+            if not isinstance(event, yaml.NodeEvent):
+                continue
+            if isinstance(event, yaml.AliasEvent) or event.anchor is not None:
+                return "has an anchor or an alias"
+            if getattr(event, "tag", None) is not None:
+                return "has an explicit tag"
+            if expects_key and expects_key[-1] is not None:
+                if expects_key[-1]:
+                    if not isinstance(event, yaml.ScalarEvent):
+                        return "has a mapping key that is not a scalar"
+                    if event.value == "<<":
+                        return "has a merge key"
+                    keys += 1
+                expects_key[-1] = not expects_key[-1]
+            if isinstance(event, yaml.MappingStartEvent):
+                expects_key.append(True)
+            elif isinstance(event, yaml.SequenceStartEvent):
+                expects_key.append(None)
+            else:
+                continue
+            depth += 1
+            if depth > PLAIN_MODULE_DEPTH_LIMIT:
+                return f"nests over {PLAIN_MODULE_DEPTH_LIMIT} levels"
+        if documents != 1:
+            return f"has {documents} YAML documents"
+        payload = yaml.safe_load(text)
+    except Exception as error:  # noqa: BLE001 - every error is a refusal
+        return f"does not parse ({type(error).__name__})"
+
+    def loaded_keys(value: object) -> int:
+        # At most PLAIN_MODULE_DEPTH_LIMIT levels, and a tree: no alias.
+        if isinstance(value, dict):
+            return len(value) + sum(loaded_keys(item) for item in value.values())
+        if isinstance(value, list):
+            return sum(loaded_keys(item) for item in value)
+        return 0
+
+    if loaded_keys(payload) != keys:
+        return "has two equal keys in one mapping"
+    return None
+
+
+def executable_rule_facts(raw: bytes) -> frozenset[tuple[str, str]] | None:
+    """Return the (name, signature) pairs the placement index keeps for a module.
+
+    The validator's upstream placement check indexes every module of a
+    waiver's own and ancestor jurisdictions, and compares only these pairs
+    with the waived module's own pairs. This runs the function the index
+    itself runs on a module's text. A file that the index skips (not a
+    `rulespec/v1` mapping, no rule list) has no pairs. ``None`` means the
+    pairs cannot be established here, and the caller must then treat the
+    module as searched by every waiver: a module that is not plain (see
+    ``plain_module_reason``), and any error of the index's function.
+    """
+
+    if plain_module_reason(raw) is not None:
+        return None
+    text = raw.decode("utf-8")
+    try:
+        return frozenset(
+            _executable_rule_facts(text, ParseOutcome(yaml.safe_load(text), None))
+        )
+    except Exception:  # noqa: BLE001 - never "no pairs" from an error
+        return None
+
+
 _YAML_NAME_ENDINGS = (".yaml", ".yml")
 
 
@@ -635,6 +754,7 @@ class _ReadSets:
         self._identity_inputs: tuple[Path, ...] | None = None
         self._keys: dict[Path, _AliasKey | None] = {}
         self._program_scope_keys: dict[Path, frozenset[_AliasKey] | None] = {}
+        self._executable_facts: dict[Path, frozenset[tuple[str, str]] | None] = {}
 
     def relative(self, path: Path) -> str | None:
         # Do not resolve an absent target through a different path. The same
@@ -1018,6 +1138,17 @@ class _ReadSets:
         ):
             yield from self.modules(self.root / jurisdiction)
 
+    def executable_facts(self, module: Path) -> frozenset[tuple[str, str]] | None:
+        """Return one waived module's placement pairs, read once."""
+
+        if module not in self._executable_facts:
+            self._executable_facts[module] = (
+                executable_rule_facts(module.read_bytes())
+                if self._is_regular(module)
+                else None
+            )
+        return self._executable_facts[module]
+
     def program_scope_keys(self, content_root: Path) -> frozenset[_AliasKey] | None:
         """Return the keys of every file a ProgramSpec scope reaches, once per root.
 
@@ -1193,6 +1324,8 @@ def _waiver_selection_reasons(
     ancestor_keys: dict[str, frozenset[_AliasKey]],
     wanted: frozenset[_AliasKey],
     composer_load_changes: Mapping[str, str],
+    parent_keys: Mapping[str, frozenset[_AliasKey]],
+    changed_facts: Mapping[str, frozenset[tuple[str, str]] | str],
 ) -> list[str]:
     """Return why the changed paths select one waiver; empty when they do not."""
 
@@ -1212,6 +1345,28 @@ def _waiver_selection_reasons(
     module_key = reader.key(module)
     companion_key = reader.key(companion)
     search_keys = frozenset(aliases.key(search_root) for search_root in upstream_roots)
+    # The validator's directory scans around the waived module: its siblings
+    # (the directory itself, not below), its child fragments, and every
+    # module of a statute section that holds it.
+    sibling_key = aliases.key(module.parent)
+    below_keys = {aliases.key(module.with_suffix(""))}
+    relative_parts = PurePosixPath(path).parts
+    for index, part in enumerate(relative_parts):
+        if index and part == "statutes" and len(relative_parts) - index >= 4:
+            below_keys.add(
+                aliases.key(reader.root.joinpath(*relative_parts[: index + 3]))
+            )
+            # The validator scans the section from two roots: the directory
+            # that holds this `statutes`, and the jurisdiction root. For a
+            # `statutes` below the jurisdiction's own, the second is
+            # `<jurisdiction>/statutes/<a>/<b>` with the same `<a>/<b>`.
+            below_keys.add(
+                aliases.key(
+                    reader.root.joinpath(
+                        relative_parts[0], *relative_parts[index : index + 3]
+                    )
+                )
+            )
     selected_reasons: list[str] = []
     for label, kind, matched in meaningful:
         keys = changed_keys[matched]
@@ -1221,8 +1376,20 @@ def _waiver_selection_reasons(
             selected_reasons.append(f"companion changed: {label}")
         elif keys & read_keys:
             selected_reasons.append(f"validation reads changed path: {label}")
-        elif kind == "module" and ancestor_keys[matched] & search_keys:
-            selected_reasons.append(f"validation searches changed module: {label}")
+        elif (
+            kind == "module"
+            and ancestor_keys[matched] & search_keys
+            and (
+                reason := _search_reason(
+                    reader,
+                    module,
+                    sibling=sibling_key in parent_keys[matched],
+                    below=bool(below_keys & ancestor_keys[matched]),
+                    changed=changed_facts[matched],
+                )
+            )
+        ):
+            selected_reasons.append(f"{reason}: {label}")
         elif composition:
             # A module, a companion or a file of an unread class that the
             # waiver's own read set does not hold. The composer loads every
@@ -1244,6 +1411,74 @@ def _waiver_selection_reasons(
             elif matched in composer_load_changes:
                 selected_reasons.append(f"{composer_load_changes[matched]}: {label}")
     return selected_reasons
+
+
+def _changed_module_facts(
+    head: bytes, changed: str, base_content: Callable[[str], bytes | None] | None
+) -> frozenset[tuple[str, str]] | str:
+    """Return the placement pairs a changed module has or had, or why not."""
+
+    unknown = "validation searches changed module"
+    now = executable_rule_facts(head)
+    if now is None:
+        return f"placement rules of changed module could not be established; {unknown}"
+    if base_content is None:
+        # As before this rule: every waiver of the search roots.
+        return unknown
+    earlier = base_content(changed)
+    if earlier is None:
+        # An added module (and any directory it creates) changes the answer
+        # of the validator's existence tests: cross-reference placeholders
+        # and same-section subsection imports look up paths that the waived
+        # module's text names, anywhere in the jurisdiction, with names
+        # normalized. Those tests open nothing, so neither the location nor
+        # the placement pairs bound them. As before this rule: every waiver
+        # of the search roots. A deleted module already forces the full
+        # audit.
+        return f"changed module was added, and validation tests whether paths exist; {unknown}"
+    before = executable_rule_facts(earlier)
+    if before is None:
+        return (
+            "placement rules of the base version of changed module could not "
+            f"be established; {unknown}"
+        )
+    return now | before
+
+
+def _search_reason(
+    reader: _ReadSets,
+    module: Path,
+    *,
+    sibling: bool,
+    below: bool,
+    changed: frozenset[tuple[str, str]] | str,
+) -> str | None:
+    """Return why a changed module of a search root affects one waiver.
+
+    The changed module is in the waiver's own jurisdiction or in an ancestor
+    jurisdiction. The validator reads it for the waived module in four ways:
+    the sibling scan, the two child fragment scans, the same-section scan,
+    and the upstream placement index. The first three are decided by where
+    the changed module is. The index compares only (name, signature) pairs.
+    """
+
+    if sibling or below:
+        # A sibling, a child fragment, or a module of the same section.
+        return "validation searches changed module"
+    if isinstance(changed, str):
+        return changed
+    own = reader.executable_facts(module)
+    if own is None:
+        return (
+            "placement rules of the waived module could not be established; "
+            "validation searches changed module"
+        )
+    shared = sorted(own & changed)
+    if shared:
+        return (
+            f"validation searches changed module with executable rule `{shared[0][0]}`"
+        )
+    return None
 
 
 def select_validation_waiver_scope(
@@ -1285,6 +1520,13 @@ def select_validation_waiver_scope(
             reason,
         )
 
+    if "statutes" in root.parts:
+        # For a module that is not under its jurisdiction's own `statutes`,
+        # the validator finds a statute section from the module's absolute
+        # path. Below a `statutes` directory that section can hold the whole
+        # checkout, every jurisdiction included.
+        return full(f"checkout is below a directory named statutes: {root}")
+
     if not changed_paths:
         # An empty change set cannot be told from a change set that was never
         # computed (a failed diff, a wrong base, an empty file). Selecting
@@ -1314,6 +1556,9 @@ def select_validation_waiver_scope(
     # Changed YAML files that can change whether the composer's corpus load
     # succeeds, with the reason. That load is shared by every program.
     composer_load_changes: dict[str, str] = {}
+    # For each changed module: the placement pairs of its head and base
+    # versions together, or the reason they are unknown.
+    changed_facts: dict[str, frozenset[tuple[str, str]] | str] = {}
     # Over one change set: the composer loads and indexes all changed files in
     # one run, so the bounds hold for their sum.
     composer_bytes = 0
@@ -1384,6 +1629,24 @@ def select_validation_waiver_scope(
                 kind in {"module", "companion", "manifest"}
                 and (root / module_relative).is_file()
             ):
+                if kind == "module":
+                    # Before any parse of the changed module: its parse must
+                    # not depend on the call depth or on the reader.
+                    for label, content in (
+                        ("", (root / changed).read_bytes()),
+                        (
+                            "the base version of ",
+                            None if base_content is None else base_content(changed),
+                        ),
+                    ):
+                        reason = (
+                            None if content is None else plain_module_reason(content)
+                        )
+                        if reason is not None:
+                            return full(
+                                f"{label}changed module {reason}; its validation "
+                                f"cannot be bounded: {changed}"
+                            )
                 payload = _safe_load_unique_keys(
                     (root / module_relative).read_text(encoding="utf-8")
                 )
@@ -1392,6 +1655,21 @@ def select_validation_waiver_scope(
                     or payload.get("format") != "rulespec/v1"
                 ):
                     return full(f"changed path has no valid RuleSpec module: {changed}")
+            if kind == "module":
+                changed_facts[changed] = _changed_module_facts(
+                    (root / changed).read_bytes(), changed, base_content
+                )
+            elif kind == "manifest":
+                # A manifest stands for its module. When the module itself
+                # did not change, its pairs are the same at the base.
+                unchanged = executable_rule_facts((root / module_relative).read_bytes())
+                changed_facts.setdefault(
+                    module_relative,
+                    unchanged
+                    if unchanged is not None
+                    else "placement rules of changed module could not be "
+                    "established; validation searches changed module",
+                )
             if composer_reads(changed):
                 # The composer loads this file itself, whatever its class.
                 head_bytes = (root / changed).read_bytes()
@@ -1494,6 +1772,11 @@ def select_validation_waiver_scope(
             wanted = frozenset(key for keys in changed_keys.values() for key in keys)
             # Search-root membership is equivalent to materializing the
             # jurisdiction index for changed modules, including deletes.
+            parent_keys = {
+                matched: aliases.existing_keys((root / matched).parent)
+                for _label, kind, matched in meaningful
+                if kind == "module"
+            }
             ancestor_keys = {
                 matched: frozenset(
                     key
@@ -1514,6 +1797,8 @@ def select_validation_waiver_scope(
                         ancestor_keys=ancestor_keys,
                         wanted=wanted,
                         composer_load_changes=composer_load_changes,
+                        parent_keys=parent_keys,
+                        changed_facts=changed_facts,
                     )
                 except (ValueError, yaml.YAMLError) as exc:
                     # A waiver whose own read set cannot be classified is
