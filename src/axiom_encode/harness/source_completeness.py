@@ -44335,6 +44335,13 @@ def _exception_list_items(
     introduction = branch.text.rstrip()[:-1].rstrip()
     inline = []
     for item in items:
+        # Bare markers are masked on their own line. Only remove a printed
+        # marker on the first line, never a matching label in the body.
+        body = item.text.lstrip(" \t").removeprefix(item.label)
+        if len(item.text.strip().splitlines()) > 1 or re.search(
+            r"\(\s*(?:\d+[a-z]?|[a-z]{1,2}|[ivxlcdm]{2,15})\s*\)", body, re.I
+        ):
+            return ()
         text = _strip_source_clause_marker(item.text).strip()
         tail = r"[.!?]" if item is items[-1] else r"[;,](?:\s+(?:and|or))?"
         if not re.fullmatch(r"[^;.!?]+" + tail, text, re.IGNORECASE):
@@ -44359,7 +44366,9 @@ def _lists_with_child_pairs(
             item: {
                 w.case_pair_identity
                 for w in witnesses_for_branch(item)
-                if w.case_pair_identity and w.case_pair_identity not in used_pairs
+                if w.case_pair_identity
+                and w.case_pair_identity not in used_pairs
+                and branch.required_principal_output in (None, w.rule_name)
             }
             for item in _exception_list_items(branch, source_text, branches)
             if not _path_is_deferred(item.path, deferred_paths)

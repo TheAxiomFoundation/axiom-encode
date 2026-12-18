@@ -52,13 +52,22 @@ def _module_and_cases(names, *, inverted=(), paired=None):
     return {"inputs": inputs, "rules": [rule]}, cases
 
 
-def _missing(source, module, cases, *, deferred=(), citation=CITATION, paths=(("a",),)):
+def _missing(
+    source,
+    module,
+    cases,
+    *,
+    deferred=(),
+    citation=CITATION,
+    paths=(("a",),),
+    rule_paths=None,
+):
     # Enter at the point where the validator has resolved paths and deferrals.
     inputs = {i["name"]: i for i in module["inputs"]}
     issues = sc._companion_test_issues(
         {rule["name"]: rule for rule in module["rules"]},
         parameter_rules={},
-        principal_rule_paths={"eligible": set(paths)},
+        principal_rule_paths=rule_paths or {"eligible": set(paths)},
         principal_formula_clause_rules={},
         formula_branches=(),
         branches=sc.recognize_source_structure(source, corpus_citation_path=citation),
@@ -83,16 +92,27 @@ def _missing(source, module, cases, *, deferred=(), citation=CITATION, paths=(("
 @settings(max_examples=60, deadline=None, derandomize=True)
 @given(
     st.lists(st.sampled_from(tuple(ITEMS)), min_size=2, max_size=4, unique=True),
-    st.integers(0, 15),
+    st.one_of(st.none(), st.integers(0, 15)),
     st.integers(1, 15),
 )
 @example(["licensed", "registered"], 0, 3)
 @example(["licensed", "registered"], 1, 3)
 @example(["inspected", "permit", "insurance"], 5, 7)
+@example(["inspected", "permit", "insurance"], 7, 7)
+@example(["inspected", "licensed"], 0, 3)
 @example(["clearance", "recalled", "certificate", "licensed"], 3, 15)
 def test_list_matches_every_inline_sentence(names, inversions, pairs):
-    inverted = [n for i, n in enumerate(names) if inversions & (1 << i)]
-    paired = [n for i, n in enumerate(names) if pairs & (1 << i)]
+    if inversions is None:
+        # Sample complete pair sets with each formula chosen by the inline reader.
+        inverted = [
+            n
+            for n in names
+            if _missing(f"{INTRO} {ITEMS[n]}.{END}", *_module_and_cases([n]))
+        ]
+        paired = names
+    else:
+        inverted = [n for i, n in enumerate(names) if inversions & (1 << i)]
+        paired = [n for i, n in enumerate(names) if pairs & (1 << i)]
     module, cases = _module_and_cases(names, inverted=inverted, paired=paired)
     items = ";\n".join(f"({i}) {ITEMS[n]}" for i, n in enumerate(names, 1))
     source = f"{INTRO}—\n{items}.{END}"
@@ -192,6 +212,10 @@ def test_pair_already_assigned_to_an_inline_condition_is_reserved():
         "(1) licensed.\n(2) registered.",
         "(1) licensed;\n(2) registered;",
         "(1) licensed;\n(2) registered. More text.",
+        "(1)\nlicensed; or\n(2) registered.",
+        "(1) licensed in (A) the State or (B) inspected abroad; or\n(2) registered.",
+        "(1) licensed;\n(2) registered, or (3) inspected.",
+        "(1) licensed; or\n(2) registered,\nand the vehicle is inspected.",
         "(1) licensed;\n(2) registered—\n(A) locally.",
         "(1) licensed;\n(a) Other matter.\n(2) registered.",
     ],
@@ -199,6 +223,65 @@ def test_pair_already_assigned_to_an_inline_condition_is_reserved():
 def test_unclear_or_nested_list_stays_missing(items):
     source = f"{INTRO}—\n{items}{END}"
     assert _missing(source, *_module_and_cases(["licensed", "registered"]))
+
+
+@settings(deadline=None)
+@given(
+    st.sampled_from(["(A)", "( 3 )", "(ii)", "(aa)", "(2a)", "\n", "\r", "\u2028"]),
+    st.integers(0, 1),
+)
+def test_list_refuses_embedded_markers_or_lines(marker, index):
+    words = ["licensed", "registered"]
+    words[index] += f" {marker} locally"
+    source = f"{INTRO}—\n(1) {words[0]}; or\n(2) {words[1]}.{END}"
+    assert _missing(source, *_module_and_cases(["licensed", "registered"]))
+
+
+@settings(deadline=None)
+@given(st.sampled_from(["a", "b"]))
+def test_bare_item_cannot_hide_its_label_in_the_body(label):
+    source = (
+        "benefit means a payment made if the vehicle is—\n"
+        "a\nlicensed; or\nb\nregistered.\nperiod means a month."
+    )
+    args = _module_and_cases(["licensed", "registered"])
+    paths = ((), ("a",), ("b",))
+    assert not _missing(source, *args, paths=paths)
+    embedded = source.replace(f"\n{label}\n", f"\n{label}\n({label})")
+    assert _missing(embedded, *args, paths=paths)
+
+
+@settings(deadline=None)
+@given(st.sampled_from(["eligible", "item_rule"]), st.booleans())
+def test_definition_pairs_require_the_scoped_output(output, covers_items):
+    definition = "benefit means a payment made if the vehicle is"
+    source = f"{definition}—\na\nlicensed; or\nb\nregistered.\nperiod means a month."
+    inline = f"{definition} licensed.\nperiod means—\na\na month; or\nb\na week."
+    module, cases = _module_and_cases(["licensed", "registered"])
+    module["rules"].append(dict(module["rules"][0], name="item_rule"))
+    for case in cases:
+        case["output"] = {output: case["output"]["eligible"]}
+    items = {("a",), ("b",)}
+    paths = {"eligible": {()}, "item_rule": items}
+    # Only the definition output can satisfy the inline condition.
+    inline_paired = not _missing(inline, module, cases[:2], rule_paths=paths)
+    assert inline_paired == (output == "eligible")
+    # The same output must also cover the paths of the individual items.
+    if covers_items:
+        paths["eligible"].update(items)
+    assert (not _missing(source, module, cases, rule_paths=paths)) == (
+        inline_paired and covers_items
+    )
+
+
+@settings(deadline=None)
+@given(st.sampled_from(["if", "when"]), st.sampled_from(["if", "when"]))
+def test_introduction_must_match_the_whole_condition(first, second):
+    intro = f"(a) The benefit applies {first} approved and {second} the vehicle is—"
+    source = f"{intro}\n(1) licensed;\n(2) registered.{END}"
+    branches = sc.recognize_source_structure(source, corpus_citation_path=CITATION)
+    clause = replace(branches[0], text=intro, end=len(intro))
+    assert not sc._exception_list_items(clause, source, branches)
 
 
 def test_item_offsets_and_gap_after_the_introduction():
