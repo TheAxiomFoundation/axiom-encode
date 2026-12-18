@@ -628,8 +628,10 @@ _NJ_ADOPTION = r"R\.(?:19|20)\d{2}[ \t]+d\.[ \t]?\d{1,4}"
 _NJ_CODE = r"\d{1,2}:\d{1,3}[A-Z]?(?:-\d{1,3}(?:\.\d{1,3})?)?(?:\([a-z0-9]{1,3}\))*"
 _NJ_CODE_CITE = rf"N\.J\.A\.C\.[ \t]+{_NJ_CODE}"
 # A section of the code named in full without the code's name: `10:87-11.27`.
+# The title and the chapter have two digits or more (`10:87-`), so a ratio or a
+# time range (`1:20-25`) is no section code.
 _NJ_SECTION_CODE = (
-    r"(?<![\w:.\-])\d{1,2}:\d{1,3}[A-Z]?-\d{1,3}[A-Z]?(?:\.\d{1,3})?"
+    r"(?<![\w:.\-])\d{2}:\d{2,3}[A-Z]?-\d{1,3}[A-Z]?(?:\.\d{1,3})?"
     r"(?:\([a-z0-9]{1,3}\))*(?![\w:]|[.\-]\d)"
 )
 _NJ_SHORT_CODE = r"\d{1,2}\.\d{1,3}(?:\([a-z0-9]{1,3}\))*"
@@ -682,12 +684,17 @@ _NJ_EDITORIAL_NOTE = re.compile(
     r"|The[ \t]+[Aa]mendments?[ \t]+(?:is|are|was|were)[ \t]+pursuant[ \t]+to\b"
 )
 _NJ_SENTENCE_END = re.compile(r"\.[\"”)]?(?=[ \t\r\n]+[A-Z(\"“]|[ \t\r\n]*\Z)")
-# The code designators of an editorial note.
+# The code designators of an editorial note. A designator with no `N.J.A.C.`
+# before it must end its clause: `.`, `,`, `;` or `)` follows it directly. A
+# number that a word follows (`originally 12.5 percent`, `(b)5 dollars`,
+# `recodified to 1.5 times`) is a quantity and keeps its demand.
+_NJ_CLAUSE_END = r"(?=[.,;)])"
 _NJ_DESIGNATOR = re.compile(
-    rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}|(?<=Former[ \t]){_NJ_CODE}"
+    rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}{_NJ_CLAUSE_END}"
+    rf"|(?<=Former[ \t]){_NJ_CODE}{_NJ_CLAUSE_END}"
     rf"|(?:(?<=[Rr]ecodified[ \t]from[ \t])|(?<=[Rr]ecodified[ \t]to[ \t])"
-    rf"|(?<=was[ \t]originally[ \t])){_NJ_SHORT_CODE}"
-    r"|\([a-z]\)[1-9]\d?(?!\d)"
+    rf"|(?<=was[ \t]originally[ \t])){_NJ_SHORT_CODE}{_NJ_CLAUSE_END}"
+    rf"|\([a-z]\)[1-9]\d?(?!\d){_NJ_CLAUSE_END}"
     # A public law number, and the year of the act that it follows.
     r"|P\.L\.[ \t]+\d{2,3}-\d{1,3}(?!\d)"
     r"|(?<=[ \t]of[ \t])(?:19|20)\d{2}(?=[ \t]+\(P\.L\.[ \t]+\d)"
