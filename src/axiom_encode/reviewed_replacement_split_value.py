@@ -142,7 +142,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Collection
-from dataclasses import InitVar, dataclass
+from dataclasses import InitVar, dataclass, fields
 from decimal import Decimal
 from types import MappingProxyType
 from typing import Final, Mapping
@@ -311,6 +311,15 @@ class ValuePlan:
                 CHECK_SPLIT_DECLARED_PAIR,
                 "a value plan is made by value_plan, not built",
             )
+        # Read-only: the record is made from these mappings, so an item
+        # assignment after the plan was made must not change the proof.
+        for field in fields(self):
+            current = getattr(self, field.name)
+            if isinstance(current, Mapping):
+                object.__setattr__(self, field.name, MappingProxyType(dict(current)))
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a value plan is sealed: it has no subclass")
 
 
 _DEFINITION_KEYS: Final = frozenset({"formula", "values"})

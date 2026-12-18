@@ -840,6 +840,17 @@ def test_value_plan_is_made_only_by_value_plan(on):
         typed(caught.value, CHECK_SPLIT_DECLARED_PAIR)
 
 
+def test_value_plan_mappings_are_read_only_and_it_has_no_subclass(on):
+    made = plan()
+    for name in ("companions", "cases", "witnesses", "sources"):
+        with pytest.raises(TypeError):
+            getattr(made, name)["x"] = ()
+    with pytest.raises(TypeError, match="sealed"):
+
+        class Unsealed(value.ValuePlan):  # noqa: F841
+            pass
+
+
 @pytest.mark.parametrize(
     "pairs",
     [
@@ -2387,6 +2398,48 @@ def _rule_and_input_refused(arguments):
             and "a split states a name as a rule or as an input" in str(issue)
             for issue in caught.value.issues
         )
+
+
+# The same shapes without the rule-and-input clash still reach the witness
+# rule: each needs an asserting case (confirm review round 9).
+_PAGE_3_HEAD = f"imports:\n  - {T}/page-3\n"
+NO_DEFINITION_WITNESS_WITHOUT_A_CLASH = {
+    "old-input-is-a-rule-of-another-new-module-read-not-declared": _unasserted(
+        "2152 + ext", old_inputs=("size", "ext"), third=("", "ext", ())
+    ),
+    "old-input-is-a-rule-of-another-new-module-imported": _unasserted(
+        "2152 + ext",
+        old_inputs=("size", "ext"),
+        p2_head=_PAGE_3_HEAD,
+        third=("", "ext", ()),
+    ),
+    "name-in-the-metadata": _unasserted(
+        "2152 + 5", old_keys={**MONEY, "metadata": "{scope: net_step}"}
+    ),
+    "name-in-the-metadata-with-the-sibling-import": _unasserted(
+        "2152 + 5",
+        old_keys={**MONEY, "metadata": "{scope: net_step}"},
+        p2_head=SIBLING,
+    ),
+    "name-in-a-rule-key": _unasserted(
+        "2152 + 5", old_keys={**MONEY, "unit": "net_step"}
+    ),
+    "name-in-a-string-literal": _unasserted("2152 + len('net_step')"),
+    "name-in-a-key-under-values": _unasserted(
+        "X", old_keys=PARAMETER, old_body="values:\n          net_step: 1\n"
+    ),
+    "old-rule-indexed-by-with-the-sibling-import": _unasserted(
+        "X",
+        old_keys={**PARAMETER, "indexed_by": "net_step"},
+        old_body=TABLE,
+        p2_head=SIBLING,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NO_DEFINITION_WITNESS_WITHOUT_A_CLASH))
+def test_pair_without_a_clash_that_no_case_asserts_needs_a_case(on, name):
+    _needs_a_case(NO_DEFINITION_WITNESS_WITHOUT_A_CLASH[name])
 
 
 @pytest.mark.parametrize("name", sorted(NO_DEFINITION_WITNESS))
