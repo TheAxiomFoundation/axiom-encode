@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, settings, strategies
 
 from axiom_encode import checks
 from axiom_encode.checks import (
@@ -81,6 +82,12 @@ TYPED_ISSUE_FACTORIES = frozenset(
         "_cascade_issue",
         "_pin_semantic_issue",
         "_refresh_issue",
+        # reviewed_replacement_split: wraps ValidationIssue with the module's
+        # declared split scope check.
+        "_split_scope_issue",
+        # reviewed_replacement_split_content: wraps ValidationIssue with one
+        # of the module's declared split checks.
+        "_split_content_issue",
     }
 )
 
@@ -941,8 +948,11 @@ def test_infra_issue_script_emits_the_envelope(tmp_path):
 #: signature slots report typed encoder issues of their own; the others cannot
 #: refuse a run or only run after it failed. The encode step now has a registered
 #: producer-guidance routing check and is included in the coverage assertion.
+#: The retired apply step only writes fixed pins. Installation and verification
+#: can refuse the run in the checked provisioning step.
 STEP_CHECK_EXEMPT_STEPS = frozenset(
     {
+        "Pin retired apply trust for the planned signing key change",
         "Complete signed encode checkpoints",
         "Record model-free signing transaction",
         "Record completed model-capable generation",
@@ -952,6 +962,16 @@ STEP_CHECK_EXEMPT_STEPS = frozenset(
     }
 )
 _SIGNATURE_SLOT_STEP = re.compile(r"(Prepare apply|Apply prepared) signature [0-9]+")
+
+
+@settings(deadline=None)
+@given(strategies.sampled_from(("commit", "sha256", "roots")))
+def test_only_the_retired_apply_pin_writer_is_exempt(pin):
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["encode"]["steps"]
+    (writer,) = (s for s in steps if f"'retired_apply_{pin}=" in s.get("run", ""))
+    (reader,) = (s for s in steps if f"RETIRED_APPLY_{pin.upper()}" in s.get("env", {}))
+    assert writer["name"] in STEP_CHECK_EXEMPT_STEPS
+    assert reader["name"] not in STEP_CHECK_EXEMPT_STEPS
 
 
 def test_every_pre_model_and_publish_step_has_a_step_check():

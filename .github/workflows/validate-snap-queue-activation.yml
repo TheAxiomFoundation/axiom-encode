@@ -6,6 +6,7 @@ on:
       - data/encoding-queues/us-snap-or-ut-2026-07.json
       - data/encoding-queues/us-snap-all-states-2026-07.json
       - scripts/prepare_signed_queue.py
+      - scripts/supabase-curl
       - .github/workflows/finalize-signed-snap-queue.yml
       - .github/workflows/merge-snap-queue-activation.yml
       - .github/workflows/dispatch-signed-snap-queue.yml
@@ -267,11 +268,9 @@ jobs:
           release_public_key="$RUNNER_TEMP/corpus-release-public-key"
           generated_queue="$RUNNER_TEMP/generated-snap-queue.json"
           url="${SUPABASE_URL%/}/rest/v1/release_objects?select=release_object&release_name=eq.${RELEASE_NAME}&content_sha256=eq.${RELEASE_SHA}&limit=2"
-          curl --fail --silent --show-error --location \
+          scripts/supabase-curl SUPABASE_ANON_KEY --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --tlsv1.2 \
             --max-filesize 67108864 \
-            --header "apikey: $SUPABASE_ANON_KEY" \
-            --header "Authorization: Bearer $SUPABASE_ANON_KEY" \
             --header "Accept-Profile: corpus" \
             --output "$response" "$url"
           jq -e 'if length == 1 then .[0].release_object else

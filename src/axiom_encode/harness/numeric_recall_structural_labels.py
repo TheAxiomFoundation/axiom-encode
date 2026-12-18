@@ -18,12 +18,41 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     list grammar as a whole: a line list, an enumeration (``when: 1) ...; 2)
     ...; and 3) ...``) or a sentence list that opens a line (see
     ``_run_is_proven``). Lists flattened into running text are not admitted.
+``list-ordinal/inline-run``
+    A list flattened into running text, as the corpus stores the body of a
+    manual page: labels ``N.`` in strict sequence, each in a list position
+    (after the end of a sentence, an item separator, a lead-in colon or a
+    section heading's revision stamp), each item starting with a capital
+    letter and not with a unit of quantity, at most ``INLINE_RUN_WINDOW``
+    characters between two labels. The run needs an opening proof (see
+    ``_inline_run_is_proven``): label 1 directly follows the colon of a
+    lead-in clause, the revision stamp of a section heading or the end of a
+    sentence, or the unit is a page whose first ``N.`` token (label or not)
+    opens a run that continues from the page before. A number directly after
+    a word is never a label, and a run with a gap is not a run. A run whose
+    numbers count or key its items is refused by two structural tests: number
+    agreement (``1. Violation ... 2. Violations``) and one template (items
+    that are the same text when digits are masked). The refusal word lists
+    (quantity words after a label or at the end of a lead-in, abbreviations
+    before a number) only tighten; no release rests on them, and they are no
+    proof that every quantity is caught.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
     parenthesized date (``13 DE Reg. 1086 (02/01/10)``), at a history position
     (it opens a line or follows the end of a sentence or of another note).
     Every number inside the note is discharged.
+``register-history/annotation-block``
+    The History block that ends the stored body of a New Jersey Administrative
+    Code section: one ``History HISTORY:`` marker after the end of a sentence,
+    then only annotation notes to the end of the unit. Every sentence of the
+    block must parse as an adoption note (``Amended by R.1989 d.121, effective
+    February 21, 1989.``), a register note (``See: 20 N.J.R. 2689(a), 21 New
+    Jersey Register 511(b).``), a scope note or an editorial note; one sentence
+    that does not parse voids the whole block. Adoption, register and scope
+    notes are discharged whole. In an editorial note only the code designators
+    are discharged (``N.J.A.C. 10:87-2.20``, ``(a)2``); a quantity that it
+    quotes keeps its demand. Nothing before the marker is read.
 ``section-label/own-document``
     A cross-reference to a section of the unit's own document: a cue
     (``Section``, ``Sections``, ``§``, ``§§``, or a recorded document cue such as
@@ -45,7 +74,9 @@ from dataclasses import dataclass
 from typing import Any
 
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
+RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
+RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
@@ -54,7 +85,13 @@ RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
 #: The registered rules and what each proves.
 STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_LIST_ORDINAL: "a label of a proven consecutive list run 1..k",
+    RULE_INLINE_LIST_ORDINAL: (
+        "a label of a proven list run that is flattened into running text"
+    ),
     RULE_REGISTER_HISTORY: "a whole state register history note citation",
+    RULE_HISTORY_BLOCK: (
+        "a note of a New Jersey History block whose every sentence parses"
+    ),
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
@@ -289,6 +326,226 @@ def list_ordinal_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
     return tuple(found)
 
 
+# -- R1b: list runs flattened into running text ---------------------------------
+
+# The position of an inline label, read from the text before it on its line.
+# `lead`: the colon of a lead-in clause. `stamp`: the revision stamp that ends
+# a section heading (`<PROGRAM> Manual <m>/<d>/<y>`), so the label opens the
+# body of the section. `stop`: the end of a sentence (a full stop, then a
+# blank; a number after `?` or `!` can be an answer); the stop of a one-letter
+# initial (`Mr. G. 2.`) ends no sentence. `semicolon` and `line`: as in the
+# line grammars. A number in none of these positions (directly after a word:
+# `aged 2. The`, `alone 2. Bob`) is no label.
+_INLINE_POSITIONS = (
+    ("line", re.compile(r"\A[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
+    ("lead", re.compile(r":[ \t]*\Z")),
+    ("semicolon", re.compile(r";[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
+    (
+        "stamp",
+        re.compile(
+            r"(?<![A-Za-z])[A-Z]{2,6}[ \t]+(?:Manual|MANUAL)[ \t]+"
+            r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/"
+            r"(?:(?:19|20)[0-9]{2}|[0-9]{2})[ \t]+\Z"
+        ),
+    ),
+    (
+        "stop",
+        re.compile(r"(?:[^\W_]{2}|[)\]\"”’%][^\W_]?|[0-9])[.][)\]\"”’]?[ \t]+\Z"),
+    ),
+)
+# Refusal only. A lead-in clause whose last words name a quantity (`Minimum
+# household size: 1.`) states the value of that quantity, it opens no list.
+_INLINE_LEAD_NAMES_QUANTITY = re.compile(
+    r"(?i:(?<![A-Za-z])(?:sizes?|numbers?|counts?|totals?|rates?|ages?|values?|"
+    r"factors?|quantit(?:y|ies)|levels?|terms?|periods?))(?![A-Za-z])"
+)
+_PAGE_UNIT = re.compile(r"page-[0-9]+\Z")
+#: The longest distance between two labels of one inline run. An item of a
+#: flattened list can be a whole paragraph.
+INLINE_RUN_WINDOW = 1200
+
+
+@dataclass(frozen=True)
+class _InlineLabel:
+    value: int
+    digits: tuple[int, int]
+    label: tuple[int, int]
+    # One of `_INLINE_POSITIONS`.
+    position: str
+    # The item starts with a capital letter and not with a unit of quantity
+    # (`30. Days`).
+    item: bool
+    # The first word of the item, lower case.
+    word: str
+    # The first sentence of the item, with every digit group masked.
+    template: str
+
+
+def _inline_labels(text: str) -> list[_InlineLabel]:
+    from axiom_encode.harness.source_completeness import (
+        _US_LOCATOR_QUANTITY_WORD,
+        _US_MANUAL_ABBREVIATION_BEFORE,
+        _US_MANUAL_QUANTITY_WORD,
+    )
+
+    found = []
+    for match in _LIST_FORMS["dot"].finditer(text):
+        item = _ITEM_LETTER.match(text, match.end())
+        if item is None:
+            continue  # an item that starts with a number or an amount
+        line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+        if _US_MANUAL_ABBREVIATION_BEFORE.search(line[-12:].rstrip(" \t")):
+            continue  # `pp. 4.`, `e.g. 1.`: a number after an abbreviation
+        position = next(
+            (name for name, pattern in _INLINE_POSITIONS if pattern.search(line)),
+            None,
+        )
+        if position is None:
+            continue
+        if position == "lead":
+            final_words = " ".join(
+                re.split(r"[.!?;][ \t]+", line.rstrip(" \t:"))[-1].split()[-4:]
+            )
+            if _US_LOCATOR_QUANTITY_WORD.search(
+                final_words
+            ) or _INLINE_LEAD_NAMES_QUANTITY.search(final_words):
+                continue
+        word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
+        sentence = re.match(r"[^\n]*?[.!?;:](?=[ \t\n]|\Z)|[^\n]*", text[match.end() :])
+        found.append(
+            _InlineLabel(
+                int(match["n"]),
+                match.span("n"),
+                match.span(),
+                position,
+                item["first"].isupper()
+                and re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :])
+                is None,
+                word.group(1).lower() if word else "",
+                re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
+            )
+        )
+    return found
+
+
+def _plural_of(word: str) -> set[str]:
+    forms = {word + "s", word + "es"}
+    if word.endswith("y"):
+        forms.add(word[:-1] + "ies")
+    return forms
+
+
+def _inline_run_counts_its_items(run: Sequence[_InlineLabel]) -> bool:
+    """The numbers of the run are quantities of its items, not ordinals.
+
+    Two structural tests, with no list of nouns:
+
+    - Number agreement: the first word of the item is in the singular at 1
+      and the same word in the plural at every higher number (`1. Violation
+      ... 2. Violations ... 3. Violations`). The number then counts that
+      word. A run that starts above 1 with the same plural word at every
+      member is read the same way.
+    - One template: the first sentences of all items are the same text when
+      every digit group is masked (`1. Bedroom units are capped at $500. 2.
+      Bedroom units are capped at $700.`). The number is then the key of a
+      schedule, and the items differ only in their values.
+    """
+
+    if len(run) < 2:
+        return False
+    if len({label.template for label in run}) == 1:
+        return True
+    words = [label.word for label in run]
+    if not all(words):
+        return False
+    if run[0].value == 1:
+        return len(set(words[1:])) == 1 and words[1] in _plural_of(words[0])
+    return len(set(words)) == 1 and words[0].endswith("s")
+
+
+def _inline_run_is_proven(
+    run: Sequence[_InlineLabel], *, first_token: bool, page_unit: bool
+) -> bool:
+    """The opening proof and the size of a run of labels in list positions.
+
+    - Lead-in run: label 1 directly follows the colon of a lead-in clause. Two
+      members prove it.
+    - Section body run: label 1 directly follows the revision stamp of a
+      section heading. Three members prove it.
+    - Sentence run: label 1 follows the end of a sentence. Three members
+      prove it.
+    - Continued run: the unit is a page, the run starts above 1 and its first
+      label is the first `N.` token of the page, in a list position or not
+      (the list opened on the page before). Three members prove it.
+
+    Every later member follows the end of a sentence or an item separator, or
+    opens a line. A run whose numbers count or key its items is no list (see
+    `_inline_run_counts_its_items`).
+    """
+
+    if not run or any(label.position in {"lead", "stamp"} for label in run[1:]):
+        return False
+    first = run[0]
+    if _inline_run_counts_its_items(run):
+        return False
+    if first.value != 1:
+        return page_unit and first_token and len(run) >= 3
+    if first.position == "lead":
+        return len(run) >= 2
+    return first.position in {"stamp", "stop"} and len(run) >= 3
+
+
+def inline_list_ordinal_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    labels = _inline_labels(text)
+    # The first `N.` token of the unit at all, whether or not it is a label in
+    # a list position (`Households of size 1. Receive ...`).
+    first_token = _LIST_FORMS["dot"].search(text)
+    page_unit = (
+        _PAGE_UNIT.fullmatch(corpus_citation_path.strip("/").rsplit("/", 1)[-1])
+        is not None
+    )
+    found: list[StructuralLabelDischarge] = []
+    index = 0
+    while index < len(labels):
+        # The maximal strict run from this label: n, n + 1, ... in the window.
+        end = index + 1
+        while (
+            end < len(labels)
+            and labels[end].value == labels[end - 1].value + 1
+            and labels[end].label[0] - labels[end - 1].label[0] <= INLINE_RUN_WINDOW
+        ):
+            end += 1
+        run = labels[index:end]
+        # A gap (`1. 2. 4.`) is no run: the label that follows skips a number.
+        gap = (
+            end < len(labels)
+            and labels[end].value > run[-1].value + 1
+            and labels[end].label[0] - run[-1].label[0] <= INLINE_RUN_WINDOW
+        )
+        if not gap:
+            items = 0
+            while items < len(run) and run[items].item:
+                items += 1
+            for size in range(items, 0, -1):
+                if _inline_run_is_proven(
+                    run[:size],
+                    first_token=first_token is not None
+                    and first_token.span() == run[0].label,
+                    page_unit=page_unit,
+                ):
+                    found.extend(
+                        StructuralLabelDischarge(
+                            RULE_INLINE_LIST_ORDINAL, label.digits, label.label
+                        )
+                        for label in run[:size]
+                    )
+                    break
+        index = end
+    return tuple(found)
+
+
 # -- R3: state register history notes ------------------------------------------
 
 #: Register reporters by jurisdiction: the citation token of each State's own
@@ -342,6 +599,165 @@ def register_history_discharges(
         StructuralLabelDischarge(RULE_REGISTER_HISTORY, match.span(), match.span())
         for match in pattern.finditer(text)
     )
+
+
+# -- R3b: the History block of a New Jersey rule --------------------------------
+#
+# The stored body of a New Jersey Administrative Code section ends with the
+# code's own annotation block: one `History HISTORY:` marker after the rule
+# text, then the adoption notes of the section to the end of the unit. The
+# block states no rule. Its numbers are rule-making document numbers, register
+# volumes and pages, and adoption dates.
+#
+# A release needs the whole block: exactly one marker, placed after the end of a
+# sentence, and every sentence from the marker to the end of the unit must parse
+# as one of the note forms below. One sentence that does not parse voids the
+# block, and nothing in it is released. Text before the marker is never read by
+# this rule. Inside an editorial note only the code designators are released; a
+# quantity that such a note quotes (`substituted "30 days" for "10 days"`) keeps
+# its demand.
+
+_NJ_HISTORY_MARKER = re.compile(r"(?:\A|(?<=[.)\]][ \t\r\n]))History[ \t\r\n]+HISTORY:")
+_NJ_LONG_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October|"
+    r"November|December)"
+)
+_NJ_DATE = rf"{_NJ_LONG_MONTH}[ \t]+(?:[1-9]|[12]\d|3[01]),[ \t]+(?:19|20)\d{{2}}"
+# A rule-making document number: `R.1989 d.121`.
+_NJ_ADOPTION = r"R\.(?:19|20)\d{2}[ \t]+d\.[ \t]?\d{1,4}"
+_NJ_CODE = r"\d{1,2}:\d{1,3}[A-Z]?(?:-\d{1,3}(?:\.\d{1,3})?)?(?:\([a-z0-9]{1,3}\))*"
+_NJ_CODE_CITE = rf"N\.J\.A\.C\.[ \t]+{_NJ_CODE}"
+# A section of the code named in full without the code's name: `10:87-11.27`.
+# The title and the chapter have two digits or more (`10:87-`), so a ratio or a
+# time range (`1:20-25`) is no section code.
+_NJ_SECTION_CODE = (
+    r"(?<![\w:.\-])\d{2}:\d{2,3}[A-Z]?-\d{1,3}[A-Z]?(?:\.\d{1,3})?"
+    r"(?:\([a-z0-9]{1,3}\))*(?![\w:]|[.\-]\d)"
+)
+_NJ_SHORT_CODE = r"\d{1,2}\.\d{1,3}(?:\([a-z0-9]{1,3}\))*"
+_NJ_ACTION = (
+    r"(?:Amended|Repealed|Adopted|Readopted|New[ \t]+Rule|"
+    r"Repeal[ \t]+and[ \t]+New[ \t]+Rule|"
+    r"As[ \t]+amended(?:[ \t]+on[ \t]+an[ \t]+emergency[ \t]+basis)?|"
+    r"The[ \t]+amendments[ \t]+were[ \t]+readopted|"
+    r"Originally[ \t]+adopted[ \t]+as[ \t]+an[ \t]+Emergency[ \t]+Rule|"
+    rf"Recodified[ \t]+from[ \t]+(?:{_NJ_CODE_CITE}|{_NJ_SHORT_CODE})"
+    r"(?:[ \t]+and[ \t]+amended)?)"
+)
+# `Amended by R.1989 d.121, effective February 21, 1989.`
+_NJ_ADOPTION_NOTE = re.compile(
+    rf"(?:{_NJ_ACTION},?[ \t]+(?:by[ \t]+)?)?{_NJ_ADOPTION},[ \t]+"
+    rf"(?:effective|eff\.)[ \t]+{_NJ_DATE}"
+    rf"(?:[ \t]+\(operative[ \t]+{_NJ_DATE}\)|,[ \t]+operative[ \t]+{_NJ_DATE})?"
+    rf"(?:,[ \t]+expired[ \t]+{_NJ_DATE})?\."
+)
+# `See: 20 N.J.R. 2689(a), 21 New Jersey Register 511(b).`
+_NJ_REGISTER_CITE = (
+    r"[1-9]\d{0,2}[ \t]+(?:N\.J\.R\.|New[ \t]+Jersey[ \t]+Register)[ \t]+"
+    r"[1-9]\d{0,4}\([a-z]\)"
+)
+_NJ_SEE_NOTE = re.compile(
+    rf"See:[ \t]+{_NJ_REGISTER_CITE}(?:,?[ \t]+{_NJ_REGISTER_CITE})*\."
+)
+# `The following annotations apply to N.J.A.C. 10:87-3.18 prior to its repeal by
+# R.2012 d.031:`
+_NJ_SCOPE_NOTE = re.compile(
+    rf"The[ \t]+following[ \t]+annotations[ \t]+apply[ \t]+to[ \t]+{_NJ_CODE_CITE}"
+    r"[ \t]+(?:prior[ \t]+to[ \t]+its[ \t]+repeal|"
+    rf"subsequent[ \t]+to[ \t]+its[ \t]+recodification[ \t]+from[ \t]+{_NJ_CODE_CITE})"
+    rf"[ \t]+by[ \t]+{_NJ_ADOPTION}:"
+)
+# An editorial note states what an adoption changed in the text. It opens with
+# the verb of the change, after an optional paragraph designator, or names the
+# former section.
+_NJ_PARAGRAPH = r"\([a-z]\)(?:[1-9]\d?)?"
+_NJ_EDITORIAL_NOTE = re.compile(
+    rf"(?:In[ \t]+(?:former[ \t]+)?{_NJ_PARAGRAPH}(?:[ \t]+and[ \t]+{_NJ_PARAGRAPH})*"
+    r"[,:]?[ \t]+)?"
+    r"(?i:Amended|Added|Deleted|Inserted|Substituted|Rewrote|Recodified|Revised|"
+    r"Updated|Codified)\b"
+    rf"|Former[ \t]+(?:{_NJ_CODE_CITE}|{_NJ_CODE})"
+    r"|Section[ \t]+was\b|This[ \t]+section[ \t]+was[ \t]+originally\b"
+    r"|Substantially[ \t]+amended\.|Administrative[ \t]+change\."
+    # The authority of an adoption: `The amendments are pursuant to the ... Act
+    # of 1982 (P.L. 97-253).`
+    r"|The[ \t]+[Aa]mendments?[ \t]+(?:is|are|was|were)[ \t]+pursuant[ \t]+to\b"
+)
+_NJ_SENTENCE_END = re.compile(r"\.[\"”)]?(?=[ \t\r\n]+[A-Z(\"“]|[ \t\r\n]*\Z)")
+# The code designators of an editorial note. A designator with no `N.J.A.C.`
+# before it must end its clause: `.`, `,`, `;` or `)` follows it directly. A
+# number that a word follows (`originally 12.5 percent`, `(b)5 dollars`,
+# `recodified to 1.5 times`) is a quantity and keeps its demand.
+_NJ_CLAUSE_END = r"(?=[.,;)])"
+_NJ_DESIGNATOR = re.compile(
+    rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}{_NJ_CLAUSE_END}"
+    rf"|(?<=Former[ \t]){_NJ_CODE}{_NJ_CLAUSE_END}"
+    rf"|(?:(?<=[Rr]ecodified[ \t]from[ \t])|(?<=[Rr]ecodified[ \t]to[ \t])"
+    rf"|(?<=was[ \t]originally[ \t])){_NJ_SHORT_CODE}{_NJ_CLAUSE_END}"
+    rf"|\([a-z]\)[1-9]\d?(?!\d){_NJ_CLAUSE_END}"
+    # A public law number, and the year of the act that it follows.
+    r"|P\.L\.[ \t]+\d{2,3}-\d{1,3}(?!\d)"
+    r"|(?<=[ \t]of[ \t])(?:19|20)\d{2}(?=[ \t]+\(P\.L\.[ \t]+\d)"
+)
+
+
+_NJ_SECTION_NAME = re.compile(rf"{_NJ_CODE_CITE}|{_NJ_SECTION_CODE}")
+
+
+def history_block_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    """The notes of a fully parsed New Jersey History block."""
+
+    if not corpus_citation_path.strip("/").lower().startswith("us-nj/regulation/"):
+        return ()
+    markers = list(_NJ_HISTORY_MARKER.finditer(text))
+    if len(markers) == 1 and text.count("HISTORY:") == 1:
+        position = markers[0].end()
+    elif "HISTORY:" not in text and (
+        _NJ_ADOPTION_NOTE.match(text) or _NJ_SEE_NOTE.match(text)
+    ):
+        # The body of a section with no current text is its History block alone.
+        position = 0
+    else:
+        return ()
+    found: list[StructuralLabelDischarge] = []
+    register_notes = 0
+    while True:
+        while position < len(text) and text[position] in " \t\r\n":
+            position += 1
+        if position >= len(text):
+            break
+        note = (
+            _NJ_ADOPTION_NOTE.match(text, position)
+            or _NJ_SEE_NOTE.match(text, position)
+            or _NJ_SCOPE_NOTE.match(text, position)
+        )
+        if note is not None:
+            register_notes += 1
+            found.append(
+                StructuralLabelDischarge(RULE_HISTORY_BLOCK, note.span(), note.span())
+            )
+            position = note.end()
+            continue
+        end = _NJ_SENTENCE_END.search(text, position)
+        if end is None:
+            return ()
+        if _NJ_EDITORIAL_NOTE.match(text, position) is None and re.search(
+            r"\d", _NJ_SECTION_NAME.sub("", text[position : end.end()])
+        ):
+            # A sentence that is no note form may name sections of the code, and
+            # nothing else in digits.
+            return ()
+        sentence = (position, end.end())
+        found.extend(
+            StructuralLabelDischarge(RULE_HISTORY_BLOCK, designator.span(), sentence)
+            for designator in _NJ_DESIGNATOR.finditer(text, position, end.end())
+        )
+        position = end.end()
+    if not register_notes:
+        return ()
+    return tuple(found)
 
 
 # -- R4: labels of the unit's own document's sections --------------------------
@@ -493,7 +909,13 @@ def structural_label_discharges(
         return ()
     found = [
         *list_ordinal_discharges(source_text),
+        *inline_list_ordinal_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
         *register_history_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+        *history_block_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *section_label_discharges(

@@ -274,6 +274,179 @@ A migration manifest without a `kind` (the owner was a verified generator
 owner) is an ordinary predecessor: the module stays generator-owned and a
 later generator manifest may displace it.
 
+## Waiver ledger transition (plan v3)
+
+A migrated module that has an active record in `known-validation-gaps.yaml`
+fails in another way after the migration, or passes. The waiver audit then
+refuses the unchanged ledger. A v3 plan may therefore carry one
+`waiver_transition` section. The transaction then also writes the ledger and
+the `validation_waiver_set_sha256` line of `.axiom/toolchain.toml`. Both
+postimages are computed from the base blobs; no ledger bytes are supplied.
+
+```json
+"waiver_transition": {
+  "schema": "axiom-encode/migration-waiver-transition/v1",
+  "base_ledger_sha256": "<sha256 of the base ledger>",
+  "operations": [
+    {"path": "...", "operation": "retire", "base_fingerprint": "sha256:...",
+     "post_fingerprint": null, "base_outcome": null, "post_outcome": null,
+     "removed_findings": []}
+  ]
+}
+```
+
+One operation per changed file that has a waiver, sorted by path:
+
+- `retire`: the file passes after the migration. The entry is removed. Only an
+  entry with an active record and no pending record can be retired.
+- `reduce`: the file still fails and no finding is new. The plan carries the
+  canonical base outcome and post outcome. The base outcome must hash to the
+  base active fingerprint, the post outcome to the new fingerprint, and each
+  post finding must be a base finding of the same validator, counted with
+  multiplicity (companion failures the same). Only the fingerprint line of the
+  active record changes; owner, issue, expiry and a pending record stay.
+  `removed_findings` must equal the difference of the two outcomes. Both
+  outcomes must have a shape that `validation-waivers fingerprint` can emit: a
+  failing validator has an error or an issue, the validation result agrees
+  with its validators, a companion that does not pass lists each failure, and
+  an absent companion has no result. The companion must be the same file,
+  must still pass if it passed, and must not run fewer cases. A validator
+  error counts as a finding on both sides. The measured outcome of a failing
+  validator names one of its own listed findings as the error; a post error
+  that is not one of the post validator's listed findings is refused (an
+  errored validator is not a measured subset), and a base error that is no
+  listed finding and is gone is a removed finding. This shape rule catches
+  the compile crash (its error is the exception, its issue a wrapped
+  message) and an oracle or reviewer crash (no issue). It cannot catch a CI
+  crash: the pipeline gives the crash text as the error and as the one issue,
+  the shape of one measured CI finding, and the bound outcome keeps no more.
+  So the lane measurement reads two structural marks, which are no part of
+  the outcome or its fingerprint. The pipeline sets
+  `ValidationResult.details["validator_crashed"]` when the CI step raises,
+  and on the compile or CI step when a code site of the step finds that the
+  engine or the composer did not judge the module: a test case that timed
+  out or could not be started, a composer that is missing, not executable,
+  timed out, could not be started or gave no output file, and a compile
+  that returned no artifact payload. A nonzero exit of the engine or the
+  composer is a measured finding and is not marked. And an issue of the typed check
+  `compile:rules-engine/crashed` means that the engine could not be run
+  (the CI step reports a crash of its own engine compile that way, with the
+  shape of one measured finding). The
+  lane refuses a `reduce` whose measured post side has a validator with
+  either mark, or whose measurement does not report crashed validators. The
+  guard and the audit read only the receipt and the fingerprints; for this
+  they trust the lane measurement. Known residual: the companion run has
+  no crash mark. A companion case that raises is recorded as a companion
+  failure with the exception text, the same channel that the case runner
+  uses for a deliberate case refusal, and a companion compile that the
+  engine could not run is recorded as a failure with its error output. So
+  either, with the same text on both sides, reads as an unchanged companion
+  failure and does not refuse a `reduce` (follow-up: axiom-encode#2652). A
+  validator that joins several issues into one error (`amendment_timing`)
+  reads as errored with two or more issues and is refused; no waiver
+  outcome holds it today, because `validation-waivers fingerprint` gives the
+  pipeline no amendment documents.
+
+  `reduce` rewrites `active.fingerprint` of a record that the owner approved.
+  It needs no pending record and no owner step in the ledger. The proof is
+  only this: the post findings are a strict subset of the base findings. A
+  person still approves two things: the rulespec pull request that carries
+  the migration and its ledger, and the bump of the verifier pin.
+  The owner approved this rule on 2026-12-17, on the condition that the
+  subset proof refuses the outcome shapes above and compares the companion
+  cases. Known limit: nobody checks that a removed finding was removed for a
+  correct reason.
+- `consume`: the post fingerprint equals the pending record that the owner
+  staged on the protected base in a waiver-only pull request. The entry
+  becomes that record. An expired pending record is refused.
+
+Anything else refuses the whole plan: a finding that the base outcome does not
+hold (a changed value in a finding is a new finding), a validator that did not
+fail on the base, a base fingerprint that is not the ledger's active record, an
+operation for a path that the migration does not change, a section on a v1 or
+v2 plan, or a section whose `base_ledger_sha256` is not the base ledger.
+
+The plan is part of the receipt, so the receipt binds every operation, both
+fingerprints, both outcomes and the removed findings. The signed manifests bind
+the digest of the computed ledger.
+
+Before the lane keeps the transaction it validates every migrated file on the
+installed tree. The measurement takes the inputs of `validation-waivers
+audit`: `--axiom-rules-engine-path` (required), `--axiom-compose-path` and
+`--rulespec-dependency-root`. The engine checkout must be a clean Git
+checkout at the commit that the base pins in
+`workflow_toolchain.axiom_rules_engine_ref` (`.axiom/workflow-toolchain.toml`);
+another engine, a changed one, or a base with no pin refuses before a module
+is measured. The command cannot prove that the composer and the dependency
+roots are the ones of CI, so the audit in CI stays the proof: a ledger change
+puts the audit in full scope. On the measured tree a file with an active
+record in the computed ledger must fail with exactly that fingerprint, and
+every other migrated file must pass. A `retire` of a file that still fails, a
+fingerprint that is not the observed failure, and a waived file that the plan
+does not name all roll the transaction back.
+
+`guard-generated` and `validation-waivers audit` admit the ledger change only
+in the change that introduces the receipt, and only when the ledger equals,
+byte for byte, the base ledger with the receipt's operations applied. A ledger
+line for any other path, a changed owner, issue or expiry, a ledger without
+the toolchain digest, and a second ledger change that points at a landed
+receipt are refused. The audit then compares every changed record with the
+failure that it observes itself.
+
+To build the section: run the plan with `--dry-run` in a scratch checkout, run
+`validation-waivers fingerprint --json` on the changed files of the base and
+of the scratch tree, and pass both results to
+`validation_waiver_migration.build_waiver_transition`. Measure with the
+verifier that repository CI runs; a fingerprint from another verifier is
+refused by the audit.
+
+Waived importers. A waived module that imports a changed file keeps its
+bytes, but its observed outcome can change: the load failure of an import goes
+away. The section may list such modules under `importers` (sorted paths, each
+with an operation). The rules for an importer:
+
+- The plan only names it. The tool reads its import closure from the base
+  tree, as the engines read top-level `imports`, and refuses an importer that
+  does not reach a changed file. Every replay of the receipt repeats the proof.
+- Only `retire` and `reduce` are admitted, never `consume`. A `reduce` must
+  leave a sub-multiset of the waived findings, as for a changed file.
+- The lane measures every waived importer of the changed files, named or not.
+  One that still fails must show exactly the fingerprint of its record in the
+  computed ledger; one that passes must be retired by the plan. An importer
+  whose failure text changes, or that gains a finding, cannot have an
+  operation, so the whole plan is refused. Take the cause out of the plan, or
+  land the change that removes it first.
+- A change that also modifies a named importer is refused.
+- A waived module that cannot be read (it does not parse, or it reaches a
+  module that does not parse) has imports that cannot be followed. It counts
+  as a reader of every changed file and is measured for every plan.
+
+Not covered. The lane measures the waived modules whose import closure, read
+from top-level `imports` of the base tree, holds a changed file. Other readers
+of a changed file are outside that set:
+
+- a waived module that reads a changed file in another way than a top-level
+  import (a proof pin with no import, a composition input);
+- an importer with no waiver (it passes on the base; the lane does not
+  measure it after the migration);
+- an importer whose ledger entry has only a pending record;
+- a module whose companion test, and not the module, imports a changed file.
+
+A plan that names one of these as an importer is refused ("does not reach a
+file that the migration changes", or no active record). For all four the
+proof is the waiver audit of the pull request, which measures in full scope
+when the ledger changes.
+
+An entry block of the ledger ends at its last record line. A blank line or a
+comment after an entry (also an indented one) stays where it is when the
+entry is retired, reduced or consumed.
+
+The refusals carry declared checks: `guard:waiver/migration-transition`
+(guard), `validation-waivers:migration-transition/ledger` (audit) and
+`migrate:waiver-transition/measurement` (lane measurement of a changed file)
+and `migrate:waiver-transition/importer-outcome` (lane measurement of a waived
+importer).
+
 Other metadata, executable rules, source proofs, dates, and companion files
 remain unchanged. The existing complete proof-pin cascade updates affected
 import hashes and records each change. Replay reconstructs the entire change

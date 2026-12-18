@@ -39,6 +39,12 @@ from .proof_hash_migration import (
     _render_scalar,
     _resolve_base_bound_cascade,
 )
+from .validation_waiver_migration import (
+    WaiverTransition,
+    load_waiver_transition,
+    require_importers_reach_changed_files,
+)
+from .validation_waivers import ValidationWaiverError
 
 PLAN_SCHEMA: Final = "axiom-encode/retired-source-metadata-migration-plan/v1"
 RECEIPT_SCHEMA: Final = "axiom-encode/retired-source-metadata-migration-receipt/v1"
@@ -65,6 +71,10 @@ PLURAL_HISTORY_RATIONALE: Final = (
     "The removed plural corpus_citation_paths field listed these paths and "
     "the first listed path is the primary citation"
 )
+# Optional section of a v3 plan: the waiver ledger operations of the migrated
+# files (retire, reduce, consume). The receipt binds the plan, so it binds
+# each operation, both fingerprints, both outcomes and the removed findings.
+WAIVER_TRANSITION_KEY: Final = "waiver_transition"
 MIGRATION_TOOL: Final = "axiom-encode migrate-retired-source-metadata"
 RECEIPT_DIR: Final = Path(".axiom") / "retired-source-metadata-migrations"
 _GIT_OBJECT = re.compile(r"[0-9a-f]{40}")
@@ -302,16 +312,28 @@ def load_plan_bytes(raw: bytes) -> RetiredSourceMetadataPlan:
     """Parse exact-schema authority bound to a full RuleSpec base commit."""
 
     payload = _load_json(raw, label="migration plan", limit=1024 * 1024)
-    if not isinstance(payload, dict) or set(payload) != {
-        "schema_version",
-        "base_commit",
-        "modules",
-    }:
+    required = {"schema_version", "base_commit", "modules"}
+    if not isinstance(payload, dict) or set(payload) - {WAIVER_TRANSITION_KEY} != (
+        required
+    ):
         raise RetiredSourceMetadataError(
             "migration plan must contain exactly schema_version, base_commit, modules"
         )
     if payload["schema_version"] not in PLAN_SCHEMAS:
         raise RetiredSourceMetadataError("migration plan schema_version is unsupported")
+    if WAIVER_TRANSITION_KEY in payload:
+        # Only the v3 plan may carry the waiver ledger transition, and its
+        # exact schema and proofs are those of validation_waiver_migration.
+        if payload["schema_version"] != PLAN_SCHEMA_V3:
+            raise RetiredSourceMetadataError(
+                "only a v3 migration plan may carry waiver_transition"
+            )
+        try:
+            load_waiver_transition(payload[WAIVER_TRANSITION_KEY])
+        except ValidationWaiverError as exc:
+            raise RetiredSourceMetadataError(
+                f"migration plan waiver_transition is invalid: {exc}"
+            ) from exc
     base = payload["base_commit"]
     if not isinstance(base, str) or _GIT_OBJECT.fullmatch(base) is None:
         raise RetiredSourceMetadataError(
@@ -1750,6 +1772,22 @@ def _leaves_first(
     return tuple(result)
 
 
+def plan_waiver_transition(
+    plan: RetiredSourceMetadataPlan,
+) -> WaiverTransition | None:
+    """Return the plan's parsed waiver ledger transition, if it carries one."""
+
+    raw = plan.payload.get(WAIVER_TRANSITION_KEY)
+    if raw is None:
+        return None
+    try:
+        return load_waiver_transition(raw)
+    except ValidationWaiverError as exc:
+        raise RetiredSourceMetadataError(
+            f"migration plan waiver_transition is invalid: {exc}"
+        ) from exc
+
+
 def build_migration(
     plan: RetiredSourceMetadataPlan,
     *,
@@ -1846,6 +1884,23 @@ def build_migration(
         MigrationFile(Path(path), base_files[path], final[path], path in rewritten)
         for path in ordered_paths
     )
+    transition = plan_waiver_transition(plan)
+    if transition is not None and not transition.changed_paths <= set(ordered_paths):
+        raise RetiredSourceMetadataError(
+            "waiver_transition names a path that the migration does not change: "
+            + ", ".join(sorted(transition.changed_paths - set(ordered_paths)))
+        )
+    if transition is not None and transition.importers:
+        # An importer keeps its bytes. The plan only names it: its import
+        # closure is read from the base tree, here and in every replay.
+        try:
+            require_importers_reach_changed_files(
+                transition, base_files=base_files, changed_paths=ordered_paths
+            )
+        except ValidationWaiverError as exc:
+            raise RetiredSourceMetadataError(
+                f"migration plan waiver_transition is invalid: {exc}"
+            ) from exc
     if prior_manifests is not None and set(prior_manifests) != set(ordered_paths):
         raise RetiredSourceMetadataError(
             "prior owners must cover every migrated file exactly"

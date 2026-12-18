@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import os
 from types import SimpleNamespace
 
@@ -47,6 +48,28 @@ def test_lowest_work_checks_the_slower_results_too(monkeypatch):
 
     with pytest.raises(AssertionError):
         scaling.lowest_work(lambda: next(results), check, runs=2)
+
+
+@pytest.mark.parametrize("collecting", [True, False])
+def test_lowest_work_times_with_the_collector_off_and_restores_it(collecting):
+    seen = []
+
+    def call():
+        seen.append(gc.isenabled())
+        if len(seen) == 3:
+            raise ValueError("stop")
+        return sum(range(1_000))
+
+    was_enabled = gc.isenabled()
+    try:
+        gc.enable() if collecting else gc.disable()
+        # Also restored when the timed call raises.
+        with pytest.raises(ValueError, match="stop"):
+            scaling.lowest_work(call, lambda result: seen.append(gc.isenabled()))
+        assert seen == [False, collecting, False]
+        assert gc.isenabled() is collecting
+    finally:
+        gc.enable() if was_enabled else gc.disable()
 
 
 @pytest.mark.parametrize("runs", (0, -1))
