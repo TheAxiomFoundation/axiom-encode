@@ -5650,9 +5650,10 @@ def _fingerprint_validation_waiver_modules_impl(
     """Fingerprint every module; each validate opens its own resolution scope.
 
     With ``report_crashed_validators`` each row also lists, as
-    ``crashed_validators``, the validators that raised instead of giving their
-    findings (``VALIDATOR_CRASHED_DETAIL``). The list is no part of the outcome
-    or its fingerprint; the default rows are unchanged.
+    ``crashed_validators``, the validators that did not measure: they raised,
+    or their engine or composer did not judge the module
+    (``_validation_waiver_validator_crashed``). The list is no part of the
+    outcome or its fingerprint; the default rows are unchanged.
     """
 
     root = Path(root).resolve()

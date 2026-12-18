@@ -279,20 +279,26 @@ One operation per changed file that has a waiver, sorted by path:
   crash: the pipeline gives the crash text as the error and as the one issue,
   the shape of one measured CI finding, and the bound outcome keeps no more.
   So the lane measurement reads two structural marks, which are no part of
-  the outcome or its fingerprint: the pipeline sets
-  `ValidationResult.details["validator_crashed"]` when the CI step raises,
-  and an issue of the typed check `compile:rules-engine/crashed` means that
-  the engine did not judge the module (the CI step reports a crash of its
-  own engine compile that way, with the shape of one measured finding). The
+  the outcome or its fingerprint. The pipeline sets
+  `ValidationResult.details["validator_crashed"]` on the compile or CI step
+  when the step raises, or when a code site of the step finds that the
+  engine or the composer did not judge the module: a test case that timed
+  out or could not be started, a composer that is missing, not executable,
+  timed out or could not be started, and a compile that returned no
+  artifact payload. And an issue of the typed check
+  `compile:rules-engine/crashed` means that the engine could not be run
+  (the CI step reports a crash of its own engine compile that way, with the
+  shape of one measured finding). The
   lane refuses a `reduce` whose measured post side has a validator with
   either mark, or whose measurement does not report crashed validators. The
   guard and the audit read only the receipt and the fingerprints; for this
-  they trust the lane measurement. Known residual: a companion case that
-  raises is recorded as a companion failure with the exception text, the
-  same channel that the case runner uses for a deliberate case refusal, so
-  a case that raises the same text on both sides reads as an unchanged
-  companion failure and does not refuse a `reduce` (follow-up:
-  axiom-encode#2652). A
+  they trust the lane measurement. Known residual: the companion run has
+  no crash mark. A companion case that raises is recorded as a companion
+  failure with the exception text, the same channel that the case runner
+  uses for a deliberate case refusal, and a companion compile that the
+  engine could not run is recorded as a failure with its error output. So
+  either, with the same text on both sides, reads as an unchanged companion
+  failure and does not refuse a `reduce` (follow-up: axiom-encode#2652). A
   validator that joins several issues into one error (`amendment_timing`)
   reads as errored with two or more issues and is refused; no waiver
   outcome holds it today, because `validation-waivers fingerprint` gives the
