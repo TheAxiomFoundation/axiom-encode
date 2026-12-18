@@ -280,12 +280,13 @@ One operation per changed file that has a waiver, sorted by path:
   the shape of one measured CI finding, and the bound outcome keeps no more.
   So the lane measurement reads two structural marks, which are no part of
   the outcome or its fingerprint. The pipeline sets
-  `ValidationResult.details["validator_crashed"]` on the compile or CI step
-  when the step raises, or when a code site of the step finds that the
+  `ValidationResult.details["validator_crashed"]` when the CI step raises,
+  and on the compile or CI step when a code site of the step finds that the
   engine or the composer did not judge the module: a test case that timed
   out or could not be started, a composer that is missing, not executable,
-  timed out or could not be started, and a compile that returned no
-  artifact payload. And an issue of the typed check
+  timed out, could not be started or gave no output file, and a compile
+  that returned no artifact payload. A nonzero exit of the engine or the
+  composer is a measured finding and is not marked. And an issue of the typed check
   `compile:rules-engine/crashed` means that the engine could not be run
   (the CI step reports a crash of its own engine compile that way, with the
   shape of one measured finding). The

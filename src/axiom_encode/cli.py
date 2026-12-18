@@ -5615,10 +5615,11 @@ def _fingerprint_validation_waiver_modules(
 
 
 def _validation_waiver_validator_crashed(validation) -> bool:
-    """Whether a validator raised or its engine could not be run.
+    """Whether a validator did not measure: it raised, or its engine did not judge.
 
     Two structural marks, no message text: the detail that the pipeline sets
-    when a validator raised (``VALIDATOR_CRASHED_DETAIL``), and an issue of the
+    when a step raised or its engine or composer did not judge the module
+    (``VALIDATOR_CRASHED_DETAIL``), and an issue of the
     typed check ``compile:rules-engine/crashed`` (the engine did not judge the
     artifact; the CI step reports its own engine crash that way, with the
     shape of one measured finding).

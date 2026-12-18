@@ -38161,9 +38161,10 @@ class RuleSpecCompanionActuals:
     outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
 
 
-# ``ValidationResult.details`` key, ``True`` when the validator raised instead
-# of giving its findings. A detail is no part of a waiver outcome or its
-# fingerprint.
+# ``ValidationResult.details`` key, ``True`` when the validator did not give
+# measured findings: it raised, or a site of the step found that the engine or
+# the composer did not judge the module. A detail is no part of a waiver
+# outcome or its fingerprint.
 VALIDATOR_CRASHED_DETAIL = "validator_crashed"
 
 
@@ -40104,6 +40105,7 @@ class ValidatorPipeline:
             ), None
         if not composed_file.is_file() or composed_file.is_symlink():
             message = "axiom-compose succeeded without a regular output file"
+            self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
         return result, composed_file
 

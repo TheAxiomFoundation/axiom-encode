@@ -939,8 +939,9 @@ def test_a_compile_step_whose_engine_did_not_judge_is_marked(tmp_path):
         "composer-not-executable",
         subprocess.TimeoutExpired(["axiom-compose"], 300),
         OSError("exec format error"),
+        "no-output",
     ],
-    ids=["no-composer", "not-executable", "timeout", "os-error"],
+    ids=["no-composer", "not-executable", "timeout", "os-error", "no-output"],
 )
 def test_a_composer_that_did_not_run_is_recorded(tmp_path, failure):
     policy_repo = _canonical_rulespec_content_root(tmp_path / "repos", "us")
@@ -963,6 +964,7 @@ def test_a_composer_that_did_not_run_is_recorded(tmp_path, failure):
             validator_pipeline.subprocess,
             "run",
             side_effect=failure if isinstance(failure, BaseException) else None,
+            return_value=subprocess.CompletedProcess([], 0, "", ""),
         ),
     ):
         result, composed = pipeline._compose_rulespec_module(rules_file, tmp_path)
@@ -56272,13 +56274,88 @@ def test_a_compile_that_returns_no_artifact_payload_is_recorded(tmp_path, payloa
         "_compile_rulespec_to_artifact",
         return_value=(subprocess.CompletedProcess([], 0, "", ""), payload),
     ):
-        try:
-            result = pipeline._run_rulespec_ci_impl(rules_file)
-        except Exception:
-            result = None
-    assert "no-artifact-payload" in unjudged
-    if result is not None:
-        assert (
-            "Axiom rules engine compile did not return an artifact payload."
-            in result.issues
+        result = pipeline._run_rulespec_ci_impl(rules_file)
+    assert unjudged == ["no-artifact-payload"]
+    assert (
+        "Axiom rules engine compile did not return an artifact payload."
+        in result.issues
+    )
+
+
+# --- a measured failure of the engine is a finding, not a crash ---------------
+
+
+def _sink_pipeline(tmp_path, **kwargs):
+    policy_repo = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        **kwargs,
+    )
+    pipeline._engine_unjudged = []
+    return pipeline
+
+
+def _engine_rejects():
+    return subprocess.CompletedProcess([], 2, "", "error: unknown rule kind")
+
+
+def test_a_compile_that_the_engine_rejects_is_not_recorded(tmp_path):
+    pipeline = _sink_pipeline(tmp_path)
+    rules_file = pipeline.policy_repo_path / "statutes" / "26" / "1.yaml"
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    with patch.object(
+        pipeline,
+        "_compile_rulespec_to_artifact",
+        return_value=(_engine_rejects(), None),
+    ):
+        result = pipeline._run_rulespec_compile_check(rules_file)
+        ci = pipeline._run_rulespec_ci_impl(rules_file)
+    assert result.passed is False and result.issues
+    assert any("unknown rule kind" in issue for issue in ci.issues)
+    assert pipeline._engine_unjudged == []
+
+
+def test_a_composer_that_fails_on_the_module_is_not_recorded(tmp_path):
+    composer = tmp_path / "axiom-compose"
+    composer.write_text("#!/bin/sh\n")
+    composer.chmod(0o755)
+    pipeline = _sink_pipeline(tmp_path, axiom_compose_path=composer)
+    rules_file = pipeline.policy_repo_path / "policies" / "composition.yaml"
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    rules_file.write_text("format: rulespec/v1\n")
+    with (
+        patch.object(pipeline, "_owning_program_specs", return_value=[rules_file]),
+        patch.object(
+            validator_pipeline.subprocess, "run", return_value=_engine_rejects()
+        ),
+    ):
+        result, composed = pipeline._compose_rulespec_module(rules_file, tmp_path)
+    assert (result.returncode, composed) == (2, None)
+    assert "axiom-compose failed" in result.stderr
+    assert pipeline._engine_unjudged == []
+
+
+def test_a_test_case_that_the_engine_rejects_is_not_recorded(tmp_path):
+    pipeline = _sink_pipeline(tmp_path)
+    with patch.object(
+        validator_pipeline.subprocess, "run", return_value=_engine_rejects()
+    ):
+        outputs, issues = pipeline._run_rulespec_derived_test_case(
+            binary=tmp_path / "axiom-rules-engine",
+            compiled_path=tmp_path / "compiled.json",
+            case={"input": {}},
+            case_name="rejected_case",
+            case_index=1,
+            period={"period_kind": "month", "start": "2026-01-01", "end": "2026-01-31"},
+            output_names=["benefit"],
+            derived_by_key={"benefit": {"entity": "Household"}},
+            require_legal_input_keys=False,
+            legal_ids_by_friendly_name={},
+            declared_relation_names=set(),
+            module_target=None,
         )
+    assert outputs is None and issues
+    assert pipeline._engine_unjudged == []
