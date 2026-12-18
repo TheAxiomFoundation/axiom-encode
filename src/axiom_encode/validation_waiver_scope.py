@@ -660,6 +660,24 @@ class _ReadSets:
             }
         return self.atomic_files[content_root]
 
+    def child_modules(self, module: Path) -> list[Path]:
+        """Return the modules below ``<module>/`` that validation parses.
+
+        The child-fragment check parses each of them and resolves its imports
+        to read the exported rule names of every module that a child imports,
+        wherever that module is. So a child's imports are inputs of the
+        waived module. The walk from a child follows its whole closure, which
+        is more than the one hop the check reads.
+        """
+        child_root = module.with_suffix("")
+        if not child_root.is_dir():
+            return []
+        return sorted(
+            child
+            for child in child_root.rglob("*.yaml")
+            if not child.name.endswith(".test.yaml") and child.is_file()
+        )
+
     def key(self, path: Path) -> _AliasKey | None:
         """Return a dependency's comparison key, or None outside the checkout.
 
@@ -1124,6 +1142,8 @@ class _ReadSets:
                 dependencies.update(self.modules(upstream_root))
         if module.is_file():
             dependencies.update(self.closure(module, content_root))
+            for child in self.child_modules(module):
+                dependencies.update(self.closure(child, content_root))
             if companion.is_file():
                 # CI checks resolve absolute companion references against
                 # their source modules, including targets the module never
@@ -1180,6 +1200,9 @@ def _waiver_selection_reasons(
     starts = [module] if module.is_file() else []
     if starts and companion.is_file():
         starts.append(companion)
+    if starts:
+        # The child-fragment check reads what each child module imports.
+        starts.extend(reader.child_modules(module))
     # The walk also proves that every import of this waiver's closure can be
     # classified, whatever changed. The inputs every waiver reads (the ledger,
     # the toolchain file, Git identity files) need no comparison here: none of
