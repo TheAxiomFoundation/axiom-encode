@@ -11214,6 +11214,7 @@ def _evaluate_artifact_in_scope(
                     else ()
                 ),
                 discharge_records=numeric_occurrence_discharges,
+                content=content,
             )
         )
     else:
