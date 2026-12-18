@@ -909,8 +909,10 @@ def main(argv: list[str] | None = None) -> int:
         with args.github_output.open("a") as output:
             output.write(f"short={'false' if reason else 'true'}\n")
         if reason:
+            # The reason can quote path names from the pull request; repr()
+            # keeps a newline in one from starting a workflow command line.
             print(
-                f"encoder version provenance: not a bump pull request: {reason}; "
+                f"encoder version provenance: not a bump pull request: {reason!r}; "
                 "the full suite runs",
                 file=sys.stderr,
             )

@@ -508,3 +508,82 @@ def test_the_proof_step_reads_the_rule_from_the_base_with_cat_file():
         'python3 -I "$checker" bump-pull-request --repo . --ref HEAD \\\n'
         '  --github-output "$GITHUB_OUTPUT"\n'
     )
+
+
+def test_a_path_with_a_newline_cannot_start_a_workflow_command(
+    repo: Path, tmp_path: Path
+):
+    merge = _bump_pull_request(
+        repo, edit=_extra("x\n::set-output name=short::true\n::warning ::y")
+    )
+    output = tmp_path / "output"
+
+    refused = _cli(repo, merge, output)
+
+    assert output.read_text() == "short=false\n"
+    assert not any(line.startswith("::") for line in refused.stderr.splitlines())
+
+
+def test_a_gitlink_in_the_pull_request_is_refused(repo: Path):
+    def gitlink(r: Path) -> None:
+        # A nested repository: `git add -A` records it as a gitlink (160000).
+        sub = r / "vendor/sub"
+        sub.mkdir(parents=True)
+        _git(sub, "init", "-q")
+        _git(sub, "config", "user.email", "test@example.com")
+        _git(sub, "config", "user.name", "Test")
+        _git(sub, "commit", "-q", "--allow-empty", "-m", "sub")
+
+    merge = _bump_pull_request(repo, edit=gitlink)
+
+    assert _git(repo, "ls-tree", "-r", merge, "vendor/").startswith("160000 commit")
+    assert "does not change exactly" in _refusal(repo, merge)
+
+
+def test_a_merge_commit_as_the_pull_request_head_is_refused(repo: Path):
+    start = _git(repo, "rev-parse", "main")
+    _git(repo, "checkout", "-q", "-b", "other", "main")
+    _write(repo, "docs/other.md", "other\n")
+    _commit(repo, "other")
+    # The head merges another main-based branch into the bump commit.
+    _git(repo, "checkout", "-q", "-b", "automation/encoder-version-bump", start)
+    version_provenance.bump(repo)
+    _commit(repo, "Bump encoder version")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "Merge other", "other")
+    _git(repo, "checkout", "-q", "--detach", "main")
+    _git(
+        repo, "merge", "-q", "--no-ff", "-m", "merge", "automation/encoder-version-bump"
+    )
+    merge = _git(repo, "rev-parse", "HEAD")
+
+    assert (
+        len(_git(repo, "rev-list", "--parents", "-n", "1", f"{merge}^2").split()) == 3
+    )
+    assert _refusal(repo, merge) == (
+        "the pull request head is not one commit on a single parent"
+    )
+
+
+def test_an_octopus_merge_is_refused(repo: Path):
+    _bump_pull_request(repo)
+    _git(repo, "checkout", "-q", "-b", "third", "main")
+    _write(repo, "docs/third.md", "third\n")
+    _commit(repo, "third")
+    _git(repo, "checkout", "-q", "--detach", "main")
+    _git(
+        repo,
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "octopus",
+        "automation/encoder-version-bump",
+        "third",
+    )
+    merge = _git(repo, "rev-parse", "HEAD")
+
+    assert _refusal(repo, merge) == (
+        f"{merge} is not a two-parent pull request merge commit"
+    )
