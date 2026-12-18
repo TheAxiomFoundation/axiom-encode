@@ -1391,11 +1391,15 @@ def test_shadow_deadline_is_positive_and_bounded(value, seconds):
 def test_selector_that_exits_keeps_the_audit_exit_code(
     audit_repo, capsys, tmp_path, select
 ):
+    @hides_environment
+    def selector(paths, **kwargs):
+        return select()
+
     code, report, executed, record, _summary = _run_with_shadow(
         audit_repo,
         capsys,
         tmp_path,
-        select=lambda paths, **kwargs: select(),
+        select=selector,
         changed=["README.md"],
     )
 
@@ -1412,6 +1416,7 @@ def test_selector_past_the_deadline_keeps_the_audit_exit_code(
 ):
     monkeypatch.setattr(cli, "_waiver_shadow_deadline", lambda args: 0.3)
 
+    @hides_environment
     def select(paths, **kwargs):
         while True:
             time.sleep(0.05)
