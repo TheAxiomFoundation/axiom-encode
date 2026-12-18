@@ -159,6 +159,7 @@ from axiom_encode.repo_routing import find_policy_repo_root
 from tests.environment_assertions import (
     environment_variable,
     hides_environment,
+    raising,
 )
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.real_engine import ABSENT_ROOT
@@ -56234,7 +56235,9 @@ def test_a_test_case_that_the_engine_could_not_run_is_recorded(tmp_path):
     )
     pipeline._engine_unjudged = unjudged = []
     with patch.object(
-        validator_pipeline.subprocess, "run", side_effect=OSError("exec format error")
+        validator_pipeline.subprocess,
+        "run",
+        side_effect=raising(OSError("exec format error")),
     ):
         outputs, issues = pipeline._run_rulespec_derived_test_case(
             binary=tmp_path / "axiom-rules-engine",
