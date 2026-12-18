@@ -117,7 +117,7 @@ def test_a_module_shaped_path_in_an_unread_tree_is_not_a_module(path: str):
 
 def _existed(path: str) -> bytes | None:
     """Every changed path existed at the base."""
-    return b"earlier\n"
+    return b"earlier: true\n"
 
 
 def _select(*args, **kwargs):
@@ -153,23 +153,31 @@ def test_unread_change_selects_no_atomic_waiver(tmp_path: Path):
     assert selection.paths == ()
 
 
-def test_unread_yaml_still_selects_every_composition(tmp_path: Path):
+def test_unread_yaml_selects_a_composition_only_when_the_composer_load_changes(
+    tmp_path: Path,
+):
     root = tmp_path / "rulespec-us"
     atomic, federal, composition = _repository(root)
     pending = _file(root, "oracle-coverage-pending.yaml", "pending: []\n")
     fixture = _file(root, "tests/fixtures/case.yml", "a: 1\n")
+    changed = {pending, fixture, _file(root, "tests/test_x.py")}
+    waivers = [atomic, federal, composition]
 
-    selection = _select(
-        [atomic, federal, composition],
+    loaded = _select(waivers, root=root, changed_paths=changed)
+    # The composer loads every YAML file of the checkout and refuses a file
+    # whose root is not a mapping: it then fails every composition.
+    refused = _select(
+        waivers,
         root=root,
-        changed_paths={pending, fixture, _file(root, "tests/test_x.py")},
+        changed_paths=changed,
+        base_content=lambda path: b"- a\n" if path == fixture else b"a: 1\n",
     )
 
-    assert selection.scope == "incremental"
-    assert selection.paths == (composition,)
-    assert selection.reasons[composition] == [
-        f"composition scans changed YAML file: {pending}",
-        f"composition scans changed YAML file: {fixture}",
+    assert loaded.scope == refused.scope == "incremental"
+    assert loaded.paths == ()
+    assert refused.paths == (composition,)
+    assert refused.reasons[composition] == [
+        f"composer could not load the base version of changed file: {fixture}"
     ]
 
 
@@ -190,7 +198,9 @@ def test_train_with_the_pending_list_selects_what_its_modules_select(tmp_path: P
     )
 
     assert alone.scope == train.scope == "incremental"
-    assert set(alone.paths) == set(train.paths) == {atomic, composition}
+    # No ProgramSpec scope reaches the new module, so the composition is not
+    # selected (tests/test_validation_waiver_scope_composition_closure.py).
+    assert set(alone.paths) == set(train.paths) == {atomic}
 
 
 def test_an_unknown_file_beside_an_unread_one_forces_the_full_audit(tmp_path: Path):
@@ -771,10 +781,11 @@ def test_a_base_reader_that_refuses_a_path_forces_the_full_audit(tmp_path: Path)
     )
 
 
-def test_the_base_is_not_asked_about_a_module_or_a_document(tmp_path: Path):
+def test_the_base_is_not_asked_about_a_companion_or_a_document(tmp_path: Path):
     root = tmp_path / "rulespec-us"
     atomic, _federal, _composition_path = _repository(root)
     _file(root, "README.md")
+    _file(root, atomic.removesuffix(".yaml") + ".test.yaml", "cases: []\n")
 
     def never(relative: str) -> bytes | None:
         raise AssertionError(relative)
@@ -782,7 +793,7 @@ def test_the_base_is_not_asked_about_a_module_or_a_document(tmp_path: Path):
     selection = select_validation_waiver_scope(
         [atomic],
         root=root,
-        changed_paths={atomic, "README.md"},
+        changed_paths={atomic.removesuffix(".yaml") + ".test.yaml", "README.md"},
         base_content=never,
     )
 
@@ -1070,14 +1081,19 @@ def test_a_path_below_a_directory_named_as_a_yaml_file_forces_the_full_audit(
     )
 
 
-def test_an_unread_yaml_suffix_in_another_case_still_selects_a_composition(
+def test_an_unread_yaml_suffix_in_another_case_is_a_composer_file(
     tmp_path: Path,
 ):
     root = tmp_path / "rulespec-us"
     atomic, _federal, composition = _repository(root)
     changed = {_file(root, "tests/fixtures/CASE.YAML", "a: 1\n")}
 
-    selection = _select([atomic, composition], root=root, changed_paths=changed)
+    selection = _select(
+        [atomic, composition],
+        root=root,
+        changed_paths=changed,
+        base_content=lambda path: b"- a\n",
+    )
 
     assert selection.scope == "incremental"
     assert selection.paths == (composition,)
