@@ -9936,6 +9936,18 @@ def test_closest_exact_source_excerpt_rejects_unrelated_numeric_text():
     assert repaired is None
 
 
+def test_closest_exact_source_excerpt_reanchors_belgian_structural_number():
+    exact = "La cotisation mensuelle est exigible (17)."
+    assert (
+        _closest_exact_source_excerpt(
+            source_text=exact,
+            excerpt="La cotisation mensuelle est payable (17).",
+            numeric_profile="be-BE",
+        )
+        == exact
+    )
+
+
 def test_closest_exact_source_excerpt_uses_de_numeric_profile():
     source_text = (
         "Der Betrag ist laut Tabelle 34,87 Euro.\n\n"
@@ -10630,6 +10642,43 @@ rules:
         exact_excerpt
     )
     assert after_payload == before_payload
+
+
+def test_legacy_exact_dependent_reanchor_uses_belgian_profile(monkeypatch):
+    from axiom_encode import cli
+
+    stale = "La cotisation mensuelle est payable (17)."
+    exact = "La cotisation mensuelle est exigible (17)."
+    raw = f"""format: rulespec/v1
+rules:
+- name: monthly_contribution
+  metadata:
+    proof:
+      atoms:
+      - source:
+          corpus_citation_path: be/statute/example/1
+          excerpt: "{stale}"
+""".encode()
+    profiles = []
+
+    def closest(**kwargs):
+        profiles.append(kwargs["numeric_profile"])
+        return _closest_exact_source_excerpt(**kwargs)
+
+    monkeypatch.setattr(cli, "_closest_exact_source_excerpt", closest)
+    monkeypatch.setattr(
+        cli,
+        "_local_corpus_body_for_corpus_path",
+        lambda _path, *, corpus_release: exact,
+    )
+    migrated, reanchors = _reanchor_legacy_exact_dependent_proof_excerpts(
+        raw,
+        corpus_release=SimpleNamespace(),
+    )
+    assert profiles == ["be-BE"]
+    assert migrated == raw.replace(stale.encode(), exact.encode())
+    assert len(reanchors) == 1
+    assert reanchors[0]["after"] == exact
 
 
 def test_reanchor_legacy_exact_dependent_rate_ellipsis_uses_rule_source(

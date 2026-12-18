@@ -16687,7 +16687,13 @@ class _LegacyNumericCollector:
         self.inventory.append(self.occurrence(view, span, value, **kwargs))
 
 
-_NUMERIC_EXTRACTION_PROFILES = frozenset({"legacy", "en-US", "en-GB", "de-DE", "da-DK"})
+_LEGACY_NUMERIC_PROFILES = frozenset({"legacy", "be-BE"})
+_NUMERIC_EXTRACTION_PROFILES = _LEGACY_NUMERIC_PROFILES | {
+    "en-US",
+    "en-GB",
+    "de-DE",
+    "da-DK",
+}
 _DECIMAL_COMMA_NUMERIC_PROFILES = frozenset({"de-DE", "da-DK"})
 _LOCALE_NUMERIC_GROUPING_SPACES = " \u00a0\u202f"
 # An ASCII space commonly separates adjacent Danish table values (for example,
@@ -16914,6 +16920,9 @@ def _numeric_profile_for_citation_path(citation_path: str | None) -> str:
         return "de-DE"
     if canonical.startswith("dk/"):
         return "da-DK"
+    jurisdiction = canonical.partition("/")[0]
+    if jurisdiction.partition("-")[0] == "be":
+        return "be-BE"
     return "legacy"
 
 
@@ -17677,7 +17686,7 @@ def _has_malformed_profiled_numeric_envelope(
     profile: str,
 ) -> bool:
     """Return whether strict-profile text contains an unparseable full span."""
-    if profile == "legacy":
+    if profile in _LEGACY_NUMERIC_PROFILES:
         return False
     if profile not in _NUMERIC_EXTRACTION_PROFILES:
         raise ValueError(f"Unsupported numeric profile: {profile}")
@@ -18197,6 +18206,219 @@ def _iter_roc_era_year_matches(text: str) -> list[tuple[tuple[int, int], float]]
     return matches
 
 
+# "Pour cent" can introduce a count ("2 pour cent kilogrammes"). Accept a
+# clause ending or an affirmative continuation. In particular a comma alone
+# does not end a list, whose last member must supply the closing context.
+_POUR_CENT_BODY = r"pour[ \t-]?cents?\b"
+_PROCENT_BODY = r"procent(?:en|punt(?:en)?)?\b"
+_BELGIAN_PC_BODY = r"p\.[ \t]?c\."
+_FRENCH_RATE_CLOSING = re.compile(
+    r"\s*(?:\Z|;|\.(?!\S)|[)\]»”]|[\"'’](?!\w)|"
+    r"(?:,\s*)?(?:"
+    r"du\s+(?:montant|revenu|prix|salaire|total)|des\s+(?:revenus|montants|prestations|personnes)|"
+    r"de\s+la\s+valeur|d['’]un\s+montant|par\s+(?:an|mois)|"
+    r"maximum|minimum|environ|respectivement|annuellement|mensuellement|"
+    r"est|sont|sera|seront|serait|seraient|était|étaient|l['’](?:an|année)|"
+    r"au\s+(?:moins|plus|maximum|minimum|total)|à\s+(?:partir|compter)|"
+    r"jusqu['’]à\s+(?:la|l['’]\w+)|"
+    r"(?:pour|sur)\s+(?:le|la|les|leurs?|ce|cet|cette|ces|chaque|toute?s?)"
+    r")\b|(?:pour|sur)\s*\Z)",
+    re.IGNORECASE,
+)
+_FRENCH_RATE_LIST_STEP = re.compile(
+    r"\s*(?:,|(?:et|ou|à)\b)\s*\d+(?:[.,\u00a0\u202f]\d+)*[ \t\u00a0\u202f]*"
+    rf"(?:%|(?P<pc>{_BELGIAN_PC_BODY})|{_PROCENT_BODY}|{_POUR_CENT_BODY})",
+    re.IGNORECASE,
+)
+_BELGIAN_PERCENT_WORD = re.compile(
+    r"(?<![^\W\d])(?:"
+    rf"(?P<french>{_POUR_CENT_BODY})|{_PROCENT_BODY}|"
+    r"(?P<abbreviation>p\.\s*c\.|pct\b\.?)|(?-i:v\.[ \t]?H\.)|"
+    r"Prozent\b|vom[ \t]+Hundert\b|(?:Beitragssatz|Prozent)punkt(?:e|en|es|s)?\b)",
+    re.IGNORECASE,
+)
+_BELGIAN_ABBREVIATION_BASIS = re.compile(
+    r"\s*(?:du\s+montant|de\s+la\s+valeur|des\s+revenus|of\s+(?:the\s+amount|income)|"
+    r"van\s+het\s+bedrag|des\s+Betrags|comprise\s+dans\s+la\s+cotisation)\b",
+    re.IGNORECASE,
+)
+_BELGIAN_ABBREVIATION_END = re.compile(r"\s*(?:[.;)\]]\s*)?\Z")
+_BELGIAN_ABBREVIATION_DUTCH_END = re.compile(r"\s*genieten\b", re.IGNORECASE)
+_BE_SPACE = r"[ \u00a0\u202f]"
+# The sole set of permitted left contexts, matched against the original
+# text up to (but outside) the figure's parentheses. An optional opener
+# cannot hide the preceding token. A list separator needs a previous marker.
+# Match whole words at explicit boundaries, including French elision, so a
+# combining mark or an invisible character cannot create a new word boundary.
+_BELGIAN_PERCENT_LEFT = re.compile(
+    r"(?:"
+    rf"(?:\A|(?<=\s);){_BE_SPACE}?|"
+    rf"(?P<separator>,|{_BE_SPACE}(?:et|ou|en|und)){_BE_SPACE}|"
+    r"(?:\A|(?<=[ \u00a0\u202f\r\n;(\[«“„\"']))(?:"
+    rf"d['’]{_BE_SPACE}?|"
+    r"(?:(?P<lead>tarief(?: van)?|taux (?:est )?de|Satz (?:von|betr[äÄ]gt)|rate (?:of|is))|"
+    rf"(?P<dutch>ten minste)|de|[àÀ]|pour|van|von|of|betr[äÄ]gt|bedraagt|is){_BE_SPACE}"
+    rf"))(?:[(\[«“„\"'‘]{_BE_SPACE}?)?\Z",
+    re.IGNORECASE | re.ASCII,
+)
+# An integer in parentheses is often a label. (1,250) may group thousands,
+# whereas (0,125) and (14,75) have unambiguous decimal commas.
+_BELGIAN_PERCENT_FIGURE = re.compile(
+    r"(?:\((?P<restated>0,[0-9]{1,6}|[0-9]{1,3},(?![0-9]{3}\))[0-9]{1,6})\)"
+    rf"|(?P<plain>[0-9]{{1,3}}(?:,[0-9]{{1,6}})?)){_BE_SPACE}?\Z"
+)
+_BELGIAN_PIPE_ROW = re.compile(r"(?:\A|(?<=[\r\n]))[^\r\n]*\|[^\r\n]*")
+
+
+def _belgian_pour_cent_closes(
+    text: str, end: int, resolved: dict[int, bool], *, allow_pc: bool
+) -> bool:
+    """Resolve a list once, sharing the result with every subsequent member."""
+    visited = []
+    while end not in resolved:
+        visited.append(end)
+        if _FRENCH_RATE_CLOSING.match(text, end):
+            closes = True
+            break
+        member = _FRENCH_RATE_LIST_STEP.match(text, end)
+        if member is None or (member["pc"] and not allow_pc):
+            closes = False
+            break
+        end = member.end()
+    else:
+        closes = resolved[end]
+    resolved.update(dict.fromkeys(visited, closes))
+    return closes
+
+
+def _belgian_abbreviation_is_qualified(
+    marker: re.Match[str], left: re.Match[str]
+) -> bool:
+    """Require an affirmative basis, or a rate lead and a matching ending."""
+    text, end = marker.string, marker.end()
+    return bool(
+        _BELGIAN_ABBREVIATION_BASIS.match(text, end)
+        or (left["lead"] and _BELGIAN_ABBREVIATION_END.match(text, end))
+        or (left["dutch"] and _BELGIAN_ABBREVIATION_DUTCH_END.match(text, end))
+    )
+
+
+def _belgian_percent_rates(text: str) -> list[NumericOccurrence]:
+    # Every use of an abbreviation must have percentage context. A definition,
+    # a bare use or an unqualified numbered use leaves that form to legacy.
+    markers = []
+    unqualified = set()
+    for marker in _BELGIAN_PERCENT_WORD.finditer(text):
+        figure = _BELGIAN_PERCENT_FIGURE.search(
+            text, max(0, marker.start() - len("(000,000000) ")), marker.start()
+        )
+        left = (
+            _BELGIAN_PERCENT_LEFT.search(
+                text, max(0, figure.start() - 32), figure.start()
+            )
+            if figure
+            else None
+        )
+        abbreviation = marker["abbreviation"]
+        key = None
+        if abbreviation:
+            key = "pct" if abbreviation.lower().startswith("pct") else "p.c."
+            if not (
+                left
+                and (
+                    abbreviation.startswith("pct")
+                    or re.fullmatch(_BELGIAN_PC_BODY, abbreviation, re.I)
+                )
+                and _belgian_abbreviation_is_qualified(marker, left)
+            ):
+                unqualified.add(key)
+        markers.append((marker, figure, left, key))
+    if not markers:
+        return []
+
+    pipe_rows = _SpanList(row.span() for row in _BELGIAN_PIPE_ROW.finditer(text))
+    closing: dict[int, bool] = {}
+    ends: set[int] = set()
+    twin_rates: set[tuple[int, int, float]] = set()
+    # Build a single "%" twin. Track the offset of each candidate in that
+    # twin as we go, so an unrelated rate cannot vouch for the same value.
+    pieces = []
+    previous = shift = 0
+    candidates = []
+    for marker, figure, left, key in markers:
+        if key in unqualified:
+            continue
+        if marker["french"] and not _belgian_pour_cent_closes(
+            text, marker.end(), closing, allow_pc="p.c." not in unqualified
+        ):
+            continue
+        pieces.extend((text[previous : marker.start()], "%"))
+        previous = marker.end()
+        ends.add(previous)
+        offset = shift
+        shift += len(marker[0]) - 1
+        if not figure or not left or pipe_rows.overlaps(figure.span()):
+            continue
+        if left["separator"] and left.start() not in ends:
+            continue
+        if left["dutch"] and not key:
+            continue
+        restated = figure["restated"] is not None
+        start, end = figure.span("restated" if restated else "plain")
+        raw = text[start:end]
+        printed = float(raw.replace(",", "."))
+        rate = printed / 100
+        if _occurrence_value_matches(rate, 0):
+            continue
+        occurrence = NumericOccurrence(
+            value=rate,
+            start=start,
+            end=end,
+            raw=raw,
+            source_value=printed,
+            has_rate_context=True,
+            requires_rate_context=True,
+        )
+        candidates.append(
+            (occurrence, None if restated else (start - offset, end - offset, rate))
+        )
+
+    if any(span is not None for _, span in candidates):
+        pieces.append(text[previous:])
+        twin = _tokenize_numeric_occurrences_from_text("".join(pieces))
+        twin_rates = {
+            (item.start, item.end, item.value)
+            for item in twin.grounding
+            if item.has_rate_context and not item.requires_month_context
+        }
+    return [item for item, span in candidates if span is None or span in twin_rates]
+
+
+def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
+    baseline = _tokenize_numeric_occurrences_from_text(text, profile="legacy")
+    rates = _belgian_percent_rates(text)
+    if not rates:
+        return baseline
+
+    # Preserve all legacy readings and their order. Only retype a plain
+    # inventory item when the printed value AND the exact source span agree.
+    existing = _SpanList(
+        item.span for item in baseline.inventory if item.has_rate_context
+    )
+    replacements = {
+        (item.span, item.source_value): dataclass_replace(item, value=item.source_value)
+        for item in rates
+        if not existing.overlaps(item.span)
+    }
+    inventory = [
+        replacements.pop((item.span, item.value), item) for item in baseline.inventory
+    ]
+    return _NumericTokenization(
+        grounding=(*baseline.grounding, *rates),
+        inventory=(*inventory, *replacements.values()),
+    )
+
+
 # Complete-source-unit analysis re-tokenizes the same branch texts once per
 # formula rule they are matched against; on one module ~95% of calls repeat
 # an already-seen text. The result is a tuple of frozen occurrences, so it
@@ -18210,7 +18432,9 @@ def _tokenize_numeric_occurrences_from_text(
     """Tokenize once into typed grounding and source-inventory emission streams."""
     if profile not in _NUMERIC_EXTRACTION_PROFILES:
         raise ValueError(f"Unsupported numeric profile: {profile}")
-    if profile != "legacy":
+    if profile == "be-BE":
+        return _tokenize_belgian_percent_words(text)
+    if profile not in _LEGACY_NUMERIC_PROFILES:
         return _tokenize_profiled_numeric_occurrences(text, profile=profile)
 
     collector = _LegacyNumericCollector(text)
@@ -36565,7 +36789,8 @@ def _find_source_text_value_issues(
     expected_value: Any,
 ) -> list[str]:
     """Check expected values are present in the ingested source page text."""
-    numeric_profile = _numeric_profile_for_citation_path(source_label)
+    profile = _numeric_profile_for_citation_path(source_label)
+    numeric_profile = "legacy" if profile in _LEGACY_NUMERIC_PROFILES else profile
     normalized_text = _normalize_source_verification_text(source_text)
     if isinstance(expected_value, dict):
         issues: list[str] = []
@@ -36631,7 +36856,15 @@ def _find_source_text_value_issues(
                 profile=numeric_profile,
             )
         )
-    if value_is_present:
+    # Tables and successful legacy checks stand. Only a missing numeric
+    # scalar can gain evidence from a Belgian percentage.
+    if value_is_present or (
+        profile == "be-BE"
+        and expected_is_numeric
+        and _source_text_contains_numeric_value_equivalent(
+            source_text, expected_value, profile=profile
+        )
+    ):
         return []
     return [
         "Source verification value missing: "

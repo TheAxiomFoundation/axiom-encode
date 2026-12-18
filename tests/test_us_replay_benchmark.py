@@ -1765,6 +1765,24 @@ def _replay_case_with(candidate: str) -> ReplayCase:
     )
 
 
+def test_replay_belgian_percentage_satisfies_numeric_recall():
+    case = dataclasses.replace(
+        _replay_case_with(CONTEXT_MODULE),
+        source="Der Satz beträgt 15 v. H.",
+        context={},
+    )
+    for country, missing in (("us", 1), ("be-dg", 0)):
+        result = replay_case(
+            dataclasses.replace(
+                case,
+                citation=f"{country}/statute/example/1",
+                policy_prefix=country,
+            )
+        )
+        assert result["error"] is None
+        assert result["rules"].get("complete-source-unit:numeric-recall", 0) == missing
+
+
 @pytest.mark.parametrize(
     "candidate",
     (

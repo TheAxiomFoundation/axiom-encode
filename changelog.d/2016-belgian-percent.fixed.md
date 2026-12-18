@@ -1,0 +1,1 @@
+Belgian citations can now ground and verify rates written with French, Dutch and German percentage markers in supported contexts. For example, `tarief 9 pct.` supports 0.09 and `(14,75) p.c.du montant` supports 0.1475. Numeric recall keeps existing entries in order and retypes a plain figure in place only when its span and printed value match.
