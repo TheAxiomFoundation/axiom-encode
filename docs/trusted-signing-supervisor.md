@@ -1128,20 +1128,37 @@ fails closed at startup.
 
 Before rotating the root, the owner freezes protected main for each affected
 repository, records its exact commit SHA, and builds and reviews an inventory of
-the historical attestations that remain in use. Run the following command
+the historical attestations that remain in use. Run the commands separately
 from the encoder checkout with the base64 Ed25519 public key, repeating
 `--repo CHECKOUT FULL_SHA` for each complete checkout with an up-to-date
 `origin/HEAD`.
+
+The builder reports earlier HMAC manifests (`axiom-encode-apply-v1`) as unlisted
+because no Ed25519 key can verify them, and the historical signature readers
+also reject HMAC. When there are exclusions, the first command writes the
+review file and exits with an error. Run the second command only after
+reviewing and accepting every omission.
 
 ```bash
 python scripts/build_retired_apply_inventory.py \
   --repo "$RULESPEC_CHECKOUT" "$CUTOFF_SHA" \
   --retired-apply-root "$RETIRED_APPLY_PUBLIC_ROOT" \
+  --write-unlisted unlisted.tsv \
+  --output "$OWNER_FROZEN_APPLY_INVENTORY"
+
+# After reviewing unlisted.tsv
+python scripts/build_retired_apply_inventory.py \
+  --repo "$RULESPEC_CHECKOUT" "$CUTOFF_SHA" \
+  --retired-apply-root "$RETIRED_APPLY_PUBLIC_ROOT" \
+  --allow-unlisted-file unlisted.tsv \
   --output "$OWNER_FROZEN_APPLY_INVENTORY"
 ```
 
-Review every exclusion before rerunning with one `--allow-unlisted REPOSITORY:PATH`
-per accepted omission, using the exact repository and path printed in the report.
+Each file entry must match an unlisted `REPOSITORY:PATH` exactly. The builder
+ignores blank lines, `#` comments and everything from the first tab onward.
+You can repeat `--allow-unlisted-file` and combine it with individual
+`--allow-unlisted REPOSITORY:PATH` flags. A stale entry or an unaccepted
+exclusion prevents the build.
 Check the counts and SHA-256 before copying the inventory into protected storage.
 Provision that inventory with
 the retired **public** roots into the protected runner trust file:

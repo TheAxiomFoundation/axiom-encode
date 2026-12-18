@@ -3,9 +3,12 @@
 import hashlib
 import json
 from base64 import b64encode
+from collections import Counter
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import cli, retired_apply
 from tests import test_retired_apply_paths as readers
@@ -221,6 +224,124 @@ def test_unlisted_requires_each_exact_path(builder, tmp_path, capsys):
     assert "bad.json" in capsys.readouterr().err
     artifacts = json.loads(output.read_bytes())["repositories"][0]["artifacts"]
     assert [item["path"] for item in artifacts] == [str(MANIFEST)]
+
+
+def test_unlisted_reason_counts(builder, tmp_path, capsys):
+    repo, _ = _checkout(tmp_path)
+    legacy = {
+        "signature": {
+            "algorithm": "hmac-sha256",
+            "key_id": "axiom-encode-apply-v1",
+            "value": "historical",
+        }
+    }
+    for name in ("a.json", "b.json"):
+        _write(repo, MANIFEST.with_name(name), legacy)
+    _write(repo, MANIFEST.with_name("c.json"), {})
+    cutoff = _commit(repo, "legacy and unsigned manifests")
+    _origin(repo, cutoff)
+    args = _args(tmp_path / "inventory.json", (repo, cutoff))
+    args.extend(["--allow-unlisted", str(MANIFEST.with_name("a.json"))])
+    assert builder.main(args) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0].startswith("allowed ")
+    assert lines[1].startswith("unlisted ")
+    assert lines[2].startswith("unlisted ")
+    assert sorted(lines[3:-1]) == [
+        "1 is missing an encoder apply manifest signature",
+        "2 uses an unsupported encoder apply manifest signature algorithm",
+    ]
+    assert "2 unlisted artifact(s) require review" in lines[-1]
+
+
+def _review_args(builder, monkeypatch, tmp_path, issues):
+    # Vary the exclusions without building a Git history for every example.
+    def scan(repo, cutoff, key):
+        artifact = {"path": str(MANIFEST), "sha256": "0" * 64, "covered_files": []}
+        return {
+            "repository": f"TheAxiomFoundation/{repo.name}",
+            "cutoff_commit": cutoff,
+            "artifacts": [artifact],
+        }, issues
+
+    monkeypatch.setattr(builder, "_scan", scan)
+    return _args(tmp_path / "inventory.json", (tmp_path / "rulespec-us", "a" * 40))
+
+
+def test_allow_unlisted_files(builder, tmp_path, monkeypatch, capsys):
+    paths = [str(MANIFEST.with_name(name)) for name in ("a.json", "b.json", "c.json")]
+    args = _review_args(builder, monkeypatch, tmp_path, dict.fromkeys(paths, "missing"))
+    a, b, c = [f"TheAxiomFoundation/rulespec-us:{path}" for path in paths]
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    args.extend(["--allow-unlisted-file", str(first)])
+    first.write_text(f"# reviewed\n\n{a}\n{b}\tcomment\n{c}\n")
+    assert builder.main(args) == 0
+    output = tmp_path / "inventory.json"
+    original = output.read_bytes()
+    capsys.readouterr()
+    for entries, problem in (
+        ([a, b], "1 unlisted artifact(s) require review"),
+        ([a, b, c, c.replace("c.json", "stale.json")], "stale.json"),
+        ([a, b, c.replace("c.json", "d.json")], "d.json"),
+        ([a, b, paths[2]], paths[2]),
+        ([a, b, c + " "], "c.json"),
+    ):
+        first.write_text("\n".join(entries))
+        assert builder.main(args) == 1
+        assert problem in capsys.readouterr().err.splitlines()[-1]
+        assert output.read_bytes() == original
+
+    first.write_text(a)
+    second.write_text(b)
+    args.extend(["--allow-unlisted-file", str(second), "--allow-unlisted", c])
+    assert builder.main(args) == 0
+
+
+def test_write_unlisted_preserves_inputs_on_refusal(builder, tmp_path, monkeypatch):
+    args = _review_args(builder, monkeypatch, tmp_path, {"new.json": "missing"})
+    reviewed = tmp_path / "reviewed.txt"
+    reviewed.write_text("# previously reviewed\n")
+    args.extend(["--allow-unlisted-file", str(reviewed)])
+    for path in (tmp_path / "inventory.json", reviewed):
+        if not path.exists():
+            path.write_text("previous inventory")
+        original = path.read_bytes()
+        assert builder.main([*args, "--write-unlisted", str(path)]) == 1
+        assert path.read_bytes() == original
+
+
+def test_write_unlisted_round_trip(builder, tmp_path, monkeypatch, capsys):
+    issues = {}
+    args = _review_args(builder, monkeypatch, tmp_path, issues)
+    args.extend(["--repo", str(tmp_path / "rulespec-ca"), "b" * 40])
+    report = tmp_path / "review.txt"
+
+    names = st.sampled_from(["z", "a", "a # b", "a:b", "a\tb", "a\nb", "é"])
+    reasons = st.sampled_from(["missing", "invalid"])
+
+    @settings(max_examples=25, deadline=None)
+    @given(st.dictionaries(names, reasons, min_size=1))
+    def check(exclusions):
+        issues.clear()
+        for name, reason in exclusions.items():
+            issues[f".axiom/{name}.json"] = reason
+        assert builder.main([*args, "--write-unlisted", str(report)]) == 1
+        lines = capsys.readouterr().err.splitlines()
+        rows = report.read_text().splitlines()
+        assert rows == sorted(rows)
+        assert len(rows) == 2 * len(issues)
+        for row in rows:
+            label, reason = row.split("\t")
+            assert f"unlisted {label}: {reason}" in lines
+        counts = Counter(issues.values())
+        assert sorted(lines[len(rows) : -1]) == sorted(
+            f"{2 * count} {reason}" for reason, count in counts.items()
+        )
+        assert builder.main([*args, "--allow-unlisted-file", str(report)]) == 0
+        capsys.readouterr()
+
+    check()
 
 
 @pytest.mark.parametrize(

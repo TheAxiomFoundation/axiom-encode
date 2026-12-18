@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from base64 import b64decode
+from collections import Counter
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -208,11 +209,31 @@ def _scan(repo: Path, cutoff: str, public_key: Ed25519PublicKey) -> tuple[dict, 
     }, unlisted
 
 
+def _read_allowed(files: list[Path]) -> set[str]:
+    allowed = set()
+    for path in files:
+        with path.open(encoding="utf-8") as entries:
+            for line in entries:
+                label = line.removesuffix("\n").partition("\t")[0]
+                if label.strip() and not label.lstrip().startswith("#"):
+                    allowed.add(label)
+    return allowed
+
+
+def _write_atomic(path: Path, raw: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete_on_close=False) as tmp:
+        tmp.write(raw)
+        tmp.close()
+        os.replace(tmp.name, path)
+
+
 def _build(args: argparse.Namespace) -> bytes:
     key = _canonical_local_public_key(args.retired_apply_root, "--retired-apply-root")
     public_key = Ed25519PublicKey.from_public_bytes(b64decode(key))
     repositories = []
     allowed = set(args.allow_unlisted)
+    file_allowed = _read_allowed(args.allow_unlisted_file)
+    unlisted = {}
     refused = 0
     for checkout, cutoff in args.repo:
         repo, issues = _scan(Path(checkout).absolute(), cutoff, public_key)
@@ -222,14 +243,37 @@ def _build(args: argparse.Namespace) -> bytes:
         )
         for path, reason in issues.items():
             qualified = f"{slug}:{path}"
-            accepted = qualified in allowed or (len(args.repo) == 1 and path in allowed)
+            # Use the same one-line label in the report and the review file.
+            label = qualified if qualified.isprintable() else ascii(qualified)
+            unlisted[label] = reason
+            accepted = (
+                label in file_allowed
+                or qualified in allowed
+                or (len(args.repo) == 1 and path in allowed)
+            )
             if not accepted:
                 refused += 1
             status = "allowed" if accepted else "unlisted"
-            # Keep each exclusion on one line even for rejected Git pathnames.
-            label = qualified if qualified.isprintable() else ascii(qualified)
             print(f"{status} {label}: {reason}", file=sys.stderr)
         repositories.append(repo)
+    for reason, count in Counter(unlisted.values()).most_common():
+        print(f"{count:,} {reason}", file=sys.stderr)
+    if args.write_unlisted is not None:
+        # A refused run must not turn a previous review into new approvals.
+        reserved = [args.output, *args.allow_unlisted_file]
+        if args.write_unlisted.resolve() in {path.resolve() for path in reserved}:
+            raise ValueError(
+                "--write-unlisted must differ from --output and --allow-unlisted-file"
+            )
+        report = "".join(
+            f"{label}\t{reason}\n" for label, reason in sorted(unlisted.items())
+        )
+        _write_atomic(args.write_unlisted, report.encode())
+    unmatched = file_allowed.difference(unlisted)
+    if unmatched:
+        raise ValueError(
+            f"--allow-unlisted-file has no matching exclusion for {min(unmatched)!r}"
+        )
     if refused:
         raise ValueError(f"{refused} unlisted artifact(s) require review")
     inventory = retired.validate_retired_apply_inventory(
@@ -264,15 +308,24 @@ def main(argv: list[str] | None = None) -> int:
         metavar="REPOSITORY:PATH",
         help="exact reported path (repository prefix optional for one checkout)",
     )
+    parser.add_argument(
+        "--allow-unlisted-file",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="reviewed REPOSITORY:PATH entries, one per line (repeatable)",
+    )
+    parser.add_argument(
+        "--write-unlisted",
+        type=Path,
+        metavar="PATH",
+        help="write all exclusions and their reasons for review, even on refusal",
+    )
     args = parser.parse_args(argv)
     try:
         raw = _build(args)
-        with tempfile.NamedTemporaryFile(
-            dir=args.output.parent, delete_on_close=False
-        ) as tmp:
-            tmp.write(raw)
-            tmp.close()
-            os.replace(tmp.name, args.output)
+        _write_atomic(args.output, raw)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
