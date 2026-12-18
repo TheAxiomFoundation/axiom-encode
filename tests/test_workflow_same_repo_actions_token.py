@@ -12,7 +12,8 @@ The rule is strict on purpose: the step itself must set ``GH_TOKEN`` to the
 exact text ``${{ github.token }}``. A job- or workflow-level ``GH_TOKEN``,
 another spelling, or ``secrets.GITHUB_TOKEN`` is refused, so one form is
 reviewed everywhere. A step that writes (a dispatch, or a POST, PUT, PATCH or
-DELETE, or ``gh run rerun|cancel|delete``) needs ``actions: write``.
+DELETE, ``gh run rerun|cancel|delete``, ``gh workflow run|enable|disable``,
+``gh cache delete``, or fields sent to an Actions path) needs ``actions: write``.
 """
 
 from __future__ import annotations
@@ -29,17 +30,26 @@ WORKFLOW_TOKEN = "${{ github.token }}"
 
 # A call of this repository's Actions API: repos/$GITHUB_REPOSITORY/actions/...
 # in the quoting forms that workflow shell steps use, gh's {owner}/{repo}
-# placeholder, and any `gh run` subcommand (it acts on the current repository
-# or on --repo "$GITHUB_REPOSITORY").
+# placeholder, and any `gh run`, `gh workflow` or `gh cache` subcommand (they
+# act on the current repository or on --repo "$GITHUB_REPOSITORY").
+# `gh` in command position (line start, after a shell separator or inside
+# $(...)), so prose such as an echo message that names a gh command is not
+# taken for a call.
+_GH = r"(?:^|[;&|(]|\$\()\s*gh\s+"
 SAME_REPO_ACTIONS_CALL = re.compile(
     r"repos/(?:\"?\$GITHUB_REPOSITORY\"?|\"?\$\{GITHUB_REPOSITORY\}\"?"
     r"|\$\{\{\s*github\.repository\s*\}\}|\{owner\}/\{repo\})/actions/"
-    r"|\bgh\s+run\s+[a-z]"
+    r"|" + _GH + r"(?:run|workflow|cache)\s+[a-z]",
+    re.MULTILINE,
 )
 ACTIONS_WRITE = re.compile(
     r"/dispatches\b"
     r"|(?:--method|-X)[\s=]+[\"']?(?:POST|PUT|PATCH|DELETE)\b"
-    r"|\bgh\s+run\s+(?:rerun|cancel|delete)\b"
+    r"|" + _GH + r"run\s+(?:rerun|cancel|delete)\b"
+    r"|" + _GH + r"workflow\s+(?:run|enable|disable)\b"
+    r"|" + _GH + r"cache\s+delete\b"
+    r"|/actions/[^\n]*\s(?:-f|-F|--field|--raw-field|--input)\s",
+    re.MULTILINE,
 )
 
 
@@ -174,8 +184,20 @@ def test_the_rule_ignores_reads_of_other_repositories() -> None:
         'gh api "repos/${{ github.repository }}/actions/runs/$RUN"',
         'gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name out',
         'gh run view "$RUN" --json status',
+        'gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$RUN"',
+        "gh workflow view w.yml",
+        "gh cache list",
     ],
-    ids=["placeholder", "split-quotes", "expression", "run-download", "run-view"],
+    ids=[
+        "placeholder",
+        "split-quotes",
+        "expression",
+        "run-download",
+        "run-view",
+        "braced-variable",
+        "workflow-view",
+        "cache-list",
+    ],
 )
 def test_the_rule_sees_every_same_repository_call_form(run: str) -> None:
     workflow = _one_step_workflow(None, {"actions": "read"})
@@ -192,8 +214,23 @@ def test_the_rule_sees_every_same_repository_call_form(run: str) -> None:
         'gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$RUN"',
         'gh run rerun "$RUN"',
         'gh run cancel "$RUN"',
+        'gh api --method=POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/rerun"',
+        'gh run delete "$RUN"',
+        "gh workflow run w.yml --ref main",
+        "gh cache delete key",
+        'gh api "repos/$GITHUB_REPOSITORY/actions/variables" -f name=X -f value=1',
     ],
-    ids=["dispatch", "delete", "rerun", "cancel"],
+    ids=[
+        "dispatch",
+        "delete",
+        "rerun",
+        "cancel",
+        "method-equals",
+        "run-delete",
+        "workflow-run",
+        "cache-delete",
+        "implicit-post",
+    ],
 )
 def test_the_rule_requires_actions_write_for_writes(run: str) -> None:
     workflow = _one_step_workflow({"GH_TOKEN": WORKFLOW_TOKEN}, {"actions": "read"})
@@ -202,4 +239,31 @@ def test_the_rule_requires_actions_write_for_writes(run: str) -> None:
         "job: Read run: the job token has no actions: write"
     ]
     workflow["permissions"] = {"actions": "write"}
+    assert violations(workflow) == []
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [
+        ("read-all", []),
+        ("write-all", []),
+    ],
+)
+def test_the_rule_reads_shorthand_permissions(permissions: str, expected: list) -> None:
+    workflow = _one_step_workflow({"GH_TOKEN": WORKFLOW_TOKEN}, permissions)
+    assert violations(workflow) == expected
+    workflow["jobs"]["job"]["steps"][0]["run"] = 'gh run cancel "$RUN"'
+    if permissions == "read-all":
+        assert violations(workflow) == [
+            "job: Read run: the job token has no actions: write"
+        ]
+    else:
+        assert violations(workflow) == []
+
+
+def test_the_rule_ignores_prose_that_names_a_gh_command() -> None:
+    workflow = _one_step_workflow(None, {"contents": "read"})
+    workflow["jobs"]["job"]["steps"][0]["run"] = (
+        'echo "::error::draft PR (or dispatch CI: gh workflow run CI --ref <b>)"'
+    )
     assert violations(workflow) == []
