@@ -54,7 +54,7 @@ import datetime
 import functools
 import math
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from typing import Final, Mapping
 
 from . import reviewed_replacement_split_content as content
@@ -130,9 +130,17 @@ def _refuse(check, message: str, *, module: str | None = None, rule: str | None 
     )
 
 
+# Only ``value_plan`` holds it: a plan that a caller builds by hand (or with
+# ``dataclasses.replace``) is refused, so every plan has checked pairs.
+_VALUE_PLAN_SEAL: Final = object()
+
+
 @dataclass(frozen=True)
 class ValuePlan:
-    """What to run for the value proof of one split, and what must hold."""
+    """What to run for the value proof of one split, and what must hold.
+
+    Sealed: only ``value_plan`` builds one.
+    """
 
     move_map: MoveMap
     # (old rule, new module, new name) of each declared pair, by old rule.
@@ -149,6 +157,14 @@ class ValuePlan:
     # Path -> SHA-256 of each file that the plan was made from: the replaced
     # module, its companion test and the new modules.
     sources: Mapping[str, str]
+    _seal: InitVar[object] = None
+
+    def __post_init__(self, _seal: object) -> None:
+        if _seal is not _VALUE_PLAN_SEAL:
+            _refuse(
+                CHECK_SPLIT_DECLARED_PAIR,
+                "a value plan is made by value_plan, not built",
+            )
 
 
 _DEFINITION_KEYS: Final = frozenset({"formula", "values"})
@@ -541,6 +557,7 @@ def value_plan(
                 {replaced: old_raw, companion: old_test_raw, **new}.items()
             )
         },
+        _seal=_VALUE_PLAN_SEAL,
     )
 
 
@@ -641,6 +658,22 @@ def value_proof_issues(
     if type(plan) is not ValuePlan:
         content._malformed()
     replaced = plan.move_map.replaced
+    # Every rename of the map is a checked declared pair, and every pair is a
+    # rename of the map: the record binds the map by its digest and lists
+    # the pairs, so they must name the same renames.
+    # Both are sorted by old rule.
+    renames = tuple(
+        (old, path, name) for old, path, name in plan.move_map.rules if old != name
+    )
+    if renames != plan.pairs:
+        return [
+            _split_content_issue(
+                CHECK_SPLIT_DECLARED_PAIR,
+                "the plan's move map renames other rules than its declared "
+                "pairs; a rename is admitted only as a checked declared pair",
+                module=replaced,
+            )
+        ]
     issues, cases = _outcome_issues(
         base_outcome,
         plan.base_cases,

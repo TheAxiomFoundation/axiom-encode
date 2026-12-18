@@ -7,6 +7,7 @@ engine: the module is pure, and the outcomes of the runs are its input.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import json
 from pathlib import Path
@@ -736,6 +737,49 @@ def test_hostile_outcome_is_a_typed_refusal_or_an_issue(on, arguments):
     except SplitContentError as error:
         issues = error.issues
     assert issues and all(isinstance(issue, ValidationIssue) for issue in issues)
+
+
+def test_value_plan_is_made_only_by_value_plan(on):
+    """A hand-built plan, a replaced field or a foreign seal is refused."""
+    made = plan()
+    fields = {
+        field.name: getattr(made, field.name) for field in dataclasses.fields(made)
+    }
+    forged = {
+        "by-hand": lambda: value.ValuePlan(**(fields | {"pairs": ()})),
+        "replace": lambda: dataclasses.replace(made, pairs=()),
+        "foreign-seal": lambda: value.ValuePlan(**fields, _seal=object()),
+    }
+    for name, build in forged.items():
+        with pytest.raises(SplitContentError, match="not built") as caught:
+            build()
+        typed(caught.value, CHECK_SPLIT_DECLARED_PAIR)
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        (),
+        (("gross_limit", P1, "separate_limit"),),
+        (("gross_limit", P2, "separate_limit"), ("gross_limit", P2, "separate_limit")),
+        [("gross_limit", P2, "separate_limit")],
+    ],
+)
+def test_plan_whose_pairs_are_not_the_renames_of_its_map_is_refused(on, pairs):
+    """The record binds the map by digest and lists the pairs: they agree."""
+    made = plan()
+    assert (
+        value.value_proof_issues(made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS)
+        == []
+    )
+    object.__setattr__(made, "pairs", pairs)
+    issues = value.value_proof_issues(
+        made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS
+    )
+    assert [issue.check for issue in issues] == [CHECK_SPLIT_DECLARED_PAIR.id]
+    assert "renames other rules than its declared pairs" in str(issues[0])
+    with pytest.raises(SplitContentError, match="than its declared pairs"):
+        value.value_proof_record(made, PASS_BASE, PASS_NEW, [IMPORTER], PASS_IMPORTERS)
 
 
 def test_plan_of_another_type_is_refused(on):

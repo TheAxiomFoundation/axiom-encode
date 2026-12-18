@@ -606,4 +606,7 @@ each importer, the number of passing cases and the cases that fail on both
 trees (`unwitnessed`). Equal values on the cases do not prove equal values for
 every input, so the reviewer of the replacement reads the two definitions of
 each pair. `derive_move_map` takes no declared pair; a split with a declared
-pair is not admitted by `verify_split_candidate` in this slice.
+pair is not admitted by `verify_split_candidate` in this slice. A plan is
+made only by `value_plan` (a plan built by hand, or with
+`dataclasses.replace`, is refused), and `value_proof_issues` refuses a plan
+whose move map renames other rules than its declared pairs.
