@@ -37991,8 +37991,16 @@ def _rule_text_has_branching_formula(formula_text: str) -> bool:
     )
 
 
-@functools.lru_cache(maxsize=4096)
 def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
+    # Stack exhaustion depends on caller depth, so it must escape the cache.
+    try:
+        return _cached_formula_text_has_executable_branch_tree(formula_text)
+    except RecursionError:
+        return False
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_formula_text_has_executable_branch_tree(formula_text: str) -> bool:
     """Validate every branch subtree without enumerating branch combinations."""
 
     def validate(candidate: str, *, depth: int) -> bool:
@@ -38003,7 +38011,7 @@ def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
         if node is None:
             return not _rule_text_has_branching_formula(
                 candidate
-            ) and _formula_leaf_has_executable_syntax(candidate)
+            ) and _parse_formula_leaf_syntax(candidate)
         if not all(validate(selector, depth=depth + 1) for selector in node.selectors):
             return False
         if node.kind == "match" and not all(
@@ -38019,7 +38027,19 @@ def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
     return validate(formula_text, depth=0)
 
 
+_formula_text_has_executable_branch_tree.cache_clear = (
+    _cached_formula_text_has_executable_branch_tree.cache_clear
+)
+
+
 def _formula_leaf_has_executable_syntax(text: str) -> bool:
+    try:
+        return _parse_formula_leaf_syntax(text)
+    except RecursionError:
+        return False
+
+
+def _parse_formula_leaf_syntax(text: str) -> bool:
     """Parse a reduced leaf with the pinned RuleSpec expression grammar."""
 
     tokens = _rulespec_formula_tokens(text)
@@ -38162,10 +38182,7 @@ def _formula_leaf_has_executable_syntax(text: str) -> bool:
             return True
         return False
 
-    try:
-        return parse_expression() and peek() == "EOF"
-    except RecursionError:
-        return False
+    return parse_expression() and peek() == "EOF"
 
 
 def _evaluate_rulespec_formula(
@@ -38671,6 +38688,7 @@ def _rulespec_string_token_is_executable(source: str) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=1024)
 def _rulespec_formula_tokens(
     text: str,
 ) -> tuple[tuple[str, str, int, int], ...] | None:
