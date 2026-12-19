@@ -1017,6 +1017,24 @@ def _defined_names(
     return owners
 
 
+def _unbound_fills(
+    slot_map: SlotMap, result: Walk, accepted: Mapping[str, Sequence[Rule]]
+) -> list[Fill]:
+    unbound = []
+    for fill in slot_map.fills:
+        if fill.slot not in accepted:
+            continue
+        expected = (
+            accepted[fill.slot][0].module
+            if fill.op == "select"
+            else f"program:{slot_map.program}"
+        )
+        bound = result.reached.get(fill.slot)
+        if bound is None or bound.module != expected:
+            unbound.append(fill)
+    return unbound
+
+
 def _decide_fills(
     slot_map: SlotMap,
     modules: Mapping[str, Module],
@@ -1088,7 +1106,11 @@ def _decide_fills(
                 if fill.op == "select"
                 else f"program:{slot_map.program}"
             )
-            if bound is None or bound.module != expected:
+            # Checked only when the trial reads the slot: a slot read only by a
+            # later fill's source is checked again on the final walk.
+            if _readers(trial, fill.slot) and (
+                bound is None or bound.module != expected
+            ):
                 found.setdefault(fill.slot, set()).add(
                     f"binds to {bound.module if bound else 'nothing'}"
                 )
@@ -1124,9 +1146,11 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
     # on readers are final; every other decision is made again on each pass,
     # from scratch, against the walk of the fills accepted so far. The result
     # is a fixed point: the output is the walk of the accepted fills, and
-    # every other fill is judged against that walk, so a refused or unused fill changes nothing. When the passes cycle, the
-    # last toggling fill in slot-map order is refused and the passes go on;
-    # each cycle refuses one fill, so the bound below is a safety net only.
+    # every other fill is judged against that walk, so a refused or unused
+    # fill changes nothing. Every accepted slot must bind to its fill in the
+    # final walk. When the passes cycle, the last toggling fill in slot-map
+    # order is refused and the passes go on; each cycle refuses one fill, so
+    # the bound below is a safety net only.
     static: dict[str, Refusal] = {}
     for fill in slot_map.fills:
         if fill.op not in FILL_OPS:
@@ -1138,7 +1162,18 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
         final = _assembly_walk(slot_map, modules, accepted)
         decided, refused = _decide_fills(slot_map, modules, final, static)
         if set(decided) == set(accepted):
-            break
+            unbound = _unbound_fills(slot_map, final, accepted)
+            if not unbound:
+                break
+            for fill in unbound:
+                static[fill.slot] = Refusal(
+                    fill.slot,
+                    fill.op,
+                    "the slot does not bind to the fill in the final program",
+                )
+            seen = []
+            accepted = {}
+            continue
         state = frozenset(decided)
         if state in seen:
             cycle = seen[seen.index(state) :]

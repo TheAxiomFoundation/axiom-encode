@@ -1255,3 +1255,37 @@ def test_a_fill_whose_footprint_defines_the_slot_is_refused(
     assert "a_slot (" in result.refusals[0].reason
     assert "transformations" not in result.spec
     assert result.report["wiring_nodes"] == []
+
+
+@pytest.mark.parametrize("reader_first", [True, False])
+def test_a_chained_fill_is_accepted_in_either_order(
+    repo: Path, tmp_path: Path, reader_first: bool
+) -> None:
+    _write(
+        repo,
+        f"{STATE}/income.yaml",
+        _module(
+            "us-xx/manual/agency/income",
+            [_rule("xx_income_is_low", "Household", "Judgment", "earned_income")],
+        ),
+    )
+    reader = {
+        "slot": "state_eligible",
+        "op": "alias",
+        "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+        "stated_by": "us-xx/manual/agency/eligibility",
+    }
+    chained = {
+        "slot": "income_low",
+        "op": "alias",
+        "from": "us-xx:policies/agency/manual/income#xx_income_is_low",
+        "stated_by": "us-xx/manual/agency/income",
+    }
+    fills = [reader, chained] if reader_first else [chained, reader]
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
+
+    assert result.refusals == []
+    assert sorted(result.report["fills"]["accepted"]) == [
+        "income_low",
+        "state_eligible",
+    ]
