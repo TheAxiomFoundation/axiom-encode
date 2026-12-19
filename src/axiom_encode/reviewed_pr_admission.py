@@ -96,6 +96,9 @@ MULTI_UNIT_PROMOTION_ENABLED: Final[bool] = True
 # preflight waits for the reset when its last read left fewer than the reads
 # of the rest of the job (``reads_after_preflight``): 23 + 2k, or 24 + 2k
 # when the run reads its review records.
+# The preflight may also read a run object that is not yet complete up to
+# ``_RUN_REREAD_MAX_READS`` more times (below). Those reads come from the
+# preflight's own budget; the reserve is decided after them.
 # ``tests/test_multi_unit_promotion_admission.py`` pins the arithmetic.
 MAX_PROMOTION_UNITS: Final[int] = 6
 ANONYMOUS_REQUESTS_PER_HOUR: Final = 60
@@ -237,6 +240,8 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 # recheck): it sleeps at most 3900 + 5 x 900 = 8400 seconds (140 minutes) of
 # its 240-minute limit, and at most 900 seconds of that in any one later
 # process. ``tests/test_admission_reset_wait.py`` pins the arithmetic.
+# The preflight's re-reads of a run object that is not yet complete (below)
+# sleep inside the same 900 seconds of that process.
 _RESET_WAIT_MAX_SECONDS: Final = 3900.0
 _RESET_WAIT_MARGIN_SECONDS: Final = 10.0
 _RESET_WAIT_MAX_CLOCK_SKEW_SECONDS: Final = 300.0
@@ -261,7 +266,10 @@ _ONE_MOMENT_MAX_PASSES: Final = 3
 # of that kind, the run object is read again, at most
 # ``_RUN_REREAD_MAX_READS`` more times in one process, after
 # ``_RETRY_BASE_BACKOFF_SECONDS`` x 2^n plus the jitter (2, 4 and 8 seconds,
-# at most 17 seconds in all). A present value that differs (id, event, path,
+# at most 17 seconds in all). These sleeps share the process's
+# ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` with the short retries
+# (``_short_sleep_seconds``), so the job bound above is unchanged. A present
+# value that differs (id, event, path,
 # branch, a head commit that is not 40 hex, the actor, a ``completed`` or an
 # unknown status, an actor that is not an object) refuses at once, as before.
 # After the last re-read the refusal is the same per-field refusal.
@@ -396,6 +404,22 @@ class _ReadsRestart(BaseException):
 
 def _jitter_seconds() -> float:
     return random.uniform(0.0, _RETRY_MAX_JITTER_SECONDS)
+
+
+def _short_sleep_seconds() -> float:
+    """Seconds of short sleeps this process may have taken, counted high.
+
+    The short retries (``waited``) plus, for each started re-read of a run
+    object, the most that re-read can have slept (its backoff and the whole
+    jitter). Both share ``_RETRY_MAX_PROCESS_WAIT_SECONDS``.
+    """
+    used = _reset_waits.run_rereads
+    if type(used) is not int or used < 0:
+        return math.inf
+    return _reset_waits.waited + sum(
+        _RETRY_BASE_BACKOFF_SECONDS * 2**n + _RETRY_MAX_JITTER_SECONDS
+        for n in range(used)
+    )
 
 
 def _header_text(error: urllib.error.HTTPError, name: str) -> str | None:
@@ -608,7 +632,7 @@ def github_json(path: str) -> object:
             primary = wait is not None and _is_primary_limit(error, body)
             fits = wait is not None and (
                 waited + wait <= _RETRY_MAX_TOTAL_WAIT_SECONDS
-                and _reset_waits.waited + wait <= _RETRY_MAX_PROCESS_WAIT_SECONDS
+                and _short_sleep_seconds() + wait <= _RETRY_MAX_PROCESS_WAIT_SECONDS
             )
             # A wait for the reset restarts the decision; it is not another
             # attempt of this read, so it does not need one.
@@ -1813,7 +1837,7 @@ def _run_binding_issues(
         observed = run.get(name)
         check(name, repr(expected), observed, observed == expected)
     status = run.get("status")
-    if status in _RUN_STATUSES_BEFORE_IN_PROGRESS:
+    if isinstance(status, str) and status in _RUN_STATUSES_BEFORE_IN_PROGRESS:
         issues.append(
             (f"status expected 'in_progress', observed {_observed_text(status)}", True)
         )
@@ -1850,12 +1874,16 @@ def _run_binding_issues(
 def _run_reread_wait_seconds() -> float | None:
     """Seconds before the next read of a run object that is not yet complete.
 
-    None when this process has used its ``_RUN_REREAD_MAX_READS`` re-reads.
+    None when this process has used its ``_RUN_REREAD_MAX_READS`` re-reads, or
+    when the wait does not fit the process's short-sleep bound.
     """
     used = _reset_waits.run_rereads
     if type(used) is not int or not 0 <= used < _RUN_REREAD_MAX_READS:
         return None
-    return _RETRY_BASE_BACKOFF_SECONDS * 2**used + _jitter_seconds()
+    wait = _RETRY_BASE_BACKOFF_SECONDS * 2**used + _jitter_seconds()
+    if _short_sleep_seconds() + wait > _RETRY_MAX_PROCESS_WAIT_SECONDS:
+        return None
+    return wait
 
 
 def _live_signing_run(
@@ -1893,7 +1921,9 @@ def _live_signing_run(
         if wait is None:
             raise AdmissionError(
                 "admission is not bound to the live central main signing run: "
-                f"{details} (run object read {reads} time{'s' if reads != 1 else ''})"
+                f"{details} (run object read {reads} time{'s' if reads != 1 else ''} "
+                f"in this pass; re-reads used in this process: "
+                f"{_reset_waits.run_rereads} of {_RUN_REREAD_MAX_READS})"
             )
         print(
             "GitHub admission: the run object is not complete or not yet in "

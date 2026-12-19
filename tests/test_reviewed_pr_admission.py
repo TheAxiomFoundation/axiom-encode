@@ -2595,7 +2595,7 @@ def test_the_refusal_names_each_failed_field_with_expected_and_observed(api):
         "triggering_actor.login expected 'PavelMakarchuk', observed 'someone-else'"
         in message
     )
-    assert "(run object read 1 time)" in message
+    assert "(run object read 1 time in this pass" in message
     for passing in ("id ", "event ", "path ", "head_sha "):
         assert passing not in message.split(": ", 1)[1]
 
@@ -2609,6 +2609,9 @@ def test_the_refusal_names_each_failed_field_with_expected_and_observed(api):
         ({"id": 99999}, "id expected '12345', observed 99999"),
         ({"status": "completed"}, "observed 'completed'"),
         ({"status": "cancelled"}, "observed 'cancelled'"),
+        ({"status": []}, "status expected 'in_progress', observed []"),
+        ({"status": {}}, "status expected 'in_progress', observed {}"),
+        ({"status": "IN_PROGRESS"}, "observed 'IN_PROGRESS'"),
         ({"head_sha": "E" * 40}, "head_sha expected 40 lowercase hex"),
         ({"head_sha": int("1" * 40)}, "head_sha expected 40 lowercase hex"),
         ({"triggering_actor": "PavelMakarchuk"}, "triggering_actor expected an object"),
@@ -2639,13 +2642,15 @@ def test_a_stale_then_complete_run_object_passes_in_the_preflight(api, preflight
     fetch, log = _run_reads(
         api,
         [
-            _with(good, status="queued"),
+            # A stale read with another head commit: nothing of it is kept.
+            _with(good, status="queued", head_sha="a" * 40),
             _with(good, triggering_actor=None, head_sha=_ABSENT),
             good,
         ],
     )
     result = verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
     assert result["record"]["base_sha"] == BASE
+    assert result["workflow_commit"] == good["head_sha"] == "e" * 40
     assert preflight == [2.0, 4.0]
     # Only the run object is read again, before any other read of the pass.
     assert log[:3] == [RUN, RUN, RUN] and RUN not in log[3:]
@@ -2681,7 +2686,7 @@ def test_a_run_never_in_progress_refuses_after_the_bound(api, preflight):
         verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
     message = str(raised.value)
     assert "status expected 'in_progress', observed 'queued'" in message
-    assert "(run object read 4 times)" in message
+    assert "(run object read 4 times in this pass" in message
     assert log == [RUN] * 4 and preflight == [2.0, 4.0, 8.0]
 
 
@@ -2690,7 +2695,10 @@ def test_the_bound_is_per_process(api, preflight):
     with pytest.raises(AdmissionError):
         verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
     fetch, log = _run_reads(api, [_with(api[RUN], status="queued"), api[RUN]])
-    with pytest.raises(AdmissionError, match=r"read 1 time\)"):
+    with pytest.raises(
+        AdmissionError,
+        match=r"read 1 time in this pass; re-reads used in this process: 3 of 3\)",
+    ):
         verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
     assert log == [RUN] and preflight == [2.0, 4.0, 8.0]
 
@@ -2720,3 +2728,66 @@ def test_observed_values_are_log_safe_and_short(api):
     assert "\x1b" not in message
     observed = message.split("head_branch expected 'main', observed ", 1)[1]
     assert len(observed.split(" (run object", 1)[0]) == 80
+
+
+def _limit_error(path):
+    """A primary-limit answer whose reset is far beyond every bound."""
+    import email.message
+    import io
+    import time as real_time
+    import urllib.error
+
+    headers = email.message.Message()
+    headers["X-RateLimit-Limit"] = "60"
+    headers["X-RateLimit-Remaining"] = "0"
+    headers["X-RateLimit-Reset"] = str(int(real_time.time()) + 27 * 60 + 4000)
+    return urllib.error.HTTPError(
+        "https://api.github.com" + path,
+        403,
+        "rate limit exceeded",
+        headers,
+        io.BytesIO(b'{"message": "API rate limit exceeded for 203.0.113.7."}'),
+    )
+
+
+@pytest.mark.parametrize("preflight_mode", [True, False], ids=["preflight", "other"])
+def test_a_rate_limit_answer_is_never_reported_as_not_bound(
+    api, preflight, monkeypatch, capsys, preflight_mode
+):
+    """A used-up anonymous budget on the run read fails as an HTTP 403, with
+    its rate-limit log line; it is never an admission refusal of the run."""
+    import urllib.error
+
+    opened = []
+
+    class Opener:
+        def open(self, request, timeout):
+            opened.append(request.full_url)
+            raise _limit_error(request.full_url.removeprefix("https://api.github.com"))
+
+    monkeypatch.setattr(
+        admission_module.urllib.request, "build_opener", lambda *a: Opener()
+    )
+    monkeypatch.setattr(admission_module._reset_waits, "started", 0)
+    monkeypatch.setattr(admission_module._reset_waits, "thread", None)
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=preflight_mode)
+    assert not isinstance(raised.value, AdmissionError)
+    assert raised.value.code == 403
+    assert opened == ["https://api.github.com" + RUN]
+    err = capsys.readouterr().err
+    assert "HTTP 403 for " + RUN in err and "x-ratelimit-remaining=0" in err
+    assert "not bound" not in err and preflight == []
+
+
+def test_a_reread_must_fit_the_process_short_sleep_bound(api, preflight, monkeypatch):
+    """Re-reads share the 900 seconds of short sleeps with the retries."""
+    monkeypatch.setattr(admission_module._reset_waits, "waited", 899.0)
+    fetch, log = _run_reads(api, [_with(api[RUN], status="queued"), api[RUN]])
+    with pytest.raises(AdmissionError, match="observed 'queued'"):
+        verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    assert log == [RUN] and preflight == []
+    # Started re-reads count high against the bound of the short retries too.
+    monkeypatch.setattr(admission_module._reset_waits, "waited", 0.0)
+    monkeypatch.setattr(admission_module._reset_waits, "run_rereads", 2)
+    assert admission_module._short_sleep_seconds() == 2.0 + 1.0 + 4.0 + 1.0
