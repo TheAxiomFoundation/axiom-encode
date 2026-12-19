@@ -174,7 +174,7 @@ func validateTrustedExecutionChain(
 			"Python interpreter must be contained by a declared trusted runtime root",
 		)
 	}
-	// On Linux and on some macOS builds, getpath searches for the stdlib
+	// On builds that search from bin/, getpath searches for the stdlib
 	// landmark from the interpreter's directory upward, so a lib/python3.X
 	// tree in any directory between a deeper interpreter and the runtime root
 	// would move sys.prefix. Keeping the interpreter in <runtime>/bin, which
@@ -471,13 +471,19 @@ func hasSuffixFold(name, suffix string) bool {
 //
 // getpath reads pybuilddir.txt and Modules/Setup.local in the directory it
 // takes as the interpreter's, and searches upward from there for the stdlib.
-// On Linux, and on macOS builds such as CPython 3.13.9 and 3.14.0, it takes
-// the interpreter's own directory. macOS builds such as 3.13.13 and 3.14.4
-// derive the directory from libpython's location instead and take the
-// runtime root. Builds that locate libpython also start their prefix search
-// beside it: 3.14.0 starts in lib/ itself, 3.13.13 and 3.14.4 in the runtime
-// root. The 3.13.9 getpath code holds the lib/ branch too, but on the
-// 3.13.9 macOS build a lib/lib plant leaves sys.prefix alone. So:
+// CPython's getpath.py and getpath.c have identical blob IDs in 3.13.9 and
+// 3.13.13, and in 3.14.0 and 3.14.4. The python-build-standalone getpath
+// patch changes both dirname(library) lookups to dirname(dirname(library)).
+// macOS builds with patch-python-getpath-3.14.patch
+// (python-build-standalone #896, merged 2025-12-05), or with
+// python-build-standalone #924 (merged 2025-12-16, which adds
+// patch-python-getpath-backport-3.1x.patch and applies the same patch,
+// renamed patch-python-getpath-library.patch, to 3.11 and later), look for
+// the marker in the runtime root while the check is present. Older 3.13
+// macOS builds look in bin/. An unpatched 3.14.0 macOS build also starts
+// its prefix search in lib/, as upstream getpath.c fills library via
+// dladdr.
+//
 //   - The interpreter's own directory, which validateTrustedExecutionChain
 //     requires to be <runtime>/bin, holds only regular files, which keeps a
 //     bin/lib/python3.X tree from moving sys.prefix to bin/.
@@ -486,11 +492,13 @@ func hasSuffixFold(name, suffix string) bool {
 //     <directory>/Modules/Setup.local as the mark of a build tree, moves
 //     sys.prefix to the build's configured prefix, and puts that prefix's
 //     stdlib zip first on sys.path. It reads lib/ that way only beside a
-//     nested lib entry, which the next rule refuses, and CPython 3.14.7 no
-//     longer reads the marker at all.
+//     nested lib entry, which the next rule refuses.
+//     CPython 3.13.15 and 3.14.7 removed the landmark check (gh-151544,
+//     CVE-2026-12003).
 //   - No entry named lib or lib64, in any case, sits directly in lib/ or
-//     lib64/ of the runtime root. On 3.14.0, lib/lib/python3XY.zip or
-//     lib/lib/python3.X/os.py moves sys.prefix to lib/.
+//     lib64/ of the runtime root. On the CPython 3.14.0 macOS build used for
+//     the #2370 checks, lib/lib/python3XY.zip or lib/lib/python3.X/os.py
+//     moves sys.prefix to lib/.
 //   - No entry, file or directory, named python3*.zip sits directly in lib/
 //     or lib64/ of the interpreter directory or of any of its ancestors up to
 //     /. getpath searches up for <ancestor>/lib/python3XY.zip before it looks
