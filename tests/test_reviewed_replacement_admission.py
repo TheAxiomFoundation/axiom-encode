@@ -10,6 +10,7 @@ import base64
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -543,7 +544,13 @@ def _admission_import_sites(text: str) -> list[int]:
             try:
                 inner = _admission_import_sites(node.value)
             except SyntaxError:
-                inner = []
+                # A piece of an f-string does not parse alone: an import
+                # line in it still counts.
+                inner = [
+                    line
+                    for line in node.value.splitlines()
+                    if re.match(r"\s*(from|import)\b.*" + _ADMISSION, line)
+                ]
             if inner:
                 sites.append(node.lineno)
         if isinstance(node, ast.Call):
@@ -555,7 +562,8 @@ def _admission_import_sites(text: str) -> list[int]:
                 if isinstance(called, ast.Attribute)
                 else ""
             )
-            if name in loaders and not all(plain(argument) for argument in node.args):
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if name in loaders and not all(plain(argument) for argument in arguments):
                 sites.append(node.lineno)
         if isinstance(node, ast.Import):
             if any(_names_admission_module(alias.name) for alias in node.names):
@@ -708,6 +716,9 @@ def test_the_shape_only_readers_import_nothing_of_the_module():
         "CHILD = 'from axiom_encode import reviewed_replacement_admission'",
         "importlib.import_module(f'axiom_encode.{REVIEWED_REPLACEMENT_ADMISSION_KEY}')",
         "importlib.import_module('axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "CHILD = f'''\\nfrom axiom_encode import reviewed_replacement_admission\\nx = {limit}\\n'''",
+        "importlib.import_module(name='axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "spec_from_file_location('x', location=package / REVIEWED_REPLACEMENT_ADMISSION_KEY)",
     ],
 )
 def test_a_real_import_in_a_shape_only_reader_fails_the_guard(line):
