@@ -1023,7 +1023,7 @@ def _decide_fills(
     result: Walk,
     static: Mapping[str, Refusal],
 ) -> tuple[dict[str, list[Rule]], dict[str, Refusal]]:
-    """Judge every fill against one walk, in slot-map order.
+    """Judge every fill in slot-map order.
 
     Readers come from ``result``, the walk of the fills accepted on the last
     pass. Names are checked by building the program one fill at a time in
@@ -1066,20 +1066,25 @@ def _decide_fills(
                 for target in set(trial.scoped) - set(prior.scoped)
                 if target in modules
             )
-            clash = sorted(
-                {
-                    f"{rule.name} ({', '.join(sorted(owners[rule.name]))})"
-                    for target in footprint
-                    for rule in modules[target].rules
-                    if rule.kind not in _RELATION_KINDS and rule.name in owners
-                }
-                | {
-                    f"{rule.name} (fill {rule.name})"
-                    for target in footprint
-                    for rule in modules[target].rules
-                    if rule.name in generated_by
-                }
-            )
+            found: dict[str, set[str]] = {}
+            for name, targets in _defined_names(footprint, modules).items():
+                if name in owners:
+                    found[name] = owners[name] | targets
+                elif len(targets) > 1:
+                    # A duplicate inside the footprint itself.
+                    found[name] = set(targets)
+                if name in generated_by:
+                    found.setdefault(name, set()).add(f"fill {name}")
+            for name, targets in trial.conflicts.items():
+                if name not in prior.conflicts:
+                    found.setdefault(name, set()).update(
+                        f"fill {name}" if target.startswith("program:") else target
+                        for target in targets
+                    )
+            clash = [
+                f"{name} ({', '.join(sorted(targets))})"
+                for name, targets in sorted(found.items())
+            ]
             if clash:
                 refusal = Refusal(
                     fill.slot,
@@ -1105,8 +1110,8 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
 
     # Fixed point. Start from the roots only: a fill's source module enters
     # the scope only after the fill is accepted. Refusals that do not depend
-    # on readers are final; every other decision is made again on each pass, from scratch, against the walk of the fills
-    # accepted so far. The result is a fixed point: the output is the walk of
+    # on readers are final; every other decision is made again on each pass,
+    # from scratch, against the walk of the fills accepted so far. The result is a fixed point: the output is the walk of
     # the accepted fills, and every other fill is judged against that walk, so
     # a refused or unused fill changes nothing. When the passes cycle, the
     # last toggling fill in slot-map order is refused and the passes go on;
@@ -1240,16 +1245,21 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
                 "slot": fill.slot,
                 "op": fill.op,
                 "rules": [rule.name for rule in accepted[fill.slot]],
-                "cause": "name mismatch: "
-                + ", ".join(
-                    f"{rule.module}#{rule.name} fills slot {fill.slot}"
-                    for rule in accepted[fill.slot]
+                "cause": (
+                    f"name mismatch: {accepted[fill.slot][0].module}"
+                    f"#{accepted[fill.slot][0].name} fills slot {fill.slot}"
+                    if fill.op == "alias"
+                    else "no unit states the total; terms "
+                    + ", ".join(rule.name for rule in accepted[fill.slot])
                 ),
-                "removed_by": f"re-encode of {fill.stated_by} naming the rule "
-                f"{fill.slot!r} (entity {accepted[fill.slot][0].entity}, period "
-                f"{accepted[fill.slot][0].period})"
-                if fill.op == "alias"
-                else f"an encoded unit that states {fill.slot!r} as a total",
+                "removed_by": (
+                    "re-encode of "
+                    f"{modules[accepted[fill.slot][0].module].citation} naming the "
+                    f"rule {fill.slot!r} (entity {accepted[fill.slot][0].entity}, "
+                    f"period {accepted[fill.slot][0].period})"
+                    if fill.op == "alias"
+                    else f"an encoded unit that states {fill.slot!r} as a total"
+                ),
             }
             for fill in slot_map.fills
             if fill.slot in accepted and fill.op != "select"

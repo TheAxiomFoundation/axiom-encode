@@ -890,8 +890,9 @@ def test_a_fill_whose_module_redefines_a_program_name_is_refused(
 
     assert len(result.refusals) == 1
     assert result.refusals[0].reason.endswith(
-        "already defines: k (us-xx:policies/agency/manual/root), "
-        "n_name (us-xx:policies/agency/manual/root)"
+        "already defines: k (us-xx:policies/agency/manual/ma, "
+        "us-xx:policies/agency/manual/root), n_name (us-xx:policies/agency/manual/ma, "
+        "us-xx:policies/agency/manual/root)"
     )
     assert result.report["scope"] == ["us-xx:policies/agency/manual/root"]
 
@@ -1026,7 +1027,10 @@ def test_two_fills_that_exclude_each_other_keep_the_first(tmp_path: Path) -> Non
     alone = _assemble(root, _probe_slots(tmp_path / "alone.yaml", [first]))
 
     assert [item.slot for item in both.refusals] == ["b_slot"]
-    assert "h (us-xx:policies/agency/manual/ma)" in both.refusals[0].reason
+    assert (
+        "h (us-xx:policies/agency/manual/ma, us-xx:policies/agency/manual/mb)"
+        in both.refusals[0].reason
+    )
     assert both.spec == alone.spec
 
 
@@ -1078,7 +1082,10 @@ def test_the_footprint_includes_what_discovery_brings(tmp_path: Path) -> None:
     alone = _assemble(root, _probe_slots(tmp_path / "alone.yaml", [first]))
 
     assert [item.slot for item in both.refusals] == ["a_slot"]
-    assert "h (us-xx:policies/agency/manual/mb)" in both.refusals[0].reason
+    assert (
+        "h (us-xx:policies/agency/manual/mb, us-xx:policies/agency/manual/mx)"
+        in both.refusals[0].reason
+    )
     assert both.spec == alone.spec
 
 
@@ -1115,7 +1122,10 @@ def test_a_fill_clashing_with_the_program_without_fills_is_refused(
     alone = _assemble(root, _probe_slots(tmp_path / "alone.yaml", fills[1:]))
 
     assert [item.slot for item in both.refusals] == ["b_slot"]
-    assert "h (us-xx:policies/agency/manual/md)" in both.refusals[0].reason
+    assert (
+        "h (us-xx:policies/agency/manual/mb, us-xx:policies/agency/manual/md)"
+        in both.refusals[0].reason
+    )
     assert both.spec == alone.spec
 
 
@@ -1139,7 +1149,9 @@ def test_a_module_defining_an_earlier_fill_name_is_refused(tmp_path: Path) -> No
     result = _assemble(root, _probe_slots(tmp_path / "s.yaml", fills))
 
     assert [item.slot for item in result.refusals] == ["b_slot"]
-    assert "a_slot (fill a_slot)" in result.refusals[0].reason
+    assert "a_slot (fill a_slot, us-xx:policies/agency/manual/mb)" in (
+        result.refusals[0].reason
+    )
 
 
 def test_the_report_lists_imports_outside_the_pool(tmp_path: Path) -> None:
@@ -1158,3 +1170,54 @@ def test_the_report_lists_imports_outside_the_pool(tmp_path: Path) -> None:
     result = _assemble(root, _probe_slots(tmp_path / "s.yaml", []))
 
     assert result.report["imports_outside_pool"] == ["us:statutes/26/1/a"]
+
+
+@pytest.mark.parametrize("via", ["discovery", "import"])
+def test_a_fill_that_brings_a_duplicate_with_it_is_refused(
+    tmp_path: Path, via: str
+) -> None:
+    # ma defines h; the module it brings (by name, or by import) defines h too.
+    root = tmp_path / "rulespec-us"
+    files = {
+        f"{STATE}/root.yaml": _module(
+            "r", [_money("out", "Household", "a_slot")], kind="composition"
+        ),
+        f"{STATE}/md.yaml": _module(
+            "md", [_money("d_name", "Household", "w"), _money("h", "Household", "w")]
+        ),
+        f"{STATE}/ma.yaml": _module(
+            "ma",
+            [_money("a_src", "Household", "d_name"), _money("h", "Household", "v")],
+            imports=["us-xx:policies/agency/manual/md"] if via == "import" else None,
+        ),
+    }
+    _probe_tree(root, files)
+    result = _assemble(
+        root, _probe_slots(tmp_path / "s.yaml", [_fill("a_slot", "ma#a_src", "ma")])
+    )
+
+    assert [(item.slot, item.op) for item in result.refusals] == [("a_slot", "alias")]
+    assert "h (us-xx:policies/agency/manual/ma, us-xx:policies/agency/manual/md)" in (
+        result.refusals[0].reason
+    )
+    assert result.report["scope"] == ["us-xx:policies/agency/manual/root"]
+
+
+def test_a_sum_wiring_node_names_the_missing_total(repo: Path, tmp_path: Path) -> None:
+    _twins(repo)
+    fills = [
+        {
+            "slot": "rent_paid",
+            "op": "sum",
+            "from": [
+                "us-xx:policies/agency/manual/twins#xx_rent_a",
+                "us-xx:policies/agency/manual/twins#xx_rent_b",
+            ],
+            # A reader unit states the fill; the remedy still names the source.
+            "stated_by": "us-xx/manual/agency/allowance",
+        }
+    ]
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
+
+    [node] = result.report["wiring_nodes"]
+    assert node["cause"] == "no unit states the total; terms xx_rent_a, xx_rent_b"
