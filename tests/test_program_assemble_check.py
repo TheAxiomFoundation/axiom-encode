@@ -580,7 +580,7 @@ def test_a_symlinked_input_module_fails(passing, tmp_path: Path) -> None:
     outside.write_bytes(path.read_bytes())
     path.unlink()
     path.symlink_to(outside)
-    _only(_check(root, slots), "eligibility.yaml) is a symlink")
+    _only(_check(root, slots), "eligibility.yaml) is a symlink or under one")
 
 
 def test_check_all_refuses_a_root_that_is_not_a_checkout(tmp_path: Path) -> None:
@@ -646,6 +646,12 @@ def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
     assert not any(pa.check_all(root, verifier).values())  # no base: unseen
     results = pa.check_all(root, verifier, base)
     assert "slot map removed" in results[SLOT_MAP_FILE][0]
+    # A rename of the program file in the same change is refused too.
+    path.rename(root / "programs/us-xx/snap/fy-2026b.yaml")
+    results = pa.check_all(root, verifier, base)
+    assert "fy-2026b.yaml stay" in results[SLOT_MAP_FILE][0]
+    path.write_bytes((root / "programs/us-xx/snap/fy-2026b.yaml").read_bytes())
+    (root / "programs/us-xx/snap/fy-2026b.yaml").unlink()
     for ref in ("no-such-ref", "--output=x", f"{base}:programs"):
         bad = pa.check_all(root, verifier, ref)
         assert any("is not a commit" in items[0] for items in bad.values()), ref
@@ -676,5 +682,16 @@ def test_check_all_refuses_a_symlinked_directory_under_programs(tmp_path) -> Non
     for ref in (None, base):
         results = pa.check_all(root, verifier, ref)
         assert "is a symlink" in results["programs/us-xx/snap"][0]
+    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    assert pa.run_programs(argv) == 1
+
+
+def test_check_all_refuses_a_symlinked_slot_map(tmp_path: Path) -> None:
+    root = _check_all_tree(tmp_path)
+    outside = tmp_path / "outside.slot-map.yaml"
+    (root / SLOT_MAP_FILE).rename(outside)
+    (root / SLOT_MAP_FILE).symlink_to(outside)
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    _only(results[SLOT_MAP_FILE], "is a symlink")
     argv = ["assemble", "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 1
