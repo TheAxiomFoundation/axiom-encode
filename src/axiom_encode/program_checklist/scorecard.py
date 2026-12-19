@@ -14,7 +14,9 @@ Counting rules that the known-bad tests pin:
   is reachable, but it is never provision-backed.
 - A unit is "read by an output" only when an output reads a rule of a
   module that cites it; a landed module in the program that no output reads
-  leaves its units at ``in-program``.
+  leaves its units at ``landed-in-program-not-read``.
+- A rule whose module is absent at the ref is neither provision-backed nor
+  hand-written: it is counted apart as a missing-module node.
 """
 
 from __future__ import annotations
@@ -24,9 +26,26 @@ from typing import Mapping, Sequence
 
 from .reach import PROGRAM_FILE, Reach, walk
 from .rulespec import ModuleFacts
-from .units import NOT_LANDED, STATES, UnitState
+from .units import NOT_LANDED, PASS_OUTCOMES, STATES, UnitState, real_attempts
 
 SCHEMA = "axiom-encode/program-checklist/v1"
+HAND_WRITTEN_SOURCES = ("composition", "program-file")
+MISSING_FACTS = ModuleFacts(
+    path="",
+    exists=False,
+    kind=None,
+    retired_metadata=False,
+    encoder_manifest=None,
+    encoder_version=None,
+    waived=False,
+    test_cases=0,
+)
+
+
+def fact_of(facts: Mapping[str, ModuleFacts], module: str) -> ModuleFacts:
+    return facts.get(module) or MISSING_FACTS
+
+
 NODE_SOURCES = ("provision-module", "composition", "program-file", "missing")
 
 
@@ -58,7 +77,7 @@ def provision_modules(reach: Reach, facts: Mapping[str, ModuleFacts]) -> set[str
 def reach_summary(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
     """Counts of reachable rules, provision-backed rules and hand-written nodes."""
     sources = Counter(node_source(n.module, facts) for n in reach.rules)
-    hand_written = sorted(
+    nodes = sorted(
         (
             {
                 "name": n.name,
@@ -71,6 +90,8 @@ def reach_summary(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
         ),
         key=lambda item: (item["source"], item["name"]),
     )
+    hand_written = [n for n in nodes if n["source"] in HAND_WRITTEN_SOURCES]
+    missing_module = [n for n in nodes if n["source"] == "missing"]
     return {
         "outputs": list(reach.outputs),
         "missing_outputs": reach.missing_outputs,
@@ -81,6 +102,7 @@ def reach_summary(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
         "by_source": {s: sources[s] for s in NODE_SOURCES},
         "inputs_read": len(reach.inputs),
         "hand_written_nodes": hand_written,
+        "missing_module_nodes": missing_module,
     }
 
 
@@ -93,14 +115,14 @@ def conformance(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
         if node.module == PROGRAM_FILE:
             by_kind[("program-file", node.kind)] += 1
         else:
-            by_kind[(facts[node.module].conformance, node.kind)] += 1
+            by_kind[(fact_of(facts, node.module).conformance, node.kind)] += 1
     signatures: Counter[str] = Counter()
     modules = []
     for module, count in sorted(per_module.items()):
         if module == PROGRAM_FILE:
             classes["program-file"] += count
             continue
-        fact = facts[module]
+        fact = fact_of(facts, module)
         classes[fact.conformance] += count
         if fact.conformance == "encoder-signed":
             signatures[f"{fact.manifest_schema} {fact.signature_algorithm}"] += count
@@ -297,7 +319,7 @@ def served(
         "served_provision_backed_rules": summary["provision_backed_rules"],
         "main_reachable_rules": main_reach["reachable_rules"],
         "main_provision_backed_rules": main_reach["provision_backed_rules"],
-        "served_equals_main": summary["reachable_rules"]
+        "served_counts_equal_main": summary["reachable_rules"]
         == main_reach["reachable_rules"]
         and summary["provision_backed_rules"] == main_reach["provision_backed_rules"],
     }
@@ -312,7 +334,7 @@ def validation(
 ) -> dict:
     """Question V: companion tests and oracle classification of the outputs."""
     modules = {n.module for n in reach.rules if n.module != PROGRAM_FILE}
-    with_tests = [m for m in modules if facts[m].test_cases > 0]
+    with_tests = [m for m in modules if fact_of(facts, m).test_cases > 0]
     outputs = []
     for name in reach.outputs:
         legal_id = program_legal_ids.get(name)
@@ -327,24 +349,23 @@ def validation(
         )
     reviews = None
     if attempts is not None:
-        flat = [a for items in attempts.values() for a in items]
-        passed = [
-            a
-            for a in flat
-            if a.get("outcome") in ("clean_candidate", "deferred_module")
-        ]
+        flat = [a for items in attempts.values() for a in real_attempts(items)]
+        passed = [a for a in flat if a.get("outcome") in PASS_OUTCOMES]
         reviews = {
             "attempts": len(flat),
             "passed": len(passed),
             "reviewer_yes": sum(1 for a in passed if a.get("review") == "yes"),
-            "reviewer_no": sum(1 for a in passed if a.get("review") != "yes"),
+            "reviewer_no": sum(1 for a in passed if a.get("review") == "no"),
+            "reviewer_absent": sum(
+                1 for a in passed if a.get("review") not in ("yes", "no")
+            ),
         }
     return {
         "reviewer_results": reviews,
         "households": {"status": "not measured here"},
         "modules_read": len(modules),
         "modules_with_tests": len(with_tests),
-        "test_cases": sum(facts[m].test_cases for m in modules),
+        "test_cases": sum(fact_of(facts, m).test_cases for m in modules),
         "outputs": outputs,
     }
 
@@ -365,20 +386,28 @@ def node_decisions(
     """
     names = [n["name"] for n in summary["hand_written_nodes"]]
     if decisions is None:
-        return {"status": "no decisions file", "unclassified_nodes": len(names)}
+        return {
+            "status": "no decisions file",
+            "unclassified_nodes": len(names),
+            "unclassified_node_names": sorted(names),
+        }
     if decisions.get("schema") != NODE_DECISIONS_SCHEMA:
         raise ValueError(f"node decisions: schema must be {NODE_DECISIONS_SCHEMA}")
     nodes = decisions.get("nodes") or {}
     given_inputs = decisions.get("inputs") or {}
-    for value in [*nodes.values(), *given_inputs.values()]:
-        if value not in NODE_CLASSES + INPUT_CLASSES:
-            raise ValueError(f"node decisions: unknown class {value!r}")
+    for value in nodes.values():
+        if value not in NODE_CLASSES:
+            raise ValueError(f"node decisions: unknown node class {value!r}")
+    for value in given_inputs.values():
+        if value not in INPUT_CLASSES:
+            raise ValueError(f"node decisions: unknown input class {value!r}")
     return {
         "status": "reviewed",
         "nodes_by_class": {
             c: sum(1 for n in names if nodes.get(n) == c) for c in NODE_CLASSES
         },
-        "unclassified_nodes": sorted(n for n in names if n not in nodes),
+        "unclassified_nodes": sum(1 for n in names if n not in nodes),
+        "unclassified_node_names": sorted(n for n in names if n not in nodes),
         "inputs_by_class": {
             c: sum(1 for i, v in given_inputs.items() if v == c and i in inputs)
             for c in INPUT_CLASSES

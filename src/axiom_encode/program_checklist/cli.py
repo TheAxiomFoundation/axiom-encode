@@ -30,11 +30,11 @@ from .scorecard import (
     validation,
 )
 from .units import (
-    Release,
     citing_modules,
     classify,
     program_modules,
     program_scoped_documents,
+    read_release,
     scope_rows,
     under,
     unit_states,
@@ -151,7 +151,11 @@ def build(args: argparse.Namespace) -> dict:
     all_rows = list(read_provision_rows(files))
     every_path = set(read_headings(files)) | {r.citation_path for r in all_rows}
     containers = every_path - {r.citation_path for r in all_rows}
-    release = Release(every_path)
+    release = read_release(files)
+    if args.scope_document and args.scope_from == "program":
+        raise SystemExit("--scope-document cannot be used with --scope-from program")
+    if args.scope_from == "bundle" and not (args.bundle or args.scope_document):
+        raise SystemExit("--scope-from bundle needs --bundle or --scope-document")
     documents, scope_basis = (
         _scope_documents(args, jurisdiction)
         if args.scope_from != "program"
@@ -172,6 +176,7 @@ def build(args: argparse.Namespace) -> dict:
             spec, jurisdiction, layers, module_cites, release
         )
         scope_basis["program_scoped_documents"] = program_documents
+        scope_basis["document_grouping"] = sorted(release.basis)
         scope_basis["basis"] = (
             "program-scope"
             if not documents
@@ -182,10 +187,7 @@ def build(args: argparse.Namespace) -> dict:
     rows = scope_rows(all_rows, documents)
     with_rows = {d for d in documents if any(under([d], r.citation_path) for r in rows)}
     scope_basis["documents_without_text"] = sorted(set(documents) - with_rows)
-    scope_basis["documents_not_ingested"] = sorted(
-        set(scope_basis.get("documents_not_ingested", []))
-        | (set(documents) - with_rows)
-    )
+    scope_basis.setdefault("documents_not_ingested", [])
     scope_basis["container_rows"] = sum(1 for c in containers if under(documents, c))
     heads = sorted({d.split("/", 1)[0] for d in documents}) or [jurisdiction]
     attempts = _attempts_by_unit(args.attempts)

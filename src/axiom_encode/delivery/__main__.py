@@ -124,7 +124,10 @@ def cmd_project(args: argparse.Namespace) -> int:
                 f"--checklist: expected PROGRAM=PATH with a configured program, got {value!r}"
             )
         card = json.loads(Path(path).read_text(encoding="utf-8"))
-        apply_checklist(scopes[program], card)
+        try:
+            apply_checklist(scopes[program], card)
+        except ValueError as error:
+            raise SystemExit(f"--checklist: {error}") from error
         checklists.append(
             {
                 "program": program,

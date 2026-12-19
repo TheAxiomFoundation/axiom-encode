@@ -18,6 +18,8 @@ from .dimensions import mix_cell, unit_dimensions
 ATTEMPT_SCHEMA = "axiom-encode-bulk/attempt/v1"
 PASS_OUTCOME = "clean_candidate"
 INFRA_OUTCOMES = frozenset({"rate_limited", "infra_error", "interrupted"})
+# Records in results.jsonl that are notes, not attempts (the runner's NOTE_OUTCOMES).
+NOTE_OUTCOMES = frozenset({"already_cited_on_main", "review_retry_not_run"})
 
 
 def _int(value: object) -> int | None:
@@ -28,7 +30,7 @@ def _int(value: object) -> int | None:
 
 
 def read_attempts(paths: Iterable[str | Path]) -> Iterator[dict]:
-    """Attempt facts with dimension blocks; infra outcomes are left out."""
+    """Attempt facts with dimension blocks; infra outcomes and notes are left out."""
     for path in paths:
         with Path(path).open(encoding="utf-8") as handle:
             for line in handle:
@@ -38,7 +40,11 @@ def read_attempts(paths: Iterable[str | Path]) -> Iterator[dict]:
                 if row.get("schema") != ATTEMPT_SCHEMA:
                     continue
                 outcome = str(row.get("outcome") or "")
-                if outcome in INFRA_OUTCOMES or not row.get("citation"):
+                if (
+                    outcome in INFRA_OUTCOMES
+                    or outcome in NOTE_OUTCOMES
+                    or not row.get("citation")
+                ):
                     continue
                 yield {
                     "citation": row["citation"],

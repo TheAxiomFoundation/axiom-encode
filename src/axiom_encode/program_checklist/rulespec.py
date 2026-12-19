@@ -135,6 +135,9 @@ def manifest_candidates(module: str) -> list[tuple[str, str]]:
     return [
         ("canonical", manifest_path(module)),
         ("head-historical", f"{head}/{MANIFEST_ROOT}/{stem}.json"),
+        # Root-historical manifests name the head-relative path only. On the
+        # measured ref all of them are federal; a state module with the same
+        # relative path as a federal one would read as edited-after-signing.
         ("root-historical", f"{MANIFEST_ROOT}/{stem}.json"),
     ]
 

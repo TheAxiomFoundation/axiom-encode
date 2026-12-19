@@ -9,10 +9,12 @@ A unit that no module on the ref cites (with rules or deferred outputs; an
 empty module does not count) is not landed. Its state comes from its latest
 encode attempt, when attempt records are given:
 
-``never-tried`` / ``tried-refused`` / ``passed-reviewer-no`` /
-``passed-reviewer-yes``
-    no attempt; the latest attempt was refused; it passed and the reviewer
-    said no (or gave no result); it passed and the reviewer said yes.
+``never-tried`` / ``tried-not-passed`` / ``passed-no-review`` /
+``passed-reviewer-no`` / ``passed-reviewer-yes``
+    no attempt; the latest attempt did not pass (refused, timeout, unknown);
+    it passed with no reviewer result; it passed and the reviewer said no;
+    it passed and the reviewer said yes. Note records of the runner (already
+    cited on main, review retry not run) are not attempts.
 ``not-landed``
     used instead of those four when no attempt records are given.
 
@@ -38,16 +40,19 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+from ..delivery.attempts import NOTE_OUTCOMES
 from ..delivery.landings import is_module_path, module_citations
-from ..unit_classification import CorpusRow, classify_rows
+from ..unit_classification import CorpusRow, _json_rows, classify_rows
 from .reach import Reach, module_path
 from .rulespec import RepoAtRef
 
 NOT_LANDED = (
     "never-tried",
-    "tried-refused",
+    "tried-not-passed",
+    "passed-no-review",
     "passed-reviewer-no",
     "passed-reviewer-yes",
 )
@@ -109,29 +114,57 @@ def citing_modules(repo: RepoAtRef, heads: Sequence[str]) -> dict[str, tuple[str
 
 
 class Release:
-    """The tree of a corpus release: every row path, with or without body text."""
+    """The rows of a corpus release: every path, with or without body text, and
+    the source document each row came from (``source_document_id``, else
+    ``source_id``), when the row records it."""
 
-    def __init__(self, paths: Iterable[str]) -> None:
+    def __init__(self, rows: Iterable[tuple[str, str | None]]) -> None:
+        self.source: dict[str, str] = {}
         self.children: dict[str, set[str]] = defaultdict(set)
-        for path in paths:
+        for path, source in rows:
+            if source:
+                self.source[path] = source
             parts = path.split("/")
             for end in range(1, len(parts)):
                 self.children["/".join(parts[:end])].add("/".join(parts[: end + 1]))
+        self.basis: set[str] = set()
 
     def is_collection(self, path: str) -> bool:
         """A path whose direct children are mostly documents (have children)."""
         kids = self.children.get(path, set())
-        return bool(kids) and sum(1 for k in kids if self.children.get(k)) * 2 > len(
-            kids
-        )
+        with_kids = sum(1 for k in kids if self.children.get(k))
+        return bool(kids) and with_kids * 2 > len(kids)
 
     def document_of(self, citation: str) -> str:
-        """The document of a cited path: the child of its nearest collection."""
+        """The document of a cited path.
+
+        By source: the highest path above (or at) the citation that came from
+        the same source document. Without a recorded source: the child of the
+        nearest collection (a shape guess). ``basis`` records which was used.
+        """
         parts = citation.split("/")
+        source = self.source.get(citation)
+        if source:
+            self.basis.add("source-document")
+            for end in range(1, len(parts) + 1):
+                prefix = "/".join(parts[:end])
+                if self.source.get(prefix) == source:
+                    return prefix
+        self.basis.add("shape")
         for end in range(len(parts) - 1, 0, -1):
             if self.is_collection("/".join(parts[:end])):
                 return "/".join(parts[: end + 1])
         return citation
+
+
+def read_release(paths: Iterable[Path]) -> Release:
+    rows = []
+    for row in _json_rows(paths):
+        citation = row.get("citation_path")
+        if isinstance(citation, str) and citation:
+            source = row.get("source_document_id") or row.get("source_id")
+            rows.append((citation, source if isinstance(source, str) else None))
+    return Release(rows)
 
 
 def program_scoped_documents(
@@ -154,19 +187,27 @@ def program_scoped_documents(
     return sorted(documents)
 
 
+def real_attempts(attempts: Sequence[Mapping]) -> list[Mapping]:
+    return [a for a in attempts if a.get("outcome") not in NOTE_OUTCOMES]
+
+
 def latest_attempt_state(attempts: Sequence[Mapping]) -> str:
-    if not attempts:
+    """State from the latest attempt; on a tie or a missing time, the later record."""
+    rows = real_attempts(attempts)
+    if not rows:
         return "never-tried"
-    last = max(
-        attempts, key=lambda a: str(a.get("ended_utc") or a.get("started_utc") or "")
+    _, _, last = max(
+        (str(a.get("ended_utc") or a.get("started_utc") or ""), i, a)
+        for i, a in enumerate(rows)
     )
-    if last.get("outcome") in PASS_OUTCOMES:
-        return (
-            "passed-reviewer-yes"
-            if last.get("review") == "yes"
-            else "passed-reviewer-no"
-        )
-    return "tried-refused"
+    if last.get("outcome") not in PASS_OUTCOMES:
+        return "tried-not-passed"
+    review = last.get("review")
+    if review == "yes":
+        return "passed-reviewer-yes"
+    if review == "no":
+        return "passed-reviewer-no"
+    return "passed-no-review"
 
 
 def program_modules(artifact: Mapping) -> set[str]:

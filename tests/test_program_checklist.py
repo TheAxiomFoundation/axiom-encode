@@ -114,7 +114,8 @@ def test_arizona_scorecard_matches_the_hand_count():
     assert scope["by_class"] == {"encode": 99, "excluded": 1}
     assert have["by_state"] == {
         "never-tried": 17,
-        "tried-refused": 10,
+        "tried-not-passed": 10,
+        "passed-no-review": 0,
         "passed-reviewer-no": 4,
         "passed-reviewer-yes": 5,
         "landed-not-in-program": 4,
@@ -378,7 +379,8 @@ def test_cli_writes_a_v1_scorecard(repo, tmp_path):
     assert card["served"]["status"] == "unknown"
     assert card["rules_of_encoding"]["rules"] > 0
     assert card["scope"]["documents_without_text"] == ["us/statute/none"]
-    assert card["scope"]["documents_not_ingested"] == ["us/statute/none"]
+    # bundle screener keys without a corpus path stay in their own list
+    assert card["scope"]["documents_not_ingested"] == []
 
 
 def test_project_reads_a_checklist_as_scope_rung_one():
@@ -407,10 +409,12 @@ def test_project_reads_a_checklist_as_scope_rung_one():
     assert scope.layers["us-az"].units == {"us-az/manual/a/1", "us-az/manual/a/2"}
     assert scope.layers["us-az"].not_ingested == ["https://example.invalid/page"]
 
-    unknown = apply_checklist(ProgramScope("p", None, "unknown", None), card)
+    unknown = apply_checklist(ProgramScope("snap", None, "unknown", None), card)
     assert unknown.basis == "checklist"
     with pytest.raises(ValueError, match="schema"):
-        apply_checklist(ProgramScope("p", None, "unknown", None), {"schema": "x"})
+        apply_checklist(ProgramScope("snap", None, "unknown", None), {"schema": "x"})
+    with pytest.raises(ValueError, match="not scope for 'tanf'"):
+        apply_checklist(ProgramScope("tanf", None, "unknown", None), card)
 
 
 def test_historical_manifest_layouts_count_as_encoder_signed(tmp_path):
@@ -487,6 +491,9 @@ def test_a_rule_from_a_module_missing_at_the_ref_is_never_provision_backed():
     summary = reach_summary(walk(artifact, ["benefit"]), {})
     assert summary["provision_backed_rules"] == 0
     assert summary["by_source"]["missing"] == 1
+    # nor is it a hand-written node: it is counted apart
+    assert summary["hand_written_nodes"] == []
+    assert [n["name"] for n in summary["missing_module_nodes"]] == ["benefit"]
 
 
 def test_attempt_states_for_units_that_did_not_land():
@@ -499,25 +506,63 @@ def test_attempt_states_for_units_that_did_not_land():
         "ended_utc": "2026-12-01",
     }
     new_refusal = {"outcome": "refused", "review": "absent", "ended_utc": "2026-12-10"}
-    assert latest_attempt_state([old_pass, new_refusal]) == "tried-refused"
+    assert latest_attempt_state([old_pass, new_refusal]) == "tried-not-passed"
+    assert latest_attempt_state([{**new_refusal, "outcome": "timeout"}]) == (
+        "tried-not-passed"
+    )
     assert latest_attempt_state(
         [new_refusal, {**old_pass, "ended_utc": "2026-12-11"}]
     ) == ("passed-reviewer-yes")
     assert latest_attempt_state([{**old_pass, "review": "no"}]) == "passed-reviewer-no"
+    assert latest_attempt_state([{**old_pass, "review": "absent"}]) == (
+        "passed-no-review"
+    )
+    # on a tie or with no times, the later record wins
+    assert latest_attempt_state(
+        [{"outcome": "refused"}, {**old_pass, "ended_utc": None}]
+    ) == ("passed-reviewer-yes")
 
 
-def test_program_scoped_documents_stop_at_the_document_not_the_manual():
+def test_note_records_are_not_attempts():
+    from axiom_encode.program_checklist.scorecard import validation
+    from axiom_encode.program_checklist.units import latest_attempt_state
+
+    clean_no = {"outcome": "clean_candidate", "review": "no", "ended_utc": "2026-12-01"}
+    note = {
+        "outcome": "review_retry_not_run",
+        "review": "absent",
+        "ended_utc": "2026-12-02",
+    }
+    cited = {"outcome": "already_cited_on_main", "ended_utc": "2026-12-03"}
+    assert latest_attempt_state([clean_no, note]) == "passed-reviewer-no"
+    assert latest_attempt_state([cited]) == "never-tried"
+    artifact = _artifact([("benefit", None, [])])
+    reach = walk(artifact, ["benefit"])
+    reviews = validation(reach, {}, set(), {}, {"u": [clean_no, note, cited]})[
+        "reviewer_results"
+    ]
+    assert reviews == {
+        "attempts": 1,
+        "passed": 1,
+        "reviewer_yes": 0,
+        "reviewer_no": 1,
+        "reviewer_absent": 0,
+    }
+
+
+def test_documents_follow_the_source_document_of_each_row():
     from axiom_encode.program_checklist.units import Release, program_scoped_documents
 
+    # mostly one-row documents: the shape guess would return the whole manual
     release = Release(
         [
-            "us-az/manual/m",
-            "us-az/manual/m/doc-a",
-            "us-az/manual/m/doc-a/block-1",
-            "us-az/manual/m/doc-a/block-2",
-            "us-az/manual/m/doc-b",  # a one-row document with body text
-            "us-az/manual/m/doc-c",
-            "us-az/manual/m/doc-c/block-1",
+            ("us-az/manual/m", "toc"),
+            ("us-az/manual/m/doc-a", "a"),
+            ("us-az/manual/m/doc-a/block-1", "a"),
+            ("us-az/manual/m/doc-a/block-2", "a"),
+            ("us-az/manual/m/doc-b", "b"),
+            ("us-az/manual/m/doc-c", "c"),
+            ("us-az/manual/m/doc-d", "d"),
         ]
     )
     spec = {
@@ -532,6 +577,34 @@ def test_program_scoped_documents_stop_at_the_document_not_the_manual():
         "us-az/manual/m/doc-a",
         "us-az/manual/m/doc-b",
     ]
+    assert release.basis == {"source-document"}
+    # nested sections of one document stay in that document
+    nested = Release(
+        [
+            ("us/regulation/7", "title"),
+            ("us/regulation/7/273", "part-273"),
+            ("us/regulation/7/273/9", "part-273"),
+            ("us/regulation/7/273/9/c", "part-273"),
+            ("us/regulation/7/273/9/c/1", "part-273"),
+        ]
+    )
+    assert nested.document_of("us/regulation/7/273/9/c/1") == "us/regulation/7/273"
+
+
+def test_without_a_recorded_source_the_shape_guess_is_used_and_named():
+    from axiom_encode.program_checklist.units import Release
+
+    release = Release(
+        [
+            ("us-az/manual/m", None),
+            ("us-az/manual/m/doc-a", None),
+            ("us-az/manual/m/doc-a/block-1", None),
+            ("us-az/manual/m/doc-c", None),
+            ("us-az/manual/m/doc-c/block-1", None),
+        ]
+    )
+    assert release.document_of("us-az/manual/m/doc-a/block-1") == "us-az/manual/m/doc-a"
+    assert release.basis == {"shape"}
 
 
 def test_node_decisions_are_counted_never_made():
@@ -541,6 +614,7 @@ def test_node_decisions_are_counted_never_made():
     assert node_decisions(summary, {"x"}, None) == {
         "status": "no decisions file",
         "unclassified_nodes": 3,
+        "unclassified_node_names": ["a", "b", "c"],
     }
     decided = node_decisions(
         summary,
@@ -556,15 +630,12 @@ def test_node_decisions_are_counted_never_made():
         "legal-with-text": 1,
         "legal-without-text": 0,
     }
-    assert decided["unclassified_nodes"] == ["c"]
+    assert decided["unclassified_nodes"] == 1
+    assert decided["unclassified_node_names"] == ["c"]
     assert decided["inputs_by_class"] == {"law-computes": 1, "true-input": 0}
     assert decided["decided_inputs_not_read"] == ["z"]
-    with pytest.raises(ValueError, match="unknown class"):
-        node_decisions(
-            summary,
-            set(),
-            {
-                "schema": "axiom-encode/program-node-decisions/v1",
-                "nodes": {"a": "maybe"},
-            },
-        )
+    schema = "axiom-encode/program-node-decisions/v1"
+    with pytest.raises(ValueError, match="unknown node class"):
+        node_decisions(summary, set(), {"schema": schema, "nodes": {"a": "true-input"}})
+    with pytest.raises(ValueError, match="unknown input class"):
+        node_decisions(summary, set(), {"schema": schema, "inputs": {"x": "wiring"}})

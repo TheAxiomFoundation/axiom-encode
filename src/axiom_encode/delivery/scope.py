@@ -219,6 +219,10 @@ def apply_checklist(scope: ProgramScope, card: dict) -> ProgramScope:
     """
     if card.get("schema") != CHECKLIST_SCHEMA:
         raise ValueError(f"checklist: schema must be {CHECKLIST_SCHEMA}")
+    if str(card.get("program") or "").rsplit("/", 1)[-1] != scope.program:
+        raise ValueError(
+            f"checklist: a checklist of {card.get('program')!r} is not scope for {scope.program!r}"
+        )
     section = card["scope"]
     covered = set(section.get("layers") or [])
     units: dict[str, set[str]] = {}
@@ -231,6 +235,7 @@ def apply_checklist(scope: ProgramScope, card: dict) -> ProgramScope:
     for code in sorted(covered):
         missing = (
             list(section.get("documents_not_ingested") or [])
+            + list(section.get("documents_without_text") or [])
             if code == program_code
             else []
         )
