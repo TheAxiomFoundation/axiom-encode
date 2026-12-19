@@ -1670,14 +1670,19 @@ _ROUNDING_LANGUAGE = re.compile(
 # down", "rounded upward", "rounding upwards"), or after its object of at most
 # six words ("rounding the results upwards as necessary", "round the 30
 # percent of net income up to the nearest higher dollar"). The object form
-# needs the adverb to end the phrase (`to`, `as`, `if`, `when`, or the end of
-# the clause), and its words carry no punctuation and no `and`/`or`/`then`, so
-# a later verb's particle ("rounding the amount and adding up to $5") is never
-# read as the direction.
+# needs the adverb to end the phrase (`to the nearest`, `as`, `if`, `when`, or
+# the end of the clause), and its words carry no punctuation and no
+# `and`/`or`/`then`/`to`. So a later verb's particle ("rounding the amount and
+# adding up to $5"), a cap ("each round trip up to $30") and a floor after a
+# nearest rule ("rounded to the nearest dollar down to $10") are never read as
+# the direction.
 _ROUNDING_OBJECT = (
-    r"(?:\s+(?!(?:and|or|then|up|down|upwards?|downwards?)\b)[a-z0-9$%'’-]+){1,6}?"
+    r"(?:\s+(?!(?:and|or|then|to|up|down|upwards?|downwards?)\b)"
+    r"[a-z0-9$%'’-]+){1,6}?"
 )
-_ROUNDING_ADVERB_END = r"(?=\s+(?:to|as|if|when)\b|\s*[.;,:)]|\s*$)"
+_ROUNDING_ADVERB_END = (
+    r"(?=\s+to\s+the\s+nearest\b|\s+(?:as|if|when)\b|\s*[.;,:)]|\s*$)"
+)
 _DOWN_ROUNDING_LANGUAGE = re.compile(
     r"\b(?:abgerundet(?:e|en|er|es)?|abzurunden|"
     r"round(?:ed|ing)?\s+(?:down(?:wards?)?|to\s+the\s+nearest\s+lower)|"
@@ -34123,13 +34128,15 @@ def _temporal_name_changes_formula_value(
 # A method stated as two ordered steps: "calculated by first subtracting the
 # exclusions from the income and dividing the result ...". Here `first` orders
 # the steps; it is an adverb, not the operand 1. The proof is the whole
-# structure: lower-case `by first`, an -ing verb, and, later in the same
-# sentence, `and` (optionally `then`) and a second -ing verb. Only the adverb is
-# masked, so every number of the method stays demanded. An ordinal before a
-# noun keeps its value ("the first $50", "by the first day", "the first 20
-# hours"), and so does `by first` with no second step.
+# structure: lower-case `by first`, an -ing verb with its own object (not
+# `and`/`or` right after it), and, later in the same sentence, `and`
+# (optionally `then`) and a second -ing verb. Only the adverb is masked, so
+# every number of the method stays demanded. An ordinal before a noun keeps
+# its value ("the first $50", "by the first day", "the first 20 hours",
+# "by first meeting and filing"), and so does `by first` with no second step.
 _METHOD_SEQUENCE_FIRST = re.compile(
     r"(?<![\w-])by[ \t]+(?P<adverb>first)[ \t]+[a-z]{3,}ing(?![\w-])"
+    r"(?=[ \t]+(?!(?:and|or)\b)[a-z$])"
     r"[^.;:]*?(?<![\w-])and[ \t]+(?:then[ \t]+)?[a-z]{3,}ing(?![\w-])"
 )
 

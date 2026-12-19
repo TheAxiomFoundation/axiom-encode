@@ -254,14 +254,64 @@ def test_stated_amount_missing_from_the_formula_is_still_unwitnessed():
     assert UNWITNESSED in _checks(content, CASES, _source(method))
 
 
+ORDINAL_METHOD = (
+    "This share is calculated by subtracting the first $10 of the lodger's "
+    "rent and dividing the rent evenly among the tenants, including the "
+    "lodger."
+)
+TEN_PARAMETER = f"""  - name: first_rent_exclusion
+    kind: parameter
+    dtype: Money
+    unit: USD
+    source: synthetic rent share (ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: value
+            source:
+              corpus_citation_path: {CITATION}
+              excerpt: "$10"
+    versions:
+      - effective_from: '2026-01-01'
+        formula: |-
+          10
+"""
+
+
 def test_ordinal_first_in_the_method_is_still_demanded():
-    # Known-bad: `the first $10` is an ordinal amount, not a step order.
-    method = (
-        "This share is calculated by subtracting the first $10 of the lodger's "
-        "rent and dividing the rent evenly among the tenants, including the "
-        "lodger."
+    # Known-bad: `the first $10` is an ordinal amount, not a step order. The
+    # formula uses the $10, so the ordinal 1 is the only number it lacks.
+    branch = sc.SourceStructureBranch(
+        (), "formula-clause", "clause", ORDINAL_METHOD, 0, len(ORDINAL_METHOD)
     )
-    assert UNWITNESSED in _checks(_module(excerpt=method), CASES, _source(method))
+    profile = _numeric_profile_for_citation_path(CITATION)
+    values = {
+        occurrence.value
+        for occurrence in sc._formula_branch_computation_occurrences(
+            branch,
+            interval=None,
+            extract_numeric_occurrences=functools.partial(
+                extract_typed_numeric_occurrences_from_text, profile=profile
+            ),
+        )
+    }
+    assert values == {1.0, 10.0}
+    content = _module(
+        excerpt=ORDINAL_METHOD,
+        after_formula="lodger_rent - first_rent_exclusion",
+        extra_parameter=TEN_PARAMETER,
+    )
+    cases = [
+        _case("one_lodger", 1200, 0, 2, 1, 1190, 595, 595),
+        _case("two_lodgers", 1210, 0, 4, 2, 1200, 300, 600),
+    ]
+    assert UNWITNESSED in _checks(content, cases, _source(ORDINAL_METHOD))
+
+
+def test_an_ing_noun_after_first_keeps_its_value():
+    # Known-bad: `first meeting` here is an ordinal before a noun.
+    assert _spans("Payment is made by first meeting and filing the report.") == []
 
 
 # --- 2. The labeled income table ----------------------------------------------
@@ -373,6 +423,16 @@ def test_each_verb_keeps_its_own_direction():
         "The agency shall round the amount up to the nearest dollar or round the "
         "allotment down to the nearest lower dollar."
     ) == ["upward", "downward"]
+
+
+def test_a_floor_or_cap_after_the_rule_is_not_a_direction():
+    # Known-bad readings: the rule is nearest, or `round` is no verb at all.
+    assert _obligation_directions(
+        "Benefits are rounded to the nearest dollar down to a floor of $10."
+    ) == ["nearest"]
+    assert _obligation_directions(
+        "The cost of each round trip up to $30 is allowed."
+    ) == ["downward"]
 
 
 def test_a_later_particle_is_not_a_direction():
