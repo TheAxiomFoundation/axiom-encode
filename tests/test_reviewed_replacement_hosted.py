@@ -470,13 +470,6 @@ def published(tmp_path, member, run_admission, *, workflow_commit=WORKFLOW_COMMI
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "the writer reader in cli.py still requires exactly five members; "
-        "#2700's follow-up makes replacement_review_binding an optional sixth"
-    ),
-)
 def test_the_published_attestation_is_what_the_writer_admits(
     lane_on, tmp_path, monkeypatch
 ):
@@ -512,12 +505,7 @@ def test_an_attestation_of_another_workflow_commit_is_refused_by_both_readers(
             runtime_attestation.load_trusted_runtime_attestation_document(path)
         ),
     ):
-        # Until the writer reader admits the sixth member it refuses the
-        # member as a whole; either way it refuses.
-        with pytest.raises(
-            ValueError,
-            match="another workflow commit|no reviewed replacement admission",
-        ):
+        with pytest.raises(ValueError, match="another workflow commit"):
             cli._trusted_reviewed_replacement_admission()
 
 
