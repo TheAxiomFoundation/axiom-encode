@@ -1957,6 +1957,155 @@ def _cfr_dependency_citations(
     )
 
 
+def _cfr_unit_fragments(corpus_citation_path: str) -> tuple[str, ...]:
+    """Return the paragraph path of a CFR unit below its section, lowercased."""
+
+    match = _CFR_UNIT_CITATION_PATH.fullmatch(corpus_citation_path.strip("/"))
+    if match is None:
+        return ()
+    tail = corpus_citation_path.strip("/")[match.end("section") :]
+    return tuple(part.lower() for part in tail.split("/") if part)
+
+
+def _cfr_fragments_nest(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
+    """Whether one paragraph path equals, contains or lies inside the other."""
+
+    shorter = min(len(first), len(second))
+    return first[:shorter] == second[:shorter]
+
+
+# A same-section reference in a CFR unit's own text: `paragraph (c)(5) of this
+# section`. Singular only, with its whole paragraph path from the section and
+# `of this section` right after it; `this paragraph (c)`, `paragraphs (b)(1)
+# and (b)(2)` and a bare `paragraph (c)` are not read.
+_CFR_RELATIVE_PARAGRAPH_REFERENCE = re.compile(
+    r"(?<![A-Za-z])(?<!this\s)paragraph\s+"
+    r"(?P<cfr_rel_tail>(?:\(\s*[A-Za-z0-9]+\s*\))+)"
+    r"\s+of\s+this\s+section\b",
+    flags=re.IGNORECASE,
+)
+# The operative link that stands right before a cited provision in the
+# deferred branch's own text. Exact templates only.
+_CFR_OPERATIVE_LINK_BEFORE_REFERENCE = re.compile(
+    r"(?<![A-Za-z])(?:"
+    r"under|pursuant\s+to|according\s+to|"
+    r"in\s+accordance\s+with(?:\s+the\s+provisions?\s+of)?|"
+    r"as\s+specified\s+in|as\s+provided\s+in"
+    r")\s+$",
+    flags=re.IGNORECASE,
+)
+# A deferred scope that states its own number, amount or comparison states a
+# rule of its own, so the operative-link form never binds it. `one` is not
+# read as a number (it is also a pronoun: `one of the programs`); `at least`
+# and `at most` count only before a number.
+_CFR_SCOPE_OWN_VALUE_OR_COMPARISON = re.compile(
+    r"\d|[$%\u00bc-\u00be]|\b(?:percent\w*|"
+    r"two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+    r"hundred|thousand|million|half|halves|thirds?|fourths?|quarters?|"
+    r"twice|double|triple|"
+    r"exceeds?|exceeding|in\s+excess\s+of|less\s+than|greater\s+than|"
+    r"more\s+than|fewer\s+than|minus|plus|multipl\w*|divid\w*|"
+    r"prorat\w*|sum\s+of|total\s+of|difference\s+between)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _cfr_scope_binds_dependency_by_operative_link(
+    source_scope_text: str,
+    *,
+    dependency: _CfrCitation,
+    unit_title: str,
+    unit_identity: tuple[str, str, str],
+) -> bool:
+    """Bind a CFR dependency that the deferred branch's own text links.
+
+    This form adds two things to `_source_scope_cites_cfr_dependency`: the
+    links `as specified in` and `as provided in`, and a paragraph of the
+    unit's own section (written as a citation or as `paragraph (x) of this
+    section`). It is strict:
+
+    - every sentence (or `;` or `:` clause) of the scope, after its label,
+      cites the dependency (same title, part, section and fragments);
+    - at least one citation has an operative link right before it
+      (`under`, `pursuant to`, `according to`, `in accordance with [the
+      provisions of]`, `as specified in`, `as provided in`), and no negation
+      or exception (`except`, `other than`, `not`, `unless`, ...) stands
+      before that link in its clause;
+    - the scope states no number, amount, percentage or comparison of its
+      own.
+
+    A scope that states anything the citation does not cover therefore stays
+    refused (issue #2466 is the general form of that hole).
+    """
+
+    body = _strip_source_clause_marker(source_scope_text).strip()
+    if not body or _CFR_SCOPE_OWN_VALUE_OR_COMPARISON.search(
+        _cfr_scope_without_references(body, unit_title=unit_title)
+    ):
+        return False
+    references = [
+        (citation.match.start(), citation.match.end())
+        for citation in _cfr_dependency_citations(body, unit_title=unit_title)
+        if citation.identity == dependency.identity
+        and citation.fragments == dependency.fragments
+    ]
+    if dependency.identity == unit_identity:
+        for match in _CFR_RELATIVE_PARAGRAPH_REFERENCE.finditer(body):
+            fragments = tuple(
+                fragment.lower()
+                for fragment in re.findall(
+                    r"\(\s*([A-Za-z0-9]+)\s*\)", match.group("cfr_rel_tail")
+                )
+            )
+            if fragments == dependency.fragments:
+                references.append((match.start(), match.end()))
+    if not references:
+        return False
+    # Sentence and clause ends; a dot between digits (`273.7`) is no end. A
+    # wrong split only adds a part that must cite the dependency too.
+    masked = re.sub(r"(?<=\d)\.(?=\d)", "_", body)
+    parts = [
+        (match.start(), match.end())
+        for match in re.finditer(r"[^.;:]+[.;:]?", masked)
+        if match.group(0).strip(" .;:\n\t")
+    ]
+    if not parts or not all(
+        any(start <= ref_start and ref_end <= end for ref_start, ref_end in references)
+        for start, end in parts
+    ):
+        return False
+    for ref_start, ref_end in references:
+        part_start = max(start for start, end in parts if start <= ref_start)
+        before = body[part_start:ref_start]
+        link = _CFR_OPERATIVE_LINK_BEFORE_REFERENCE.search(before)
+        if link is None:
+            continue
+        governing = before[: link.start()]
+        if re.search(r"\bunless\b", governing, flags=re.IGNORECASE):
+            continue
+        if _source_link_scope_has_unreset_negation(governing):
+            continue
+        return True
+    return False
+
+
+def _cfr_scope_without_references(text: str, *, unit_title: str) -> str:
+    """Blank every CFR citation and same-section reference in ``text``."""
+
+    spans = [
+        (citation.match.start(), citation.match.end())
+        for citation in _cfr_dependency_citations(text, unit_title=unit_title)
+    ] + [
+        (match.start(), match.end())
+        for match in _CFR_RELATIVE_PARAGRAPH_REFERENCE.finditer(text)
+    ]
+    blanked = list(text)
+    for start, end in spans:
+        blanked[start:end] = " " * (end - start)
+    return "".join(blanked)
+
+
 _RELATIVE_USC_DEFERRAL_DEPENDENCY = re.compile(
     r"\bsections?\s+"
     r"(?P<section>\d+[a-z0-9]*(?:[-\u2010\u2011\u2012\u2013\u2014\u2015"
@@ -11627,6 +11776,7 @@ def _deferred_coverage(
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
     uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
+    unit_has_branches = any(branch.path for branch in branches)
     covered: set[tuple[str, ...]] = set()
     issues: list[str] = []
     for index, record in enumerate(records):
@@ -11780,6 +11930,7 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
+                    unit_has_branches=unit_has_branches,
                 )
                 or _reason_names_source_bound_runtime_gap(
                     reason,
@@ -11848,6 +11999,7 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=candidate,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
+                    unit_has_branches=unit_has_branches,
                 )
                 for candidate, candidate_scope_text in most_specific_source_scopes.items()
             )
@@ -14590,8 +14742,14 @@ def _reason_dependency_is_source_bound(
     corpus_citation_path: str,
     path: tuple[str, ...] | None = None,
     authenticated_same_act_aliases: Sequence[str] = (),
+    unit_has_branches: bool = True,
 ) -> bool:
-    """Require one external dependency citation to bind to the deferred source."""
+    """Require one external dependency citation to bind to the deferred source.
+
+    ``unit_has_branches`` is read only by the operative-link form of a CFR
+    unit (`_cfr_scope_binds_dependency_by_operative_link`): that form never
+    binds the whole unit (``path`` empty) when the unit has branches.
+    """
 
     if _reason_names_missing_same_act_dependency(
         reason,
@@ -14658,19 +14816,37 @@ def _reason_dependency_is_source_bound(
     # loop below would key them on their first number (the part or title).
     cfr_unit = _cfr_unit_identity(corpus_citation_path)
     cfr_unit_title = cfr_unit[0] if cfr_unit is not None else None
+    cfr_unit_fragments = _cfr_unit_fragments(corpus_citation_path)
     cfr_dependencies = _cfr_dependency_citations(reason, unit_title=cfr_unit_title)
     for citation in cfr_dependencies:
-        if citation.identity == cfr_unit or not _reason_match_names_missing_dependency(
+        same_section = citation.identity == cfr_unit
+        # A paragraph of the unit's own section is another unit only when it
+        # is neither the unit's own paragraph nor one of its ancestors or
+        # descendants.
+        if (
+            same_section and _cfr_fragments_nest(citation.fragments, cfr_unit_fragments)
+        ) or not _reason_match_names_missing_dependency(
             reason,
             citation.match,
             source_scope_text=source_scope_text,
             current_usc_title=(current_citation.title if current_citation else None),
         ):
             continue
-        if _source_scope_cites_cfr_dependency(
+        if not same_section and _source_scope_cites_cfr_dependency(
             source_scope_text,
             dependency=citation,
             unit_title=cfr_unit_title,
+        ):
+            return True
+        if (
+            cfr_unit is not None
+            and (path or not unit_has_branches)
+            and _cfr_scope_binds_dependency_by_operative_link(
+                source_scope_text,
+                dependency=citation,
+                unit_title=cfr_unit[0],
+                unit_identity=cfr_unit,
+            )
         ):
             return True
 
