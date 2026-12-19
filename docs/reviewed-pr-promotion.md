@@ -389,7 +389,8 @@ attestation that the supervised runtime trusts), the revalidations of the
 promotion command (they run while the signing key is held) and the
 publication recheck (after a signed commit exists). They read through the
 default reader, which sends no `Authorization` header, and their steps hold
-no token. `tests/test_admission_read_token.py` pins this.
+no token. `tests/test_reviewed_pr_admission.py`, `tests/test_prepare_reviewed_pr_promotion.py`
+and `tests/test_review_record_promotion.py` pin this.
 
 The preflight's answers then state the token's budget, not the anonymous one
 that the rest of the job reads from. So a preflight with a token takes one
