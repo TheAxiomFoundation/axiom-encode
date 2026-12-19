@@ -1,3 +1,7 @@
+## 0.2.2471
+
+- Let a waived importer consume its exact owner-approved pending record (#2694)
+
 ## 0.2.2470
 
 - Bridge an asserted judgment as a boolean in the dependency environment (#2388)
