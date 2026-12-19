@@ -34153,6 +34153,46 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
     )
 
 
+# A relative clause that states a condition on a noun of the computation:
+# "gross income from rental property in which a member works at least 20 hours
+# a week", "the income of each member who is less than 18". The clause opens
+# with a preposition and `which`, or with `who`, `whom` or `whose`, so it has
+# its own subject; it runs to the next clause punctuation. `by which` and `to
+# which` are not openers: "the amount by which income exceeds the limit" and
+# "the extent to which" state a difference, which is arithmetic. Inside the
+# clause only a number directly after a bound comparator (`at least`, `at
+# most`, `more than`, `less than`, `fewer than`, `greater than`, optionally
+# after `no` or `not`) is the condition's threshold, not an operand of the
+# branch's arithmetic. Every other number in the clause, and every number
+# outside it, stays an operand ("income minus $20 for property in which a
+# member works at least 20 hours" still demands the first 20). A comma or
+# period between digits (`$2,000`, `1.5`) does not end the clause.
+_RELATIVE_CONDITION_CLAUSE = re.compile(
+    r"(?<![\w-])(?:(?:in|on|at|for|of|from|under|during|with)[ \t]+which|"
+    r"who|whom|whose)(?![\w-])(?:[^.;:,()\n]|[.,](?=\d))*",
+    flags=re.IGNORECASE,
+)
+_RELATIVE_CONDITION_THRESHOLD = re.compile(
+    r"(?<![\w-])(?:(?:no|not)[ \t]+)?"
+    r"(?:(?:more|less|fewer|greater)[ \t]+than|at[ \t]+(?:least|most))"
+    r"[ \t]+\$?(?P<threshold>\d[\d,]*(?:\.\d+)?)(?![\d.,]*\d)",
+    flags=re.IGNORECASE,
+)
+
+
+def _relative_condition_threshold_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Locate the thresholds of relative condition clauses (see above)."""
+
+    return tuple(
+        (
+            clause.start() + match.start("threshold"),
+            clause.start() + match.end("threshold"),
+        )
+        for clause in _RELATIVE_CONDITION_CLAUSE.finditer(text)
+        for match in _RELATIVE_CONDITION_THRESHOLD.finditer(clause.group())
+    )
+
+
 def _formula_branch_computation_occurrences(
     branch: SourceStructureBranch,
     *,
@@ -34173,7 +34213,10 @@ def _formula_branch_computation_occurrences(
                 _mask_numeric_spans(branch.text, represented_years),
                 branch.structural_numeric_spans,
             ),
-            _method_sequence_adverb_spans(branch.text),
+            (
+                *_method_sequence_adverb_spans(branch.text),
+                *_relative_condition_threshold_spans(branch.text),
+            ),
         )
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
@@ -36007,6 +36050,11 @@ def _formula_execution_matches_source_branch(
     # source span (e.g. 3.416 as a decimal or grouped thousands). They are
     # alternatives, not independent quantities the formula must both contain.
     # Keep distinct spans and typed contexts as separate evidence obligations.
+    # A reading that requires a rate context its own span lacks (the grounding
+    # stream adds `12` as 0.12 when a percent is elsewhere in the text) can
+    # ground no value, so it is not a second obligation of that span: it joins
+    # the span's other readings. With no other reading at the span it stays
+    # an obligation of its own and still refuses every value.
     evidence_groups: dict[tuple[Any, ...], list[NumericOccurrenceLike]] = {}
     for occurrence in computation_occurrences:
         key = (
@@ -36016,7 +36064,7 @@ def _formula_execution_matches_source_branch(
             occurrence.has_rate_context,
             occurrence.has_temporal_context,
             occurrence.has_structural_context,
-            occurrence.requires_rate_context,
+            occurrence.requires_rate_context and occurrence.has_rate_context,
             occurrence.is_word_number,
         )
         evidence_groups.setdefault(key, []).append(occurrence)
