@@ -312,6 +312,10 @@ def test_ordinal_first_in_the_method_is_still_demanded():
 def test_an_ing_noun_after_first_keeps_its_value():
     # Known-bad: `first meeting` here is an ordinal before a noun.
     assert _spans("Payment is made by first meeting and filing the report.") == []
+    assert (
+        _spans("The fee is reduced by first billing cycle charges and closing costs.")
+        == []
+    )
 
 
 # --- 2. The labeled income table ----------------------------------------------
@@ -442,6 +446,8 @@ def test_a_later_particle_is_not_a_direction():
         "The agency shall round the amount and add up to $5.",
         "The agency shall round the figure, then sum up to the cap.",
         "The agency shall not round the 30 percent of net income at all.",
+        "The agency shall round the amount before adding it up.",
+        "Amounts are rounded if a fraction comes up.",
         "The agency shall round the amount of the upward adjustment.",
     ):
         assert _obligation_directions(text) == ["downward"], text
