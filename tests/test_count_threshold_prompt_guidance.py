@@ -366,14 +366,14 @@ def _elderly_derived(name: str, entity: str, formula: str) -> str:
 """
 
 
-def test_person_count_where_form_is_refused_today():
-    """Pin the known gap for the person-count route of the bullet.
+def test_person_count_where_form_the_prompt_asks_for_passes_both_test_checks():
+    """The person-count route of the bullet passes the gate's test checks.
 
     The bullet sends "at least one member who is age 60 or older" to
     `count_where` over the relation, compared with a named Count parameter.
-    The boundary check does not yet read that comparison from relation cases
-    at 0 and 1 matching persons, so the unit stays refused (the strict
-    direction). If this starts to pass, a witness for the shape has landed.
+    The count_where boundary witness reads that comparison from cases at 0
+    and 1 matching persons; its refusals are pinned in
+    tests/test_count_where_boundary_witness.py.
     """
     content = (
         f"""format: rulespec/v1
@@ -440,4 +440,4 @@ rules:
         household("two_members_60_or_older", [60, 61], True),
     ]
     source = f"Asset limits.\n\n{ELDERLY_SENTENCE}\n"
-    assert BOUNDARY in _checks(content, cases, source=source)
+    assert not _checks(content, cases, source=source) & {BOUNDARY, PAIR}
