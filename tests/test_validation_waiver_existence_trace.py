@@ -975,10 +975,7 @@ def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
 ):
     from axiom_encode import validation_waiver_existence_trace as existence
 
-    calls = []
-
-    def run(arguments, **kwargs):
-        calls.append(arguments[3:])
+    def run(arguments, capture_output, text, check, timeout):
         output = {"rev-parse": COMMIT + "\n", "status": changes}[arguments[3]]
         return type("Done", (), {"stdout": output})()
 
