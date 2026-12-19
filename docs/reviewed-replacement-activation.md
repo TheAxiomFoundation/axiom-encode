@@ -34,7 +34,8 @@ of its tests starts with every switch off and names the switches it turns on,
 so it does not depend on the shipped values. It fails when a switch in a
 `reviewed_replacement*.py` module is added without an entry here, or is
 declared twice or written anywhere else in `src/` (assignment, `setattr`,
-a `globals()` key, a loop or tuple target, a `global` statement). It shows for each switch that:
+a `globals()` key, a loop or tuple target, a `global` statement; and no
+string literal in `src/` equals a switch name). It shows for each switch that:
 
 - (a) off, every public function whose first statement is its module's switch
   gate (61 functions in the seven lane modules) refuses before it uses any
@@ -57,17 +58,18 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   field of a v5 manifest and check it (shape, base digests and owner census,
   installation read set, persistent digests). No writer can produce one yet.
 - Preconditions:
-  - **Reviewer trust is live and required.** The reviewer-trust check of the
-    automatic promotion signing plan (option B) runs and is required: an
-    enrolled publisher sets the commit status `axiom/candidate-review` on the
-    exact candidate head, and the status names the digests of the review
-    record and of the replacement binding (the optional attestation member
-    `replacement_review_binding`, slice 5). Reason: until then no reviewer
-    signs anything. A person who can edit the PR body and dispatch the
-    signing run can forge the review record and the binding without a model
-    call (the same gap as in the new-module lane).
-  - rulespec-us pins the version that has the switch on, or its guard does
-    not run the readers.
+  - **Reviewer trust is live and required.** The commit-status reviewer-trust
+    check of the automatic promotion signing plan (not yet on main) runs and
+    is a required check: an enrolled publisher sets the commit status
+    `axiom/candidate-review` on the exact candidate head, and the attestation
+    behind that status binds the head to the digests of the review record and
+    of the replacement binding (the optional attestation member
+    `replacement_review_binding`, slice 5, draft PR #2705). Reason: until
+    then no reviewer attests anything. A person who can edit the PR body and
+    dispatch the signing run can forge the review record and the binding
+    without a model call (the same gap as in the new-module lane).
+- After merge (step 4): rulespec-us pins the version that has the switch on;
+  before that its guard does not run the readers.
 - Known-bad proof: a receipt whose old primary or companion digest is not the
   bytes on main; a receipt whose applied files are fewer, more or other than
   the reviewed primary and companion.
@@ -156,13 +158,17 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   carries the admission record into the runtime attestation (slice 5) and one
   dry hosted run; rulespec-us pins a version with switch 1 on (and switch 2
   when a cascade is to land).
+  - **Reviewer trust is still live and required** (checked again at turn-on):
+    the `axiom/candidate-review` status of switch 1 is still a required check.
+    This switch turns on the writer, which signs what a forged review record
+    would carry.
 - Known-bad proof: a candidate whose base is not the current main; old bytes
   that do not hash to the main blob; a change set that edits the old module
   and adds child modules (a thin parent in shape (i)).
 - Owner ask: "Turn on reviewed replacement admission
   (`REVIEWED_REPLACEMENT_ENABLED`) in one encoder PR, with the first canary
-  7 USC 2017(a) replaced in place?"
-
+  7 USC 2017(a) replaced in place? The `axiom/candidate-review`
+  reviewer-trust status is still live and required."
 - Test lines to change: `tests/test_reviewed_replacement_admission.py`
   `test_the_switch_is_off_and_pinned` and `test_the_document_states_the_switch`
   (with its "= False" line in `docs/local-reviewed-replacements.md`,

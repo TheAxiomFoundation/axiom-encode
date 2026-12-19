@@ -316,7 +316,16 @@ def test_nothing_else_in_the_encoder_assigns_a_switch():
 
 
 def _switch_writes(tree: ast.AST) -> list[str]:
-    """Each write of a switch name: assignment, setattr, or a subscript key."""
+    """Each way code could set a switch, found structurally.
+
+    A name binding of a switch (assignment, augmented or annotated
+    assignment, loop, ``with``, walrus or ``except`` target, ``del``, import
+    alias, function or class name, match capture, ``global``/``nonlocal``),
+    an attribute or subscript write of it, a keyword argument named after it,
+    and any string literal equal to its name (which covers ``setattr``,
+    ``object.__setattr__``, ``operator.setitem``, ``globals()[...]`` and
+    ``__dict__.update({...})``). A plain read of the name is not a write.
+    """
     names = set(SWITCH_NAMES)
     writes = []
 
@@ -325,10 +334,6 @@ def _switch_writes(tree: ast.AST) -> list[str]:
             yield target.id
         elif isinstance(target, ast.Attribute) and target.attr in names:
             yield target.attr
-        elif isinstance(target, ast.Subscript):
-            key = target.slice
-            if isinstance(key, ast.Constant) and key.value in names:
-                yield key.value
         elif isinstance(target, (ast.Tuple, ast.List)):
             for element in target.elts:
                 yield from target_names(element)
@@ -339,34 +344,47 @@ def _switch_writes(tree: ast.AST) -> list[str]:
         targets = []
         if isinstance(node, ast.Assign):
             targets = node.targets
-        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
             targets = [node.target]
         elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             targets = [node.target]
         elif isinstance(node, (ast.With, ast.AsyncWith)):
             targets = [item.optional_vars for item in node.items if item.optional_vars]
-        elif isinstance(node, ast.NamedExpr):
-            targets = [node.target]
+        elif isinstance(node, ast.Delete):
+            writes.extend(
+                f"del {name}"
+                for target in node.targets
+                for name in target_names(target)
+            )
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             writes.extend(
                 f"{type(node).__name__} {n}" for n in node.names if n in names
             )
-        elif isinstance(node, ast.Call):
-            func = node.func
-            called = getattr(func, "id", None) or getattr(func, "attr", None)
-            if called in {"setattr", "setdefault", "update", "__setitem__"}:
-                for argument in [*node.args, *(k.value for k in node.keywords)]:
-                    if isinstance(argument, ast.Constant) and argument.value in names:
-                        writes.append(f"{called} {argument.value}")
-            writes.extend(f"{called} {k.arg}" for k in node.keywords if k.arg in names)
+        elif isinstance(node, ast.alias):
+            bound = node.asname or node.name.rsplit(".", 1)[-1]
+            if bound in names:
+                writes.append(f"import {bound}")
+        elif isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ) or isinstance(node, ast.ExceptHandler):
+            if getattr(node, "name", None) in names:
+                writes.append(f"define {node.name}")
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
+            if node.name in names:
+                writes.append(f"match {node.name}")
+        elif isinstance(node, ast.keyword):
+            if node.arg in names:
+                writes.append(f"keyword {node.arg}")
+        elif isinstance(node, ast.Constant) and node.value in names:
+            writes.append(f"string {node.value}")
         for target in targets:
             writes.extend(f"assign {name}" for name in target_names(target))
     return writes
 
 
 def test_no_code_in_the_encoder_writes_a_switch_another_way():
-    """Beyond plain assignment: no setattr, globals() key, tuple or loop
-    target, global statement or keyword argument names a switch."""
+    """The only writes in ``src/`` are the declarations and the worker copy
+    (its ``global`` statement and assignment); no string names a switch."""
     for path in sorted(SOURCE.rglob("*.py")):
         writes = _switch_writes(ast.parse(path.read_text(encoding="utf-8")))
         expected = [
@@ -380,20 +398,44 @@ def test_no_code_in_the_encoder_writes_a_switch_another_way():
         assert sorted(writes) == sorted(expected), path
 
 
-def test_the_switch_write_scan_finds_each_kind_of_write():
-    """The scan above is able to fail: each known-bad write is found."""
-    for source in (
+@pytest.mark.parametrize(
+    "source",
+    [
         "REVIEWED_REPLACEMENT_ENABLED = True",
+        "REVIEWED_REPLACEMENT_ENABLED: bool = True",
+        "REVIEWED_REPLACEMENT_ENABLED |= True",
         "mod.PIN_CASCADE_ENABLED = True",
         "a, REPLACEMENT_SPLIT_ENABLED = 1, True",
-        'setattr(mod, "UNIVERSE_VALIDATION_ENABLED", True)',
-        'globals()["PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER"] = True',
-        "vars(mod).update(REVIEWED_REPLACEMENT_RECEIPT_ENABLED=True)",
         "for REVIEWED_REPLACEMENT_ENABLED in (True,): pass",
+        "with x as PIN_CASCADE_ENABLED: pass",
+        "(PIN_CASCADE_ENABLED := True)",
+        "del mod.PIN_CASCADE_ENABLED",
+        "from x import y as PIN_CASCADE_ENABLED",
+        "def PIN_CASCADE_ENABLED(): pass",
+        "try:\n    pass\nexcept E as PIN_CASCADE_ENABLED:\n    pass",
+        "match x:\n    case PIN_CASCADE_ENABLED:\n        pass",
         "def f():\n    global PIN_CASCADE_ENABLED",
+        "def f():\n    def g():\n        nonlocal PIN_CASCADE_ENABLED",
+        "vars(mod).update(REVIEWED_REPLACEMENT_RECEIPT_ENABLED=True)",
+        'setattr(mod, "UNIVERSE_VALIDATION_ENABLED", True)',
+        'object.__setattr__(mod, "UNIVERSE_VALIDATION_ENABLED", True)',
+        'operator.setitem(globals(), "REPLACEMENT_SPLIT_ENABLED", True)',
+        'globals()["PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER"] = True',
+        'mod.__dict__.update({"PIN_CASCADE_ENABLED": True})',
+    ],
+)
+def test_the_switch_write_scan_finds_each_kind_of_write(source):
+    """The scan above is able to fail: each known-bad write is found."""
+    assert _switch_writes(ast.parse(source)), source
+
+
+def test_the_switch_write_scan_ignores_a_read():
+    for source in (
+        "x = REVIEWED_REPLACEMENT_ENABLED",
+        "if mod.PIN_CASCADE_ENABLED is True: pass",
+        "f(REPLACEMENT_SPLIT_ENABLED)",
     ):
-        assert _switch_writes(ast.parse(source)), source
-    assert _switch_writes(ast.parse("x = REVIEWED_REPLACEMENT_ENABLED")) == []
+        assert _switch_writes(ast.parse(source)) == [], source
 
 
 def _switch_section(text: str, number: int) -> str:
@@ -403,24 +445,36 @@ def _switch_section(text: str, number: int) -> str:
     return text[start.end() : start.end() + end.start()] if end else text[start.end() :]
 
 
-def test_the_first_switch_requires_live_reviewer_trust():
-    """Until a reviewer signs, the PR body and a dispatch could forge the
-    review record and the binding; the first switch waits for that check."""
-    section = _switch_section(ACTIVATION_DOC.read_text(encoding="utf-8"), 1)
-    preconditions = " ".join(
-        section.split("- Preconditions:", 1)[1].split("\n- Known-bad")[0].split()
-    )
-    assert "**Reviewer trust is live and required.**" in preconditions
-    for term in (
-        "`axiom/candidate-review`",
-        "exact candidate head",
-        "review record",
-        "replacement binding",
-        "`replacement_review_binding`",
-    ):
-        assert term in preconditions, term
-    owner_ask = section.split("- Owner ask:", 1)[1]
-    assert "`axiom/candidate-review`" in owner_ask
+def _field(section: str, label: str) -> str:
+    """One top-level bullet of a switch section, whitespace normalised."""
+    body = section.split(f"\n- {label}:", 1)[1].split("\n- ", 1)[0]
+    return " ".join(body.split())
+
+
+@pytest.mark.parametrize(
+    ("number", "heading"),
+    [
+        (1, "**Reviewer trust is live and required.**"),
+        (5, "**Reviewer trust is still live and required**"),
+    ],
+)
+def test_the_reader_and_writer_switches_require_live_reviewer_trust(number, heading):
+    """Until a reviewer attests, the PR body and a dispatch could forge the
+    review record and the binding; switch 1 (the readers) waits for the
+    check, and switch 5 (the writer) checks it again."""
+    section = _switch_section(ACTIVATION_DOC.read_text(encoding="utf-8"), number)
+    preconditions = _field(section, "Preconditions")
+    assert heading in preconditions
+    assert "`axiom/candidate-review`" in preconditions
+    if number == 1:
+        for term in (
+            "exact candidate head",
+            "review record",
+            "replacement binding",
+            "`replacement_review_binding`",
+        ):
+            assert term in preconditions, term
+    assert "`axiom/candidate-review`" in _field(section, "Owner ask")
 
 
 def test_the_activation_document_lists_each_switch_in_order():
