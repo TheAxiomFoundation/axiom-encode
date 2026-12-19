@@ -87,6 +87,11 @@ def test_one_signing_job_sleeps_at_most_140_of_its_240_minutes():
         * admission._RETRY_MAX_PROCESS_WAIT_SECONDS
     )
     assert worst == 8400.0 == 140 * 60
+    # The preflight's re-reads of a run object that is not yet complete sleep
+    # inside the same 900 seconds of that process (``_short_sleep_seconds``).
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(admission._reset_waits, "run_rereads", 3)
+        assert admission._short_sleep_seconds() == admission._reset_waits.waited + 17.0
     workflow = _workflow_text()
     encode = workflow.split("\n  encode:\n", 1)[1]
     (limit_minutes,) = re.findall(r"(?m)^    timeout-minutes: (\d+)$", encode)
@@ -289,6 +294,7 @@ def test_every_copy_shares_one_lock(monkeypatch):
     assert copy._reset_waits.lock is admission._reset_waits.lock
     assert sorted(vars(admission._reset_waits)) == [
         "lock",
+        "run_rereads",
         "started",
         "thread",
         "waited",
@@ -317,6 +323,7 @@ def test_each_holder_field_has_its_own_default(monkeypatch, older):
     assert holder.started == older.get("started", 0)
     assert holder.thread is older.get("thread")
     assert holder.waited == older.get("waited", 0.0)
+    assert holder.run_rereads == older.get("run_rereads", 0)
     assert hasattr(holder.lock, "acquire") and hasattr(holder.lock, "release")
     if "later_field" in older:
         assert holder.later_field == "kept"
