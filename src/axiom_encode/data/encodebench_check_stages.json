@@ -136,6 +136,7 @@
     "validation-waivers:corpus-release-repin/protected-files-changed": "out_of_encoder",
     "validation-waivers:corpus-release-repin/release-not-moved": "out_of_encoder",
     "validation-waivers:migration-transition/ledger": "out_of_encoder",
+    "validation-waivers:verifier-restate/expired-approval": "out_of_encoder",
     "validation-waivers:verifier-restate/invalid-removal": "out_of_encoder",
     "validation-waivers:verifier-restate/metadata-changed": "out_of_encoder",
     "validation-waivers:verifier-restate/new-entry": "out_of_encoder",

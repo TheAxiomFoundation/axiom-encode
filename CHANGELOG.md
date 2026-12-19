@@ -1,3 +1,7 @@
+## 0.2.2462
+
+- Check a number of a migrated plural module against the unit its own rule cites (#2635)
+
 ## 0.2.2461
 
 - Carry the waiver ledger transition inside a metadata-only migration (#2601)
