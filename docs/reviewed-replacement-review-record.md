@@ -141,9 +141,17 @@ calls a model; it verifies.
   embedded v2 review. A missing, stale or other-bytes record or binding refuses
   before any signature. The signed manifest carries the binding as the
   top-level member `replacement_review`.
-- Receipt and guard readers (slice 6 / activation): unchanged by slice 4. The
-  guard does not recompute the binding: it lacks the review record and the
-  check report.
+- Receipt and guard readers: the exact manifest schema admits
+  `replacement_review` only next to the receipt (switch on) and refuses a
+  member that is not an exact binding object (`null`, `{}`, another schema).
+  The guard does not recompute the binding: it lacks the review record and the
+  check report. Open for slice 6: make the member required on receipt
+  manifests, and compare the binding with the receipt of the same manifest
+  (`rulespec_path`, `base_commit`, old and new digests, `generator_sha256`,
+  behaviour-change record digest). The two documents digest the check report
+  in different canonical forms, so the report digests are not compared directly.
+- A failed local `--require-review` run writes the promotion review record
+  file with `replacement_review: null`; nothing is signed.
 
 ### Trust
 

@@ -396,7 +396,9 @@ def binding_problems(
         if pair["rulespec_sha256"] != _sha(rulespec):
             problems.append(f"replacement review binding {side} module digest differs")
         if pair["companion_sha256"] != _sha(companion):
-            problems.append(f"replacement review binding {side} companion digest differs")
+            problems.append(
+                f"replacement review binding {side} companion digest differs"
+            )
     if new_companion is None:
         problems.append("a replacement candidate has no companion test")
     if _sha(old_rulespec) == _sha(new_rulespec):

@@ -36140,6 +36140,32 @@ def _applied_manifest_tool_execution_issues(
     return issues
 
 
+def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
+    """Shape of a signed manifest's replacement review binding, when present.
+
+    Exactly the binding fields with the binding schema. The values are
+    checked by the writer against the bytes it signed
+    (``reviewed_replacement_review.binding_problems``); a reader here
+    refuses an empty, ``null`` or foreign member.
+    """
+
+    if REPLACEMENT_REVIEW_FIELD not in payload:
+        return []
+    from . import reviewed_replacement_review as _replacement_review
+
+    binding = payload[REPLACEMENT_REVIEW_FIELD]
+    if (
+        not isinstance(binding, Mapping)
+        or set(binding) != _replacement_review.BINDING_FIELDS
+        or binding.get("schema") != _replacement_review.BINDING_SCHEMA
+    ):
+        return [
+            f"{REPLACEMENT_REVIEW_FIELD} is not an exact "
+            f"{_replacement_review.BINDING_SCHEMA} binding"
+        ]
+    return []
+
+
 def _applied_manifest_exact_schema_issues(
     payload: Mapping[str, object],
     *,
@@ -36278,6 +36304,10 @@ def _applied_manifest_exact_schema_issues(
             fields | {_replacement_receipt.BINDING_FIELD} | extra
             for fields in variants
             for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
+        )
+        issues.extend(
+            f"{manifest_label} {problem}"
+            for problem in _replacement_review_shape_problems(payload)
         )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:

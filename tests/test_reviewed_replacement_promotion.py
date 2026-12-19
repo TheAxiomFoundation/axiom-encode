@@ -1913,3 +1913,28 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
     payload = json.loads((run.repo / CANONICAL).read_text())
     assert payload[cli.REPLACEMENT_REVIEW_FIELD] == binding
     assert run.reviews == [] and run.signed == 1
+
+
+@pytest.mark.parametrize("value", [None, {}, {"schema": "other"}, "binding"])
+def test_a_manifest_with_a_malformed_review_binding_is_refused(
+    tmp_path, monkeypatch, value
+):
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+    payload[cli.REPLACEMENT_REVIEW_FIELD] = value
+    issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert any(replacement_review.BINDING_SCHEMA in str(issue) for issue in issues)
+
+
+def test_a_review_binding_without_a_receipt_is_refused(tmp_path, monkeypatch):
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    del payload[receipt.BINDING_FIELD]
+    payload[cli.REPLACEMENT_REVIEW_FIELD] = {}
+    issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert any(f"unsupported {cli.REPLACEMENT_REVIEW_FIELD}" in i for i in issues)
