@@ -1,3 +1,8 @@
+## 0.2.2465
+
+- Accept a stale proof pin that the cascade only re-keyed in the migration finding gate (#2679)
+- Name each failed run-binding field; the preflight re-reads a stale run object (bounded) (#2670)
+
 ## 0.2.2464
 
 - Mint per-step App tokens for signing, switched by AXIOM_SIGNING_APP_CLIENT_ID (#2666)
