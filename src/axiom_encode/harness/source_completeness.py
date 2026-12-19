@@ -34161,36 +34161,172 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
 # `for which no more than $569 is allowed`, `by which income exceeds`) often
 # state a cap or a difference, which is arithmetic, so they are not read. The
 # clause ends at clause punctuation, at a second relative pronoun (`that`,
-# `which`) and at an arithmetic word (`minus`, `plus`, `times`, `multiplied`,
-# `divided`), so a later excess or floor is outside it. Inside the clause only
-# a number directly after a bound comparator (`at least`, `at most`, `more
+# `which`), at `but` and at an arithmetic word (`minus`, `plus`, `times`,
+# `multiplied`, `divided`), so a later excess or floor ("... in which a member
+# lives but not less than $10") is outside it. Inside the clause a
+# plain number directly after a bound comparator (`at least`, `at most`, `more
 # than`, `less than`, `fewer than`, `greater than`, optionally after `no` or
-# `not`) is the condition's threshold, not an operand of the branch's
-# arithmetic. The mask is by position: every other number in the clause, and
-# every number outside it, stays an operand ("income minus $20 for property in
-# which a member works at least 20 hours" still demands the first 20). A comma
+# `not`) is the condition's threshold. A percent (`more than 130 percent of`)
+# is a rate of another amount, not a plain threshold, and is not read. A comma
 # or period between digits (`$2,000`, `1.5`) does not end the clause.
+#
+# The threshold is not an operand of the branch's arithmetic, so it is masked
+# from the operand obligations by position: every other number in the clause,
+# and every number outside it, stays an operand ("income minus $20 for
+# property in which a member works at least 20 hours" still demands the
+# first 20). It becomes a comparison obligation instead
+# (`_formula_condition_threshold_is_compared`): a rule that the companion case
+# asserts must compare a non-constant operand with the threshold value, with
+# the operator the clause states. The clause's negators (`no`, `not`, `never`
+# before the comparator) flip it: "not ... at least 20" is `< 20`.
 _RELATIVE_CONDITION_CLAUSE = re.compile(
     r"(?<![\w-])(?:in[ \t]+which|who|whom|whose)(?![\w-])"
-    r"(?:(?!(?<![\w-])(?:that|which|minus|plus|times|multiplied|divided)"
+    r"(?:(?!(?<![\w-])(?:that|which|but|minus|plus|times|multiplied|divided)"
     r"(?![\w-]))(?:[^.;:,()\n]|[.,](?=\d)))*",
     flags=re.IGNORECASE,
 )
 _RELATIVE_CONDITION_THRESHOLD = re.compile(
-    r"(?<![\w-])(?:(?:no|not)[ \t]+)?"
-    r"(?:(?:more|less|fewer|greater)[ \t]+than|at[ \t]+(?:least|most))"
-    r"[ \t]+\$?(?P<threshold>\d[\d,]*(?:\.\d+)?)(?![\d.,]*\d)",
+    r"(?<![\w-])(?:(?P<negator>no|not)[ \t]+)?"
+    r"(?P<comparator>(?:more|less|fewer|greater)[ \t]+than|at[ \t]+(?:least|most))"
+    r"[ \t]+\$?(?P<threshold>\d[\d,]*(?:\.\d+)?)(?![\d.,]*\d)"
+    r"(?![ \t]*(?:%|percent\b|per[ \t]+cent\b))",
     flags=re.IGNORECASE,
 )
+_CLAUSE_NEGATOR = re.compile(r"(?<![\w-])(?:no|not|never)(?![\w-])", re.IGNORECASE)
+_COMPARATOR_OPERATOR = {
+    "at least": ">=",
+    "at most": "<=",
+    "more than": ">",
+    "greater than": ">",
+    "less than": "<",
+    "fewer than": "<",
+}
+_COMPLEMENT_OPERATOR = {">=": "<", "<": ">=", ">": "<=", "<=": ">"}
+_MIRRORED_OPERATOR = {">=": "<=", "<=": ">=", ">": "<", "<": ">"}
+
+
+@dataclass(frozen=True)
+class _ConditionThreshold:
+    """A relative condition clause's threshold and its stated operator."""
+
+    start: int
+    end: int
+    value: float
+    operator: str
+
+
+def _relative_condition_thresholds(text: str) -> tuple[_ConditionThreshold, ...]:
+    """Locate the thresholds of relative condition clauses (see above)."""
+
+    thresholds = []
+    for clause in _RELATIVE_CONDITION_CLAUSE.finditer(text):
+        clause_text = clause.group()
+        for match in _RELATIVE_CONDITION_THRESHOLD.finditer(clause_text):
+            comparator = " ".join(match.group("comparator").lower().split())
+            operator = _COMPARATOR_OPERATOR[comparator]
+            negators = len(
+                _CLAUSE_NEGATOR.findall(clause_text, 0, match.start("comparator"))
+            )
+            if negators % 2:
+                operator = _COMPLEMENT_OPERATOR[operator]
+            thresholds.append(
+                _ConditionThreshold(
+                    clause.start() + match.start("threshold"),
+                    clause.start() + match.end("threshold"),
+                    float(match.group("threshold").replace(",", "")),
+                    operator,
+                )
+            )
+    return tuple(thresholds)
+
+
+def _relative_condition_threshold_spans(text: str) -> tuple[tuple[int, int], ...]:
+    return tuple(
+        (threshold.start, threshold.end)
+        for threshold in _relative_condition_thresholds(text)
+    )
+
+
+# One binary comparison of a formula, with whole operands: an identifier or a
+# numeric literal on each side, not part of a larger arithmetic expression
+# (`_formula_simple_comparisons` checks the characters around it).
+_FORMULA_SIMPLE_COMPARISON = re.compile(
+    r"(?<![\w.])(?P<left>[A-Za-z_]\w*|\d+(?:\.\d+)?)[ \t]*"
+    r"(?P<operator><=|>=|<|>)(?![=<>])[ \t]*"
+    r"(?P<right>[A-Za-z_]\w*|\d+(?:\.\d+)?)(?![\w.])"
+)
+_ARITHMETIC_BEFORE = frozenset(")*/+-%.")
+_ARITHMETIC_AFTER = frozenset("(*/+-%.")
+
+
+def _formula_simple_comparisons(formula: str) -> Iterator[tuple[str, str, str]]:
+    for match in _FORMULA_SIMPLE_COMPARISON.finditer(formula):
+        before = formula[: match.start()].rstrip()[-1:]
+        after = formula[match.end() :].lstrip()[:1]
+        if (before and before in _ARITHMETIC_BEFORE) or (
+            after and after in _ARITHMETIC_AFTER
+        ):
+            continue
+        yield match["left"], match["operator"], match["right"]
+
+
+def _formula_condition_threshold_is_compared(
+    threshold: _ConditionThreshold,
+    *,
+    reached_formulas: Sequence[str] = (),
+    case: Mapping[str, Any] | None,
+    principal_rules: Mapping[str, dict[str, Any]] | None,
+    environment: Mapping[str, Any],
+) -> bool:
+    """A rule the case asserts, or the reached formula, compares an operand
+    with the stated threshold, using the stated operator."""
+
+    formulas: list[str] = list(reached_formulas)
+    outputs = case.get("output") if case is not None else None
+    if principal_rules and isinstance(outputs, dict):
+        asserted = {str(key).rsplit("#", 1)[-1] for key in outputs}
+        formulas.extend(
+            version["formula"]
+            for name, rule in principal_rules.items()
+            if name in asserted and isinstance(rule, dict)
+            for version in rule.get("versions") or ()
+            if isinstance(version, dict) and isinstance(version.get("formula"), str)
+        )
+
+    def constant(token: str) -> float | None:
+        if re.fullmatch(r"\d+(?:\.\d+)?", token):
+            return float(token)
+        value = _rulespec_runtime_decimal(environment.get(token))
+        return None if value is None else float(value)
+
+    for formula in formulas:
+        for left_token, operator, right_token in _formula_simple_comparisons(formula):
+            left, right = constant(left_token), constant(right_token)
+            if left is not None and right is None:
+                value, operator = left, _MIRRORED_OPERATOR[operator]
+            elif right is not None and left is None:
+                value = right
+            else:
+                continue
+            if operator == threshold.operator and math.isclose(value, threshold.value):
+                return True
+    return False
+
+
 # The operand of `divided by` is a divisor. When a percent is elsewhere in the
 # branch, the grounding stream also reads that operand as a rate that needs a
 # rate context (`12` as 0.12); the divisor has none, so that reading grounds
-# no value and would be a second obligation no formula meets. Only that
-# reading of a divisor, beside its plain reading at the same span, is dropped.
-# The divisor value itself stays demanded, here and by the named-divisor
-# check. Every other rate reading stays: a number of "140 or 150 percent"
-# keeps its obligations.
+# no value and would be a second obligation no formula meets. That reading of
+# a divisor, beside its plain reading at the same span, is dropped. An operand
+# that a list continues (`divided by 12 or 15 percent`, `12, 15`, `12 to 15`)
+# is not a lone divisor and keeps every reading. A dropped reading turns into
+# a divisor obligation (`_formula_branch_divisor_values`): the executed
+# formula must divide by the value and must not also multiply by it or by its
+# rate reading.
 _DIVIDED_BY_OPERAND_PREFIX = re.compile(r"(?<![\w-])divided[ \t]+by[ \t]+\Z", re.I)
+_LISTED_OPERAND_SUFFIX = re.compile(
+    r"[ \t]*(?:,|;|/|-|–|\b(?:or|and|to|through)\b)[ \t]*\$?\d", re.I
+)
 
 
 def _is_inert_divisor_rate_reading(
@@ -34198,12 +34334,13 @@ def _is_inert_divisor_rate_reading(
     occurrences: Sequence[NumericOccurrenceLike],
     text: str,
 ) -> bool:
-    """A rate reading of a `divided by` operand without a rate context."""
+    """A rate reading of a lone `divided by` operand without a rate context."""
 
     return (
         occurrence.requires_rate_context
         and not occurrence.has_rate_context
         and _DIVIDED_BY_OPERAND_PREFIX.search(text, 0, occurrence.start) is not None
+        and _LISTED_OPERAND_SUFFIX.match(text, occurrence.end) is None
         and any(
             (other.start, other.end, other.raw)
             == (occurrence.start, occurrence.end, occurrence.raw)
@@ -34213,16 +34350,53 @@ def _is_inert_divisor_rate_reading(
     )
 
 
-def _relative_condition_threshold_spans(text: str) -> tuple[tuple[int, int], ...]:
-    """Locate the thresholds of relative condition clauses (see above)."""
-
-    return tuple(
-        (
-            clause.start() + match.start("threshold"),
-            clause.start() + match.end("threshold"),
+def _formula_branch_recall_text(
+    branch: SourceStructureBranch,
+    *,
+    annual_evidence: tuple[_AnnualSourceEvidence, ...] = (),
+    measurement_evidence: tuple[MeasurementSourceEvidence, ...] = (),
+) -> str:
+    represented_years = tuple(
+        (e.start - branch.start, e.end - branch.start)
+        for e in (*annual_evidence, *measurement_evidence)
+        if branch.start <= e.start < e.end <= branch.end
+        and branch.text[e.start - branch.start : e.end - branch.start] == str(e.year)
+    )
+    return authoritative_numeric_recall_text(
+        _mask_numeric_spans(
+            _mask_numeric_spans(
+                _mask_numeric_spans(branch.text, represented_years),
+                branch.structural_numeric_spans,
+            ),
+            (
+                *_method_sequence_adverb_spans(branch.text),
+                *_relative_condition_threshold_spans(branch.text),
+            ),
         )
-        for clause in _RELATIVE_CONDITION_CLAUSE.finditer(text)
-        for match in _RELATIVE_CONDITION_THRESHOLD.finditer(clause.group())
+    )
+
+
+def _formula_branch_divisor_values(
+    branch: SourceStructureBranch,
+    *,
+    annual_evidence: tuple[_AnnualSourceEvidence, ...] = (),
+    measurement_evidence: tuple[MeasurementSourceEvidence, ...] = (),
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> tuple[float, ...]:
+    """The plain values of the divisors whose rate reading is dropped."""
+
+    recall_text = _formula_branch_recall_text(
+        branch,
+        annual_evidence=annual_evidence,
+        measurement_evidence=measurement_evidence,
+    )
+    occurrences = tuple(extract_numeric_occurrences(recall_text))
+    return tuple(
+        float(occurrence.source_value)
+        if occurrence.source_value is not None
+        else float(occurrence.value) * 100.0
+        for occurrence in occurrences
+        if _is_inert_divisor_rate_reading(occurrence, occurrences, recall_text)
     )
 
 
@@ -34234,23 +34408,10 @@ def _formula_branch_computation_occurrences(
     interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> tuple[NumericOccurrenceLike, ...]:
-    represented_years = tuple(
-        (e.start - branch.start, e.end - branch.start)
-        for e in (*annual_evidence, *measurement_evidence)
-        if branch.start <= e.start < e.end <= branch.end
-        and branch.text[e.start - branch.start : e.end - branch.start] == str(e.year)
-    )
-    recall_text = authoritative_numeric_recall_text(
-        _mask_numeric_spans(
-            _mask_numeric_spans(
-                _mask_numeric_spans(branch.text, represented_years),
-                branch.structural_numeric_spans,
-            ),
-            (
-                *_method_sequence_adverb_spans(branch.text),
-                *_relative_condition_threshold_spans(branch.text),
-            ),
-        )
+    recall_text = _formula_branch_recall_text(
+        branch,
+        annual_evidence=annual_evidence,
+        measurement_evidence=measurement_evidence,
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
     fractional_spans = tuple(
@@ -36039,6 +36200,36 @@ def _formula_execution_matches_source_branch(
                 binding_environment,
                 2.0,
             )
+        ):
+            return False
+    # A lone `divided by` operand whose rate reading is dropped must be a
+    # divisor of the executed formula, and not also one of its factors.
+    for divisor in _formula_branch_divisor_values(
+        numeric_branch,
+        annual_evidence=annual_evidence,
+        measurement_evidence=measurement_evidence,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    ):
+        if not _formula_has_numeric_divisor(
+            operative_leaf, binding_environment, divisor
+        ) or any(
+            _formula_has_numeric_factor(operative_leaf, binding_environment, factor)
+            for factor in (divisor, divisor / 100.0)
+        ):
+            return False
+    # A relative condition threshold, masked from the operands, must be
+    # compared with its stated operator.
+    reached_formulas = (
+        operative_leaf,
+        *(selector for step in execution.trace for selector in step.selectors),
+    )
+    for threshold in _relative_condition_thresholds(numeric_branch.text):
+        if not _formula_condition_threshold_is_compared(
+            threshold,
+            reached_formulas=reached_formulas,
+            case=case,
+            principal_rules=principal_rules,
+            environment=binding_environment,
         ):
             return False
     computation_occurrences = _formula_branch_computation_occurrences(

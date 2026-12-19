@@ -447,3 +447,48 @@ def test_wrong_arithmetic_is_still_unwitnessed():
         _rent_case("above", 1000, 300, 16, 1300, "not_holds", 0),
     ]
     assert UNWITNESSED in _checks(content, cases, RENT_SOURCE, RENT_CITATION)
+
+
+def test_clause_threshold_operator_follows_comparator_and_negators():
+    def operators(text: str) -> list[tuple[float, str]]:
+        return [
+            (threshold.value, threshold.operator)
+            for threshold in sc._relative_condition_thresholds(text)
+        ]
+
+    assert operators(RENT_SOURCE) == [(15.0, "<")]
+    assert operators("a lot in which no member works at least 15 hours") == [
+        (15.0, "<")
+    ]
+    assert operators("each member who works more than 20 hours") == [(20.0, ">")]
+    assert operators("each member who works no more than 20 hours") == [(20.0, "<=")]
+    assert operators("a home whose owner has fewer than 3 cars") == [(3.0, "<")]
+    # A percent is a rate of another amount, not a plain threshold.
+    assert operators("each member whose pay is more than 130 percent of x") == []
+
+
+def test_wrong_comparator_on_the_split_condition_is_unwitnessed():
+    # Known-bad: the clause states `< 15` ("not ... at least 15"); `<=` and
+    # the inverted `>=` must not pass, nor a condition rule that is unused.
+    for formula, at_threshold in (
+        ("weekly_work_hours <= work_hours_threshold", "holds"),
+        ("weekly_work_hours >= work_hours_threshold", None),
+    ):
+        content = _rent_module().replace(
+            "weekly_work_hours < work_hours_threshold", formula
+        )
+        if at_threshold == "holds":
+            cases = [
+                _rent_case("below", 1000, 300, 14, 700, "holds", 700),
+                _rent_case("at", 1000, 300, 15, 700, "holds", 700),
+                _rent_case("above", 1000, 300, 16, 700, "not_holds", 0),
+            ]
+        else:
+            cases = [
+                _rent_case("below", 1000, 300, 14, 700, "not_holds", 0),
+                _rent_case("at", 1000, 300, 15, 700, "holds", 700),
+                _rent_case("above", 1000, 300, 16, 700, "holds", 700),
+            ]
+        assert UNWITNESSED in _checks(content, cases, RENT_SOURCE, RENT_CITATION), (
+            formula
+        )
