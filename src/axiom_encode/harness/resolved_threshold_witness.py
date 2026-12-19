@@ -322,7 +322,9 @@ def _output_value(case: Mapping[str, Any], rule_name: str) -> tuple[bool, Any]:
     if not isinstance(outputs, dict):
         return False, None
     matches = [
-        value for key, value in outputs.items() if str(key).rsplit("#", 1)[-1] == rule_name
+        value
+        for key, value in outputs.items()
+        if str(key).rsplit("#", 1)[-1] == rule_name
     ]
     if len(matches) != 1:
         return False, None

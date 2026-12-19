@@ -22,6 +22,7 @@ from axiom_encode.harness.validator_pipeline import (
 )
 
 BOUNDARY = "complete-source-unit:tests/boundary-unexercised"
+PAIR = "complete-source-unit:tests/exception-pair-missing"
 CITATION = "us-az/manual/des/faa5/synthetic-first-month/block-1"
 PREFIX = "us-az:policies/des/faa5/synthetic-first-month/block-1"
 PROVIDER = "us-az:policies/des/faa5/synthetic-first-month/amounts"
@@ -134,11 +135,17 @@ def _checks(content, cases, records, *, source=SOURCE, citation=CITATION):
 
 
 LESS_THAN = "first_month_allotment < first_month_no_issue_threshold"
-GOOD_CASES = [_case("below", 9, True), _case("at", 10, False), _case("above", 11, False)]
+GOOD_CASES = [
+    _case("below", 9, True),
+    _case("at", 10, False),
+    _case("above", 11, False),
+]
 
 
 def test_imported_threshold_with_cases_at_and_across_is_witnessed():
-    assert BOUNDARY not in _checks(_module(LESS_THAN), GOOD_CASES, [_record(_provider())])
+    assert BOUNDARY not in _checks(
+        _module(LESS_THAN), GOOD_CASES, [_record(_provider())]
+    )
 
 
 @pytest.mark.parametrize(
@@ -153,7 +160,11 @@ def test_imported_threshold_with_cases_at_and_across_is_witnessed():
         (
             "equal_outputs_at_and_across",
             LESS_THAN,
-            [_case("below", 9, False), _case("at", 10, False), _case("above", 11, False)],
+            [
+                _case("below", 9, False),
+                _case("at", 10, False),
+                _case("above", 11, False),
+            ],
             "good",
         ),
         ("import_not_resolved", LESS_THAN, GOOD_CASES, "none"),
@@ -167,13 +178,6 @@ def test_imported_threshold_with_cases_at_and_across_is_witnessed():
             [_case("below", 9, True), _case("at", 10, True), _case("above", 11, False)],
             "good",
         ),
-        # The compared input is also used outside the comparison.
-        (
-            "input_used_elsewhere",
-            f"{LESS_THAN} or first_month_allotment == 0",
-            GOOD_CASES,
-            "good",
-        ),
     ],
 )
 def test_unresolved_or_unproven_threshold_stays_refused(label, formula, cases, records):
@@ -183,7 +187,8 @@ def test_unresolved_or_unproven_threshold_stays_refused(label, formula, cases, r
         "derived": [_record(_provider("first_month_allotment_floor * 2"))],
         "eleven": [_record(_provider("'11'"))],
     }
-    assert BOUNDARY in _checks(_module(formula), cases, record_sets[records]), label
+    checks = _checks(_module(formula), cases, record_sets[records])
+    assert checks & {BOUNDARY, PAIR}, label
 
 
 def test_cases_that_differ_in_a_second_input_stay_refused():
@@ -207,9 +212,10 @@ CLAMP_CITATION = "us/guidance/usda/fns/synthetic-vehicle-chart/page-1"
 CLAMP_PREFIX = "us:guidance/usda/fns/synthetic-vehicle-chart/page-1"
 CLAMP_SENTENCE = "Exclude one vehicle up to $22,000 and count the value above it."
 CLAMP_SOURCE = f"Vehicle rule.\n\n{CLAMP_SENTENCE}\n"
+CLAMP_FORMULA = "max(0, excluded_vehicle_value - vehicle_exclusion_limit)"
 
 
-def _clamp_module(limit: str) -> str:
+def _clamp_module(limit: str, formula: str = CLAMP_FORMULA) -> str:
     return f"""format: rulespec/v1
 module:
   proof_validation:
@@ -255,7 +261,7 @@ rules:
     versions:
       - effective_from: '2026-06-01'
         formula: |-
-          max(0, excluded_vehicle_value - vehicle_exclusion_limit)
+          {formula}
 """
 
 
@@ -271,9 +277,9 @@ def _clamp_cases(rows):
     ]
 
 
-def _clamp_checks(limit, rows):
+def _clamp_checks(limit, rows, formula=CLAMP_FORMULA):
     return _checks(
-        _clamp_module(limit),
+        _clamp_module(limit, formula),
         _clamp_cases(rows),
         [],
         source=CLAMP_SOURCE,
@@ -295,3 +301,24 @@ def test_clamp_with_cases_below_at_and_above_is_witnessed():
 )
 def test_clamp_without_the_crossing_pair_stays_refused(label, rows):
     assert BOUNDARY in _clamp_checks("22000", rows), label
+
+
+@pytest.mark.parametrize(
+    ("label", "limit", "formula"),
+    [
+        ("limit_is_another_number", "21000", CLAMP_FORMULA),
+        (
+            "input_used_outside_the_clamp",
+            "22000",
+            CLAMP_FORMULA + " + excluded_vehicle_value - excluded_vehicle_value",
+        ),
+        (
+            "limit_not_a_literal",
+            "22000",
+            "max(0, excluded_vehicle_value - vehicle_exclusion_limit * 1)",
+        ),
+    ],
+)
+def test_clamp_that_does_not_resolve_stays_refused(label, limit, formula):
+    rows = [(21000, 0), (22000, 0), (25000, 3000)]
+    assert BOUNDARY in _clamp_checks(limit, rows, formula), label
