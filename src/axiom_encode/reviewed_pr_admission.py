@@ -202,10 +202,10 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 
 # --- One wait for the stated reset of the primary limit -----------------------
 #
-# The reads send no credential (the preflight and the review-record reader may
-# send the job's token, see the module docstring), so they use the anonymous
-# budget of the runner address: 60 requests an hour, shared with every other
-# user of that address.
+# Reads without a token (all reads except those of the preflight and the
+# review-record reader when their step passes the job's token, see the module
+# docstring) use the anonymous budget of the runner address: 60 requests an
+# hour, shared with every other user of that address.
 # When the budget is used up the answer states its reset, at most one hour
 # away. Inside a decision that can start over (``_read_at_one_moment``) AND
 # that its caller opened with ``may_wait_for_reset`` such an answer is waited

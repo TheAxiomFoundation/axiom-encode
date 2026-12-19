@@ -361,6 +361,7 @@ A wait does not make the limit larger: when other users of the runner address
 use up the new budget first, a later read is refused and the run fails, as
 before. Runs that wait for the same reset wake at the same time; when their
 reads together exceed the budget, at least one of them fails.
+
 The byte-bound immutable content is fully fetched at preflight/provisioning;
 later checks reread mutable head/base/reviews rather than downloading it again.
 
