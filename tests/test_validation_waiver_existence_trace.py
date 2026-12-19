@@ -28,7 +28,6 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
 from axiom_encode import validation_waiver_read_trace as read_trace
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.validation_waiver_existence_trace import (
@@ -393,8 +392,10 @@ def test_a_trace_that_is_not_bound_to_this_run_forces_the_full_audit(
     [
         lambda trace: trace.update(schema="other"),
         lambda trace: trace.update(checkout="rulespec-us-tn"),
-        lambda trace: trace.update(unhooked=0)
-        or trace["waivers"][PROBING].update(unhooked={"os.access": 1}),
+        lambda trace: (
+            trace.update(unhooked=0)
+            or trace["waivers"][PROBING].update(unhooked={"os.access": 1})
+        ),
         lambda trace: trace["waivers"][PROBING].update(probed=["../outside"]),
         lambda trace: trace["shared"].pop("listed"),
     ],
