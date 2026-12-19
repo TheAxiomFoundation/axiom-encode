@@ -1678,17 +1678,69 @@ def test_an_unnamed_importer_that_keeps_its_outcome_needs_no_operation(
     assert after[READER] == entries_of(checkout.base_ledger)[READER]
 
 
-def test_an_importer_may_not_consume_a_pending_record(tmp_path, monkeypatch):
+def test_an_importer_consumes_its_exact_pending_record(tmp_path, monkeypatch, capsys):
+    """Findings that a load failure hid: the owner staged the exact outcome."""
+
     checkout = reader_checkout(
         tmp_path,
         monkeypatch,
         reader_operation=plain_operation(READER, "consume", BASE_FP, PENDING_FP),
         observed=PENDING_FP,
         entries=reader_entries(
-            **{READER: record("active", BASE_FP) + record("pending", PENDING_FP)}
+            **{
+                READER: record("active", BASE_FP)
+                + record("pending", PENDING_FP, owner="@Approver")
+            }
         ),
     )
-    refused(checkout, "may only be retired or reduced, never consume")
+    report = migrate(checkout, capsys)
+    entries = entries_of((checkout.repo / LEDGER).read_bytes())
+    assert entries[READER].active.fingerprint == PENDING_FP
+    assert entries[READER].active.owner == "@Approver"
+    assert entries[READER].pending is None
+    assert (checkout.repo / READER).read_text() == READER_TEXT
+    assert READER not in changed(report)
+    assert guard(checkout, changed(report)) == []
+    assert audit(checkout, tmp_path, changed(report)) == []
+
+
+@pytest.mark.parametrize(
+    ("reader_block", "post", "observed", "match"),
+    [
+        # No pending record: the gained findings are not approved.
+        (
+            record("active", BASE_FP),
+            PENDING_FP,
+            PENDING_FP,
+            "consume needs a pending record",
+        ),
+        # The owner approved another outcome than the one the plan states.
+        (
+            record("active", BASE_FP) + record("pending", OTHER_FP),
+            PENDING_FP,
+            PENDING_FP,
+            "post fingerprint differs from the protected base's pending record",
+        ),
+        # The plan states the pending record, but the tree measures otherwise.
+        (
+            record("active", BASE_FP) + record("pending", PENDING_FP),
+            PENDING_FP,
+            POST_FP,
+            "a waived importer.*differs from the computed ledger",
+        ),
+    ],
+)
+def test_an_importer_consume_needs_the_exact_observed_pending_record(
+    tmp_path, monkeypatch, reader_block, post, observed, match
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=plain_operation(READER, "consume", BASE_FP, post),
+        observed=observed,
+        entries=reader_entries(**{READER: reader_block}),
+    )
+    refused(checkout, match)
 
 
 def test_an_importer_outside_the_import_closure_is_refused(tmp_path, monkeypatch):
@@ -1963,7 +2015,7 @@ def test_an_unreadable_waived_module_that_keeps_its_outcome_refuses_nothing(
     assert LEDGER in report["waiver_paths"]
 
 
-def test_the_plan_builder_classifies_importers_and_never_consumes_for_them():
+def test_the_plan_builder_classifies_importers_and_consumes_an_exact_pending_record():
     entries = reader_entries(
         **{READER: record("active", BASE_FP) + record("pending", POST_FP)}
     )
@@ -1981,8 +2033,15 @@ def test_the_plan_builder_classifies_importers_and_never_consumes_for_them():
         raw, base_results=base_results, post_results=post, importers=[READER]
     )
     assert section["importers"] == [READER]
-    # The pending record has the post fingerprint: a changed file would consume
-    # it, an importer is reduced and keeps the pending record.
+    # The pending record has the post fingerprint: the importer consumes it, as
+    # a changed file would.
+    by_path = {item["path"]: item["operation"] for item in section["operations"]}
+    assert by_path == {IMPORTER: "retire", PRIMARY: "reduce", READER: "consume"}
+    # Without a pending record the same importer outcome is a reduce.
+    plain = ledger_text(reader_entries()).encode()
+    section = transition_rules.build_waiver_transition(
+        plain, base_results=base_results, post_results=post, importers=[READER]
+    )
     by_path = {item["path"]: item["operation"] for item in section["operations"]}
     assert by_path == {IMPORTER: "retire", PRIMARY: "reduce", READER: "reduce"}
     post[READER] = {

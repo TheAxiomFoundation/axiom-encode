@@ -27845,8 +27845,10 @@ def _retired_source_metadata_waiver_measurement_issues(
     change and that reaches a changed file through its imports, whether the
     plan names it or not. The set is read from the base tree and the base
     ledger. An importer whose findings change text, or that gains a finding,
-    cannot have a ``retire`` or ``reduce`` operation, so its observed failure
-    differs from the computed ledger and the whole plan is refused.
+    cannot have a ``retire`` or ``reduce`` operation. Unless the owner staged
+    exactly that outcome as a pending record that the plan consumes, its
+    observed failure differs from the computed ledger and the whole plan is
+    refused.
 
     A ``reduce`` is a subset proof of measured findings, so the measurement
     of a path with a ``reduce`` must report its crashed validators, and a

@@ -24,8 +24,9 @@ This module holds the pure rules. A migration plan may carry one
 A section may also list ``importers``: operation paths of waived modules that
 the migration does not change and that reach a changed file through their
 imports. Their observed outcome can change because a load failure of an import
-goes away. An importer operation may only be ``retire`` or ``reduce``, never
-``consume``. The plan proves the import closure from the base tree
+goes away. An importer takes ``retire``, ``reduce``, or ``consume`` of the exact
+pending record that the owner staged on the protected base for the findings
+that the load failure hid. The plan proves the import closure from the base tree
 (:func:`require_importers_reach_changed_files`), and the lane measures every
 waived importer of the changed files, named or not
 (:func:`waived_importers`).
@@ -131,20 +132,23 @@ IMPORTER_OUTCOME_CHECK = declare_check(
         "change and that reaches a changed file through its imports either "
         "fails with exactly the fingerprint of its record in the computed "
         "ledger, or passes and has no record there. The plan may change such a "
-        "record only by retire or by reduce to a sub-multiset of the waived "
-        "findings."
+        "record only by retire, by reduce to a sub-multiset of the waived "
+        "findings, or by consume of the exact pending record on the protected "
+        "base."
     ),
     why=(
         "A migrated import can change what an unchanged importer reports. A "
         "finding with another text, or a finding that the load failure hid, is "
         "a failure that the waiver's owner did not approve; a transition may "
-        "never add or widen a waiver."
+        "never add or widen a waiver unless the owner staged that exact outcome "
+        "as a pending record on the protected base."
     ),
     fix=(
         "Name the importer in the plan with retire or reduce when its outcome "
         "only loses findings. When its findings change text or it gains a "
-        "finding, take the cause out of the plan or land the change that "
-        "removes it first; the plan cannot carry that importer."
+        "finding, take the cause out of the plan, land the change that removes "
+        "it first, or have the owner stage the observed outcome as a pending "
+        "record in a waiver-only change; the plan then consumes it."
     ),
     cause="encoder_output",
     gate="manifest",
@@ -609,16 +613,6 @@ def load_waiver_transition(payload: object) -> WaiverTransition:
                 "waiver_transition importers must each have an operation: "
                 + ", ".join(unnamed)
             )
-        for operation in operations:
-            if operation.path in importers and operation.operation not in (
-                OPERATION_RETIRE,
-                OPERATION_REDUCE,
-            ):
-                raise WaiverTransitionError(
-                    f"{operation.path}: an importer that the migration does not "
-                    "change may only be retired or reduced, never "
-                    f"{operation.operation}"
-                )
     return WaiverTransition(base_sha256, tuple(operations), importers)
 
 
@@ -940,7 +934,8 @@ def build_waiver_transition(
 
     ``importers`` names the measured paths that the migration does not change
     (see :func:`waived_importers`). One whose outcome is not the base outcome,
-    a pass, or a sub-multiset of the waived findings refuses the plan.
+    a pass, its exact protected-base pending record, or a sub-multiset of the
+    waived findings refuses the plan.
     """
 
     importer_paths = frozenset(importers)
@@ -981,8 +976,7 @@ def build_waiver_transition(
         elif post.get("fingerprint") == base_fingerprint:
             continue
         elif (
-            path not in importer_paths
-            and entry.pending is not None
+            entry.pending is not None
             and post.get("fingerprint") == entry.pending.fingerprint
         ):
             record.update(
