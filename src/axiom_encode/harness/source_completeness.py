@@ -68,6 +68,7 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
+from axiom_encode.harness.cfr_designator_outline import cfr_designator_branches
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
@@ -1868,6 +1869,17 @@ _CFR_PATH_CITATION = re.compile(
     + r"(?![A-Za-z0-9_/#\-])(?!\.[A-Za-z0-9])"
     + "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*"
     + "(?:§\\s*|us/regulation/)?\\d)"
+)
+# A bare list member after a `§` or display citation, in the same part:
+# `§ 273.2(j)(2) or 273.2(j)(4)`. The section sign (or the title) of the
+# list's first member governs every member. A member of another part, a
+# number such as `1.5`, a range and a `§§` list are not read.
+_CFR_BARE_LIST_MEMBER = re.compile(
+    r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
+    r"(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
+    + _CFR_CITATION_TAIL
+    + _CFR_CITATION_END
+    + _CFR_NO_OTHER_INSTRUMENT
 )
 _CFR_UNIT_CITATION_PATH = re.compile(
     r"us/regulation/(?P<title>\d+)/(?P<part>\d+)/(?P<section>\d+)(?:/[a-z0-9]+)*"
@@ -11798,6 +11810,7 @@ def _deferred_coverage(
             path,
             source_text=source_text,
             branches=branches,
+            corpus_citation_path=corpus_citation_path,
         )
 
         def reason_is_precise_for(
@@ -11882,6 +11895,7 @@ def _deferred_coverage(
                     candidate,
                     source_text=source_text,
                     branches=branches,
+                    corpus_citation_path=corpus_citation_path,
                 )
                 for candidate in most_specific_cited_branches
             }
@@ -11955,6 +11969,7 @@ def _deferred_coverage(
                     cited_branch,
                     source_text=source_text,
                     branches=branches,
+                    corpus_citation_path=corpus_citation_path,
                 )
                 display_cited_branch = _deferred_branch_display_path(
                     cited_branch,
@@ -12019,7 +12034,12 @@ def _deferred_coverage(
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
-            unread_branch_note = _unread_deferral_branch_note(path, branches)
+            unread_branch_note = _unread_deferral_branch_note(
+                path,
+                branches,
+                source_text=source_text,
+                corpus_citation_path=corpus_citation_path,
+            )
             if output_anchor == uncredited_anchor:
                 # No reason earns credit at this target, so the required
                 # reason shape would send the retry to
@@ -12247,10 +12267,25 @@ def _deferred_source_scope_text(
     *,
     source_text: str,
     branches: Sequence[SourceStructureBranch],
+    corpus_citation_path: str = "",
 ) -> str:
+    """Return the text a deferral of ``path`` binds to.
+
+    When the source reader holds no branch at ``path``, a CFR paragraph unit
+    reads it by the grammar of its paragraph designators
+    (`cfr_designator_outline`): the branch's own text, up to the next marker.
+    Any other unit, and any path that grammar does not read, binds to no text.
+    """
+
     if not path:
         return source_text
     candidates = [branch.text for branch in branches if branch.path == path]
+    if not candidates and corpus_citation_path:
+        candidates = [
+            branch.text
+            for branch in cfr_designator_branches(source_text, corpus_citation_path)
+            if branch.path == path
+        ]
     return max(candidates, key=len, default="")
 
 
@@ -12260,6 +12295,9 @@ _UNREAD_DEFERRAL_BRANCH_LIST_LIMIT = 12
 def _unread_deferral_branch_note(
     path: tuple[str, ...],
     branches: Sequence[SourceStructureBranch],
+    *,
+    source_text: str = "",
+    corpus_citation_path: str = "",
 ) -> str:
     """Say that a refused deferral names a branch the source reader did not find.
 
@@ -12272,6 +12310,11 @@ def _unread_deferral_branch_note(
     """
 
     if not path or any(branch.path == path for branch in branches):
+        return ""
+    if any(
+        branch.path == path
+        for branch in cfr_designator_branches(source_text, corpus_citation_path)
+    ):
         return ""
     # Document order, each path once.
     found_paths = list(
@@ -12762,35 +12805,87 @@ def _source_reference_clause_bounds(
     return clause_start, min(following_stops, default=len(source_scope_text))
 
 
+def _cfr_bare_list_members(text: str, head: _CfrCitation) -> tuple[_CfrCitation, ...]:
+    """Return the bare members that follow ``head`` in one citation list.
+
+    Only a `§` or display citation opens a list, and each member has the
+    head's title and part. A head whose clause names another title is not
+    read (`_cfr_dependency_citations`), so neither is its list.
+    """
+
+    if head.match.re is _CFR_PATH_CITATION:
+        return ()
+    members: list[_CfrCitation] = []
+    position = head.match.end()
+    while (member := _CFR_BARE_LIST_MEMBER.match(text, position)) is not None:
+        part = str(int(member.group("cfr_part")))
+        if part != head.part:
+            break
+        members.append(
+            _CfrCitation(
+                member,
+                head.title,
+                part,
+                member.group("cfr_section"),
+                tuple(
+                    fragment.lower()
+                    for fragment in re.findall(
+                        r"\(\s*([A-Za-z0-9]+)\s*\)", member.group("cfr_tail") or ""
+                    )
+                ),
+            )
+        )
+        position = member.end()
+    return tuple(members)
+
+
 def _source_scope_cites_cfr_dependency(
     source_scope_text: str,
     *,
     dependency: _CfrCitation,
     unit_title: str | None,
+    reason_citations: Sequence[_CfrCitation] = (),
 ) -> bool:
     """Return whether an operative source clause cites the same CFR provision.
 
     The same clause rule as `_source_scope_cites_usc_dependency`: the source
     citation has the dependency's title, part, section and fragments, and its
     clause links it with dependency or definitional syntax.
+
+    A bare list member (`§ 273.2(j)(2) or 273.2(j)(4)`) is read as a citation
+    of the list's title and part. It binds only when ``reason_citations`` (the
+    CFR citations of the reason) name every member of its list, the first
+    included, and the clause links the whole list.
     """
 
+    named = {(citation.identity, citation.fragments) for citation in reason_citations}
     for reference in _cfr_dependency_citations(
         source_scope_text, unit_title=unit_title
     ):
+        members = _cfr_bare_list_members(source_scope_text, reference)
         if (
-            reference.identity != dependency.identity
-            or reference.fragments != dependency.fragments
+            reference.identity == dependency.identity
+            and reference.fragments == dependency.fragments
         ):
+            start, end = reference.match.start(), reference.match.end()
+        elif any(
+            member.identity == dependency.identity
+            and member.fragments == dependency.fragments
+            for member in members
+        ) and all(
+            (member.identity, member.fragments) in named
+            for member in (reference, *members)
+        ):
+            start, end = reference.match.start(), members[-1].match.end()
+        else:
             continue
-        match = reference.match
         clause_start, clause_end = _source_reference_clause_bounds(
-            source_scope_text, match.start(), match.end()
+            source_scope_text, start, end
         )
         if _source_clause_links_dependency(
             source_scope_text[clause_start:clause_end],
-            reference_start=match.start() - clause_start,
-            reference_end=match.end() - clause_start,
+            reference_start=start - clause_start,
+            reference_end=end - clause_start,
             allow_definitional_link=True,
         ):
             return True
@@ -14728,6 +14823,7 @@ def _reason_dependency_is_source_bound(
             source_scope_text,
             dependency=citation,
             unit_title=cfr_unit_title,
+            reason_citations=cfr_dependencies,
         ):
             return True
 
