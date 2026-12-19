@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode import cli
 from axiom_encode import validation_waiver_read_trace as read_trace
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.validation_waiver_existence_trace import (
@@ -494,3 +495,73 @@ def test_the_trace_is_never_written_inside_the_checkout(audit_repo, capsys):
 
     with pytest.raises(ValueError, match="inside the checked repository"):
         _run_audit(audit_repo, capsys, execution_inputs=arguments)
+
+
+class _RecordingExecutor:
+    """Runs each task in-process and keeps the pool arguments it was given."""
+
+    created: list[dict] = []
+
+    def __init__(self, **kwargs):
+        type(self).created.append(kwargs)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def submit(self, fn, *args):
+        future = cli.concurrent.futures.Future()
+        # A fresh process records only its own task.
+        read_trace.drain()
+        read_trace.drain_segment()
+        future.set_result(fn(*args))
+        return future
+
+
+def test_a_probing_audit_keeps_one_record_per_waiver_even_on_one_worker(
+    root: Path, monkeypatch
+):
+    def chunk(paths, root_text, *rest):
+        (path,) = paths
+        # The task's validation tests whether a path exists.
+        os.path.exists(Path(root_text) / f"{path}.probe")
+        return [{"path": path, "passed": True, "fingerprint": "f", "outcome": {}}]
+
+    class Release:
+        name = "release"
+        content_sha256 = "0" * 64
+        public_key = None
+
+    Release.root = root
+    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setattr(cli, "_fingerprint_waiver_chunk", chunk)
+    monkeypatch.setattr(
+        cli, "load_rulespec_local_corpus_release", lambda *args: Release()
+    )
+    monkeypatch.setattr(
+        cli.concurrent.futures, "ProcessPoolExecutor", _RecordingExecutor
+    )
+    _RecordingExecutor.created = []
+    read_trace.start(root, probes=True)
+    try:
+        rows = cli._fingerprint_validation_waiver_modules_parallel(
+            [Path(QUIET), Path(PROBING)],
+            root=root,
+            corpus_path=root,
+            axiom_rules_path=root,
+        )
+        _shared, waivers = read_trace.waiver_segments()
+    finally:
+        read_trace.stop()
+
+    assert [row["path"] for row in rows] == sorted([QUIET, PROBING])
+    # One worker, yet not the serial path: each waiver in a fresh process.
+    (arguments,) = _RecordingExecutor.created
+    assert arguments["max_tasks_per_child"] == 1
+    assert arguments["mp_context"].get_start_method() == "spawn"
+    assert {path: record["probed"] for path, record in waivers.items()} == {
+        PROBING: [f"{PROBING}.probe"],
+        QUIET: [f"{QUIET}.probe"],
+    }
