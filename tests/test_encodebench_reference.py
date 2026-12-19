@@ -390,6 +390,13 @@ def test_stored_rows_pair_only_measured_units(reference):
     )
     assert stored["units_measured"] == 21
     assert compare_rows(stored, run)["gate_pass"]["paired_units"] == 21
+    # An audit-unmeasured gate pass pairs on the gate, not on correct.
+    unread = _outcomes(reference, set(reference.citations[:6]))
+    unread[0].audit_unmeasured = True
+    later = _row(reference, unread, "0.2.2470")
+    cmp = compare_rows(run, later)
+    assert cmp["gate_pass"]["paired_units"] == 40
+    assert cmp["correct"]["paired_units"] == 39
     with pytest.raises(ReferenceError, match="local-unsigned"):
         site_run_record(run, published="2026-12-19")
     with pytest.raises(ReferenceError, match="not measured"):
