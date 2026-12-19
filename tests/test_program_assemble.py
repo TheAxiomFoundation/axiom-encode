@@ -646,18 +646,25 @@ def test_a_slot_read_on_two_entities_is_not_filled_by_name(
                     "benefit",
                     "Household",
                     "Money",
-                    "if eligible: base_amount + state_allowance + person_part else: 0",
+                    "if eligible: base_amount + state_allowance + z_part else: 0",
                     unit="USD",
                 ),
                 _rule("eligible", "Household", "Judgment", "state_eligible"),
-                _rule("person_part", "Person", "Money", "state_allowance", unit="USD"),
+                _rule("z_part", "Person", "Money", "state_allowance", unit="USD"),
             ],
         ),
     )
     result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
 
+    # z_part sorts after the slot: the decision must wait for every reader.
     assert result.report["fills"]["by_name"] == {}
     assert "us-xx:policies/agency/manual/allowance" not in result.report["scope"]
+    slot = next(
+        item
+        for item in result.report["unfilled_slots"]
+        if item["slot"] == "state_allowance"
+    )
+    assert slot["read_on_entities"] == ["Household", "Person"]
 
 
 def test_a_chained_fill_is_checked_once_its_readers_are_on_the_path(
@@ -725,3 +732,177 @@ def test_cli_refuses_a_json_report_inside_the_checkout(
     argv = ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
     assert pa.run_programs([*argv, "--json", str(repo / "report.json")]) == 2
     assert not (repo / "report.json").exists()
+
+
+def _probe_tree(root: Path, files: dict) -> None:
+    for rel, payload in files.items():
+        _write(root, rel, payload)
+
+
+def _probe_slots(path: Path, fills) -> Path:
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "schema": pa.SLOT_MAP_SCHEMA,
+                "program": "us-xx/snap",
+                "period": "2026-01",
+                "program_file": "programs/us-xx/snap/fy-2026.yaml",
+                "effective_from": "2026-01-01",
+                "outputs": ["out"],
+                "roots": ["us-xx:policies/agency/manual/root"],
+                "pool": ["us-xx:policies/agency", "us:regulations/7-cfr"],
+                "report_unread": ["us-xx:policies/agency"],
+                "fills": fills,
+            },
+            sort_keys=False,
+        )
+    )
+    return path
+
+
+def _fill(slot, ref, unit, op="alias"):
+    return {
+        "slot": slot,
+        "op": op,
+        "from": f"us-xx:policies/agency/manual/{ref}",
+        "stated_by": unit,
+    }
+
+
+def _money(name, entity, formula):
+    return _rule(name, entity, "Money", formula, unit="USD")
+
+
+def test_a_fill_refused_late_does_not_decide_other_fills(tmp_path: Path) -> None:
+    # Fill x brings a Person reader of a_slot (a is refused); fill a would bring
+    # a Person reader of b_slot. Once a is out, b has Household readers only.
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r",
+                [_money("out", "Household", "a_slot + x_slot + b_slot")],
+                kind="composition",
+            ),
+            f"{STATE}/mx.yaml": _module(
+                "mx",
+                [
+                    _money("x_src", "Household", "p_helper"),
+                    _money("p_helper", "Person", "a_slot"),
+                ],
+            ),
+            f"{STATE}/ma.yaml": _module(
+                "ma",
+                [
+                    _money("a_src", "Household", "q_helper"),
+                    _money("q_helper", "Person", "b_slot"),
+                ],
+            ),
+            f"{STATE}/mb.yaml": _module("mb", [_money("b_src", "Household", "w")]),
+        },
+    )
+    fills = [
+        _fill("x_slot", "mx#x_src", "mx"),
+        _fill("a_slot", "ma#a_src", "ma"),
+        _fill("b_slot", "mb#b_src", "mb"),
+    ]
+    result = _assemble(root, _probe_slots(tmp_path / "s.yaml", fills))
+
+    assert [item.slot for item in result.refusals] == ["a_slot"]
+    assert sorted(result.report["fills"]["accepted"]) == ["b_slot", "x_slot"]
+    assert "us-xx:policies/agency/manual/ma" not in result.report["scope"]
+
+
+def test_a_fill_whose_module_redefines_a_program_name_is_refused(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r",
+                [
+                    _money("out", "Household", "n_name + k"),
+                    _money("n_name", "Household", "a_slot"),
+                    _rule("k", None, "Money", "1", kind="parameter"),
+                ],
+                kind="composition",
+            ),
+            # Defines n_name too: accepting the fill would unbind n_name.
+            f"{STATE}/ma.yaml": _module(
+                "ma",
+                [
+                    _money("a_src", "Household", "w"),
+                    _money("n_name", "Household", "z"),
+                    _rule("k", None, "Money", "2", kind="parameter"),
+                ],
+            ),
+        },
+    )
+    result = _assemble(
+        root, _probe_slots(tmp_path / "s.yaml", [_fill("a_slot", "ma#a_src", "ma")])
+    )
+
+    assert len(result.refusals) == 1
+    assert result.refusals[0].reason.endswith("already defines: k, n_name")
+    assert result.report["scope"] == ["us-xx:policies/agency/manual/root"]
+
+
+def test_a_select_over_a_defined_name_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r",
+                [
+                    _money("out", "Household", "s_name"),
+                    _money("s_name", "Household", "y"),
+                ],
+                kind="composition",
+            ),
+            f"{STATE}/ms.yaml": _module("ms", [_money("s_name", "Household", "z")]),
+        },
+    )
+    fills = [_fill("s_name", "ms#s_name", "ms", op="select")]
+    result = _assemble(root, _probe_slots(tmp_path / "s.yaml", fills))
+
+    assert len(result.refusals) == 1
+    assert "overriding a defined name" in result.refusals[0].reason
+    assert result.report["scope"] == ["us-xx:policies/agency/manual/root"]
+
+
+def test_formula_keywords_are_not_rule_names() -> None:
+    formula = (
+        "match filing_status:\n"
+        "  case single: entity_total from period_start to period_end\n"
+    )
+    assert pa.formula_reads(formula) == {"filing_status", "single", "entity_total"}
+
+
+def test_comparison_shows_refusal_reasons_and_dropped_settings(
+    repo: Path, tmp_path: Path
+) -> None:
+    hand = repo / "programs/us-xx/snap/fy-2026.yaml"
+    payload = yaml.safe_load(hand.read_text())
+    payload["auto_gate_outputs"] = True
+    hand.write_text(yaml.safe_dump(payload, sort_keys=False))
+    fills = [
+        {
+            "slot": "state_eligible",
+            "op": "any_of",
+            "from": ["us-xx:policies/agency/manual/eligibility#xx_unit_passes_test"],
+            "stated_by": "us-xx/manual/agency/eligibility",
+        }
+    ]
+    loaded = pa.load_slot_map(_slot_map(tmp_path / "slots.yaml", fills=fills))
+    modules = pa.index_modules(
+        repo, sorted({*loaded.pool, *loaded.roots, *loaded.report_unread})
+    )
+    comparison = pa.compare(loaded, modules, pa.assemble(loaded, modules), hand)
+
+    assert comparison["removed_settings"] == ["auto_gate_outputs"]
+    [node] = comparison["hand_written_transformations"]
+    assert node["replaced_by"].startswith("unfilled: fill refused (operation 'any_of'")

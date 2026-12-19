@@ -537,6 +537,7 @@ class Walk:
     conflicts: dict[str, list[str]]
     ambiguous: dict[str, list[str]]
     entity_mismatch: dict[str, list[str]] = field(default_factory=dict)
+    read_on_entities: dict[str, list[str]] = field(default_factory=dict)
 
 
 _RELATION_KINDS = frozenset({"data_relation", "derived_relation"})
@@ -605,6 +606,7 @@ def walk(
         conflicts: dict[str, list[str]] = {}
         ambiguous: dict[str, list[str]] = {}
         entity_mismatch: dict[str, list[str]] = {}
+        read_on_entities: dict[str, list[str]] = {}
         added: list[str] = []
         queue = sorted(set(outputs))
         consumers: dict[str, set[str]] = {name: set() for name in queue}
@@ -641,11 +643,11 @@ def walk(
                 reached[c].entity for c in slots[name] if c in reached
             } - _SCALAR_ENTITIES
             named = [r for r in pool_index.get(name, []) if r.module not in scoped]
-            if name in selected:
-                named = [r for r in named if r.module == selected[name]]
-            # One entity among the readers is required: a slot read on two
-            # entities is never filled by name.
-            found = [r for r in named if len(entities) <= 1 and {r.entity} >= entities]
+            if len(entities) > 1:
+                # Read on two entities: never filled by name.
+                read_on_entities[name] = sorted(str(e) for e in entities)
+                continue
+            found = [r for r in named if {r.entity} >= entities]
             if named and not found:
                 # Same name, another entity: a direct read across entities is a
                 # defect (program-entity-reads), never a fill.
@@ -667,6 +669,7 @@ def walk(
                 conflicts=conflicts,
                 ambiguous=ambiguous,
                 entity_mismatch=entity_mismatch,
+                read_on_entities=read_on_entities,
             )
         grown = _import_closure([*scoped, *added], modules)
         for target in sorted(set(grown) - set(scoped)):
@@ -765,9 +768,14 @@ def check_fill(
         return refuse("sources repeat a rule name: repeating a term is arithmetic")
     if fill.op == "select" and (len(sources) != 1 or sources[0].name != fill.slot):
         return refuse("select names one source rule whose name is the slot name")
-    if fill.op != "select" and defined_elsewhere:
+    others = [
+        target
+        for target in defined_elsewhere
+        if fill.op != "select" or target != sources[0].module
+    ]
+    if others:
         return refuse(
-            f"slot {fill.slot!r} is already defined by {', '.join(defined_elsewhere)}: "
+            f"slot {fill.slot!r} is already defined by {', '.join(others)}: "
             "overriding a defined name is legal content"
         )
     entities = {rule.entity for rule in consumers} - _SCALAR_ENTITIES
@@ -997,6 +1005,69 @@ def _duplicate_names(
     ]
 
 
+def _decide_fills(
+    slot_map: SlotMap,
+    modules: Mapping[str, Module],
+    result: Walk,
+    accepted: Mapping[str, Sequence[Rule]],
+    static: Mapping[str, Refusal],
+) -> tuple[dict[str, list[Rule]], dict[str, Refusal]]:
+    """Judge every fill against one walk. Return the accepted and the refused."""
+
+    owners: dict[str, set[str]] = {}
+    for target in result.scoped:
+        module = modules.get(target)
+        for rule in module.rules if module else ():
+            if rule.kind not in _RELATION_KINDS:
+                owners.setdefault(rule.name, set()).add(target)
+    decided: dict[str, list[Rule]] = {}
+    refused: dict[str, Refusal] = dict(static)
+    for fill in slot_map.fills:
+        if fill.slot in refused:
+            continue
+        readers = _readers(result, fill.slot)
+        if not readers:
+            continue
+        defined = sorted(owners.get(fill.slot, set()))
+        sources, refusal = check_fill(fill, modules, readers, defined)
+        if refusal is None:
+            # The source modules bring their import closure into the program;
+            # a name that closure shares with another module is a conflict.
+            closure = set(_import_closure([r.module for r in sources], modules))
+            clash = sorted(
+                rule.name
+                for target in closure
+                for rule in modules[target].rules
+                if rule.kind not in _RELATION_KINDS
+                and (owners.get(rule.name, set()) - closure)
+            )
+            others = {
+                other.slot
+                for other in slot_map.fills
+                if other.slot in accepted
+                and other.slot != fill.slot
+                and other.op != "select"
+            }
+            clash += sorted(
+                rule.name
+                for target in closure
+                for rule in modules[target].rules
+                if rule.name in others
+            )
+            if clash:
+                refusal = Refusal(
+                    fill.slot,
+                    fill.op,
+                    "the source modules define names that the program already "
+                    "defines: " + ", ".join(sorted(set(clash))),
+                )
+        if refusal is not None:
+            refused[fill.slot] = refusal
+        else:
+            decided[fill.slot] = sources
+    return decided, refused
+
+
 def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
     for root in slot_map.roots:
         if root not in modules:
@@ -1007,42 +1078,40 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
     # slot an output reads, against the readers of that pass; a fill accepted
     # earlier is checked again, so a reader that a later fill brings onto the
     # path cannot get round the entity and period checks. A refusal is final.
-    refused: dict[str, Refusal] = {}
-    accepted: dict[str, list[Rule]] = {}
+    # Refusals that do not depend on readers are final; every other decision
+    # is made again on each pass, from scratch, against the walk of the fills
+    # accepted so far. The result is a fixed point: the output is the walk of
+    # the accepted fills, and every other fill is judged against that walk, so
+    # a refused or unused fill changes nothing. A fill whose own acceptance
+    # removes or changes its readers (no fixed point) is refused.
+    static: dict[str, Refusal] = {}
     for fill in slot_map.fills:
         if fill.op not in FILL_OPS:
-            refused[fill.slot] = check_fill(fill, modules, [], [])[1]  # type: ignore[assignment]
-    for _ in range(4 * len(slot_map.fills) + 4):
+            static[fill.slot] = check_fill(fill, modules, [], [])[1]  # type: ignore[assignment]
+    accepted: dict[str, list[Rule]] = {}
+    refused: dict[str, Refusal] = {}
+    seen: list[frozenset[str]] = []
+    for _ in range(8 * len(slot_map.fills) + 8):
         final = _assembly_walk(slot_map, modules, accepted)
-        changed = False
-        for fill in slot_map.fills:
-            if fill.slot in refused:
-                continue
-            readers = _readers(final, fill.slot)
-            if not readers:
-                if fill.slot in accepted:
-                    # Its readers left the path: drop it and walk again.
-                    del accepted[fill.slot]
-                    changed = True
-                continue
-            defined = sorted(
-                target
-                for target in final.scoped
-                if target in modules
-                and any(
-                    rule.name == fill.slot for rule in modules[target].value_rules()
-                )
-            )
-            sources, refusal = check_fill(fill, modules, readers, defined)
-            if refusal is not None:
-                refused[fill.slot] = refusal
-                accepted.pop(fill.slot, None)
-                changed = True
-            elif fill.slot not in accepted:
-                accepted[fill.slot] = sources
-                changed = True
-        if not changed:
+        decided, refused = _decide_fills(slot_map, modules, final, accepted, static)
+        if set(decided) == set(accepted):
             break
+        state = frozenset(decided)
+        if state in seen:
+            cycle = seen[seen.index(state) :]
+            toggling = frozenset().union(*cycle) - frozenset.intersection(*cycle)
+            for fill in slot_map.fills:
+                if fill.slot in toggling:
+                    static[fill.slot] = Refusal(
+                        fill.slot,
+                        fill.op,
+                        "accepting this fill changes its own readers: no stable wiring",
+                    )
+            seen = []
+            accepted = {k: v for k, v in decided.items() if k not in toggling}
+            continue
+        seen.append(state)
+        accepted = decided
     else:
         raise AssembleError("the fills do not reach a fixpoint")
     refusals = [refused[fill.slot] for fill in slot_map.fills if fill.slot in refused]
@@ -1097,6 +1166,8 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
             entry["ambiguous_producers"] = final.ambiguous[name]
         if name in final.entity_mismatch:
             entry["same_name_other_entity"] = final.entity_mismatch[name]
+        if name in final.read_on_entities:
+            entry["read_on_entities"] = final.read_on_entities[name]
         unfilled.append(entry)
 
     unread = []
@@ -1193,7 +1264,9 @@ def compare(
     accepted = assembly.report["fills"]["accepted"]
     by_name = assembly.report["fills"]["by_name"]
     refused_slots = {
-        item["slot"]: item["reason"] for item in assembly.report["refusals"]
+        item["slot"]: item["reason"]
+        for item in assembly.report["refusals"]
+        if item["op"] != "scope"
     }
     nodes = []
     for raw in current.get("transformations") or []:
