@@ -34174,11 +34174,14 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
 # from the operand obligations by position: every other number in the clause,
 # and every number outside it, stays an operand ("income minus $20 for
 # property in which a member works at least 20 hours" still demands the
-# first 20). It becomes a comparison obligation instead
-# (`_formula_condition_threshold_is_compared`): a rule that the companion case
-# asserts must compare a non-constant operand with the threshold value, with
-# the operator the clause states. The clause's negators (`no`, `not`, `never`
-# before the comparator) flip it: "not ... at least 20" is `< 20`.
+# first 20). It becomes a gating obligation instead
+# (`_formula_condition_threshold_gates`): the computation must be selected
+# exactly when the stated condition holds. The clause's negators (`no`, `not`,
+# `never`, `cannot`, `-n't` before the comparator) flip the operator: "not ...
+# at least 20" is `< 20`. When `and` or `or` stands between a negator and the
+# comparator, the negator may belong to another conjunct ("who is not a
+# student and works at least 20 hours"), so that threshold is not read and
+# stays an operand obligation.
 _RELATIVE_CONDITION_CLAUSE = re.compile(
     r"(?<![\w-])(?:in[ \t]+which|who|whom|whose)(?![\w-])"
     r"(?:(?!(?<![\w-])(?:that|which|but|minus|plus|times|multiplied|divided)"
@@ -34192,7 +34195,10 @@ _RELATIVE_CONDITION_THRESHOLD = re.compile(
     r"(?![ \t]*(?:%|percent\b|per[ \t]+cent\b))",
     flags=re.IGNORECASE,
 )
-_CLAUSE_NEGATOR = re.compile(r"(?<![\w-])(?:no|not|never)(?![\w-])", re.IGNORECASE)
+_CLAUSE_NEGATOR = re.compile(
+    r"(?<![\w-])(?:no|not|never|cannot|[a-z]+n['’]t)(?![\w-])", re.IGNORECASE
+)
+_CLAUSE_COORDINATOR = re.compile(r"(?<![\w-])(?:and|or)(?![\w-])", re.IGNORECASE)
 _COMPARATOR_OPERATOR = {
     "at least": ">=",
     "at most": "<=",
@@ -34202,7 +34208,6 @@ _COMPARATOR_OPERATOR = {
     "fewer than": "<",
 }
 _COMPLEMENT_OPERATOR = {">=": "<", "<": ">=", ">": "<=", "<=": ">"}
-_MIRRORED_OPERATOR = {">=": "<=", "<=": ">=", ">": "<", "<": ">"}
 
 
 @dataclass(frozen=True)
@@ -34224,9 +34229,14 @@ def _relative_condition_thresholds(text: str) -> tuple[_ConditionThreshold, ...]
         for match in _RELATIVE_CONDITION_THRESHOLD.finditer(clause_text):
             comparator = " ".join(match.group("comparator").lower().split())
             operator = _COMPARATOR_OPERATOR[comparator]
-            negators = len(
-                _CLAUSE_NEGATOR.findall(clause_text, 0, match.start("comparator"))
+            negator_matches = tuple(
+                _CLAUSE_NEGATOR.finditer(clause_text, 0, match.start("comparator"))
             )
+            if negator_matches and _CLAUSE_COORDINATOR.search(
+                clause_text, negator_matches[0].end(), match.start("comparator")
+            ):
+                continue
+            negators = len(negator_matches)
             if negators % 2:
                 operator = _COMPLEMENT_OPERATOR[operator]
             thresholds.append(
@@ -34270,47 +34280,156 @@ def _formula_simple_comparisons(formula: str) -> Iterator[tuple[str, str, str]]:
         yield match["left"], match["operator"], match["right"]
 
 
-def _formula_condition_threshold_is_compared(
+def _inline_condition_rules(
+    formula: str,
+    *,
+    case: Mapping[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+    keep: str,
+) -> str:
+    """Replace each referenced local rule that is one plain expression (a
+    Judgment such as `hours < limit`) with its case formula, in parentheses."""
+
+    for _depth in range(3):
+        changed = False
+        for name in sorted(set(_FORMULA_IDENTIFIER.findall(formula))):
+            rule = principal_rules.get(name)
+            if name == keep or not isinstance(rule, dict):
+                continue
+            text = _rule_formula_text_for_case(dict(rule), dict(case))
+            if not isinstance(text, str) or re.search(r"\bif\b|:", text):
+                continue
+            formula = re.sub(rf"\b{re.escape(name)}\b", f"({text.strip()})", formula)
+            changed = True
+        if not changed:
+            break
+    return formula
+
+
+def _same_formula_shape(left: str, right: str) -> bool:
+    """Two formula texts parse to the same expression (grouping aside)."""
+
+    try:
+        return ast.dump(ast.parse(left.strip(), mode="eval")) == ast.dump(
+            ast.parse(right.strip(), mode="eval")
+        )
+    except SyntaxError:
+        return left.strip() == right.strip()
+
+
+def _formula_condition_threshold_gates(
     threshold: _ConditionThreshold,
     *,
-    reached_formulas: Sequence[str] = (),
+    source_rule_name: str | None,
+    witness_leaf: str,
     case: Mapping[str, Any] | None,
     principal_rules: Mapping[str, dict[str, Any]] | None,
     environment: Mapping[str, Any],
 ) -> bool:
-    """A rule the case asserts, or the reached formula, compares an operand
-    with the stated threshold, using the stated operator."""
+    """The condition gates the computation, as the clause states.
 
-    formulas: list[str] = list(reached_formulas)
+    A rule that the case asserts (or the witnessing rule itself) must, in its
+    formula for the case period, compare an input with the threshold value
+    and select the computation (the witnessing rule by name, or the witness
+    leaf itself) exactly when the clause's condition holds. The selection is
+    executed at the threshold and at 0.5 and 1 on each side of it, so the
+    operator, a mirrored comparison, a complement form (`if hours >= limit: 0
+    else: ...`) and a negation are read from the executed branch, not from the
+    operator text. An unused condition, a comparison of another quantity, a
+    wrong threshold and a wrong operator do not gate the computation.
+    """
+
     outputs = case.get("output") if case is not None else None
-    if principal_rules and isinstance(outputs, dict):
-        asserted = {str(key).rsplit("#", 1)[-1] for key in outputs}
-        formulas.extend(
-            version["formula"]
-            for name, rule in principal_rules.items()
-            if name in asserted and isinstance(rule, dict)
-            for version in rule.get("versions") or ()
-            if isinstance(version, dict) and isinstance(version.get("formula"), str)
-        )
+    if case is None or not principal_rules or not isinstance(outputs, dict):
+        return False
+    asserted = {str(key).rsplit("#", 1)[-1] for key in outputs}
+    if source_rule_name is not None:
+        asserted.add(source_rule_name)
+    inputs = _case_input_formula_environment(dict(case)) or {}
+    constants = dict(environment)
 
     def constant(token: str) -> float | None:
         if re.fullmatch(r"\d+(?:\.\d+)?", token):
             return float(token)
-        value = _rulespec_runtime_decimal(environment.get(token))
+        value = _rulespec_runtime_decimal(constants.get(token))
         return None if value is None else float(value)
 
-    for formula in formulas:
-        for left_token, operator, right_token in _formula_simple_comparisons(formula):
-            left, right = constant(left_token), constant(right_token)
-            if left is not None and right is None:
-                value, operator = left, _MIRRORED_OPERATOR[operator]
-            elif right is not None and left is None:
-                value = right
-            else:
-                continue
-            if operator == threshold.operator and math.isclose(value, threshold.value):
+    def holds(sample: Decimal) -> bool:
+        limit = Decimal(str(threshold.value))
+        return {
+            "<": sample < limit,
+            "<=": sample <= limit,
+            ">": sample > limit,
+            ">=": sample >= limit,
+        }[threshold.operator]
+
+    samples = tuple(
+        Decimal(str(threshold.value)) + Decimal(offset)
+        for offset in ("-1", "-0.5", "0", "0.5", "1")
+    )
+    for name in sorted(asserted):
+        rule = principal_rules.get(name)
+        if not isinstance(rule, dict):
+            continue
+        formula = _rule_formula_text_for_case(dict(rule), dict(case))
+        if not isinstance(formula, str):
+            continue
+        formula = _inline_condition_rules(
+            formula,
+            case=case,
+            principal_rules=principal_rules,
+            keep=source_rule_name or "",
+        )
+        compared = {
+            variable
+            for left, _operator, right in _formula_simple_comparisons(formula)
+            for variable, other in ((left, right), (right, left))
+            if constant(variable) is None
+            and re.fullmatch(r"[A-Za-z_]\w*", variable)
+            and (value := constant(other)) is not None
+            and math.isclose(value, threshold.value)
+        }
+        for variable in sorted(compared):
+            gated = True
+            for sample in samples:
+                execution = _execute_formula_text(
+                    formula,
+                    environment={**constants, **inputs, variable: sample},
+                    constant_environment=constants,
+                )
+                if execution is None:
+                    gated = False
+                    break
+                selected = (
+                    _same_formula_shape(execution.leaf, witness_leaf)
+                    if name == source_rule_name
+                    else source_rule_name is not None
+                    and source_rule_name in _FORMULA_IDENTIFIER.findall(execution.leaf)
+                )
+                if selected != holds(sample):
+                    gated = False
+                    break
+            if gated:
                 return True
     return False
+
+
+def _formula_operand_count(
+    text: str, environment: dict[str, Any], expected: float
+) -> int:
+    """How many leaf operands (names or literals) of a formula equal a value."""
+
+    with contextlib.suppress(SyntaxError):
+        expression = ast.parse(text.strip(), mode="eval").body
+        count = 0
+        for node in ast.walk(expression):
+            if not isinstance(node, (ast.Name, ast.Constant)):
+                continue
+            value = _known_numeric_formula_value(node, environment)
+            if value is not None and math.isclose(float(value), expected):
+                count += 1
+        return count
+    return 0
 
 
 # The operand of `divided by` is a divisor. When a percent is elsewhere in the
@@ -36202,31 +36321,54 @@ def _formula_execution_matches_source_branch(
             )
         ):
             return False
-    # A lone `divided by` operand whose rate reading is dropped must be a
-    # divisor of the executed formula, and not also one of its factors.
-    for divisor in _formula_branch_divisor_values(
+    # A lone `divided by` operand whose rate reading is dropped must divide the
+    # executed formula and be no other operand of it; each percent rate of the
+    # branch must then be one factor of it, used once.
+    divisor_values = _formula_branch_divisor_values(
         numeric_branch,
         annual_evidence=annual_evidence,
         measurement_evidence=measurement_evidence,
         extract_numeric_occurrences=extract_numeric_occurrences,
-    ):
-        if not _formula_has_numeric_divisor(
-            operative_leaf, binding_environment, divisor
-        ) or any(
-            _formula_has_numeric_factor(operative_leaf, binding_environment, factor)
-            for factor in (divisor, divisor / 100.0)
+    )
+    for divisor in divisor_values:
+        if (
+            not _formula_has_numeric_divisor(
+                operative_leaf, binding_environment, divisor
+            )
+            or _formula_operand_count(operative_leaf, binding_environment, divisor) != 1
+            or _formula_has_numeric_factor(
+                operative_leaf, binding_environment, divisor / 100.0
+            )
         ):
             return False
-    # A relative condition threshold, masked from the operands, must be
-    # compared with its stated operator.
-    reached_formulas = (
-        operative_leaf,
-        *(selector for step in execution.trace for selector in step.selectors),
-    )
+    if divisor_values:
+        for occurrence in _formula_branch_computation_occurrences(
+            numeric_branch,
+            annual_evidence=annual_evidence,
+            measurement_evidence=measurement_evidence,
+            interval=interval,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+        ):
+            if not (occurrence.has_rate_context and occurrence.requires_rate_context):
+                continue
+            rate = float(occurrence.value)
+            if not _formula_has_numeric_factor(
+                operative_leaf, binding_environment, rate
+            ) or (
+                _formula_operand_count(operative_leaf, binding_environment, rate) != 1
+            ):
+                return False
+    # A relative condition threshold, masked from the operands, must gate the
+    # computation as the clause states.
     for threshold in _relative_condition_thresholds(numeric_branch.text):
-        if not _formula_condition_threshold_is_compared(
+        if not _formula_condition_threshold_gates(
             threshold,
-            reached_formulas=reached_formulas,
+            source_rule_name=(
+                str(source_rule.get("name"))
+                if isinstance(source_rule, Mapping) and source_rule.get("name")
+                else None
+            ),
+            witness_leaf=execution.leaf,
             case=case,
             principal_rules=principal_rules,
             environment=binding_environment,

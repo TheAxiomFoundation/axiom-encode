@@ -94,7 +94,10 @@ def _module(source, inputs, params, derived):
 
 
 def _checks(source, inputs, params, derived, rows):
-    content = _module(source, inputs, params, derived)
+    return _checks_content(_module(source, inputs, params, derived), source, rows)
+
+
+def _checks_content(content, source, rows):
     cases = [
         {
             "name": name,
@@ -2777,3 +2780,791 @@ def test_correct_control_is_witnessed(
     case_id, title, source, inputs, params, derived, rows
 ):
     assert UNWITNESSED not in _checks(source, inputs, params, derived, rows), title
+
+
+# The confirm round's cases (a second independent read-only round): a
+# condition rule that is asserted but unused, a comparison of another input, a
+# condition version that does not apply to the case period, a negation in the
+# formula, an inverted else form, and divisor shapes that use the divisor or
+# the rate twice, add it, subtract it or divide by the rate. Each entry holds
+# the whole module text, because some need several versions.
+# (id, source, module, cases)
+CONFIRM_KNOWN_BAD = [
+    (
+        "unrelated_asserted_cmp",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: age_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: age_young\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          member_age < age_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          net_rent\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "age_young": "not_holds"},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "age_young": "not_holds"},
+            ),
+            (
+                "h21",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 21,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "age_young": "not_holds"},
+            ),
+            (
+                "h26",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 26,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "age_young": "not_holds"},
+            ),
+        ],
+    ),
+    (
+        "unused_condition_rule",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          weekly_work_hours < work_hours_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          net_rent\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "holds"},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "not_holds"},
+            ),
+            (
+                "h21",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 21,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "not_holds"},
+            ),
+            (
+                "h26",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 26,
+                    "member_age": 30,
+                },
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "not_holds"},
+            ),
+        ],
+    ),
+    (
+        "wrong_subject_single",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if upkeep_costs < work_hours_threshold: gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h21",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 21,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "mirrored_wrong",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if work_hours_threshold < weekly_work_hours: gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h21",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 21,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 700},
+            ),
+        ],
+    ),
+    (
+        "scaled_cmp",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: half\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          2\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if weekly_work_hours / half < work_hours_threshold: gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h41",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 41,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "div_twice",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * limit_rate / months_per_year / months_per_year\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 108.33333333333333}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 216.66666666666666}),
+        ],
+    ),
+    (
+        "div_plus12",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * limit_rate / months_per_year + months_per_year\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1312.0}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 2612.0}),
+        ],
+    ),
+    (
+        "div_rate_twice",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * limit_rate * limit_rate / months_per_year\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1690.0}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 3380.0}),
+        ],
+    ),
+    (
+        "div_in_rate",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * (limit_rate / months_per_year)\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1300.0}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 2600.0}),
+        ],
+    ),
+    (
+        "div_rate_over_div",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount / (months_per_year / limit_rate)\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1300.0}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 2600.0}),
+        ],
+    ),
+    (
+        "div_minus",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          (yearly_base_amount - months_per_year) * limit_rate / months_per_year\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1298.7}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 2598.7000000000003}),
+        ],
+    ),
+    (
+        "div_pow",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: two\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          2\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * limit_rate / months_per_year ** two\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 108.33333333333333}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 216.66666666666666}),
+        ],
+    ),
+    (
+        "div_rate_div",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount / limit_rate / months_per_year\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 769.2307692307692}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 1538.4615384615383}),
+        ],
+    ),
+    (
+        "old_version_cond",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2020-01-01'\n        formula: |-\n          if weekly_work_hours < work_hours_threshold: gross_rent - upkeep_costs else: 0\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"counted_net_rent": 700},
+            ),
+        ],
+    ),
+    (
+        "old_version_op",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2020-01-01'\n        formula: |-\n          if weekly_work_hours < work_hours_threshold: gross_rent - upkeep_costs else: 0\n      - effective_from: '2026-01-01'\n        formula: |-\n          if weekly_work_hours <= work_hours_threshold: gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "aux_old_version_op",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2020-01-01'\n        formula: |-\n          weekly_work_hours < work_hours_threshold\n      - effective_from: '2026-01-01'\n        formula: |-\n          weekly_work_hours <= work_hours_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: net_rent else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "holds"},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "holds"},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+        ],
+    ),
+    (
+        "chained_cmp",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: zero\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          0\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          zero <= weekly_work_hours < work_hours_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: net_rent else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "holds"},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+        ],
+    ),
+    (
+        "split_not_lt_wrong",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          not weekly_work_hours < work_hours_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: net_rent else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "rent_counted": "not_holds", "counted_net_rent": 0},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "rent_counted": "holds", "counted_net_rent": 700},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "rent_counted": "holds", "counted_net_rent": 700},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "rent_counted": "holds", "counted_net_rent": 700},
+            ),
+        ],
+    ),
+    (
+        "who_split_not_gt_wrong",
+        "(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          not (weekly_work_hours > work_hours_threshold)\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: net_rent else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "rent_counted": "holds", "counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "rent_counted": "holds", "counted_net_rent": 700},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "rent_counted": "not_holds", "counted_net_rent": 0},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "rent_counted": "not_holds", "counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "who_split_else_wrong",
+        "(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          weekly_work_hours > work_hours_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who works more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: 0 else: net_rent\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "rent_counted": "not_holds", "counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "rent_counted": "not_holds", "counted_net_rent": 700},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "rent_counted": "holds", "counted_net_rent": 0},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "rent_counted": "holds", "counted_net_rent": 0},
+            ),
+        ],
+    ),
+]
+
+CONFIRM_CONTROLS = [
+    (
+        "mirrored_ok",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if work_hours_threshold > weekly_work_hours: gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h21",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 21,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "not_ge_ok",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if not (weekly_work_hours >= work_hours_threshold): gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h21",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 21,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "else_form_ok",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\n  - name: member_age\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if weekly_work_hours >= work_hours_threshold: 0 else: gross_rent - upkeep_costs\n",
+        [
+            (
+                "h19",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 19,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 20,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h21",
+                {
+                    "gross_rent": 1000,
+                    "upkeep_costs": 300,
+                    "weekly_work_hours": 21,
+                    "member_age": 30,
+                },
+                {"counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "div_split_ok",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: yearly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * limit_rate\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_limit / months_per_year\n",
+        [
+            (
+                "a",
+                {"yearly_base_amount": 12000},
+                {"yearly_limit": 15600, "monthly_limit": 1300},
+            ),
+            (
+                "b",
+                {"yearly_base_amount": 24000},
+                {"yearly_limit": 31200, "monthly_limit": 2600},
+            ),
+        ],
+    ),
+    (
+        "div_literal_ok",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * limit_rate / 12\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1300.0}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 2600.0}),
+        ],
+    ),
+    (
+        "div_months_ok",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 months to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 months to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 months to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 months to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          yearly_base_amount * limit_rate / months_per_year\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1300.0}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 2600.0}),
+        ],
+    ),
+    (
+        "div_and_ok",
+        "(i) 130 percent of the yearly base amount shall be divided by 12 and rounded down to set the monthly limit.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: yearly_base_amount\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\nrules:\n  - name: limit_rate\n    kind: parameter\n    dtype: Rate\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 and rounded down to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          1.30\n  - name: months_per_year\n    kind: parameter\n    dtype: Integer\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 and rounded down to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          12\n  - name: monthly_limit\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(i) 130 percent of the yearly base amount shall be divided by 12 and rounded down to set the monthly limit.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          floor(yearly_base_amount * limit_rate / months_per_year)\n",
+        [
+            ("a", {"yearly_base_amount": 12000}, {"monthly_limit": 1300}),
+            ("b", {"yearly_base_amount": 24000}, {"monthly_limit": 2600}),
+        ],
+    ),
+    (
+        "neg_other_conjunct_correct",
+        "(ii) The gross rent minus the upkeep costs of each member who is not a student and works at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who is not a student and works at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who is not a student and works at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if weekly_work_hours >= work_hours_threshold: gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"counted_net_rent": 700},
+            ),
+        ],
+    ),
+    (
+        "cannot_correct",
+        "(ii) The gross rent minus the upkeep costs of each member who cannot work more than 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who cannot work more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs of each member who cannot work more than 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if weekly_work_hours <= work_hours_threshold: gross_rent - upkeep_costs else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"counted_net_rent": 700},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"counted_net_rent": 0},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"counted_net_rent": 0},
+            ),
+        ],
+    ),
+    (
+        "aux_split_ok_single_version",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          weekly_work_hours < work_hours_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: net_rent else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "holds"},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+        ],
+    ),
+    (
+        "temporal_param_ok",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: work_hours_threshold\n    kind: parameter\n    dtype: Decimal\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: parameter\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2020-01-01'\n        formula: |-\n          20\n      - effective_from: '2026-01-01'\n        formula: |-\n          20\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          weekly_work_hours < work_hours_threshold\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: net_rent else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "holds"},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+        ],
+    ),
+    (
+        "literal_ok",
+        "(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.",
+        "format: rulespec/v1\nmodule:\n  summary: Synthetic adversarial unit.\n  source_verification:\n    corpus_citation_path: us/regulation/7/273/98/a/3/i\ninputs:\n  - name: gross_rent\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: upkeep_costs\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n  - name: weekly_work_hours\n    entity: Household\n    dtype: Decimal\n    period: Month\nrules:\n  - name: net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          gross_rent - upkeep_costs\n  - name: rent_counted\n    kind: derived\n    entity: Household\n    dtype: Judgment\n    period: Month\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          weekly_work_hours < 20\n  - name: counted_net_rent\n    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n    unit: USD\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n          - path: versions[0].formula\n            kind: formula\n            source:\n              corpus_citation_path: us/regulation/7/273/98/a/3/i\n              excerpt: \"(ii) The gross rent minus the upkeep costs from a lot in which a member of the unit is not actively working at least 20 hours a week.\"\n    versions:\n      - effective_from: '2026-01-01'\n        formula: |-\n          if rent_counted: net_rent else: 0\n",
+        [
+            (
+                "h19",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 19},
+                {"net_rent": 700, "counted_net_rent": 700, "rent_counted": "holds"},
+            ),
+            (
+                "h20",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 20},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h21",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 21},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+            (
+                "h26",
+                {"gross_rent": 1000, "upkeep_costs": 300, "weekly_work_hours": 26},
+                {"net_rent": 700, "counted_net_rent": 0, "rent_counted": "not_holds"},
+            ),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "case_id,source,content,rows",
+    CONFIRM_KNOWN_BAD,
+    ids=[case[0] for case in CONFIRM_KNOWN_BAD],
+)
+def test_confirm_round_known_bad_is_unwitnessed(case_id, source, content, rows):
+    assert UNWITNESSED in _checks_content(content, source, rows), case_id
+
+
+@pytest.mark.parametrize(
+    "case_id,source,content,rows",
+    CONFIRM_CONTROLS,
+    ids=[case[0] for case in CONFIRM_CONTROLS],
+)
+def test_confirm_round_control_is_witnessed(case_id, source, content, rows):
+    assert UNWITNESSED not in _checks_content(content, source, rows), case_id
