@@ -16137,11 +16137,12 @@ def _create_review_record(args) -> int:
                 raw_output=raw_output,
                 max_finding_chars=max_chars,
             )
-    with open(out, "x", encoding="utf-8") as handle:
-        handle.write(canonical_json(record) + "\n")
+    # The binding first: a passed record is never left without its binding.
     if binding is not None:
         with open(binding_out, "x", encoding="utf-8") as handle:
             handle.write(canonical_json(binding) + "\n")
+    with open(out, "x", encoding="utf-8") as handle:
+        handle.write(canonical_json(record) + "\n")
     print(f"citation={citation}")
     print(f"module={relative.as_posix()}")
     print(f"rulespec_sha256={record['reviewed']['rulespec_sha256']}")
@@ -16235,9 +16236,10 @@ def _review_record_replacement_inputs(
             )
         except (ReplacementCheckError, OSError) as exc:
             raise ValueError(f"replacement_check refused: {exc}") from exc
-    if report["form"] != _replacement_receipt.FORM_SAME_PATH or not report["passed"]:
-        raise ValueError("replacement_check did not pass as a same-path replacement")
+    if not report["passed"]:
+        raise ValueError("replacement_check did not pass")
     try:
+        # Refuses a report that is not a same-path report of these bytes.
         context = _replacement_review.replacement_review_context(
             rulespec_path=relative.as_posix(),
             old_rulespec=old_rulespec,
@@ -36269,9 +36271,13 @@ def _applied_manifest_exact_schema_issues(
         and _replacement_receipt.enabled()
         and _replacement_receipt.BINDING_FIELD in payload
     ):
-        # A reviewed replacement: the same contract plus its signed receipt.
+        # A reviewed replacement: the same contract plus its signed receipt,
+        # and the binding of its generalist review in replacement mode
+        # (slice 4), which the writer always adds.
         variants = tuple(
-            fields | {_replacement_receipt.BINDING_FIELD} for fields in variants
+            fields | {_replacement_receipt.BINDING_FIELD} | extra
+            for fields in variants
+            for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
         )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:

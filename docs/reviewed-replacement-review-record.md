@@ -59,15 +59,21 @@ Canonical JSON: `json.dumps(value, sort_keys=True, ensure_ascii=True,
 allow_nan=False, separators=(",", ":"))` with `<`, `>`, `&` and the backtick
 written as `\uXXXX` (the form of `candidate_review_record.canonical_json`).
 
-The binding holds no reviewer prose. It travels next to the embedded v2 record:
+The binding holds no reviewer prose. Where it travels:
 
-- in the signed manifest of a replacement, beside the `generalist_review`
-  field (writer, slice 4; the receipt readers are not changed by slice 4);
-- in the promotion review record file (`--review-record-file`), as the member
-  `replacement_review`;
-- in the PR-body candidate review record of a replacement unit, as the member
-  `replacement_review` (the record of a new module has no such member, and a
-  replacement unit without it is refused).
+- in the signed manifest of a replacement, as the top-level member
+  `replacement_review`, admitted by the exact manifest schema next to the
+  receipt `reviewed_replacement`. The manifest does not embed the v2 record
+  (promotion manifests never do); `generalist_review_sha256` names the v2
+  record embedded in the candidate review record of the pull request body;
+- in the local binding file `<record file>.replacement-binding.json` that
+  `review-record create --replacement-base` writes, and from there in the
+  dispatch wrapper and the trusted attestation member
+  `replacement_review_binding`;
+- in the promotion review record file (`--review-record-file`, local
+  `--require-review` runs), as the member `replacement_review`.
+
+The PR-body candidate review record keeps its v1 schema; it carries no binding.
 
 ## 3. Verification (`binding_problems`)
 
@@ -85,7 +91,10 @@ on the first difference of any kind. All of these must hold:
    attestation member `behavior_change_record`, never from the caller;
 6. the generator evidence of the trusted attestation (member `generator`) is
    present and hashes to `generator_sha256`;
-7. the context rebuilt from the base bytes and the report hashes to `context_sha256`;
+7. the context rebuilt from the base bytes and the report hashes to `context_sha256`
+   (a statement of the binding: the v2 record does not carry the context, so the
+   check shows that the claimed context fits these inputs, not that the
+   reviewer received it);
 8. the embedded v2 record is valid, its canonical digest equals
    `generalist_review_sha256`, its status is `passed`, and it read the new module
    and the new companion in full at their manifest paths with their signed digests.
@@ -153,5 +162,8 @@ authority is who can dispatch the signing workflow and approve the admission.
 ## 5. Not covered
 
 Shape (ii) splits, composition modules, readers in other repositories, and the
-reviewer's judgement itself (the binding proves what the reviewer saw and that
-it passed; it does not prove that the verdict is right).
+reviewer's judgement itself (the binding states what the reviewer saw and that
+it passed; it does not prove that the reviewer received the context or that the
+verdict is right). Open: put a digest of the advisory context into the reviewer
+evidence of the v2 record, so that `context_sha256` is checked against the
+record and not only stated.
