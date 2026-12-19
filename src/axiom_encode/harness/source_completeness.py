@@ -39018,6 +39018,12 @@ def _evaluate_rulespec_formula(
         value = parse_primary()
         while True:
             if peek() == "LPAREN":
+                if (
+                    is_reference(value)
+                    and isinstance(environment, _FormulaReadEnvironment)
+                    and value[1] in environment._deferred_branches
+                ):
+                    resolve(value)
                 consume("LPAREN")
                 arguments: list[Any] = []
                 if peek() != "RPAREN":

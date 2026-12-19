@@ -1395,6 +1395,11 @@ def test_boolean_selector_can_freeze_a_short_circuited_dependency(
             "if hardship and (if marker > 0: true else: false): true else: false",
             True,
         ),
+        ("hardship and (if true: marker > 0 else: false)", True),
+        (
+            "match hardship and (if marker > 0: true else: false): true => true _ => false",
+            True,
+        ),
     ],
     ids=[
         "embedded-if-and",
@@ -1403,6 +1408,8 @@ def test_boolean_selector_can_freeze_a_short_circuited_dependency(
         "embedded-if-or",
         "nested-embedded-if-and",
         "outer-if-condition-embedded-if",
+        "embedded-if-chosen-arm-read",
+        "outer-match-selector-embedded-if",
     ],
 )
 @pytest.mark.parametrize("hardship", [False, True], ids=["skipped", "reached"])
@@ -1442,6 +1449,34 @@ def test_boolean_selector_tracks_reads_for_embedded_branches(
         )
         if witness.rule_name == "duty" and witness.selector_name == "disabled"
     } == ({False} if hardship else {False, True})
+
+
+@pytest.mark.parametrize("hardship", [False, True], ids=["skipped", "reached"])
+def test_deferred_callee_branch_records_reads_only_when_reached(hardship):
+    duty = rule(
+        "duty",
+        "not disabled or (hardship and (if marker > 0: min else: max)(1, 0) == 0)",
+    )
+    marker = rule("marker", "if disabled: income + 1 else: 0", "Integer")
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 1, "hardship": hardship},
+        "output": {"disabled": False, "marker": 0, "duty": "holds"},
+    }
+    execution = c._case_formula_execution_with_boolean_selector(
+        duty,
+        case,
+        selector_name="disabled",
+        selector_value=True,
+        formula_environment={},
+        dependency_environment={"disabled": False, "marker": 0},
+        frozen_dependency_rules={"marker": marker},
+    )
+    if hardship:
+        assert execution is None
+    else:
+        assert execution is not None
+        assert execution.evaluated_value == ("bool", "False")
 
 
 @pytest.mark.parametrize("provider", ["constant", "reads-selector", "unknown"])
