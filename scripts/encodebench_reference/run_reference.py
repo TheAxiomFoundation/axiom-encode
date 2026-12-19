@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import fcntl
 import hashlib
 import json
 import os
@@ -66,7 +67,15 @@ QUEUE_PATTERNS = (
     "fallback_chain",
     "runner_parallel.py",
     "local_encode_runner",
+    " runner.py",
+    "/runner.py",
     "axiom-encode-signing-supervisor",
+    "contributor run",
+    # any other encode on the login (an A/B kit, a manual or thread encode);
+    # this run's own attempts are its descendants and are left out
+    " axiom-encode encode ",
+    "axiom_encode.cli encode ",
+    "/axiom-encode encode ",
 )
 RATE_AUTH_SIGNALS = (
     "rate limit",
@@ -290,17 +299,55 @@ def freeze(args: argparse.Namespace, pins: dict) -> dict:
 # -- queue guard ---------------------------------------------------------------------
 
 
+def _descendants(root: int) -> set[int]:
+    """PIDs of the live descendants of ``root`` (this run's own attempts)."""
+    try:
+        result = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True
+        )
+    except OSError as exc:
+        raise SystemExit(f"refusing: ps failed: {exc}") from exc
+    if result.returncode != 0:
+        raise SystemExit(f"refusing: ps failed with code {result.returncode}")
+    children: dict[int, list[int]] = {}
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found: set[int] = set()
+    todo = [root]
+    while todo:
+        for child in children.get(todo.pop(), []):
+            if child not in found:
+                found.add(child)
+                todo.append(child)
+    return found
+
+
 def queue_processes() -> list[str]:
-    """Commands of live queue processes (checked by PID, never by pattern alone)."""
+    """Commands of live queue processes (checked by PID, never by pattern alone).
+
+    A ``pgrep`` that fails (not exit 0 or 1) refuses: an empty answer must
+    never read as an idle queue.
+    """
     own = os.getpid()
+    mine = _descendants(own)
     seen: dict[int, str] = {}
     for pattern in QUEUE_PATTERNS:
-        result = subprocess.run(
-            ["pgrep", "-f", pattern], capture_output=True, text=True
-        )
+        try:
+            result = subprocess.run(
+                ["pgrep", "-f", pattern], capture_output=True, text=True
+            )
+        except OSError as exc:
+            raise SystemExit(f"refusing: pgrep failed: {exc}") from exc
+        if result.returncode not in (0, 1):
+            raise SystemExit(
+                f"refusing: pgrep failed with code {result.returncode}: "
+                f"{result.stderr.strip()}"
+            )
         for token in result.stdout.split():
             pid = int(token)
-            if pid == own or pid in seen:
+            if pid == own or pid in mine or pid in seen:
                 continue
             command = subprocess.run(
                 ["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True
@@ -407,15 +454,61 @@ def rate_auth_signals(out: Path) -> list[str]:
     return sorted({s for s in RATE_AUTH_SIGNALS if s in text})
 
 
-def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict:
+# Live attempt process groups of this run, for the stop handler.
+LIVE: dict[int, subprocess.Popen] = {}
+LIVE_LOCK = threading.Lock()
+ABORT = threading.Event()
+
+
+def _signal_group(pid: int, sig: int) -> None:
+    # macOS refuses a signal to a group whose members have all exited
+    # (EPERM), Linux reports ESRCH: both mean "already gone".
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def stop_live_attempts(signum: int | None = None, _frame=None) -> None:
+    """Stop handler: no new attempts; SIGTERM now and SIGKILL in 10 s to the
+    groups of the running attempts (their leaders are not reaped before the
+    SIGKILL, so the group ids cannot be reused by then)."""
+    first = not ABORT.is_set()
+    ABORT.set()
+    with LIVE_LOCK:
+        pids = list(LIVE)
+    for pid in pids:
+        _signal_group(pid, signal.SIGTERM if first else signal.SIGKILL)
+    if first and pids:
+        timer = threading.Timer(10.0, _kill_registered, args=(pids,))
+        timer.daemon = True
+        timer.start()
+    if signum is not None:
+        print(f"signal {signum}: stopping running attempts", flush=True)
+
+
+def _kill_registered(pids: list[int]) -> None:
+    with LIVE_LOCK:
+        for pid in pids:
+            if pid in LIVE:
+                _signal_group(pid, signal.SIGKILL)
+
+
+def _move_aside(run_dir: Path, out: Path) -> None:
+    aborted = run_dir / "attempts-aborted" / f"{out.name}.{int(time.time())}"
+    aborted.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(out), str(aborted))
+
+
+def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict | None:
     p = pins["pins"]
     runtime = Path(args.runtime)
     run_dir = Path(args.run_dir)
     out = run_dir / "attempts" / unit_slug(citation)
+    if ABORT.is_set():
+        return None
     if out.exists():
-        aborted = run_dir / "attempts-aborted" / f"{out.name}.{int(time.time())}"
-        aborted.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(out), str(aborted))
+        _move_aside(run_dir, out)
     (out / "generated").mkdir(parents=True)
     tmp = (
         Path(args.tmp_root)
@@ -487,14 +580,23 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict:
     start_local = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     timed_out = False
     with open(out / "console.log", "w") as log:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(out),
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        with LIVE_LOCK:
+            if ABORT.is_set():
+                proc = None
+            else:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(out),
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                LIVE[proc.pid] = proc
+        if proc is None:
+            shutil.rmtree(tmp, ignore_errors=True)
+            _move_aside(run_dir, out)
+            return None
         limit = float(p["case_timeout_seconds"])
         cut = args.deadline is not None and args.deadline - time.time() < limit
         if cut:
@@ -503,23 +605,26 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict:
             code = proc.wait(timeout=limit)
         except subprocess.TimeoutExpired:
             timed_out = True
-            # macOS refuses a signal to a group whose members have all exited
-            # (EPERM), Linux reports ESRCH: both mean "already gone".
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-                time.sleep(10)
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            # The sleep is deliberate: the leader stays unreaped until the
+            # SIGKILL, so its group id cannot be reused in between.
+            _signal_group(proc.pid, signal.SIGTERM)
+            time.sleep(10)
+            _signal_group(proc.pid, signal.SIGKILL)
             code = proc.wait()
+        finally:
+            with LIVE_LOCK:
+                LIVE.pop(proc.pid, None)
     wall = time.time() - started
+    if ABORT.is_set():
+        # Stopped by a signal to the runner: not a measurement.
+        shutil.rmtree(tmp, ignore_errors=True)
+        _move_aside(run_dir, out)
+        return None
     if timed_out and cut:
         # Stopped by the window deadline, not by the case timeout: not a
         # measurement. Move it aside; a resume runs the unit again.
         shutil.rmtree(tmp, ignore_errors=True)
-        aborted = run_dir / "attempts-aborted" / f"{out.name}.{int(time.time())}"
-        aborted.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(out), str(aborted))
+        _move_aside(run_dir, out)
         return None
     calls = (
         json.loads((out / "calls.json").read_text())
@@ -550,15 +655,30 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict:
     if signals:
         infra_root = run_dir / "attempts-infra"
         infra_root.mkdir(exist_ok=True)
-        n = (
-            len([d for d in infra_root.iterdir() if d.name.startswith(out.name + ".")])
-            + 1
-        )
+        n = len([d for d in infra_root.iterdir() if _numbered(d.name, out.name)]) + 1
         shutil.move(str(out), str(infra_root / f"{out.name}.{n}"))
     return timing
 
 
 # -- commands -----------------------------------------------------------------------------
+
+
+def _numbered(name: str, slug: str) -> bool:
+    """Whether a folder name is ``<slug>.<number>`` (an infra or aborted copy)."""
+    stem, dot, number = name.rpartition(".")
+    return bool(dot) and stem == slug and number.isdigit()
+
+
+def lock_run_dir(run_dir: Path):
+    """Exclusive lock on ``<run-dir>/.lock`` for the whole run; refuse if held."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    handle = open(run_dir / ".lock", "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise SystemExit(f"refusing: another run holds {run_dir / '.lock'}")
+    return handle
 
 
 def units(pins: dict) -> list[str]:
@@ -575,7 +695,7 @@ def status(run_dir: Path, pins: dict) -> dict:
             pending.append(citation)
         root = run_dir / "attempts-infra"
         if root.exists():
-            count = len([d for d in root.iterdir() if d.name.startswith(slug + ".")])
+            count = len([d for d in root.iterdir() if _numbered(d.name, slug)])
             if count:
                 infra[citation] = count
     minutes = 0.0
@@ -593,7 +713,12 @@ def status(run_dir: Path, pins: dict) -> dict:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    if args.min_start < 0:
+        raise SystemExit("refusing: --min-start must be 0 or more")
+    if args.deadline is not None and args.deadline - time.time() < args.min_start:
+        raise SystemExit("refusing: --deadline is past or within --min-start")
     pins = load_pins()
+    lock = lock_run_dir(Path(args.run_dir))  # noqa: F841 - held until exit
     guard = queue_check(args)
     if guard["queue_mode"] == "share_login":
         print(
@@ -619,7 +744,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             continue
         root = run_dir / "attempts-infra"
         tries = (
-            len([d for d in root.iterdir() if d.name.startswith(slug + ".")])
+            len([d for d in root.iterdir() if _numbered(d.name, slug)])
             if root.exists()
             else 0
         )
@@ -635,7 +760,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     stop = threading.Event()
 
     def one(citation: str) -> None:
-        if stop.is_set():
+        if stop.is_set() or ABORT.is_set():
             return
         try:
             if current_state(args, pins) != frozen["state"]:
@@ -659,7 +784,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             stop.set()
             return
         if timing is None:
-            print(f"{citation}: cut by the window deadline (moved aside)", flush=True)
+            reason = (
+                "stopped by a signal"
+                if ABORT.is_set()
+                else "cut by the window deadline"
+            )
+            print(f"{citation}: {reason} (moved aside)", flush=True)
             stop.set()
             return
         print(
@@ -670,8 +800,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         if timing["rate_auth_signals"]:
             stop.set()
 
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, stop_live_attempts)
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
         list(pool.map(one, todo))
+    if ABORT.is_set():
+        stop.set()
     report = status(run_dir, pins)
     print(json.dumps(report), flush=True)
     if stop.is_set():

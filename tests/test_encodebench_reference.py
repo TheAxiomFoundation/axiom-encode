@@ -17,6 +17,7 @@ from axiom_encode.harness.encodebench_local_ab import read_local_run
 from axiom_encode.harness.encodebench_reference import (
     ReferenceError,
     UnitOutcome,
+    _version_key,
     append_ledger,
     audit_module,
     build_run,
@@ -32,6 +33,7 @@ from axiom_encode.harness.encodebench_reference import (
     stored_outcomes,
     write_records,
 )
+from tests.environment_assertions import hides_environment
 
 REPO = Path(__file__).resolve().parent.parent
 REFERENCE = REPO / "benchmarks" / "encodebench_reference_v1.expect.yaml"
@@ -414,6 +416,31 @@ def test_stored_rows_pair_only_measured_units(reference):
     )
 
 
+@pytest.mark.parametrize(
+    "status, gate, module_class, correct",
+    [
+        ("refused", False, None, True),
+        ("non_computational", False, None, True),
+        ("deferred_only", False, None, True),
+        ("error", False, None, False),
+        ("timeout", False, None, False),
+        ("ok", True, "duty_only", True),
+        ("ok", True, "substantive", False),
+    ],
+)
+def test_control_correct_needs_a_refusal(status, gate, module_class, correct):
+    outcome = UnitOutcome(citation="x", kind="duty_control", status=status)
+    outcome.gate_pass = gate
+    outcome.module_class = module_class
+    assert outcome.correct is correct
+
+
+def test_version_key_refuses_non_numeric_versions():
+    assert _version_key("0.2.2446") < _version_key("0.2.2461")
+    with pytest.raises(ReferenceError, match="numeric"):
+        _version_key("0.2.2446rc1")
+
+
 def test_ledger_previous_row_and_duplicates(tmp_path, reference):
     ledger = tmp_path / "ledger.jsonl"
     stored = _row(reference, _outcomes(reference, set()), "0.2.2446", origin="stored")
@@ -482,7 +509,8 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
             infra_kind="rate_limit",
             started_utc="2026-12-19T00:00:00Z",
         ),
-        _queue_row(reference, cits[6], tmp_path),
+        # The queue numbers the retry after an infra attempt as attempt 2.
+        _queue_row(reference, cits[6], tmp_path, attempt=2),
         _queue_row(reference, cits[7], tmp_path, candidate_sha256=None),
     ]
     outcomes, meta = stored_outcomes(
@@ -497,7 +525,7 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
         assert by[c].gate_pass and by[c].audit_unmeasured and by[c].correct is None
         assert by[c].findings == []
     assert by[cits[5]].status == "refused" and not by[cits[5]].gate_pass
-    # The earlier infra attempt is skipped; the measured attempt 1 counts.
+    # The earlier infra attempt is skipped; the measured retry counts.
     assert by[cits[6]].status == "ok" and by[cits[6]].gate_pass
     assert meta["left_out"] == {
         "pin:overlay": 1,
@@ -794,3 +822,157 @@ def test_runner_prepare_policy_is_deterministic(runner, tmp_path):
     third = repo(tmp_path / "c")
     with pytest.raises(SystemExit, match="not the pinned tree"):
         runner.prepare_policy(third, pins)
+
+
+def test_runner_guard_refuses_a_failed_pgrep(runner, monkeypatch):
+    real = subprocess.run
+
+    @hides_environment
+    def fake(cmd, *a, **kw):
+        if cmd[0] == "pgrep":
+            return subprocess.CompletedProcess(cmd, 2, "", "pgrep: bad")
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake)
+    with pytest.raises(SystemExit, match="pgrep failed"):
+        runner.queue_processes()
+
+
+def test_runner_guard_leaves_out_its_own_attempts(runner):
+    child = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
+    try:
+        import os
+
+        assert child.pid in runner._descendants(os.getpid())
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_runner_lock_refuses_a_second_run(runner, tmp_path):
+    held = runner.lock_run_dir(tmp_path / "run")
+    try:
+        with pytest.raises(SystemExit, match="another run"):
+            runner.lock_run_dir(tmp_path / "run")
+    finally:
+        held.close()
+    runner.lock_run_dir(tmp_path / "run").close()
+
+
+def test_runner_refuses_bad_window_options(runner, tmp_path):
+    base = ["run", "--runtime", "r", "--run-dir", str(tmp_path / "run")]
+    base += ["--corpus", "c", "--engine", "e", "--policy-repo", "p"]
+    with pytest.raises(SystemExit, match="min-start"):
+        runner.main(base + ["--min-start", "-1"])
+    with pytest.raises(SystemExit, match="deadline"):
+        runner.main(base + ["--deadline", "1"])
+
+
+def test_runner_signal_group_ignores_a_gone_group(runner, monkeypatch):
+    for error in (PermissionError, ProcessLookupError):
+
+        def boom(_pid, _sig, error=error):
+            raise error()
+
+        monkeypatch.setattr(runner.os, "killpg", boom)
+        runner._signal_group(12345, 9)
+
+
+def _attempt_args(runner, tmp_path, deadline):
+    import argparse
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / "signing-trust-roots.json").write_text(
+        json.dumps(
+            {
+                "corpus_release_ed25519_public_key": "k",
+                "apply_ed25519_public_key": "k",
+                "eval_ed25519_public_key": "k",
+            }
+        )
+    )
+    args = argparse.Namespace(
+        runtime=str(runtime),
+        run_dir=str(tmp_path / "run"),
+        tmp_root=str(tmp_path / "tmp"),
+        corpus="c",
+        engine="e",
+        policy_repo="p",
+        deadline=deadline,
+        share_login=False,
+    )
+    frozen = {"run_id": "r", "state": {"encoder_version": "v", "encoder_commit": "c"}}
+    return args, frozen
+
+
+def _sleeping_popen(monkeypatch):
+    real = subprocess.Popen
+
+    @hides_environment
+    def fake(cmd, *a, **kw):
+        if any(str(part).endswith("wrapper.py") for part in cmd):
+            cmd = ["/bin/sleep", "30"]
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", fake)
+
+
+def test_runner_deadline_cuts_and_moves_the_attempt_aside(
+    runner, tmp_path, monkeypatch
+):
+    import time
+    import types
+
+    _sleeping_popen(monkeypatch)
+    monkeypatch.setattr(
+        runner,
+        "time",
+        types.SimpleNamespace(
+            time=time.time, strftime=time.strftime, sleep=lambda _s: None
+        ),
+    )
+    args, frozen = _attempt_args(runner, tmp_path, time.time() + 1.5)
+    citation = runner.units(runner.load_pins())[0]
+    started = time.time()
+    assert runner.run_attempt(args, runner.load_pins(), frozen, citation, {}) is None
+    assert time.time() - started < 20
+    run_dir = Path(args.run_dir)
+    slug = runner.unit_slug(citation)
+    assert not (run_dir / "attempts" / slug).exists()
+    aborted = list((run_dir / "attempts-aborted").iterdir())
+    assert len(aborted) == 1 and aborted[0].name.startswith(slug + ".")
+    assert not (aborted[0] / "timing.json").exists()
+
+
+def test_runner_stop_signal_stops_running_attempts(runner, tmp_path, monkeypatch):
+    import threading
+    import time
+
+    _sleeping_popen(monkeypatch)
+    args, frozen = _attempt_args(runner, tmp_path, None)
+    citation = runner.units(runner.load_pins())[0]
+    result = {}
+    worker = threading.Thread(
+        target=lambda: result.update(
+            timing=runner.run_attempt(args, runner.load_pins(), frozen, citation, {})
+        )
+    )
+    try:
+        worker.start()
+        for _ in range(100):
+            if runner.LIVE:
+                break
+            time.sleep(0.05)
+        assert runner.LIVE
+        runner.stop_live_attempts()
+        worker.join(timeout=20)
+        assert not worker.is_alive()
+        assert result["timing"] is None and not runner.LIVE
+        assert (Path(args.run_dir) / "attempts-aborted").exists()
+        # No new attempt starts after the stop.
+        assert (
+            runner.run_attempt(args, runner.load_pins(), frozen, citation, {}) is None
+        )
+    finally:
+        runner.ABORT.clear()

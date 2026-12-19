@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from datetime import date
@@ -70,6 +71,8 @@ from axiom_encode.harness.encodebench_report import (
 )
 from axiom_encode.harness.encodebench_tags import UnitTags, compute_tags
 from axiom_encode.harness.eval_board import EvalBoardError
+
+_HEX_COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 
 
 def load_corpus_texts(provisions_dir: Path, wanted: Iterable[str]) -> dict[str, str]:
@@ -322,12 +325,12 @@ def cmd_reference(args: argparse.Namespace) -> int:
             manifest_sha256=manifest_sha,
         )
     else:
-        texts = (
-            load_corpus_texts(
-                args.corpus / "data" / "corpus" / "provisions", reference.citations
-            )
-            if args.corpus
-            else None
+        if not args.corpus:
+            # Without the source texts the worked-example controls cannot be
+            # judged the same way as in a run row.
+            raise ValueError("--queue-results needs --corpus (the pinned corpus clone)")
+        texts = load_corpus_texts(
+            args.corpus / "data" / "corpus" / "provisions", reference.citations
         )
         if not (args.encoder_version and args.encoder_commit and args.policy_repo):
             raise ValueError(
@@ -337,6 +340,8 @@ def cmd_reference(args: argparse.Namespace) -> int:
         trees: dict[str, str | None] = {}
 
         def tree_of(commit: str) -> str | None:
+            if not _HEX_COMMIT.match(commit):
+                return None
             if commit not in trees:
                 result = subprocess.run(
                     [
@@ -344,6 +349,9 @@ def cmd_reference(args: argparse.Namespace) -> int:
                         "-C",
                         str(args.policy_repo),
                         "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        "--end-of-options",
                         commit + "^{tree}",
                     ],
                     capture_output=True,
@@ -552,8 +560,8 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument(
         "--corpus",
         type=Path,
-        help="pinned corpus clone with its provisions (required with --run-dir; "
-        "optional with --queue-results, for example person names)",
+        help="pinned corpus clone with its provisions (required with --run-dir "
+        "and with --queue-results)",
     )
     ref.add_argument(
         "--records-out",

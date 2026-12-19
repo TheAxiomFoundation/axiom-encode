@@ -85,6 +85,8 @@ SOURCE_GROUPS = (
 COMPARATORS = ("<", "<=", ">", ">=", "==", "min", "max")
 ORIGINS = ("run", "stored")
 SUBSTANTIVE_CLASSES = frozenset({"substantive", "mixed"})
+#: Statuses that count as a correct non-pass on a control unit.
+CONTROL_REFUSAL_STATUSES = ("refused", "non_computational", "deferred_only")
 
 #: Site stages a failing unit can be placed in (``encodebench.org`` run v1).
 SITE_PROFILE_STAGES = (
@@ -865,7 +867,12 @@ class UnitOutcome:
         if not self.measured or self.audit_unmeasured:
             return None
         if self.control:
-            return not self.substantive and not self.findings
+            # A control is right only when the runtime refused or classified
+            # it, or passed it with staff-duty rules alone. An error or a
+            # timeout is no refusal.
+            if self.gate_pass:
+                return not self.substantive and not self.findings
+            return self.status in CONTROL_REFUSAL_STATUSES
         return self.substantive and not self.findings
 
     def to_json(self) -> dict[str, Any]:
@@ -1334,7 +1341,7 @@ def build_run(
         infra_root = run_dir / "attempts-infra"
         infra_dirs = (
             sorted(
-                (d for d in infra_root.iterdir() if d.name.startswith(slug + ".")),
+                (d for d in infra_root.iterdir() if _numbered(d.name, slug)),
                 key=lambda d: json.loads((d / "timing.json").read_text())[
                     "start_local"
                 ],
@@ -1407,13 +1414,33 @@ def stored_outcomes(
     tree), the pinned engine and model, no reviewer or person
     feedback, no sibling overlay, and no target module in the policy repo.
     When several runs hold a matching first attempt the earliest measured
-    one counts (an infra attempt is retried by the queue and is not a
-    measurement). Every other unit is ``missing``. A gate pass whose
+    one counts. An infra attempt is not a measurement: the queue retries it
+    as the next attempt number, and that retry counts as the first attempt
+    when every earlier attempt of the run was infra. Every other unit is ``missing``. A gate pass whose
     candidate file is gone, has no recorded digest, or no longer hashes to
     it is ``audit_unmeasured``.
     """
     pins = reference.pins
     wanted = set(reference.citations)
+    queue_rows = list(queue_rows)
+    # Per (run, citation): the attempt numbers whose rows are infra. The
+    # queue numbers a retry after an infra attempt as the next attempt, so a
+    # later attempt is still a first measurement when every earlier attempt
+    # of that run was infra.
+    infra_attempts: dict[tuple[str, str], set[int]] = {}
+    for row in queue_rows:
+        if queue_outcome_class(row) == "infra" and isinstance(row.get("attempt"), int):
+            key = (str(row.get("run_id") or ""), str(row.get("citation")))
+            infra_attempts.setdefault(key, set()).add(row["attempt"])
+
+    def first_measurement(row: Mapping[str, Any]) -> bool:
+        attempt = row.get("attempt")
+        if not isinstance(attempt, int) or attempt < 1:
+            return False
+        earlier = set(range(1, attempt))
+        key = (str(row.get("run_id") or ""), str(row.get("citation")))
+        return earlier <= infra_attempts.get(key, set())
+
     first: dict[str, Mapping[str, Any]] = {}
     left_out: dict[str, int] = {}
 
@@ -1440,7 +1467,7 @@ def stored_outcomes(
             ),
             ("engine", row.get("engine_ref") == pins["rules_engine"]["commit"]),
             ("model", row.get("model") == pins["runner"]["model"]),
-            ("attempt", row.get("attempt") == 1),
+            ("attempt", first_measurement(row)),
             (
                 "feedback",
                 not row.get("feedback_source_attempt")
@@ -1640,8 +1667,17 @@ def compare_rows(previous: Mapping[str, Any], row: Mapping[str, Any]) -> dict[st
     }
 
 
-def _version_key(version: str) -> tuple:
-    return tuple(int(p) if p.isdigit() else p for p in re.split(r"[.]", version))
+def _numbered(name: str, slug: str) -> bool:
+    """Whether a folder name is ``<slug>.<number>`` (an infra or aborted copy)."""
+    stem, dot, number = name.rpartition(".")
+    return bool(dot) and stem == slug and number.isdigit()
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    parts = str(version).split(".")
+    if not all(p.isdigit() for p in parts):
+        raise ReferenceError(f"encoder version must be numeric dotted: {version!r}")
+    return tuple(int(p) for p in parts)
 
 
 def read_ledger(path: Path) -> list[dict[str, Any]]:

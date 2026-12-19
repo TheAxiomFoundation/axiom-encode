@@ -109,12 +109,14 @@ One row per runtime version and origin (`run` or `stored`):
 | `audit_findings` | findings on gate passes, also by check |
 | `wrong_passes` | gate passes with at least one finding |
 | `audit_unmeasured` | gate passes whose module could not be read back; their `correct` is unknown |
-| `controls.refused_correctly` | control units with no substantive pass and no finding |
-| `correct` | computed units: substantive pass and no finding; control units: no substantive pass and no finding |
+| `controls.refused_correctly` | control units that were refused, classified (`non_computational`, `deferred_only`), or passed with no substantive rule and no finding; an error or a timeout is not a refusal |
+| `correct` | computed units: substantive pass and no finding; control units: as `controls.refused_correctly` |
 | `comparison` | paired with the previous row: per unit, exact McNemar on gate pass and on `correct`, over units measured in both; `cross_origin` marks a stored-against-run pair |
 
 A stored row reads queue attempts: the unit's earliest measured first
-attempt of a run on that encoder version (infra attempts are skipped), with
+attempt of a run on that encoder version (an infra attempt is skipped; the
+queue numbers its retry as the next attempt, and that retry counts when
+every earlier attempt of the run was infra), with
 the pinned corpus commit, a policy head whose tree is the pinned tree, the
 pinned engine and model, no feedback, no sibling overlay and no target
 module. A gate pass whose candidate file is gone, has no recorded digest or
@@ -153,7 +155,8 @@ python -m axiom_encode.harness.encodebench_cli reference \
 # a stored seed
 python -m axiom_encode.harness.encodebench_cli reference \
   --queue-results <runs>/*/results.jsonl --encoder-version <version> \
-  --encoder-commit <commit> --policy-repo <policy clone> --ledger <dir>/ledger.jsonl
+  --encoder-commit <commit> --policy-repo <policy clone> --corpus <corpus clone> \
+  --ledger <dir>/ledger.jsonl
 ```
 
 `run --deadline <epoch seconds>` bounds the run to a window: no attempt
@@ -179,12 +182,16 @@ three modes, recorded per attempt (`queue_mode`):
 
 | Mode | When | Concurrency |
 |---|---|---:|
-| `idle` | no queue process (chain driver, batch runner, local runner, signing supervisor) | 1 to 4 |
+| `idle` | no queue process (chain driver, batch runner, local runner, contributor run, signing supervisor) and no other `axiom-encode encode` outside this run | 1 to 4 |
 | `pause_window` | the queue folder holds a plain `PAUSE` and only the chain driver is alive (the batch runner does not read `PAUSE`, so it must have exited) | 1 to 4 |
 | `share_login` | queue encodes run and `--share-login` is given | 1 to 2 |
 
 A change of mode that is not allowed stops new attempts; the same command
-resumes.
+resumes. The guard refuses when `pgrep` fails. The run holds an exclusive
+lock on `<run-dir>/.lock`, so a second `run` on the same folder refuses.
+SIGTERM, SIGINT or SIGHUP stops new attempts, stops the process groups of
+the running attempts (SIGTERM, then SIGKILL after 10 s) and moves them to
+`attempts-aborted/`.
 
 **Sharing the login with the queue: not recommended.** A reference attempt
 uses the subscription login in the user's Codex home: generation runs in a
