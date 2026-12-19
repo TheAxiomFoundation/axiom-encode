@@ -366,19 +366,30 @@ whole ledger.
 `validation-waivers audit --scope full --write-existence-trace <file>
 --verifier-commit <sha>` audits each waiver in a fresh spawned worker and
 records, per waiver, the files its validation opened, the absent paths whose
-existence it tested (`os.stat`, `os.lstat`, `os.path.exists/isfile/isdir`,
-`Path.exists/is_file/is_dir`) and the directories it listed outside the four
-scans above and checkout admission. `os.access` on a repository path, a
-listing of an absent path and a stat relative to a directory descriptor are
-counted as unhooked.
+existence it tested (`os.stat`, `os.lstat`,
+`os.path.exists/lexists/isfile/isdir`, `Path.exists/is_file/is_dir`) and the
+directories it listed outside the four scans above and checkout admission. A
+scan counts as modeled only when the scan function itself lists, matched by
+source file and function name; a helper's listing is recorded. These are
+counted as unhooked: `os.access` or `os.fwalk` on a repository path, a
+listing of an absent path, a listing by a descriptor that the system cannot
+name, a stat relative to a directory descriptor, and a `Path.glob` or
+`Path.rglob` pattern with a literal name (the standard library tests that
+name with a function it bound before the hooks). A static test refuses these
+calls in the validator modules. `--verifier-commit` must be the commit of the
+running encoder: the `direct_url.json` commit of a VCS install, or the `HEAD`
+of a source checkout with no changed tracked file.
 
 With `--existence-trace <file>` (and `--protected-base-tree`,
 `--protected-base-tree-id`, `--verifier-commit`), an added path P selects a
 waiver W when P is in `opened(W)` or `probed(W)`, when P creates a directory
-in `probed(W)`, or when the deepest ancestor of P that existed at the base is
-in `listed(W)`. An added module is then placed by its head rule pairs, and
+in `probed(W)`, or when the deepest ancestor of P that is a directory of the
+protected base tree is in `listed(W)`. The base tree decides, never the
+audited working tree, where an untracked file could stand in for a
+directory. An added module is then placed by its head rule pairs, and
 the four scans select as above; the union is selected. The full audit runs
-when the trace is of another verifier commit, of another tree than the
+when the trace is of another verifier commit, when `--verifier-commit` is not
+the running encoder's commit, of another tree than the
 protected base, of another checkout, counts an unhooked existence test, or
 when an added path is in the record of the audit's parent process. A waiver
 with no record is selected. No workflow passes these options.
