@@ -89,6 +89,7 @@ def build_existence_trace(
                 for kind, paths in sorted(dict(value.get("listed_modeled", {})).items())
             },
             "unhooked": dict(sorted(dict(value.get("unhooked", {})).items())),
+            "opened_index_only": sorted(value.get("opened_index_only", ())),
         }
 
     return {

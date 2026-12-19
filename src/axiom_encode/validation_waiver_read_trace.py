@@ -72,6 +72,9 @@ _probed: set[str] = set()
 _listed: set[str] = set()
 _listed_modeled: dict[str, set[str]] = {}
 _unhooked: collections.Counter[str] = collections.Counter()
+# Files opened inside the placement index, and files opened anywhere else.
+_index_opened: set[str] = set()
+_other_opened: set[str] = set()
 _waivers: dict[str, dict[str, Any]] = {}
 _local = threading.local()
 _lock = threading.RLock()
@@ -108,6 +111,15 @@ def _modeled_listing() -> str | None:
     return None
 
 
+def _in_index() -> bool:
+    frame = sys._getframe(1)
+    while frame is not None:
+        if MODELED_LISTINGS.get(frame.f_code.co_name) == "index":
+            return True
+        frame = frame.f_back
+    return False
+
+
 def _busy() -> bool:
     return getattr(_local, "busy", False)
 
@@ -125,9 +137,12 @@ def _hook(event: str, args: tuple) -> None:
         if event == "open":
             relative = _relative(args[0] if args else None)
             if relative:
+                index = _probing and _in_index()
                 with _lock:
                     _opened.add(relative)
                     _own_opened.add(relative)
+                    if _probing:
+                        (_index_opened if index else _other_opened).add(relative)
         elif _probing and event in {"os.scandir", "os.listdir"}:
             raw = args[0] if args else None
             if raw is None:
@@ -297,6 +312,8 @@ def _clear_segment() -> None:
         _listed.clear()
         _listed_modeled.clear()
         _unhooked.clear()
+        _index_opened.clear()
+        _other_opened.clear()
 
 
 def drain_segment(opened: frozenset[str] | set[str] = frozenset()) -> dict[str, Any]:
@@ -314,6 +331,9 @@ def drain_segment(opened: frozenset[str] | set[str] = frozenset()) -> dict[str, 
                 kind: sorted(paths) for kind, paths in sorted(_listed_modeled.items())
             },
             "unhooked": dict(sorted(_unhooked.items())),
+            # Files that only the placement index opened: a result key uses
+            # the index lookups for them, not their bytes.
+            "opened_index_only": sorted(_index_opened - _other_opened),
         }
     _clear_segment()
     return segment
@@ -330,6 +350,14 @@ def record_waiver(path: str, segment: dict[str, Any]) -> None:
             _waivers[path] = segment
             return
         # The same module audited twice in one run: keep both records.
+        # A file is index-only when no record opened it anywhere else.
+        index_only = set(earlier.get("opened_index_only", ())) | set(
+            segment.get("opened_index_only", ())
+        )
+        elsewhere = (
+            set(earlier["opened"]) - set(earlier.get("opened_index_only", ()))
+        ) | (set(segment["opened"]) - set(segment.get("opened_index_only", ())))
+        earlier["opened_index_only"] = sorted(index_only - elsewhere)
         for key in ("opened", "probed", "listed"):
             earlier[key] = sorted(set(earlier[key]) | set(segment[key]))
         for kind, paths in segment["listed_modeled"].items():

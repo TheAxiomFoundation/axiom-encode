@@ -387,6 +387,57 @@ Limits: the engine child process and the composer are not traced; their
 static read sets stay in force. A call that reaches `os.stat` through a
 reference bound before the hooks were installed is not recorded.
 
+### A stored result and its key (shadow only)
+
+A selection leaves out the waivers that a change cannot affect. A result
+store lets an incremental audit go one step further only with proof: it
+reuses an earlier green result of a waiver that the selection left out.
+The store can only add live audits; it never removes a selected waiver.
+
+`--write-result-store DIR` writes `metadata.json` and one
+`{path, key, result, trace}` record per waiver. It writes only when the
+audit ran in full, the audit is green, every waiver ran in its own traced
+worker, and the run is a permitted writer. The permitted writer is one
+constant, `RESULT_STORE_WRITER` in
+`src/axiom_encode/validation_waiver_result_store.py`: the event
+`GITHUB_EVENT_NAME` is `push` or `schedule` and the ref `GITHUB_REF` is
+`refs/heads/main`. A `pull_request` or `merge_group` run never writes,
+because code of the pull request can run in those jobs. The owner decides
+this constant before any workflow passes the option.
+
+`--read-result-store DIR` (with `--scope incremental`) reads the metadata
+first. A store whose metadata names another writer is not read, and every
+waiver is audited live. For each unselected waiver it computes the key now
+and reuses the stored result only when the keys are equal, the stored
+result is green, and the waiver has not expired today. The expiry is
+checked at use and never stored.
+
+`key(W)` is a sha256 over:
+
+1. the waiver path, its record kind and its ledger entry;
+2. the bytes, or "absent", of each file that W's validation opened, except
+   files that only the placement index opened;
+3. the state of each path that W's validation tested for existence, and the
+   entries of each directory that it listed, the sibling, child and section
+   scans included;
+4. the placement index lookups of W's executable rule pairs in W's search
+   roots, and the digests of modules in those roots whose rule pairs cannot
+   be established;
+5. for a composition, every YAML file of the checkout;
+6. the resolved verifier commit (never the string `main`) and the verifier
+   mode, and the engine, composer and artifact-engine commits;
+7. the corpus release name, its content sha256 and the trust-root digest;
+8. the checkout name;
+9. the exact `sys.version`, the verifier `uv.lock` sha256, the sha256 of the
+   installed distributions, the runner image and the rustc version;
+10. the audit flags that change outcomes.
+
+A missing input makes the key unavailable, and the waiver is audited live.
+Two parts of Git metadata stay out of the key: the object id of a detached
+`HEAD`, and the `extraheader` lines that a checkout step writes into
+`.git/config`. Validation reads these files, but no waiver outcome depends
+on them.
+
 ## Cost
 
 The selector runs inside each audit job on that job's own partition of the
