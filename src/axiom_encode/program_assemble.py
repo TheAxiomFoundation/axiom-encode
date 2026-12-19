@@ -63,7 +63,9 @@ passes only when all of these hold, and lists every reason otherwise:
   the apply-manifest trust root (``--apply-public-key`` or the signing
   broker's). Earlier manifests (v1 HMAC, jurisdiction-local) do not count;
 * the assembly has no refusal, and every transformation is a listed
-  exception: an ``alias`` or ``sum`` fill of the slot map with ``stated_by``.
+  exception: an ``alias`` or ``sum`` fill of the slot map with ``stated_by``;
+* no slot has two or more producers on its readers' entity (the walk leaves
+  such a slot unfilled; the slot map must name one with ``select``).
 
 ``--check-all`` runs ``--check`` for every ``<period>.slot-map.yaml`` under
 ``programs/`` (its ``program_file`` must be the sibling ``<period>.yaml``) and
@@ -1653,6 +1655,22 @@ def check_generated(
 
     for item in assembly.refusals:
         failures.append(f"refused {item.op} {item.slot}: {item.reason}")
+
+    # A slot that two or more pool modules define on its readers' entity is
+    # left unfilled by the walk (it cannot choose), so the output silently
+    # loses that value. The dry run reports it; the binding check refuses it
+    # until the slot map names one producer (`select`) or the other definer
+    # leaves the pool.
+    for entry in assembly.report.get("unfilled_slots", []):
+        producers = (
+            entry.get("ambiguous_producers") if isinstance(entry, Mapping) else None
+        )
+        if producers:
+            failures.append(
+                f"slot {entry.get('slot')} has more than one producer on its readers' "
+                f"entity ({', '.join(producers)}): it is unfilled; name one with a "
+                "select fill or remove the other definer"
+            )
 
     for target in input_modules(assembly, modules):
         module = modules.get(target)
