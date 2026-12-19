@@ -123,6 +123,10 @@ COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE = 64 * 1024
 # The first-line entry of a US manual section page that numeric recall refused.
 SECTION_ENTRY_FIXTURE = "local-us-ar-snap-manual-page-412-section-entry-20261217"
 SECTION_ENTRY_FIXTURE_ALLOWANCE = 64 * 1024
+UT_EARNED_CREDIT_FIXTURE = "local-ut-earned-income-credit-e551d1f4"
+UT_MILITARY_CREDIT_FIXTURE = "local-ut-military-retirement-a9ed18ac"
+UT_MILITARY_CREDIT_FIXTURE_ALLOWANCE = 64 * 1024
+UT_EARNED_CREDIT_FIXTURE_ALLOWANCE = 64 * 1024
 # The year after a year label with its own initialism, `Fiscal Year (FY) 2026`,
 # that numeric recall refused.
 YEAR_LABEL_FIXTURE = "local-usda-snap-fy2026-income-standards-year-label-20261217"
@@ -135,6 +139,8 @@ MAX_FIXTURE_BYTES = (
     + SCHEDULE_N_FIXTURE_ALLOWANCE
     + FLAT_ROMAN_FIXTURE_ALLOWANCE
     + USC_1396A_XX_FIXTURE_ALLOWANCE
+    + UT_MILITARY_CREDIT_FIXTURE_ALLOWANCE
+    + UT_EARNED_CREDIT_FIXTURE_ALLOWANCE
     + LEAF_ROMAN_FIXTURE_ALLOWANCE
     + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
     + SECTION_ENTRY_FIXTURE_ALLOWANCE
@@ -390,6 +396,18 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert LEAF_ROMAN_FIXTURE_ALLOWANCE == (
         (leaf_roman_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    ut_military_credit_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / UT_MILITARY_CREDIT_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < ut_military_credit_bytes <= UT_MILITARY_CREDIT_FIXTURE_ALLOWANCE
+    ut_earned_credit_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / UT_EARNED_CREDIT_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < ut_earned_credit_bytes <= UT_EARNED_CREDIT_FIXTURE_ALLOWANCE
     counterfactual_if_bytes = sum(
         path.stat().st_size
         for path in (FIXTURES / COUNTERFACTUAL_IF_FIXTURE).rglob("*")
@@ -425,6 +443,8 @@ def test_fixtures_carry_provenance_and_stay_small():
         - schedule_n_bytes
         - flat_roman_bytes
         - usc_1396a_xx_bytes
+        - ut_military_credit_bytes
+        - ut_earned_credit_bytes
         - leaf_roman_bytes
         - counterfactual_if_bytes
         - section_entry_bytes

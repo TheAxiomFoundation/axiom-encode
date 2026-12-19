@@ -1,0 +1,162 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us-ut/statute/59-10-1044
+    source_sha256: 0b95bd6bfc6c56c7dd178fb6405d0a33b9e6f1215d17d75b48e49170b85535eb
+  summary: |-
+    "Qualifying claimant" means a resident or nonresident individual who:
+    qualifies for and claims the federal earned income tax credit for the current taxable year; and
+    earns income in Utah that is reported on a W-2 form.
+    A qualifying claimant may not carry forward or carry back the amount of the earned income tax credit that exceeds the qualifying claimant's tax liability.
+  deferred_outputs:
+    - output: us-ut:statutes/59-10-1044/2#nonrefundable_earned_income_credit_allowed
+      reason: Cannot be computed until Section 59-10-1002.2 is encoded.
+inputs:
+  - name: qualifies_for_federal_earned_income_tax_credit
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: claims_federal_earned_income_tax_credit
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: earns_income_in_utah_reported_on_w2
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: federal_earned_income_tax_credit_entitled_on_federal_return
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Year
+  - name: total_utah_wages_reported_on_w2
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Year
+rules:
+  - name: earned_income_credit_federal_percentage
+    kind: parameter
+    dtype: Rate
+    period: Year
+    source: us-ut/statute/59-10-1044(2)(a)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: 20% of the amount of the federal earned income tax credit that the qualifying claimant was entitled to claim on a federal income tax return for the current taxable year;
+    versions:
+      - effective_from: '2023-05-03'
+        formula: |-
+          0.20
+  - name: qualifying_earned_income_credit_claimant
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Year
+    source: us-ut/statute/59-10-1044(1), (1)(a), (1)(b), (1)(b)(i), (1)(b)(ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: definition
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: 'As used in this section:'
+          - path: versions[0].formula
+            kind: definition
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: '"Federal earned income tax credit" means the federal earned income tax credit described in Section 32, Internal Revenue Code.'
+          - path: versions[0].formula
+            kind: definition
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: '"Qualifying claimant" means a resident or nonresident individual who:'
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: qualifies for and claims the federal earned income tax credit for the current taxable year; and
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: earns income in Utah that is reported on a W-2 form.
+    versions:
+      - effective_from: '2023-05-03'
+        formula: |-
+          qualifies_for_federal_earned_income_tax_credit
+          and claims_federal_earned_income_tax_credit
+          and earns_income_in_utah_reported_on_w2
+  - name: federal_percentage_earned_income_credit_amount
+    kind: derived
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Year
+    source: us-ut/statute/59-10-1044(2)(a)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: 20% of the amount of the federal earned income tax credit that the qualifying claimant was entitled to claim on a federal income tax return for the current taxable year;
+    versions:
+      - effective_from: '2023-05-03'
+        formula: |-
+          earned_income_credit_federal_percentage * federal_earned_income_tax_credit_entitled_on_federal_return
+  - name: tentative_earned_income_credit_amount
+    kind: derived
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Year
+    source: us-ut/statute/59-10-1044(2), (2)(a), (2)(b)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: 'Subject to Section 59-10-1002.2, a qualifying claimant may claim a nonrefundable earned income tax credit equal to the lesser of:'
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: 20% of the amount of the federal earned income tax credit that the qualifying claimant was entitled to claim on a federal income tax return for the current taxable year;
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: the total Utah wages reported on the qualifying claimant's W-2 form for the current taxable year.
+    versions:
+      - effective_from: '2023-05-03'
+        formula: |-
+          min(federal_percentage_earned_income_credit_amount, total_utah_wages_reported_on_w2)
+  - name: excess_earned_income_credit_carryforward_or_carryback_allowed
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Year
+    source: us-ut/statute/59-10-1044(3)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: exception
+            source:
+              corpus_citation_path: us-ut/statute/59-10-1044
+              excerpt: A qualifying claimant may not carry forward or carry back the amount of the earned income tax credit that exceeds the qualifying claimant's tax liability.
+    versions:
+      - effective_from: '2023-05-03'
+        formula: |-
+          false
