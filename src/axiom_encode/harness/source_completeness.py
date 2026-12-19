@@ -4017,6 +4017,7 @@ _US_FORM_AND_CONTACT_IDENTIFIER_NUMERIC_RECALL = re.compile(
     r"|\bP\.?\s*O\.?\s*Box\s+\d+\b"
     rf"|\b[A-Z]{{2}}\s+\d{{5}}{_US_ZIP_PLUS_FOUR_EXTENSION}"
     r"|\b(?:Schedule|Form)[ \t]+[A-Z]{1,3}-\d+[A-Z]*(?:-\d+[A-Z]*)*\b"
+    r"|\bW-2(?=[ \t]+[Ff]orms?\b)"
 )
 # A complete US postal address: house number, capitalized street name and
 # street suffix, an optional directional and suite/room, then `City, ST
@@ -4599,6 +4600,13 @@ def recognize_source_structure(
             _recognize_source_structure(
                 source_text,
                 sentence_markers=sentence_markers,
+                qualified_markers=(
+                    _qualified_parenthesized_legal_outline_markers(
+                        source_text, absolute_numeric_roots=True
+                    )
+                    if corpus_citation_path.startswith("us-ut/statute/")
+                    else None
+                ),
                 leaf_roman_items=leaf_paragraph_roman_items(
                     source_text, corpus_citation_path
                 ),
@@ -5256,6 +5264,8 @@ def _us_code_outline_listed_view(
 
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
+    *,
+    absolute_numeric_roots: bool = False,
 ) -> tuple[_OutlineMarker, ...]:
     """Resolve a proven all-parenthesized U.S. legal outline.
 
@@ -5327,6 +5337,20 @@ def _qualified_parenthesized_legal_outline_markers(
         ):
             continue
         marker_start = match.start("marker")
+        # Utah's XML export repeats the root in line-leading paths.
+        # A fully qualified (1)(b)(i) below (1)(b) restarts at root (1).
+        # Keep the normal sequential-root proof and single-label rules.
+        if (
+            absolute_numeric_roots
+            and marker_start not in inline_marker_starts
+            and len(raw_labels) >= 2
+            and active
+            and active[0][0] == 0
+            and raw_labels[0].isdigit()
+            and raw_labels[0] == active[0][1]
+            and re.fullmatch(r"[a-z]", raw_labels[1])
+        ):
+            active = []
         attached_parent_level: int | None = None
         for label_index, raw_label in enumerate(raw_labels):
             # The level function applies the roman rule only to an (i) that
