@@ -2088,6 +2088,16 @@ def check_all(
     pin = tool_pin_issue(root)
     if pin is not None:
         results[str(root)] = [pin]
+    # rglob does not enter a symlinked directory: refuse every symlink under
+    # programs/, so no generated file or slot map can hide behind one.
+    for folder, dirs, files in os.walk(base, followlinks=False):
+        for name in sorted([*dirs, *files]):
+            path = Path(folder) / name
+            if path.is_symlink():
+                label = path.relative_to(root).as_posix()
+                results[label] = [
+                    f"{label} is a symlink: refused under {PROGRAMS_ROOT}/"
+                ]
     if base_ref is not None:
         # A slot map is sticky: removing it would turn its generated file
         # into an unchecked hand-written one.

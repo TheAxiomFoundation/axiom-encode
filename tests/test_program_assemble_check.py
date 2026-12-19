@@ -658,3 +658,23 @@ def test_check_all_refuses_a_tool_pin_mismatch_without_slot_maps(tmp_path) -> No
     _pin(root, "0.0.1")
     results = pa.check_all(root, None)
     assert "tool pin mismatch" in results[str(root)][0]
+
+
+def test_check_all_refuses_a_symlinked_directory_under_programs(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
+    base = _git(root, "rev-parse", "HEAD")
+    hidden = root / "docs" / "hidden"
+    hidden.parent.mkdir()
+    (root / "programs/us-xx/snap").rename(hidden)
+    (root / "programs/us-xx/snap").symlink_to(hidden, target_is_directory=True)
+    path = hidden / "fy-2026.yaml"
+    path.write_text(path.read_text() + "# hand edit\n")
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    for ref in (None, base):
+        results = pa.check_all(root, verifier, ref)
+        assert "is a symlink" in results["programs/us-xx/snap"][0]
+    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    assert pa.run_programs(argv) == 1
