@@ -1358,6 +1358,122 @@ _NUMERIC_FINDING: Final = re.compile(
 )
 
 
+# The validator's finding for a proof import whose declared hash is not the
+# hash of the target module. The validator has no typed check for it; a test
+# pins this text against the validator's own output.
+_PROOF_IMPORT_HASH_FINDING: Final = re.compile(
+    r"Proof import hash mismatch: `(?P<rule>[^`]+)` proof atom (?P<atom>\d+) "
+    r"imports `(?P<target>[^`]+)` with `hash: (?P<declared>[^`]+)`, "
+    r"expected `(?P<expected>sha256:[0-9a-f]{64})`\."
+)
+_MASKED_TARGET_HASH: Final = "<target module hash>"
+CASCADE_REKEYED_REASON: Final = "cascade-rekeyed-stale-pin"
+
+
+def cascade_rekeyed_findings(
+    before: "Sequence[Mapping[str, object]]",
+    after: "Sequence[Mapping[str, object]]",
+    cascade_rewrites: "Sequence[Mapping[str, object]]",
+) -> list[Mapping[str, object]] | None:
+    """Return the base findings that the cascade only re-keyed, or ``None``.
+
+    A proof import that pins a target module at a hash that is already stale
+    on the base keeps that pin: the cascade rewrites only current pins. When
+    the migration changes the target module, the validator's finding for the
+    stale pin names the new hash of the target as the expected value. That is
+    the same finding with a new key. It is accepted only when all three hold:
+
+    1. the declared hash is unchanged: the finding text, with only the
+       expected hash masked, is byte-identical on both sides;
+    2. the expected hash moves exactly from the base hash to the replacement
+       hash of the one cascade pair that the migration's own receipt records
+       for the same target module (every rewrite of that module carries the
+       same pair);
+    3. with the expected hash masked, the base and after finding sets of the
+       module are the same multiset.
+
+    Anything else returns ``None``, and the caller refuses as before. The
+    result lists the base findings whose expected hash moved.
+    """
+
+    pairs: dict[str, set[tuple[object, object]]] = {}
+    for record in cascade_rewrites:
+        pairs.setdefault(str(record.get("target_path")), set()).add(
+            (record.get("base_target_hash"), record.get("replacement_hash"))
+        )
+
+    def keyed(findings):
+        groups: dict[tuple[str, str], list[tuple[str | None, str | None]]] = {}
+        for finding in findings:
+            message = str(finding.get("message"))
+            match = (
+                None
+                if finding.get("check")
+                else _PROOF_IMPORT_HASH_FINDING.fullmatch(message)
+            )
+            if match is None:
+                identity = finding_identity(finding)
+                groups.setdefault(identity, []).append((None, None))
+                continue
+            masked = (
+                message[: match.start("expected")]
+                + _MASKED_TARGET_HASH
+                + message[match.end("expected") :]
+            )
+            identity = finding_identity({**finding, "message": masked})
+            groups.setdefault(identity, []).append((match["target"], match["expected"]))
+        return groups
+
+    base_groups, after_groups = keyed(before), keyed(after)
+    if {key: len(value) for key, value in base_groups.items()} != {
+        key: len(value) for key, value in after_groups.items()
+    }:
+        return None
+    moved: set[tuple[str, str]] = set()
+    for key, base_items in base_groups.items():
+        after_items = after_groups[key]
+        if sorted(base_items, key=str) == sorted(after_items, key=str):
+            continue
+        target = base_items[0][0]
+        if target is None:
+            return None
+        reference = _parse_rulespec_target(target)
+        if reference is None:
+            return None
+        target_path = (Path(reference.prefix) / reference.relative_path).as_posix()
+        recorded = pairs.get(target_path, set())
+        if len(recorded) != 1:
+            return None
+        ((old, new),) = recorded
+        if not isinstance(old, str) or not isinstance(new, str) or old == new:
+            return None
+        if any(expected != old for _, expected in base_items) or any(
+            expected != new for _, expected in after_items
+        ):
+            return None
+        moved.add(key)
+    if not moved:
+        return None
+    result = []
+    for finding in before:
+        message = str(finding.get("message"))
+        match = (
+            None
+            if finding.get("check")
+            else _PROOF_IMPORT_HASH_FINDING.fullmatch(message)
+        )
+        if match is None:
+            continue
+        masked = (
+            message[: match.start("expected")]
+            + _MASKED_TARGET_HASH
+            + message[match.end("expected") :]
+        )
+        if finding_identity({**finding, "message": masked}) in moved:
+            result.append(finding)
+    return result
+
+
 def _has_evidence_atom_without_citation(content: bytes) -> bool:
     """Say whether a proof atom carries evidence text and cites no unit."""
 
@@ -1527,6 +1643,12 @@ def require_no_new_finding(
     unseen: every one is returned with its explanation, and the command
     prints the list.
 
+    One more case, only on a changed file that is no primary (owner decision
+    of 2026-12-18): a stale proof pin that the cascade keeps, whose finding
+    only names the target module's new hash (``cascade_rekeyed_findings``).
+    Its gained and gone findings are one finding with the reason
+    ``cascade-rekeyed-stale-pin``.
+
     No model, oracle or engine is called.
     """
 
@@ -1590,6 +1712,18 @@ def require_no_new_finding(
             ) from exc
         explained = [(record, explanation(path, record)) for record in removed]
         unexplained = [record for record, reason in explained if reason is None]
+        if (
+            (gained or unexplained)
+            and path not in primaries
+            and cascade_rekeyed_findings(
+                before, after, migration.receipt.get("cascade_rewrites") or ()
+            )
+            is not None
+        ):
+            # A stale pin of an importer that the cascade does not rewrite:
+            # the same findings, keyed by the target module's new hash.
+            explained = [(record, CASCADE_REKEYED_REASON) for record in removed]
+            gained, unexplained = [], []
         if gained or unexplained:
             changed = gained or unexplained
             raise RetiredSourceMetadataError(
