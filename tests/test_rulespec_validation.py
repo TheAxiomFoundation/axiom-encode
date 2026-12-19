@@ -56239,6 +56239,7 @@ def _counting_yaml_loads(monkeypatch) -> list[str]:
 
 
 def test_composition_owner_memoizes_parsed_facts_by_text(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
     policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
     second_rules = rules_file.with_name("second-composition.yaml")
     second_rules.write_text(rules_file.read_text())
@@ -56266,6 +56267,7 @@ def test_composition_owner_memoizes_parsed_facts_by_text(tmp_path, monkeypatch):
 
 
 def test_composition_owner_reparses_a_changed_program_spec(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
     policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
     second_rules = rules_file.with_name("second-composition.yaml")
     second_rules.write_text(rules_file.read_text())
@@ -56296,6 +56298,7 @@ def test_composition_owner_reparses_a_changed_program_spec(tmp_path, monkeypatch
 def test_composition_owner_refuses_symlink_swapped_in_between_resolves(
     tmp_path, monkeypatch, swap
 ):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
     policy_repo, rules_file, _program_spec, mid = _composition_chain_fixture(tmp_path)
     unrelated = policy_repo / "statutes/unrelated"
     unrelated.mkdir(parents=True)
@@ -56329,7 +56332,76 @@ def test_composition_owner_refuses_symlink_swapped_in_between_resolves(
         assert len(calls) == 2
 
 
+@pytest.mark.parametrize("restore_mtime", [False, True])
+def test_composition_owner_refuses_symlink_added_and_removed_during_discovery(
+    tmp_path, monkeypatch, restore_mtime
+):
+    # The deferral skips re-stamps between resolves, so a symlink that is
+    # present only between two resolves is never walked. The final re-check
+    # still sees the directory's changed stamp (ctime changes even when the
+    # mtime is put back) and refuses the discovery.
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, _program_spec, mid = _composition_chain_fixture(tmp_path)
+    unrelated = policy_repo / "statutes/unrelated"
+    unrelated.mkdir(parents=True)
+    before = unrelated.stat()
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(mid.read_text())
+    link = unrelated / "link.yaml"
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    original = validator_pipeline._resolve_rulespec_target_file
+    calls: list[object] = []
+
+    def resolve(*args, **kwargs):
+        result = original(*args, **kwargs)
+        calls.append(args[0])
+        if len(calls) == 1:
+            link.symlink_to(outside)
+        elif len(calls) == 2:
+            link.unlink()
+            if restore_mtime:
+                os.utime(unrelated, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return result
+
+    monkeypatch.setattr(validator_pipeline, "_resolve_rulespec_target_file", resolve)
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(
+            validator_pipeline.UnsafeRulespecContextPath,
+            match="changed during discovery",
+        ):
+            pipeline._owning_program_specs(rules_file)
+    assert len(calls) == 2
+    assert not link.is_symlink()
+    if restore_mtime:
+        assert unrelated.stat().st_mtime_ns == before.st_mtime_ns
+
+
+def test_deferred_symlink_audit_recheck_is_bound_to_its_cache(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo = _canonical_rulespec_content_root(tmp_path, "us")
+    checkout = policy_repo.parent
+    audit = validator_pipeline._reject_rulespec_checkout_symlinks
+    other = validator_pipeline._RuleSpecResolutionCache()
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        audit(checkout, label="checkout")
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(other):
+            audit(checkout, label="checkout")
+            (policy_repo / "link").symlink_to(tmp_path)
+            # The deferral belongs to another cache: this check runs in full.
+            with pytest.raises(
+                validator_pipeline.UnsafeRulespecContextPath,
+                match="contains a symlink",
+            ):
+                audit(checkout, label="checkout")
+    assert cache is not other
+
+
 def test_deferred_symlink_audit_rechecks_each_checkout_once(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
     policy_repo = _canonical_rulespec_content_root(tmp_path, "us")
     (policy_repo / "statutes/1").mkdir(parents=True)
     checkout = policy_repo.parent
@@ -56343,9 +56415,9 @@ def test_deferred_symlink_audit_rechecks_each_checkout_once(tmp_path, monkeypatc
 
     monkeypatch.setattr(validator_pipeline, "_path_mutation_stamp", counting)
     audit = validator_pipeline._reject_rulespec_checkout_symlinks
-    with validator_pipeline._rulespec_resolution_cache_scope():
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
         audit(checkout, label="checkout")  # walks and caches
-        with validator_pipeline._deferred_symlink_audit_recheck_scope():
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
             stamps.clear()
             audit(checkout, label="checkout")
             assert len(stamps) == directory_count  # first check: full re-stamp
@@ -56363,7 +56435,8 @@ def test_deferred_symlink_audit_rechecks_each_checkout_once(tmp_path, monkeypatc
         assert len(stamps) >= directory_count
 
 
-def test_composition_owner_caches_only_immutable_facts(tmp_path):
+def test_composition_owner_caches_only_immutable_facts(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
     policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
     twin = program_spec.with_name("twin.yaml")
     twin.write_text(program_spec.read_text())
@@ -56411,7 +56484,7 @@ def test_composition_owner_without_scan_cache_parses_every_time(tmp_path, monkey
         assert pipeline._owning_program_specs(second_rules) == (program_spec,)
         assert len(loads) == 7  # 4 + ProgramSpec, outer, mid again
         assert cache.ownership_text_facts == {}
-        with validator_pipeline._deferred_symlink_audit_recheck_scope():
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
             assert validator_pipeline._DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is None
 
 

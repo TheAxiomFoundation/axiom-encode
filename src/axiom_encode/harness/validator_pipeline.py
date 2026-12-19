@@ -37689,14 +37689,18 @@ def _symlink_audit_memo_scope() -> Iterator[None]:
         _SYMLINK_AUDIT_MEMO.reset(token)
 
 
-_DEFERRED_SYMLINK_AUDIT_RECHECKS: ContextVar[set[Path] | None] = ContextVar(
+_DEFERRED_SYMLINK_AUDIT_RECHECKS: ContextVar[
+    tuple[_RuleSpecResolutionCache, set[Path]] | None
+] = ContextVar(
     "axiom_rulespec_deferred_symlink_audit_rechecks",
     default=None,
 )
 
 
 @contextlib.contextmanager
-def _deferred_symlink_audit_recheck_scope() -> Iterator[None]:
+def _deferred_symlink_audit_recheck_scope(
+    cache: _RuleSpecResolutionCache,
+) -> Iterator[None]:
     """Re-stamp each audited checkout once, not once per call, in one discovery.
 
     A cached checkout audit is served again only after every directory it
@@ -37715,13 +37719,17 @@ def _deferred_symlink_audit_recheck_scope() -> Iterator[None]:
     directory during discovery (a symlink swapped in included) changes that
     directory's stamp, so the final re-check still raises
     ``UnsafeRulespecContextPath``; only the point where it raises moves to the
-    end. Off when ``AXIOM_ENCODE_SCAN_CACHE`` is off.
+    end. An entry added and removed again during discovery (a symlink that
+    came and went included) is refused as "changed during discovery". The
+    deferral is bound to ``cache``, the resolution cache whose audits the
+    owner re-checks: a check made through any other cache is never deferred.
+    Off when ``AXIOM_ENCODE_SCAN_CACHE`` is off.
     """
 
     if _DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is not None or not scan_cache_enabled():
         yield
         return
-    token = _DEFERRED_SYMLINK_AUDIT_RECHECKS.set(set())
+    token = _DEFERRED_SYMLINK_AUDIT_RECHECKS.set((cache, set()))
     try:
         yield
     finally:
@@ -37737,7 +37745,12 @@ def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
         return
     cache_key = Path(checkout).resolve()
     cached = cache.symlink_audits.get(cache_key) if cache is not None else None
-    deferred = _DEFERRED_SYMLINK_AUDIT_RECHECKS.get() if cache is not None else None
+    deferral = _DEFERRED_SYMLINK_AUDIT_RECHECKS.get()
+    deferred = (
+        deferral[1]
+        if deferral is not None and cache is not None and deferral[0] is cache
+        else None
+    )
     if cached is not None:
         if deferred is not None and cache_key in deferred:
             # Checked in full earlier in this deferral scope; the scope's
@@ -40381,9 +40394,13 @@ class ValidatorPipeline:
                 if key in facts_memo:
                     return facts_memo[key]
             try:
-                facts = derive(_safe_load_unique_keys(text))
+                payload = _safe_load_unique_keys(text)
             except (OSError, ValueError, yaml.YAMLError):
                 facts = _OWNERSHIP_TEXT_UNPARSEABLE
+            else:
+                # Outside the parse guard: an error in the derivation must
+                # not read as an unparseable file and drop an owner.
+                facts = derive(payload)
             if key is not None:
                 facts_memo[key] = facts
             return facts
@@ -40391,7 +40408,7 @@ class ValidatorPipeline:
         # Within discovery each audited checkout is re-stamped once, not on
         # every resolve; the full re-checks after this block still compare
         # every directory and file stamp first seen here.
-        with _deferred_symlink_audit_recheck_scope():
+        with _deferred_symlink_audit_recheck_scope(cache):
             capture_audits()
             requested_stamp = _path_mutation_stamp(rules_file)
             if requested_stamp is None or rules_file.is_symlink():
