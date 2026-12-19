@@ -46,6 +46,7 @@ import yaml
 from axiom_encode.harness.encodebench_encoder_track import LOCAL_UNSIGNED_EVIDENCE
 from axiom_encode.harness.encodebench_facts import (
     QUEUE_ATTEMPT_SCHEMA,
+    QUEUE_OUTCOME_CLASSES,
     eval_result_fact,
     queue_fact,
     queue_outcome_class,
@@ -85,6 +86,9 @@ SOURCE_GROUPS = (
 COMPARATORS = ("<", "<=", ">", ">=", "==", "min", "max")
 ORIGINS = ("run", "stored")
 SUBSTANTIVE_CLASSES = frozenset({"substantive", "mixed"})
+#: Key the CLI adds to each stored queue row: the results file it was read
+#: from (in memory only; the queue numbers attempts per run folder).
+RESULTS_FILE_KEY = "_results_file"
 #: Statuses that count as a correct non-pass on a control unit.
 CONTROL_REFUSAL_STATUSES = ("refused", "non_computational", "deferred_only")
 
@@ -1423,23 +1427,32 @@ def stored_outcomes(
     pins = reference.pins
     wanted = set(reference.citations)
     queue_rows = list(queue_rows)
-    # Per (run, citation): the attempt numbers whose rows are infra. The
-    # queue numbers a retry after an infra attempt as the next attempt, so a
-    # later attempt is still a first measurement when every earlier attempt
-    # of that run was infra.
+
+    # Per (run folder, citation): the attempt numbers whose rows are infra.
+    # The queue numbers attempts per run folder and a retry after an infra
+    # attempt gets the next number, so a later attempt is still a first
+    # measurement when every earlier attempt of that folder was infra. The
+    # folder is the results file the row was read from (``RESULTS_FILE_KEY``,
+    # set by the CLI), else the row's ``run_name``.
+    def folder(row: Mapping[str, Any]) -> tuple[str, str]:
+        name = row.get(RESULTS_FILE_KEY) or row.get("run_name") or ""
+        return (str(name), str(row.get("citation")))
+
     infra_attempts: dict[tuple[str, str], set[int]] = {}
     for row in queue_rows:
-        if queue_outcome_class(row) == "infra" and isinstance(row.get("attempt"), int):
-            key = (str(row.get("run_id") or ""), str(row.get("citation")))
-            infra_attempts.setdefault(key, set()).add(row["attempt"])
+        if (
+            row.get("schema") == QUEUE_ATTEMPT_SCHEMA
+            and row.get("citation") in wanted
+            and QUEUE_OUTCOME_CLASSES.get(str(row.get("outcome"))) == "infra"
+            and isinstance(row.get("attempt"), int)
+        ):
+            infra_attempts.setdefault(folder(row), set()).add(row["attempt"])
 
     def first_measurement(row: Mapping[str, Any]) -> bool:
         attempt = row.get("attempt")
         if not isinstance(attempt, int) or attempt < 1:
             return False
-        earlier = set(range(1, attempt))
-        key = (str(row.get("run_id") or ""), str(row.get("citation")))
-        return earlier <= infra_attempts.get(key, set())
+        return set(range(1, attempt)) <= infra_attempts.get(folder(row), set())
 
     first: dict[str, Mapping[str, Any]] = {}
     left_out: dict[str, int] = {}
@@ -1668,7 +1681,9 @@ def compare_rows(previous: Mapping[str, Any], row: Mapping[str, Any]) -> dict[st
 
 
 def _numbered(name: str, slug: str) -> bool:
-    """Whether a folder name is ``<slug>.<number>`` (an infra or aborted copy)."""
+    """Whether a folder name is ``<slug>.<number>`` (an infra or aborted copy).
+
+    Same rule as ``_numbered`` in ``scripts/encodebench_reference/run_reference.py``."""
     stem, dot, number = name.rpartition(".")
     return bool(dot) and stem == slug and number.isdigit()
 

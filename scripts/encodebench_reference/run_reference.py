@@ -331,7 +331,6 @@ def queue_processes() -> list[str]:
     never read as an idle queue.
     """
     own = os.getpid()
-    mine = _descendants(own)
     seen: dict[int, str] = {}
     for pattern in QUEUE_PATTERNS:
         try:
@@ -347,14 +346,17 @@ def queue_processes() -> list[str]:
             )
         for token in result.stdout.split():
             pid = int(token)
-            if pid == own or pid in mine or pid in seen:
+            if pid == own or pid in seen:
                 continue
             command = subprocess.run(
                 ["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True
             ).stdout.strip()
             if command and pattern in command and "run_reference.py" not in command:
                 seen[pid] = command
-    return [seen[pid] for pid in sorted(seen)]
+    # This run's own attempts, read after the matches so that an attempt
+    # started meanwhile is left out too.
+    mine = _descendants(own)
+    return [seen[pid] for pid in sorted(seen) if pid not in mine]
 
 
 def queue_check(args: argparse.Namespace) -> dict:
@@ -456,7 +458,8 @@ def rate_auth_signals(out: Path) -> list[str]:
 
 # Live attempt process groups of this run, for the stop handler.
 LIVE: dict[int, subprocess.Popen] = {}
-LIVE_LOCK = threading.Lock()
+# Reentrant: a second signal can run the handler inside the first one.
+LIVE_LOCK = threading.RLock()
 ABORT = threading.Event()
 
 
@@ -471,20 +474,28 @@ def _signal_group(pid: int, sig: int) -> None:
 
 def stop_live_attempts(signum: int | None = None, _frame=None) -> None:
     """Stop handler: no new attempts; SIGTERM now and SIGKILL in 10 s to the
-    groups of the running attempts (their leaders are not reaped before the
-    SIGKILL, so the group ids cannot be reused by then)."""
+    groups of the running attempts.
+
+    A group is signalled only while its leader is registered in ``LIVE``,
+    under ``LIVE_LOCK``; a worker removes the leader under the same lock
+    before it reaps it, so a group id is never signalled after it could be
+    reused.
+    """
     first = not ABORT.is_set()
     ABORT.set()
     with LIVE_LOCK:
         pids = list(LIVE)
-    for pid in pids:
-        _signal_group(pid, signal.SIGTERM if first else signal.SIGKILL)
+        for pid in pids:
+            _signal_group(pid, signal.SIGTERM if first else signal.SIGKILL)
     if first and pids:
         timer = threading.Timer(10.0, _kill_registered, args=(pids,))
         timer.daemon = True
         timer.start()
     if signum is not None:
-        print(f"signal {signum}: stopping running attempts", flush=True)
+        try:
+            print(f"signal {signum}: stopping running attempts", flush=True)
+        except (OSError, RuntimeError):
+            pass
 
 
 def _kill_registered(pids: list[int]) -> None:
@@ -492,6 +503,29 @@ def _kill_registered(pids: list[int]) -> None:
         for pid in pids:
             if pid in LIVE:
                 _signal_group(pid, signal.SIGKILL)
+
+
+def _exited_unreaped(pid: int, timeout: float) -> bool:
+    """Wait up to ``timeout`` s for ``pid`` to exit without reaping it (the
+    zombie keeps its pid and so its group id reserved)."""
+    end = time.time() + timeout
+    while True:
+        info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+        if info is not None and info.si_pid:
+            return True
+        left = end - time.time()
+        if left <= 0:
+            return False
+        time.sleep(min(0.2, left))
+
+
+def _finish_group(proc: subprocess.Popen) -> int:
+    """After the leader exited (unreaped): SIGKILL what is left of its group,
+    unregister it, then reap it."""
+    with LIVE_LOCK:
+        _signal_group(proc.pid, signal.SIGKILL)
+        LIVE.pop(proc.pid, None)
+    return proc.wait()
 
 
 def _move_aside(run_dir: Path, out: Path) -> None:
@@ -602,15 +636,15 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict | None:
         if cut:
             limit = max(1.0, args.deadline - time.time())
         try:
-            code = proc.wait(timeout=limit)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            # The sleep is deliberate: the leader stays unreaped until the
-            # SIGKILL, so its group id cannot be reused in between.
-            _signal_group(proc.pid, signal.SIGTERM)
-            time.sleep(10)
-            _signal_group(proc.pid, signal.SIGKILL)
-            code = proc.wait()
+            if not _exited_unreaped(proc.pid, limit):
+                timed_out = True
+                with LIVE_LOCK:
+                    _signal_group(proc.pid, signal.SIGTERM)
+                if not _exited_unreaped(proc.pid, 10.0):
+                    with LIVE_LOCK:
+                        _signal_group(proc.pid, signal.SIGKILL)
+                    _exited_unreaped(proc.pid, 60.0)
+            code = _finish_group(proc)
         finally:
             with LIVE_LOCK:
                 LIVE.pop(proc.pid, None)
@@ -664,7 +698,10 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict | None:
 
 
 def _numbered(name: str, slug: str) -> bool:
-    """Whether a folder name is ``<slug>.<number>`` (an infra or aborted copy)."""
+    """Whether a folder name is ``<slug>.<number>`` (an infra or aborted copy).
+
+    Same rule as ``encodebench_reference._numbered`` (this script runs
+    standalone under the runtime's Python, so it keeps its own copy)."""
     stem, dot, number = name.rpartition(".")
     return bool(dot) and stem == slug and number.isdigit()
 

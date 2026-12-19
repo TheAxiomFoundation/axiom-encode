@@ -45,6 +45,7 @@ from axiom_encode.harness.encodebench_local_ab import (
     site_run_record,
 )
 from axiom_encode.harness.encodebench_reference import (
+    RESULTS_FILE_KEY,
     append_ledger,
     build_run,
     check_manifest,
@@ -368,9 +369,12 @@ def cmd_reference(args: argparse.Namespace) -> int:
                 for line in handle:
                     if line.strip():
                         try:
-                            rows.append(json.loads(line))
+                            row = json.loads(line)
                         except json.JSONDecodeError:
                             continue
+                        if isinstance(row, dict):
+                            row[RESULTS_FILE_KEY] = str(Path(path).resolve())
+                            rows.append(row)
         outcomes, meta = stored_outcomes(
             rows,
             reference,

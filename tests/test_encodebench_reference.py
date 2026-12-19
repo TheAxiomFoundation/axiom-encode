@@ -471,6 +471,9 @@ def _queue_row(reference, citation, tmp_path, **over):
         "engine_ref": pins["rules_engine"]["commit"],
         "model": pins["runner"]["model"],
         "attempt": 1,
+        "run_name": "q1-batch",
+        "run_id": "enc-"
+        + hashlib.sha256(repr(sorted(over.items())).encode()).hexdigest()[:8],
         "feedback_source_attempt": None,
         "sibling_overlay": [],
         "target_exists_in_policy_repo": False,
@@ -512,6 +515,21 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
         # The queue numbers the retry after an infra attempt as attempt 2.
         _queue_row(reference, cits[6], tmp_path, attempt=2),
         _queue_row(reference, cits[7], tmp_path, candidate_sha256=None),
+        # A retry after a refusal is not a first measurement.
+        _queue_row(reference, cits[8], tmp_path, outcome="refused"),
+        _queue_row(reference, cits[8], tmp_path, attempt=2, run_id="enc-retry"),
+        # An infra attempt in another run folder does not admit attempt 2 here.
+        _queue_row(
+            reference,
+            cits[9],
+            tmp_path,
+            run_name="q0-other",
+            outcome="infra_error",
+            infra_kind="rate_limit",
+        ),
+        _queue_row(reference, cits[9], tmp_path, attempt=2, run_id="enc-x"),
+        # A row of an old schema with an unknown outcome is left out.
+        {"schema": "old/v0", "citation": cits[0], "outcome": "legacy_name"},
     ]
     outcomes, meta = stored_outcomes(
         rows, reference, encoder_version="0.2.2446", policy_tree_of=lambda _c: tree
@@ -525,13 +543,15 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
         assert by[c].gate_pass and by[c].audit_unmeasured and by[c].correct is None
         assert by[c].findings == []
     assert by[cits[5]].status == "refused" and not by[cits[5]].gate_pass
+    assert by[cits[8]].status == "refused"
+    assert by[cits[9]].status == "missing"
     # The earlier infra attempt is skipped; the measured retry counts.
     assert by[cits[6]].status == "ok" and by[cits[6]].gate_pass
     assert meta["left_out"] == {
         "pin:overlay": 1,
         "pin:corpus": 1,
-        "pin:attempt": 1,
-        "infra": 1,
+        "pin:attempt": 3,
+        "infra": 2,
     }
     none, _ = stored_outcomes(
         rows, reference, encoder_version="0.2.2446", policy_tree_of=lambda _c: "0" * 40
@@ -922,16 +942,8 @@ def test_runner_deadline_cuts_and_moves_the_attempt_aside(
     runner, tmp_path, monkeypatch
 ):
     import time
-    import types
 
     _sleeping_popen(monkeypatch)
-    monkeypatch.setattr(
-        runner,
-        "time",
-        types.SimpleNamespace(
-            time=time.time, strftime=time.strftime, sleep=lambda _s: None
-        ),
-    )
     args, frozen = _attempt_args(runner, tmp_path, time.time() + 1.5)
     citation = runner.units(runner.load_pins())[0]
     started = time.time()
