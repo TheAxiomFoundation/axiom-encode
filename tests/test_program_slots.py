@@ -552,3 +552,16 @@ def test_a_slot_two_scoped_modules_define_is_not_offered_to_either(tmp_path):
     for block in ("block-1", "block-2"):
         unit = Path("us-xx") / STATE_DIR / f"{block}.yaml"
         assert ps.slots_for_prompt(root, unit, text) == (), block
+
+
+def test_a_name_one_matching_program_defines_is_closed_in_all(tmp_path):
+    root = _checkout(tmp_path)
+    spec = yaml.safe_load((root / "programs/us-xx/snap/fy-2026.yaml").read_text())
+    spec["program"] = "us-xx/tanf"
+    spec["transformations"] = [
+        {"pattern": "sum", "name": "snap_total_medical_expenses", "terms": ["a"]}
+    ]
+    _write(root / "programs/us-xx/tanf/fy-2026.yaml", spec)
+    unit = Path("us-xx") / STATE_DIR / "block-2.yaml"
+    text = "Total medical expenses of the household are the allowable costs."
+    assert ps.slots_for_prompt(root, unit, text) == ()

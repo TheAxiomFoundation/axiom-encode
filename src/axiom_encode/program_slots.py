@@ -650,21 +650,28 @@ def slots_for_prompt(
         return ()
     root, target_rel = located
     target = _module_target(target_rel)
-    chosen: list[tuple[str, Slot]] = []
-    seen: set[str] = set()
+    entries: list[tuple[str, ProgramSlots]] = []
     for program in programs_for_target(root, target_rel):
         try:
-            entry = program_slots(root, program)
+            entries.append((program, program_slots(root, program)))
         except Exception:  # noqa: BLE001 - advice only
             continue
-        # A slot that another state scope module or the program file already
-        # defines is filled; a second rule of that name would clash in the
-        # program.
+    # A name that another state scope module or a program file of any
+    # matching program already defines is filled; a second rule of that name
+    # would clash in that program.
+    taken = {
+        name
+        for _, entry in entries
+        for name, owners in entry.state_defined.items()
+        if not owners <= {target}
+    }
+    chosen: list[tuple[str, Slot]] = []
+    seen: set[str] = set()
+    for program, entry in entries:
         open_slots = [
             slot
             for slot in entry.slot_list.slots
-            if entry.state_defined.get(slot.name, frozenset()) <= {target}
-            and slot.name not in seen
+            if slot.name not in taken and slot.name not in seen
         ]
         for slot in select_slots(open_slots, source_text):
             seen.add(slot.name)
