@@ -89,11 +89,9 @@ def test_one_signing_job_sleeps_at_most_140_of_its_240_minutes():
     assert worst == 8400.0 == 140 * 60
     # The preflight's re-reads of a run object that is not yet complete sleep
     # inside the same 900 seconds of that process (``_short_sleep_seconds``).
-    admission._reset_waits.run_rereads, kept = 3, admission._reset_waits.run_rereads
-    try:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(admission._reset_waits, "run_rereads", 3)
         assert admission._short_sleep_seconds() == admission._reset_waits.waited + 17.0
-    finally:
-        admission._reset_waits.run_rereads = kept
     workflow = _workflow_text()
     encode = workflow.split("\n  encode:\n", 1)[1]
     (limit_minutes,) = re.findall(r"(?m)^    timeout-minutes: (\d+)$", encode)

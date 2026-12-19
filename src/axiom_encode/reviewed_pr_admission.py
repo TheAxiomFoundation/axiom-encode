@@ -1921,9 +1921,13 @@ def _live_signing_run(
         if wait is None:
             raise AdmissionError(
                 "admission is not bound to the live central main signing run: "
-                f"{details} (run object read {reads} time{'s' if reads != 1 else ''} "
-                f"in this pass; re-reads used in this process: "
-                f"{_reset_waits.run_rereads} of {_RUN_REREAD_MAX_READS})"
+                f"{details} (run object read {reads} time{'s' if reads != 1 else ''}"
+                + (
+                    f" in this pass; re-reads used in this process: "
+                    f"{_reset_waits.run_rereads} of {_RUN_REREAD_MAX_READS})"
+                    if reread_stale_run is True
+                    else ")"
+                )
             )
         print(
             "GitHub admission: the run object is not complete or not yet in "

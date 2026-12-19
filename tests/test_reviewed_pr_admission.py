@@ -2595,7 +2595,7 @@ def test_the_refusal_names_each_failed_field_with_expected_and_observed(api):
         "triggering_actor.login expected 'PavelMakarchuk', observed 'someone-else'"
         in message
     )
-    assert "(run object read 1 time in this pass" in message
+    assert message.endswith("(run object read 1 time)")
     for passing in ("id ", "event ", "path ", "head_sha "):
         assert passing not in message.split(": ", 1)[1]
 
@@ -2705,7 +2705,9 @@ def test_the_bound_is_per_process(api, preflight):
 
 def test_only_the_preflight_reads_a_stale_run_object_again(api, preflight):
     fetch, log = _run_reads(api, [_with(api[RUN], status="queued"), api[RUN]])
-    with pytest.raises(AdmissionError, match="observed 'queued'"):
+    with pytest.raises(
+        AdmissionError, match=r"observed 'queued' \(run object read 1 time\)$"
+    ):
         verify_reviewed_pr(SELECTOR, fetch=fetch)
     assert log == [RUN] and preflight == []
 
