@@ -36306,7 +36306,10 @@ def _applied_manifest_exact_schema_issues(
             for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
         )
         issues.extend(
-            f"{manifest_label} {problem}"
+            ValidationIssue(
+                f"{manifest_label} {problem}",
+                check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+            )
             for problem in _replacement_review_shape_problems(payload)
         )
     admitted_fields = frozenset().union(*variants)
