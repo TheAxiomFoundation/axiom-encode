@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 
 from axiom_encode.harness.cfr_paragraph_unit_branches import (
+    _own_text,
     cfr_paragraph_unit_branch_text,
 )
 from axiom_encode.harness.source_completeness import (
@@ -103,6 +104,7 @@ def test_branch_own_text(source, citation_path, path, expected):
         ("statute unit", NESTED, "us/statute/7/999/11/b", ("2",)),
         ("state regulation", NESTED, "us-tn/regulation/7/999/11/b", ("2",)),
         ("regulation of another country", NESTED, "uk/regulation/7/999/11/b", ("2",)),
+        ("a path with a prefix", NESTED, "xus/regulation/7/999/11/b", ("2",)),
         ("empty path", NESTED, SECTION_LETTER, ()),
         ("branch that does not exist", INLINE_ROMAN, LEAF, ("iv",)),
         ("path label of the wrong level", NESTED, SECTION_LETTER, ("ii",)),
@@ -184,6 +186,61 @@ def test_branch_own_text(source, citation_path, path, expected):
             ("iii",),
         ),
         (
+            "a wrapped cross-reference after a colon",
+            "(1) Income includes: (i) All wages.\n\n(ii) The amount stated in:\n\n"
+            "(iii) above, plus the amounts under § 999.11(a).\n",
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a curly measurement mark inside a quotation",
+            "(1) Income: (i) Wages.\n\n(ii) The State agency shall post this notice: "
+            "\u201cBoards of 12\u201d width are counted.\n\n"
+            "(iii) Amounts under § 999.11(a) are excluded.\u201d\n",
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a straight quotation mark",
+            INLINE_ROMAN.replace(
+                "Training allowances.", 'The "allowance" under § 999.11(a).'
+            ),
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a table row",
+            INLINE_ROMAN.strip() + "\n\n(iv) Size | Amount under § 999.11(a).\n",
+            LEAF,
+            ("iv",),
+        ),
+        (
+            "a parenthetical heading glued to run-in labels",
+            "(a) Required reports (annual)(1)(i)(A) Income under § 999.11(a).\n\n"
+            "(1) Wages.\n\n(2) Benefits.\n",
+            "us/regulation/7/999/1/a",
+            ("1",),
+        ),
+        (
+            "a run-in that starts at the third child",
+            "(a) Requirements. (3)(i)(A) Upper paragraph.\n\n"
+            "(1) First italic paragraph under § 999.11(a).\n\n(2) Second.\n",
+            "us/regulation/7/999/1/a",
+            ("1",),
+        ),
+        (
+            "a run that starts at its second label",
+            "(1) Income.\n\n(ii) wages under § 999.11(a).\n\n(iii) tips.\n",
+            LEAF,
+            ("ii",),
+        ),
+        (
+            "a reading that needs an omitted paragraph",
+            "(1) Income.\n\n(i) wages.\n\n(ii) tips.\n\n(1) Amounts under § 999.11(a).\n",
+            LEAF,
+            ("ii", "a", "1"),
+        ),
+        (
             "a repeated label",
             "(1) Income includes: (i) wages; (ii) tips.\n\n"
             "(ii) Gifts, as determined under § 999.11(a).\n",
@@ -194,6 +251,19 @@ def test_branch_own_text(source, citation_path, path, expected):
 )
 def test_known_bad_inputs_read_nothing(label, source, citation_path, path):
     assert cfr_paragraph_unit_branch_text(source, citation_path, path) == "", label
+
+
+@pytest.mark.parametrize(
+    "line_break",
+    ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"],
+)
+def test_a_line_break_other_than_a_newline_reads_nothing(line_break):
+    source = INLINE_ROMAN.replace(
+        "(iii) Training allowances.",
+        "(iii) Training allowances" + line_break + "The amounts under § 999.11(a).",
+    )
+    assert cfr_paragraph_unit_branch_text(source, LEAF, ("iii",)) == ""
+    assert cfr_paragraph_unit_branch_text(INLINE_ROMAN, LEAF, ("iii",))
 
 
 # -- deferral binding ---------------------------------------------------------
@@ -363,7 +433,7 @@ def test_unread_branch_note_stays_for_a_branch_that_does_not_exist():
 def test_a_child_the_slicer_refuses_leaves_the_branch_without_text(monkeypatch):
     from axiom_encode.harness import cfr_paragraph_unit_branches as module
 
-    cfr_paragraph_unit_branch_text.cache_clear()
+    _own_text.cache_clear()
     real_slice = module._slice
 
     def refuse_children(text, path):
@@ -379,7 +449,7 @@ def test_a_child_the_slicer_refuses_leaves_the_branch_without_text(monkeypatch):
             NESTED, SECTION_LETTER, ("2", "ii")
         ).startswith("(ii) Income taxes")
     finally:
-        cfr_paragraph_unit_branch_text.cache_clear()
+        _own_text.cache_clear()
 
 
 def test_a_branch_text_that_occurs_twice_binds_to_nothing(monkeypatch):
