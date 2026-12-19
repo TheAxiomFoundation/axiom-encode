@@ -77,7 +77,6 @@ module:
     corpus_citation_path: {source}
 rules:
   - name: {name}_rate
-    output: nz:statutes/example/{name}#{name}_rate
     metadata:
       proof:
         atoms:

@@ -1,0 +1,1 @@
+Give Codex the long wall and idle limits (1800 s / 900 s) from 4,000 source characters instead of 40,000: Codex emits no event while it writes its final answer, and the answer for a 4,000-character source takes about the 300 s idle limit. A Codex timeout error now names the limit that fired, the last event and its age.

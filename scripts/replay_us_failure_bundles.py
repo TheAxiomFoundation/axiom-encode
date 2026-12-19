@@ -290,6 +290,21 @@ def _import_items(content: str) -> list[str]:
     return _extract_import_items_from_content(content)
 
 
+def _typed_import_items(content: str) -> list[str]:
+    """Import items as ``_complete_source_unit_import_bindings`` reads them.
+
+    Only the string items written in place under the one top-level
+    ``imports`` key earn typed credit; text that looks like an imports block
+    in a block scalar or under ``module:`` does not.
+    """
+
+    from axiom_encode.harness.validator_pipeline import (
+        _strict_top_level_import_strings,
+    )
+
+    return _strict_top_level_import_strings(content)
+
+
 def _deferral_targets(content: str) -> list[str]:
     """``blocked_by`` targets, parsed the way the CI validator parses them."""
 
@@ -356,7 +371,10 @@ def _lacks_policy_prefix(target: str, policy_prefix: str | None) -> bool:
 def referenced_context_keys(content: str, policy_prefix: str | None) -> list[str]:
     """Context modules a candidate needs: its imports and deferral providers."""
 
-    targets = [item.rpartition("#")[0] for item in _import_items(content)]
+    # Context collection stays wide: the line reader for text the other CI
+    # checks still read, plus the typed reader for flow and quoted forms.
+    items = [*_import_items(content), *_typed_import_items(content)]
+    targets = [item.rpartition("#")[0] for item in items]
     targets.extend(_deferral_targets(content))
     keys = [_context_key(target, policy_prefix) for target in targets if target]
     return sorted({key for key in keys if key is not None})
@@ -373,10 +391,9 @@ def import_symbol_contents(case: ReplayCase) -> tuple[list[tuple[str, str]], lis
     bindings: list[tuple[str, str]] = []
     unresolved: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for item in _import_items(case.candidate):
+    for item in _typed_import_items(case.candidate):
         target, separator, symbol = item.rpartition("#")
-        symbol = symbol.strip()
-        if not separator or not symbol:
+        if not separator or not symbol or any(char.isspace() for char in item):
             continue
         if _lacks_policy_prefix(target, case.policy_prefix):
             unresolved.append(item)
@@ -797,8 +814,18 @@ def discover_bundle_modules(path: Path) -> list[BundleModule]:
     return found
 
 
-def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | None]:
-    """Map ``prefix:path`` keys to workspace-relative context files."""
+def _bundle_context_map(
+    module: BundleModule,
+) -> tuple[dict[str, tuple[str, str]], str | None]:
+    """Map ``prefix:path`` keys to ``(bundle path, fixture path)`` pairs.
+
+    Visible context files come first. A file that the context budget withheld
+    from the prompt (replaced by an interface view, or dropped) is read from
+    the bundle's ``withheld-context`` copy, so replay sees the same providers
+    as production validation. A bundle that records a withheld file without
+    its real bytes is refused: a replay without the provider would report
+    findings that production validation does not have.
+    """
 
     root = module.bundle_root
     manifest_path = f"{module.workspace}/context-manifest.json"
@@ -813,7 +840,7 @@ def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | Non
     context_files = manifest.get("context_files", [])
     if not isinstance(context_files, list):
         raise ValueError("context-manifest.json context_files is not a list")
-    mapping: dict[str, str] = {}
+    mapping: dict[str, tuple[str, str]] = {}
     for item in context_files:
         if not isinstance(item, dict):
             continue
@@ -827,7 +854,47 @@ def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | Non
             continue
         key = _context_key(import_path, policy_prefix)
         if key is not None:
-            mapping.setdefault(key, f"{module.workspace}/{workspace_path}")
+            mapping.setdefault(
+                key, (f"{module.workspace}/{workspace_path}", workspace_path)
+            )
+    budget = manifest.get("context_budget")
+    if budget is None:
+        return mapping, policy_prefix
+    if not isinstance(budget, dict):
+        raise ValueError("context-manifest.json context_budget is not an object")
+    withheld = budget.get("withheld", [])
+    if not isinstance(withheld, list) or not all(
+        isinstance(record, dict) for record in withheld
+    ):
+        raise ValueError(
+            "context-manifest.json context_budget.withheld is not a list of objects"
+        )
+    withheld_root = PurePosixPath(module.workspace).parent / "withheld-context"
+    for record in withheld:
+        import_path = record.get("import_path")
+        workspace_path = record.get("workspace_path")
+        if not isinstance(import_path, str) or not isinstance(workspace_path, str):
+            continue
+        if not workspace_path.startswith("context/") or not workspace_path.endswith(
+            ".yaml"
+        ):
+            continue
+        key = _context_key(import_path, policy_prefix)
+        if key is None or key in mapping:
+            continue
+        relative = PurePosixPath(workspace_path)
+        bundle_path = withheld_root / relative
+        target = root.joinpath(*bundle_path.parts)
+        if (
+            any(part in {"", ".", ".."} for part in relative.parts)
+            or target.is_symlink()
+            or not target.is_file()
+        ):
+            raise ValueError(
+                "bundle lacks the real bytes of a withheld context file "
+                f"({workspace_path}); refusing a replay without its provider"
+            )
+        mapping[key] = (str(bundle_path), workspace_path)
     return mapping, policy_prefix
 
 
@@ -844,11 +911,12 @@ def _bundle_context_bytes(
     mapping, policy_prefix = _bundle_context_map(module)
     found: dict[str, tuple[str, bytes]] = {}
     for key in referenced_context_keys(candidate, policy_prefix):
-        relative = mapping.get(key)
-        if relative is not None:
+        entry = mapping.get(key)
+        if entry is not None:
+            bundle_path, fixture_path = entry
             found[key] = (
-                relative[len(module.workspace) + 1 :],
-                _read_inside(module.bundle_root, relative),
+                fixture_path,
+                _read_inside(module.bundle_root, bundle_path),
             )
             continue
         if rulespec_root is None:

@@ -26,12 +26,12 @@ The static passes below make that outcome reachable and durable:
   removes any ``Modules`` entry, in any case, in the prefix root or a library
   directory, and any ``lib`` or ``lib64`` entry inside a library directory:
   some builds take the prefix root as the interpreter's directory, where
-  ``Modules/Setup.local`` marks a build tree, and CPython 3.14.0 starts its
-  prefix search in ``lib/``. The provisioned interpreter's own directory then
-  keeps only regular files, none named ``Modules``: a directory beside the
-  interpreter (``bin/lib``, ``bin/Lib``) or a ``bin/Modules`` directory moves the
-  stdlib that path configuration finds, and an interpreter at the prefix root
-  is refused. Neither the launcher's ``-I`` (site-enabled) start nor the
+  ``Modules/Setup.local`` marks a build tree. The CPython 3.14.0 macOS build
+  used for the #2370 checks starts its prefix search in ``lib/``. The
+  provisioned interpreter's own directory then keeps only regular files,
+  none named ``Modules``. This also covers builds that search beside the
+  interpreter, and an interpreter at the prefix root is refused.
+  Neither the launcher's ``-I`` (site-enabled) start nor the
   supervisor's ``-I -S`` start therefore meets any of these forms, and the
   supervisor refuses them again in the finished tree (in ``lib/`` and
   ``lib64/`` for the zip slot).
@@ -260,11 +260,11 @@ def _purge_path_configuration_markers(runtime: Path) -> None:
 
     Path configuration takes ``<directory>/Modules/Setup.local`` as the mark of
     a build tree in the directory it treats as the interpreter's, and then
-    moves sys.prefix to the build's configured prefix. macOS
-    builds that derive that directory from libpython's location (CPython
-    3.13.13 and 3.14.4, for example) take the prefix root, and some builds
-    (3.14.0) start their prefix search in libpython's own directory, where a
-    nested ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
+    moves sys.prefix to the build's configured prefix. macOS builds that
+    derive that directory from libpython's location can take the prefix root.
+    The CPython 3.14.0 macOS build used for the #2370 checks starts its
+    prefix search in libpython's own directory, where a nested
+    ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
     sys.prefix to ``lib/``. Remove every ``Modules`` entry, in any case, from
     the prefix root and from each library directory, and every ``lib`` or
     ``lib64`` entry from each library directory. The real ``Setup.local``
@@ -318,13 +318,11 @@ def _purge_startup_carriers(root: Path) -> None:
 def _purge_interpreter_directory(runtime: Path, interpreter: Path) -> None:
     """Keep only regular files, none named ``Modules``, beside the interpreter.
 
-    On Linux and on some macOS builds (CPython 3.13.9 and 3.14.0, for example),
-    path configuration searches for the stdlib landmark starting at the
-    interpreter's own directory, so a ``bin/lib/python3.X`` tree moves
-    sys.prefix to bin/, and it takes ``bin/Modules/Setup.local`` as the mark of
-    a build tree. Both act under ``-I -S``. A POSIX install keeps only
-    executables and scripts in bin/, and the supervisor refuses any other
-    entry there. An interpreter at the prefix root has lib/ beside it, so
+    Builds that search from ``bin/`` can use a ``bin/lib/python3.X`` tree to
+    set sys.prefix or read ``bin/Modules/Setup.local`` as a build-tree marker
+    under ``-I -S``. The supervisor refuses the marker in every directory
+    the search could read, on every platform, whichever directory a build
+    starts from. An interpreter at the prefix root has lib/ beside it, so
     refuse that layout rather than purge the runtime's own directories.
     ``Modules`` matches in any case, under ``str.casefold``.
     """
@@ -613,6 +611,34 @@ def _resolve_trusted_git(raw_git: Path) -> Path:
     return resolved
 
 
+# The global options of every Git read of the guard's corpus attestation
+# carry (cli._CARRY_GIT_CONFIG). The wrapper accepts exactly this prefix, all
+# constants, for the carry's own reads. The wrapper's own options already
+# turn off fsmonitor, hooks and attribute files; the stat settings, the
+# submodule and untracked-file settings are not among them, and the carry's
+# status and index reads need them, so the prefix is not redundant.
+_CARRY_GIT_CONFIG = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.checkStat=default",
+    "-c",
+    "core.trustctime=true",
+    "-c",
+    "core.ignoreStat=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+
+
 def _install_trusted_git_wrapper(
     tool_directory: Path, interpreter: Path, trusted_git: Path
 ) -> Path:
@@ -797,13 +823,28 @@ def snapshot_clone(options):
         "    if len(args) < 3:\n"
         "        refuse('trusted git wrapper requires a command after -C')\n"
         "    cursor = 2\n"
+        "# The guard's corpus attestation carry reads with settings of its own:\n"
+        "# exactly these global options, all constants, and nothing after them\n"
+        "# but a command. Only that prefix is accepted, and only with the\n"
+        "# carry's own read shapes (carry_options below).\n"
+        f"CARRY_CONFIG = {list(_CARRY_GIT_CONFIG)!r}\n"
+        "carry = False\n"
+        "if cursor == 2 and args[2:2 + len(CARRY_CONFIG)] == CARRY_CONFIG:\n"
+        "    carry = True\n"
+        "    cursor += len(CARRY_CONFIG)\n"
+        "carry_commands = {\n"
+        "    'cat-file', 'config', 'diff-tree', 'ls-files', 'ls-tree',\n"
+        "    'rev-parse', 'status',\n"
+        "}\n"
         "allowed = {\n"
         "    'add', 'cat-file', 'diff', 'for-each-ref', 'grep', 'log',\n"
         "    'ls-files', 'ls-tree', 'merge-base',\n"
         "    'remote', 'rev-list', 'rev-parse', 'show', 'show-ref', 'status',\n"
         "    'symbolic-ref', 'clone',\n"
         "}\n"
-        "if cursor >= len(args) or args[cursor] not in allowed:\n"
+        "if cursor >= len(args) or args[cursor] not in (\n"
+        "    carry_commands if carry else allowed\n"
+        "):\n"
         "    selected = args[cursor] if cursor < len(args) else '<missing>'\n"
         "    refuse(f'trusted git wrapper refused command: {selected}')\n"
         "command = args[cursor]\n"
@@ -823,7 +864,54 @@ def snapshot_clone(options):
         "        and not any(character in value for character in '*?[\\\\')\n"
         "        and all(part not in {'', '.', '..'} for part in value.split('/'))\n"
         "    )\n"
+        "def carry_options():\n"
+        "    full = r'[0-9a-f]{40}'\n"
+        "    if command == 'ls-tree':\n"
+        "        if len(options) == 6:\n"
+        "            return (\n"
+        "                options[:3] == ['-z', '-l', '--full-tree']\n"
+        "                and re.fullmatch(full, options[3]) is not None\n"
+        "                and options[4] == '--'\n"
+        "                and safe_path(options[5])\n"
+        "            )\n"
+        "        return (\n"
+        "            len(options) == 5\n"
+        "            and options[:2] == ['-z', '--full-tree']\n"
+        "            and re.fullmatch(full, options[2]) is not None\n"
+        "            and options[3] == '--'\n"
+        "            and options[4].endswith('/')\n"
+        "            and safe_path(options[4][:-1])\n"
+        "        )\n"
+        "    if command == 'cat-file':\n"
+        "        return (\n"
+        "            len(options) == 2\n"
+        "            and options[0] == 'blob'\n"
+        "            and re.fullmatch(full, options[1]) is not None\n"
+        "        )\n"
+        "    if command == 'diff-tree':\n"
+        "        return (\n"
+        "            len(options) == 8\n"
+        "            and options[:6] == [\n"
+        "                '-r', '-z', '--raw', '--no-renames', '--no-ext-diff',\n"
+        "                '--ignore-submodules=none',\n"
+        "            ]\n"
+        "            and all(re.fullmatch(full, value) is not None for value in options[6:])\n"
+        "        )\n"
+        "    if command == 'status':\n"
+        "        return options == [\n"
+        "            '--porcelain=v1', '-z', '--ignore-submodules=none',\n"
+        "            '--untracked-files=all',\n"
+        "        ]\n"
+        "    if command == 'ls-files':\n"
+        "        return options in (['-v', '-z'], ['--others', '-z', '--', '.'])\n"
+        "    if command == 'config':\n"
+        "        return options == ['--bool', '--default', 'false', 'core.sparseCheckout']\n"
+        "    if command == 'rev-parse':\n"
+        "        return options in (['--show-toplevel'], ['--verify', 'HEAD^{commit}'])\n"
+        "    return False\n"
         "def allowed_options():\n"
+        "    if carry:\n"
+        "        return carry_options()\n"
         "    if command == 'add':\n"
         "        repository = args[1] if args[:1] == ['-C'] else ''\n"
         "        return (\n"
@@ -1656,18 +1744,22 @@ def _require_snapshot_version_bump(
             "refusing to provision: no committed encoder version bump is reachable "
             f"from {commit[:12]} (check the encoder out with full history)"
         )
-    changed = _hardened_git_text(
-        trusted_git,
-        git_dir,
-        home,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--diff-filter=ACDMRT",
-        "-z",
-        version_commit,
-        commit,
-    ).split("\0")
+    changed = (
+        _hardened_git(
+            trusted_git,
+            git_dir,
+            home,
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=ACDMRT",
+            "-z",
+            version_commit,
+            commit,
+        )
+        .decode("utf-8")
+        .split("\0")
+    )
     # Deletions and both sides of a move count, and -z keeps non-ASCII names
     # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
     unversioned = sorted(
@@ -1898,10 +1990,10 @@ def _main_history_unversioned(
     """The two first-parent rules of version_provenance.main_history_changes
     (axiom-encode#2051 review), on the root-owned history.
 
-    A head below a version main already declared (or with a version that is
-    not numeric) needs a bump of the version files; so do encoder changes
-    after main first reached the head's version at another commit than the
-    bump found by the latest-bump rule.
+    If main declared a numeric version on its first-parent line, a nonnumeric
+    head or a head below the highest numeric declaration needs a bump of the
+    version files. Encoder changes after main first reached the head's version
+    at a different commit from the latest bump also need a bump.
     """
     history = _first_parent_pyproject_versions(trusted_git, git_dir, home, commit)
     current = _encoder_versions_at_ref(trusted_git, git_dir, home, commit).get(
@@ -1927,18 +2019,22 @@ def _main_history_unversioned(
             arrival = each
             break
     if arrival is not None and arrival != version_commit:
-        changed = _hardened_git_text(
-            trusted_git,
-            git_dir,
-            home,
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=ACDMRT",
-            "-z",
-            arrival,
-            commit,
-        ).split("\0")
+        changed = (
+            _hardened_git(
+                trusted_git,
+                git_dir,
+                home,
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=ACDMRT",
+                "-z",
+                arrival,
+                commit,
+            )
+            .decode("utf-8")
+            .split("\0")
+        )
         unversioned.update(
             path for path in changed if path and _is_encoder_versioned_path(path)
         )
@@ -2186,6 +2282,122 @@ def _overlay_encoder_package(runtime: Path, package: Path) -> Path:
     return target
 
 
+PROGRAM_RULES_ENGINE_DIRECTORY = "program-rules-engine"
+PROGRAM_RULES_ENGINE_BINARY = "axiom-rules-engine"
+_ENGINE_BINDING_RECEIPT_SUFFIX = ".provenance.json"
+_MAX_PROGRAM_ENGINE_BYTES = 512 * 1024 * 1024
+_MAX_ENGINE_RECEIPT_BYTES = 64 * 1024
+
+
+def _read_regular_file(path: Path, *, max_bytes: int, label: str) -> bytes:
+    """Bytes of one regular file, bounded, without blocking or following a link.
+
+    Opened ``O_NONBLOCK | O_NOFOLLOW``, so a FIFO or a device cannot block
+    the provision before the descriptor is checked; anything but a regular
+    file refuses before a byte is read.
+    """
+
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise SystemExit(
+            f"refusing to provision: cannot open {label} {path}: {exc}"
+        ) from exc
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise SystemExit(f"refusing to provision: {label} is not a regular file")
+    with os.fdopen(descriptor, "rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise SystemExit(f"refusing to provision: {label} exceeds its byte bound")
+    return raw
+
+
+def _verify_program_rules_engine(binary: Path, commit: str) -> tuple[bytes, str]:
+    """The program engine's bytes and sha256, verified before anything is staged.
+
+    The program engine (``axiom_artifact_rules_engine_ref``) compiles the
+    composed programs that rulespec-us publishes; the validation engine cannot
+    compile all of them (see ``docs/reviewed-replacement-cross-jurisdiction.md``,
+    "Engines"). The binary must carry the ``engine-bind`` receipt that names
+    ``commit`` and the binary's exact sha256. The bytes read here are the bytes
+    installed later: the source path is not read again.
+    """
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise SystemExit(
+            "refusing to provision: --program-rules-engine-commit must be a full "
+            "lowercase 40-hex commit"
+        )
+    raw = _read_regular_file(
+        binary, max_bytes=_MAX_PROGRAM_ENGINE_BYTES, label="program engine"
+    )
+    digest = hashlib.sha256(raw).hexdigest()
+    receipt_raw = _read_regular_file(
+        binary.with_name(binary.name + _ENGINE_BINDING_RECEIPT_SUFFIX),
+        max_bytes=_MAX_ENGINE_RECEIPT_BYTES,
+        label="program engine receipt",
+    )
+    try:
+        receipt = json.loads(receipt_raw.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise SystemExit(
+            f"refusing to provision: the program engine receipt is not JSON: {exc}"
+        ) from exc
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("engine_commit") != commit
+        or receipt.get("binary_sha256") != digest
+    ):
+        raise SystemExit(
+            "refusing to provision: the program engine receipt does not bind "
+            "this commit and these binary bytes"
+        )
+    return raw, digest
+
+
+def _install_program_rules_engine(
+    runtime: Path, raw: bytes, digest: str, commit: str
+) -> dict[str, str]:
+    """Install verified engine bytes inside the protected runtime tree.
+
+    ``<runtime>/program-rules-engine/axiom-rules-engine``: the runtime prefix
+    is the tree the signing supervisor validates at every start
+    (``validateTrustedTree``: root ownership of every entry and ancestor, no
+    group or other write, no setuid, setgid or sticky bit, no writable ACL,
+    no symlink, no special file), so the engine needs no second trust policy.
+    The copy is hashed again; any failure removes the new directory.
+    """
+
+    directory = runtime / PROGRAM_RULES_ENGINE_DIRECTORY
+    if directory.exists() or directory.is_symlink():
+        raise SystemExit(f"refusing to provision: {directory} already exists")
+    directory.mkdir(mode=0o755)
+    try:
+        installed = directory / PROGRAM_RULES_ENGINE_BINARY
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(installed, flags, 0o555)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(installed, 0o555)
+        copied = _read_regular_file(
+            installed,
+            max_bytes=_MAX_PROGRAM_ENGINE_BYTES,
+            label="installed program engine",
+        )
+        if hashlib.sha256(copied).hexdigest() != digest:
+            raise SystemExit(
+                "refusing to provision: the installed program engine differs"
+            )
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return {"commit": commit, "sha256": digest, "path": str(installed)}
+
+
 def _publish_runtime_attestation(
     runtime: Path,
     encoder_origin_repository: str,
@@ -2195,6 +2407,7 @@ def _publish_runtime_attestation(
     codex_cli: dict[str, str] | None = None,
     reviewed_pr_admission: dict | None = None,
     workflow_commit: str | None = None,
+    program_rules_engine: dict[str, str] | None = None,
 ) -> Path:
     """Atomically publish the attestation into a root-owned prefix, fail-closed.
 
@@ -2238,6 +2451,10 @@ def _publish_runtime_attestation(
         # run signs from the newest versioned commit below an unversioned main
         # head; a run-scoped admission names this commit.
         attestation["workflow_commit"] = workflow_commit
+    if program_rules_engine is not None:
+        # Only when the run provisions it: without it the attestation is
+        # byte-for-byte what it was before this member existed.
+        attestation["program_rules_engine"] = dict(program_rules_engine)
     payload = json.dumps(attestation, indent=2, sort_keys=True) + "\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -2473,7 +2690,14 @@ def provision(
     retired_apply_inventory_path: Path | None = None,
     reviewed_pr_selector: Path | None = None,
     workflow_commit: str | None = None,
+    program_rules_engine_binary: Path | None = None,
+    program_rules_engine_commit: str | None = None,
 ) -> None:
+    if (program_rules_engine_binary is None) != (program_rules_engine_commit is None):
+        raise SystemExit(
+            "refusing to provision: --program-rules-engine-binary and "
+            "--program-rules-engine-commit must be supplied together or not at all"
+        )
     if any(not root.strip() for root in retired_corpus_release_roots):
         raise SystemExit(
             "refusing to provision: retired corpus release roots must not be empty"
@@ -2504,6 +2728,20 @@ def provision(
             "refusing to provision: --workflow-commit requires an attested encoder "
             "snapshot"
         )
+    if program_rules_engine_binary is not None and not provision_encoder:
+        raise SystemExit(
+            "refusing to provision: a program engine is recorded only in the "
+            "runtime attestation, which requires an attested encoder snapshot"
+        )
+    # Every new input is verified before anything is staged, so a refused
+    # engine leaves no partial destination behind.
+    verified_program_engine = (
+        _verify_program_rules_engine(
+            program_rules_engine_binary, str(program_rules_engine_commit)
+        )
+        if program_rules_engine_binary is not None
+        else None
+    )
     if (
         any(arg is not None for arg in encoder_attestation_args)
         and not provision_encoder
@@ -2606,6 +2844,15 @@ def provision(
             f"#!{interpreter} -I\nraise SystemExit('launcher executed')\n"
         )
         launcher.chmod(0o755)
+        program_rules_engine = None
+        if program_rules_engine_binary is not None:
+            assert program_rules_engine_commit is not None
+            assert verified_program_engine is not None
+            program_rules_engine = _install_program_rules_engine(
+                runtime,
+                *verified_program_engine,
+                str(program_rules_engine_commit),
+            )
         trust = destination / "signing-trust-roots.json"
         trust.write_text(json.dumps(trust_payload, sort_keys=True) + "\n")
         trust.chmod(0o644)
@@ -2623,6 +2870,7 @@ def provision(
                 codex_cli,
                 reviewed_pr_admission,
                 workflow_commit,
+                program_rules_engine,
             )
         shutil.copy2(supervisor, destination / "axiom-encode-signing-supervisor")
         (destination / "axiom-encode-signing-supervisor").chmod(0o755)
@@ -2731,6 +2979,21 @@ def _argument_parser() -> argparse.ArgumentParser:
         "carries the same signing workflow. Recorded in runtime-attestation.json. "
         "Requires --encoder-commit.",
     )
+    parser.add_argument(
+        "--program-rules-engine-binary",
+        type=Path,
+        default=None,
+        help="Engine binary built and bound (engine-bind receipt beside it) at "
+        "the RuleSpec pin axiom_artifact_rules_engine_ref, which compiles the "
+        "published programs. Copied root-owned under the destination and "
+        "recorded in runtime-attestation.json. Requires "
+        "--program-rules-engine-commit and an attested encoder.",
+    )
+    parser.add_argument(
+        "--program-rules-engine-commit",
+        default=None,
+        help="Full 40-hex commit of --program-rules-engine-binary.",
+    )
     return parser
 
 
@@ -2759,4 +3022,9 @@ if __name__ == "__main__":
         args.retired_apply_inventory,
         args.reviewed_pr_selector,
         args.workflow_commit,
+        # Not resolved: a symlink must reach the no-follow open and refuse.
+        args.program_rules_engine_binary.absolute()
+        if args.program_rules_engine_binary is not None
+        else None,
+        args.program_rules_engine_commit,
     )

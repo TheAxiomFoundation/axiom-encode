@@ -26,13 +26,60 @@ permissions:
   contents: read
 
 jobs:
+  # A version bump pull request (axiom-encode#2048) changes only the version
+  # files and CHANGELOG.md, and the merge queue runs the full suite on the tree
+  # that lands. This job proves from the commits that a pull request is exactly
+  # that (version_provenance.bump_pull_request_refusal: the four regular files
+  # and nothing else, the version value the only change in each version file
+  # and in uv.lock's own package entry, the bump tool's output byte for byte,
+  # no encoder change left unversioned). Only then do the test shards,
+  # real-engine and locked builds skip in the pull request run, and test (3.13)
+  # passes on this proof. The proof runs the base's copy of the rule, read with
+  # cat-file, never the pull request's. The condition below only saves a
+  # runner on other pull requests; it decides nothing: an App pull request that
+  # fails the proof writes short=false and runs the full suite.
+  bump-proof:
+    name: version bump proof
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft
+      && github.event.pull_request.user.login == 'axiom-encoder-version-bump[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && startsWith(github.head_ref, 'automation/encoder-version-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}-bump-proof-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      short: ${{ steps.proof.outputs.short }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # The pull request's merge commit with all history: the proof walks
+          # back to the latest bump and regenerates this one.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prove the pull request is exactly the bump tool's output
+        id: proof
+        run: |
+          set -euo pipefail
+          checker="$RUNNER_TEMP/version_provenance.py"
+          git cat-file blob 'HEAD^1:src/axiom_encode/version_provenance.py' > "$checker"
+          python3 -I "$checker" bump-pull-request --repo . --ref HEAD \
+            --github-output "$GITHUB_OUTPUT"
+
   # The suite, split across parallel shards. tests/ci_shards.py assigns every
   # test function to exactly one shard; the test-gate job below checks it.
   test:
     name: test shard ${{ matrix.shard }} of 8 (${{ matrix.python-version }})
     # Not on a draft pull request. The skipped shards fail test-gate below, so
     # a draft's test (3.13) check fails; real-engine skips on the same condition.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # Not on a pull request that bump-proof proved to be exactly a version bump:
+    # the merge queue runs the full suite on the tree that lands. Any other
+    # outcome of bump-proof (skipped, refused, failed) runs the full suite.
+    needs: [bump-proof]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true') }}
     runs-on: ubuntu-latest
     # A new push to a pull request cancels the older run's test shards, real-engine
     # and lint jobs. The groups sit on these jobs, not on the workflow, because
@@ -114,11 +161,14 @@ jobs:
   # group misses a backend cannot merge. On a draft pull request the shards,
   # real-engine and locked-builds are skipped, so this check fails; the full run
   # that marking the pull request ready starts reports this check again for the
-  # same commit.
+  # same commit. On a pull request that bump-proof proved to be exactly a
+  # version bump, the check instead requires that proof and that the shards,
+  # real-engine and both locked-builds legs all skipped; the merge queue runs
+  # them on the tree that lands, so nothing merges untested.
   test-gate:
     name: test (3.13)
     if: always()
-    needs: [test, real-engine, locked-builds]
+    needs: [bump-proof, test, real-engine, locked-builds]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -128,6 +178,8 @@ jobs:
           SHARDS_RESULT: ${{ needs.test.result }}
           REAL_ENGINE_RESULT: ${{ needs.real-engine.result }}
           LOCKED_BUILDS_RESULT: ${{ needs.locked-builds.result }}
+          BUMP_PROOF_RESULT: ${{ needs.bump-proof.result }}
+          BUMP_PROOF_SHORT: ${{ needs.bump-proof.outputs.short }}
           DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           SHARD_1: ${{ needs.test.outputs.shard_1 }}
           SHARD_2: ${{ needs.test.outputs.shard_2 }}
@@ -138,6 +190,17 @@ jobs:
           SHARD_7: ${{ needs.test.outputs.shard_7 }}
           SHARD_8: ${{ needs.test.outputs.shard_8 }}
         run: |
+          # A proven version bump pull request: the suite jobs must all have
+          # skipped, and the merge queue runs them on the tree that lands.
+          if [ "$BUMP_PROOF_RESULT" = "success" ] && [ "$BUMP_PROOF_SHORT" = "true" ]; then
+            if [ "$SHARDS_RESULT" = "skipped" ] && [ "$REAL_ENGINE_RESULT" = "skipped" ] \
+              && [ "$LOCKED_BUILDS_RESULT" = "skipped" ]; then
+              echo "::notice::version bump pull request proven; the merge queue runs the full suite"
+              exit 0
+            fi
+            echo "error: a proven bump pull request ran suite jobs ('$SHARDS_RESULT', '$REAL_ENGINE_RESULT', '$LOCKED_BUILDS_RESULT')" >&2
+            exit 1
+          fi
           if [ "$SHARDS_RESULT" != "success" ] || [ "$REAL_ENGINE_RESULT" != "success" ] \
             || [ "$LOCKED_BUILDS_RESULT" != "success" ]; then
             if [ "$DRAFT_PULL_REQUEST" = "true" ]; then
@@ -156,8 +219,10 @@ jobs:
     # engine and deselects them; with AXIOM_REQUIRE_REAL_ENGINE=1 a missing,
     # unusable or unpinned engine fails them here instead of skipping them.
     # Skipped exactly when the test shards are. test (3.13) needs this job to
-    # have passed, so a skipped real-engine check comes with a failed one.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # have passed, so a skipped real-engine check comes with a failed one, except
+    # on a proven version bump pull request, where the gate requires the skip.
+    needs: [bump-proof]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     concurrency:
@@ -168,6 +233,12 @@ jobs:
       # The tests require a clean checkout at this commit and a binding receipt
       # for the actual binary; downstream policy toolchain pins are independent.
       AXIOM_RULES_ENGINE_REF: 363c6a6c56f7ad130996b63f7a09cfd4c3d9b021
+      # The program tools (tests/real_engine.py, real_program_tools): the
+      # engine that compiles rulespec-us's published programs (its pin
+      # axiom_artifact_rules_engine_ref, on engine release/v0.1) and the
+      # composer (its pin axiom_compose_ref). Move them with rulespec-us.
+      AXIOM_PROGRAM_RULES_ENGINE_REF: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
+      AXIOM_COMPOSE_REF: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -202,6 +273,21 @@ jobs:
           git -C "$engine" checkout -q --detach FETCH_HEAD
           test "$(git -C "$engine" rev-parse HEAD)" = "$AXIOM_RULES_ENGINE_REF"
 
+      - name: Check out the pinned program engine and composer
+        run: |
+          set -euo pipefail
+          checkout() {
+            local repository="$1" ref="$2" directory="$3"
+            git init -q "$directory"
+            git -C "$directory" fetch -q --depth=1 \
+              "https://github.com/TheAxiomFoundation/$repository.git" "$ref"
+            git -C "$directory" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$directory" rev-parse HEAD)" = "$ref"
+          }
+          checkout axiom-rules-engine "$AXIOM_PROGRAM_RULES_ENGINE_REF" \
+            "$RUNNER_TEMP/axiom-program-rules-engine"
+          checkout axiom-compose "$AXIOM_COMPOSE_REF" "$RUNNER_TEMP/axiom-compose"
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
 
@@ -211,7 +297,9 @@ jobs:
       - name: Cache the engine's cargo dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
-          workspaces: ${{ runner.temp }}/axiom-rules-engine
+          workspaces: |
+            ${{ runner.temp }}/axiom-rules-engine
+            ${{ runner.temp }}/axiom-program-rules-engine
 
       # engine-bind builds with `cargo build --release --locked`, re-checks the
       # checkout is clean at the pin afterwards, and writes the receipt that
@@ -222,10 +310,38 @@ jobs:
           --axiom-rules-engine-path "$RUNNER_TEMP/axiom-rules-engine"
           --pin "$AXIOM_RULES_ENGINE_REF"
 
+      - name: Build and bind the pinned program engine
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/axiom-program-rules-engine"
+          --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
+
+      # No install: this job's Python environment is exactly the locked dev
+      # set. The pinned composer's only dependency is PyYAML, which that set
+      # holds at the composer lock's version (6.0.3); the launcher imports the
+      # package from the pinned checkout. The signing runtime provisions the
+      # composer separately, on its own locked runtime.
+      - name: Create the pinned composer launcher
+        run: |
+          set -euo pipefail
+          launcher="$RUNNER_TEMP/axiom-compose-launcher"
+          {
+            echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
+            echo "import sys"
+            echo "sys.path.insert(0, '$RUNNER_TEMP/axiom-compose/src')"
+            echo "from axiom_compose.cli import main"
+            echo "raise SystemExit(main())"
+          } > "$launcher"
+          chmod 0755 "$launcher"
+          "$launcher" --help > /dev/null
+
       - name: Run real-engine tests
         env:
           AXIOM_REQUIRE_REAL_ENGINE: "1"
           AXIOM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-rules-engine
+          AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-program-rules-engine
+          AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
+          AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
         run: .venv/bin/pytest tests/ -m real_engine
 
   # The verification staging steps build the locked sdists that have no wheel
@@ -241,7 +357,8 @@ jobs:
   # exactly when the test shards are; test (3.13) needs both legs to pass.
   locked-builds:
     name: locked builds (${{ matrix.python-version }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: [bump-proof]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true') }}
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.workflow }}-locked-builds-${{ matrix.python-version }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}

@@ -127,8 +127,9 @@ def build_prompt(disposition: Disposition, arithmetic: dict[str, Any]) -> str:
         f"{json.dumps(arithmetic['records'], default=str, indent=2)}\n\n"
         f"Reproduced on {arithmetic['reproduced']} of {arithmetic['n_records']} "
         "records.\n\n"
-        "Return JSON: consistent (does the claim explain this residual given the "
-        "arithmetic?), confidence (0..1), explanation."
+        "Return JSON with consistent, confidence (0..1), and explanation. "
+        "The value of consistent must be true or false (unquoted) depending "
+        "on whether the claim explains this residual given the arithmetic."
     )
 
 
@@ -173,11 +174,12 @@ def run(
         user_prompt=build_prompt(disposition, arithmetic),
         schema=_SCHEMA,
     )
-    if not call.ok:
+
+    def failure(error_type: str, message: str) -> JudgeEvent:
         ev = error_event(
             JudgeStage.DISPOSITION,
-            call.error.message if call.error else "unknown judge failure",
-            error_type=call.error.type if call.error else "unknown",
+            message,
+            error_type=error_type,
             model=call.model,
             generator_model=client.generator_model,
             tokens=call.tokens,
@@ -188,8 +190,19 @@ def run(
         ev.extra["arithmetic"] = arithmetic
         return ev
 
+    if not call.ok:
+        return failure(
+            call.error.type if call.error else "unknown",
+            call.error.message if call.error else "unknown judge failure",
+        )
+
     payload = call.payload or {}
-    claim_consistent = bool(payload.get("consistent"))
+    claim_consistent = payload.get("consistent")
+    if not isinstance(claim_consistent, bool):
+        return with_call_diagnostics(
+            failure("schema_error", "consistent must be a boolean"), call
+        )
+
     arithmetic_ok = bool(arithmetic["arithmetic_ok"])
     passed = arithmetic_ok and claim_consistent
 

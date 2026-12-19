@@ -302,10 +302,15 @@ def test_generated_advice_does_not_change_main_blocking_issues(
     after_advice = _analyze(completeness, candidate, source, citation)
 
     assert before_advice.issues == after_advice.issues
-    assert _without_recall_context(before_advice.issues) == baseline.issues
-    assert (
-        bool(before_advice.issues) == bool(after_advice.issues) == bool(baseline.issues)
+    # The baseline predates the empty-claim reading (`non-computational`);
+    # it is independent of the advice, so it is left out of the comparison.
+    before_issues = tuple(
+        issue
+        for issue in before_advice.issues
+        if not issue.startswith("[complete-source-unit:non-computational]")
     )
+    assert _without_recall_context(before_issues) == baseline.issues
+    assert bool(before_issues) == bool(baseline.issues)
     assert advice == completeness.manual_outcome_exception_advice(
         source, corpus_citation_path=citation
     )

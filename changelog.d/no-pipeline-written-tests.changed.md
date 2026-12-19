@@ -1,0 +1,1 @@
+The eval repair phase no longer writes `auto_output_*`, `auto_positive_*` or `auto_zero_*` companion cases. A missing derived-output, positive-Judgment or zero-branch case stays a refusal whose message names the uncovered output and says which case to add. The `encode --apply` lane is unchanged.

@@ -156,6 +156,11 @@ from axiom_encode.harness.validator_pipeline import (
     ValidatorPipeline as _ValidatorPipeline,
 )
 from axiom_encode.repo_routing import find_policy_repo_root
+from tests.environment_assertions import (
+    environment_variable,
+    hides_environment,
+    raising,
+)
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.real_engine import ABSENT_ROOT
 from tests.release_object_fixtures import bind_test_corpus_release
@@ -363,10 +368,12 @@ def test_rulespec_run_compiled_timeout_is_reproducible_across_temp_roots(
         enable_oracles=False,
     )
 
+    @hides_environment
     def timeout_with_command_path(command, **kwargs):
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
     issue_sets: list[list[str]] = []
+    pipeline._engine_unjudged = unjudged = []
     with patch.object(
         validator_pipeline.subprocess,
         "run",
@@ -398,6 +405,8 @@ def test_rulespec_run_compiled_timeout_is_reproducible_across_temp_roots(
         ["Test case `timeout_case` execution timed out after 60 seconds."],
         ["Test case `timeout_case` execution timed out after 60 seconds."],
     ]
+    # The engine did not judge the case: recorded for the crash detail.
+    assert unjudged == ["test-case-timeout", "test-case-timeout"]
     assert all(
         "tmpABC123" not in issue and "tmpXYZ789" not in issue for issue in issues
     )
@@ -490,6 +499,7 @@ output.write_text('format: rulespec/v1\\nrules: []\\n')
     pipeline._axiom_rules_binary = lambda: tmp_path / "engine"
     observed: dict[str, object] = {}
 
+    @hides_environment
     def fake_compile(*, program, output, rulespec_roots, **_kwargs):
         observed["program"] = program
         observed["roots"] = rulespec_roots
@@ -568,6 +578,7 @@ def test_composition_uses_explicit_roots_and_credential_free_environment(
     )
     observed: dict[str, object] = {}
 
+    @hides_environment
     def fake_run(command, **kwargs):
         observed["command"] = command
         observed["env"] = kwargs["env"]
@@ -841,6 +852,144 @@ rules:
         "duplicate key" in issue and "10" in issue
         for issue in result.results["ci"].issues
     )
+
+
+@pytest.mark.parametrize(
+    "crashes",
+    [True, "not-judged", False],
+    ids=["ci-raises", "ci-not-judged", "ci-finding"],
+)
+def test_a_crashed_ci_validator_is_marked_and_a_ci_finding_is_not(tmp_path, crashes):
+    """A CI crash has the shape of one measured finding (``error == issues[0]``).
+
+    Only the structural detail tells the two apart; the waiver migration lane
+    reads it, never the message.
+    """
+
+    from axiom_encode.harness.validator_pipeline import (
+        VALIDATOR_CRASHED_DETAIL,
+        ValidationResult,
+    )
+
+    repo = tmp_path / "rulespec-us"
+    rules_file = repo / "us" / "statutes" / "26" / "1.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo / "us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=_write_local_corpus_provision(tmp_path, "us/statute/26/1"),
+    )
+    text = "the same text for a crash and a finding"
+
+    def run_ci(_path):
+        if crashes is True:
+            raise RuntimeError(text)
+        if crashes == "not-judged":
+            # A site where the engine did not judge records it on a copy of
+            # the pipeline, as the CI step does for a scoped execution.
+            copy.copy(pipeline)._note_engine_did_not_judge("test-case-timeout")
+        return ValidationResult("ci", passed=False, issues=[text], error=text)
+
+    pipeline._run_compile_check = lambda _path: ValidationResult("compile", True)
+    pipeline._run_ci = run_ci
+    result = pipeline.validate(rules_file, skip_reviewers=True)
+
+    ci = result.results["ci"]
+    assert (ci.passed, ci.error, ci.issues) == (False, text, [text])
+    assert (ci.details.get(VALIDATOR_CRASHED_DETAIL) is True) is bool(crashes)
+    assert VALIDATOR_CRASHED_DETAIL not in result.results["compile"].details
+    # Outside ``validate`` nothing is recorded.
+    assert pipeline._engine_unjudged is None
+
+
+def test_a_compile_step_whose_engine_did_not_judge_is_marked(tmp_path):
+    from axiom_encode.harness.validator_pipeline import (
+        VALIDATOR_CRASHED_DETAIL,
+        ValidationResult,
+    )
+
+    repo = tmp_path / "rulespec-us"
+    rules_file = repo / "us" / "statutes" / "26" / "1.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo / "us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=_write_local_corpus_provision(tmp_path, "us/statute/26/1"),
+    )
+    text = "axiom-compose timed out after 300 seconds"
+
+    def compile_check(_path):
+        pipeline._note_engine_did_not_judge("composer-timeout")
+        return ValidationResult("compile", passed=False, issues=[text], error=text)
+
+    pipeline._run_compile_check = compile_check
+    pipeline._run_ci = lambda _path: ValidationResult("ci", True)
+    result = pipeline.validate(rules_file, skip_reviewers=True)
+    assert result.results["compile"].details.get(VALIDATOR_CRASHED_DETAIL) is True
+    assert VALIDATOR_CRASHED_DETAIL not in result.results["ci"].details
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "no-composer",
+        "composer-not-executable",
+        subprocess.TimeoutExpired(["axiom-compose"], 300),
+        OSError("exec format error"),
+        "no-output",
+    ],
+    ids=["no-composer", "not-executable", "timeout", "os-error", "no-output"],
+)
+def test_a_composer_that_did_not_run_is_recorded(tmp_path, failure):
+    policy_repo = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    composer = tmp_path / "axiom-compose"
+    composer.write_text("#!/bin/sh\n")
+    composer.chmod(0o644 if failure == "composer-not-executable" else 0o755)
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        axiom_compose_path=None if failure == "no-composer" else composer,
+        enable_oracles=False,
+    )
+    pipeline._engine_unjudged = sink = []
+    rules_file = policy_repo / "policies" / "composition.yaml"
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    rules_file.write_text("format: rulespec/v1\n")
+    with (
+        patch.object(pipeline, "_owning_program_specs", return_value=[rules_file]),
+        patch.object(
+            validator_pipeline.subprocess,
+            "run",
+            side_effect=failure if isinstance(failure, BaseException) else None,
+            return_value=subprocess.CompletedProcess([], 0, "", ""),
+        ),
+    ):
+        result, composed = pipeline._compose_rulespec_module(rules_file, tmp_path)
+    assert (result.returncode, composed) == (1, None)
+    assert len(sink) == 1
+
+
+def test_a_composition_outside_any_program_spec_is_a_finding_not_a_crash(tmp_path):
+    policy_repo = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    composer = tmp_path / "axiom-compose"
+    composer.write_text("#!/bin/sh\n")
+    composer.chmod(0o755)
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        axiom_compose_path=composer,
+        enable_oracles=False,
+    )
+    pipeline._engine_unjudged = sink = []
+    rules_file = policy_repo / "policies" / "composition.yaml"
+    with patch.object(pipeline, "_owning_program_specs", return_value=[]):
+        result, _composed = pipeline._compose_rulespec_module(rules_file, tmp_path)
+    assert result.returncode == 1 and "not in any ProgramSpec scope" in result.stderr
+    assert sink == []
 
 
 def test_validator_validate_requires_bound_local_release(tmp_path):
@@ -1181,10 +1330,11 @@ def test_rulespec_engine_env_excludes_model_and_repository_credentials(
     env = pipeline._rulespec_engine_env()
 
     assert env["NON_SENSITIVE_SENTINEL"] == "preserved"
-    assert "OPENAI_API_KEY" not in env
-    assert "ANTHROPIC_API_KEY" not in env
-    assert "GH_TOKEN" not in env
-    assert "AXIOM_REPO_TOKEN" not in env
+    names = set(env)
+    assert "OPENAI_API_KEY" not in names
+    assert "ANTHROPIC_API_KEY" not in names
+    assert "GH_TOKEN" not in names
+    assert "AXIOM_REPO_TOKEN" not in names
 
 
 def test_rulespec_compile_roots_ignore_ambient_env_and_sibling_roots(
@@ -1362,6 +1512,7 @@ def test_rulespec_compile_passes_only_explicit_root_arguments(monkeypatch, tmp_p
     )
     original_run = validator_pipeline.subprocess.run
 
+    @hides_environment
     def fake_run(command, **kwargs):
         if command[0] == "git":
             return original_run(command, **kwargs)
@@ -1402,7 +1553,9 @@ def test_rulespec_engine_binary_ignores_ambient_path(monkeypatch, tmp_path):
     ambient_engine = ambient_bin / "axiom-rules-engine"
     ambient_engine.write_text("#!/bin/sh\nexit 0\n")
     ambient_engine.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{ambient_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(
+        "PATH", f"{ambient_bin}{os.pathsep}{environment_variable('PATH')}"
+    )
     pipeline = ValidatorPipeline(
         policy_repo_path=policy_repo,
         axiom_rules_path=engine_root,
@@ -1434,6 +1587,7 @@ def test_rulespec_validation_run_compiled_scrubs_ambient_root_env(
     captured_env: dict[str, str] | None = None
     original_run = validator_pipeline.subprocess.run
 
+    @hides_environment
     def fake_run(cmd, **kwargs):
         nonlocal captured_env
         if cmd[0] == "git":
@@ -1486,9 +1640,13 @@ def test_rulespec_validation_run_compiled_scrubs_ambient_root_env(
     assert outputs is not None
     assert outputs["us:statutes/1/1#benefit"]["value"]["value"] == 6
     assert captured_env is not None
-    assert "AXIOM_RULESPEC_REPO_ROOTS" not in captured_env
-    assert "AXIOM_RULESPEC_REPO_ROOTS_EXCLUSIVE" not in captured_env
-    assert str(stale_root) not in captured_env.values()
+    names = set(captured_env)
+    assert "AXIOM_RULESPEC_REPO_ROOTS" not in names
+    assert "AXIOM_RULESPEC_REPO_ROOTS_EXCLUSIVE" not in names
+    names_holding_stale_root = sorted(
+        name for name, value in captured_env.items() if value == str(stale_root)
+    )
+    assert names_holding_stale_root == []
 
 
 def _write_engine_pinned_toolchain(checkout_root: Path, engine_ref: str) -> Path:
@@ -1654,6 +1812,7 @@ def test_rulespec_compile_uses_pinned_receipted_binary(monkeypatch, tmp_path):
     captured: dict[str, object] = {}
     original_run = validator_pipeline.subprocess.run
 
+    @hides_environment
     def fake_run(command, **kwargs):
         if command[0] == "git":
             return original_run(command, **kwargs)
@@ -2512,6 +2671,7 @@ def test_rulespec_companion_runner_uses_rows_for_absolute_list_outputs(
     )
     captured_request: dict[str, object] | None = None
 
+    @hides_environment
     def fake_run(cmd, **kwargs):
         nonlocal captured_request
         if "input" not in kwargs:
@@ -3598,7 +3758,9 @@ rules:
     assert issues == [
         "Derived rule missing companion output coverage: "
         "`us:statutes/7/2015/e#student_single_parent_exception_applies` "
-        "is not asserted by the companion `.test.yaml` file."
+        "is not asserted by the companion `.test.yaml` file. "
+        "Add a companion case whose `output` asserts `us:statutes/7/2015/e#student_single_parent_exception_applies` with the "
+        "value that the source text gives for the case's inputs."
     ]
 
 
@@ -3654,7 +3816,9 @@ rules:
     assert issues == [
         "Derived rule missing companion output coverage: "
         "`us:statutes/26/63/f#blind_under_subsection_f` "
-        "is not asserted by the companion `.test.yaml` file."
+        "is not asserted by the companion `.test.yaml` file. "
+        "Add a companion case whose `output` asserts `us:statutes/26/63/f#blind_under_subsection_f` with the "
+        "value that the source text gives for the case's inputs."
     ]
 
 
@@ -3732,7 +3896,10 @@ rules:
     assert issues == [
         "Judgment rule missing positive companion output coverage: "
         "`us:statutes/26/3102/f/1#subsection_a_applies_to_additional_medicare_tax_wages_above_employer_threshold` "
-        "is not asserted as `holds` by the companion `.test.yaml` file."
+        "is not asserted as `holds` by the companion `.test.yaml` file. "
+        "Add a companion case whose inputs meet the "
+        "conditions that the source text states for `us:statutes/26/3102/f/1#subsection_a_applies_to_additional_medicare_tax_wages_above_employer_threshold` and whose "
+        "`output` asserts it as `holds`."
     ]
 
 
@@ -3878,7 +4045,10 @@ rules:
     assert issues == [
         "Judgment rule missing positive companion output coverage: "
         "`us-nj:statutes/54a/4-7#subsection_f_applies` is not asserted as "
-        "`holds` by the companion `.test.yaml` file."
+        "`holds` by the companion `.test.yaml` file. "
+        "Add a companion case whose inputs meet the "
+        "conditions that the source text states for `us-nj:statutes/54a/4-7#subsection_f_applies` and whose "
+        "`output` asserts it as `holds`."
     ]
 
 
@@ -4020,7 +4190,10 @@ rules:
     assert issues == [
         "Judgment rule missing positive companion output coverage: "
         "`us-co:regulations/10-ccr-2506-1/4.801.43#terminated_claim_reactivation_prohibited` "
-        "is not asserted as `holds` by the companion `.test.yaml` file."
+        "is not asserted as `holds` by the companion `.test.yaml` file. "
+        "Add a companion case whose inputs meet the "
+        "conditions that the source text states for `us-co:regulations/10-ccr-2506-1/4.801.43#terminated_claim_reactivation_prohibited` and whose "
+        "`output` asserts it as `holds`."
     ]
 
 
@@ -8302,6 +8475,7 @@ def test_policyengine_oracle_uses_policyengine_only_inputs_for_legal_facts(tmp_p
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:114.514\n")
@@ -8398,6 +8572,7 @@ def test_policyengine_oracle_compares_parameter_value_mapping(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:250000\n")
@@ -8451,6 +8626,7 @@ def test_policyengine_parameter_mapping_ignores_unrelated_legal_inputs(tmp_path)
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:3\n")
@@ -8502,6 +8678,7 @@ def test_policyengine_oracle_compares_multi_key_parameter_value_mapping(tmp_path
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:1650\n")
@@ -8554,6 +8731,7 @@ def test_policyengine_oracle_passes_through_parameter_key_input(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:298\n")
@@ -8613,6 +8791,7 @@ def test_policyengine_oracle_compares_nested_parameter_key_path(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:12400\n")
@@ -8672,6 +8851,7 @@ def test_policyengine_oracle_clamps_nested_parameter_key_path(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:2876\n")
@@ -8722,6 +8902,7 @@ def test_policyengine_oracle_compares_integer_parameter_key_path(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:0.26\n")
@@ -8772,6 +8953,7 @@ def test_policyengine_oracle_compares_parameter_attribute_key_path(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:0.2\n")
@@ -8824,6 +9006,7 @@ def test_policyengine_oracle_compares_parameter_scale_calc_input(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:2200\n")
@@ -8876,6 +9059,7 @@ def test_policyengine_oracle_applies_result_multiplier(tmp_path):
 
     scripts = []
 
+    @hides_environment
     def fake_run(script, *_args, **_kwargs):
         scripts.append(script)
         return OracleSubprocessResult(returncode=0, stdout="RESULT:100\n")
@@ -55641,6 +55825,7 @@ def test_rulespec_companion_rejects_ambiguous_runtime_response(
             + "}}]}"
         )
 
+    @hides_environment
     def fake_run(command, **kwargs):
         if mutation != "duplicate_json_key":
             query = json.loads(kwargs["input"])["queries"][0]
@@ -55719,6 +55904,7 @@ def test_rulespec_companion_binds_response_to_query(
         enable_oracles=False,
     )
 
+    @hides_environment
     def fake_run(command, **kwargs):
         request = json.loads(kwargs["input"])
         rows = [
@@ -56038,3 +56224,141 @@ def test_composition_owner_rejects_symlinked_programs_root(tmp_path):
 
     with pytest.raises(validator_pipeline.UnsafeRulespecContextPath):
         pipeline._owning_program_specs(rules_file)
+
+
+def test_a_test_case_that_the_engine_could_not_run_is_recorded(tmp_path):
+    policy_repo = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+    )
+    pipeline._engine_unjudged = unjudged = []
+    with patch.object(
+        validator_pipeline.subprocess,
+        "run",
+        side_effect=raising(OSError("exec format error")),
+    ):
+        outputs, issues = pipeline._run_rulespec_derived_test_case(
+            binary=tmp_path / "axiom-rules-engine",
+            compiled_path=tmp_path / "compiled.json",
+            case={"input": {}},
+            case_name="error_case",
+            case_index=1,
+            period={"period_kind": "month", "start": "2026-01-01", "end": "2026-01-31"},
+            output_names=["benefit"],
+            derived_by_key={"benefit": {"entity": "Household"}},
+            require_legal_input_keys=False,
+            legal_ids_by_friendly_name={},
+            declared_relation_names=set(),
+            module_target=None,
+        )
+    assert outputs is None
+    assert issues == ["Test case `error_case` execution failed: exec format error"]
+    assert unjudged == ["test-case-error"]
+
+
+@pytest.mark.parametrize(
+    "payload", [None, ["not", "a", "mapping"]], ids=["none", "list"]
+)
+def test_a_compile_that_returns_no_artifact_payload_is_recorded(tmp_path, payload):
+    policy_repo = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    rules_file = policy_repo / "statutes" / "26" / "1.yaml"
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+    )
+    pipeline._engine_unjudged = unjudged = []
+    with patch.object(
+        pipeline,
+        "_compile_rulespec_to_artifact",
+        return_value=(subprocess.CompletedProcess([], 0, "", ""), payload),
+    ):
+        result = pipeline._run_rulespec_ci_impl(rules_file)
+    assert unjudged == ["no-artifact-payload"]
+    assert (
+        "Axiom rules engine compile did not return an artifact payload."
+        in result.issues
+    )
+
+
+# --- a measured failure of the engine is a finding, not a crash ---------------
+
+
+def _sink_pipeline(tmp_path, **kwargs):
+    policy_repo = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        **kwargs,
+    )
+    pipeline._engine_unjudged = []
+    return pipeline
+
+
+def _engine_rejects():
+    return subprocess.CompletedProcess([], 2, "", "error: unknown rule kind")
+
+
+def test_a_compile_that_the_engine_rejects_is_not_recorded(tmp_path):
+    pipeline = _sink_pipeline(tmp_path)
+    rules_file = pipeline.policy_repo_path / "statutes" / "26" / "1.yaml"
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    with patch.object(
+        pipeline,
+        "_compile_rulespec_to_artifact",
+        return_value=(_engine_rejects(), None),
+    ):
+        result = pipeline._run_rulespec_compile_check(rules_file)
+        ci = pipeline._run_rulespec_ci_impl(rules_file)
+    assert result.passed is False and result.issues
+    assert any("unknown rule kind" in issue for issue in ci.issues)
+    assert pipeline._engine_unjudged == []
+
+
+def test_a_composer_that_fails_on_the_module_is_not_recorded(tmp_path):
+    composer = tmp_path / "axiom-compose"
+    composer.write_text("#!/bin/sh\n")
+    composer.chmod(0o755)
+    pipeline = _sink_pipeline(tmp_path, axiom_compose_path=composer)
+    rules_file = pipeline.policy_repo_path / "policies" / "composition.yaml"
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    rules_file.write_text("format: rulespec/v1\n")
+    with (
+        patch.object(pipeline, "_owning_program_specs", return_value=[rules_file]),
+        patch.object(
+            validator_pipeline.subprocess, "run", return_value=_engine_rejects()
+        ),
+    ):
+        result, composed = pipeline._compose_rulespec_module(rules_file, tmp_path)
+    assert (result.returncode, composed) == (2, None)
+    assert "axiom-compose failed" in result.stderr
+    assert pipeline._engine_unjudged == []
+
+
+def test_a_test_case_that_the_engine_rejects_is_not_recorded(tmp_path):
+    pipeline = _sink_pipeline(tmp_path)
+    with patch.object(
+        validator_pipeline.subprocess, "run", return_value=_engine_rejects()
+    ):
+        outputs, issues = pipeline._run_rulespec_derived_test_case(
+            binary=tmp_path / "axiom-rules-engine",
+            compiled_path=tmp_path / "compiled.json",
+            case={"input": {}},
+            case_name="rejected_case",
+            case_index=1,
+            period={"period_kind": "month", "start": "2026-01-01", "end": "2026-01-31"},
+            output_names=["benefit"],
+            derived_by_key={"benefit": {"entity": "Household"}},
+            require_legal_input_keys=False,
+            legal_ids_by_friendly_name={},
+            declared_relation_names=set(),
+            module_target=None,
+        )
+    assert outputs is None and issues
+    assert pipeline._engine_unjudged == []

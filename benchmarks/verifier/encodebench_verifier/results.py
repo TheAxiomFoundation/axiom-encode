@@ -230,6 +230,27 @@ def _rotate(path: Path) -> None:
         path.rename(path.with_name(f"{path.name}.{stamp}.bak"))
 
 
+def _write_results(out_dir: Path, payload: dict[str, Any]) -> None:
+    """Write results.json, first keeping any results from another judge or suite.
+
+    A run drops the rows of another judge, so a ``--limit`` run after the judge
+    changed would otherwise replace a finished run with the few cases it judged.
+    """
+
+    path = out_dir / RESULTS_FILE
+    try:
+        earlier = load_results(path)
+    except ValueError:  # missing, unreadable or an older format
+        earlier = None
+    if (
+        earlier is None
+        or earlier["runner"]["identity_sha256"] != payload["runner"]["identity_sha256"]
+        or earlier["suite"]["sha256"] != payload["suite"]["sha256"]
+    ):
+        _rotate(path)
+    path.write_text(json.dumps(payload, indent=1, ensure_ascii=False))
+
+
 def run_suite(
     suite: CaseSuite,
     runner: JudgeRunner,
@@ -245,8 +266,9 @@ def run_suite(
     """Judge every case (or the first ``limit``) and write results.json.
 
     Rows for cases outside ``limit`` that were completed earlier are kept, so
-    a spot check never downgrades a finished run. An interrupt cancels queued
-    cases, writes what finished, and re-raises.
+    a spot check never downgrades a finished run. Results from another judge or
+    suite are kept as a ``.bak`` file. An interrupt cancels queued cases, writes
+    what finished, and re-raises.
     """
 
     if limit is not None and limit < 1:
@@ -334,16 +356,12 @@ def run_suite(
             stop.set()
             pool.shutdown(wait=True, cancel_futures=True)
             payload = assemble_results(suite, runner, completed, price=price)
-            (out_dir / RESULTS_FILE).write_text(
-                json.dumps(payload, indent=1, ensure_ascii=False)
-            )
+            _write_results(out_dir, payload)
             raise
         pool.shutdown(wait=True)
 
     payload = assemble_results(suite, runner, completed, price=price)
-    (out_dir / RESULTS_FILE).write_text(
-        json.dumps(payload, indent=1, ensure_ascii=False)
-    )
+    _write_results(out_dir, payload)
     load_results(out_dir / RESULTS_FILE)  # our own output must satisfy the contract
     return payload
 

@@ -1,0 +1,1 @@
+Report malformed findings from the statutory fidelity referee as a `schema_error`, in the pipeline and in the verifier benchmark, instead of dropping them. A referee benchmark run recorded before this change is judged again on resume. A resumed run whose judge or suite changed keeps the earlier `results.json` as a `.bak` file.

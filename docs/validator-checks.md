@@ -96,9 +96,11 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- One check is advisory:
+- Two checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300). A test pins that list.
+  #2300) and `program:entity/cross-entity-read` (a report-only check of a
+  compiled program, `axiom-encode program-entity-reads`; no validation path
+  calls it). A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -487,14 +489,68 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## Keys the rules engine does not read
+
+Five blocking checks of the CI step
+([`engine_read_keys.py`](../src/axiom_encode/harness/engine_read_keys.py))
+refuse a key of a rule, or of a rule version, whose meaning the pinned Axiom
+rules engine drops without a message. The case that showed it: the end date of
+a parameter version under `effective_until`. The engine reads `effective_to`
+(alias `to`), so the version had no end.
+
+| Check | Refuses | What the engine does |
+| --- | --- | --- |
+| `rulespec:engine-unread-key/version` | a version key the engine does not read | ignores the key |
+| `rulespec:engine-unread-key/rule` | a rule key the engine does not read | ignores the key |
+| `rulespec:engine-unread-key/merge-key` | a YAML merge key (`<<`) in a rule or a version | does not apply merges: ignores `<<` and all it supplies |
+| `rulespec:engine-unread-key/rule-field-beside-versions` | a rule-level `effective_from`, `from`, `effective_to`, `to` or `formula` beside a non-empty `versions` | reads these only for a rule without versions |
+| `rulespec:engine-unread-key/formula-beside-values` | a version `formula` in a rule in which a version has `values` | lowers the rule as a table from the `values` only |
+
+A real-engine test shows each dropped meaning on the pinned engine: the module
+with the refused shape compiles to the same artifact as the module without it.
+
+- The read keys are not kept by hand. `data/engine_rulespec_read_keys.json`
+  is derived from the engine's published `schemas/rulespec-module.v1.schema.json`
+  at the commit of `AXIOM_RULES_ENGINE_REF` in `.github/workflows/ci.yml`.
+  Three tests hold it: one compares the snapshot's commit with that pin; one
+  derives the snapshot from a committed byte copy of that schema file
+  (`tests/fixtures/engine_read_keys/`), so it runs without an engine; a
+  real-engine test derives it from the pinned checkout. After a pin move,
+  copy the new schema file to the fixture and regenerate:
+  `python -m axiom_encode.harness.engine_read_keys <engine checkout> <commit>`.
+- The snapshot follows the encoder's CI pin, not the `axiom_rules_engine_ref`
+  of the policy repository that is validated. The key sets are equal at both
+  pins today; a check per policy-repository engine is a follow-up.
+- A version holds only `effective_from` (`from`), `effective_to` (`to`),
+  `formula` and `values`. A version-level `source` is refused: the engine
+  reads `source` in a rule only.
+- A rule may also hold `metadata` (the engine documents it as a tooling side
+  channel) and a rule-level `proof` (the encoder's proof readers take it).
+  A tooling flag such as `private` belongs under `metadata`.
+- Not judged: `module` (inert in the engine, and the encoder keeps
+  `proof_validation` and `deferred_outputs` there), the document root, the
+  nested relation and source blocks, and the row keys of `versions[].values`.
+- The merge-key check is the part of open PR #1995 at these two levels; that
+  PR refuses merge keys in the whole document outside rule metadata and
+  replaces this check when it lands.
+- The checks run on whatever module the CI step validates. A policy
+  repository gets them when it moves its `axiom_encode_ref` pin. A signed
+  module on its base branch that holds such a key is not edited by hand: it
+  gets a pending validation fingerprint until its re-encode, or a generated
+  migration.
+
 ## Publish the registry
 
 - `axiom-encode checks` lists the checks; `axiom-encode checks --json` prints
   `axiom-encode/check-registry/v1`: `encoder_version`, `registry_sha256` and
   every check.
 - [`src/axiom_encode/data/check_registry.json`](../src/axiom_encode/data/check_registry.json)
-  is the same document without the encoder version, committed and kept in sync
-  by `tests/test_checks.py`. Regenerate it after changing a check:
+  is the same document without the encoder version and without
+  `registry_sha256`, committed and kept in sync by `tests/test_checks.py`. The
+  file has no digest line, so two PRs that each add or change a check do not
+  conflict in it; the digest is derived from the entries
+  (`registry_digest(document["checks"])`) and the test checks that it equals
+  the code's. Regenerate the file after changing a check:
 
   ```bash
   uv run python -c 'from axiom_encode.checks import committed_registry_text; print(committed_registry_text(), end="")' > src/axiom_encode/data/check_registry.json

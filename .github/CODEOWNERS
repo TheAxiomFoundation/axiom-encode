@@ -1,5 +1,8 @@
-# Signing-critical code. Every change to these files needs a code-owner review;
-# branch protection enforces it with no administrator bypass.
+# Signing-critical code. This file names the code owners of these files.
+# It enforces nothing by itself: a code-owner review is required only while
+# branch protection on main has "Require review from Code Owners" on. That
+# setting has been off since December 2026 (checked 2026-12-11), so a review
+# of these files is not enforced now.
 #
 # This is the first layer, not the whole boundary. The signing job also runs the
 # rest of the encoder package, its dependency and build declarations, and any
@@ -30,7 +33,8 @@
 # The post-merge version bump (axiom-encode#2048): its workflow holds the
 # bump App's key, which can turn on auto-merge, and version_provenance gates the
 # bump and the re-encode workflow's early refusal. main requires no approving
-# review, so code-owner review is these files' only review.
+# review and code-owner review is off (see the header), so these files have no
+# required review now.
 /.github/workflows/encoder-version-bump.yml @PavelMakarchuk @MaxGhenis
 # ci.yml holds the lint gate that refuses hand-picked version changes.
 /.github/workflows/ci.yml @PavelMakarchuk @MaxGhenis
@@ -40,6 +44,11 @@
 /src/axiom_encode/content_merge_guard.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/applied_manifest_v6.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/cli.py @PavelMakarchuk @MaxGhenis
+# The pin cascade of a reviewed replacement: what a signing run may rewrite
+# in modules other than the replaced one, and the guard's replay of it.
+/src/axiom_encode/reviewed_replacement_pin_cascade.py @PavelMakarchuk @MaxGhenis
+/tests/test_reviewed_replacement_pin_cascade.py @PavelMakarchuk @MaxGhenis
+/tests/test_reviewed_replacement_pin_cascade_promotion.py @PavelMakarchuk @MaxGhenis
 /scripts/prepare_reviewed_pr_promotion.py @PavelMakarchuk @MaxGhenis
 /scripts/check_candidate_source_pin.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_pr_admission.py @PavelMakarchuk @MaxGhenis
@@ -71,12 +80,19 @@
 /src/axiom_encode/statute.py @PavelMakarchuk @MaxGhenis
 /tests/test_rulespec_citation_paths.py @PavelMakarchuk @MaxGhenis
 
-# The signer, the signing supervisor, the broker and the trust bootstrap.
+# The signer, the signing supervisor, the broker, the entrypoint and the trust
+# bootstrap.
 /cmd/axiom-encode-apply-signer/ @PavelMakarchuk @MaxGhenis
 /cmd/axiom-encode-signing-supervisor/ @PavelMakarchuk @MaxGhenis
 /scripts/provision_verification_supervisor.py @PavelMakarchuk @MaxGhenis
+/scripts/install_retired_apply_inventory.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/entrypoint.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/runtime_attestation.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/signing_cli.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/engine_binding.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/signing_broker.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/_trusted_signing_bootstrap.py @PavelMakarchuk @MaxGhenis
+/tests/test_signing_cli_isolation.py @PavelMakarchuk @MaxGhenis
 /go.mod @PavelMakarchuk @MaxGhenis
 /go.sum @PavelMakarchuk @MaxGhenis
 

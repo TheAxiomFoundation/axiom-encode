@@ -30,7 +30,10 @@ from axiom_oracles.bridges.adapters import (
     PE_US_VAR_ADAPTERS,
     PolicyEngineUSVarAdapter,
 )
-from axiom_oracles.bridges.registry import load_policyengine_registry
+from axiom_oracles.bridges.registry import (
+    PolicyEngineOracleRegistry,
+    load_policyengine_registry,
+)
 
 from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS
 from axiom_encode.repo_routing import (
@@ -131,7 +134,9 @@ def _classify_one(
     dtype: str | None,
     source_text: str | None,
     rule_index: dict[str, PolicyEngineUSVarAdapter],
+    registry: PolicyEngineOracleRegistry | None = None,
 ) -> Classification:
+    """Classify one rule by adapter name; ``registry`` defaults to the packaged one."""
     adapter = rule_index.get(rule_name)
     if adapter is None:
         return _not_comparable(legal_id, rule_name, source_text)
@@ -149,9 +154,9 @@ def _classify_one(
             return _not_comparable(legal_id, rule_name, source_text)
 
     entity, period = _adapter_entity_period(adapter)
-    registry_mapping = load_policyengine_registry().mapping_for_legal_id(
-        legal_id, country="us"
-    )
+    if registry is None:
+        registry = load_policyengine_registry()
+    registry_mapping = registry.mapping_for_legal_id(legal_id, country="us")
     if (
         registry_mapping is not None
         and registry_mapping.mapping_type == "not_comparable"

@@ -21,8 +21,9 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 import yaml
@@ -40,8 +41,10 @@ from scripts.replay_us_failure_bundles import (
     ReplayCase,
     UnsafeBundlePath,
     _context_key,
+    _git_blob_sha1,
     _read_inside,
     analyzer_module_paths,
+    build_parser,
     build_report,
     case_is_control,
     compare_reports,
@@ -60,6 +63,7 @@ from scripts.replay_us_failure_bundles import (
     main,
     read_snapshot_at,
     recorded_issue_rule,
+    referenced_context_keys,
     replay_case,
     replay_is_needed,
     run_gate,
@@ -105,6 +109,24 @@ SCHEDULE_N_FIXTURE_ALLOWANCE = 4 * 64 * 1024
 # measures 161,766 bytes and has its own three-block allowance.
 FLAT_ROMAN_FIXTURE = "local-435-554-flat-roman-20261127"
 FLAT_ROMAN_FIXTURE_ALLOWANCE = 3 * 64 * 1024
+# The retained 1396a(xx) diagnostic has its own two-block allowance.
+USC_1396A_XX_FIXTURE = "local-usc-42-1396a-xx-outline-67eb657c"
+USC_1396A_XX_FIXTURE_ALLOWANCE = 2 * 64 * 1024
+# The 7 CFR 273.4(a)(5) leaf-unit diagnostic for the roman run under a leaf
+# paragraph's root has its own one-block allowance.
+LEAF_ROMAN_FIXTURE = "local-273-4-a-5-leaf-roman-20261214"
+LEAF_ROMAN_FIXTURE_ALLOWANCE = 64 * 1024
+# The POMS SI 00520.011 diagnostic for a counterfactual "if" that is no
+# condition has its own one-block allowance; the shared budget is full.
+COUNTERFACTUAL_IF_FIXTURE = "local-poms-si-00520-011-b10-counterfactual-if-20261215"
+COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE = 64 * 1024
+# The first-line entry of a US manual section page that numeric recall refused.
+SECTION_ENTRY_FIXTURE = "local-us-ar-snap-manual-page-412-section-entry-20261217"
+SECTION_ENTRY_FIXTURE_ALLOWANCE = 64 * 1024
+# The year after a year label with its own initialism, `Fiscal Year (FY) 2026`,
+# that numeric recall refused.
+YEAR_LABEL_FIXTURE = "local-usda-snap-fy2026-income-standards-year-label-20261217"
+YEAR_LABEL_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -112,6 +134,11 @@ MAX_FIXTURE_BYTES = (
     + PRINTED_TABLE_FIXTURE_ALLOWANCE
     + SCHEDULE_N_FIXTURE_ALLOWANCE
     + FLAT_ROMAN_FIXTURE_ALLOWANCE
+    + USC_1396A_XX_FIXTURE_ALLOWANCE
+    + LEAF_ROMAN_FIXTURE_ALLOWANCE
+    + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
+    + SECTION_ENTRY_FIXTURE_ALLOWANCE
+    + YEAR_LABEL_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -228,7 +255,27 @@ def _assert_local_diagnostic_provenance(directory, case):
         "source.txt",
     }
     repository = Path(__file__).resolve().parents[1]
+    rulespec_repository = provenance.get("rulespec_repository")
+    if rulespec_repository is not None:
+        assert rulespec_repository == "TheAxiomFoundation/rulespec-us"
+        assert re.fullmatch(r"[0-9a-f]{40}", provenance["rulespec_ref"])
+        module = Path(provenance["module_path"])
+        assert module.parts[0] == "us"
+        assert ".." not in module.parts
+        assert provenance["input_origins"]["candidate.yaml"] == module.as_posix()
+        assert (
+            provenance["input_origins"]["candidate.test.yaml"]
+            == module.with_suffix(".test.yaml").as_posix()
+        )
+        assert set(provenance["input_git_blob_sha1"]) == set(
+            provenance["input_origins"]
+        )
     for name, relative in provenance["input_origins"].items():
+        if rulespec_repository is not None and name != "source.txt":
+            assert provenance["input_git_blob_sha1"][name] == _git_blob_sha1(
+                (directory / name).read_bytes()
+            )
+            continue
         source = repository / relative
         assert source.resolve().is_relative_to(repository / "tests/fixtures")
         assert not source.is_symlink()
@@ -325,6 +372,51 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert FLAT_ROMAN_FIXTURE_ALLOWANCE == (
         (flat_roman_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    usc_1396a_xx_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / USC_1396A_XX_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < usc_1396a_xx_bytes <= USC_1396A_XX_FIXTURE_ALLOWANCE
+    assert USC_1396A_XX_FIXTURE_ALLOWANCE == (
+        (usc_1396a_xx_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    leaf_roman_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / LEAF_ROMAN_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < leaf_roman_bytes <= LEAF_ROMAN_FIXTURE_ALLOWANCE
+    assert LEAF_ROMAN_FIXTURE_ALLOWANCE == (
+        (leaf_roman_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    counterfactual_if_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / COUNTERFACTUAL_IF_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < counterfactual_if_bytes <= COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
+    assert COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE == (
+        (counterfactual_if_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    section_entry_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / SECTION_ENTRY_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < section_entry_bytes <= SECTION_ENTRY_FIXTURE_ALLOWANCE
+    assert SECTION_ENTRY_FIXTURE_ALLOWANCE == (
+        (section_entry_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    year_label_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / YEAR_LABEL_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < year_label_bytes <= YEAR_LABEL_FIXTURE_ALLOWANCE
+    assert YEAR_LABEL_FIXTURE_ALLOWANCE == (
+        (year_label_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -332,8 +424,63 @@ def test_fixtures_carry_provenance_and_stay_small():
         - printed_table_bytes
         - schedule_n_bytes
         - flat_roman_bytes
+        - usc_1396a_xx_bytes
+        - leaf_roman_bytes
+        - counterfactual_if_bytes
+        - section_entry_bytes
+        - year_label_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
+
+
+def test_usc_1396a_xx_fixture_pins_rulespec_provenance():
+    directory = FIXTURES / USC_1396A_XX_FIXTURE
+    provenance = load_fixture(directory).provenance
+    assert provenance["rulespec_repository"] == "TheAxiomFoundation/rulespec-us"
+    assert provenance["rulespec_ref"] == "475bff3308d583be03062c924f75e1f0bae01281"
+    assert provenance["module_path"] == "us/statutes/42/1396a/xx.yaml"
+    assert provenance["candidate_apply_manifest"] == (
+        ".axiom/encoding-manifests/us/statutes/42/1396a/xx.json"
+    )
+    assert provenance["candidate_apply_manifest_git_blob_sha1"] == (
+        "88eded10f90008c5dc43678f04fe2b979e8c97a5"
+    )
+    provider = "providers/us/statutes/26/3304.yaml"
+    assert provenance["context_imports"] == {"us:statutes/26/3304": provider}
+
+    # Git blobs and raw SHA-256s from the pinned rulespec-us revision.
+    expected = {
+        "candidate.yaml": (
+            "ed0bf80a83de2a7f4d2a832223c63ba2f14e06e2",
+            "b387ca2b62e96b93cb4e7c2f6277a2c83b2dc311327c318e10142d281c4ea047",
+        ),
+        "candidate.test.yaml": (
+            "859fef70bfad3007f939c795472bd839de9c93ea",
+            "15d9056fb28e894ce391d0fb5bd101ef8bceb476acd5288bdc7e49d7a2115f89",
+        ),
+        provider: (
+            "42738de963f9ba4dd2f3e07f3de824f2d3095c1a",
+            "86fc1e04b86968a3fea7737fce53a8297bc20be9c7896e4527512caed95bff86",
+        ),
+    }
+    declared_blobs = (
+        provenance["input_git_blob_sha1"] | provenance["provider_git_blob_sha1"]
+    )
+    for relative, (blob, sha256) in expected.items():
+        data = _read_inside(directory, relative)
+        assert _git_blob_sha1(data) == blob == declared_blobs[relative], relative
+        assert hashlib.sha256(data).hexdigest() == sha256, relative
+        assert provenance["files"][relative] == sha256, relative
+
+
+def test_usc_1396a_xx_diagnostic_command_uses_relative_paths():
+    provenance = load_fixture(FIXTURES / USC_1396A_XX_FIXTURE).provenance
+    command = shlex.split(provenance["diagnostic_command"])
+    assert command[:3] == ["python", "scripts/replay_us_failure_bundles.py", "replay"]
+    args = build_parser().parse_args(command[2:])
+    assert args.bundles is None
+    for path in (args.fixtures, args.out):
+        assert path and not PureWindowsPath(path).anchor and not path.startswith("~")
 
 
 def test_printed_table_fixture_keeps_its_derived_runtime_input_origin():
@@ -505,7 +652,7 @@ def test_real_engine_public_proof_alias_preserves_program_and_companion(
             rulespec_roots=[checkout],
             output=output,
             cwd=real_engine.root,
-            env=os.environ.copy(),
+            env={"PATH": os.environ.get("PATH", "")},
         )
         assert compiled.returncode == 0, compiled.stderr or compiled.stdout
         payloads.append(output.read_bytes())
@@ -1257,6 +1404,99 @@ def test_imports_resolve_from_context_and_can_be_disabled(tmp_path):
     )
 
 
+def _withhold_provider(bundle: Path, action: str, *, keep_bytes: bool = True) -> None:
+    """Move the imported provider out of the visible context, as the budget does."""
+
+    slug = bundle / "generated/target/_eval_workspaces/runner-a/us-statute-26-2"
+    workspace = slug / "workspace"
+    visible = workspace / "context/statutes/26/1.yaml"
+    withheld = slug / "withheld-context/context/statutes/26/1.yaml"
+    if keep_bytes:
+        withheld.parent.mkdir(parents=True)
+        withheld.write_bytes(visible.read_bytes())
+    visible.unlink()
+    manifest_path = workspace / "context-manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["context_files"] = [
+        item
+        for item in manifest["context_files"]
+        if item["workspace_path"] != "context/statutes/26/1.yaml"
+    ]
+    record = {
+        "import_path": "us:statutes/26/1",
+        "workspace_path": "context/statutes/26/1.yaml",
+        "action": action,
+    }
+    if action == "interface":
+        view = "context/statutes/26/1.interface.txt"
+        (workspace / view).write_text("interface view, not the module\n")
+        manifest["context_files"].append(
+            {"import_path": "us:statutes/26/1", "workspace_path": view}
+        )
+        record["interface_path"] = view
+    manifest["context_budget"] = {"withheld": [record]}
+    manifest_path.write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize("action", ["interface", "dropped"])
+def test_withheld_providers_resolve_from_the_bundle_copy(tmp_path, action):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, action)
+    (module,) = discover_bundle_modules(bundle.parent)
+
+    case = load_fixture(extract_fixture(module, tmp_path / "fixtures"))
+    report = build_report([case])
+
+    assert case.context == {"us:statutes/26/1": CONTEXT_MODULE}
+    assert report["cases"][0]["imports_resolved"] == 1
+    assert not any(RECALL_15_PERCENT in issue for issue in report["cases"][0]["issues"])
+
+
+def test_a_bundle_without_the_withheld_bytes_is_refused(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, "dropped", keep_bytes=False)
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert len(errors) == 1
+    assert "lacks the real bytes" in str(errors[0])
+
+
+def test_a_symlinked_withheld_copy_is_refused(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, "dropped", keep_bytes=False)
+    slug = bundle / "generated/target/_eval_workspaces/runner-a/us-statute-26-2"
+    target = slug / "withheld-context/context/statutes/26/1.yaml"
+    target.parent.mkdir(parents=True)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(CONTEXT_MODULE)
+    target.symlink_to(outside)
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert "lacks the real bytes" in str(errors[0])
+
+
+@pytest.mark.parametrize("withheld", [{"a": 1}, ["not-an-object"]])
+def test_a_malformed_withheld_list_is_refused(tmp_path, withheld):
+    bundle = _synthetic_bundle(tmp_path)
+    manifest_path = (
+        bundle
+        / "generated/target/_eval_workspaces/runner-a/us-statute-26-2/workspace"
+        / "context-manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text())
+    manifest["context_budget"] = {"withheld": withheld}
+    manifest_path.write_text(json.dumps(manifest))
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert "context_budget.withheld" in str(errors[0])
+
+
 def test_imported_value_must_match_to_satisfy_recall(tmp_path):
     bundle = _synthetic_bundle(tmp_path, CONTEXT_MODULE.replace("'0.15'", "'0.2'"))
     (module,) = discover_bundle_modules(bundle.parent)
@@ -1505,6 +1745,68 @@ def test_unprefixed_imports_without_a_policy_prefix_count_as_unresolved():
     )
 
     assert import_symbol_contents(case) == ([], ["statutes/26/1#tax_rate"])
+
+
+_FAKE_IMPORT_URI = "us:statutes/26/1#tax_rate"
+
+
+def _replay_case_with(candidate: str) -> ReplayCase:
+    return ReplayCase(
+        case_id="x",
+        run_id="1",
+        citation="us/statute/26/2",
+        module_path="statutes/26/2.yaml",
+        candidate=candidate,
+        tests=None,
+        source="The tax is 15 percent of income.",
+        source_metadata=None,
+        policy_prefix="us",
+        context={"us:statutes/26/1": "format: rulespec/v1\nrules: []\n"},
+    )
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    (
+        "format: rulespec/v1\nmodule:\n  summary: |\n    imports:\n"
+        f"      - {_FAKE_IMPORT_URI}\nrules: []\n",
+        f"format: rulespec/v1\nmodule:\n  imports:\n    - {_FAKE_IMPORT_URI}\n"
+        "rules: []\n",
+        "format: rulespec/v1\nrules:\n  - name: tax\n    description: |\n"
+        f"      imports:\n        - {_FAKE_IMPORT_URI}\n",
+        f'format: rulespec/v1\nimports:\n  - "{_FAKE_IMPORT_URI} "\nrules: []\n',
+        f"format: rulespec/v1\nimports:\n  - {_FAKE_IMPORT_URI}\nrules: [unclosed\n",
+    ),
+    ids=(
+        "summary_block_scalar",
+        "nested_under_module",
+        "rule_description_block_scalar",
+        "quoted_item_with_space",
+        "unparsable_yaml",
+    ),
+)
+def test_replay_binds_no_symbol_for_text_the_engine_does_not_import(candidate):
+    assert import_symbol_contents(_replay_case_with(candidate)) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "imports_block",
+    (
+        f"imports:\n  - {_FAKE_IMPORT_URI}\n",
+        f"imports: [{_FAKE_IMPORT_URI}]\n",
+        f'"imports":\n  - "{_FAKE_IMPORT_URI}"\n',
+    ),
+    ids=("block_sequence", "flow_sequence", "quoted_key_and_item"),
+)
+def test_replay_binds_and_collects_context_for_a_top_level_import(imports_block):
+    candidate = "format: rulespec/v1\n" + imports_block + "rules: []\n"
+    case = _replay_case_with(candidate)
+
+    assert import_symbol_contents(case) == (
+        [("tax_rate", case.context["us:statutes/26/1"])],
+        [],
+    )
+    assert referenced_context_keys(candidate, "us") == ["us:statutes/26/1"]
 
 
 def test_symlinked_bundle_roots_are_load_errors(tmp_path):
