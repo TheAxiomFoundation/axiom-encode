@@ -1665,6 +1665,9 @@ def test_a_locally_made_bound_review_admits_without_a_model_call(
     payload = json.loads((run.repo / CANONICAL).read_text())
     assert payload[cli.REPLACEMENT_REVIEW_FIELD] == made["binding"]
     assert run.signed == 1
+    # The writer's own post-install verifier (mocked in this fixture) and the
+    # guard admit the manifest with its review binding.
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
 
 
 @pytest.mark.parametrize(
@@ -1675,6 +1678,9 @@ def test_a_locally_made_bound_review_admits_without_a_model_call(
         "other-behavior-record",
         "other-head",
         "no-record",
+        "other-base",
+        "other-predecessor",
+        "other-review-record",
     ],
 )
 def test_a_bound_review_that_does_not_match_refuses(
@@ -1701,6 +1707,18 @@ def test_a_bound_review_that_does_not_match_refuses(
         _bound_review(run, tmp_path)
     if defect == "no-binding":
         run.review_binding = None
+    if defect == "other-base":
+        run.review_binding = {**run.review_binding, "base_commit": "f" * 40}
+    if defect == "other-predecessor":
+        run.review_binding = {
+            **run.review_binding,
+            "old": {**run.review_binding["old"], "rulespec_sha256": "0" * 64},
+        }
+    if defect == "other-review-record":
+        run.review_binding = {
+            **run.review_binding,
+            "generalist_review_sha256": "0" * 64,
+        }
     if defect == "no-record":
         from axiom_encode import candidate_review_record as crr
 
@@ -1800,3 +1818,123 @@ def test_the_local_step_refuses_an_admission_file_with_other_members(tmp_path):
             run.blob(run.head, COMPANION),
             admission_file,
         )
+
+
+def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tools):
+    # End to end: `review-record create --replacement-base` (reviewer scripted)
+    # writes the record and the binding; the hosted writer admits exactly them.
+    from axiom_encode import candidate_review_record as crr
+    from tests.test_candidate_review_record import PASS, scripted
+
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    admission_file = tmp_path / "replacement-admission.json"
+    admission_file.write_text(
+        json.dumps(
+            {
+                "generator": run.generator,
+                "behavior_change_record": run.behavior_change_record,
+            }
+        )
+    )
+    corpus = tmp_path / "local-corpus"
+    corpus.mkdir()
+    out = tmp_path / "local" / "record.json"
+    out.parent.mkdir()
+    args = SimpleNamespace(
+        repo=run.repo,
+        corpus_path=corpus,
+        out=out,
+        run_id="local:run-7",
+        attempt=1,
+        max_finding_chars=None,
+        citation=CITATION,
+        replacement_base=run.base,
+        replacement_admission_file=admission_file,
+    )
+    contexts: list[str] = []
+    real_review = cli._review_staged_rulespec_pair
+
+    def spy(relative_path, rulespec, companion, *, source_text, cwd, advisory_context):
+        contexts.append(advisory_context)
+        return real_review(
+            relative_path,
+            rulespec,
+            companion,
+            source_text=source_text,
+            cwd=cwd,
+            advisory_context=advisory_context,
+        )
+
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(
+            patch(
+                "axiom_encode.cli.load_rulespec_local_corpus_release",
+                return_value=object(),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "axiom_encode.cli.resolve_corpus_source_unit",
+                return_value=SimpleNamespace(body="source\n"),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "axiom_encode.harness.validator_pipeline.run_claude_code",
+                side_effect=scripted(PASS),
+            )
+        )
+        stack.enter_context(patch.object(cli, "_review_staged_rulespec_pair", spy))
+        assert cli._create_review_record(args) == 0
+    assert len(contexts) == 1
+    assert replacement_review.CONTEXT_SCHEMA in contexts[0]
+    assert run.blob(run.base, PRIMARY).decode() in contexts[0]
+    record = json.loads(out.read_text())
+    binding = json.loads(
+        out.with_name(out.name + ".replacement-binding.json").read_text()
+    )
+    assert record["status"] == "passed"
+
+    document = crr.build_read_document(
+        rulespec_pr=42,
+        head_sha=run.head,
+        body="body",
+        records=[record],
+        run_id="12345",
+        run_attempt=1,
+    )
+    read_file = tmp_path / "review-record-read.json"
+    read_file.write_text(crr.canonical_json(document))
+    run.args.require_review = False
+    run.args.require_review_record = read_file
+    run.review_binding = binding
+    run.run(monkeypatch)
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    assert payload[cli.REPLACEMENT_REVIEW_FIELD] == binding
+    assert run.reviews == [] and run.signed == 1
+
+
+@pytest.mark.parametrize("value", [None, {}, {"schema": "other"}, "binding"])
+def test_a_manifest_with_a_malformed_review_binding_is_refused(
+    tmp_path, monkeypatch, value
+):
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+    payload[cli.REPLACEMENT_REVIEW_FIELD] = value
+    issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert any(replacement_review.BINDING_SCHEMA in str(issue) for issue in issues)
+
+
+def test_a_review_binding_without_a_receipt_is_refused(tmp_path, monkeypatch):
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    del payload[receipt.BINDING_FIELD]
+    payload[cli.REPLACEMENT_REVIEW_FIELD] = {}
+    issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert any(f"unsupported {cli.REPLACEMENT_REVIEW_FIELD}" in i for i in issues)
