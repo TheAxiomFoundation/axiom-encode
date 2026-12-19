@@ -1021,25 +1021,23 @@ def _decide_fills(
     slot_map: SlotMap,
     modules: Mapping[str, Module],
     result: Walk,
-    accepted: Mapping[str, Sequence[Rule]],
     static: Mapping[str, Refusal],
 ) -> tuple[dict[str, list[Rule]], dict[str, Refusal]]:
     """Judge every fill against one walk, in slot-map order.
 
-    The program without fills is the walk's scope minus what only the accepted
-    fills bring. Fills are then added one by one in slot-map order: a fill
-    whose source closure defines a name that the program, or an earlier fill,
-    already defines is refused, and the reason names the earlier owner. Two
-    fills that exclude each other therefore keep the first, as if the second
-    were absent.
+    Readers come from ``result``, the walk of the fills accepted on the last
+    pass. Names are checked by building the program one fill at a time in
+    slot-map order, starting from the program without fills: the footprint of
+    a fill is what its acceptance adds to the scope (its source closure and
+    what by-name discovery then brings). A footprint that defines a name the
+    program so far already defines is refused, and the reason names the
+    earlier owner. Of two fills that exclude each other, the first is kept, as
+    if the second were absent.
     """
 
-    roots = set(_import_closure(slot_map.roots, modules))
-    brought: set[str] = set()
-    for slot, sources in accepted.items():
-        brought |= set(_import_closure([r.module for r in sources], modules))
-    owners = _defined_names(sorted(set(result.scoped) - (brought - roots)), modules)
-    generated_by: dict[str, str] = {}
+    prior = _assembly_walk(slot_map, modules, {})
+    owners = _defined_names(prior.scoped, modules)
+    generated_by: set[str] = set()
     decided: dict[str, list[Rule]] = {}
     refused: dict[str, Refusal] = dict(static)
     for fill in slot_map.fills:
@@ -1050,25 +1048,10 @@ def _decide_fills(
             continue
         defined = sorted(owners.get(fill.slot, set()))
         sources, refusal = check_fill(fill, modules, readers, defined)
-        closure: set[str] = set()
+        trial = None
         if refusal is None:
-            closure = set(_import_closure([r.module for r in sources], modules))
+            closure = _import_closure([r.module for r in sources], modules)
             missing = sorted(target for target in closure if target not in modules)
-            clash = sorted(
-                {
-                    f"{rule.name} ({', '.join(sorted(owners[rule.name] - closure))})"
-                    for target in sorted(closure - set(missing))
-                    for rule in modules[target].rules
-                    if rule.kind not in _RELATION_KINDS
-                    and owners.get(rule.name, set()) - closure
-                }
-                | {
-                    f"{rule.name} (fill {generated_by[rule.name]})"
-                    for target in sorted(closure - set(missing))
-                    for rule in modules[target].rules
-                    if rule.name in generated_by
-                }
-            )
             if missing:
                 refusal = Refusal(
                     fill.slot,
@@ -1076,21 +1059,42 @@ def _decide_fills(
                     "the source modules import targets outside the pool, whose names "
                     "cannot be checked: " + ", ".join(missing),
                 )
-            elif clash:
+        if refusal is None:
+            trial = _assembly_walk(slot_map, modules, {**decided, fill.slot: sources})
+            footprint = sorted(
+                target
+                for target in set(trial.scoped) - set(prior.scoped)
+                if target in modules
+            )
+            clash = sorted(
+                {
+                    f"{rule.name} ({', '.join(sorted(owners[rule.name]))})"
+                    for target in footprint
+                    for rule in modules[target].rules
+                    if rule.kind not in _RELATION_KINDS and rule.name in owners
+                }
+                | {
+                    f"{rule.name} (fill {rule.name})"
+                    for target in footprint
+                    for rule in modules[target].rules
+                    if rule.name in generated_by
+                }
+            )
+            if clash:
                 refusal = Refusal(
                     fill.slot,
                     fill.op,
                     "the source modules define names that the program already "
                     "defines: " + ", ".join(clash),
                 )
-        if refusal is not None:
-            refused[fill.slot] = refusal
+        if refusal is not None or trial is None:
+            refused[fill.slot] = refusal  # type: ignore[assignment]
             continue
         decided[fill.slot] = sources
-        for name, targets in _defined_names(sorted(closure), modules).items():
-            owners.setdefault(name, set()).update(targets)
+        prior = trial
+        owners = _defined_names(prior.scoped, modules)
         if fill.op != "select":
-            generated_by[fill.slot] = fill.slot
+            generated_by.add(fill.slot)
     return decided, refused
 
 
@@ -1100,8 +1104,8 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
             raise AssembleError(f"root {root} is not a landed module under the pool")
 
     # Fixed point. Start from the roots only: a fill's source module enters
-    # the scope only after the fill is accepted. Refusals that do not depend on readers are final; every other decision
-    # is made again on each pass, from scratch, against the walk of the fills
+    # the scope only after the fill is accepted. Refusals that do not depend
+    # on readers are final; every other decision is made again on each pass, from scratch, against the walk of the fills
     # accepted so far. The result is a fixed point: the output is the walk of
     # the accepted fills, and every other fill is judged against that walk, so
     # a refused or unused fill changes nothing. When the passes cycle, the
@@ -1116,7 +1120,7 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
     seen: list[frozenset[str]] = []
     for _ in range(64 * (len(slot_map.fills) + 1) ** 2):
         final = _assembly_walk(slot_map, modules, accepted)
-        decided, refused = _decide_fills(slot_map, modules, final, accepted, static)
+        decided, refused = _decide_fills(slot_map, modules, final, static)
         if set(decided) == set(accepted):
             break
         state = frozenset(decided)
@@ -1229,6 +1233,27 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
                 for slot, sources in sorted(accepted.items())
             },
         },
+        # Each emitted node exists only because a rule's name differs from the
+        # slot it fills: re-encoding the unit with the slot name removes it.
+        "wiring_nodes": [
+            {
+                "slot": fill.slot,
+                "op": fill.op,
+                "rules": [rule.name for rule in accepted[fill.slot]],
+                "cause": "name mismatch: "
+                + ", ".join(
+                    f"{rule.module}#{rule.name} fills slot {fill.slot}"
+                    for rule in accepted[fill.slot]
+                ),
+                "removed_by": f"re-encode of {fill.stated_by} naming the rule "
+                f"{fill.slot!r} (entity {accepted[fill.slot][0].entity}, period "
+                f"{accepted[fill.slot][0].period})"
+                if fill.op == "alias"
+                else f"an encoded unit that states {fill.slot!r} as a total",
+            }
+            for fill in slot_map.fills
+            if fill.slot in accepted and fill.op != "select"
+        ],
         "refusals": [item.to_dict() for item in refusals],
         "unused_fills": unused,
         "unfilled_slots": unfilled,
@@ -1430,6 +1455,10 @@ def _print_report(
     print(f"by-name fills: {len(report['fills']['by_name'])}")
     for slot, sources in report["fills"]["accepted"].items():
         print(f"  fill {slot} <- {', '.join(sources)}")
+    for node in report["wiring_nodes"]:
+        print(
+            f"wiring node {node['slot']}: {node['cause']}; remove by {node['removed_by']}"
+        )
     for item in report["refusals"]:
         print(f"REFUSED {item['op']} {item['slot']}: {item['reason']}")
     for slot in report["unused_fills"]:

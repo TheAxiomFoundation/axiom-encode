@@ -223,6 +223,17 @@ def test_by_name_fill_and_alias_make_modules_read(repo: Path, tmp_path: Path) ->
             "conditions": ["xx_unit_passes_test"],
         }
     ]
+    assert report["wiring_nodes"] == [
+        {
+            "slot": "state_eligible",
+            "op": "alias",
+            "rules": ["xx_unit_passes_test"],
+            "cause": "name mismatch: us-xx:policies/agency/manual/eligibility"
+            "#xx_unit_passes_test fills slot state_eligible",
+            "removed_by": "re-encode of us-xx/manual/agency/eligibility naming the "
+            "rule 'state_eligible' (entity Household, period Month)",
+        }
+    ]
     assert sorted(slot["slot"] for slot in report["unfilled_slots"]) == [
         "income_low",
         "rent_paid",
@@ -1040,3 +1051,110 @@ def test_a_fill_importing_outside_the_pool_is_refused(tmp_path: Path) -> None:
 
     assert len(result.refusals) == 1
     assert "us:statutes/26/1/a" in result.refusals[0].reason
+
+
+def test_the_footprint_includes_what_discovery_brings(tmp_path: Path) -> None:
+    # Fill a's source reads x, which only mx defines (by name); mx also
+    # defines h, which fill b's module defines. b comes first and is kept.
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r", [_money("out", "Household", "a_slot + b_slot")], kind="composition"
+            ),
+            f"{STATE}/ma.yaml": _module("ma", [_money("a_src", "Household", "x")]),
+            f"{STATE}/mx.yaml": _module(
+                "mx", [_money("x", "Household", "w"), _money("h", "Household", "w")]
+            ),
+            f"{STATE}/mb.yaml": _module(
+                "mb", [_money("b_src", "Household", "w"), _money("h", "Household", "w")]
+            ),
+        },
+    )
+    first = _fill("b_slot", "mb#b_src", "mb")
+    second = _fill("a_slot", "ma#a_src", "ma")
+    both = _assemble(root, _probe_slots(tmp_path / "both.yaml", [first, second]))
+    alone = _assemble(root, _probe_slots(tmp_path / "alone.yaml", [first]))
+
+    assert [item.slot for item in both.refusals] == ["a_slot"]
+    assert "h (us-xx:policies/agency/manual/mb)" in both.refusals[0].reason
+    assert both.spec == alone.spec
+
+
+def test_a_fill_clashing_with_the_program_without_fills_is_refused(
+    tmp_path: Path,
+) -> None:
+    # md is in the program without fills (by name, for the root) and defines
+    # h; fill b's module defines h too. Fill a imports md and stays valid.
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r",
+                [_money("out", "Household", "a_slot + b_slot + d_name")],
+                kind="composition",
+            ),
+            f"{STATE}/md.yaml": _module(
+                "md",
+                [_money("d_name", "Household", "w"), _money("h", "Household", "w")],
+            ),
+            f"{STATE}/ma.yaml": _module(
+                "ma",
+                [_money("a_src", "Household", "d_name")],
+                imports=["us-xx:policies/agency/manual/md"],
+            ),
+            f"{STATE}/mb.yaml": _module(
+                "mb", [_money("b_src", "Household", "w"), _money("h", "Household", "w")]
+            ),
+        },
+    )
+    fills = [_fill("b_slot", "mb#b_src", "mb"), _fill("a_slot", "ma#a_src", "ma")]
+    both = _assemble(root, _probe_slots(tmp_path / "both.yaml", fills))
+    alone = _assemble(root, _probe_slots(tmp_path / "alone.yaml", fills[1:]))
+
+    assert [item.slot for item in both.refusals] == ["b_slot"]
+    assert "h (us-xx:policies/agency/manual/md)" in both.refusals[0].reason
+    assert both.spec == alone.spec
+
+
+def test_a_module_defining_an_earlier_fill_name_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r", [_money("out", "Household", "a_slot + b_slot")], kind="composition"
+            ),
+            f"{STATE}/ma.yaml": _module("ma", [_money("a_src", "Household", "w")]),
+            f"{STATE}/mb.yaml": _module(
+                "mb",
+                # Person: never found by name for the Household slot.
+                [_money("b_src", "Household", "w"), _money("a_slot", "Person", "v")],
+            ),
+        },
+    )
+    fills = [_fill("a_slot", "ma#a_src", "ma"), _fill("b_slot", "mb#b_src", "mb")]
+    result = _assemble(root, _probe_slots(tmp_path / "s.yaml", fills))
+
+    assert [item.slot for item in result.refusals] == ["b_slot"]
+    assert "a_slot (fill a_slot)" in result.refusals[0].reason
+
+
+def test_the_report_lists_imports_outside_the_pool(tmp_path: Path) -> None:
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r",
+                [_money("out", "Household", "w")],
+                kind="composition",
+                imports=["us:statutes/26/1/a"],
+            ),
+        },
+    )
+    result = _assemble(root, _probe_slots(tmp_path / "s.yaml", []))
+
+    assert result.report["imports_outside_pool"] == ["us:statutes/26/1/a"]
