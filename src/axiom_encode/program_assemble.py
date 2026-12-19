@@ -1073,7 +1073,7 @@ def _decide_fills(
                 elif len(targets) > 1:
                     # A duplicate inside the footprint itself.
                     found[name] = set(targets)
-                if name in generated_by:
+                if name in generated_by or (name == fill.slot and fill.op != "select"):
                     found.setdefault(name, set()).add(f"fill {name}")
             for name, targets in trial.conflicts.items():
                 if name not in prior.conflicts:
@@ -1081,6 +1081,17 @@ def _decide_fills(
                         f"fill {name}" if target.startswith("program:") else target
                         for target in targets
                     )
+            # The slot must bind to this fill (or to the selected module).
+            bound = trial.reached.get(fill.slot)
+            expected = (
+                sources[0].module
+                if fill.op == "select"
+                else f"program:{slot_map.program}"
+            )
+            if bound is None or bound.module != expected:
+                found.setdefault(fill.slot, set()).add(
+                    f"binds to {bound.module if bound else 'nothing'}"
+                )
             clash = [
                 f"{name} ({', '.join(sorted(targets))})"
                 for name, targets in sorted(found.items())
@@ -1089,8 +1100,8 @@ def _decide_fills(
                 refusal = Refusal(
                     fill.slot,
                     fill.op,
-                    "the source modules define names that the program already "
-                    "defines: " + ", ".join(clash),
+                    "accepting the fill would define names twice or leave the slot "
+                    "unbound: " + ", ".join(clash),
                 )
         if refusal is not None or trial is None:
             refused[fill.slot] = refusal  # type: ignore[assignment]
@@ -1111,9 +1122,9 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
     # Fixed point. Start from the roots only: a fill's source module enters
     # the scope only after the fill is accepted. Refusals that do not depend
     # on readers are final; every other decision is made again on each pass,
-    # from scratch, against the walk of the fills accepted so far. The result is a fixed point: the output is the walk of
-    # the accepted fills, and every other fill is judged against that walk, so
-    # a refused or unused fill changes nothing. When the passes cycle, the
+    # from scratch, against the walk of the fills accepted so far. The result
+    # is a fixed point: the output is the walk of the accepted fills, and
+    # every other fill is judged against that walk, so a refused or unused fill changes nothing. When the passes cycle, the
     # last toggling fill in slot-map order is refused and the passes go on;
     # each cycle refuses one fill, so the bound below is a safety net only.
     static: dict[str, Refusal] = {}

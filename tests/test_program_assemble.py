@@ -890,7 +890,7 @@ def test_a_fill_whose_module_redefines_a_program_name_is_refused(
 
     assert len(result.refusals) == 1
     assert result.refusals[0].reason.endswith(
-        "already defines: k (us-xx:policies/agency/manual/ma, "
+        "k (us-xx:policies/agency/manual/ma, "
         "us-xx:policies/agency/manual/root), n_name (us-xx:policies/agency/manual/ma, "
         "us-xx:policies/agency/manual/root)"
     )
@@ -1221,3 +1221,37 @@ def test_a_sum_wiring_node_names_the_missing_total(repo: Path, tmp_path: Path) -
 
     [node] = result.report["wiring_nodes"]
     assert node["cause"] == "no unit states the total; terms xx_rent_a, xx_rent_b"
+
+
+@pytest.mark.parametrize("via", ["own", "import"])
+def test_a_fill_whose_footprint_defines_the_slot_is_refused(
+    tmp_path: Path, via: str
+) -> None:
+    # The source module (or a module it imports) defines a parameter with the
+    # slot name: the slot would bind to it, not to the fill.
+    root = tmp_path / "rulespec-us"
+    slot_param = _rule("a_slot", None, "Money", "5", kind="parameter")
+    files = {
+        f"{STATE}/root.yaml": _module(
+            "r", [_money("out", "Household", "a_slot")], kind="composition"
+        ),
+        f"{STATE}/ma.yaml": _module(
+            "ma",
+            [
+                _money("a_src", "Household", "w"),
+                *([slot_param] if via == "own" else []),
+            ],
+            imports=["us-xx:policies/agency/manual/mp"] if via == "import" else None,
+        ),
+    }
+    if via == "import":
+        files[f"{STATE}/mp.yaml"] = _module("mp", [slot_param])
+    _probe_tree(root, files)
+    result = _assemble(
+        root, _probe_slots(tmp_path / "s.yaml", [_fill("a_slot", "ma#a_src", "ma")])
+    )
+
+    assert [item.slot for item in result.refusals] == ["a_slot"]
+    assert "a_slot (" in result.refusals[0].reason
+    assert "transformations" not in result.spec
+    assert result.report["wiring_nodes"] == []
