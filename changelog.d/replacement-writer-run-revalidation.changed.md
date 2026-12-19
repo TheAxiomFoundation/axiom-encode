@@ -1,0 +1,1 @@
+The inactive reviewed-replacement writer now rechecks the run authorization live (`revalidate_replacement_run` on the attested run admission) before it signs, and refuses when the trusted runtime holds no run admission for its admission. The replacement read budget after the preflight is 61.

@@ -1177,16 +1177,15 @@ attested generator and behaviour-change record, and the record's review.
 Missing, stale or other-bytes input refuses before signing. The manifest
 signs the binding as `replacement_review`.
 
-**Activation preconditions.** Do not turn the lane on before both hold:
+**Run authorization recheck.** Before it signs, the replacement writer
+rechecks the run authorization live (`revalidate_replacement_run` on the
+attested `reviewed_replacement_run`): the run is still in progress at the same
+commit, the dispatcher (or the exact-head approvals) is unchanged, main is
+still the base, and no changes-requested review is new. A withdrawn approval
+refuses before any signature, as in the new-module writer.
 
-- The writer rechecks the run authorization before it signs: the run is
-  still in progress at the same commit, the dispatcher (or the exact-head
-  approvals) is unchanged, and no changes-requested review is new. The
-  new-module writer does this; the replacement writer rechecks only the
-  candidate, so a withdrawn approval is caught only by the publication
-  recheck, after signing. The fix is a `revalidate_replacement_run` call in
-  the writer, and four more reads in `reads_after_preflight` (61, so the
-  preflight waits for the reset more often).
+**Activation precondition.** Do not turn the lane on before this holds:
+
 - The option B status check is live. Nothing in this lane is signed by a
   reviewer: the review record and its binding sit in the pull request body,
   which anyone with write access can edit. This is the same trust hole as the
@@ -1202,11 +1201,12 @@ dispatcher, the head and base are unchanged, main is the base, and the
 reviews give the same decision. An attestation with both a
 new-module and a replacement admission is refused.
 
-**Read budget.** After the preflight, one replacement job takes about 57
-anonymous reads (`reads_after_preflight`), close to the 60 an hour of one
+**Read budget.** After the preflight, one replacement job takes about 61
+anonymous reads (`reads_after_preflight`), more than the 60 an hour of one
 runner address. The count assumes one page each of changed files and of
-reviews. The preflight reserves them and waits for the reset when the
-budget is short.
+reviews. The preflight reserves them and waits for the reset when the budget
+is short, but one window cannot hold all of them: the last reads of a job
+depend on the next window. Open before activation.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record and
