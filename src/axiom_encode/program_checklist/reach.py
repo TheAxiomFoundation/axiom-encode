@@ -61,9 +61,7 @@ def _references(node: object, names: set[str], params: set[str], relations: set[
             params.add(node["parameter"])
         if isinstance(node.get("relation"), str):
             relations.add(node["relation"])
-        for key, value in node.items():
-            if key in ("semantics", "source", "source_url", "unit", "dtype"):
-                continue
+        for value in node.values():
             _references(value, names, params, relations)
     elif isinstance(node, list):
         for value in node:
@@ -89,7 +87,7 @@ def walk(artifact: Mapping, outputs: Iterable[str]) -> Reach:
                 reach.parameters.setdefault(
                     name, RuleNode(name, "parameter", parameters[name].get("id"))
                 )
-            else:
+            elif name not in reach.missing_outputs:
                 reach.inputs.add(name)
             continue
         rule = derived[name]

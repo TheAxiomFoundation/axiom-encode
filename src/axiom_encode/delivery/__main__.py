@@ -116,14 +116,22 @@ def cmd_project(args: argparse.Namespace) -> int:
     at = _when(args.at, head_time)
     corpus = load_corpus_units(args.corpus_units, args.corpus_release)
     scopes = program_scopes(config.programs, args.corpus_repo, corpus, at)
+    checklists = []
     for value in args.checklist or []:
         program, sep, path = value.partition("=")
         if not sep or program not in scopes:
             raise SystemExit(
                 f"--checklist: expected PROGRAM=PATH with a configured program, got {value!r}"
             )
-        apply_checklist(
-            scopes[program], json.loads(Path(path).read_text(encoding="utf-8"))
+        card = json.loads(Path(path).read_text(encoding="utf-8"))
+        apply_checklist(scopes[program], card)
+        checklists.append(
+            {
+                "program": program,
+                "checklist_program": card.get("program"),
+                "rulespec_ref": card.get("rulespec_ref"),
+                "corpus_release": card.get("corpus_release"),
+            }
         )
     rng = random.Random(args.seed)
     start = first_event_time(events)
@@ -161,6 +169,7 @@ def cmd_project(args: argparse.Namespace) -> int:
         "rulespec_ref": sha,
         "corpus_units_release": corpus.release,
         "minimums_enforced": enforce,
+        "checklists": checklists,
         "programs": programs,
         "milestones": milestones,
     }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import sys
 from importlib import resources
@@ -10,21 +11,34 @@ from pathlib import Path
 
 import yaml
 
+from ..delivery.attempts import read_attempts
+from ..delivery.landings import module_citations
 from ..delivery.scope import corpus_revision_at, read_bundle
-from ..unit_classification import read_provision_rows
+from ..unit_classification import read_headings, read_provision_rows
 from .reach import PROGRAM_FILE, walk
 from .rulespec import RepoAtRef, module_facts, oracle_pending_ids
 from .scorecard import (
     SCHEMA,
     compiles,
     conformance,
+    node_decisions,
+    provision_modules,
     reach_summary,
     rules_of_encoding,
     scope_and_have,
     served,
     validation,
 )
-from .units import citing_modules, classify, program_modules, scope_rows, unit_states
+from .units import (
+    Release,
+    citing_modules,
+    classify,
+    program_modules,
+    program_scoped_documents,
+    scope_rows,
+    under,
+    unit_states,
+)
 
 
 def _labelled(values: list[str], flag: str) -> dict[str, str]:
@@ -50,6 +64,8 @@ def _scope_documents(
 ) -> tuple[list[str], dict]:
     if args.scope_document:
         return list(args.scope_document), {"basis": "documents-given"}
+    if not args.bundle:
+        return [], {"basis": "no-bundle"}
     revision = args.corpus_ref or corpus_revision_at(args.corpus_repo, _now())
     bundle = read_bundle(args.corpus_repo, args.bundle, revision)
     if bundle is None:
@@ -82,6 +98,18 @@ def _now():
     return datetime.now(tz=UTC)
 
 
+def _attempts_by_unit(patterns: list[str] | None) -> dict[str, list[dict]] | None:
+    if not patterns:
+        return None
+    paths = sorted(
+        {p for pattern in patterns for p in glob.glob(pattern, recursive=True)}
+    )
+    grouped: dict[str, list[dict]] = {}
+    for fact in read_attempts(paths):
+        grouped.setdefault(fact["citation"], []).append(fact)
+    return grouped
+
+
 def build(args: argparse.Namespace) -> dict:
     repo = RepoAtRef(args.rulespec, args.ref)
     spec_raw = repo.read(args.program)
@@ -91,6 +119,7 @@ def build(args: argparse.Namespace) -> dict:
     program_id = spec["program"]
     outputs = list(spec.get("outputs") or [])
     jurisdiction = program_id.split("/", 1)[0]
+    layers = list(args.layer or [jurisdiction])
 
     artifact_paths = _labelled(args.artifact, "--artifact")
     if not artifact_paths:
@@ -107,7 +136,8 @@ def build(args: argparse.Namespace) -> dict:
         if args.served_artifact
         else None
     )
-    every_module = {n.module for n in reach.rules}
+    closure = program_modules(main) - {PROGRAM_FILE}
+    every_module = set(closure)
     for artifact in [
         *artifacts.values(),
         *([served_artifact] if served_artifact else []),
@@ -117,16 +147,55 @@ def build(args: argparse.Namespace) -> dict:
     facts = module_facts(repo, every_module)
     main_summary = reach_summary(reach, facts)
 
-    documents, scope_basis = _scope_documents(args, jurisdiction)
-    rows = scope_rows(
-        read_provision_rows(_provision_files(args.corpus_provisions)), documents
+    files = _provision_files(args.corpus_provisions)
+    all_rows = list(read_provision_rows(files))
+    every_path = set(read_headings(files)) | {r.citation_path for r in all_rows}
+    containers = every_path - {r.citation_path for r in all_rows}
+    release = Release(every_path)
+    documents, scope_basis = (
+        _scope_documents(args, jurisdiction)
+        if args.scope_from != "program"
+        else ([], {})
     )
+    if args.scope_from != "bundle" and not args.scope_document:
+        scoped = [
+            f"{('us' if layer == 'federal' else jurisdiction)}/{item}.yaml"
+            for layer in ("federal", "state")
+            for item in (spec.get("scope") or {}).get(layer) or []
+        ]
+        module_cites = {
+            path: sorted(module_citations(raw.decode("utf-8", "replace")))
+            for path, raw in repo.read_many(scoped).items()
+            if raw is not None
+        }
+        program_documents = program_scoped_documents(
+            spec, jurisdiction, layers, module_cites, release
+        )
+        scope_basis["program_scoped_documents"] = program_documents
+        scope_basis["basis"] = (
+            "program-scope"
+            if not documents
+            else f"{scope_basis.get('basis')}+program-scope"
+        )
+        documents = sorted(set(documents) | set(program_documents))
+        scope_basis["documents"] = documents
+    rows = scope_rows(all_rows, documents)
+    with_rows = {d for d in documents if any(under([d], r.citation_path) for r in rows)}
+    scope_basis["documents_without_text"] = sorted(set(documents) - with_rows)
+    scope_basis["documents_not_ingested"] = sorted(
+        set(scope_basis.get("documents_not_ingested", []))
+        | (set(documents) - with_rows)
+    )
+    scope_basis["container_rows"] = sum(1 for c in containers if under(documents, c))
     heads = sorted({d.split("/", 1)[0] for d in documents}) or [jurisdiction]
+    attempts = _attempts_by_unit(args.attempts)
     states = unit_states(
         classify(rows),
         cites=citing_modules(repo, heads),
-        in_program=program_modules(main),
+        in_program=closure,
         reach=reach,
+        provision_read=provision_modules(reach, facts),
+        attempts=attempts,
     )
     scope, have = scope_and_have(states)
     scope.update(scope_basis)
@@ -138,6 +207,39 @@ def build(args: argparse.Namespace) -> dict:
         for d in main["program"].get("derived", [])
         if d["name"] in outputs
     }
+    card_conformance = conformance(reach, facts)
+    card_validation = validation(
+        reach,
+        facts,
+        oracle_pending_ids(repo),
+        legal_ids,
+        {u.citation: (attempts or {}).get(u.citation, []) for u in states}
+        if attempts is not None
+        else None,
+    )
+    measures = {
+        "hand_written_nodes": len(main_summary["hand_written_nodes"]),
+        "program_file_nodes": main_summary["by_source"]["program-file"],
+        "units_needs_decision": scope["by_class"].get("needs_decision", 0),
+        "outputs_pending_oracle": sum(
+            1
+            for o in card_validation["outputs"]
+            if o["oracle"] == "pending-classification"
+        ),
+        "reachable_modules_not_signed": sum(
+            1
+            for m in card_conformance["modules"]
+            if m["conformance"] != "encoder-signed"
+        ),
+    }
+    decisions = (
+        yaml.safe_load(Path(args.node_decisions).read_text(encoding="utf-8"))
+        if args.node_decisions
+        else None
+    )
+    card_conformance["node_decisions"] = node_decisions(
+        main_summary, reach.inputs, decisions
+    )
     return {
         "schema": SCHEMA,
         "program": program_id,
@@ -147,17 +249,18 @@ def build(args: argparse.Namespace) -> dict:
         "main_engine": main_label,
         "scope": scope,
         "have": have,
-        "rules_of_encoding": rules_of_encoding(registry),
+        "rules_of_encoding": rules_of_encoding(registry, measures),
         "reach": main_summary,
-        "conformance": conformance(reach, facts),
+        "conformance": card_conformance,
         "compiles": compiles(
             artifacts,
             _labelled(args.compile_failure, "--compile-failure"),
             outputs,
             facts,
+            closure,
         ),
         "served": served(served_artifact, main_summary, outputs, facts),
-        "validation": validation(reach, facts, oracle_pending_ids(repo), legal_ids),
+        "validation": card_validation,
     }
 
 
@@ -174,7 +277,13 @@ def markdown(card: dict) -> str:
         "| 2 Have | "
         + ", ".join(f"{v} {k}" for k, v in have["by_state"].items())
         + " |",
-        f"| 3 Rules of encoding | {card['rules_of_encoding']['rules']} rules, each with its enforcing check |",
+        "| 3 Rules of encoding | "
+        + "; ".join(
+            f"{r['rule']} ({r['automatic']}): {r['open_cases']} open"
+            for r in card["rules_of_encoding"]["program_rules"]
+            if r["open_cases"] is not None
+        )
+        + f"; plus {card['rules_of_encoding']['rules']} encoder checks |",
         "| 4 Conformance | "
         + ", ".join(
             f"{v} {k}" for k, v in card["conformance"]["rules_by_class"].items()
@@ -266,6 +375,18 @@ def register_program_checklist_parser(subparsers) -> None:
         action="append",
         help="in-scope document paths (instead of a bundle)",
     )
+    parser.add_argument(
+        "--scope-from",
+        choices=("bundle", "program", "both"),
+        default="both",
+        help="in-scope documents: Tier 1 bundle, program-file scope, or both (default)",
+    )
+    parser.add_argument(
+        "--attempts", action="append", help="attempt record files (glob, ** allowed)"
+    )
+    parser.add_argument(
+        "--node-decisions",
+        help="reviewed classes of hand-written nodes and inputs (YAML)",
+    )
     parser.add_argument("--json-out")
     parser.add_argument("--markdown-out")
-    parser.set_defaults(func=cmd_program_checklist)

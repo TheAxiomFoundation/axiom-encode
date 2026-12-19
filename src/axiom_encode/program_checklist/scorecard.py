@@ -24,19 +24,35 @@ from typing import Mapping, Sequence
 
 from .reach import PROGRAM_FILE, Reach, walk
 from .rulespec import ModuleFacts
-from .units import STATES, UnitState
+from .units import NOT_LANDED, STATES, UnitState
 
 SCHEMA = "axiom-encode/program-checklist/v1"
-NODE_SOURCES = ("provision-module", "composition", "program-file")
+NODE_SOURCES = ("provision-module", "composition", "program-file", "missing")
 
 
 def node_source(module: str, facts: Mapping[str, ModuleFacts]) -> str:
+    """Where a rule comes from. Only ``provision-module`` is provision-backed.
+
+    A module that is not in the repository at the ref (an artifact older or
+    newer than the ref) is ``missing``, never provision-backed.
+    """
     if module == PROGRAM_FILE:
         return "program-file"
     fact = facts.get(module)
-    if fact is not None and fact.kind == "composition":
+    if fact is None or not fact.exists:
+        return "missing"
+    if fact.kind == "composition":
         return "composition"
     return "provision-module"
+
+
+def provision_modules(reach: Reach, facts: Mapping[str, ModuleFacts]) -> set[str]:
+    """Modules of the reachable provision-backed rules."""
+    return {
+        n.module
+        for n in reach.rules
+        if node_source(n.module, facts) == "provision-module"
+    }
 
 
 def reach_summary(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
@@ -72,6 +88,13 @@ def conformance(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
     """Question 4: who wrote each reachable rule's module, and its debt."""
     per_module = Counter(n.module for n in reach.rules)
     classes: Counter[str] = Counter()
+    by_kind: Counter[tuple[str, str]] = Counter()
+    for node in reach.rules:
+        if node.module == PROGRAM_FILE:
+            by_kind[("program-file", node.kind)] += 1
+        else:
+            by_kind[(facts[node.module].conformance, node.kind)] += 1
+    signatures: Counter[str] = Counter()
     modules = []
     for module, count in sorted(per_module.items()):
         if module == PROGRAM_FILE:
@@ -79,12 +102,17 @@ def conformance(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
             continue
         fact = facts[module]
         classes[fact.conformance] += count
+        if fact.conformance == "encoder-signed":
+            signatures[f"{fact.manifest_schema} {fact.signature_algorithm}"] += count
         modules.append(
             {
                 "path": module,
                 "reachable_rules": count,
                 "conformance": fact.conformance,
                 "encoder_version": fact.encoder_version,
+                "manifest_schema": fact.manifest_schema,
+                "signature_algorithm": fact.signature_algorithm,
+                "manifest_layout": fact.manifest_layout,
                 "retired_metadata": fact.retired_metadata,
                 "waived": fact.waived,
                 "test_cases": fact.test_cases,
@@ -92,6 +120,16 @@ def conformance(reach: Reach, facts: Mapping[str, ModuleFacts]) -> dict:
         )
     return {
         "rules_by_class": dict(sorted(classes.items())),
+        "derived_by_class": {
+            c: n for (c, k), n in sorted(by_kind.items()) if k == "derived"
+        },
+        "parameters_by_class": {
+            c: n for (c, k), n in sorted(by_kind.items()) if k == "parameter"
+        },
+        "modules_by_class": dict(
+            sorted(Counter(m["conformance"] for m in modules).items())
+        ),
+        "signed_rules_by_manifest": dict(sorted(signatures.items())),
         "modules_retired_metadata": sum(m["retired_metadata"] for m in modules),
         "modules_waived": sum(m["waived"] for m in modules),
         "modules": modules,
@@ -119,19 +157,78 @@ def scope_and_have(states: Sequence[UnitState]) -> tuple[dict, dict]:
             for s in states
         ],
     }
+    used = [s for s in STATES if s != "not-landed" or by_state[s]]
+    if by_state["not-landed"]:
+        used = [s for s in used if s not in NOT_LANDED]
     have = {
-        "ladder": list(STATES),
-        "by_state": {state: by_state[state] for state in STATES},
+        "ladder": used,
+        "by_state": {state: by_state[state] for state in used},
         "read_by_output": by_state["read-by-output"],
         "to_encode": sum(1 for s in states if s.unit_class != "excluded"),
     }
     return scope, have
 
 
-def rules_of_encoding(registry: Mapping) -> dict:
+# The decided rules of a program graph, what enforces each, and whether that
+# check is automatic. ``measure`` names the count of this scorecard that shows
+# the rule's open cases (None when this scorecard cannot measure it).
+PROGRAM_RULES = (
+    (
+        "no-rule-without-stating-text",
+        "encoder source verification and complete-source checks",
+        "encoder modules only",
+        "hand_written_nodes",
+    ),
+    ("provisions-only-graph", "decision record", "no", "hand_written_nodes"),
+    (
+        "state-fills-federal-slot-by-name",
+        "decision record; program-file wiring by hand",
+        "no",
+        "program_file_nodes",
+    ),
+    ("program-file-is-output-node", "decision record", "no", "program_file_nodes"),
+    (
+        "unit-classification",
+        "unit-classification",
+        "tool, run by hand",
+        "units_needs_decision",
+    ),
+    (
+        "oracle-mismatch-policy",
+        "oracle step: strict on push, report mode on landings",
+        "partly",
+        "outputs_pending_oracle",
+    ),
+    ("two-reviewers", "promotion lane review records", "in the promotion lane", None),
+    (
+        "signed-manifest",
+        "generated-RuleSpec guard",
+        "new encoder modules only",
+        "reachable_modules_not_signed",
+    ),
+)
+
+
+def program_rules(measures: Mapping[str, int]) -> list[dict]:
+    return [
+        {
+            "rule": rule,
+            "enforced_by": enforced_by,
+            "automatic": automatic,
+            "open_cases": None if measure is None else measures.get(measure),
+            "measure": measure,
+        }
+        for rule, enforced_by, automatic, measure in PROGRAM_RULES
+    ]
+
+
+def rules_of_encoding(
+    registry: Mapping, measures: Mapping[str, int] | None = None
+) -> dict:
     """Question 3: each rule of encoding and the check that enforces it."""
     checks = registry.get("checks") or []
     return {
+        "program_rules": program_rules(measures or {}),
         "registry_schema": registry.get("schema"),
         "rules": len(checks),
         "by_gate": dict(sorted(Counter(c.get("gate") for c in checks).items())),
@@ -153,6 +250,7 @@ def compiles(
     failures: Mapping[str, str],
     outputs: Sequence[str],
     facts: Mapping[str, ModuleFacts],
+    closure: set[str] = frozenset(),
 ) -> list[dict]:
     """Question 5: per engine, compiled (with its reach) or failed (with the reason)."""
     rows = []
@@ -170,8 +268,16 @@ def compiles(
                 "missing_outputs": summary["missing_outputs"],
             }
         )
+    retired = sorted(m for m in closure if m in facts and facts[m].retired_metadata)
     for label, reason in sorted(failures.items()):
-        rows.append({"engine": label, "status": "failed", "reason": reason})
+        rows.append(
+            {
+                "engine": label,
+                "status": "failed",
+                "reason": reason,
+                "retired_metadata_in_closure": retired,
+            }
+        )
     return rows
 
 
@@ -202,6 +308,7 @@ def validation(
     facts: Mapping[str, ModuleFacts],
     oracle_pending: set[str],
     program_legal_ids: Mapping[str, str | None],
+    attempts: Mapping[str, Sequence[Mapping]] | None = None,
 ) -> dict:
     """Question V: companion tests and oracle classification of the outputs."""
     modules = {n.module for n in reach.rules if n.module != PROGRAM_FILE}
@@ -218,9 +325,63 @@ def validation(
                 else ("not-listed" if legal_id else "no-legal-id"),
             }
         )
+    reviews = None
+    if attempts is not None:
+        flat = [a for items in attempts.values() for a in items]
+        passed = [
+            a
+            for a in flat
+            if a.get("outcome") in ("clean_candidate", "deferred_module")
+        ]
+        reviews = {
+            "attempts": len(flat),
+            "passed": len(passed),
+            "reviewer_yes": sum(1 for a in passed if a.get("review") == "yes"),
+            "reviewer_no": sum(1 for a in passed if a.get("review") != "yes"),
+        }
     return {
+        "reviewer_results": reviews,
+        "households": {"status": "not measured here"},
         "modules_read": len(modules),
         "modules_with_tests": len(with_tests),
         "test_cases": sum(facts[m].test_cases for m in modules),
         "outputs": outputs,
+    }
+
+
+NODE_DECISIONS_SCHEMA = "axiom-encode/program-node-decisions/v1"
+NODE_CLASSES = ("wiring", "legal-with-text", "legal-without-text")
+INPUT_CLASSES = ("law-computes", "true-input")
+
+
+def node_decisions(
+    summary: Mapping, inputs: set[str], decisions: Mapping | None
+) -> dict:
+    """Reviewed classes of hand-written nodes and inputs, when a file is given.
+
+    These are judgments (does a node carry legal content; does the law compute
+    an input). This scorecard never makes them; it counts the reviewed ones
+    and names the nodes that have no decision.
+    """
+    names = [n["name"] for n in summary["hand_written_nodes"]]
+    if decisions is None:
+        return {"status": "no decisions file", "unclassified_nodes": len(names)}
+    if decisions.get("schema") != NODE_DECISIONS_SCHEMA:
+        raise ValueError(f"node decisions: schema must be {NODE_DECISIONS_SCHEMA}")
+    nodes = decisions.get("nodes") or {}
+    given_inputs = decisions.get("inputs") or {}
+    for value in [*nodes.values(), *given_inputs.values()]:
+        if value not in NODE_CLASSES + INPUT_CLASSES:
+            raise ValueError(f"node decisions: unknown class {value!r}")
+    return {
+        "status": "reviewed",
+        "nodes_by_class": {
+            c: sum(1 for n in names if nodes.get(n) == c) for c in NODE_CLASSES
+        },
+        "unclassified_nodes": sorted(n for n in names if n not in nodes),
+        "inputs_by_class": {
+            c: sum(1 for i, v in given_inputs.items() if v == c and i in inputs)
+            for c in INPUT_CLASSES
+        },
+        "decided_inputs_not_read": sorted(i for i in given_inputs if i not in inputs),
     }

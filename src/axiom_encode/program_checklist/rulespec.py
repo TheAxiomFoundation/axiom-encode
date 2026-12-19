@@ -6,9 +6,14 @@ For each module path this reads, from the blob at the ref:
 - whether the module carries a retired source-metadata shape
   (``source_verification`` with ``values``, ``corpus_citation_paths`` or
   ``source_urls``);
-- whether an encoder manifest under ``.axiom/encoding-manifests/`` binds the
-  file, and whether its recorded sha256 equals the blob's sha256 (an edit
-  after signing breaks the binding);
+- whether an encoder manifest binds the file, and whether its recorded
+  sha256 equals the blob's sha256 (an edit after signing breaks the
+  binding). Three manifest layouts exist: the canonical
+  ``.axiom/encoding-manifests/<path>.json`` and two historical ones,
+  ``<head>/.axiom/encoding-manifests/<rest>.json`` and
+  ``.axiom/encoding-manifests/<rest>.json``, whose ``applied_files`` paths
+  are relative to the head. Each is read; the manifest schema and its
+  signature algorithm are reported;
 - whether the file is listed in ``known-validation-gaps.yaml`` (waived);
 - the number of companion test cases (``<module>.test.yaml``).
 
@@ -48,6 +53,9 @@ class ModuleFacts:
     encoder_version: str | None
     waived: bool
     test_cases: int
+    manifest_schema: str | None = None
+    signature_algorithm: str | None = None
+    manifest_layout: str | None = None  # canonical / head-historical / root-historical
 
     @property
     def conformance(self) -> str:
@@ -120,6 +128,49 @@ def manifest_path(module: str) -> str:
     return f"{MANIFEST_ROOT}/{module[: -len('.yaml')]}.json"
 
 
+def manifest_candidates(module: str) -> list[tuple[str, str]]:
+    """(layout, manifest path) for every layout, the canonical one first."""
+    head, _, rest = module.partition("/")
+    stem = rest[: -len(".yaml")]
+    return [
+        ("canonical", manifest_path(module)),
+        ("head-historical", f"{head}/{MANIFEST_ROOT}/{stem}.json"),
+        ("root-historical", f"{MANIFEST_ROOT}/{stem}.json"),
+    ]
+
+
+def _manifest_binding(path: str, raw: bytes, manifest_raw: bytes | None) -> dict | None:
+    """The binding a manifest gives ``path``, or None when it does not name it."""
+    if manifest_raw is None:
+        return None
+    try:
+        manifest = json.loads(manifest_raw)
+    except ValueError:
+        return None
+    if not isinstance(manifest, dict) or not str(
+        manifest.get("schema_version", "")
+    ).startswith(APPLIED_SCHEMAS):
+        return None
+    relative = path.partition("/")[2]
+    named = [
+        f.get("sha256")
+        for f in manifest.get("applied_files") or []
+        if isinstance(f, dict) and f.get("path") in (path, relative)
+    ]
+    if not named:
+        return None
+    signature = manifest.get("signature")
+    version = manifest.get("axiom_encode_version")
+    return {
+        "bound": hashlib.sha256(raw).hexdigest() in named,
+        "schema": manifest.get("schema_version"),
+        "version": version if isinstance(version, str) else None,
+        "algorithm": signature.get("algorithm")
+        if isinstance(signature, dict)
+        else None,
+    }
+
+
 def test_path(module: str) -> str:
     return f"{module[: -len('.yaml')]}.test.yaml"
 
@@ -147,7 +198,11 @@ def oracle_pending_ids(repo: RepoAtRef) -> set[str]:
 def module_facts(repo: RepoAtRef, modules: Iterable[str]) -> dict[str, ModuleFacts]:
     modules = sorted(set(modules))
     blobs = repo.read_many(
-        [p for m in modules for p in (m, manifest_path(m), test_path(m))]
+        [
+            p
+            for m in modules
+            for p in (m, test_path(m), *(c for _, c in manifest_candidates(m)))
+        ]
     )
     waived = waived_paths(repo)
     facts: dict[str, ModuleFacts] = {}
@@ -160,25 +215,18 @@ def module_facts(repo: RepoAtRef, modules: Iterable[str]) -> dict[str, ModuleFac
         retired = isinstance(verification, dict) and bool(
             RETIRED_SOURCE_FIELDS & verification.keys()
         )
-        status, version = "none", None
-        manifest_raw = blobs.get(manifest_path(path))
-        if raw is not None and manifest_raw is not None:
-            try:
-                manifest = json.loads(manifest_raw)
-            except ValueError:
-                manifest = None
-            if isinstance(manifest, dict) and str(
-                manifest.get("schema_version", "")
-            ).startswith(APPLIED_SCHEMAS):
-                version = manifest.get("axiom_encode_version")
-                digest = hashlib.sha256(raw).hexdigest()
-                named = [
-                    f.get("sha256")
-                    for f in manifest.get("applied_files") or []
-                    if isinstance(f, dict) and f.get("path") == path
-                ]
-                if named:
-                    status = "bound" if digest in named else "edited-after-signing"
+        status, binding, layout = "none", None, None
+        if raw is not None:
+            for candidate_layout, candidate in manifest_candidates(path):
+                found = _manifest_binding(path, raw, blobs.get(candidate))
+                if found is None:
+                    continue
+                if found["bound"] or binding is None:
+                    binding, layout = found, candidate_layout
+                if found["bound"]:
+                    break
+        if binding is not None:
+            status = "bound" if binding["bound"] else "edited-after-signing"
         tests = _yaml(blobs.get(test_path(path)))
         facts[path] = ModuleFacts(
             path=path,
@@ -186,7 +234,10 @@ def module_facts(repo: RepoAtRef, modules: Iterable[str]) -> dict[str, ModuleFac
             kind=module.get("kind") if isinstance(module.get("kind"), str) else None,
             retired_metadata=bool(retired),
             encoder_manifest=status,
-            encoder_version=version if isinstance(version, str) else None,
+            encoder_version=binding["version"] if binding else None,
+            manifest_schema=binding["schema"] if binding else None,
+            signature_algorithm=binding["algorithm"] if binding else None,
+            manifest_layout=layout,
             waived=path in waived,
             test_cases=len(tests) if isinstance(tests, list) else 0,
         )

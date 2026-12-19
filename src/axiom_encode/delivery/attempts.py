@@ -49,6 +49,8 @@ def read_attempts(paths: Iterable[str | Path]) -> Iterator[dict]:
                     "outcome": outcome,
                     "passed": outcome == PASS_OUTCOME,
                     "started_utc": row.get("started_utc"),
+                    "ended_utc": row.get("ended_utc"),
+                    "review": str(row.get("generalist_review") or "absent"),
                     "backfilled": True,
                     "dimensions": unit_dimensions(
                         row["citation"],
