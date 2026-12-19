@@ -19,13 +19,15 @@ must hold:
   and no other ``count_where``. ``R`` is named only there. The other operands,
   and every local derived rule they reach, hold no call and compare with no
   number equal to the source number; every name they reach is a local rule, a
-  resolved parameter, or an input that both cases of the pair give. After
+  resolved parameter, or a declared input of the module that both cases of the
+  pair give under its own ``input.<name>`` key. After
   moving the count to the left, ``OP`` is the source operator: ``>=`` for an
   included lower bound, ``>`` for an excluded one, ``<=`` or ``<`` for an
   upper bound, ``==`` only for a point. ``K`` is a numeric literal or a
   ``dtype: Count`` parameter whose every version is the same literal, and it
   equals the source number.
-* ``P`` is a local derived rule built only from comparisons, ``and``, ``or``,
+* ``P`` is a local derived rule with ``entity: Person`` built only from
+  comparisons, ``and``, ``or``,
   ``not``, numeric or Boolean literals, member input names, resolved
   parameters, and other local derived rules of the same form (no cycles). No
   number that ``P`` compares with equals the source number.
@@ -321,6 +323,8 @@ class _Predicate:
         if _kind(rule) != "derived":
             return False
         assert rule is not None
+        if str(rule.get("entity") or "") != "Person":
+            return False
         expression = _single_expression(rule, self.parse)
         if expression is None:
             return False
@@ -434,6 +438,12 @@ class _Predicate:
         raise _Unresolved
 
 
+def _gives_input(key: object, name: str) -> bool:
+    """A case or member key gives the declared input ``name`` itself."""
+
+    return str(key).rsplit("#", 1)[-1] == f"input.{name}"
+
+
 def _member_values(
     member: Any, names: set[str], key_names: Callable[[object], set[str]]
 ) -> dict[str, Any]:
@@ -441,7 +451,7 @@ def _member_values(
         raise _Unresolved
     values: dict[str, Any] = {}
     for name in names:
-        keys = [key for key in member if name in key_names(key)]
+        keys = [key for key in member if _gives_input(key, name)]
         if len(keys) != 1:
             raise _Unresolved
         values[name] = member[keys[0]]
@@ -517,6 +527,7 @@ def witnesses(
     case_period: Callable[[Mapping[str, Any]], str],
     source_polarity: int = 0,
     boundary_value_is_unique: bool = False,
+    declared_input_names: frozenset[str] = frozenset(),
 ) -> bool:
     if source_interval is None or source_polarity < 0 or not boundary_value_is_unique:
         return False
@@ -606,7 +617,7 @@ def witnesses(
             continue
         sides = needed_sides
         predicate = _Predicate(predicate_name, principal_rules, parameter_rules, parse)
-        if not predicate.ok:
+        if not predicate.ok or not predicate.inputs <= declared_input_names:
             continue
         if any(math.isclose(number, value) for number in predicate.constants()):
             # The source number is also a predicate threshold: which of the
@@ -629,6 +640,8 @@ def witnesses(
         if rest is None:
             continue
         other_names, rest_numbers = rest
+        if not other_names <= declared_input_names:
+            continue
         if any(math.isclose(number, value) for number in rest_numbers):
             # Another term of the formula compares with the source number.
             continue
@@ -641,7 +654,7 @@ def witnesses(
                 continue
             inputs = case["input"]
             if not all(
-                any(name in key_names(item) for item in inputs) for name in other_names
+                any(_gives_input(item, name) for item in inputs) for name in other_names
             ):
                 continue
             members = case["input"][key]

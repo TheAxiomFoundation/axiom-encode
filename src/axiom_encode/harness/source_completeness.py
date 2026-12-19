@@ -30265,6 +30265,7 @@ def _companion_test_issues(
                     )
                     == 1
                 ),
+                declared_input_names=frozenset(declared_input_names),
                 covering_rule_names=tuple(
                     sorted(_rules_covering_branch(branch, principal_rule_paths))
                 ),
