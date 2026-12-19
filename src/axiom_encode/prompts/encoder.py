@@ -574,12 +574,13 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   relation and a Person rule, as the bullet that starts "Name every number"
   says, instead of a Count input. This applies to the same three wordings only.
   For that form, add cases for the Person rule where it holds and where it does
-  not, and household cases at N and across N whose member lists differ only in
-  who meets the rule; give every member every input that the Person rule reads.
-  For a negated count condition ("has not paid rent for more than one
-  consecutive month") and for other count wordings ("two or more", "fewer than
-  three"), encode the whole source-stated condition as a fact predicate or
-  derived condition.
+  not, and household cases at N and across N, in the same period, whose member
+  lists differ only in who meets the rule and whose other inputs are identical;
+  give every member every input that the Person rule reads, and do not let the
+  Person rule compare with N. For a negated count condition ("has not paid rent
+  for more than one consecutive month") and for other count wordings ("two or
+  more", "fewer than three"), encode the whole source-stated condition as a
+  fact predicate or derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule
   names; the file path is already the legal ID. Keep names concise and
   semantic unless a copied public interface must be preserved.
