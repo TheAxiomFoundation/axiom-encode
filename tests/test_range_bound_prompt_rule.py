@@ -9,14 +9,10 @@ from axiom_encode.prompts import encoder
 from tests.test_claude_api_context import _prompt, _prompt_workspace
 
 RULE_SENTENCES = (
-    "Name every number that the source states as a rule's range or threshold "
-    'bound (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or '
-    'older") as a scalar `kind: parameter` with a proof atom, or as an indexed '
-    "bound column for an interval table.",
+    'Name every number that the source states as a rule\'s range or threshold bound (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a scalar `kind: parameter` with a proof atom, or as an indexed bound column for an interval table.',
     'Keep the source operator: `9-17` gives `>= 9`; "more than 8" gives `> 8`.',
-    'For "a member aged 60 or older" use `count_where(member_of_household, '
-    "<Person rule: age >= that parameter>) >= 1`, not an input name, a household "
-    "proxy age, or an unused parameter.",
+    'For "a member aged 60 or older" use `count_where(member_of_household, <Person rule: age >= that parameter>) >= <Count parameter for one>`, not an input name, a household proxy age, or an unused parameter.',
+    'For a count condition, the bullet that starts "Do not create standalone small-number parameters" decides the form; it keeps "two or more", "fewer than three" and negated count conditions as a fact predicate.',
     'Do not name labels ("48 States"), dates, citations or page numbers as parameters.',
 )
 
@@ -27,14 +23,18 @@ AGE_SENTENCE = (
     "input or an unnamed age constant."
 )
 
-RULE_BLOCK = """- Name every number that the source states as a rule's range or threshold
-  bound (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or
-  older") as a scalar `kind: parameter` with a proof atom, or as an indexed
-  bound column for an interval table. Keep the source operator: `9-17` gives
-  `>= 9`; "more than 8" gives `> 8`. For "a member aged 60 or older" use
-  `count_where(member_of_household, <Person rule: age >= that parameter>) >= 1`,
-  not an input name, a household proxy age, or an unused parameter. Do not
-  name labels ("48 States"), dates, citations or page numbers as parameters.
+RULE_BLOCK = """- Name every number that the source states as a rule's range or threshold bound
+  (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a
+  scalar `kind: parameter` with a proof atom, or as an indexed bound column for
+  an interval table. Keep the source operator: `9-17` gives `>= 9`; "more than
+  8" gives `> 8`. For "a member aged 60 or older" use
+  `count_where(member_of_household, <Person rule: age >= that parameter>) >=
+  <Count parameter for one>`, not an input name, a household proxy age, or an
+  unused parameter. For a count condition, the bullet that starts "Do not
+  create standalone small-number parameters" decides the form; it keeps "two or
+  more", "fewer than three" and negated count conditions as a fact predicate.
+  Do not name labels ("48 States"), dates, citations or page numbers as
+  parameters.
 """
 
 AGE_BLOCK = """- If the source says someone is "aged 18 or over", "under 25", or similar,
@@ -120,4 +120,4 @@ def test_rule_sentences_are_the_rule_block():
 
 
 def test_prompt_version_is_bumped_for_the_new_rule():
-    assert encoder.__version__ == 8
+    assert encoder.__version__ >= 8

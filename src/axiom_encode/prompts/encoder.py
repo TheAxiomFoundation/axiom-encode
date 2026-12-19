@@ -571,11 +571,11 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   that comparison as a Boolean input. When the counted things are household
   members or other related persons with a stated attribute ("at least one
   member who is age 60 or older"), count them with `count_where` over the
-  relation and a Person rule, as the range-bound rule says, instead of a Count
-  input. For a negated count condition ("has not paid rent for more than one
-  consecutive month") and for other count wordings ("two or more", "fewer than
-  three"), encode the whole source-stated condition as a fact predicate or
-  derived condition.
+  relation and a Person rule, as the bullet that starts "Name every number"
+  says, instead of a Count input. For a negated count condition ("has not paid
+  rent for more than one consecutive month") and for other count wordings ("two
+  or more", "fewer than three"), encode the whole source-stated condition as a
+  fact predicate or derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule
   names; the file path is already the legal ID. Keep names concise and
   semantic unless a copied public interface must be preserved.
@@ -1489,14 +1489,18 @@ _NUMERIC_GROUNDING = """- If the source states a substitution, higher amount, in
   model the legal age predicate as a Person rule that compares age with a named
   threshold parameter (`person_age >= <threshold>`), not as a documentary age
   input or an unnamed age constant.
-- Name every number that the source states as a rule's range or threshold
-  bound (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or
-  older") as a scalar `kind: parameter` with a proof atom, or as an indexed
-  bound column for an interval table. Keep the source operator: `9-17` gives
-  `>= 9`; "more than 8" gives `> 8`. For "a member aged 60 or older" use
-  `count_where(member_of_household, <Person rule: age >= that parameter>) >= 1`,
-  not an input name, a household proxy age, or an unused parameter. Do not
-  name labels ("48 States"), dates, citations or page numbers as parameters.
+- Name every number that the source states as a rule's range or threshold bound
+  (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a
+  scalar `kind: parameter` with a proof atom, or as an indexed bound column for
+  an interval table. Keep the source operator: `9-17` gives `>= 9`; "more than
+  8" gives `> 8`. For "a member aged 60 or older" use
+  `count_where(member_of_household, <Person rule: age >= that parameter>) >=
+  <Count parameter for one>`, not an input name, a household proxy age, or an
+  unused parameter. For a count condition, the bullet that starts "Do not
+  create standalone small-number parameters" decides the form; it keeps "two or
+  more", "fewer than three" and negated count conditions as a fact predicate.
+  Do not name labels ("48 States"), dates, citations or page numbers as
+  parameters.
 - If the same numeric value appears in separate numbered exceptions,
   subparagraphs, or otherwise materially different legal roles, give those roles
   distinct named scalars; reuse a named scalar only for the same legal role.

@@ -318,3 +318,126 @@ def test_carve_out_wording_count_form_is_refused_today():
         content, _count_cases([(1, False), (2, True)]), source=_source(condition)
     )
     assert PAIR in checks
+
+
+ELDERLY_SENTENCE = (
+    "A household with at least one member who is age 60 or older qualifies for "
+    "the higher asset limit."
+)
+
+
+def _elderly_atom(kind: str) -> str:
+    return f"""          - path: versions[0].formula
+            kind: {kind}
+            source:
+              corpus_citation_path: {CITATION}
+              excerpt: "{ELDERLY_SENTENCE}"
+"""
+
+
+def _elderly_parameter(name: str, value: int, dtype: str) -> str:
+    return f"""  - name: {name}
+    kind: parameter
+    dtype: {dtype}
+    source: synthetic
+    metadata:
+      proof:
+        atoms:
+{_elderly_atom("parameter")}    versions:
+      - effective_from: '2026-01-01'
+        formula: '{value}'
+"""
+
+
+def _elderly_derived(name: str, entity: str, formula: str) -> str:
+    return f"""  - name: {name}
+    kind: derived
+    entity: {entity}
+    dtype: Judgment
+    period: Month
+    source: synthetic
+    metadata:
+      proof:
+        atoms:
+{_elderly_atom("condition")}    versions:
+      - effective_from: '2026-08-01'
+        formula: |-
+          {formula}
+"""
+
+
+def test_person_count_where_form_is_refused_today():
+    """Pin the known gap for the person-count route of the bullet.
+
+    The bullet sends "at least one member who is age 60 or older" to
+    `count_where` over the relation, compared with a named Count parameter.
+    The boundary check does not yet read that comparison from relation cases
+    at 0 and 1 matching persons, so the unit stays refused (the strict
+    direction). If this starts to pass, a witness for the shape has landed.
+    """
+    content = (
+        f"""format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: {CITATION}
+  summary: synthetic
+rules:
+  - name: member_of_household
+    kind: data_relation
+    data_relation:
+      predicate: member_of_household
+      arity: 2
+      arguments:
+      - Person
+      - Household
+    source: synthetic
+"""
+        + _elderly_parameter("elderly_age_threshold", 60, "Integer")
+        + _elderly_parameter("elderly_member_minimum", 1, "Count")
+        + _elderly_derived(
+            "person_is_age_60_or_older",
+            "Person",
+            "person_age >= elderly_age_threshold",
+        )
+        + _elderly_derived(
+            "household_qualifies_for_higher_asset_limit",
+            "Household",
+            "count_where(member_of_household, person_is_age_60_or_older) "
+            ">= elderly_member_minimum",
+        )
+    )
+    output = f"{PREFIX}#household_qualifies_for_higher_asset_limit"
+
+    def household(name: str, ages: list[int], holds: bool) -> dict:
+        return {
+            "name": name,
+            "period": "2026-08",
+            "input": {
+                f"{PREFIX}#relation.member_of_household": [
+                    {f"{PREFIX}#input.person_age": age} for age in ages
+                ]
+            },
+            "output": {output: "holds" if holds else "not_holds"},
+        }
+
+    def person(name: str, age: int, holds: bool) -> dict:
+        return {
+            "name": name,
+            "period": "2026-08",
+            "input": {f"{PREFIX}#input.person_age": age},
+            "output": {
+                f"{PREFIX}#person_is_age_60_or_older": "holds" if holds else "not_holds"
+            },
+        }
+
+    cases = [
+        person("age_59", 59, False),
+        person("age_60", 60, True),
+        household("no_member_60_or_older", [59, 30], False),
+        household("one_member_60_or_older", [60, 30], True),
+        household("two_members_60_or_older", [60, 61], True),
+    ]
+    source = f"Asset limits.\n\n{ELDERLY_SENTENCE}\n"
+    assert BOUNDARY in _checks(content, cases, source=source)
