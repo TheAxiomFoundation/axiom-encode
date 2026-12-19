@@ -1666,13 +1666,28 @@ _ROUNDING_LANGUAGE = re.compile(
     r")\b",
     flags=re.IGNORECASE,
 )
+# The English direction of a rounding verb: the adverb right after it ("round
+# down", "rounded upward", "rounding upwards"), or after its object of at most
+# six words ("rounding the results upwards as necessary", "round the 30
+# percent of net income up to the nearest higher dollar"). The object form
+# needs the adverb to end the phrase (`to`, `as`, `if`, `when`, or the end of
+# the clause), and its words carry no punctuation and no `and`/`or`/`then`, so
+# a later verb's particle ("rounding the amount and adding up to $5") is never
+# read as the direction.
+_ROUNDING_OBJECT = (
+    r"(?:\s+(?!(?:and|or|then|up|down|upwards?|downwards?)\b)[a-z0-9$%'’-]+){1,6}?"
+)
+_ROUNDING_ADVERB_END = r"(?=\s+(?:to|as|if|when)\b|\s*[.;,:)]|\s*$)"
 _DOWN_ROUNDING_LANGUAGE = re.compile(
     r"\b(?:abgerundet(?:e|en|er|es)?|abzurunden|"
-    r"round(?:ed|ing)?\s+(?:down|to\s+the\s+nearest\s+lower))\b",
+    r"round(?:ed|ing)?\s+(?:down(?:wards?)?|to\s+the\s+nearest\s+lower)|"
+    rf"round(?:ed|ing)?{_ROUNDING_OBJECT}\s+down(?:wards?)?{_ROUNDING_ADVERB_END})\b",
     flags=re.IGNORECASE,
 )
 _UP_ROUNDING_LANGUAGE = re.compile(
-    r"\b(?:aufgerundet(?:e|en|er|es)?|aufzurunden|round(?:ed|ing)?\s+up)\b",
+    r"\b(?:aufgerundet(?:e|en|er|es)?|aufzurunden|"
+    r"round(?:ed|ing)?\s+up(?:wards?)?|"
+    rf"round(?:ed|ing)?{_ROUNDING_OBJECT}\s+up(?:wards?)?{_ROUNDING_ADVERB_END})\b",
     flags=re.IGNORECASE,
 )
 _NEAREST_ROUNDING_LANGUAGE = re.compile(
@@ -7894,8 +7909,23 @@ def _without_precomputed_income_table_percentage_captions(
         rf"\s+{rows}\s+Each additional member\s+{three_amounts}",
         flags=re.IGNORECASE,
     )
+    # The FNS layout with a table label: `Table 1: Net Monthly Income Limit
+    # (100% of Federal Poverty Level)`, the column headings, all eight size rows
+    # and the `Each Additional Member` row, each with three dollar cells. Only a
+    # caption with the complete table after it is masked.
+    labeled_flattened_table = re.compile(
+        r"(?<![\w])Table \d{1,2}: (?:Net|Gross) Monthly Income Limit"
+        r"[ \t]+(?P<caption>\(\d+(?:\.\d+)?% of Federal Poverty Level\))"
+        r"\s+Household Size 48 States, District of Columbia, Guam, Virgin Islands"
+        r" Alaska Hawaii"
+        rf"\s+{rows}\s+Each Additional Member\s+{three_amounts}(?=\s|$)"
+    )
     masked = list(source_text)
-    for pattern in (captioned_table, flattened_captioned_table):
+    for pattern in (
+        captioned_table,
+        flattened_captioned_table,
+        labeled_flattened_table,
+    ):
         for match in pattern.finditer(source_text):
             start, end = match.span("caption")
             masked[start:end] = " " * (end - start)
@@ -10857,6 +10887,23 @@ def _rounding_direction(text: str) -> str | None:
     if _UP_ROUNDING_LANGUAGE.search(text):
         return "upward"
     return "downward"
+
+
+def _rounding_direction_at(text: str, start: int, end: int) -> str | None:
+    """The direction phrase that starts at this rounding verb, inside its clause.
+
+    Anchored at the verb, so a later rounding phrase of the same clause ("round
+    ... up ...; or (2) ... round ... down") never decides this one.
+    """
+
+    for pattern, direction in (
+        (_DOWN_ROUNDING_LANGUAGE, "downward"),
+        (_NEAREST_ROUNDING_LANGUAGE, "nearest"),
+        (_UP_ROUNDING_LANGUAGE, "upward"),
+    ):
+        if pattern.match(text, start, end) is not None:
+            return direction
+    return None
 
 
 def _rounding_only_direction(text: str) -> str | None:
@@ -34073,6 +34120,28 @@ def _temporal_name_changes_formula_value(
     return False
 
 
+# A method stated as two ordered steps: "calculated by first subtracting the
+# exclusions from the income and dividing the result ...". Here `first` orders
+# the steps; it is an adverb, not the operand 1. The proof is the whole
+# structure: lower-case `by first`, an -ing verb, and, later in the same
+# sentence, `and` (optionally `then`) and a second -ing verb. Only the adverb is
+# masked, so every number of the method stays demanded. An ordinal before a
+# noun keeps its value ("the first $50", "by the first day", "the first 20
+# hours"), and so does `by first` with no second step.
+_METHOD_SEQUENCE_FIRST = re.compile(
+    r"(?<![\w-])by[ \t]+(?P<adverb>first)[ \t]+[a-z]{3,}ing(?![\w-])"
+    r"[^.;:]*?(?<![\w-])and[ \t]+(?:then[ \t]+)?[a-z]{3,}ing(?![\w-])"
+)
+
+
+def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Locate the `first` of a two-step method (`_METHOD_SEQUENCE_FIRST`)."""
+
+    return tuple(
+        match.span("adverb") for match in _METHOD_SEQUENCE_FIRST.finditer(text)
+    )
+
+
 def _formula_branch_computation_occurrences(
     branch: SourceStructureBranch,
     *,
@@ -34089,8 +34158,11 @@ def _formula_branch_computation_occurrences(
     )
     recall_text = authoritative_numeric_recall_text(
         _mask_numeric_spans(
-            _mask_numeric_spans(branch.text, represented_years),
-            branch.structural_numeric_spans,
+            _mask_numeric_spans(
+                _mask_numeric_spans(branch.text, represented_years),
+                branch.structural_numeric_spans,
+            ),
+            _method_sequence_adverb_spans(branch.text),
         )
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
@@ -44022,7 +44094,11 @@ def _source_rounding_obligations(
         )
         if nearest_lower_suffix is not None:
             matched_language += nearest_lower_suffix.group(0)
-        direction = _rounding_direction(matched_language) or "downward"
+        direction = (
+            _rounding_direction_at(source_text, match.start(), clause_end)
+            or _rounding_direction(matched_language)
+            or "downward"
+        )
         obligation_branch = SourceStructureBranch(
             owner.path,
             "rounding-clause",
