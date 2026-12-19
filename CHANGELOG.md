@@ -1,3 +1,7 @@
+## 0.2.2474
+
+- Fail programs assemble --check on ambiguous slot producers (#2703)
+
 ## 0.2.2473
 
 - Add the EncodeBench reference set: frozen units, eval-only runner, ledger row per runtime (#2687)
