@@ -177,21 +177,28 @@ def test_the_shipped_switches_are_off():
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: run_binding.verify_replacement_run(selector(), fetch=FakeGitHub()),
-        lambda: run_binding.selector_file_payload(selector(), REQUEST),
-        lambda: run_binding.read_selector_file({}),
-        lambda: run_binding.attestation_member({}, REQUEST),
-        lambda: run_binding.revalidate_replacement_run({}, fetch=FakeGitHub()),
+        lambda made: run_binding.verify_replacement_run(made, fetch=FakeGitHub()),
+        lambda made: run_binding.selector_file_payload(made, REQUEST),
+        lambda made: run_binding.read_selector_file({}),
+        lambda made: run_binding.attestation_member({}, REQUEST),
+        lambda made: run_binding.revalidate_replacement_run({}, fetch=FakeGitHub()),
+        lambda made: selector(),
     ],
+    ids=["verify", "selector-file", "read-file", "member", "revalidate", "selector"],
 )
 @pytest.mark.parametrize("which", ["receipt", "admission", "both"])
 def test_every_entry_point_refuses_while_a_switch_is_off(monkeypatch, call, which):
+    # The selector is made while the lane is on, so each function's own
+    # refusal is what the call meets, not the selector's.
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    made = selector()
     monkeypatch.setattr(
         receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", which == "admission"
     )
     monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", which == "receipt")
     with pytest.raises(pr_admission.AdmissionError, match="switched off"):
-        call()
+        call(made)
 
 
 def test_a_truthy_switch_that_is_not_exactly_true_is_off(monkeypatch):

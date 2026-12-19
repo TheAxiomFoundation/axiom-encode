@@ -513,10 +513,50 @@ def _admission_import_sites(text: str) -> list[int]:
     An import or ``from`` import of it, any call given a string that names
     it as a module (``importlib.import_module``, ``__import__``, a file
     loader), and an attribute access ``.reviewed_replacement_admission``.
-    A key string in a subscript, a constant or a docstring is not a site.
+    A key string in a subscript, a constant or a docstring is not a site, but
+    a string constant that holds the name is parsed as code too (a script
+    may run Python from a string), and a loader call must name its module
+    with a plain string or a ``path / "file"`` join (a name built at run
+    time could be this module). The readers name the key through their
+    constant, never as a call argument.
     """
+    loaders = {"import_module", "__import__", "spec_from_file_location", "find_spec"}
+
+    def plain(argument: ast.expr) -> bool:
+        if isinstance(argument, ast.Constant):
+            return isinstance(argument.value, str)
+        return (
+            isinstance(argument, ast.BinOp)
+            and isinstance(argument.op, ast.Div)
+            and isinstance(argument.right, ast.Constant)
+            and isinstance(argument.right.value, str)
+        )
+
     sites = []
     for node in ast.walk(ast.parse(text)):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and _ADMISSION in node.value
+            and node.value != _ADMISSION
+        ):
+            try:
+                inner = _admission_import_sites(node.value)
+            except SyntaxError:
+                inner = []
+            if inner:
+                sites.append(node.lineno)
+        if isinstance(node, ast.Call):
+            called = node.func
+            name = (
+                called.id
+                if isinstance(called, ast.Name)
+                else called.attr
+                if isinstance(called, ast.Attribute)
+                else ""
+            )
+            if name in loaders and not all(plain(argument) for argument in node.args):
+                sites.append(node.lineno)
         if isinstance(node, ast.Import):
             if any(_names_admission_module(alias.name) for alias in node.names):
                 sites.append(node.lineno)
@@ -620,14 +660,20 @@ def _gated_run_binding_problems(text: str) -> list[str]:
         problems.append("a selector can exist with a switch off")
     if not starts_with_require("verify_replacement_run"):
         problems.append("verify_replacement_run does not refuse first")
+    # Any reference, not only a call (a partial or an alias passes it on).
     callers = {
         name
         for name, function in functions.items()
         for node in ast.walk(function)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "_verify_replacement_run_once"
+        if isinstance(node, ast.Name) and node.id == "_verify_replacement_run_once"
     }
+    if any(
+        isinstance(node, ast.Name) and node.id == "_verify_replacement_run_once"
+        for statement in tree.body
+        if not isinstance(statement, (ast.FunctionDef, ast.ClassDef))
+        for node in ast.walk(statement)
+    ):
+        callers.add("<module>")
     if callers - {"verify_replacement_run"}:
         problems.append(f"_verify_replacement_run_once called by {sorted(callers)}")
     return problems
@@ -658,6 +704,10 @@ def test_the_shape_only_readers_import_nothing_of_the_module():
         "__import__('axiom_encode.reviewed_replacement_admission')",
         "spec_from_file_location('x', 'src/axiom_encode/reviewed_replacement_admission.py')",
         "axiom_encode.reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED",
+        # Python run from a string, as the provisioner runs its child.
+        "CHILD = 'from axiom_encode import reviewed_replacement_admission'",
+        "importlib.import_module(f'axiom_encode.{REVIEWED_REPLACEMENT_ADMISSION_KEY}')",
+        "importlib.import_module('axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
     ],
 )
 def test_a_real_import_in_a_shape_only_reader_fails_the_guard(line):
@@ -691,6 +741,11 @@ def test_a_real_import_in_a_shape_only_reader_fails_the_guard(line):
             "def admission_problems(admission: object) -> list[str]:\n",
             "def admission_problems(admission: object) -> list[str]:\n"
             "    _verify_replacement_run_once(None, None, reread_stale_run=False)\n",
+        ),
+        (
+            "def admission_problems(admission: object) -> list[str]:\n",
+            "def admission_problems(admission: object) -> list[str]:\n"
+            "    once = functools.partial(_verify_replacement_run_once)\n",
         ),
     ],
 )
