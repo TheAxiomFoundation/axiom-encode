@@ -274,3 +274,102 @@ def test_a_missing_or_swapped_generator_refuses(case, generator):
     binding = review.build_binding(**case)
     issues = review.binding_problems(binding, **{**case, "generator": generator})
     assert any("generator" in issue for issue in issues), issues
+
+
+# --- No live prompt changes (F6 measured at activation) ---------------------
+#
+# The reviewer prompt of every existing mode is byte-identical to main at the
+# merge base of slice 4 (ec99a2a6b): the new-module promotion review
+# (``promote-reviewed-candidate --require-review``) and ``review-record
+# create`` without ``--replacement-base``. The replacement-mode prompt is
+# measured on EncodeBench at activation (decision F6).
+
+PROMOTION_PROMPT_SHA256 = (
+    "c08321c657a38a697fcbae9b79eec3de07d611af82ca1b8d125cb33152d32e94"
+)
+CREATE_PROMPT_SHA256 = (
+    "2f1061fb9f77767f8ae16ea1e98a39796a7d348efa8323d1139aca7579a420eb"
+)
+
+
+def _promotion_prompt(tmp_path) -> str:
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from axiom_encode import cli
+    from tests.test_candidate_review_record import COMPANION, PASS, RULE, RULE_PATH
+
+    prompts: list[str] = []
+
+    def reviewer(prompt, **_kwargs):
+        prompts.append(prompt)
+        return (PASS, 0)
+
+    relative = Path(RULE_PATH)
+    with patch(
+        "axiom_encode.harness.validator_pipeline.run_claude_code",
+        side_effect=reviewer,
+    ):
+        cli._promotion_generalist_review_record(
+            source_text="Source text.\n",
+            cwd=tmp_path,
+            applied={relative: RULE, cli._rulespec_test_path(relative): COMPANION},
+            rulespec_relative=relative,
+        )
+    assert len(prompts) == 1
+    return prompts[0]
+
+
+def _create_prompt(tmp_path, monkeypatch) -> str:
+    import tests.test_review_record_calls as calls
+
+    prompts: list[str] = []
+
+    def capturing(output):
+        def reviewer(prompt, **_kwargs):
+            prompts.append(prompt)
+            return (output, 0)
+
+        return reviewer
+
+    monkeypatch.setattr(calls, "scripted", capturing)
+    promotion = calls._Promotion(tmp_path / "p")
+    code = calls.run_create(
+        tmp_path,
+        promotion.repo,
+        tmp_path / "record.json",
+        output=calls.reply(),
+        source_text="Source text.\n",
+    )
+    assert code == 0 and len(prompts) == 1
+    return prompts[0]
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_the_new_module_promotion_prompt_is_main_s(tmp_path):
+    assert _sha(_promotion_prompt(tmp_path)) == PROMOTION_PROMPT_SHA256
+
+
+def test_the_review_record_create_prompt_is_main_s(tmp_path, monkeypatch):
+    assert _sha(_create_prompt(tmp_path, monkeypatch)) == CREATE_PROMPT_SHA256
+
+
+def test_replacement_text_leaking_into_the_new_module_path_is_caught(
+    tmp_path, monkeypatch
+):
+    # The digests see a context: the same paths with any advisory text fail.
+    from axiom_encode.harness import evals
+
+    real = evals.generalist_review_source
+
+    def leaking(source_text, *, advisory_context=""):
+        return real(source_text, advisory_context=advisory_context + "old module")
+
+    monkeypatch.setattr(evals, "generalist_review_source", leaking)
+    (tmp_path / "a").mkdir()
+    assert _sha(_promotion_prompt(tmp_path / "a")) != PROMOTION_PROMPT_SHA256
+    (tmp_path / "b").mkdir()
+    assert _sha(_create_prompt(tmp_path / "b", monkeypatch)) != CREATE_PROMPT_SHA256
