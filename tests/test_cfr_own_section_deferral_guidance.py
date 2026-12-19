@@ -1,6 +1,7 @@
 """A paragraph of a CFR unit's own section is never a deferral dependency.
 
-The prompt states the rule once, inside the complete-source deferral rules.
+The prompt states the rule once, inside the complete-source deferral rules,
+for a federal CFR unit only; every other prompt is unchanged.
 The retry text repeats it when a refused CFR reason defers on a paragraph of
 the unit's own section. The retry text changes no verdict: the deferral stays
 refused exactly as on main.
@@ -29,7 +30,7 @@ def _normalized(text: str) -> str:
     return " ".join(text.split())
 
 
-def _prompt(tmp_path, *, complete: bool) -> str:
+def _prompt(tmp_path, *, complete: bool, unit: str = UNIT) -> str:
     source_file = tmp_path / "source.txt"
     source_file.write_text(SOURCE)
     workspace = EvalWorkspace(
@@ -37,11 +38,11 @@ def _prompt(tmp_path, *, complete: bool) -> str:
         source_text_file=source_file,
         manifest_file=tmp_path / "context-manifest.json",
         source_metadata={
-            "source_attestation": {"requested_corpus_citation_path": UNIT}
+            "source_attestation": {"requested_corpus_citation_path": unit}
         },
     )
     return evals._build_eval_prompt(
-        citation=UNIT,
+        citation=unit,
         mode="cold",
         workspace=workspace,
         context_files=[],
@@ -58,8 +59,9 @@ def test_prompt_version_names_the_change():
 
 def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
     normalized = _normalized(_prompt(tmp_path, complete=True))
+    assert normalized.count(RULE) == 1
     assert (
-        "In a U.S. regulation unit, a paragraph of the unit's own section "
+        "In this U.S. regulation unit, a paragraph of the unit's own section "
         "(`paragraph (e)(1) of this section`, or a `§`/CFR citation with the "
         "unit's own part and section) is never a dependency to defer on."
     ) in normalized
@@ -72,6 +74,37 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         < normalized.index(RULE)
         < normalized.index("Never guess a blocker target.")
     )
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "us/statute/7/2014/e",
+        "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20",
+        "us-tn/regulation/1240/1/1/a",
+    ],
+)
+def test_other_units_get_no_rule_and_an_unchanged_prompt(tmp_path, unit, monkeypatch):
+    prompt = _prompt(tmp_path, complete=True, unit=unit)
+    assert RULE not in prompt
+    monkeypatch.setattr(evals, "_cfr_own_section_deferral_rule", lambda _path: "")
+    assert _prompt(tmp_path, complete=True, unit=unit) == prompt
+
+
+def test_the_rule_is_the_only_change_to_a_cfr_prompt(tmp_path, monkeypatch):
+    with_rule = _prompt(tmp_path, complete=True)
+    monkeypatch.setattr(evals, "_cfr_own_section_deferral_rule", lambda _path: "")
+    without = _prompt(tmp_path, complete=True)
+    assert with_rule == without.replace(
+        "  Never guess a blocker target.",
+        evals._CFR_OWN_SECTION_DEFERRAL_RULE + "  Never guess a blocker target.",
+        1,
+    )
+    assert with_rule != without
+
+
+def test_default_prompt_has_no_rule(tmp_path):
+    assert RULE not in _prompt(tmp_path, complete=False)
 
 
 @pytest.mark.parametrize(

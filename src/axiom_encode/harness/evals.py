@@ -9430,6 +9430,32 @@ class _CitedCfrSectionGroup:
         return f"{self.title} CFR {self.part}.{self.section}"
 
 
+# Rendered only for a federal CFR unit, inside the complete-source deferral
+# rules. In the CFR-deferral A/B, 60 of 156 refused deferral entries named a
+# paragraph of the unit's own section, which no reason can pass.
+_CFR_OWN_SECTION_DEFERRAL_RULE = """\
+  In this U.S. regulation unit, a paragraph of the unit's own section
+  (`paragraph (e)(1) of this section`, or a `§`/CFR citation with the unit's
+  own part and section) is never a dependency to defer on. Import its export
+  when the context lists one; otherwise declare a local `input:` named from
+  the branch's own words, and encode the branch. Never defer a branch, or the
+  whole unit, because it refers to such a paragraph. For example, a 7 CFR
+  273.10 unit that says `as calculated in paragraph (e)(1) of this section`
+  imports the 273.10(e)(1) export or declares that amount as an input.
+"""
+
+
+def _cfr_own_section_deferral_rule(corpus_citation_path: str | None) -> str:
+    """Return the own-section deferral rule for a federal CFR unit, else ``""``."""
+
+    if (
+        not corpus_citation_path
+        or _us_cfr_unit_section_key(corpus_citation_path) is None
+    ):
+        return ""
+    return _CFR_OWN_SECTION_DEFERRAL_RULE
+
+
 def _us_cfr_unit_section_key(citation: str) -> tuple[str, str, str] | None:
     """Return (title, part, section) when the unit is a US CFR provision."""
     try:
@@ -15459,15 +15485,9 @@ Complete-source-unit mode is enabled for this request:
   the unit's own path (here `us/regulation/7/273/10`). Follow the citation
   with the concrete missing input or runtime capability; do not infer a
   citation beyond the supplied source.
-  In a U.S. regulation unit, a paragraph of the unit's own section (`paragraph
-  (e)(1) of this section`, or a `§`/CFR citation with the unit's own part and
-  section) is never a dependency to defer on. Import its export when the
-  context lists one; otherwise declare a local `input:` named from the
-  branch's own words, and encode the branch. Never defer a branch, or the
-  whole unit, because it refers to such a paragraph. For example, a 7 CFR
-  273.10 unit that says `as calculated in paragraph (e)(1) of this section`
-  imports the 273.10(e)(1) export or declares that amount as an input.
-  Never guess a blocker target.
+"""
+            + _cfr_own_section_deferral_rule(corpus_citation_path)
+            + """  Never guess a blocker target.
 """
             + _format_branch_coverage_plan(
                 deferral_anchor,
