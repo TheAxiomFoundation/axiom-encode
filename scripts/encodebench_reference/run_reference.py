@@ -508,12 +508,12 @@ def _kill_registered(pids: list[int]) -> None:
 def _exited_unreaped(pid: int, timeout: float) -> bool:
     """Wait up to ``timeout`` s for ``pid`` to exit without reaping it (the
     zombie keeps its pid and so its group id reserved)."""
-    end = time.time() + timeout
+    end = time.monotonic() + timeout
     while True:
         info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
         if info is not None and info.si_pid:
             return True
-        left = end - time.time()
+        left = end - time.monotonic()
         if left <= 0:
             return False
         time.sleep(min(0.2, left))
@@ -643,7 +643,11 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict | None:
                 if not _exited_unreaped(proc.pid, 10.0):
                     with LIVE_LOCK:
                         _signal_group(proc.pid, signal.SIGKILL)
-                    _exited_unreaped(proc.pid, 60.0)
+                    if not _exited_unreaped(proc.pid, 60.0):
+                        print(
+                            f"{citation}: attempt still alive 60 s after SIGKILL",
+                            flush=True,
+                        )
             code = _finish_group(proc)
         finally:
             with LIVE_LOCK:

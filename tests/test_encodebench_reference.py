@@ -926,13 +926,17 @@ def _attempt_args(runner, tmp_path, deadline):
     return args, frozen
 
 
-def _sleeping_popen(monkeypatch):
+def _sleeping_popen(monkeypatch, ignore_term=False):
     real = subprocess.Popen
 
     @hides_environment
     def fake(cmd, *a, **kw):
         if any(str(part).endswith("wrapper.py") for part in cmd):
-            cmd = ["/bin/sleep", "30"]
+            cmd = (
+                ["/bin/sh", "-c", "trap '' TERM; /bin/sleep 30"]
+                if ignore_term
+                else ["/bin/sleep", "30"]
+            )
         return real(cmd, *a, **kw)
 
     monkeypatch.setattr(subprocess, "Popen", fake)
@@ -943,7 +947,8 @@ def test_runner_deadline_cuts_and_moves_the_attempt_aside(
 ):
     import time
 
-    _sleeping_popen(monkeypatch)
+    # The attempt ignores SIGTERM: the cut runs the 10 s grace, then SIGKILL.
+    _sleeping_popen(monkeypatch, ignore_term=True)
     args, frozen = _attempt_args(runner, tmp_path, time.time() + 1.5)
     citation = runner.units(runner.load_pins())[0]
     started = time.time()

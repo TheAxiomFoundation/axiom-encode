@@ -1452,6 +1452,8 @@ def stored_outcomes(
         attempt = row.get("attempt")
         if not isinstance(attempt, int) or attempt < 1:
             return False
+        if attempt > 1 and not folder(row)[0]:
+            return False  # no run folder known: a retry cannot be placed
         return set(range(1, attempt)) <= infra_attempts.get(folder(row), set())
 
     first: dict[str, Mapping[str, Any]] = {}
