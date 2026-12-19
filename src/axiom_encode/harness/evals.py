@@ -7660,16 +7660,18 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
-        if context_import_probe is not None:
-            expanded_context, excluded_imports = _context_import_exclusions(
-                expanded_context,
-                context_corpus_root,
-                target_rel,
-                probe=context_import_probe,
-                source_citation_path=(
-                    citation if _looks_like_corpus_citation_path(citation) else None
-                ),
-            )
+        # The ancestor exclusion always runs: it is decided by corpus
+        # containment alone, and the compile gate refuses every import of an
+        # ancestor module. The load probe runs only while its arm is on.
+        expanded_context, excluded_imports = _context_import_exclusions(
+            expanded_context,
+            context_corpus_root,
+            target_rel,
+            probe=context_import_probe,
+            source_citation_path=(
+                citation if _looks_like_corpus_citation_path(citation) else None
+            ),
+        )
 
         for source_path, kind in expanded_context:
             relative_target = _context_import_relative_target(
@@ -9846,7 +9848,11 @@ def _select_own_cfr_section_context_files(
     the live modules at that paragraph's path, or at its nearest ancestor
     paragraph that has any, and then the section file and its live
     subdirectory modules, so the encoder can import the value instead of
-    declaring a new input. The unit's own module is never selected.
+    declaring a new input. The unit's own module is never selected. A
+    selected module whose source contains the unit (the section file, or an
+    ancestor paragraph of the unit) is later left out by
+    `_context_import_exclusions` and listed in the excluded-imports note,
+    because the compile gate refuses its import.
     """
     group = _own_cfr_section_reference_group(citation, source_text)
     if group is None:
@@ -19624,17 +19630,18 @@ def _context_import_exclusions(
     policy_root: Path,
     target_rel: Path | None,
     *,
-    probe: Callable[[Path], _import_load_guard.LoadProbe],
+    probe: Callable[[Path], _import_load_guard.LoadProbe] | None,
     source_citation_path: str | None = None,
 ) -> tuple[list[tuple[Path, str]], dict[str, tuple[str, list[str]]]]:
     """Leave out context modules that the target must not import.
 
     A module whose source contains this unit's source (corpus containment,
-    as in the eval refusal) and a module that does not load on the pinned
-    engine are left out with their companion tests. The exclusions map each
-    import base to the reason and its rules with entity, dtype and period, so
-    the model can declare same-name inputs. A probe that cannot decide or
-    fails keeps the module.
+    as in the eval refusal) and, with a probe, a module that does not load on
+    the pinned engine are left out with their companion tests. The exclusions
+    map each import base to the reason and its rules with entity, dtype and
+    period, so the model can declare same-name inputs. Without a probe (its
+    arm is off) only the containment exclusion runs. A probe that cannot
+    decide or fails keeps the module.
     """
 
     excluded: dict[str, tuple[str, list[str]]] = {}
@@ -19677,6 +19684,8 @@ def _context_import_exclusions(
                 "modules of its sub-units replace it"
             )
         else:
+            if probe is None:
+                continue
             try:
                 verdict = probe(source_path)
             except Exception:
@@ -19688,10 +19697,13 @@ def _context_import_exclusions(
                 + (verdict.detail or "load failed")
                 + ")"
             )
-        excluded[base] = (
-            reason,
-            _import_load_guard.exported_rule_descriptions(payload),
-        )
+        try:
+            descriptions = _import_load_guard.exported_rule_descriptions(payload)
+        except ValueError:
+            # A rule name that cannot become text (a huge hex integer) lists
+            # no names; the module is still left out.
+            descriptions = []
+        excluded[base] = (reason, descriptions)
         excluded_modules.add(source_path.resolve())
     if not excluded_modules:
         return expanded_context, excluded

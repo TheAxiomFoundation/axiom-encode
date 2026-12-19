@@ -527,6 +527,66 @@ def test_context_exclusions_leave_out_ancestors_and_unloadable_modules(tmp_path)
     assert "does not load" in excluded["us:regulations/1-cfr/1/2"][0]
 
 
+def test_context_ancestor_exclusion_runs_without_the_probe_arm(tmp_path):
+    # With the load-probe arm off (no probe), the ancestor module is still left
+    # out, because corpus containment alone decides it; a sibling module and a
+    # module that might not load are kept (no probe, no load verdict).
+    root = _tree(tmp_path)
+    section = root / "regulations/1-cfr/1"
+    expanded = [
+        (section / "1.yaml", "implementation_precedent"),
+        (section / "2.yaml", "implementation_dependency"),
+        (section / "3.yaml", "implementation_precedent"),
+    ]
+    kept, excluded = evals._context_import_exclusions(
+        expanded,
+        root,
+        Path("regulations/1-cfr/1/1/a.yaml"),
+        probe=None,
+        source_citation_path="us/regulation/1/1/1/a",
+    )
+    assert [path.name for path, _kind in kept] == ["2.yaml", "3.yaml"]
+    assert list(excluded) == ["us:regulations/1-cfr/1/1"]
+    assert "contains this unit's source" in excluded["us:regulations/1-cfr/1/1"][0]
+
+
+def test_context_exclusion_keeps_everything_for_a_non_descendant(tmp_path):
+    # Known-bad guard: a unit outside the module's source keeps every module.
+    root = _tree(tmp_path)
+    section = root / "regulations/1-cfr/1"
+    expanded = [
+        (section / "1.yaml", "implementation_precedent"),
+        (section / "3.yaml", "implementation_precedent"),
+    ]
+    kept, excluded = evals._context_import_exclusions(
+        expanded,
+        root,
+        Path("regulations/1-cfr/1/4/a.yaml"),
+        probe=None,
+        source_citation_path="us/regulation/1/1/4/a",
+    )
+    assert kept == expanded and excluded == {}
+
+
+def test_context_exclusion_survives_a_rule_name_that_cannot_become_text(tmp_path):
+    root = _tree(tmp_path)
+    section = root / "regulations/1-cfr/1"
+    (section / "1.yaml").write_text(
+        (section / "1.yaml")
+        .read_text()
+        .replace("name: base_amount", "name: 0x" + "F" * 5000, 1)
+    )
+    kept, excluded = evals._context_import_exclusions(
+        [(section / "1.yaml", "implementation_precedent")],
+        root,
+        Path("regulations/1-cfr/1/1/a.yaml"),
+        probe=None,
+        source_citation_path="us/regulation/1/1/1/a",
+    )
+    assert kept == []
+    assert excluded["us:regulations/1-cfr/1/1"][1] == []
+
+
 def test_context_probe_failure_is_not_an_exclusion(tmp_path):
     root = _tree(tmp_path)
     section = root / "regulations/1-cfr/1"
