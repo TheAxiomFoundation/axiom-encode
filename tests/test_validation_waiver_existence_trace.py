@@ -16,14 +16,21 @@ Known-bad cases, each of which must select or force the full audit:
   module tests ``statutes/7/2024`` through the validator's own
   ``_rulespec_import_target_exists``;
 - a nested addition that creates a probed directory two levels up;
-- an existence test that the hooks do not cover (``os.access``);
-- a trace from another verifier commit.
+- an existence test that the hooks do not cover (``os.access``, a listing
+  of a file descriptor, ``os.fwalk``, a ``Path.glob`` literal name);
+- a trace from another verifier commit, or a claimed verifier commit that is
+  not the commit of the running code;
+- an untracked file in the audited tree where the base has no directory;
+- a listing by a helper of a modeled scan, or by a function of the same name
+  in another file.
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -35,7 +42,11 @@ from axiom_encode.validation_waiver_existence_trace import (
     EXISTENCE_TRACE_SCHEMA,
     build_existence_trace,
 )
-from axiom_encode.validation_waiver_scope import select_validation_waiver_scope
+from axiom_encode.validation_waiver_scope import (
+    protected_base_tree_reader,
+    select_validation_waiver_scope,
+)
+from axiom_encode.validation_waivers import DEFAULT_WAIVER_PATH
 from tests import test_validation_waiver_read_set_live_trace as live
 from tests.test_validation_waiver_incremental_cli import _run_audit
 from tests.test_validation_waiver_incremental_cli import (
@@ -73,13 +84,28 @@ def root(tmp_path: Path) -> Path:
     return root
 
 
-def _base(*added: str):
-    """The base revision: every changed path existed, except ``added``."""
+def _base(root: Path, *added: str):
+    """The base revision: the head tree without ``added``."""
 
     def content(path: str) -> bytes | None:
         return None if path in added else b"format: rulespec/v1\nrules: []\n"
 
+    def is_directory(directory: str) -> bool:
+        base = root / directory
+        return base.is_dir() and any(
+            candidate.is_file() and candidate.relative_to(root).as_posix() not in added
+            for candidate in base.rglob("*")
+        )
+
+    content.is_directory = is_directory  # type: ignore[attr-defined]
     return content
+
+
+@pytest.fixture(autouse=True)
+def running_commit(monkeypatch):
+    """The running encoder is at COMMIT unless a test says otherwise."""
+
+    monkeypatch.setattr(cli, "running_verifier_commit", lambda: COMMIT)
 
 
 def _traced(root: Path, steps: dict[str, object]) -> dict[str, dict]:
@@ -128,7 +154,7 @@ def _select(root: Path, added: tuple[str, ...], trace, **kwargs):
         WAIVERS,
         root=root,
         changed_paths=set(added),
-        base_content=_base(*added),
+        base_content=kwargs.pop("base_content", None) or _base(root, *added),
         existence_trace=trace,
         verifier_commit=kwargs.pop("verifier_commit", COMMIT),
         base_tree_id=kwargs.pop("base_tree_id", TREE),
@@ -196,31 +222,266 @@ def test_an_unhooked_existence_test_is_counted(root: Path):
     assert segments[PROBING]["probed"] == []
 
 
-def find_sibling_rule_name_collision_issues(directory: Path) -> list[str]:
-    """Stands in for the validator scan of the same name (a modeled listing)."""
-
+def _list_in_helper(directory: Path) -> list[str]:
     return sorted(os.listdir(directory))
 
 
-def test_a_listing_inside_a_modeled_scan_is_kept_apart(root: Path):
+def find_sibling_rule_name_collision_issues(directory: Path) -> list[str]:
+    """Stands in for the validator scan of the same name (a modeled listing)."""
+
+    sorted(directory.glob("*.yaml"))
+    _list_in_helper(directory.parent)
+    return sorted(os.listdir(directory))
+
+
+_THIS_TEST = "tests/test_validation_waiver_existence_trace.py"
+
+
+def test_a_listing_inside_a_modeled_scan_is_kept_apart(root: Path, monkeypatch):
+    monkeypatch.setitem(
+        read_trace.MODELED_LISTINGS,
+        (_THIS_TEST, "find_sibling_rule_name_collision_issues"),
+        "sibling",
+    )
+
     def step() -> None:
         find_sibling_rule_name_collision_issues(root / "us" / "statutes" / "7")
         os.listdir(root / "us" / "statutes" / "26")
 
     segments = _traced(root, {PROBING: step})
 
-    assert segments[PROBING]["listed"] == ["us/statutes/26"]
+    # The scan's own listings, through the standard library's glob too, are
+    # modeled; its helper's listing is not.
+    assert segments[PROBING]["listed"] == ["us/statutes", "us/statutes/26"]
     assert segments[PROBING]["listed_modeled"] == {"sibling": ["us/statutes/7"]}
 
 
+# Known-bad: a function of the same name in another file is not the scan.
+def test_a_same_named_function_in_another_file_is_not_a_modeled_scan(root: Path):
+    def step() -> None:
+        find_sibling_rule_name_collision_issues(root / "us" / "statutes" / "7")
+
+    segments = _traced(root, {PROBING: step})
+
+    assert segments[PROBING]["listed_modeled"] == {}
+    assert "us/statutes/7" in segments[PROBING]["listed"]
+
+
 def test_every_modeled_listing_names_a_validator_function():
-    # A rename in the validator would silently turn a modeled scan into an
-    # unmodeled listing (more selection, never less); keep the names exact.
-    for name in read_trace.MODELED_LISTINGS:
-        assert callable(
-            getattr(validator_pipeline, name, None)
-            or getattr(validator_pipeline.ValidatorPipeline, name, None)
-        ), name
+    # A rename or a move in the validator would silently turn a modeled scan
+    # into an unmodeled listing (more selection, never less); keep it exact.
+    import inspect
+
+    for module, name in read_trace.MODELED_LISTINGS:
+        function = getattr(validator_pipeline, name, None) or getattr(
+            validator_pipeline.ValidatorPipeline, name, None
+        )
+        assert callable(function), name
+        source = Path(inspect.getsourcefile(inspect.unwrap(function))).as_posix()
+        assert source.endswith("/" + module), (name, source)
+
+
+# Known-bad: existence tests that leave no probe are counted.
+@pytest.mark.parametrize(
+    ("pattern", "rglob", "counted"),
+    [
+        ("*.yaml", False, False),
+        ("*.yaml", True, False),
+        ("**/*.yaml", False, False),
+        ("7/*/a.yaml", False, True),
+        ("a.yaml", False, True),
+        ("a.yaml", True, True),
+    ],
+)
+def test_a_glob_pattern_with_a_literal_name_is_counted(
+    root: Path, pattern: str, rglob: bool, counted: bool
+):
+    statutes = root / "us" / "statutes"
+
+    def step() -> None:
+        list(statutes.rglob(pattern) if rglob else statutes.glob(pattern))
+
+    segment = _traced(root, {PROBING: step})[PROBING]
+
+    method = "rglob" if rglob else "glob"
+    globs = {key for key in segment["unhooked"] if "glob" in key}
+    if counted:
+        assert f"Path.{method} with a literal name" in globs
+    else:
+        assert globs == set()
+
+
+def test_listing_or_walking_by_file_descriptor_is_traced(root: Path):
+    directory = root / "us" / "statutes" / "7"
+
+    def step() -> None:
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.listdir(descriptor)
+            with os.scandir(descriptor):
+                pass
+            if hasattr(os, "fwalk"):
+                for _ in os.fwalk(directory):
+                    break
+            with pytest.raises(FileNotFoundError):
+                os.stat("absent.yaml", dir_fd=descriptor)
+        finally:
+            os.close(descriptor)
+
+    segment = _traced(root, {PROBING: step})[PROBING]
+
+    # A descriptor of a checkout directory is a listing of that directory.
+    assert "us/statutes/7" in segment["listed"]
+    assert segment["unhooked"]["os.stat with dir_fd"] == 1
+    if hasattr(os, "fwalk"):
+        assert segment["unhooked"]["os.fwalk"] == 1
+
+
+# Known-bad: a listing by a descriptor that the system cannot name.
+def test_listing_by_an_unnamed_descriptor_is_counted(root: Path, monkeypatch):
+    monkeypatch.setattr(read_trace, "_descriptor_path", lambda descriptor: None)
+    directory = root / "us" / "statutes" / "7"
+
+    def step() -> None:
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.listdir(descriptor)
+            with os.scandir(descriptor):
+                pass
+        finally:
+            os.close(descriptor)
+
+    segment = _traced(root, {PROBING: step})[PROBING]
+
+    assert segment["unhooked"]["os.listdir of a file descriptor"] == 1
+    assert segment["unhooked"]["os.scandir of a file descriptor"] == 1
+
+
+def test_a_temporary_directory_outside_the_checkout_is_not_counted(root: Path):
+    import tempfile
+
+    def step() -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "sub").mkdir()
+            (Path(directory) / "sub" / "file").write_text("x")
+
+    segment = _traced(root, {PROBING: step})[PROBING]
+
+    assert segment["unhooked"] == {}
+
+
+def test_lexists_records_a_probe(root: Path):
+    def step() -> None:
+        assert not os.path.lexists(root / "us" / "statutes" / "7" / "2024")
+
+    segment = _traced(root, {PROBING: step})[PROBING]
+
+    assert segment["probed"] == ["us/statutes/7/2024"]
+
+
+# Validator modules must not test existence in ways the trace cannot see.
+_BANNED_CALLS = {
+    ("os", "fwalk"),
+    ("glob", "glob"),
+    ("glob", "iglob"),
+}
+# Existing uses, each outside the audited checkout or not run by validation.
+_ALLOWED = {
+    # The corpus cache writes under its own root, never the checkout.
+    ("axiom_encode/corpus_resolver.py", "dir_fd"),
+    # Eval output files are written under the eval output directory; the
+    # validator imports `evals` for one source-deferral helper only.
+    ("axiom_encode/harness/evals.py", "dir_fd"),
+}
+
+
+def _validator_modules() -> list[Path]:
+    """The validator and the axiom_encode modules it imports directly."""
+
+    source = Path(validator_pipeline.__file__)
+    package = source.parents[1]
+    modules = {source}
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.ImportFrom) or node.module is None:
+            continue
+        if node.level == 1:
+            name = f"harness/{node.module.replace('.', '/')}"
+        elif node.module.startswith("axiom_encode."):
+            name = node.module.removeprefix("axiom_encode.").replace(".", "/")
+        else:
+            continue
+        for candidate in (package / f"{name}.py", package / name / "__init__.py"):
+            if candidate.is_file():
+                modules.add(candidate)
+    return sorted(modules)
+
+
+def _banned_uses(path: Path, package: Path) -> list[str]:
+    label = f"axiom_encode/{path.relative_to(package).as_posix()}"
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        for keyword in node.keywords:
+            if keyword.arg and keyword.arg.endswith("dir_fd"):
+                if (label, "dir_fd") not in _ALLOWED:
+                    found.append(f"{label}:{node.lineno} dir_fd")
+        if not isinstance(function, ast.Attribute):
+            continue
+        owner = function.value
+        if isinstance(owner, ast.Name) and (owner.id, function.attr) in _BANNED_CALLS:
+            found.append(f"{label}:{node.lineno} {owner.id}.{function.attr}")
+        if function.attr in {"glob", "rglob"} and not (
+            isinstance(owner, ast.Name) and owner.id == "glob"
+        ):
+            pattern = node.args[0] if node.args else None
+            if not (
+                isinstance(pattern, ast.Constant)
+                and isinstance(pattern.value, str)
+                and not read_trace.glob_tests_literal(
+                    pattern.value, recursive=function.attr == "rglob"
+                )
+            ):
+                found.append(f"{label}:{node.lineno} .{function.attr}(...)")
+        if function.attr in {"scandir", "listdir"} and node.args:
+            argument = node.args[0]
+            if isinstance(argument, ast.Name) and argument.id.endswith("fd"):
+                found.append(f"{label}:{node.lineno} {function.attr}(descriptor)")
+    return found
+
+
+def test_validator_modules_make_no_existence_test_the_trace_cannot_see():
+    modules = _validator_modules()
+    package = Path(validator_pipeline.__file__).parents[1]
+
+    assert len(modules) > 10
+    assert [use for path in modules for use in _banned_uses(path, package)] == []
+
+
+def test_the_static_check_finds_each_banned_form(tmp_path: Path):
+    package = tmp_path / "axiom_encode"
+    package.mkdir()
+    module = package / "sample.py"
+    module.write_text(
+        "import glob, os\n"
+        "glob.glob('x')\n"
+        "os.fwalk('x')\n"
+        "os.stat('x', dir_fd=3)\n"
+        "path.glob('7/*/a.yaml')\n"
+        "path.rglob(pattern)\n"
+        "os.scandir(parent_fd)\n"
+        "path.rglob('*.yaml')\n"
+    )
+
+    assert [use.split(" ", 1)[1] for use in _banned_uses(module, package)] == [
+        "glob.glob",
+        "os.fwalk",
+        "dir_fd",
+        ".glob(...)",
+        ".rglob(...)",
+        "scandir(descriptor)",
+    ]
 
 
 def test_a_probing_trace_audits_each_waiver_in_a_fresh_spawned_process(root: Path):
@@ -253,11 +514,77 @@ def test_an_added_module_creating_a_probed_directory_selects_the_waiver(root: Pa
     ]
 
 
+# Known-bad: an untracked file in the audited tree must not stand in for a
+# directory that the protected base tree does not have.
+def test_the_base_tree_decides_which_directories_an_added_path_creates(
+    root: Path, tmp_path: Path
+):
+    trace = _probing_trace(root, "7/2024")
+    ledger = b"validate_failures: {}\n"
+    _write(root, DEFAULT_WAIVER_PATH, ledger.decode())
+    base = tmp_path / "base" / "rulespec-us"
+    shutil.copytree(root, base)
+    _write(root, NEW_3899, _rules(("unrelated_new_rule", "0.5")))
+    # Untracked, not a changed path: the head tree now has `7/2024`.
+    _write(root, "us/statutes/7/2024/stray.yaml", _rules(("stray_rule", "0.6")))
+    reader = protected_base_tree_reader(base, ledger=ledger, root=root)
+
+    selection = _select(root, (NEW_3899,), trace, base_content=reader)
+
+    assert selection.scope == "incremental"
+    assert PROBING in selection.paths
+    assert "which added path creates" in selection.reasons[PROBING][0]
+
+
+def test_the_base_tree_reader_answers_directories_by_exact_name(tmp_path: Path):
+    base = tmp_path / "base"
+    _write(base, "us/statutes/7/2015/a.yaml", "rules: []\n")
+    _write(base, DEFAULT_WAIVER_PATH, "validate_failures: {}\n")
+    (base / "us" / "link").symlink_to(base / "us" / "statutes")
+    reader = protected_base_tree_reader(base, ledger=b"validate_failures: {}\n")
+
+    assert reader.is_directory("us/statutes/7")
+    assert not reader.is_directory("us/statutes/7/2024")
+    assert not reader.is_directory("us/statutes/7/2015/a.yaml")
+    assert not reader.is_directory("US/statutes")
+    with pytest.raises(ValueError, match="symbolic link"):
+        reader.is_directory("us/link")
+
+
+def test_a_base_reader_that_cannot_answer_directories_forces_the_full_audit(
+    root: Path,
+):
+    trace = _probing_trace(root, "7/2024")
+    _write(root, NEW_3899, _rules(("unrelated_new_rule", "0.5")))
+
+    def content(path: str) -> bytes | None:
+        return None
+
+    selection = _select(root, (NEW_3899,), trace, base_content=content)
+
+    assert selection.scope == "full"
+    assert "which directories the base has" in selection.fallback_reason
+
+
+# The trace's case folding: a probe recorded in another spelling still counts.
+def test_a_probe_in_another_spelling_still_selects_the_waiver(root: Path):
+    segments = {
+        PROBING: {"opened": [], "probed": ["US/Statutes/7/2024"], "listed": []},
+        QUIET: {},
+        NEIGHBOUR: {},
+    }
+    _write(root, NEW_3899, _rules(("unrelated_new_rule", "0.5")))
+
+    selection = _select(root, (NEW_3899,), _trace(segments))
+
+    assert selection.paths == (PROBING,)
+
+
 def test_without_a_trace_an_added_module_still_selects_its_search_roots(root: Path):
     _write(root, NEW_3899, _rules(("unrelated_new_rule", "0.5")))
 
     selection = select_validation_waiver_scope(
-        WAIVERS, root=root, changed_paths={NEW_3899}, base_content=_base(NEW_3899)
+        WAIVERS, root=root, changed_paths={NEW_3899}, base_content=_base(root, NEW_3899)
     )
 
     assert selection.paths == tuple(sorted(WAIVERS))
@@ -365,6 +692,45 @@ def test_a_trace_from_another_verifier_commit_forces_the_full_audit(root: Path):
 
     assert selection.scope == "full"
     assert "verifier commit" in selection.fallback_reason
+
+
+# Known-bad: the caller claims the trace's commit, but other code runs.
+@pytest.mark.parametrize("running", [OTHER_COMMIT, None], ids=["other", "unknown"])
+def test_a_claimed_commit_that_is_not_the_running_code_forces_the_full_audit(
+    monkeypatch, tmp_path: Path, running
+):
+    trace_file = tmp_path / "existence.json"
+    trace_file.write_text(json.dumps(_trace({})))
+    monkeypatch.setattr(cli, "running_verifier_commit", lambda: running)
+    args = type(
+        "Args",
+        (),
+        {
+            "existence_trace": trace_file,
+            "verifier_commit": COMMIT,
+            "protected_base_tree_id": TREE,
+        },
+    )()
+
+    arguments = cli._existence_trace_selection_arguments(args)
+
+    assert arguments["verifier_commit"] is None
+
+
+def test_the_claimed_commit_passes_when_it_is_the_running_code(tmp_path: Path):
+    trace_file = tmp_path / "existence.json"
+    trace_file.write_text(json.dumps(_trace({})))
+    args = type(
+        "Args",
+        (),
+        {
+            "existence_trace": trace_file,
+            "verifier_commit": COMMIT,
+            "protected_base_tree_id": TREE,
+        },
+    )()
+
+    assert cli._existence_trace_selection_arguments(args)["verifier_commit"] == COMMIT
 
 
 @pytest.mark.parametrize(
@@ -479,6 +845,7 @@ def test_the_full_audit_writes_one_record_per_waiver(audit_repo, capsys, tmp_pat
         ({"verifier_commit": None}, "requires --verifier-commit"),
         ({"verifier_commit": "main"}, "requires --verifier-commit"),
         ({"scope": "incremental"}, "requires --scope full"),
+        ({"verifier_commit": OTHER_COMMIT}, "not the commit of the running encoder"),
     ],
 )
 def test_the_trace_needs_a_resolved_commit_and_a_full_audit(
@@ -601,3 +968,29 @@ def test_real_validation_makes_no_unhooked_existence_test(
     assert "index" in segment["listed_modeled"]
     record = _trace({module: segment})
     assert record["unhooked"] == 0
+
+
+def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
+    monkeypatch, tmp_path: Path
+):
+    from axiom_encode import validation_waiver_existence_trace as existence
+
+    calls = []
+
+    def run(arguments, **kwargs):
+        calls.append(arguments[3:])
+        output = {"rev-parse": COMMIT + "\n", "status": changes}[arguments[3]]
+        return type("Done", (), {"stdout": output})()
+
+    monkeypatch.setattr(
+        existence.importlib.metadata,
+        "distribution",
+        lambda name: (_ for _ in ()).throw(
+            existence.importlib.metadata.PackageNotFoundError(name)
+        ),
+    )
+    monkeypatch.setattr(existence.subprocess, "run", run)
+    changes = ""
+    assert existence.running_verifier_commit() == COMMIT
+    changes = " M src/axiom_encode/cli.py\n"
+    assert existence.running_verifier_commit() is None

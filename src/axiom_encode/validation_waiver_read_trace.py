@@ -15,15 +15,21 @@ module computes.
 audited waiver:
 
 - ``probed``: the absent repository paths whose existence validation tested
-  through ``os.stat``, ``os.lstat``, ``os.path.exists``, ``os.path.isfile``,
-  ``os.path.isdir``, ``Path.exists``, ``Path.is_file`` or ``Path.is_dir``;
+  through ``os.stat``, ``os.lstat``, ``os.path.exists``, ``os.path.lexists``,
+  ``os.path.isfile``, ``os.path.isdir``, ``Path.exists``, ``Path.is_file`` or
+  ``Path.is_dir``;
 - ``listed``: the directories that validation listed, except the listings
-  inside the scans whose answers the scope's place and rule-name rules decide
-  (``MODELED_LISTINGS``), which are kept apart in ``listed_modeled``;
+  that a scan whose answers the scope's place and rule-name rules decide
+  (``MODELED_LISTINGS``) makes itself, which are kept apart in
+  ``listed_modeled``;
 - ``unhooked``: counts of existence tests that the hooks do not record as a
-  probe: ``os.access`` of a repository path, a listing of an absent
-  repository path, a stat relative to a directory descriptor, and a failure
-  of the trace itself. The scope forces the full audit for any nonzero count.
+  probe: ``os.access`` or ``os.fwalk`` of a repository path, a listing of an
+  absent repository path or of a file descriptor whose directory the system
+  cannot name, a stat relative to a
+  directory descriptor, a ``Path.glob`` or ``Path.rglob`` pattern with a
+  literal component (the standard library tests it with a function bound
+  before the hooks), and a failure of the trace itself. The scope forces the
+  full audit for any nonzero count.
 
 Each waiver is then audited in a fresh spawned worker process
 (``pool_arguments``), so no cache carries one waiver's probe into another.
@@ -43,23 +49,31 @@ import os
 import pathlib
 import posixpath
 import sys
+import sysconfig
 import threading
 from typing import Any
+
+_VALIDATOR = "axiom_encode/harness/validator_pipeline.py"
 
 # Validator functions whose directory listings the incremental scope models by
 # place or by rule name (`validation_waiver_scope._waiver_selection_reasons`
 # and `_search_reason`), and the checkout admission walk, which an added
-# regular file cannot change (the scope refuses an added symlink). A listing
-# from any other function is recorded in ``listed``.
+# regular file cannot change (the scope refuses an added symlink). Each is
+# named by its source file and function name, and counts only when it makes
+# the listing itself: the first frame outside the standard library is the
+# function. A listing from any other function, a helper of one of these
+# included, is recorded in ``listed``.
 MODELED_LISTINGS = {
-    "_rulespec_executable_index_for_roots": "index",
-    "find_sibling_rule_name_collision_issues": "sibling",
-    "find_child_fragment_reencoding_issues": "child",
-    "find_missing_child_exception_import_issues": "child",
-    "_same_section_output_terms": "section",
-    "_reject_rulespec_checkout_symlinks": "admission",
-    "_reject_rulespec_checkout_symlinks_memoized": "admission",
+    (_VALIDATOR, "_rulespec_executable_index_for_roots"): "index",
+    (_VALIDATOR, "find_sibling_rule_name_collision_issues"): "sibling",
+    (_VALIDATOR, "find_child_fragment_reencoding_issues"): "child",
+    (_VALIDATOR, "find_missing_child_exception_import_issues"): "child",
+    (_VALIDATOR, "_same_section_output_terms"): "section",
+    (_VALIDATOR, "_reject_rulespec_checkout_symlinks"): "admission",
+    (_VALIDATOR, "_reject_rulespec_checkout_symlinks_memoized"): "admission",
 }
+_STDLIB = os.path.realpath(sysconfig.get_paths()["stdlib"]) + os.sep
+_THIS_FILE = os.path.realpath(__file__)
 
 _root: str | None = None
 _opened: set[str] = set()
@@ -101,23 +115,66 @@ def _relative(raw: object) -> str | None:
     return None
 
 
-def _modeled_listing() -> str | None:
-    frame = sys._getframe(1)
-    while frame is not None:
-        kind = MODELED_LISTINGS.get(frame.f_code.co_name)
-        if kind is not None:
+def _standard_library(filename: str) -> bool:
+    if filename == _THIS_FILE:
+        return True
+    return filename.startswith(_STDLIB) and (
+        "site-packages" not in filename[len(_STDLIB) :].split(os.sep)
+    )
+
+
+def _descriptor_path(descriptor: int) -> str | None:
+    """The path of the directory that an open descriptor names, if known."""
+
+    try:
+        return os.readlink(f"/proc/self/fd/{descriptor}")
+    except OSError:
+        pass
+    try:
+        import fcntl
+
+        request = getattr(fcntl, "F_GETPATH", None)
+        if request is None:
+            return None
+        raw = fcntl.fcntl(descriptor, request, bytes(1024))
+    except (OSError, ValueError, ImportError):
+        return None
+    path = os.fsdecode(raw.split(b"\0", 1)[0])
+    return path or None
+
+
+def _modeled_kind(code) -> str | None:
+    filename = code.co_filename.replace(os.sep, "/")
+    for (module, name), kind in MODELED_LISTINGS.items():
+        if code.co_name == name and filename.endswith("/" + module):
             return kind
-        frame = frame.f_back
     return None
 
 
 def _in_index() -> bool:
+    """Whether the placement index function is on the stack, at any depth.
+
+    The index's whole call tree counts (its memoized helper opens the
+    files); the key replaces those files' bytes by the index lookups.
+    """
+
     frame = sys._getframe(1)
     while frame is not None:
-        if MODELED_LISTINGS.get(frame.f_code.co_name) == "index":
+        if _modeled_kind(frame.f_code) == "index":
             return True
         frame = frame.f_back
     return False
+
+
+def _modeled_listing() -> str | None:
+    """The modeled scan that made this listing itself, if any."""
+
+    frame = sys._getframe(1)
+    while frame is not None and _standard_library(
+        os.path.realpath(frame.f_code.co_filename)
+    ):
+        frame = frame.f_back
+    return None if frame is None else _modeled_kind(frame.f_code)
 
 
 def _busy() -> bool:
@@ -147,6 +204,14 @@ def _hook(event: str, args: tuple) -> None:
             raw = args[0] if args else None
             if raw is None:
                 raw = "."
+            if isinstance(raw, int):
+                # A listing by descriptor counts as a listing of the
+                # directory that the descriptor names; when the system cannot
+                # say which directory that is, it is counted as unhooked.
+                raw = _descriptor_path(raw)
+                if raw is None:
+                    _count_unhooked(f"{event} of a file descriptor")
+                    return
             relative = _relative(raw)
             if relative is None:
                 return
@@ -244,6 +309,52 @@ def _unhooked_hook(original, label: str):
     return call
 
 
+_GLOB_MAGIC = frozenset("*?[")
+
+
+def glob_tests_literal(pattern: object, *, recursive: bool = False) -> bool:
+    """Whether a ``Path.glob`` pattern tests a literal name for existence.
+
+    A wildcard component is answered by listing a directory, which the trace
+    records. A literal component after a wildcard, or a pattern of only
+    literal components, is tested with a function that the standard library
+    bound before the hooks, so the trace cannot record it.
+    """
+
+    text = os.fsdecode(os.fspath(pattern))  # type: ignore[arg-type]
+    parts = [
+        part for part in text.replace(os.sep, "/").split("/") if part not in {"", "."}
+    ]
+    if recursive:
+        parts.insert(0, "**")
+    seen_magic = False
+    for part in parts:
+        if any(character in _GLOB_MAGIC for character in part):
+            seen_magic = True
+        elif seen_magic:
+            return True
+    return not seen_magic
+
+
+def _glob_hook(original, recursive: bool):
+    @functools.wraps(original)
+    def glob(self, pattern, *args, **kwargs):
+        if _root is not None and _probing and not _busy():
+            _local.busy = True
+            try:
+                if _relative(self) is not None and glob_tests_literal(
+                    pattern, recursive=recursive
+                ):
+                    _count_unhooked(f"Path.{original.__name__} with a literal name")
+            except Exception:
+                _count_unhooked("trace probe error")
+            finally:
+                _local.busy = False
+        return original(self, pattern, *args, **kwargs)
+
+    return glob
+
+
 def _install_probes() -> None:
     """Install the existence hooks once per process. They record only while a
     probing trace is active; otherwise each calls straight through."""
@@ -253,11 +364,14 @@ def _install_probes() -> None:
         return
     os.stat = _stat_hook(os.stat)
     os.lstat = _stat_hook(os.lstat)
-    for name in ("exists", "isfile", "isdir"):
+    for name in ("exists", "lexists", "isfile", "isdir"):
         setattr(posixpath, name, _test_hook(getattr(posixpath, name)))
     for name in ("exists", "is_file", "is_dir"):
         setattr(pathlib.Path, name, _test_hook(getattr(pathlib.Path, name)))
+    pathlib.Path.glob = _glob_hook(pathlib.Path.glob, recursive=False)
+    pathlib.Path.rglob = _glob_hook(pathlib.Path.rglob, recursive=True)
     os.access = _unhooked_hook(os.access, "os.access")
+    os.fwalk = _unhooked_hook(os.fwalk, "os.fwalk")
     _probes_installed = True
 
 

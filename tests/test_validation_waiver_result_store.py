@@ -301,8 +301,20 @@ def _rulespec_executable_index_for_roots(paths: list[Path]) -> None:
         path.read_bytes()
 
 
-def test_the_trace_marks_files_that_only_the_placement_index_opened(root: Path):
+def test_the_trace_marks_files_that_only_the_placement_index_opened(
+    root: Path, monkeypatch
+):
+    from axiom_encode import validation_waiver_read_trace as read_trace
     from tests.test_validation_waiver_existence_trace import _traced
+
+    monkeypatch.setitem(
+        read_trace.MODELED_LISTINGS,
+        (
+            "tests/test_validation_waiver_result_store.py",
+            "_rulespec_executable_index_for_roots",
+        ),
+        "index",
+    )
 
     def step() -> None:
         _rulespec_executable_index_for_roots([root / WAIVED, root / IMPORTED])
