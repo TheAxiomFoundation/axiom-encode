@@ -376,6 +376,40 @@ def test_two_programs_scoping_one_directory_are_both_checked(tmp_path):
     ]
 
 
+def test_a_program_scoping_a_neighbouring_directory_does_not_leak(tmp_path):
+    root = _checkout(tmp_path)
+    other_dir = "policies/agency/other"
+    _write(
+        root / "us-xx" / other_dir / "block-1.yaml",
+        {
+            "format": "rulespec/v1",
+            "rules": [_rule("other_rule", "Household", "Judgment", "x")],
+        },
+    )
+    spec = yaml.safe_load((root / "programs/us-xx/snap/fy-2026.yaml").read_text())
+    spec["program"] = "us-xx/tanf"
+    spec["scope"]["state"] = [f"{other_dir}/block-1"]
+    _write(root / "programs/us-xx/tanf/fy-2026.yaml", spec)
+    text = "Total medical expenses of the household are the allowable costs."
+
+    snap_target = Path(f"us-xx/{STATE_DIR}/block-2.yaml")
+    tanf_target = Path(f"us-xx/{other_dir}/block-2.yaml")
+    assert ps.programs_for_target(root, snap_target) == ("us-xx/snap",)
+    assert ps.programs_for_target(root, tanf_target) == ("us-xx/tanf",)
+    assert {p for p, _ in ps.slots_for_prompt(root, snap_target, text)} == {
+        "us-xx/snap"
+    }
+    assert {p for p, _ in ps.slots_for_prompt(root, tanf_target, text)} == {
+        "us-xx/tanf"
+    }
+    issues = find_program_slot_fill_issues(
+        _state_module("snap_total_medical_expenses", "Person"),
+        root / snap_target,
+        root,
+    )
+    assert issues and all("of program `us-xx/snap`" in issue for issue in issues)
+
+
 def test_prompt_leaves_out_a_slot_the_state_scope_already_fills(tmp_path):
     root = _checkout(tmp_path)
     _write(
