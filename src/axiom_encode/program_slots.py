@@ -23,16 +23,17 @@ Three users:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass
-from functools import lru_cache
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
+from axiom_encode.checks import ValidationIssue, declare_check
 from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS
 from axiom_encode.program_assemble import (
     _SCALAR_ENTITIES,
@@ -76,6 +77,33 @@ _WEAK_TOKENS = frozenset(
     }
 )
 _WORD = re.compile(r"[a-z]+")
+#: Cached slot lists, at most this many.
+_CACHE_LIMIT = 32
+
+CHECK_SLOT_FILL_MISMATCH = declare_check(
+    "program:slot/fill-mismatch",
+    title="A state rule takes a federal slot's name on another entity or period",
+    requires=(
+        "A derived rule of a state module in a directory that a program file "
+        "scopes, whose name is a federal slot of that program (a name that a "
+        "federal rule on the program's output path reads and no federal rule "
+        "defines), is declared on the slot's entity and period."
+    ),
+    why=(
+        "The state fills a federal slot by name. A rule with the slot's name "
+        "on another entity or period does not fill it: the federal reader "
+        "gets no value, or a value from the wrong record."
+    ),
+    fix=(
+        "If the source text states the slot's value for the whole entity and "
+        "period, declare the rule on them. If it states a part of the slot or "
+        "a value per person, per payment or per day, give the rule a name "
+        "that is not a slot name."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/program_slots.py:find_program_slot_fill_issues",
+)
 _JURISDICTION = re.compile(r"us(?:-[a-z]{2})?")
 
 
@@ -143,6 +171,8 @@ class SlotList:
     federal_modules: tuple[str, ...]
     slots: tuple[Slot, ...]
     compositions: tuple[str, ...] = ()
+    #: Every module read for the derivation (federal scope and imports).
+    modules: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -217,16 +247,44 @@ def _formula_texts(root: Path, module: Module, rule_name: str) -> list[str]:
     return texts
 
 
-def _member_relation(name: str, formula: str) -> str | None:
-    """The relation through which a formula reads ``name`` on its members."""
+#: Relation aggregates: ``count_where(rel, pred)``, ``sum_where(rel, field,
+#: pred)``. Their later arguments are evaluated on the members of ``rel``.
+_RELATION_AGGREGATES = re.compile(r"\b(count_where|sum_where)\(")
+_IDENTIFIER = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*,")
 
-    word = re.escape(name)
-    match = re.search(
-        rf"\b(?:count_where|any|all|sum|min|max)\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,"
-        rf"[^)]*\b{word}\b",
-        formula,
-    ) or re.search(rf"\b([A-Za-z_][A-Za-z0-9_]*)\.{word}\b", formula)
-    return match.group(1) if match else None
+
+def _call_arguments(formula: str, start: int) -> str:
+    """The text between the parenthesis at ``start - 1`` and its partner."""
+
+    depth = 1
+    for index in range(start, len(formula)):
+        if formula[index] == "(":
+            depth += 1
+        elif formula[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return formula[start:index]
+    return formula[start:]
+
+
+def _member_relations(name: str, formula: str) -> set[str]:
+    """The relations through which a formula reads ``name`` on their members.
+
+    A read is on members inside the later arguments of ``count_where`` or
+    ``sum_where`` (the first argument is the relation), or as ``rel.name``.
+    """
+
+    word = re.compile(rf"\b{re.escape(name)}\b")
+    found: set[str] = set()
+    for call in _RELATION_AGGREGATES.finditer(formula):
+        arguments = _call_arguments(formula, call.end())
+        relation = _IDENTIFIER.match(arguments)
+        if relation and word.search(arguments[relation.end() :]):
+            found.add(relation.group(1))
+    found.update(
+        re.findall(rf"\b([A-Za-z_][A-Za-z0-9_]*)\.{re.escape(name)}\b", formula)
+    )
+    return found
 
 
 def _usage_hint(name: str, formula: str) -> str | None:
@@ -286,8 +344,7 @@ def derive_slots(
             relations = {
                 relation
                 for formula in _formula_texts(root, modules[rule.module], rule.name)
-                for relation in [_member_relation(name, formula)]
-                if relation
+                for relation in _member_relations(name, formula)
             }
             # Read on the members of a relation: the slot's entity is the
             # member entity, which the reader does not declare.
@@ -353,19 +410,85 @@ def derive_slots(
         federal_modules=tuple(federal),
         slots=tuple(slots),
         compositions=compositions,
+        modules=tuple(modules),
     )
 
 
-@lru_cache(maxsize=16)
-def _cached_slots(root: str, program: str, stamp: tuple[int, int]) -> SlotList:
-    del stamp
-    return derive_slots(Path(root), program)
+@dataclass(frozen=True)
+class ProgramSlots:
+    """A program's slot list and the names its state scope already defines."""
+
+    slot_list: SlotList
+    #: Rule name -> the state scope module that defines it.
+    state_defined: Mapping[str, str]
+    #: (path relative to the checkout, sha256) of every file read.
+    files: tuple[tuple[str, str], ...]
+
+
+_CACHE: dict[tuple[str, str], ProgramSlots] = {}
+
+
+def _sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _state_defined_names(
+    root: Path, program: str, spec: Mapping[str, Any]
+) -> dict[str, str]:
+    defined: dict[str, str] = {}
+    for target in sorted(program_scope_targets(program, spec)):
+        if target.partition(":")[0] == FEDERAL:
+            continue
+        try:
+            data = yaml.safe_load(_target_path(root, target).read_text()) or {}
+        except (OSError, yaml.YAMLError, UnicodeDecodeError):
+            continue
+        rules = data.get("rules") if isinstance(data, Mapping) else None
+        for raw in rules if isinstance(rules, list) else []:
+            if isinstance(raw, Mapping) and isinstance(raw.get("name"), str):
+                defined.setdefault(raw["name"], target)
+    return defined
+
+
+def program_slots(root: Path, program: str) -> ProgramSlots:
+    """The slots of ``program``, cached on the content of every file read.
+
+    The key is the program file's bytes; a cached entry is used only while
+    every file it was derived from has the same bytes under ``root``, so a
+    new checkout or overlay with equal content hits and an edit misses.
+    """
+
+    path = program_file_for(root, program)
+    raw = path.read_bytes()
+    key = (program, hashlib.sha256(raw).hexdigest())
+    cached = _CACHE.get(key)
+    if cached is not None and all(
+        _sha256(root / rel) == digest for rel, digest in cached.files
+    ):
+        return cached
+    spec = yaml.safe_load(raw.decode("utf-8")) or {}
+    if not isinstance(spec, Mapping):
+        raise AssembleError(f"{path}: program file root must be a mapping")
+    slot_list = derive_slots(root, program, path)
+    state_defined = _state_defined_names(root, program, spec)
+    read = [path] + [_target_path(root, target) for target in slot_list.modules]
+    read += [_target_path(root, target) for target in set(state_defined.values())]
+    files = tuple(
+        sorted({(p.relative_to(root).as_posix(), _sha256(p) or "") for p in read})
+    )
+    entry = ProgramSlots(slot_list, state_defined, files)
+    _CACHE.pop(key, None)
+    _CACHE[key] = entry
+    while len(_CACHE) > _CACHE_LIMIT:
+        _CACHE.pop(next(iter(_CACHE)))
+    return entry
 
 
 def cached_slots(root: Path, program: str) -> SlotList:
-    path = program_file_for(root, program)
-    stat = path.stat()
-    return _cached_slots(str(root), program, (stat.st_mtime_ns, stat.st_size))
+    return program_slots(root, program).slot_list
 
 
 def programs_for_target(root: Path, target_rel: Path) -> tuple[str, ...]:
@@ -388,13 +511,17 @@ def programs_for_target(root: Path, target_rel: Path) -> tuple[str, ...]:
         return ()
     for program_dir in sorted(p for p in base.iterdir() if p.is_dir()):
         program = f"{jurisdiction}/{program_dir.name}"
+        # One broken program file must not stop the others.
         try:
             spec = yaml.safe_load(program_file_for(root, program).read_text()) or {}
-        except (AssembleError, OSError, yaml.YAMLError):
+            targets = (
+                program_scope_targets(program, spec)
+                if isinstance(spec, Mapping)
+                else ()
+            )
+        except Exception:  # noqa: BLE001 - a broken program file scopes nothing
             continue
-        if not isinstance(spec, Mapping):
-            continue
-        for target in program_scope_targets(program, spec):
+        for target in targets:
             owner, _, rel = target.partition(":")
             if owner == jurisdiction and Path(rel).parent.as_posix() == directory:
                 found.append(program)
@@ -483,13 +610,31 @@ def slots_for_prompt(
     if located is None:
         return ()
     root, target_rel = located
+    target = _module_target(target_rel)
     chosen: list[tuple[str, Slot]] = []
+    seen: set[str] = set()
     for program in programs_for_target(root, target_rel):
-        slot_list = cached_slots(root, program)
-        chosen.extend(
-            (program, slot) for slot in select_slots(slot_list.slots, source_text)
-        )
+        try:
+            entry = program_slots(root, program)
+        except Exception:  # noqa: BLE001 - advice only
+            continue
+        # A slot that another module of the state scope already defines is
+        # filled; a second rule of that name would clash in the program.
+        open_slots = [
+            slot
+            for slot in entry.slot_list.slots
+            if entry.state_defined.get(slot.name, target) == target
+            and slot.name not in seen
+        ]
+        for slot in select_slots(open_slots, source_text):
+            seen.add(slot.name)
+            chosen.append((program, slot))
     return tuple(chosen[:PROMPT_SLOT_LIMIT])
+
+
+def _module_target(target_rel: Path) -> str:
+    parts = target_rel.with_suffix("").parts
+    return f"{parts[0]}:{Path(*parts[1:]).as_posix()}" if len(parts) > 1 else ""
 
 
 # --------------------------------------------------------------------------
@@ -499,9 +644,22 @@ def slots_for_prompt(
 
 def find_program_slot_fill_issues(
     content: str, rules_file: Path, policy_repo_path: Path | None
-) -> list[str]:
-    """Refuse a state rule named as a federal slot on another entity or period."""
+) -> list[ValidationIssue]:
+    """Refuse a state rule named as a federal slot on another entity or period.
 
+    The check fails open: a checkout, program file or federal module it cannot
+    read gives no issue (program assembly reports those).
+    """
+
+    try:
+        return _slot_fill_issues(content, rules_file, policy_repo_path)
+    except Exception:  # noqa: BLE001 - never crash validation
+        return []
+
+
+def _slot_fill_issues(
+    content: str, rules_file: Path, policy_repo_path: Path | None
+) -> list[ValidationIssue]:
     if policy_repo_path is None:
         return []
     located = checkout_and_target(Path(policy_repo_path), rules_file)
@@ -523,11 +681,11 @@ def find_program_slot_fill_issues(
     ]
     if not rules:
         return []
-    issues: list[str] = []
+    issues: list[ValidationIssue] = []
     for program in programs_for_target(root, target_rel):
         try:
             slot_list = cached_slots(root, program)
-        except (AssembleError, OSError, yaml.YAMLError):
+        except Exception:  # noqa: BLE001 - an unreadable program is skipped
             continue
         by_name = {slot.name: slot for slot in slot_list.slots}
         for raw in rules:
@@ -548,13 +706,16 @@ def find_program_slot_fill_issues(
                 continue
             reader = slot.readers[0]
             issues.append(
-                "Federal slot fill mismatch: "
-                f"rule `{raw['name']}` takes the name of federal slot "
-                f"`{slot.name}` of program `{program}`, which `{reader.rule}` "
-                f"({reader.citation or reader.module}) reads; it declares "
-                + " and ".join(wrong)
-                + ". Fill the slot on the slot's entity and period, or give the "
-                "rule a name that is not a slot name."
+                ValidationIssue(
+                    "Federal slot fill mismatch: "
+                    f"rule `{raw['name']}` takes the name of federal slot "
+                    f"`{slot.name}` of program `{program}`, which `{reader.rule}` "
+                    f"({reader.citation or reader.module}) reads; it declares "
+                    + " and ".join(wrong)
+                    + ". Fill the slot on the slot's entity and period, or give "
+                    "the rule a name that is not a slot name.",
+                    check=CHECK_SLOT_FILL_MISMATCH,
+                )
             )
     return issues
 

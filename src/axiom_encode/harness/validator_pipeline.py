@@ -33712,7 +33712,7 @@ def _normalize_rule_name_suffix_token(value: str) -> str:
 
 def find_program_slot_fill_issues(
     content: str, rules_file: Path, policy_repo_path: Path | None
-) -> list[str]:
+) -> list[ValidationIssue]:
     """A state rule that takes a federal slot's name uses its entity and period."""
     from axiom_encode.program_slots import (
         find_program_slot_fill_issues as _find_program_slot_fill_issues,

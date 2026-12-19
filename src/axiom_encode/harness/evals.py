@@ -8555,7 +8555,15 @@ def _format_program_slot_section(program_slots: Sequence[tuple[str, Any]]) -> st
         return ""
     lines = []
     for program, slot in program_slots:
-        entity = "/".join(slot.entities) or "any entity"
+        entity = (
+            "/".join(
+                f"the member entity of relation `{item[len('member of ') :]}`"
+                if item.startswith("member of ")
+                else item
+                for item in slot.entities
+            )
+            or "any entity"
+        )
         period = "/".join(slot.periods) or "any period"
         kind = slot.dtype_hint or "type not stated"
         if slot.unit_hint:

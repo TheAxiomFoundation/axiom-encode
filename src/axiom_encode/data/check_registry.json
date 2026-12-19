@@ -1791,6 +1791,18 @@
       "why": "The engine evaluates a directly read rule on the reader's record, not on the record of the entity that the rule is declared on. The result is a missing-input error, or a value from the wrong record with no error."
     },
     {
+      "category": "program:slot",
+      "cause": "encoder_output",
+      "fix": "If the source text states the slot's value for the whole entity and period, declare the rule on them. If it states a part of the slot or a value per person, per payment or per day, give the rule a name that is not a slot name.",
+      "gate": "ci",
+      "id": "program:slot/fill-mismatch",
+      "requires": "A derived rule of a state module in a directory that a program file scopes, whose name is a federal slot of that program (a name that a federal rule on the program's output path reads and no federal rule defines), is declared on the slot's entity and period.",
+      "severity": "important",
+      "site": "axiom_encode/program_slots.py:find_program_slot_fill_issues",
+      "title": "A state rule takes a federal slot's name on another entity or period",
+      "why": "The state fills a federal slot by name. A rule with the slot's name on another entity or period does not fill it: the federal reader gets no value, or a value from the wrong record."
+    },
+    {
       "category": "proof:operator-support",
       "cause": "encoder_output",
       "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible', 'shall receive nothing'), or (pending owner decision) one that restricts the amount to the condition's population ('shall be limited to those households whose ...'); a sentence of another unit is admissible only when the module imports that unit's module or its own text cites that unit. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",

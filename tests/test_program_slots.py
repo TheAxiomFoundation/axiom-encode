@@ -305,3 +305,126 @@ def test_cli_prints_and_writes_the_slot_list(tmp_path, capsys):
     assert run_programs([*argv, "--json", str(root / "slots.json")]) == 2
     assert not (root / "slots.json").exists()
     assert run_programs(["slots", "--root", str(root), "--program", "us-xx/none"]) == 2
+
+
+def test_relation_aggregates_set_the_member_entity_and_min_max_do_not():
+    formula = (
+        "floor(min(claimed_amount, member_amount) + 0.5)"
+        " + sum_where(member_of_household, member_income, member_is_adult)"
+        " + count_where(member_of_household, max(member_age, 0) >= 60)"
+        " + sum(member_of_household.member_wages)"
+    )
+    assert ps._member_relations("member_amount", formula) == set()
+    for name in ("member_income", "member_is_adult", "member_age", "member_wages"):
+        assert ps._member_relations(name, formula) == {"member_of_household"}, name
+    assert ps._member_relations("member_of_household", formula) == set()
+
+
+def test_a_broken_program_file_does_not_stop_the_others(tmp_path):
+    root = _checkout(tmp_path)
+    for name, payload in (
+        ("broken", {"program": "x", "outputs": ["a"], "scope": {"state": ["us-xx:"]}}),
+        ("numbers", {"program": "y", "outputs": ["a"], "scope": {"state": [5]}}),
+    ):
+        _write(root / f"programs/us-xx/{name}/fy-2026.yaml", payload)
+    (root / "programs/us-xx/unreadable").mkdir()
+    (root / "programs/us-xx/unreadable/fy-2026.yaml").write_text("outputs: [\n")
+    target = root / "us-xx" / STATE_DIR / "block-2.yaml"
+
+    assert ps.programs_for_target(root, target.relative_to(root)) == ("us-xx/snap",)
+    content = _state_module("snap_total_medical_expenses", "Person")
+    assert len(find_program_slot_fill_issues(content, target, root)) == 1
+
+
+def test_a_broken_federal_module_fails_open(tmp_path):
+    root = _checkout(tmp_path)
+    (root / "us/regulations/7-cfr/999/1.yaml").write_text("rules: 5\n")
+    ps._CACHE.clear()
+    target = root / "us-xx" / STATE_DIR / "block-2.yaml"
+    content = _state_module("snap_total_medical_expenses", "Person")
+    assert find_program_slot_fill_issues(content, target, root) == []
+
+
+def test_two_programs_scoping_one_directory_are_both_checked(tmp_path):
+    root = _checkout(tmp_path)
+    spec = yaml.safe_load((root / "programs/us-xx/snap/fy-2026.yaml").read_text())
+    spec["program"] = "us-xx/snap-pilot"
+    _write(root / "programs/us-xx/snap-pilot/fy-2026.yaml", spec)
+    target = root / "us-xx" / STATE_DIR / "block-2.yaml"
+
+    issues = find_program_slot_fill_issues(
+        _state_module("snap_total_medical_expenses", "Person"), target, root
+    )
+    assert [issue.split("of program `")[1].split("`")[0] for issue in issues] == [
+        "us-xx/snap",
+        "us-xx/snap-pilot",
+    ]
+    # The prompt names a slot once, under the first program.
+    pairs = ps.slots_for_prompt(
+        root,
+        target.relative_to(root),
+        "Total medical expenses of the household are the allowable costs.",
+    )
+    assert [(program, slot.name) for program, slot in pairs] == [
+        ("us-xx/snap", "snap_total_medical_expenses")
+    ]
+
+
+def test_prompt_leaves_out_a_slot_the_state_scope_already_fills(tmp_path):
+    root = _checkout(tmp_path)
+    _write(
+        root / "us-xx" / STATE_DIR / "block-1.yaml",
+        {
+            "format": "rulespec/v1",
+            "rules": [_rule("snap_total_medical_expenses", "Household", "Money", "1")],
+        },
+    )
+    text = "Total medical expenses of the household are the allowable costs."
+    other = Path("us-xx") / STATE_DIR / "block-2.yaml"
+    definer = Path("us-xx") / STATE_DIR / "block-1.yaml"
+
+    assert ps.slots_for_prompt(root, other, text) == ()
+    # The module that defines it still sees it (a re-encode keeps the name).
+    assert [s.name for _, s in ps.slots_for_prompt(root, definer, text)] == [
+        "snap_total_medical_expenses"
+    ]
+
+
+def test_cache_follows_file_content_not_location(tmp_path):
+    root = _checkout(tmp_path / "one")
+    first = ps.program_slots(root, "us-xx/snap")
+    copy = _checkout(tmp_path / "two")
+    assert ps.program_slots(copy, "us-xx/snap") is first
+    federal = copy / "us/regulations/7-cfr/999/1.yaml"
+    federal.write_text(
+        federal.read_text().replace("snap_total_medical_expenses", "medical_slot")
+    )
+    names = {slot.name for slot in ps.cached_slots(copy, "us-xx/snap").slots}
+    assert "medical_slot" in names and "snap_total_medical_expenses" not in names
+
+
+def test_validator_pipeline_registers_the_slot_check():
+    import inspect
+
+    from axiom_encode.harness import validator_pipeline as vp
+
+    source = inspect.getsource(vp)
+    call = (
+        "find_program_slot_fill_issues(\n"
+        "                content, rules_file, policy_repo_path=self.policy_repo_path\n"
+        "            )"
+    )
+    assert source.count(call) == 1
+    # Next to the sibling-name check, in the same issue list.
+    assert source.index(
+        "find_sibling_rule_name_collision_issues(content, rules_file)"
+    ) < (source.index(call))
+
+
+def test_issue_is_typed_with_the_declared_check(tmp_path):
+    root = _checkout(tmp_path)
+    target = root / "us-xx" / STATE_DIR / "block-2.yaml"
+    (issue,) = find_program_slot_fill_issues(
+        _state_module("snap_total_medical_expenses", "Person"), target, root
+    )
+    assert issue.check == ps.CHECK_SLOT_FILL_MISMATCH.id
