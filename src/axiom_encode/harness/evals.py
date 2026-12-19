@@ -9434,14 +9434,19 @@ class _CitedCfrSectionGroup:
 # rules. In the CFR-deferral A/B, 60 of 156 refused deferral entries named a
 # paragraph of the unit's own section, which no reason can pass.
 _CFR_OWN_SECTION_DEFERRAL_RULE = """\
-  In this U.S. regulation unit, a paragraph of the unit's own section
+  In this U.S. regulation unit, another paragraph of the unit's own section
   (`paragraph (e)(1) of this section`, or a `§`/CFR citation with the unit's
-  own part and section) is never a dependency to defer on. Import its export
-  when the context lists one; otherwise declare a local `input:` named from
-  the branch's own words, and encode the branch. Never defer a branch, or the
-  whole unit, because it refers to such a paragraph. For example, a 7 CFR
-  273.10 unit that says `as calculated in paragraph (e)(1) of this section`
-  imports the 273.10(e)(1) export or declares that amount as an input.
+  own title, part and section) is not a dependency to defer on. When a branch
+  uses an amount or determination from such a paragraph, import that
+  paragraph's export when the context lists one; otherwise declare that
+  amount or determination as a local `input:` named from the branch's own
+  words, and encode the branch. Never defer the whole unit because it refers
+  to such a paragraph. For example, a 7 CFR 273.10 unit that says `as
+  calculated in paragraph (e)(1) of this section` imports the 273.10(e)(1)
+  export or declares that amount as an input. The rules for `except`,
+  `unless`, `subject to` and sibling exceptions, and for cited context that is
+  deferred or has no usable export, still apply; so does a repeal or
+  runtime-gap deferral whose `reason` cites the branch itself.
 """
 
 

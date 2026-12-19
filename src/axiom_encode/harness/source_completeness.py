@@ -2623,32 +2623,48 @@ for those <source-stated modifiers> rates is supplied in the available context`;
 not repeat the dependency in that missing object or append a relative clause."""
 
 
-# A CFR unit's reason that defers on a paragraph of its own section.
+# A refused CFR reason that defers on another paragraph of the unit's own
+# section: `paragraph (h) of this section`, or a closed-grammar CFR citation of
+# the unit's title, part and section, in a dependency frame (`until ... is
+# encoded`, `depends on`). A citation of the unit's own paragraph or of one of
+# its branches is the branch citation that a repeal or runtime-gap reason
+# needs, not a dependency.
 _OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
     r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
     r"(?:\s*(?:,|,?\s*and|,?\s*or|through)\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
     r"\s+of\s+this\s+section\b",
     flags=re.IGNORECASE,
 )
+_DEPENDENCY_FRAME = re.compile(
+    r"\buntil\b(?:[^.;]|(?<=\d)\.(?=\d))*\b(?:is|are)\s+encoded\b"
+    r"|\bdepends?\s+on\b",
+    flags=re.IGNORECASE,
+)
 _OWN_SECTION_DEPENDENCY_HINT = (
-    "\nThis `reason` defers on a paragraph of the unit's own CFR section. "
-    "A paragraph of the unit's own section is never a dependency to defer on: "
-    "import its export when the context lists one, otherwise declare a local "
-    "input named from this branch's own words, and encode the branch. Never "
-    "defer the branch or the whole unit on it."
+    "\nThis `reason` defers on another paragraph of the unit's own CFR "
+    "section. A paragraph of the unit's own section is never a dependency to "
+    "defer on: when the branch uses an amount or determination from it, import "
+    "its export when the context lists one, otherwise declare that amount or "
+    "determination as a local input named from this branch's own words, and "
+    "encode the branch."
 )
 
 
 def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) -> bool:
-    """Whether a CFR unit's ``reason`` names a paragraph of the unit's section."""
+    """Whether a CFR unit's ``reason`` defers on another paragraph of its section."""
 
     cfr_unit = _cfr_unit_identity(corpus_citation_path)
-    if cfr_unit is None or not reason:
+    if cfr_unit is None or not reason or not _DEPENDENCY_FRAME.search(reason):
         return False
     if _OWN_SECTION_PARAGRAPH_REFERENCE.search(reason):
         return True
+    unit_fragments = tuple(
+        part.lower() for part in corpus_citation_path.strip("/").split("/")[5:]
+    )
     return any(
-        citation.identity == cfr_unit and citation.fragments
+        citation.identity == cfr_unit
+        and citation.fragments
+        and citation.fragments[: len(unit_fragments)] != unit_fragments
         for citation in _cfr_dependency_citations(reason, unit_title=cfr_unit[0])
     )
 
@@ -2666,8 +2682,13 @@ def _imprecise_deferral_retry_shape(
     path: tuple[str, ...],
     reason: str = "",
     branch_is_read: bool = True,
+    own_section_hint: bool = False,
 ) -> str:
     """Render branch-specific retry guidance without inventing source facts.
+
+    ``own_section_hint`` (the `reason-imprecise` caller only) appends the
+    own-section rule when a CFR reason defers on another paragraph of the
+    unit's own section (`_reason_defers_on_own_cfr_section`).
 
     ``branch_is_read=False`` marks a path that the source reader did not find.
     The two hints that give a citation "required in `reason`" for the branch
@@ -2748,7 +2769,9 @@ def _imprecise_deferral_retry_shape(
         if _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
         else _IMPRECISE_DEFERRAL_RETRY_EXAMPLE
     )
-    if _reason_defers_on_own_cfr_section(reason, corpus_citation_path):
+    if own_section_hint and _reason_defers_on_own_cfr_section(
+        reason, corpus_citation_path
+    ):
         branch_hint += _OWN_SECTION_DEPENDENCY_HINT
     shape = _IMPRECISE_DEFERRAL_RETRY_SHAPE.replace("{example}", example)
     return f"{shape}{branch_hint}"
@@ -12066,6 +12089,7 @@ def _deferred_coverage(
                     # A citation "required in `reason`" would mislead for a
                     # branch the reader did not find.
                     branch_is_read=not unread_branch_note,
+                    own_section_hint=True,
                 )
             issues.append(
                 ValidationIssue(
