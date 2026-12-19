@@ -2286,10 +2286,12 @@ def main():
     from .ci_parity import register_ci_parser
     from .harness.admission_cli import register_admission_score_parser
     from .new_jurisdiction import register_new_jurisdiction_parser
+    from .program_checklist.cli import register_program_checklist_parser
 
     register_ci_parser(subparsers)
     register_admission_score_parser(subparsers)
     register_new_jurisdiction_parser(subparsers)
+    register_program_checklist_parser(subparsers)
 
     # validate command
     validate_parser = subparsers.add_parser(
@@ -4963,6 +4965,11 @@ def main():
         from .new_jurisdiction import run_new_jurisdiction
 
         sys.exit(run_new_jurisdiction(args))
+
+    if args.command == "program-checklist":
+        from .program_checklist.cli import cmd_program_checklist
+
+        sys.exit(cmd_program_checklist(args))
 
     if args.command in _judge_cli.COMMANDS:
         sys.exit(_judge_cli.dispatch(args))

@@ -59,7 +59,7 @@ class LayerScope:
 class ProgramScope:
     program: str
     bundle: str | None
-    basis: str  # "bundle-tier1" or "unknown"
+    basis: str  # "bundle-tier1", "checklist[+bundle-tier1]" or "unknown"
     scope_version: str | None
     layers: dict[str, LayerScope] = field(default_factory=dict)
 
@@ -204,3 +204,39 @@ def program_scopes(
         version = f"{program.bundle}@{revision[:12]}" if document is not None else None
         scopes[program.id] = bundle_scope(program, document, corpus, version)
     return scopes
+
+
+CHECKLIST_SCHEMA = "axiom-encode/program-checklist/v1"
+
+
+def apply_checklist(scope: ProgramScope, card: dict) -> ProgramScope:
+    """Rung 1 of the scope ladder: a program checklist replaces its layers.
+
+    ``card`` is the JSON of ``axiom-encode program-checklist``. Each
+    jurisdiction it covers gets the checklist's units to encode (excluded
+    units are out) and its documents not ingested; the other layers keep
+    their bundle scope. The scope basis then names the checklist.
+    """
+    if card.get("schema") != CHECKLIST_SCHEMA:
+        raise ValueError(f"checklist: schema must be {CHECKLIST_SCHEMA}")
+    section = card["scope"]
+    covered = set(section.get("layers") or [])
+    units: dict[str, set[str]] = {}
+    for item in section["unit_list"]:
+        code = item["citation"].split("/", 1)[0]
+        covered.add(code)
+        if item["class"] != "excluded":
+            units.setdefault(code, set()).add(item["citation"])
+    program_code = str(card["program"]).split("/", 1)[0]
+    for code in sorted(covered):
+        missing = (
+            list(section.get("documents_not_ingested") or [])
+            if code == program_code
+            else []
+        )
+        scope.layers[code] = LayerScope(code, units.get(code, set()), missing)
+    scope.basis = (
+        "checklist" if scope.basis == "unknown" else f"checklist+{scope.basis}"
+    )
+    scope.scope_version = f"{scope.scope_version or '-'}; checklist {card['program']}@{card['rulespec_ref'][:12]}"
+    return scope
