@@ -2571,6 +2571,7 @@ class _HeaderWorld:
         monkeypatch.setattr(admission_module._reset_waits, "started", 0)
         monkeypatch.setattr(admission_module._reset_waits, "thread", None)
         monkeypatch.setattr(admission_module._reset_waits, "waited", 0.0)
+        monkeypatch.setattr(admission_module._reset_waits, "run_rereads", 0)
 
     def open(self, request, timeout):
         path = request.full_url.removeprefix("https://api.github.com")

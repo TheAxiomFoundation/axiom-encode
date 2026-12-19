@@ -306,7 +306,8 @@ _ONE_MOMENT_MAX_PASSES: Final = 3
 # Only the run object is read again, before any other read of the pass, and
 # only the newest answer is kept: no read from before the wait is held. The
 # re-reads are not short retries of ``_read_bounded`` and do not count in
-# ``waited``. Each costs one anonymous request; the preflight's reserve
+# ``waited``. Each costs one request (anonymous, or with the job's token when
+# the preflight reads with one); the preflight's reserve
 # (``reads_after_preflight``) is decided after them, from the budget its last
 # read left. The root provisioner and the revalidations do not read again: the
 # budget of the rest of the job does not hold extra reads.
