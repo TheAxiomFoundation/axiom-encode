@@ -19697,10 +19697,13 @@ def _context_import_exclusions(
                 + (verdict.detail or "load failed")
                 + ")"
             )
-        excluded[base] = (
-            reason,
-            _import_load_guard.exported_rule_descriptions(payload),
-        )
+        try:
+            descriptions = _import_load_guard.exported_rule_descriptions(payload)
+        except ValueError:
+            # A rule name that cannot become text (a huge hex integer) lists
+            # no names; the module is still left out.
+            descriptions = []
+        excluded[base] = (reason, descriptions)
         excluded_modules.add(source_path.resolve())
     if not excluded_modules:
         return expanded_context, excluded

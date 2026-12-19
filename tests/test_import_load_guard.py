@@ -568,6 +568,25 @@ def test_context_exclusion_keeps_everything_for_a_non_descendant(tmp_path):
     assert kept == expanded and excluded == {}
 
 
+def test_context_exclusion_survives_a_rule_name_that_cannot_become_text(tmp_path):
+    root = _tree(tmp_path)
+    section = root / "regulations/1-cfr/1"
+    (section / "1.yaml").write_text(
+        (section / "1.yaml")
+        .read_text()
+        .replace("name: base_amount", "name: 0x" + "F" * 5000, 1)
+    )
+    kept, excluded = evals._context_import_exclusions(
+        [(section / "1.yaml", "implementation_precedent")],
+        root,
+        Path("regulations/1-cfr/1/1/a.yaml"),
+        probe=None,
+        source_citation_path="us/regulation/1/1/1/a",
+    )
+    assert kept == []
+    assert excluded["us:regulations/1-cfr/1/1"][1] == []
+
+
 def test_context_probe_failure_is_not_an_exclusion(tmp_path):
     root = _tree(tmp_path)
     section = root / "regulations/1-cfr/1"
