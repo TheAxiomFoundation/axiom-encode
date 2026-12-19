@@ -1289,3 +1289,35 @@ def test_a_chained_fill_is_accepted_in_either_order(
         "income_low",
         "state_eligible",
     ]
+
+
+def test_an_unbound_fill_on_the_final_walk_is_refused_without_effect(
+    repo: Path, tmp_path: Path, monkeypatch
+) -> None:
+    _twins(repo)
+    sum_fill = {
+        "slot": "rent_paid",
+        "op": "sum",
+        "from": [
+            "us-xx:policies/agency/manual/twins#xx_rent_a",
+            "us-xx:policies/agency/manual/twins#xx_rent_b",
+        ],
+        "stated_by": "us-xx/manual/agency/twins",
+    }
+    real = pa._unbound_fills
+    calls = []
+
+    def once(slot_map, result, accepted):
+        calls.append(1)
+        if len(calls) == 1:
+            return [fill for fill in slot_map.fills if fill.slot == "rent_paid"]
+        return real(slot_map, result, accepted)
+
+    monkeypatch.setattr(pa, "_unbound_fills", once)
+    forced = _assemble(repo, _slot_map(tmp_path / "a.yaml", fills=[sum_fill]))
+    monkeypatch.setattr(pa, "_unbound_fills", real)
+    without = _assemble(repo, _slot_map(tmp_path / "b.yaml", fills=[]))
+
+    [refusal] = forced.refusals
+    assert refusal.reason.startswith("the slot does not bind to the fill")
+    assert forced.spec == without.spec

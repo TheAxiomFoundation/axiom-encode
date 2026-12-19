@@ -1165,12 +1165,14 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
             unbound = _unbound_fills(slot_map, final, accepted)
             if not unbound:
                 break
-            for fill in unbound:
-                static[fill.slot] = Refusal(
-                    fill.slot,
-                    fill.op,
-                    "the slot does not bind to the fill in the final program",
-                )
+            last = unbound[-1]
+            bound = final.reached.get(last.slot)
+            static[last.slot] = Refusal(
+                last.slot,
+                last.op,
+                "the slot does not bind to the fill in the final program: binds to "
+                + (bound.module if bound else "nothing"),
+            )
             seen = []
             accepted = {}
             continue
