@@ -14,9 +14,13 @@ Known-bad cases, each of which must refuse reuse:
 - environment drift: a Python patch version, one installed distribution
   version, the rustc version;
 - a forged store: metadata of a pull_request or merge_group run, or of a ref
-  other than protected main;
+  other than protected main; a self-attested store read without the run id
+  and head commit that the caller verified, or with others;
 - a changed import, a changed corpus pin, a waiver record edit, and a new
-  sibling module.
+  sibling module;
+- a changed file that the parent process read for every waiver, a changed
+  dependency root, a changed engine binary or composer, and a changed import
+  that Python never opened.
 """
 
 from __future__ import annotations
@@ -56,7 +60,15 @@ COMMIT_B = "b" * 40
 WAIVED = "us/statutes/7/2015/a.yaml"
 IMPORTED = "us/statutes/7/2016/b.yaml"
 TODAY = date(2026, 12, 19)
-PERMITTED = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}
+RUN_ID = "4242"
+HEAD_SHA = "c" * 40
+PERMITTED = {
+    "GITHUB_EVENT_NAME": "push",
+    "GITHUB_REF": "refs/heads/main",
+    "GITHUB_RUN_ID": RUN_ID,
+    "GITHUB_SHA": HEAD_SHA,
+}
+TRUSTED = {"trusted_run_id": RUN_ID, "trusted_head_sha": HEAD_SHA}
 
 
 def _context(**changes) -> ResultKeyContext:
@@ -75,6 +87,8 @@ def _context(**changes) -> ResultKeyContext:
         site_packages_sha256="4" * 64,
         runner_image="ubuntu24 20261214.1",
         rustc_version="rustc 1.92.0 (abcdef 2026-12-01)",
+        engine_binaries_sha256="9" * 64,
+        composer_sha256="0" * 64,
         flags={"rulespec_dependency_roots": [], "verifier_restate": False},
     )
     return replace(context, **changes)
@@ -99,19 +113,34 @@ TRACE = {
     "listed_modeled": {"sibling": ["us/statutes/7/2015"]},
     "unhooked": {},
 }
+SHARED = {
+    "opened": ["known-validation-gaps.yaml"],
+    "probed": [],
+    "listed": [],
+    "listed_modeled": {},
+    "unhooked": {},
+}
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     root = (tmp_path / "rulespec-us").resolve()
-    _write(root, WAIVED, _rules(("snap_rate", "0.1")))
+    _write(
+        root,
+        WAIVED,
+        _rules(("snap_rate", "0.1")).replace(
+            "rules:", "imports:\n  - us:statutes/7/2016/b#imported_rate\nrules:", 1
+        ),
+    )
     _write(root, IMPORTED, _rules(("imported_rate", "0.2")))
     _write(root, ".axiom/toolchain.toml", "[toolchain]\n")
     _write(root, "known-validation-gaps.yaml", "validate_failures: {}\n")
     return root
 
 
-def _key(root: Path, *, context=None, entry=None, trace=None) -> tuple[str, str]:
+def _key(
+    root: Path, *, context=None, entry=None, trace=None, shared=SHARED
+) -> tuple[str, str]:
     keys = result_keys(
         root,
         waivers={
@@ -122,6 +151,7 @@ def _key(root: Path, *, context=None, entry=None, trace=None) -> tuple[str, str]
             )
         },
         context=context or _context(),
+        shared_trace=shared,
     )
     return keys[WAIVED]
 
@@ -284,9 +314,10 @@ def test_an_unhooked_existence_test_makes_the_key_unavailable(root: Path):
 def test_git_head_object_id_and_checkout_credentials_are_not_in_the_key():
     head = store._git_metadata_bytes
     assert head(".git/HEAD", b"a" * 40 + b"\n") == head(".git/HEAD", b"b" * 40)
-    assert head(".git/HEAD", b"ref: refs/heads/main\n") != head(
+    assert head(".git/HEAD", b"ref: refs/heads/main\n") == head(
         ".git/HEAD", b"ref: refs/heads/other\n"
     )
+    assert head(".git/HEAD", b"ref: refs/tags/v1\n") != head(".git/HEAD", b"a" * 40)
     config = b'[core]\n\tbare = false\n[http "https://github.com/"]\n'
     assert head(".git/config", config + b"\textraheader = AUTHORIZATION: x\n") == (
         head(".git/config", config + b"\tExtraHeader = AUTHORIZATION: y\n")
@@ -326,6 +357,165 @@ def test_the_trace_marks_files_that_only_the_placement_index_opened(
     assert segment["opened_index_only"] == [IMPORTED]
 
 
+# Known-bad: what the parent process read for every waiver changes.
+def test_a_changed_shared_input_changes_the_key(root: Path):
+    before = _key(root)
+    _write(root, "known-validation-gaps.yaml", "validate_failures: {x: 1}\n")
+
+    assert _key(root) != before
+
+
+def test_without_the_shared_segment_the_key_is_unavailable(root: Path):
+    status, reason = _key(root, shared=None)
+
+    assert status == "unavailable"
+    assert "shared segment" in reason
+
+
+def test_a_shared_unhooked_existence_test_makes_the_key_unavailable(root: Path):
+    status, reason = _key(root, shared=dict(SHARED, unhooked={"os.access": 1}))
+
+    assert status == "unavailable"
+    assert "unhooked" in reason
+
+
+# Known-bad: an import that Python never opened (the trace lacks it).
+def test_a_changed_import_outside_the_trace_changes_the_key(root: Path):
+    trace = dict(TRACE, opened=[WAIVED])
+    before = _key(root, trace=trace)
+    _write(root, IMPORTED, _rules(("imported_rate", "0.9")))
+
+    assert _key(root, trace=trace) != before
+
+
+# Known-bad: the engine binary or the composer changes under the same commit.
+@pytest.mark.parametrize(
+    "drift", [{"engine_binaries_sha256": "7" * 64}, {"composer_sha256": "8" * 64}]
+)
+def test_a_changed_engine_or_composer_binary_changes_the_key(root: Path, drift):
+    assert _key(root, context=_context(**drift)) != _key(root)
+
+
+@pytest.mark.parametrize("missing", ["engine_binaries_sha256", "composer_sha256"])
+def test_without_a_binary_digest_the_key_is_unavailable(root: Path, missing):
+    status, _reason = _key(root, context=_context(**{missing: None}))
+
+    assert status == "unavailable"
+
+
+def test_the_engine_digest_covers_every_candidate_binary(tmp_path: Path):
+    engine = tmp_path / "axiom-rules-engine"
+    _write(engine, "target/release/axiom-rules-engine", "release-1")
+    first = store.engine_binaries_sha256(engine)
+    _write(engine, "target/debug/axiom-rules-engine", "debug-1")
+    second = store.engine_binaries_sha256(engine)
+    _write(engine, "target/release/axiom-rules-engine", "release-2")
+
+    assert len({first, second, store.engine_binaries_sha256(engine)}) == 3
+    assert store.engine_binaries_sha256(tmp_path / "none") is None
+    assert store.engine_binaries_sha256(None) is None
+
+
+# Known-bad: a dependency root changes under the same name.
+def test_a_changed_dependency_root_changes_the_key_context(root: Path, tmp_path):
+    dependency = tmp_path / "rulespec-us-federal"
+    _write(dependency, "us/statutes/1.yaml", _rules(("federal_rate", "0.1")))
+    args = type(
+        "Args",
+        (),
+        {"corpus_path": tmp_path, "rulespec_dependency_root": [dependency]},
+    )()
+    first = cli._result_key_context(args, root)
+    _write(dependency, "us/statutes/1.yaml", _rules(("federal_rate", "0.2")))
+    second = cli._result_key_context(args, root)
+
+    assert (
+        first.flags["rulespec_dependency_roots"]
+        != (second.flags["rulespec_dependency_roots"])
+    )
+    assert _key(root, context=_context(flags=first.flags)) != _key(
+        root, context=_context(flags=second.flags)
+    )
+
+
+# Known-bad: the composition digest of every YAML file of the checkout.
+def test_a_composition_key_covers_every_yaml_file(root: Path):
+    material = store.composition_digest(root)
+    _write(root, "us-ca/statutes/unrelated.yaml", _rules(("ca_rate", "0.1")))
+
+    assert store.composition_digest(root) != material
+    trace = dict(TRACE)
+    base = dict(
+        path=WAIVED,
+        root=root,
+        kind="active",
+        entry=entry_material(_entry()),
+        trace=trace,
+        context=_context(),
+        search_roots=(),
+        index=store.IndexLookups(pairs={}, unknown={}),
+        closure={},
+        shared={},
+    )
+    assert store.waiver_result_key(**base, composition_sha256="1" * 64) != (
+        store.waiver_result_key(**base, composition_sha256="2" * 64)
+    )
+
+
+# The Git metadata files that actions/checkout writes, in a push run on main
+# and in a merge-group run of the same tree.
+_CONFIG = (
+    "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"
+    "\tlogallrefupdates = true\n"
+    '[remote "origin"]\n\turl = https://github.com/example/rulespec-us\n'
+    "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+    "[gc]\n\tauto = 0\n"
+    '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic {token}\n'
+    '[branch "{branch}"]\n\tremote = origin\n\tmerge = refs/heads/{branch}\n'
+)
+
+
+def _checkout_git(root: Path, branch: str, token: str) -> None:
+    _write(root, ".git/HEAD", f"ref: refs/heads/{branch}\n")
+    _write(root, ".git/config", _CONFIG.format(branch=branch, token=token))
+
+
+_GIT_TRACE = dict(SHARED, opened=[".git/HEAD", ".git/config"])
+
+
+def _git_material(root: Path) -> dict:
+    return store._trace_material(root, _GIT_TRACE, label="shared")
+
+
+def test_a_push_checkout_and_a_merge_group_checkout_have_the_same_key(tmp_path):
+    root = tmp_path / "checkout"
+    _checkout_git(root, "main", "one")
+    push = _git_material(root)
+    _checkout_git(root, "gh-readonly-queue/main/pr-12-" + "e" * 40, "two")
+    merge_group = _git_material(root)
+    _write(root, ".git/HEAD", "f" * 40 + "\n")
+    detached = _git_material(root)
+
+    assert push == merge_group == detached
+
+
+def test_other_git_metadata_still_changes_the_key(tmp_path):
+    root = tmp_path / "checkout"
+    _checkout_git(root, "main", "one")
+    before = _git_material(root)
+    _write(
+        root,
+        ".git/config",
+        _CONFIG.format(branch="main", token="one").replace(
+            "example/rulespec-us", "other/rulespec-us"
+        ),
+    )
+    remote = _git_material(root)
+    _write(root, ".git/HEAD", "ref: refs/tags/v1\n")
+
+    assert before != remote != _git_material(root) != before
+
+
 # The store: writer identity and reuse.
 
 
@@ -345,6 +535,7 @@ def _stored(tmp_path: Path, root: Path, environ, *, key=None, success=True):
                 "trace": TRACE,
             }
         },
+        shared_trace=SHARED,
     )
     return directory, value
 
@@ -359,7 +550,7 @@ def test_a_permitted_store_is_reused_under_an_equal_key(tmp_path, root, event):
     environ = dict(PERMITTED, GITHUB_EVENT_NAME=event)
     directory, key = _stored(tmp_path, root, environ)
 
-    opened = open_result_store(directory)
+    opened = open_result_store(directory, **TRUSTED)
 
     assert reuse_issue(opened, WAIVED, key=key, entry=_entry(), today=TODAY) is None
     assert opened.metadata["writer"]["event"] == event
@@ -373,6 +564,8 @@ def test_a_permitted_store_is_reused_under_an_equal_key(tmp_path, root, event):
         {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/feature"},
         {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"},
         {},
+        {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"},
+        dict(PERMITTED, GITHUB_SHA="main"),
     ],
 )
 def test_a_store_is_never_written_by_another_writer(tmp_path, root, environ):
@@ -399,12 +592,31 @@ def test_a_forged_store_is_never_read(tmp_path, root, event, ref):
     (directory / "metadata.json").write_text(json.dumps(metadata))
 
     with pytest.raises(ValueError, match="not written by a permitted writer"):
-        open_result_store(directory)
+        open_result_store(directory, **TRUSTED)
+
+
+# Known-bad (blocker): the writer's environment is only a claim. A store whose
+# metadata says push on main is not read without the run id and head commit
+# that the caller verified through the API, nor with other ones.
+@pytest.mark.parametrize(
+    ("trusted", "message"),
+    [
+        ({"trusted_run_id": None, "trusted_head_sha": HEAD_SHA}, "--trusted-run-id"),
+        ({"trusted_run_id": RUN_ID, "trusted_head_sha": None}, "--trusted-head-sha"),
+        ({"trusted_run_id": "4243", "trusted_head_sha": HEAD_SHA}, "verified run"),
+        ({"trusted_run_id": RUN_ID, "trusted_head_sha": "d" * 40}, "verified head"),
+    ],
+)
+def test_a_self_attested_store_needs_the_verified_run(tmp_path, root, trusted, message):
+    directory, _key_value = _stored(tmp_path, root, PERMITTED)
+
+    with pytest.raises(ValueError, match=message):
+        open_result_store(directory, **trusted)
 
 
 def test_reuse_is_refused_for_a_different_key(tmp_path, root):
     directory, key = _stored(tmp_path, root, PERMITTED)
-    opened = open_result_store(directory)
+    opened = open_result_store(directory, **TRUSTED)
     drifted = _key(root, context=_context(verifier_commit=COMMIT_B))[1]
 
     assert reuse_issue(opened, WAIVED, key=drifted, entry=_entry(), today=TODAY) == (
@@ -414,7 +626,7 @@ def test_reuse_is_refused_for_a_different_key(tmp_path, root):
 
 def test_an_expired_waiver_is_audited_live_even_under_an_equal_key(tmp_path, root):
     directory, key = _stored(tmp_path, root, PERMITTED)
-    opened = open_result_store(directory)
+    opened = open_result_store(directory, **TRUSTED)
 
     refusal = reuse_issue(
         opened, WAIVED, key=key, entry=_entry(), today=date(2027, 3, 1)
@@ -427,7 +639,11 @@ def test_a_stored_result_that_is_not_green_is_not_reused(tmp_path, root):
     directory, key = _stored(tmp_path, root, PERMITTED, success=False)
 
     refusal = reuse_issue(
-        open_result_store(directory), WAIVED, key=key, entry=_entry(), today=TODAY
+        open_result_store(directory, **TRUSTED),
+        WAIVED,
+        key=key,
+        entry=_entry(),
+        today=TODAY,
     )
 
     assert refusal == "stored result is not a green audit result"
@@ -439,6 +655,11 @@ def test_a_stored_result_that_is_not_green_is_not_reused(tmp_path, root):
 def _key_inputs(tmp_path: Path, **changes) -> dict:
     lock = tmp_path / "uv.lock"
     lock.write_text("version = 1\n")
+    engine = tmp_path / "axiom-rules-engine"
+    _write(engine, "target/release/axiom-rules-engine", "engine")
+    composer = tmp_path / "axiom-compose"
+    composer.write_text("composer")
+    composer.chmod(0o755)
     inputs = {
         "verifier_commit": COMMIT_A,
         "verifier_mode": "main",
@@ -448,6 +669,8 @@ def _key_inputs(tmp_path: Path, **changes) -> dict:
         "runner_image": "ubuntu24 20261214.1",
         "rustc_version": "rustc 1.92.0",
         "verifier_uv_lock": lock,
+        "axiom_rules_path": engine,
+        "axiom_compose_path": composer,
     }
     inputs.update(changes)
     return inputs
@@ -481,6 +704,7 @@ def keyed_repo(audit_repo, monkeypatch):
     monkeypatch.setattr(
         cli, "load_rulespec_local_corpus_release", lambda *args: _Release()
     )
+    monkeypatch.setattr(cli, "running_verifier_commit", lambda: COMMIT_A)
     return audit_repo
 
 
@@ -551,7 +775,7 @@ def _audit(repo, capsys, inputs, *, scope=None, head=None, changed=(), passed=Tr
 
 
 def _write_store(repo, capsys, tmp_path, monkeypatch, *, environ=PERMITTED, **kw):
-    for name in ("GITHUB_EVENT_NAME", "GITHUB_REF"):
+    for name in PERMITTED:
         monkeypatch.delenv(name, raising=False)
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
@@ -618,7 +842,7 @@ def test_an_incremental_audit_reuses_only_what_the_store_vouches_for(
     )
     for name in PERMITTED:
         monkeypatch.setenv(name, "")
-    reader = dict(_key_inputs(tmp_path), read_result_store=directory)
+    reader = dict(_key_inputs(tmp_path), read_result_store=directory, **TRUSTED)
 
     with patch.object(cli, "select_validation_waiver_scope", _select_nothing):
         code, report, executed = _audit(
@@ -633,6 +857,7 @@ def test_an_incremental_audit_reuses_only_what_the_store_vouches_for(
     assert report["result_store"]["reused"] == sorted(keyed_repo.paths)
 
     # Known-bad: the verifier mode is still `main`, its commit moved.
+    monkeypatch.setattr(cli, "running_verifier_commit", lambda: COMMIT_B)
     drifted = dict(reader, verifier_commit=COMMIT_B)
     with patch.object(cli, "select_validation_waiver_scope", _select_nothing):
         code, report, executed = _audit(
@@ -659,7 +884,7 @@ def test_a_forged_store_makes_the_incremental_audit_audit_everything(
     metadata = json.loads((directory / "metadata.json").read_text())
     metadata["writer"]["event"] = "merge_group"
     (directory / "metadata.json").write_text(json.dumps(metadata))
-    reader = dict(_key_inputs(tmp_path), read_result_store=directory)
+    reader = dict(_key_inputs(tmp_path), read_result_store=directory, **TRUSTED)
 
     with patch.object(cli, "select_validation_waiver_scope", _select_nothing):
         _code, report, executed = _audit(
@@ -674,6 +899,58 @@ def test_a_forged_store_makes_the_incremental_audit_audit_everything(
     assert (
         "not written by a permitted writer" in report["result_store"]["store_refusal"]
     )
+
+
+# Known-bad (blocker), through the command: no verified run id, no reuse.
+def test_an_incremental_audit_without_a_verified_run_reuses_nothing(
+    keyed_repo, capsys, tmp_path, monkeypatch
+):
+    directory, _code, _report, _executed = _write_store(
+        keyed_repo, capsys, tmp_path, monkeypatch
+    )
+    reader = dict(_key_inputs(tmp_path), read_result_store=directory)
+
+    with patch.object(cli, "select_validation_waiver_scope", _select_nothing):
+        _code, report, executed = _audit(
+            keyed_repo,
+            capsys,
+            reader,
+            scope="incremental",
+            changed=[keyed_repo.paths[0]],
+        )
+
+    assert sorted(executed) == sorted(keyed_repo.paths)
+    assert report["result_store"]["reused"] == []
+    assert "--trusted-run-id" in report["result_store"]["store_refusal"]
+
+
+# The writer skips a run whose own process made an unhooked existence test.
+def test_a_shared_unhooked_existence_test_writes_no_store(
+    keyed_repo, capsys, tmp_path, monkeypatch
+):
+    original = cli._waiver_read_trace.waiver_segments
+
+    def segments():
+        shared, waivers = original()
+        return dict(shared, unhooked={"os.access": 1}), waivers
+
+    monkeypatch.setattr(cli._waiver_read_trace, "waiver_segments", segments)
+
+    directory, code, _report, _executed = _write_store(
+        keyed_repo, capsys, tmp_path, monkeypatch
+    )
+
+    assert code == 0
+    assert not directory.exists()
+
+
+def test_the_writer_refuses_a_claimed_commit_that_is_not_the_running_code(
+    keyed_repo, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(cli, "running_verifier_commit", lambda: COMMIT_B)
+
+    with pytest.raises(ValueError, match="not the commit of the running encoder"):
+        _write_store(keyed_repo, capsys, tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -691,8 +968,9 @@ def test_a_forged_store_makes_the_incremental_audit_audit_everything(
     ],
 )
 def test_store_options_need_their_scope_and_a_resolved_commit(
-    audit_repo, capsys, tmp_path, inputs, message
+    audit_repo, capsys, tmp_path, inputs, message, monkeypatch
 ):
+    monkeypatch.setattr(cli, "running_verifier_commit", lambda: COMMIT_A)
     arguments = dict(_key_inputs(tmp_path))
     arguments.update(
         {
@@ -705,7 +983,10 @@ def test_store_options_need_their_scope_and_a_resolved_commit(
         _run_audit(audit_repo, capsys, execution_inputs=arguments)
 
 
-def test_the_store_is_never_written_inside_the_checkout(audit_repo, capsys, tmp_path):
+def test_the_store_is_never_written_inside_the_checkout(
+    audit_repo, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(cli, "running_verifier_commit", lambda: COMMIT_A)
     arguments = dict(
         _key_inputs(tmp_path), write_result_store=audit_repo.root / "store"
     )

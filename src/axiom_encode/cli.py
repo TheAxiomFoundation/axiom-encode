@@ -713,6 +713,8 @@ from .validation_waiver_existence_trace import (
 )
 from .validation_waiver_result_store import (
     ResultKeyContext,
+    composer_sha256,
+    engine_binaries_sha256,
     entry_material,
     open_result_store,
     python_version,
@@ -2521,6 +2523,19 @@ def main():
             "selection leaves out unless this store, written by a permitted "
             "writer, holds a green result under the key computed now"
         ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--trusted-run-id",
+        help=(
+            "With --read-result-store: the id of the writer run, which the "
+            "caller verified through the GitHub API (event push or schedule, "
+            "head branch main, conclusion success, head commit, workflow path, "
+            "repository and artifact digest). Without it no store is read"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--trusted-head-sha",
+        help="With --read-result-store: the head commit of the verified writer run",
     )
     validation_waivers_audit_parser.add_argument(
         "--verifier-mode",
@@ -6481,6 +6496,12 @@ def _check_result_store_arguments(args: argparse.Namespace, root: Path) -> None:
                 "--write-result-store requires --verifier-commit, the resolved "
                 "encoder commit (40 or 64 hexadecimal digits)"
             )
+        running = running_verifier_commit()
+        if running != commit:
+            raise ValueError(
+                f"--verifier-commit {commit} is not the commit of the running "
+                f"encoder ({running or 'unknown'})"
+            )
         issue = shadow_output_path_issue(
             Path(write),
             root=root,
@@ -6518,8 +6539,22 @@ def _result_key_context(args: argparse.Namespace, root: Path) -> ResultKeyContex
         runner_image = (
             f"{os.environ.get('ImageOS')} {os.environ.get('ImageVersion', '')}".strip()
         )
+    claimed = getattr(args, "verifier_commit", None)
+    dependency_roots = []
+    try:
+        for value in _listed_argument_values(
+            getattr(args, "rulespec_dependency_root", None)
+        ):
+            dependency_roots.append([Path(value).name, git_tree_id(Path(value))])
+        dependencies_known = True
+    except (OSError, ValueError):
+        dependencies_known = False
+    engine_path = getattr(args, "axiom_rules_path", None)
+    compose_path = getattr(args, "axiom_compose_path", None)
     return ResultKeyContext(
-        verifier_commit=getattr(args, "verifier_commit", None),
+        # The key holds the commit of the code that runs; a claimed commit
+        # that is not it leaves the key unavailable.
+        verifier_commit=claimed if claimed == running_verifier_commit() else None,
         verifier_mode=getattr(args, "verifier_mode", None),
         engine_commit=getattr(args, "engine_commit", None),
         composer_commit=getattr(args, "composer_commit", None),
@@ -6533,12 +6568,15 @@ def _result_key_context(args: argparse.Namespace, root: Path) -> ResultKeyContex
         site_packages_sha256=site_packages_sha256(),
         runner_image=runner_image,
         rustc_version=getattr(args, "rustc_version", None),
+        engine_binaries_sha256=engine_binaries_sha256(
+            Path(engine_path) if isinstance(engine_path, (str, Path)) else None
+        ),
+        composer_sha256=composer_sha256(
+            Path(compose_path) if isinstance(compose_path, (str, Path)) else None
+        ),
         flags={
-            "rulespec_dependency_roots": sorted(
-                Path(value).name
-                for value in _listed_argument_values(
-                    getattr(args, "rulespec_dependency_root", None)
-                )
+            "rulespec_dependency_roots": (
+                sorted(dependency_roots) if dependencies_known else None
             ),
             "verifier_restate": bool(getattr(args, "verifier_restate", False)),
         },
@@ -6564,7 +6602,11 @@ def _result_store_reuse(
     if not unselected:
         return {}, [], None
     try:
-        store = open_result_store(directory)
+        store = open_result_store(
+            directory,
+            trusted_run_id=getattr(args, "trusted_run_id", None),
+            trusted_head_sha=getattr(args, "trusted_head_sha", None),
+        )
     except ValueError as exc:
         return {path: str(exc) for path in unselected}, [], str(exc)
     live: dict[str, str] = {}
@@ -6584,6 +6626,7 @@ def _result_store_reuse(
         root,
         waivers=candidates,
         context=_result_key_context(args, root),
+        shared_trace=store.metadata.get("shared_trace"),
         dependency_roots=_rulespec_dependency_roots_from_args(args),
     )
     today = date.today()
@@ -6651,6 +6694,7 @@ def _write_validation_waiver_result_store(
         root,
         waivers=candidates,
         context=_result_key_context(args, root),
+        shared_trace=shared,
         dependency_roots=_rulespec_dependency_roots_from_args(args),
     )
     records = {
@@ -6673,6 +6717,7 @@ def _write_validation_waiver_result_store(
         environ=os.environ,
         verifier_commit=args.verifier_commit,
         records=records,
+        shared_trace=shared,
     )
     skipped = len(results) - len(records)
     sys.stderr.write(

@@ -417,8 +417,18 @@ because code of the pull request can run in those jobs. The owner decides
 this constant before any workflow passes the option.
 
 `--read-result-store DIR` (with `--scope incremental`) reads the metadata
-first. A store whose metadata names another writer is not read, and every
-waiver is audited live. For each unselected waiver it computes the key now
+first. The writer identity in the metadata is self-attested: any process can
+set `GITHUB_EVENT_NAME=push` and `GITHUB_REF=refs/heads/main`. The reader
+therefore also needs `--trusted-run-id` and `--trusted-head-sha`, and the
+metadata must name exactly that run and head commit. Before it downloads
+the store, the calling workflow must verify the run through the GitHub API:
+the event is `push` or `schedule`, the head branch is `main`, the conclusion
+is `success`, the head commit is the protected base commit, the workflow
+path is the expected audit workflow, the repository is the same repository,
+and the artifact digest is the digest that the API reports. A store without
+these values, with other values, or whose metadata names another writer is
+not read, and every waiver is audited live. The writer also refuses a
+`--verifier-commit` that is not the commit of the running encoder. For each unselected waiver it computes the key now
 and reuses the stored result only when the keys are equal, the stored
 result is green, and the waiver has not expired today. The expiry is
 checked at use and never stored.
@@ -427,7 +437,9 @@ checked at use and never stored.
 
 1. the waiver path, its record kind and its ledger entry;
 2. the bytes, or "absent", of each file that W's validation opened, except
-   files that only the placement index opened;
+   files that only the placement index opened, of each file of W's import
+   closure and companion (also when Python did not open it), and of what
+   the audit's parent process read for every waiver (its shared segment);
 3. the state of each path that W's validation tested for existence, and the
    entries of each directory that it listed, the sibling, child and section
    scans included;
@@ -435,19 +447,23 @@ checked at use and never stored.
    roots, and the digests of modules in those roots whose rule pairs cannot
    be established;
 5. for a composition, every YAML file of the checkout;
-6. the resolved verifier commit (never the string `main`) and the verifier
-   mode, and the engine, composer and artifact-engine commits;
+6. the resolved verifier commit (never the string `main`, and only when it is
+   the running encoder's commit) and the verifier mode, the engine, composer
+   and artifact-engine commits, and the sha256 of every engine binary that
+   validation can bind and of the composer executable;
 7. the corpus release name, its content sha256 and the trust-root digest;
 8. the checkout name;
 9. the exact `sys.version`, the verifier `uv.lock` sha256, the sha256 of the
    installed distributions, the runner image and the rustc version;
-10. the audit flags that change outcomes.
+10. the audit flags that change outcomes, with the Git tree id of each
+    dependency root.
 
 A missing input makes the key unavailable, and the waiver is audited live.
-Two parts of Git metadata stay out of the key: the object id of a detached
-`HEAD`, and the `extraheader` lines that a checkout step writes into
-`.git/config`. Validation reads these files, but no waiver outcome depends
-on them.
+`actions/checkout` writes Git metadata differently for a push on main and a
+merge group of the same tree. The key holds `.git/HEAD` as one token when it
+names a branch or a commit, and `.git/config` without `extraheader` lines and
+`[branch "..."]` sections. Validation reads these files, but no waiver
+outcome depends on the branch name, the commit id or the credential.
 
 ## Cost
 

@@ -3,7 +3,10 @@
 A green full audit on protected main can store, per waiver W, ``{key, result,
 trace}``. A later incremental audit reuses W's stored result only when
 
-- the store was written by a permitted writer (``RESULT_STORE_WRITER``),
+- the store was written by a permitted writer (``RESULT_STORE_WRITER``), and
+  its metadata names the run id and head commit that the caller verified
+  through the GitHub API (``--trusted-run-id``, ``--trusted-head-sha``): the
+  writer's own environment is only a claim, which any process can make;
 - ``key(W)`` computed now equals the stored key,
 - W's waiver has not expired today (checked at use, never cached), and
 - the incremental selection did not select W.
@@ -13,7 +16,10 @@ Otherwise W is audited live. The key is a sha256 over, in canonical order:
 1. the waiver path, its record kind and its ledger entry (state, fingerprint,
    owner, issue, expiry);
 2. the bytes, or "absent", of every file W's validation opened, except files
-   that only the placement index opened (item 4 covers those);
+   that only the placement index opened (item 4 covers those), and of every
+   file of W's import closure and companion, whether Python opened it or
+   not; the same for what the audit's parent process read for every waiver
+   (its shared segment);
 3. the state (absent, file, directory, other) of every path W's validation
    tested for existence, and the sorted entries of every directory it listed,
    the sibling, child and section scans included;
@@ -22,15 +28,18 @@ Otherwise W is audited live. The key is a sha256 over, in canonical order:
    of every module of those roots whose pairs cannot be established;
 5. for a composition, the digest of every YAML file of the checkout, which the
    composer loads;
-6. the resolved verifier commit (also in ``main`` mode) and its mode, and the
-   engine, composer and artifact-engine commits;
+6. the resolved verifier commit (also in ``main`` mode; it must be the commit
+   of the running code) and its mode, the engine, composer and
+   artifact-engine commits, and the sha256 of the engine binaries and the
+   composer executable that the run can use;
 7. the corpus release name, its content sha256 and the digest of the signing
    trust roots;
 8. the checkout name;
 9. the environment: the exact ``sys.version``, the verifier's uv.lock sha256,
    the sha256 of the installed distributions, the runner image, and the rustc
    version of the engine build;
-10. the audit flags that change outcomes.
+10. the audit flags that change outcomes, with the Git tree id of each
+    dependency root.
 
 Not in the key: the worker count and wall-clock data. A missing key input
 makes the key unavailable, and W is then audited live (and never written).
@@ -93,6 +102,8 @@ class ResultKeyContext:
     site_packages_sha256: str | None
     runner_image: str | None
     rustc_version: str | None
+    engine_binaries_sha256: str | None = None
+    composer_sha256: str | None = None
     flags: Mapping[str, Any] = field(default_factory=dict)
 
     def checked(self) -> dict[str, Any]:
@@ -112,6 +123,8 @@ class ResultKeyContext:
             "corpus_trust_roots_sha256",
             "uv_lock_sha256",
             "site_packages_sha256",
+            "engine_binaries_sha256",
+            "composer_sha256",
         ):
             value = getattr(self, name)
             if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
@@ -126,6 +139,8 @@ class ResultKeyContext:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ResultKeyUnavailable(f"{name} was not given")
+        if any(value is None for value in dict(self.flags).values()):
+            raise ResultKeyUnavailable("an audit flag input is unknown")
         material = asdict(self)
         material["flags"] = dict(sorted(dict(self.flags).items()))
         return material
@@ -174,25 +189,39 @@ def _path_state(path: Path) -> str:
     return "other"
 
 
-_DETACHED_HEAD_RE = re.compile(rb"[0-9a-f]{40}\n?|[0-9a-f]{64}\n?")
-_EXTRAHEADER_RE = re.compile(rb"^[ \t]*extraheader[ \t]*=.*$\n?", re.IGNORECASE | re.M)
+_HEAD_RE = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64}|ref: refs/heads/[^\0\n]+)\n?")
+_EXTRAHEADER_RE = re.compile(rb"^[ \t]*extraheader[ \t]*=", re.IGNORECASE)
+_SECTION_RE = re.compile(rb"^[ \t]*\[")
+_BRANCH_SECTION_RE = re.compile(rb'^[ \t]*\[branch[ \t]+"[^"\n]*"\][ \t]*$')
 
 
 def _git_metadata_bytes(relative: str, raw: bytes) -> bytes:
     """Bytes of a Git metadata file as the key holds them.
 
-    Two parts differ between a push run on main and a later merge-group run
-    of the same tree, and validation does not use them: the object id of a
-    detached ``HEAD`` (waiver fingerprints hold no commit id), and the
-    ``extraheader`` credential lines that a checkout step writes into
-    ``.git/config`` for fetches (validation fetches nothing). Every other
-    byte of these files stays in the key.
+    The same tree checks out differently in a push run on main and in a
+    later merge-group run: ``actions/checkout`` writes ``HEAD`` as
+    ``ref: refs/heads/main`` in one and ``ref: refs/heads/gh-readonly-queue/
+    ...`` in the other (or a detached object id), adds a ``[branch "..."]``
+    section for that branch to ``.git/config``, and writes an
+    ``extraheader`` credential line there for fetches. Validation uses none
+    of them: waiver fingerprints hold no branch name or commit id, and
+    validation fetches nothing. The key therefore holds ``HEAD`` as one
+    token when it names a branch or a commit, and ``.git/config`` without
+    ``extraheader`` lines and ``[branch]`` sections. Every other byte stays.
     """
 
-    if relative == ".git/HEAD" and _DETACHED_HEAD_RE.fullmatch(raw):
-        return b"detached HEAD\n"
+    if relative == ".git/HEAD":
+        return b"HEAD\n" if _HEAD_RE.fullmatch(raw) else raw
     if relative == ".git/config":
-        return _EXTRAHEADER_RE.sub(b"", raw)
+        kept: list[bytes] = []
+        in_branch = False
+        for line in raw.splitlines(keepends=True):
+            if _SECTION_RE.match(line):
+                in_branch = bool(_BRANCH_SECTION_RE.match(line.rstrip(b"\r\n")))
+            if in_branch or _EXTRAHEADER_RE.match(line):
+                continue
+            kept.append(line)
+        return b"".join(kept)
     return raw
 
 
@@ -228,6 +257,64 @@ def _relative_paths(values: object, *, label: str) -> list[str]:
             raise ResultKeyUnavailable(f"trace {label} entry is not canonical")
         paths.append(value)
     return sorted(set(paths))
+
+
+def _trace_material(root: Path, trace: Mapping[str, Any], *, label: str) -> dict:
+    """The current state of what one trace segment read: bytes, states, entries."""
+
+    if not isinstance(trace, Mapping):
+        raise ResultKeyUnavailable(f"{label} trace is not an object")
+    if any(trace.get("unhooked", {}).values()):
+        raise ResultKeyUnavailable(
+            f"the {label} trace counted an unhooked existence test"
+        )
+    opened = _relative_paths(trace.get("opened"), label="opened")
+    index_only = set(
+        _relative_paths(trace.get("opened_index_only", []), label="index opens")
+    )
+    probed = _relative_paths(trace.get("probed"), label="probed")
+    modeled = trace.get("listed_modeled", {})
+    if not isinstance(modeled, Mapping):
+        raise ResultKeyUnavailable("trace listed_modeled is not an object")
+    listed = set(_relative_paths(trace.get("listed"), label="listed"))
+    for scan in ("sibling", "child", "section"):
+        listed.update(_relative_paths(modeled.get(scan, []), label=scan))
+    return {
+        "opened": {
+            relative: _file_digest(root / relative, relative)
+            for relative in opened
+            if relative not in index_only
+        },
+        "probed": {relative: _path_state(root / relative) for relative in probed},
+        "listed": {relative: _entries(root / relative) for relative in sorted(listed)},
+    }
+
+
+def _place_label(root: Path, dependency_roots: Sequence[Path], path: Path) -> str:
+    """Name a closure file by checkout or dependency root, never by local path."""
+
+    path = Path(os.path.abspath(path))
+    for base, prefix in (
+        (root, ""),
+        *(
+            (Path(os.path.abspath(dependency)), f"dependency:{Path(dependency).name}/")
+            for dependency in dependency_roots
+        ),
+    ):
+        try:
+            return prefix + path.relative_to(base).as_posix()
+        except ValueError:
+            continue
+    raise ResultKeyUnavailable("an import closure file is outside every known root")
+
+
+def _closure_material(
+    root: Path, dependency_roots: Sequence[Path], paths: Sequence[Path]
+) -> dict[str, str]:
+    return {
+        _place_label(root, dependency_roots, path): _file_digest(Path(path))
+        for path in sorted(set(paths))
+    }
 
 
 @dataclass(frozen=True)
@@ -299,25 +386,19 @@ def waiver_result_key(
     search_roots: Sequence[Path],
     index: IndexLookups,
     composition_sha256: str | None,
+    closure: Mapping[str, str] | None = None,
+    shared: Mapping[str, Any] | None = None,
 ) -> str:
     """Return ``key(W)``, or raise ``ResultKeyUnavailable``."""
 
     from axiom_encode.validation_waiver_scope import executable_rule_facts
 
     root = Path(root)
-    if trace.get("unhooked"):
-        raise ResultKeyUnavailable("the trace counted an unhooked existence test")
-    opened = _relative_paths(trace.get("opened"), label="opened")
-    index_only = set(
-        _relative_paths(trace.get("opened_index_only", []), label="index opens")
-    )
-    probed = _relative_paths(trace.get("probed"), label="probed")
-    modeled = trace.get("listed_modeled", {})
-    if not isinstance(modeled, Mapping):
-        raise ResultKeyUnavailable("trace listed_modeled is not an object")
-    listed = set(_relative_paths(trace.get("listed"), label="listed"))
-    for scan in ("sibling", "child", "section"):
-        listed.update(_relative_paths(modeled.get(scan, []), label=scan))
+    if closure is None:
+        raise ResultKeyUnavailable("the import closure was not established")
+    if shared is None:
+        raise ResultKeyUnavailable("the shared segment was not given")
+    read = _trace_material(root, trace, label="waiver")
     module = root / path
     if _path_state(module) != "file":
         raise ResultKeyUnavailable(f"waived module is not a regular file: {path}")
@@ -337,13 +418,9 @@ def waiver_result_key(
     material = {
         "schema": RESULT_KEY_SCHEMA,
         "waiver": {"path": path, "kind": kind, "entry": dict(entry)},
-        "opened": {
-            relative: _file_digest(root / relative, relative)
-            for relative in opened
-            if relative not in index_only
-        },
-        "probed": {relative: _path_state(root / relative) for relative in probed},
-        "listed": {relative: _entries(root / relative) for relative in sorted(listed)},
+        **read,
+        "closure": dict(closure),
+        "shared": dict(shared),
         "index": {
             "lookups": lookups,
             "unknown": {label: list(index.unknown.get(label, ())) for label in labels},
@@ -422,16 +499,29 @@ def _record_name(path: str) -> str:
     return hashlib.sha256(path.encode("utf-8")).hexdigest() + ".json"
 
 
+_RUN_ID_RE = re.compile(r"[1-9][0-9]{0,19}")
+
+
 def write_result_store(
     directory: Path,
     *,
     environ: Mapping[str, str],
     verifier_commit: str,
     records: Mapping[str, Mapping[str, Any]],
+    shared_trace: Mapping[str, Any] | None = None,
 ) -> None:
-    """Write metadata and one ``{path, key, result, trace}`` record per waiver."""
+    """Write metadata and one ``{path, key, result, trace}`` record per waiver.
+
+    The metadata names the run (``GITHUB_RUN_ID``) and its head commit
+    (``GITHUB_SHA``). A reader trusts the store only when the caller verified
+    that run through the API and passes the same two values.
+    """
 
     issue = writer_identity_issue(environ)
+    if issue is None and not _RUN_ID_RE.fullmatch(str(environ.get("GITHUB_RUN_ID"))):
+        issue = "GITHUB_RUN_ID is not a run id"
+    if issue is None and not _COMMIT_RE.fullmatch(str(environ.get("GITHUB_SHA"))):
+        issue = "GITHUB_SHA is not a commit"
     if issue is not None:
         raise ValueError(f"result store writer is not permitted: {issue}")
     directory = Path(directory)
@@ -446,9 +536,11 @@ def write_result_store(
             "ref": environ.get("GITHUB_REF"),
             "sha": environ.get("GITHUB_SHA"),
             "run_id": environ.get("GITHUB_RUN_ID"),
+            "repository": environ.get("GITHUB_REPOSITORY"),
             "workflow_ref": environ.get("GITHUB_WORKFLOW_REF"),
         },
         "verifier_commit": verifier_commit,
+        "shared_trace": dict(shared_trace) if shared_trace is not None else None,
         "waivers": len(records),
     }
     (directory / "metadata.json").write_bytes(_canonical(metadata) + b"\n")
@@ -474,9 +566,33 @@ class ResultStore:
         return record
 
 
-def open_result_store(directory: Path) -> ResultStore:
-    """Return the store, or raise ``ValueError`` when no permitted writer wrote it."""
+def open_result_store(
+    directory: Path,
+    *,
+    trusted_run_id: str | None,
+    trusted_head_sha: str | None,
+) -> ResultStore:
+    """Return the store, or raise ``ValueError`` when it cannot be trusted.
 
+    The writer identity in the metadata is self-attested: any process can set
+    ``GITHUB_EVENT_NAME=push`` and ``GITHUB_REF=refs/heads/main``. Trust
+    comes from the caller, which looked the run up through the GitHub API
+    before it downloaded the store and passes the verified run id and head
+    commit. The metadata must name exactly that run and commit.
+    """
+
+    if not isinstance(trusted_run_id, str) or not _RUN_ID_RE.fullmatch(trusted_run_id):
+        raise ValueError(
+            "a result store is read only with --trusted-run-id, the id of the "
+            "writer run that the caller verified through the GitHub API"
+        )
+    if not isinstance(trusted_head_sha, str) or not _COMMIT_RE.fullmatch(
+        trusted_head_sha
+    ):
+        raise ValueError(
+            "a result store is read only with --trusted-head-sha, the head "
+            "commit of the verified writer run"
+        )
     directory = Path(directory)
     try:
         metadata = json.loads((directory / "metadata.json").read_text("utf-8"))
@@ -497,6 +613,16 @@ def open_result_store(directory: Path) -> ResultStore:
     )
     if issue is not None:
         raise ValueError(f"result store was not written by a permitted writer: {issue}")
+    if writer.get("run_id") != trusted_run_id:
+        raise ValueError(
+            f"result store names run {writer.get('run_id')!r}, not the verified "
+            f"run {trusted_run_id}"
+        )
+    if writer.get("sha") != trusted_head_sha:
+        raise ValueError(
+            f"result store names head {writer.get('sha')!r}, not the verified "
+            f"head {trusted_head_sha}"
+        )
     return ResultStore(directory=directory, metadata=metadata)
 
 
@@ -523,6 +649,7 @@ def result_keys(
     *,
     waivers: Mapping[str, tuple[str, Mapping[str, Any], Mapping[str, Any]]],
     context: ResultKeyContext,
+    shared_trace: Mapping[str, Any] | None,
     dependency_roots: Sequence[Path] = (),
 ) -> dict[str, tuple[str, str]]:
     """Return ``("key", key)`` or ``("unavailable", reason)`` for each waiver.
@@ -542,18 +669,27 @@ def result_keys(
     answers: dict[str, tuple[str, str]] = {}
     try:
         context.checked()
-    except ResultKeyUnavailable as exc:
+        if shared_trace is None:
+            raise ResultKeyUnavailable("the shared segment was not recorded")
+        shared = _trace_material(root, shared_trace, label="shared")
+    except (OSError, ResultKeyUnavailable) as exc:
         return {path: ("unavailable", str(exc)) for path in waivers}
     places: dict[str, tuple[tuple[Path, ...], bool]] = {}
+    closures: dict[str, dict[str, str]] = {}
     with _rulespec_routing_cache_scope(), _rulespec_resolution_cache_scope():
         reader = _ReadSets(root, dependency_roots)
         for path in sorted(waivers):
             try:
-                _module, _companion, _content, search_roots, composition = (
+                module, companion, content_root, search_roots, composition = (
                     reader.waiver(path)
                 )
+                closures[path] = _closure_material(
+                    root,
+                    dependency_roots,
+                    [module, companion, *reader.closure(module, content_root)],
+                )
             except (OSError, ValueError) as exc:
-                answers[path] = ("unavailable", f"search roots unknown: {exc}")
+                answers[path] = ("unavailable", f"read set unknown: {exc}")
                 continue
             places[path] = (tuple(sorted(search_roots)), composition)
     index = build_index_lookups(
@@ -579,8 +715,50 @@ def result_keys(
                     search_roots=search_roots,
                     index=index,
                     composition_sha256=composition_sha256 if composition else None,
+                    closure=closures[path],
+                    shared=shared,
                 ),
             )
         except (OSError, ResultKeyUnavailable) as exc:
             answers[path] = ("unavailable", str(exc))
     return answers
+
+
+def engine_binaries_sha256(engine_path: Path | None) -> str | None:
+    """Digest of every engine binary that validation can bind from this path.
+
+    The path names the engine checkout (whose release, debug and bare
+    binaries are candidates) or the binary itself. No binary: unknown.
+    """
+
+    from axiom_encode.engine_binding import _engine_binary_candidates
+
+    if engine_path is None:
+        return None
+    engine_path = Path(engine_path)
+    candidates = (
+        (engine_path,)
+        if engine_path.is_file()
+        else _engine_binary_candidates(engine_path)
+    )
+    found = [
+        (
+            candidate.name
+            if candidate == engine_path
+            else candidate.relative_to(engine_path).as_posix(),
+            sha256_file(candidate),
+        )
+        for candidate in candidates
+        if _path_state(candidate) == "file"
+    ]
+    if not found:
+        return None
+    return hashlib.sha256(_canonical(found)).hexdigest()
+
+
+def composer_sha256(composer_path: Path | None) -> str | None:
+    """Digest of the composer executable, or unknown without one."""
+
+    if composer_path is None or _path_state(Path(composer_path)) != "file":
+        return None
+    return sha256_file(Path(composer_path))
