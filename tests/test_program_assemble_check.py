@@ -531,6 +531,12 @@ def test_check_command_line_is_strict(passing, tmp_path: Path) -> None:
     assert pa.run_programs([*base, "--check", *KEY]) == 2
     assert pa.run_programs([*base, "--check-all", "--slot-map", str(slots)]) == 2
     assert pa.run_programs([*base, "--check", "--check-all", *KEY]) == 2
+    assert (
+        pa.run_programs(
+            [*base, "--slot-map", str(slots), "--check", "--base-ref", "x", *KEY]
+        )
+        == 2
+    )
     bad = ["--apply-public-key", "not base64"]
     assert pa.run_programs([*base, "--slot-map", str(slots), "--check", *bad]) == 2
 
@@ -592,8 +598,16 @@ def test_check_all_fails_on_a_slot_map_that_does_not_load(tmp_path: Path) -> Non
 
 
 def _git(root: Path, *args: str) -> str:
+    import os
     import subprocess
 
+    # A minimal environment: no GIT_* variable, no global or system config.
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(root),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
     return subprocess.run(
         [
             "git",
@@ -605,8 +619,11 @@ def _git(root: Path, *args: str) -> str:
             "user.email=t@t",
             "-c",
             "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
             *args,
         ],
+        env=env,
         check=True,
         capture_output=True,
         text=True,
@@ -617,7 +634,7 @@ def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
     root = _check_all_tree(tmp_path)
     _git(root, "init", "-q")
     _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
     base = _git(root, "rev-parse", "HEAD")
     verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
     assert not any(pa.check_all(root, verifier, base).values())
@@ -629,5 +646,15 @@ def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
     assert not any(pa.check_all(root, verifier).values())  # no base: unseen
     results = pa.check_all(root, verifier, base)
     assert "slot map removed" in results[SLOT_MAP_FILE][0]
-    bad = pa.check_all(root, verifier, "no-such-ref")
-    assert any("cannot list programs/" in items[0] for items in bad.values())
+    for ref in ("no-such-ref", "--output=x", f"{base}:programs"):
+        bad = pa.check_all(root, verifier, ref)
+        assert any("is not a commit" in items[0] for items in bad.values()), ref
+
+
+def test_check_all_refuses_a_tool_pin_mismatch_without_slot_maps(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    (root / SLOT_MAP_FILE).unlink()
+    (root / PROGRAM_FILE).unlink()
+    _pin(root, "0.0.1")
+    results = pa.check_all(root, None)
+    assert "tool pin mismatch" in results[str(root)][0]

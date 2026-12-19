@@ -2019,6 +2019,24 @@ def _base_slot_maps(root: Path, base_ref: str) -> list[str]:
         key: value for key, value in os.environ.items() if not key.startswith("GIT_")
     }
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    resolved = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            f"{base_ref}^{{commit}}",
+        ],
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    commit = resolved.stdout.decode("ascii", "replace").strip()
+    if resolved.returncode != 0 or re.fullmatch(r"[0-9a-f]{40,64}", commit) is None:
+        raise AssembleError(f"--base-ref {base_ref!r} is not a commit of the checkout")
     result = subprocess.run(
         [
             "git",
@@ -2028,7 +2046,7 @@ def _base_slot_maps(root: Path, base_ref: str) -> list[str]:
             "-r",
             "-z",
             "--name-only",
-            base_ref,
+            commit,
             "--",
             PROGRAMS_ROOT,
         ],
@@ -2067,6 +2085,9 @@ def check_all(
                 f"{'/'.join(SIGNED_MANIFEST_DIR)}/ directory"
             ]
         }
+    pin = tool_pin_issue(root)
+    if pin is not None:
+        results[str(root)] = [pin]
     if base_ref is not None:
         # A slot map is sticky: removing it would turn its generated file
         # into an unchecked hand-written one.
@@ -2078,7 +2099,7 @@ def check_all(
                         f"slot map removed while {program} stays: a generated file "
                         "cannot become hand-written in place"
                     ]
-        except AssembleError as exc:
+        except (AssembleError, OSError) as exc:
             results[f"{PROGRAMS_ROOT}@{base_ref}"] = [str(exc)]
     slot_maps = sorted(base.rglob(f"*{SLOT_MAP_SUFFIX}"))
     for path in slot_maps:
