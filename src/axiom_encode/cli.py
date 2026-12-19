@@ -732,7 +732,6 @@ from .validation_waiver_shadow import (
     append_shadow_summary,
     apply_read_trace,
     compare_incremental_shadow,
-    path_is_within,
     remove_stale_shadow_record,
     same_output_path,
     shadow_output_path_issue,
@@ -6466,8 +6465,17 @@ def _check_result_store_arguments(args: argparse.Namespace, root: Path) -> None:
                 "--write-result-store requires --verifier-commit, the resolved "
                 "encoder commit (40 or 64 hexadecimal digits)"
             )
-        if path_is_within(Path(write), root):
-            raise ValueError("--write-result-store is inside the checked repository")
+        issue = shadow_output_path_issue(
+            Path(write),
+            root=root,
+            inputs=[
+                Path(value)
+                for name in _VALIDATION_WAIVER_AUDIT_PATH_INPUTS
+                for value in _listed_argument_values(getattr(args, name, None))
+            ],
+        )
+        if issue is not None:
+            raise ValueError(f"--write-result-store {issue}")
 
 
 def _result_key_context(args: argparse.Namespace, root: Path) -> ResultKeyContext:

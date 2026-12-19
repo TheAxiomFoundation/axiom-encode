@@ -1141,6 +1141,7 @@ def test_every_path_argument_of_the_audit_is_protected(tmp_path, monkeypatch):
         "incremental_shadow_report",
         "incremental_shadow_summary",
         "write_existence_trace",
+        "write_result_store",
     }
     assert path_arguments - shadow_outputs - {"root"} == set(
         cli._VALIDATION_WAIVER_AUDIT_PATH_INPUTS

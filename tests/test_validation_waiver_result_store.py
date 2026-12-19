@@ -691,3 +691,12 @@ def test_store_options_need_their_scope_and_a_resolved_commit(
 
     with pytest.raises(ValueError, match=message):
         _run_audit(audit_repo, capsys, execution_inputs=arguments)
+
+
+def test_the_store_is_never_written_inside_the_checkout(audit_repo, capsys, tmp_path):
+    arguments = dict(
+        _key_inputs(tmp_path), write_result_store=audit_repo.root / "store"
+    )
+
+    with pytest.raises(ValueError, match="--write-result-store"):
+        _run_audit(audit_repo, capsys, execution_inputs=arguments)
