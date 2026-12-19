@@ -26,7 +26,11 @@ the migration does not change and that reach a changed file through their
 imports. Their observed outcome can change because a load failure of an import
 goes away. An importer takes ``retire``, ``reduce``, or ``consume`` of the exact
 pending record that the owner staged on the protected base for the findings
-that the load failure hid. The plan proves the import closure from the base tree
+that the load failure hid. An importer ``consume`` binds both outcomes, like
+``reduce``: the post outcome hashes to the pending fingerprint, adds at least
+one finding, and ``removed_findings`` lists exactly what disappeared
+(:func:`finding_difference`). An importer without such a record that gains a
+finding still refuses the plan. The plan proves the import closure from the base tree
 (:func:`require_importers_reach_changed_files`), and the lane measures every
 waived importer of the changed files, named or not
 (:func:`waived_importers`).
@@ -455,10 +459,122 @@ def removed_findings(
     return tuple(removed)
 
 
+def finding_difference(
+    base_outcome: Mapping[str, object],
+    post_outcome: Mapping[str, object],
+    *,
+    path: str,
+) -> tuple[tuple[Mapping[str, str], ...], tuple[Mapping[str, str], ...]]:
+    """Return ``(added, removed)`` findings between two producer outcomes.
+
+    Findings are counted with multiplicity, validator by validator, and the
+    companion failures as the validator ``companion``. A validator error that
+    is not one of its listed findings counts as a finding, as in
+    :func:`removed_findings`. Both outcomes must have a shape that the
+    producer can emit.
+    """
+
+    for label, outcome in (("base", base_outcome), ("post", post_outcome)):
+        if outcome.get("schema") != OUTCOME_SCHEMA or set(outcome) != {
+            "schema",
+            "validate",
+            "companion",
+        }:
+            raise WaiverTransitionError(
+                f"{path}: {label} outcome is not a {OUTCOME_SCHEMA} outcome"
+            )
+    _require_producer_shape(base_outcome, label=f"{path} base")
+    _require_producer_shape(post_outcome, label=f"{path} post")
+
+    def counted(outcome: Mapping[str, object], label: str) -> dict[str, Counter]:
+        result: dict[str, Counter] = {}
+        for name, validator in _validators(outcome, label=label).items():
+            issues = Counter(validator["issues"])
+            if validator["error"] is not None and not issues[validator["error"]]:
+                issues[validator["error"]] += 1
+            result[name] = issues
+        result["companion"] = Counter(_companion(outcome, label=label)["failures"])
+        return result
+
+    base = counted(base_outcome, f"{path} base")
+    post = counted(post_outcome, f"{path} post")
+    added: list[dict[str, str]] = []
+    removed: list[dict[str, str]] = []
+    for name in sorted(set(base) | set(post)):
+        before, after = base.get(name, Counter()), post.get(name, Counter())
+        for text, count in sorted((after - before).items()):
+            added.extend({"validator": name, "finding": text} for _ in range(count))
+        for text, count in sorted((before - after).items()):
+            removed.extend({"validator": name, "finding": text} for _ in range(count))
+    return tuple(added), tuple(removed)
+
+
 def _fingerprint(value: object, *, label: str) -> str:
     if not isinstance(value, str) or FINGERPRINT_RE.fullmatch(value) is None:
         raise WaiverTransitionError(f"{label} must be a sha256 fingerprint")
     return value
+
+
+def _importer_consume(
+    raw: Mapping[str, object],
+    *,
+    label: str,
+    declared_removed: tuple[Mapping[str, str], ...],
+) -> WaiverOperation:
+    """Prove the bound outcomes of an importer that consumes a pending record.
+
+    The importer's bytes do not change; a load failure of an import goes away
+    and findings that it hid become visible. The plan binds both outcomes: the
+    base outcome hashes to the active fingerprint, the post outcome hashes to
+    the post fingerprint, which :func:`transitioned_waiver_set` requires to be
+    the exact protected-base pending record. The post outcome must fail, must
+    add at least one finding (an outcome that only loses findings is a
+    ``reduce``), and ``removed_findings`` must list exactly what disappeared.
+    """
+
+    path = str(raw["path"])
+    base_fingerprint = str(raw["base_fingerprint"])
+    base_outcome = raw["base_outcome"]
+    post_outcome = raw["post_outcome"]
+    if not isinstance(base_outcome, Mapping) or not isinstance(post_outcome, Mapping):
+        raise WaiverTransitionError(
+            f"{label}: an importer consume needs the base outcome and the post outcome"
+        )
+    post_fingerprint = _fingerprint(
+        raw["post_fingerprint"], label=f"{label} post_fingerprint"
+    )
+    if outcome_fingerprint(base_outcome) != base_fingerprint:
+        raise WaiverTransitionError(
+            f"{path}: the bound base outcome does not hash to the base fingerprint"
+        )
+    if outcome_fingerprint(post_outcome) != post_fingerprint:
+        raise WaiverTransitionError(
+            f"{path}: the bound post outcome does not hash to the post fingerprint"
+        )
+    if not _outcome_fails(post_outcome, label=f"{path} post"):
+        raise WaiverTransitionError(
+            f"{path}: the post outcome passes; the operation must be retire"
+        )
+    added, removed = finding_difference(base_outcome, post_outcome, path=path)
+    if not added:
+        raise WaiverTransitionError(
+            f"{path}: an importer consume adds no finding; an outcome that only "
+            "loses findings is a reduce"
+        )
+    if declared_removed != tuple(dict(item) for item in removed):
+        raise WaiverTransitionError(
+            f"{path}: removed_findings does not equal the difference of the "
+            "bound outcomes"
+        )
+    return WaiverOperation(
+        path,
+        OPERATION_CONSUME,
+        base_fingerprint,
+        post_fingerprint,
+        dict(base_outcome),
+        dict(post_outcome),
+        declared_removed,
+    )
 
 
 def load_waiver_transition(payload: object) -> WaiverTransition:
@@ -491,6 +607,20 @@ def load_waiver_transition(payload: object) -> WaiverTransition:
         raise WaiverTransitionError(
             f"waiver_transition operations must contain 1 to {MAX_OPERATIONS} items"
         )
+    importers: frozenset[str] = frozenset()
+    if IMPORTERS_KEY in payload:
+        raw_importers = payload[IMPORTERS_KEY]
+        if (
+            not isinstance(raw_importers, list)
+            or not raw_importers
+            or not all(isinstance(item, str) for item in raw_importers)
+            or raw_importers != sorted(set(raw_importers))
+        ):
+            raise WaiverTransitionError(
+                "waiver_transition importers must be a non-empty list of paths, "
+                "sorted without duplicates"
+            )
+        importers = frozenset(raw_importers)
     operations: list[WaiverOperation] = []
     for index, raw in enumerate(raw_operations):
         label = f"waiver_transition operations[{index}]"
@@ -571,10 +701,19 @@ def load_waiver_transition(payload: object) -> WaiverTransition:
                 )
             )
             continue
+        if kind == OPERATION_CONSUME and path in importers:
+            operations.append(
+                _importer_consume(raw, label=label, declared_removed=declared_removed)
+            )
+            continue
         if raw["base_outcome"] is not None or raw["post_outcome"] is not None:
-            raise WaiverTransitionError(f"{label}: only reduce binds outcomes")
+            raise WaiverTransitionError(
+                f"{label}: only reduce and an importer consume bind outcomes"
+            )
         if declared_removed:
-            raise WaiverTransitionError(f"{label}: only reduce lists removed findings")
+            raise WaiverTransitionError(
+                f"{label}: only reduce and an importer consume list removed findings"
+            )
         if kind == OPERATION_RETIRE:
             if raw["post_fingerprint"] is not None:
                 raise WaiverTransitionError(f"{label}: retire has no post fingerprint")
@@ -593,20 +732,7 @@ def load_waiver_transition(payload: object) -> WaiverTransition:
         raise WaiverTransitionError(
             "waiver_transition operations must be sorted by path without duplicates"
         )
-    importers: frozenset[str] = frozenset()
-    if IMPORTERS_KEY in payload:
-        raw_importers = payload[IMPORTERS_KEY]
-        if (
-            not isinstance(raw_importers, list)
-            or not raw_importers
-            or not all(isinstance(item, str) for item in raw_importers)
-            or raw_importers != sorted(set(raw_importers))
-        ):
-            raise WaiverTransitionError(
-                "waiver_transition importers must be a non-empty list of paths, "
-                "sorted without duplicates"
-            )
-        importers = frozenset(raw_importers)
+    if importers:
         unnamed = sorted(importers - set(paths))
         if unnamed:
             raise WaiverTransitionError(
@@ -917,6 +1043,27 @@ def toolchain_postimage(base_toolchain_raw: bytes, ledger_postimage: bytes) -> b
     return rewritten.encode("utf-8")
 
 
+def _measured_outcomes(
+    path: str,
+    base_results: Mapping[str, Mapping[str, object]],
+    post: Mapping[str, object],
+    base_fingerprint: str,
+) -> tuple[dict[str, object], dict[str, object]]:
+    measured_base = base_results.get(path)
+    if measured_base is None:
+        raise WaiverTransitionError(f"{path}: no base measurement")
+    if measured_base.get("fingerprint") != base_fingerprint:
+        raise WaiverTransitionError(
+            f"{path}: the measured base outcome does not hash to the "
+            "active fingerprint; restate the ledger for this verifier first"
+        )
+    base_outcome = measured_base.get("outcome")
+    post_outcome = post.get("outcome")
+    if not isinstance(base_outcome, Mapping) or not isinstance(post_outcome, Mapping):
+        raise WaiverTransitionError(f"{path}: a measurement has no outcome")
+    return dict(base_outcome), dict(post_outcome)
+
+
 def build_waiver_transition(
     base_ledger_raw: bytes,
     *,
@@ -976,27 +1123,39 @@ def build_waiver_transition(
         elif post.get("fingerprint") == base_fingerprint:
             continue
         elif (
-            entry.pending is not None
+            path not in importer_paths
+            and entry.pending is not None
             and post.get("fingerprint") == entry.pending.fingerprint
         ):
             record.update(
                 operation=OPERATION_CONSUME, post_fingerprint=post["fingerprint"]
             )
+        elif (
+            path in importer_paths
+            and entry.pending is not None
+            and post.get("fingerprint") == entry.pending.fingerprint
+            and finding_difference(
+                *_measured_outcomes(path, base_results, post, base_fingerprint),
+                path=path,
+            )[0]
+        ):
+            # An importer consumes the owner's pending record only for findings
+            # that it adds; an outcome that only loses findings is a reduce.
+            base_outcome, post_outcome = _measured_outcomes(
+                path, base_results, post, base_fingerprint
+            )
+            _, removed = finding_difference(base_outcome, post_outcome, path=path)
+            record.update(
+                operation=OPERATION_CONSUME,
+                post_fingerprint=post["fingerprint"],
+                base_outcome=base_outcome,
+                post_outcome=post_outcome,
+                removed_findings=[dict(item) for item in removed],
+            )
         else:
-            measured_base = base_results.get(path)
-            if measured_base is None:
-                raise WaiverTransitionError(f"{path}: no base measurement")
-            if measured_base.get("fingerprint") != base_fingerprint:
-                raise WaiverTransitionError(
-                    f"{path}: the measured base outcome does not hash to the "
-                    "active fingerprint; restate the ledger for this verifier first"
-                )
-            base_outcome = measured_base.get("outcome")
-            post_outcome = post.get("outcome")
-            if not isinstance(base_outcome, Mapping) or not isinstance(
-                post_outcome, Mapping
-            ):
-                raise WaiverTransitionError(f"{path}: a measurement has no outcome")
+            base_outcome, post_outcome = _measured_outcomes(
+                path, base_results, post, base_fingerprint
+            )
             record.update(
                 operation=OPERATION_REDUCE,
                 post_fingerprint=post.get("fingerprint"),

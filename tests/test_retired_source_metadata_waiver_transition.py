@@ -1678,69 +1678,216 @@ def test_an_unnamed_importer_that_keeps_its_outcome_needs_no_operation(
     assert after[READER] == entries_of(checkout.base_ledger)[READER]
 
 
+HIDDEN = "Zero branch test coverage missing: `example_rate` can be zero"
+NEW_BREAK = "Test case `example` input invalid: conflicting relation aliases"
+# What the load failure hid: the importer now runs and shows one more finding.
+HIDDEN_OUTCOME = outcome([KEPT, ALSO_KEPT, HIDDEN])
+HIDDEN_FP = transition_rules.outcome_fingerprint(HIDDEN_OUTCOME)
+# The same, plus a finding that the owner did not approve.
+BROKEN_OUTCOME = outcome([KEPT, ALSO_KEPT, HIDDEN, NEW_BREAK])
+BROKEN_FP = transition_rules.outcome_fingerprint(BROKEN_OUTCOME)
+
+
+def importer_consume(**changes) -> dict:
+    """READER consumes its pending record for the findings the load failure hid."""
+
+    operation = {
+        "path": READER,
+        "operation": "consume",
+        "base_fingerprint": BASE_FP,
+        "post_fingerprint": HIDDEN_FP,
+        "base_outcome": copy.deepcopy(BASE_OUTCOME),
+        "post_outcome": copy.deepcopy(HIDDEN_OUTCOME),
+        "removed_findings": [{"validator": "ci", "finding": LOAD_FAILURE}],
+    }
+    operation.update(changes)
+    return operation
+
+
+def with_pending(fingerprint: str, **kwargs) -> str:
+    return record("active", BASE_FP) + record("pending", fingerprint, **kwargs)
+
+
 def test_an_importer_consumes_its_exact_pending_record(tmp_path, monkeypatch, capsys):
     """Findings that a load failure hid: the owner staged the exact outcome."""
 
     checkout = reader_checkout(
         tmp_path,
         monkeypatch,
-        reader_operation=plain_operation(READER, "consume", BASE_FP, PENDING_FP),
-        observed=PENDING_FP,
-        entries=reader_entries(
-            **{
-                READER: record("active", BASE_FP)
-                + record("pending", PENDING_FP, owner="@Approver")
-            }
-        ),
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP, owner="@Approver")}),
     )
     report = migrate(checkout, capsys)
     entries = entries_of((checkout.repo / LEDGER).read_bytes())
-    assert entries[READER].active.fingerprint == PENDING_FP
+    assert entries[READER].active.fingerprint == HIDDEN_FP
     assert entries[READER].active.owner == "@Approver"
     assert entries[READER].pending is None
     assert (checkout.repo / READER).read_text() == READER_TEXT
     assert READER not in changed(report)
+    receipt = json.loads((checkout.repo / report["receipt_path"]).read_text())
+    bound = receipt["plan"]["waiver_transition"]
+    assert bound["importers"] == [READER]
+    [operation] = [item for item in bound["operations"] if item["path"] == READER]
+    assert operation["post_outcome"] == HIDDEN_OUTCOME
     assert guard(checkout, changed(report)) == []
     assert audit(checkout, tmp_path, changed(report)) == []
 
 
 @pytest.mark.parametrize(
-    ("reader_block", "post", "observed", "match"),
+    ("reader_block", "observed", "match"),
     [
-        # No pending record: the gained findings are not approved.
-        (
+        pytest.param(
             record("active", BASE_FP),
-            PENDING_FP,
-            PENDING_FP,
+            HIDDEN_FP,
             "consume needs a pending record",
+            id="no-pending-record",
         ),
-        # The owner approved another outcome than the one the plan states.
-        (
-            record("active", BASE_FP) + record("pending", OTHER_FP),
-            PENDING_FP,
-            PENDING_FP,
+        pytest.param(
+            with_pending(OTHER_FP),
+            HIDDEN_FP,
             "post fingerprint differs from the protected base's pending record",
+            id="owner-approved-another-outcome",
         ),
-        # The plan states the pending record, but the tree measures otherwise.
-        (
-            record("active", BASE_FP) + record("pending", PENDING_FP),
-            PENDING_FP,
-            POST_FP,
+        pytest.param(
+            # The migration breaks the importer in a new way while a pending
+            # record exists for the hidden finding only.
+            with_pending(HIDDEN_FP),
+            BROKEN_FP,
             "a waived importer.*differs from the computed ledger",
+            id="new-break-beside-the-approved-finding",
+        ),
+        pytest.param(
+            with_pending(HIDDEN_FP, expires=date.today().isoformat()),
+            HIDDEN_FP,
+            "pending approval expired",
+            id="stale-pending-record",
+        ),
+        pytest.param(
+            # A record that a first plan consumed is active now; a second plan
+            # stated against the old base finds no pending record to reuse.
+            record("active", HIDDEN_FP),
+            HIDDEN_FP,
+            "consume needs a pending record",
+            id="record-already-consumed",
         ),
     ],
 )
-def test_an_importer_consume_needs_the_exact_observed_pending_record(
-    tmp_path, monkeypatch, reader_block, post, observed, match
+def test_an_importer_consume_needs_its_exact_live_pending_record(
+    tmp_path, monkeypatch, reader_block, observed, match
 ):
     checkout = reader_checkout(
         tmp_path,
         monkeypatch,
-        reader_operation=plain_operation(READER, "consume", BASE_FP, post),
+        reader_operation=importer_consume(),
         observed=observed,
         entries=reader_entries(**{READER: reader_block}),
     )
     refused(checkout, match)
+
+
+def test_a_pending_record_of_another_module_is_not_consumed(tmp_path, monkeypatch):
+    entries = reader_entries()
+    entries[OTHER] = record("active", OTHER_FP) + record("pending", HIDDEN_FP)
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=entries,
+    )
+    refused(checkout, "consume needs a pending record")
+
+
+def test_an_importer_consume_against_a_moved_base_ledger_is_refused(
+    tmp_path, monkeypatch
+):
+    """A plan stated for another protected base binds another ledger digest."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    plan = json.loads(checkout.args.plan.read_text())
+    plan["waiver_transition"]["base_ledger_sha256"] = "f" * 64
+    checkout.args.plan.write_text(json.dumps(plan))
+    refused(checkout, "base_ledger_sha256 differs from the protected-base")
+
+
+@pytest.mark.parametrize(
+    ("changes", "pending", "match"),
+    [
+        pytest.param(
+            {"base_outcome": None, "post_outcome": None, "removed_findings": []},
+            HIDDEN_FP,
+            "an importer consume needs the base outcome and the post outcome",
+            id="unbound-outcomes",
+        ),
+        pytest.param(
+            {"post_outcome": copy.deepcopy(BROKEN_OUTCOME)},
+            HIDDEN_FP,
+            "bound post outcome does not hash to the post fingerprint",
+            id="post-outcome-hides-a-finding",
+        ),
+        pytest.param(
+            {"base_outcome": copy.deepcopy(POST_OUTCOME)},
+            HIDDEN_FP,
+            "bound base outcome does not hash to the base fingerprint",
+            id="base-outcome-is-not-the-active-record",
+        ),
+        pytest.param(
+            {
+                "post_fingerprint": POST_FP,
+                "post_outcome": copy.deepcopy(POST_OUTCOME),
+            },
+            POST_FP,
+            "adds no finding; an outcome that only loses findings is a reduce",
+            id="consume-without-an-added-finding",
+        ),
+        pytest.param(
+            {"removed_findings": []},
+            HIDDEN_FP,
+            "removed_findings does not equal the difference",
+            id="removal-not-declared",
+        ),
+        pytest.param(
+            {
+                "removed_findings": [
+                    {"validator": "ci", "finding": KEPT},
+                    {"validator": "ci", "finding": LOAD_FAILURE},
+                ]
+            },
+            HIDDEN_FP,
+            "removed_findings does not equal the difference",
+            id="removal-overstated",
+        ),
+    ],
+)
+def test_an_importer_consume_binds_its_exact_outcomes(
+    tmp_path, monkeypatch, changes, pending, match
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(**changes),
+        observed=pending,
+        entries=reader_entries(**{READER: with_pending(pending)}),
+    )
+    refused(checkout, match)
+
+
+def test_an_importer_without_a_pending_record_that_gains_a_finding_still_refuses(
+    tmp_path, monkeypatch
+):
+    """The intent of the importer rule stays: no record, no added finding."""
+
+    checkout = reader_checkout(
+        tmp_path, monkeypatch, reader_operation=None, observed=HIDDEN_FP
+    )
+    refused(checkout, "a waived importer.*differs from the computed ledger")
 
 
 def test_an_importer_outside_the_import_closure_is_refused(tmp_path, monkeypatch):
@@ -2033,17 +2180,30 @@ def test_the_plan_builder_classifies_importers_and_consumes_an_exact_pending_rec
         raw, base_results=base_results, post_results=post, importers=[READER]
     )
     assert section["importers"] == [READER]
-    # The pending record has the post fingerprint: the importer consumes it, as
-    # a changed file would.
-    by_path = {item["path"]: item["operation"] for item in section["operations"]}
-    assert by_path == {IMPORTER: "retire", PRIMARY: "reduce", READER: "consume"}
-    # Without a pending record the same importer outcome is a reduce.
-    plain = ledger_text(reader_entries()).encode()
-    section = transition_rules.build_waiver_transition(
-        plain, base_results=base_results, post_results=post, importers=[READER]
-    )
+    # The pending record has the post fingerprint, but the importer only loses
+    # findings: a reduce, and the pending record stays.
     by_path = {item["path"]: item["operation"] for item in section["operations"]}
     assert by_path == {IMPORTER: "retire", PRIMARY: "reduce", READER: "reduce"}
+    # The load failure hid a finding, and the owner staged that exact outcome:
+    # the importer consumes it and binds both outcomes.
+    hidden = ledger_text(reader_entries(**{READER: with_pending(HIDDEN_FP)})).encode()
+    revealed = {
+        **post,
+        READER: {"passed": False, "fingerprint": HIDDEN_FP, "outcome": HIDDEN_OUTCOME},
+    }
+    section = transition_rules.build_waiver_transition(
+        hidden, base_results=base_results, post_results=revealed, importers=[READER]
+    )
+    [operation] = [item for item in section["operations"] if item["path"] == READER]
+    assert operation == importer_consume()
+    # Without the record, the same revealed finding refuses the plan.
+    with pytest.raises(WaiverTransitionError, match="does not cover"):
+        transition_rules.build_waiver_transition(
+            ledger_text(reader_entries()).encode(),
+            base_results=base_results,
+            post_results=revealed,
+            importers=[READER],
+        )
     post[READER] = {
         "passed": False,
         "fingerprint": transition_rules.outcome_fingerprint(RENAMED),
