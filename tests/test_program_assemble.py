@@ -1,0 +1,488 @@
+"""Tests for ``axiom-encode programs assemble`` (dry run)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from axiom_encode import program_assemble as pa
+
+FEDERAL = "us/regulations/7-cfr/999/1.yaml"
+STATE = "us-xx/policies/agency/manual"
+
+
+def _rule(name, entity, dtype, formula, kind="derived", period="Month", unit=None):
+    rule = {"name": name, "kind": kind, "dtype": dtype}
+    if kind != "parameter":
+        rule.update({"entity": entity, "period": period})
+    if unit:
+        rule["unit"] = unit
+    rule["versions"] = [{"effective_from": "2026-01-01", "formula": formula}]
+    return rule
+
+
+def _module(citation, rules, kind=None, imports=None):
+    module = {"source_verification": {"corpus_citation_path": citation}}
+    if kind:
+        module["kind"] = kind
+    payload = {"format": "rulespec/v1", "module": module}
+    if imports:
+        payload["imports"] = imports
+    payload["rules"] = rules
+    return payload
+
+
+def _write(root: Path, rel: str, payload) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(payload, sort_keys=False))
+
+
+def _tree(root: Path, *, order=None) -> None:
+    files = {
+        # Federal rules: the benefit reads three slots.
+        FEDERAL: _module(
+            "us/regulation/7/999/1",
+            [
+                _rule("base_amount", None, "Money", "100", kind="parameter"),
+                _rule(
+                    "benefit",
+                    "Household",
+                    "Money",
+                    "if eligible: base_amount + state_allowance else: 0",
+                    unit="USD",
+                ),
+                _rule("eligible", "Household", "Judgment", "state_eligible"),
+            ],
+        ),
+        # Defines the slot by its own name: a by-name fill.
+        f"{STATE}/allowance.yaml": _module(
+            "us-xx/manual/agency/allowance",
+            [_rule("state_allowance", "Household", "Money", "rent_paid", unit="USD")],
+        ),
+        # Defines the eligibility test under another name: an alias candidate.
+        f"{STATE}/eligibility.yaml": _module(
+            "us-xx/manual/agency/eligibility",
+            [_rule("xx_unit_passes_test", "Household", "Judgment", "income_low")],
+        ),
+        # Per payment amount: no output reads it.
+        f"{STATE}/payments.yaml": _module(
+            "us-xx/manual/agency/payments",
+            [
+                _rule(
+                    "payment_allowed_amount", "Payment", "Money", "amount", unit="USD"
+                ),
+                _rule("xx_unit_rate", None, "Rate", "0.5", kind="parameter"),
+            ],
+        ),
+        # The hand-written root composition that defines the outputs.
+        f"{STATE}/root.yaml": _module(
+            "us-xx/manual/agency/root",
+            [_rule("program_benefit", "Household", "Money", "benefit", unit="USD")],
+            kind="composition",
+            imports=["us:regulations/7-cfr/999/1"],
+        ),
+    }
+    for rel in order or sorted(files):
+        _write(root, rel, files[rel])
+    _write(
+        root,
+        "programs/us-xx/snap/fy-2026.yaml",
+        {
+            "program": "us-xx/snap",
+            "period": "2026-01",
+            "outputs": ["program_benefit"],
+            "scope": {
+                "federal": ["regulations/7-cfr/999/1"],
+                "state": [
+                    "policies/agency/manual/root",
+                    "policies/agency/manual/allowance",
+                    "policies/agency/manual/eligibility",
+                    "policies/agency/manual/payments",
+                ],
+            },
+            "transformations": [
+                {
+                    "pattern": "all_of",
+                    "name": "state_eligible",
+                    "effective_from": "2026-01-01",
+                    "entity": "Household",
+                    "dtype": "Judgment",
+                    "period": "Month",
+                    "source": "hand",
+                    "conditions": ["xx_unit_passes_test", "resident"],
+                }
+            ],
+        },
+    )
+
+
+def _slot_map(path: Path, fills=None, unfilled=None) -> Path:
+    payload = {
+        "schema": pa.SLOT_MAP_SCHEMA,
+        "program": "us-xx/snap",
+        "period": "2026-01",
+        "program_file": "programs/us-xx/snap/fy-2026.yaml",
+        "effective_from": "2026-01-01",
+        "outputs": ["program_benefit"],
+        "roots": ["us-xx:policies/agency/manual/root"],
+        "pool": ["us-xx:policies/agency", "us:regulations/7-cfr"],
+        "report_unread": ["us-xx:policies/agency"],
+        "fills": fills
+        if fills is not None
+        else [
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                "stated_by": "us-xx/manual/agency/eligibility",
+            }
+        ],
+    }
+    if unfilled is not None:
+        payload["unfilled"] = unfilled
+    path.write_text(yaml.safe_dump(payload, sort_keys=False))
+    return path
+
+
+def _assemble(root: Path, slot_map: Path) -> pa.Assembly:
+    loaded = pa.load_slot_map(slot_map)
+    prefixes = sorted({*loaded.pool, *loaded.roots, *loaded.report_unread})
+    return pa.assemble(loaded, pa.index_modules(root, prefixes))
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "rulespec-us"
+    _tree(root)
+    return root
+
+
+def test_by_name_fill_and_alias_make_modules_read(repo: Path, tmp_path: Path) -> None:
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
+
+    assert result.refusals == []
+    report = result.report
+    assert report["fills"]["by_name"] == {
+        "state_allowance": "us-xx:policies/agency/manual/allowance"
+    }
+    assert report["fills"]["accepted"] == {
+        "state_eligible": [
+            "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test"
+        ]
+    }
+    assert report["scope"] == [
+        "us-xx:policies/agency/manual/allowance",
+        "us-xx:policies/agency/manual/eligibility",
+        "us-xx:policies/agency/manual/root",
+        "us:regulations/7-cfr/999/1",
+    ]
+    spec = result.spec
+    assert spec["transformations"] == [
+        {
+            "pattern": "all_of",
+            "name": "state_eligible",
+            "effective_from": "2026-01-01",
+            "entity": "Household",
+            "dtype": "Judgment",
+            "period": "Month",
+            "source": (
+                "axiom-encode programs assemble: alias state_eligible <- "
+                "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test "
+                "(stated by us-xx/manual/agency/eligibility)"
+            ),
+            "conditions": ["xx_unit_passes_test"],
+        }
+    ]
+    assert sorted(slot["slot"] for slot in report["unfilled_slots"]) == [
+        "income_low",
+        "rent_paid",
+    ]
+
+
+def test_an_unread_landed_module_is_reported(repo: Path, tmp_path: Path) -> None:
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
+
+    unread = result.report["unread_landed_modules"]
+    assert [item["module"] for item in unread] == [
+        "us-xx:policies/agency/manual/payments"
+    ]
+    assert unread[0]["entities"] == ["Payment"]
+    assert unread[0]["in_scope"] is False
+
+
+@pytest.mark.parametrize(
+    ("fill", "reason"),
+    [
+        (
+            {
+                "slot": "state_eligible",
+                "op": "all_of",
+                "from": [
+                    "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test"
+                ],
+                "stated_by": "us-xx/manual/agency/eligibility",
+            },
+            "not in the closed set",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "formula",
+                "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                "stated_by": "us-xx/manual/agency/eligibility",
+            },
+            "not in the closed set",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/payments#xx_unit_rate",
+                "stated_by": "us-xx/manual/agency/payments",
+            },
+            "is a parameter",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+            },
+            "no stated_by",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                "stated_by": "us-xx/manual/agency/payments",
+            },
+            "neither the unit of a source module",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/payments#payment_allowed_amount",
+                "stated_by": "us-xx/manual/agency/payments",
+            },
+            "a read across entities needs an encoded aggregation",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "sum",
+                "from": [
+                    "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                    "us-xx:policies/agency/manual/allowance#state_allowance",
+                ],
+                "stated_by": "us-xx/manual/agency/eligibility",
+            },
+            "sum adds Money rules",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/root#program_benefit",
+                "stated_by": "us-xx/manual/agency/root",
+            },
+            "has no provision home",
+        ),
+        (
+            {
+                "slot": "state_allowance",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                "stated_by": "us-xx/manual/agency/eligibility",
+            },
+            "overriding a defined name is legal content",
+        ),
+    ],
+)
+def test_a_transformation_with_legal_content_is_refused(
+    repo: Path, tmp_path: Path, fill, reason: str
+) -> None:
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=[fill]))
+
+    assert len(result.refusals) == 1
+    assert reason in result.refusals[0].reason
+    assert "transformations" not in result.spec
+
+
+def test_output_is_byte_reproducible_and_independent_of_file_order(
+    tmp_path: Path,
+) -> None:
+    first_root = tmp_path / "a" / "rulespec-us"
+    second_root = tmp_path / "b" / "rulespec-us"
+    _tree(first_root)
+    files = sorted(
+        p.relative_to(first_root).as_posix()
+        for p in first_root.rglob("*.yaml")
+        if not p.as_posix().endswith("fy-2026.yaml")
+    )
+    _tree(second_root, order=list(reversed(files)))
+    slots = _slot_map(tmp_path / "slots.yaml")
+
+    one = _assemble(first_root, slots)
+    two = _assemble(first_root, slots)
+    three = _assemble(second_root, slots)
+
+    assert one.text == two.text == three.text
+    assert one.report["program_sha256"] == hashlib.sha256(one.text).hexdigest()
+    assert one.text.startswith(b"# GENERATED by `axiom-encode programs assemble`")
+
+
+def test_comparison_maps_each_removed_hand_node(repo: Path, tmp_path: Path) -> None:
+    slots = _slot_map(
+        tmp_path / "slots.yaml",
+        fills=[],
+        unfilled=[
+            {"slot": "state_eligible", "unit": "us-xx/manual/agency/eligibility"}
+        ],
+    )
+    loaded = pa.load_slot_map(slots)
+    modules = pa.index_modules(
+        repo, sorted({*loaded.pool, *loaded.roots, *loaded.report_unread})
+    )
+    result = pa.assemble(loaded, modules)
+    comparison = pa.compare(
+        loaded, modules, result, repo / "programs/us-xx/snap/fy-2026.yaml"
+    )
+
+    assert comparison["hand_written_transformations"] == [
+        {
+            "name": "state_eligible",
+            "pattern": "all_of",
+            "status": "removed",
+            "replaced_by": "unfilled: unit us-xx/manual/agency/eligibility",
+        }
+    ]
+    # Without the alias, the eligibility module is read by no output either.
+    assert comparison["scope_removed"] == [
+        "us-xx:policies/agency/manual/eligibility",
+        "us-xx:policies/agency/manual/payments",
+    ]
+    assert comparison["reach_before"]["by_kind"] == {
+        "hand-written composition": 1,
+        "provision": 4,
+        "wiring": 1,
+    }
+    assert "-  - xx_unit_passes_test" in comparison["diff"]
+
+
+def test_ambiguous_by_name_is_not_filled_until_selected(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        f"{STATE}/allowance-twin.yaml",
+        _module(
+            "us-xx/manual/agency/allowance-twin",
+            [_rule("state_allowance", "Household", "Money", "rent_owed", unit="USD")],
+        ),
+    )
+    plain = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
+    slot = next(
+        item
+        for item in plain.report["unfilled_slots"]
+        if item["slot"] == "state_allowance"
+    )
+    assert slot["ambiguous_producers"] == [
+        "us-xx:policies/agency/manual/allowance",
+        "us-xx:policies/agency/manual/allowance-twin",
+    ]
+
+    fills = [
+        {
+            "slot": "state_allowance",
+            "op": "select",
+            "from": "us-xx:policies/agency/manual/allowance-twin#state_allowance",
+            "stated_by": "us-xx/manual/agency/allowance-twin",
+        }
+    ]
+    chosen = _assemble(repo, _slot_map(tmp_path / "slots2.yaml", fills=fills))
+    assert chosen.refusals == []
+    assert "us-xx:policies/agency/manual/allowance-twin" in chosen.report["scope"]
+    assert "us-xx:policies/agency/manual/allowance" not in chosen.report["scope"]
+
+
+def test_same_name_on_another_entity_is_reported_not_filled(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        f"{STATE}/allowance.yaml",
+        _module(
+            "us-xx/manual/agency/allowance",
+            [_rule("state_allowance", "Payment", "Money", "rent_paid", unit="USD")],
+        ),
+    )
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
+
+    slot = next(
+        item
+        for item in result.report["unfilled_slots"]
+        if item["slot"] == "state_allowance"
+    )
+    assert slot["same_name_other_entity"] == [
+        "us-xx:policies/agency/manual/allowance (Payment)"
+    ]
+    assert result.report["fills"]["by_name"] == {}
+
+
+def test_slot_map_schema_is_closed(tmp_path: Path) -> None:
+    path = _slot_map(tmp_path / "slots.yaml")
+    payload = yaml.safe_load(path.read_text())
+    payload["transformations"] = []
+    path.write_text(yaml.safe_dump(payload))
+    with pytest.raises(pa.AssembleError, match="unknown keys: transformations"):
+        pa.load_slot_map(path)
+
+
+def test_cli_is_dry_run_only_and_never_writes_into_the_checkout(
+    repo: Path, tmp_path: Path, capsys
+) -> None:
+    slots = _slot_map(tmp_path / "slots.yaml")
+    before = {p: p.read_bytes() for p in sorted(repo.rglob("*")) if p.is_file()}
+    base = ["assemble", "--root", str(repo), "--slot-map", str(slots)]
+
+    assert pa.run_programs(base) == 2
+    assert pa.run_programs([*base, "--dry-run", "--emit", str(repo / "x.yaml")]) == 2
+
+    out = tmp_path / "generated.yaml"
+    report = tmp_path / "report.json"
+    assert (
+        pa.run_programs([*base, "--dry-run", "--emit", str(out), "--json", str(report)])
+        == 0
+    )
+    after = {p: p.read_bytes() for p in sorted(repo.rglob("*")) if p.is_file()}
+    assert after == before
+    payload = json.loads(report.read_text())
+    assert payload["schema"] == pa.REPORT_SCHEMA
+    assert payload["program_sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
+    assert "comparison" in payload
+    assert "landed modules that no output reads: 1" in capsys.readouterr().out
+
+
+def test_cli_exits_1_on_a_refusal(repo: Path, tmp_path: Path) -> None:
+    fills = [
+        {
+            "slot": "state_eligible",
+            "op": "any_of",
+            "from": ["us-xx:policies/agency/manual/eligibility#xx_unit_passes_test"],
+            "stated_by": "us-xx/manual/agency/eligibility",
+        }
+    ]
+    slots = _slot_map(tmp_path / "slots.yaml", fills=fills)
+    assert (
+        pa.run_programs(
+            ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
+        )
+        == 1
+    )
