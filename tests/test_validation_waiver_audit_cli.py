@@ -1097,6 +1097,101 @@ def test_verifier_restate_audit_requires_the_observed_fingerprint(tmp_path, caps
     assert "must exactly consume" in capsys.readouterr().out
 
 
+def _activation_audit(
+    tmp_path: Path, *, observed: str, passed: bool = False, **overrides
+):
+    # The protected base holds only an owner-approved pending record for a
+    # module; the head activates exactly that record.
+    root = tmp_path / "rulespec-us"
+    root.mkdir(parents=True)
+    (root / "known-validation-gaps.yaml").write_text("validate_failures: {}\n")
+    (root / "approved.yaml").write_text("format: rulespec/v1\n")
+    base_file = tmp_path / "base.yaml"
+    base_file.write_text("validate_failures: {}\n")
+    changed_file = tmp_path / "changed.txt"
+    changed_file.write_text(_RESTATE_CHANGED)
+    from axiom_encode.validation_waivers import (
+        ValidationWaiverSet,
+        WaiverEntry,
+        WaiverMetadata,
+    )
+
+    approval = WaiverMetadata(
+        fingerprint="sha256:approved",
+        owner="@owner",
+        issue="https://github.com/TheAxiomFoundation/rulespec-us/issues/1",
+        expires="2026-12-21",
+    )
+    head = ValidationWaiverSet(
+        {"approved.yaml": WaiverEntry("approved.yaml", active=approval)}
+    )
+    base = ValidationWaiverSet(
+        {"approved.yaml": WaiverEntry("approved.yaml", pending=approval)}
+    )
+    executed = [
+        {
+            "path": "approved.yaml",
+            "passed": passed,
+            "fingerprint": observed,
+            "outcome": {},
+        }
+    ]
+    args = _audit_args(root, base_file, changed_file, _bound_corpus(tmp_path, root))
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    with (
+        patch.object(
+            cli._validation_waivers, "load_validation_waivers", side_effect=[head, base]
+        ),
+        patch.object(
+            cli, "_fingerprint_validation_waiver_modules", return_value=executed
+        ),
+    ):
+        return cli._cmd_validation_waivers_audit(args)
+
+
+def test_verifier_restate_activation_requires_the_observed_finding_set(
+    tmp_path, capsys
+):
+    # Exactly the approved fingerprint: the activation passes.
+    assert (
+        _activation_audit(
+            tmp_path / "ok", observed="sha256:approved", verifier_restate=True
+        )
+        == 0
+    ) or pytest.fail(capsys.readouterr().out)
+    capsys.readouterr()
+    # A superset or a subset of the approved findings has another fingerprint.
+    for name in ("superset", "subset"):
+        assert (
+            _activation_audit(
+                tmp_path / name, observed=f"sha256:{name}", verifier_restate=True
+            )
+            == 1
+        )
+        assert "failure fingerprint drifted" in capsys.readouterr().out
+    # The module passes under the running verifier (an empty finding set):
+    # nothing to waive, so the activation is refused, not taken.
+    assert (
+        _activation_audit(
+            tmp_path / "passes",
+            observed="sha256:approved",
+            passed=True,
+            verifier_restate=True,
+        )
+        == 1
+    )
+    assert "stale; module now passes" in capsys.readouterr().out
+    # Outside a verifier switch the activation is an ordinary consumption,
+    # and a module that passes is still refused.
+    assert (
+        _activation_audit(
+            tmp_path / "no-switch", observed="sha256:approved", passed=True
+        )
+        == 1
+    )
+
+
 def test_verifier_restate_audit_needs_a_mode_change_and_the_full_scope(tmp_path):
     with pytest.raises(ValueError, match="requires a change of"):
         _restate_audit(
