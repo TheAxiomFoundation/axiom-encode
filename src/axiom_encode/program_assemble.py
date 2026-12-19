@@ -67,7 +67,10 @@ passes only when all of these hold, and lists every reason otherwise:
 
 ``--check-all`` runs ``--check`` for every ``<period>.slot-map.yaml`` under
 ``programs/`` (its ``program_file`` must be the sibling ``<period>.yaml``) and
-fails on a generated program file without its slot map.
+fails on a generated program file without its slot map; with ``--base-ref``
+it also fails when a slot map of the base was removed while its program
+file stays. Both refuse a checkout whose ``.axiom/workflow-toolchain.toml``
+pins another ``axiom_encode_version`` than the running encoder.
 
 Exit code: 0 no refusal (``--check``: pass), 1 at least one refusal or
 conflict (``--check``: any failure, inputs that do not load included), 2 bad
@@ -82,8 +85,11 @@ import binascii
 import difflib
 import hashlib
 import json
+import os
 import re
+import subprocess
 import sys
+import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -1487,7 +1493,7 @@ def signing_evidence(
         signature = payload.get("signature")
         if payload.get("schema_version") != cli.APPLIED_ENCODING_MANIFEST_SCHEMA:
             reason = f"schema {payload.get('schema_version')!r}"
-        elif payload.get("manual_exception"):
+        elif "manual_exception" in payload:
             reason = "manual_exception"
         elif (
             not isinstance(signature, dict)
@@ -1531,6 +1537,41 @@ def _program_file_issue(root: Path, slot_map: SlotMap) -> str | None:
     return None
 
 
+class _NoAliasLoader(yaml.SafeLoader):
+    """Safe loader that refuses YAML aliases (no alias expansion on PR input)."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:  # type: ignore[override]
+        if self.check_event(yaml.AliasEvent):
+            event = self.peek_event()
+            raise yaml.composer.ComposerError(
+                None, None, "aliases are refused here", event.start_mark
+            )
+        return super().compose_node(parent, index)
+
+
+#: The protected toolchain pin of a RuleSpec checkout.
+WORKFLOW_TOOLCHAIN = (".axiom", "workflow-toolchain.toml")
+
+
+def tool_pin_issue(root: Path) -> str | None:
+    """Why the running encoder is not the checkout's pinned encoder, if it is not."""
+
+    path = root.joinpath(*WORKFLOW_TOOLCHAIN)
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        return f"tool pin cannot be read from {'/'.join(WORKFLOW_TOOLCHAIN)}: {exc}"
+    section = table.get("workflow_toolchain")
+    pinned = section.get("axiom_encode_version") if isinstance(section, dict) else None
+    running = _encoder_version()
+    if not isinstance(pinned, str) or pinned != running:
+        return (
+            f"tool pin mismatch: {'/'.join(WORKFLOW_TOOLCHAIN)} pins axiom-encode "
+            f"{pinned!r}; this is axiom-encode {running!r}"
+        )
+    return None
+
+
 def input_modules(assembly: Assembly, modules: Mapping[str, Module]) -> list[str]:
     """Every module the generated program loads: its scope and their imports."""
 
@@ -1569,6 +1610,9 @@ def check_generated(
         return [location]
     committed_path = root / slot_map.program_file
     failures: list[str] = list(evidence.failures)
+    pin = tool_pin_issue(root)
+    if pin is not None:
+        failures.append(pin)
     try:
         committed = committed_path.read_bytes()
     except OSError as exc:
@@ -1646,7 +1690,7 @@ def check_generated(
                 "unit whose re-encode removes it"
             )
     try:
-        spec = yaml.safe_load(committed_text) or {}
+        spec = yaml.load(committed_text, Loader=_NoAliasLoader) or {}  # noqa: S506
     except yaml.YAMLError as exc:
         spec = {}
         failures.append(f"committed program file is not YAML: {exc}")
@@ -1869,6 +1913,13 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--base-ref",
+        help=(
+            "with --check-all: the protected base commit; a slot map present there "
+            "must still exist while its program file exists"
+        ),
+    )
+    parser.add_argument(
         "--apply-public-key",
         help=(
             "with --check/--check-all: the apply-manifest public key (canonical "
@@ -1961,7 +2012,42 @@ def check_one(
         return [f"inputs do not load: {type(exc).__name__}: {exc}"], {}
 
 
-def check_all(root: Path, verifier: Any) -> dict[str, list[str]]:
+def _base_slot_maps(root: Path, base_ref: str) -> list[str]:
+    """The slot maps under programs/ at ``base_ref`` (immutable Git objects)."""
+
+    env = {
+        key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+    }
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            base_ref,
+            "--",
+            PROGRAMS_ROOT,
+        ],
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise AssembleError(
+            f"cannot list {PROGRAMS_ROOT}/ at {base_ref}: "
+            + result.stderr.decode("utf-8", "replace").strip()
+        )
+    names = result.stdout.decode("utf-8", "replace").split("\0")
+    return sorted(name for name in names if name.endswith(SLOT_MAP_SUFFIX))
+
+
+def check_all(
+    root: Path, verifier: Any, base_ref: str | None = None
+) -> dict[str, list[str]]:
     """``--check-all``: failures per program file or slot map under programs/.
 
     Each ``<period>.slot-map.yaml`` must name its sibling ``<period>.yaml`` and
@@ -1974,8 +2060,26 @@ def check_all(root: Path, verifier: Any) -> dict[str, list[str]]:
     base = root / PROGRAMS_ROOT
     if base.is_symlink():
         return {PROGRAMS_ROOT: [f"{PROGRAMS_ROOT}/ is a symlink"]}
-    if not base.is_dir():
-        return results
+    if not base.is_dir() or not root.joinpath(*SIGNED_MANIFEST_DIR).is_dir():
+        return {
+            str(root): [
+                f"not a RuleSpec checkout: no {PROGRAMS_ROOT}/ or "
+                f"{'/'.join(SIGNED_MANIFEST_DIR)}/ directory"
+            ]
+        }
+    if base_ref is not None:
+        # A slot map is sticky: removing it would turn its generated file
+        # into an unchecked hand-written one.
+        try:
+            for label in _base_slot_maps(root, base_ref):
+                program = label[: -len(SLOT_MAP_SUFFIX)] + RULESPEC_FILE_SUFFIX
+                if not (root / label).is_file() and (root / program).exists():
+                    results[label] = [
+                        f"slot map removed while {program} stays: a generated file "
+                        "cannot become hand-written in place"
+                    ]
+        except AssembleError as exc:
+            results[f"{PROGRAMS_ROOT}@{base_ref}"] = [str(exc)]
     slot_maps = sorted(base.rglob(f"*{SLOT_MAP_SUFFIX}"))
     for path in slot_maps:
         label = path.relative_to(root).as_posix()
@@ -2029,6 +2133,9 @@ def _run_check(options: argparse.Namespace) -> int:
     if options.check and options.slot_map is None:
         print("programs assemble: --check needs --slot-map", file=sys.stderr)
         return 2
+    if options.check and options.base_ref is not None:
+        print("programs assemble: --base-ref needs --check-all", file=sys.stderr)
+        return 2
     if options.check_all and options.slot_map is not None:
         print("programs assemble: --check-all takes no --slot-map", file=sys.stderr)
         return 2
@@ -2056,7 +2163,7 @@ def _run_check(options: argparse.Namespace) -> int:
             "report": report,
         }
     else:
-        results = check_all(root, verifier)
+        results = check_all(root, verifier, options.base_ref)
         payload = {
             "check": "fail" if any(results.values()) else "pass",
             "results": results,

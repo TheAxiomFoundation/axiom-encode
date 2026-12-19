@@ -71,7 +71,12 @@ def _sign(
     broker=BROKER,
     **extra,
 ) -> dict:
-    """Write one signed v5 root manifest listing every module file's sha256."""
+    """Write one signed v5 root manifest listing every module file's sha256.
+
+    Also pins the running encoder in the checkout's workflow toolchain.
+    """
+
+    _pin(root)
 
     applied = []
     for path in sorted(root.glob("us*/**/*.yaml")):
@@ -88,6 +93,15 @@ def _sign(
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text(json.dumps(payload))
     return payload
+
+
+def _pin(root: Path, version: str | None = None) -> None:
+    path = root / ".axiom" / "workflow-toolchain.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "[workflow_toolchain]\n"
+        f'axiom_encode_version = "{version or pa._encoder_version()}"\n'
+    )
 
 
 def _commit_generated(root: Path, slots: Path) -> bytes:
@@ -519,3 +533,101 @@ def test_check_command_line_is_strict(passing, tmp_path: Path) -> None:
     assert pa.run_programs([*base, "--check", "--check-all", *KEY]) == 2
     bad = ["--apply-public-key", "not base64"]
     assert pa.run_programs([*base, "--slot-map", str(slots), "--check", *bad]) == 2
+
+
+def test_a_tool_pin_mismatch_fails(passing) -> None:
+    root, slots = passing
+    _pin(root, "0.0.1")
+    failure = _only(_check(root, slots), "tool pin mismatch")
+    assert "'0.0.1'" in failure and pa._encoder_version() in failure
+
+
+def test_a_missing_tool_pin_fails(passing) -> None:
+    root, slots = passing
+    (root / ".axiom" / "workflow-toolchain.toml").unlink()
+    _only(_check(root, slots), "tool pin cannot be read")
+
+
+def test_yaml_aliases_in_the_committed_file_are_refused(passing) -> None:
+    root, slots = passing
+    path = root / PROGRAM_FILE
+    path.write_text(path.read_text() + "x: &a [1]\ny: *a\n")
+    failures = _check(root, slots)
+    _only(failures, "aliases are refused")
+    _only(failures, "committed bytes differ")
+
+
+def test_a_symlinked_program_file_fails(passing, tmp_path: Path) -> None:
+    root, slots = passing
+    path = root / PROGRAM_FILE
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(path.read_bytes())
+    path.unlink()
+    path.symlink_to(outside)
+    _only(_check(root, slots), "is a symlink or under one")
+
+
+def test_a_symlinked_input_module_fails(passing, tmp_path: Path) -> None:
+    root, slots = passing
+    path = root / "us-xx/policies/agency/manual/eligibility.yaml"
+    outside = tmp_path / "eligibility.yaml"
+    outside.write_bytes(path.read_bytes())
+    path.unlink()
+    path.symlink_to(outside)
+    _only(_check(root, slots), "eligibility.yaml) is a symlink")
+
+
+def test_check_all_refuses_a_root_that_is_not_a_checkout(tmp_path: Path) -> None:
+    results = pa.check_all(tmp_path / "missing", None)
+    assert "not a RuleSpec checkout" in next(iter(results.values()))[0]
+    argv = ["assemble", "--root", str(tmp_path), "--check-all", *KEY]
+    assert pa.run_programs(argv) == 1
+
+
+def test_check_all_fails_on_a_slot_map_that_does_not_load(tmp_path: Path) -> None:
+    root = _check_all_tree(tmp_path)
+    (root / SLOT_MAP_FILE).write_text("schema: other\n")
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    _only(results[SLOT_MAP_FILE], "slot map does not load")
+
+
+def _git(root: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
+    root = _check_all_tree(tmp_path)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    base = _git(root, "rev-parse", "HEAD")
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    assert not any(pa.check_all(root, verifier, base).values())
+    # Hand-edit, drop the header and the slot map in one change.
+    path = root / PROGRAM_FILE
+    body = [line for line in path.read_text().splitlines() if not line.startswith("#")]
+    path.write_text("\n".join(body) + "\nextra: 1\n")
+    (root / SLOT_MAP_FILE).unlink()
+    assert not any(pa.check_all(root, verifier).values())  # no base: unseen
+    results = pa.check_all(root, verifier, base)
+    assert "slot map removed" in results[SLOT_MAP_FILE][0]
+    bad = pa.check_all(root, verifier, "no-such-ref")
+    assert any("cannot list programs/" in items[0] for items in bad.values())
