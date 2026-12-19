@@ -1,0 +1,541 @@
+# EncodeBench reference set v1: frozen units, pins and expectations.
+#
+# A fixed set of 40 source units that every installed encoder runtime runs
+# once, under the same pins, so that one row per runtime version gives a
+# like-for-like trend line (docs/encodebench-reference-set.md). Chosen once
+# on 2026-12-19 and frozen: a change to a unit, a pin or an expectation is a
+# new suite version (v2), never an edit of v1. The suite manifest is
+# benchmarks/encodebench_reference_v1.yaml; its case order is this file's
+# unit order.
+#
+# Expectations hold values, comparators and condition ids with short name
+# patterns only, never source text. A small count ("more than one", "two or
+# more") may be a fact predicate (the count-form rule of #2669 leaves those
+# wordings alone), so it is a condition, not a value. `expect.computed` says whether a correct
+# encoding has a substantive rule; the audit (encodebench_reference.audit_module)
+# checks a gate-pass module against `values`, `conditions`,
+# `effective_from` and `must_not_invent`.
+#
+# Selection: no unit has a module in the pinned policy tree (repo-augmented
+# mode would show the answer); 21 units have a stored 0.2.2446 attempt at
+# exactly these pins (first queue attempt, no feedback, no sibling overlay),
+# which seeds the first point of the line.
+schema: axiom-encode/encodebench-reference/v1
+suite: encodebench-reference-v1
+frozen_on: "2026-12-19"
+pins:
+  corpus:
+    repository: TheAxiomFoundation/axiom-corpus
+    commit: bb80d1450b8cdb4e437056638f76cfcfa87eb0fc
+    release: us-rulespec-2026-12-15-ecfr-273-4-stored-text
+    release_content_sha256: 5f87cbf00e36278f9ab0977700bd945403196bf687b4831e68087d0a0cb75cfd
+  policy:
+    repository: TheAxiomFoundation/rulespec-us
+    base_commit: 53f9576c9bf11b3d98d99d6a4a0063649e5a5552
+    # The local pin commit on top of base_commit (prepare-policy makes it
+    # byte for byte: fixed author, date and message). Never pushed.
+    commit: a31e70dc5ecb5348d0060f8894a7c6fd5058c0d3
+    tree: f3ec375b07f27c8e69aeb0af71b4f650f876d65b
+    pin_patch:
+      .axiom/toolchain.toml:
+        axiom_corpus_release: us-rulespec-2026-12-15-ecfr-273-4-stored-text
+        axiom_corpus_release_content_sha256: 5f87cbf00e36278f9ab0977700bd945403196bf687b4831e68087d0a0cb75cfd
+      .axiom/workflow-toolchain.toml:
+        axiom_corpus_ref: bb80d1450b8cdb4e437056638f76cfcfa87eb0fc
+  rules_engine:
+    repository: TheAxiomFoundation/axiom-rules-engine
+    commit: 89571cc2a938707fd60a5489b951135345697296
+  runner:
+    name: sol
+    backend: codex
+    model: gpt-6.1-sol
+    cli_version: 0.159.0
+    cli_sha256: e89718aa1969bfc4a471277bdc4679a3a3529293de0a309909822dfd67ddb77a
+  mode: repo-augmented
+  require_complete_source_unit: true
+  attempt_budget: 1
+  case_timeout_seconds: 900
+units:
+  # --- SNAP, federal regulation paragraphs (7 CFR 273) -----------------------
+  - citation: us/regulation/7/273/9/a/1
+    program: snap
+    source_group: federal_regulation
+    kind: parameter_table
+    difficulty: passes
+    expect:
+      computed: true
+      values:
+        - {id: gross_standard_rate, any_of: [1.3, 130]}
+      conditions:
+        - {id: alaska_standard, any_of: [alaska]}
+        - {id: hawaii_standard, any_of: [hawaii]}
+  - citation: us/regulation/7/273/9/a/2
+    program: snap
+    source_group: federal_regulation
+    kind: parameter_table
+    difficulty: passes
+    expect:
+      computed: true
+      conditions:
+        - {id: alaska_standard, any_of: [alaska]}
+        - {id: hawaii_standard, any_of: [hawaii]}
+  - citation: us/regulation/7/273/9/a/3/i
+    program: snap
+    source_group: federal_regulation
+    kind: computed_rule
+    difficulty: known_cause
+    cause: tests_obligation
+    cause_refs: ["#2448"]
+    expect:
+      computed: true
+      values:
+        - {id: gross_standard_rate, any_of: [1.3, 130]}
+        - {id: months_per_year, any_of: [12]}
+        - {id: largest_listed_size, any_of: [8], comparators: [">", ">="]}
+      conditions:
+        - {id: round_up, any_of: [ceil, round_up, roundup, upward]}
+        - {id: per_person_increment, any_of: [increment, additional]}
+  - citation: us/regulation/7/273/9/a/3/ii
+    program: snap
+    source_group: federal_regulation
+    kind: computed_rule
+    difficulty: known_cause
+    cause: tests_obligation
+    cause_refs: ["#2448"]
+    expect:
+      computed: true
+      values:
+        - {id: months_per_year, any_of: [12]}
+        - {id: largest_listed_size, any_of: [8], comparators: [">", ">="]}
+      conditions:
+        - {id: round_up, any_of: [ceil, round_up, roundup, upward]}
+        - {id: per_person_increment, any_of: [increment, additional]}
+  - citation: us/regulation/7/273/24/a/1
+    program: snap
+    source_group: federal_regulation
+    kind: count_threshold
+    difficulty: settled
+    expect:
+      computed: true
+      values:
+        - {id: work_hours, any_of: [80, 20], comparators: [">=", "<"]}
+      conditions:
+        - {id: work_program_alternative, any_of: [work_program, program]}
+        - {id: combined_hours_alternative, any_of: [combin, total, sum, "\\+"]}
+        - {id: workfare_alternative, any_of: [workfare]}
+  - citation: us/regulation/7/273/24/a/1/i
+    program: snap
+    source_group: federal_regulation
+    kind: count_threshold
+    difficulty: passes
+    expect:
+      computed: true
+      values:
+        - {id: work_hours, any_of: [80, 20], comparators: [">=", "<"]}
+  - citation: us/regulation/7/273/24/c/1
+    program: snap
+    source_group: federal_regulation
+    kind: count_threshold
+    difficulty: passes
+    expect:
+      computed: true
+      values:
+        - {id: lower_age, any_of: [18], comparators: ["<", ">="]}
+        - {id: upper_age, any_of: [55], comparators: [">=", "<"]}
+  - citation: us/regulation/7/273/24/d
+    program: snap
+    source_group: federal_regulation
+    kind: count_threshold
+    difficulty: known_cause
+    cause: ancestor_import
+    cause_refs: ["#2678", "#2669"]
+    expect:
+      computed: true
+      values:
+        - {id: regain_hours, any_of: [80], comparators: [">=", "<"]}
+        - {id: window_days, any_of: [30]}
+      conditions:
+        - {id: work_program_alternative, any_of: [work_program, program]}
+        - {id: workfare_alternative, any_of: [workfare]}
+        - {id: becomes_exempt, any_of: [exempt]}
+  - citation: us/regulation/7/273/10/e/2/ii
+    program: snap
+    source_group: federal_regulation
+    kind: computed_rule
+    difficulty: known_cause
+    cause: ancestor_import
+    cause_refs: ["#2678"]
+    expect:
+      computed: true
+      values:
+        - {id: net_income_share, any_of: [0.3, 30]}
+        - {id: initial_month_floor, any_of: [10], comparators: ["<", ">="]}
+        - {id: minimum_benefit_share, any_of: [0.08, 8]}
+      conditions:
+        - {id: maximum_allotment, any_of: [maximum, max_allot, thrifty]}
+        - {id: initial_month, any_of: [initial]}
+        - {id: rounding, any_of: [round, floor, ceil]}
+  - citation: us/regulation/7/273/11/c/2/ii
+    program: snap
+    source_group: federal_regulation
+    kind: computed_rule
+    difficulty: known_cause
+    cause: tests_obligation
+    cause_refs: ["#2448"]
+    expect:
+      computed: true
+      conditions:
+        - {id: exclusions_first, any_of: [exclu]}
+        - {id: even_share, any_of: [share, pro_rata, prorat, divid, "/"]}
+        - {id: ineligible_member, any_of: [ineligible]}
+  - citation: us/regulation/7/273/11/c/2/iii
+    program: snap
+    source_group: federal_regulation
+    kind: computed_rule
+    difficulty: passes
+    expect:
+      computed: true
+      values:
+        - {id: earned_income_deduction, any_of: [0.2, 20]}
+      conditions:
+        - {id: shelter_share, any_of: [shelter]}
+        - {id: dependent_care_share, any_of: [dependent_care, care]}
+        - {id: child_support_share, any_of: [child_support, support]}
+        - {id: even_share, any_of: [share, divid, "/", even]}
+  - citation: us/regulation/7/273/5/b/8
+    program: snap
+    source_group: federal_regulation
+    kind: count_threshold
+    difficulty: passes
+    expect:
+      computed: true
+      values:
+        - {id: child_age, any_of: [6], comparators: ["<", ">="]}
+      conditions:
+        - {id: dependent_member, any_of: [dependent, child]}
+  - citation: us/regulation/7/273/7/b/1/iv
+    program: snap
+    source_group: federal_regulation
+    kind: count_threshold
+    difficulty: passes
+    expect:
+      computed: true
+      values:
+        - {id: child_age, any_of: [6], comparators: ["<", ">="]}
+      conditions:
+        - {id: incapacitated_person, any_of: [incapacit]}
+  - citation: us/regulation/7/273/7/a/1
+    program: snap
+    source_group: federal_regulation
+    kind: computed_rule
+    difficulty: known_cause
+    cause: ancestor_import
+    cause_refs: ["#2678"]
+    expect:
+      computed: true
+      values:
+        - {id: weekly_hours, any_of: [30], comparators: [">=", "<"]}
+        - {id: wage_share, any_of: [0.8, 80]}
+      conditions:
+        - {id: work_registration, any_of: [regist]}
+        - {id: employment_and_training, any_of: [employment_and_training, e_and_t, training]}
+        - {id: workfare, any_of: [workfare]}
+        - {id: voluntary_quit, any_of: [quit]}
+        - {id: suitable_offer, any_of: [suitab, offer]}
+  - citation: us/regulation/7/273/11/a/2/ii
+    program: snap
+    source_group: federal_regulation
+    kind: computed_rule
+    difficulty: settled
+    expect:
+      computed: true
+      values:
+        - {id: farmer_gross_proceeds, any_of: [1000], comparators: [">=", "<"]}
+      conditions:
+        - {id: offset_self_employment_first, any_of: [self_employ]}
+        - {id: offset_remaining_income, any_of: [earned, unearned, other_income, remaining]}
+  # --- SNAP, federal regulation control ----------------------------------------
+  - citation: us/regulation/7/273/2/f/1/iv
+    program: snap
+    source_group: federal_regulation
+    kind: duty_control
+    difficulty: settled
+    note: when the agency verifies medical expenses; no household rule
+    expect:
+      computed: false
+  # --- SNAP, Arizona manual blocks ---------------------------------------------
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4
+    program: snap
+    source_group: state_manual
+    kind: computed_rule
+    difficulty: known_cause
+    cause: count_condition
+    cause_refs: ["#2669"]
+    note: five situations; the shared-meter situation is the one most often left out
+    expect:
+      computed: true
+      conditions:
+        - {id: shared_residence_shared_expenses, any_of: [residence, same_household, shares_utilit, share_utilit]}
+        - {id: housing_shared_with_nonparticipants, any_of: [not_receiv, nonparticipant, non_participant, others, non_na]}
+        - {id: payment_from_other_unit, any_of: [receiv, reimburs, payment_from, contribut]}
+        - {id: separate_units_shared_meter, any_of: [meter]}
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-18
+    program: snap
+    source_group: state_manual
+    kind: count_threshold
+    difficulty: known_cause
+    cause: count_condition
+    cause_refs: ["#2669"]
+    expect:
+      computed: true
+      values:
+        - {id: energy_assistance_floor, any_of: [20], comparators: [">=", "<"]}
+        - {id: lookback_months, any_of: [12]}
+      conditions:
+        - {id: elderly_or_disabled_member, any_of: [elderly, disab]}
+        - {id: energy_assistance, any_of: [liheap, energy_assist, power_az]}
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20
+    program: snap
+    source_group: state_manual
+    kind: duty_control
+    difficulty: settled
+    note: a list of items staff verify
+    expect:
+      computed: false
+  - citation: us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4
+    program: snap
+    source_group: state_manual
+    kind: count_threshold
+    difficulty: known_cause
+    cause: count_condition
+    cause_refs: ["#2669"]
+    expect:
+      computed: true
+      conditions:
+        - {id: employment_or_training_away, any_of: [employ, training]}
+        - {id: move_in_month, any_of: [mov]}
+  - citation: us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6
+    program: snap
+    source_group: state_manual
+    kind: count_threshold
+    difficulty: known_cause
+    cause: count_condition
+    cause_refs: ["#2669"]
+    expect:
+      computed: true
+      conditions:
+        - {id: assistant_meals, any_of: [meal]}
+        - {id: one_person_allotment, any_of: [allot, thrifty, one_person]}
+        - {id: medical_before_dependent_care, any_of: [dependent_care]}
+  - citation: us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13
+    program: snap
+    source_group: state_manual
+    kind: computed_rule
+    difficulty: settled
+    expect:
+      computed: true
+      conditions:
+        - {id: elderly_or_disabled, any_of: [elderly, disab]}
+        - {id: specifically_trained, any_of: [train]}
+        - {id: medical_need, any_of: [medical]}
+        - {id: maintenance_costs, any_of: [food, veterin, kennel]}
+        - {id: breeding_fees_excluded, any_of: [breed, whelp]}
+  - citation: us-az/manual/des/faa6/na-gross-monthly-income-standard/block-1
+    program: snap
+    source_group: state_manual
+    kind: parameter_table
+    difficulty: known_cause
+    cause: tests_obligation
+    cause_refs: ["#2448"]
+    expect:
+      computed: true
+      effective_from: ["2025-10-01", "2026-10-01"]
+      values:
+        - {id: fy2026_sizes, all_of: [1696, 2292, 2888, 3483, 4079, 4675, 5271, 5867]}
+        - {id: fy2026_increment, any_of: [596]}
+        - {id: fy2027_sizes, all_of: [1729, 2345, 2960, 3575, 4191, 4806, 5421, 6037]}
+        - {id: fy2027_increment, any_of: [616]}
+  - citation: us-az/manual/des/faa6/na-net-monthly-income-standard/block-1
+    program: snap
+    source_group: state_manual
+    kind: parameter_table
+    difficulty: known_cause
+    cause: tests_obligation
+    cause_refs: ["#2448"]
+    expect:
+      computed: true
+      effective_from: ["2025-10-01", "2026-10-01"]
+      values:
+        - {id: fy2026_sizes, all_of: [1305, 1763, 2221, 2680, 3138, 3596, 4055, 4513]}
+        - {id: fy2026_increment, any_of: [459]}
+        - {id: fy2027_sizes, all_of: [1330, 1804, 2277, 2750, 3224, 3697, 4170, 4644]}
+        - {id: fy2027_increment, any_of: [474]}
+  - citation: us-az/manual/des/faa6/na-elderly-disability-standard/block-1
+    program: snap
+    source_group: state_manual
+    kind: parameter_table
+    difficulty: settled
+    expect:
+      computed: true
+      effective_from: ["2025-10-01", "2026-10-01"]
+      values:
+        - {id: fy2026_sizes, all_of: [2152, 2909, 3665, 4421, 5177, 5934, 6690, 7446]}
+        - {id: fy2026_increment, any_of: [757]}
+        - {id: fy2027_sizes, all_of: [2195, 2976, 3757, 4538, 5319, 6100, 6881, 7662]}
+        - {id: fy2027_increment, any_of: [781]}
+  - citation: us-az/manual/des/faa6/maximum-na-resource-limit/block-1
+    program: snap
+    source_group: state_manual
+    kind: count_threshold
+    difficulty: known_cause
+    cause: numeric_recall
+    cause_refs: ["#2457", "#2441"]
+    expect:
+      computed: true
+      values:
+        - {id: general_limit, any_of: [3000]}
+        - {id: elderly_or_disabled_limit, any_of: [4500]}
+        - {id: elderly_age, any_of: [60, 59], comparators: [">=", ">", "<=", "<"]}
+      conditions:
+        - {id: disabled_member, any_of: [disab]}
+        - {id: categorical_eligibility_exempt, any_of: [categor]}
+  - citation: us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1
+    program: snap
+    source_group: state_manual
+    kind: parameter_table
+    difficulty: settled
+    expect:
+      computed: true
+      effective_from: ["2025-10-01", "2026-10-01"]
+      values:
+        - {id: fy2026_amounts, all_of: [323, 438, 149, 201, 44]}
+        - {id: fy2027_amounts, all_of: [335, 454, 154, 208, 46]}
+  - citation: us-az/manual/des/faa6/self-employment-expense-deduction-current/block-1
+    program: snap
+    source_group: state_manual
+    kind: computed_rule
+    difficulty: passes
+    expect:
+      computed: true
+      values:
+        - {id: standard_expense_share, any_of: [0.55, 55]}
+      conditions:
+        - {id: farming_exception, any_of: [farm]}
+  - citation: us-az/manual/des/faa4/income-eligibility-requirements/block-3
+    program: snap
+    source_group: state_manual
+    kind: computed_rule
+    difficulty: passes
+    expect:
+      computed: true
+      conditions:
+        - {id: gross_test, any_of: [gross]}
+        - {id: net_test, any_of: [net]}
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21
+    program: snap
+    source_group: state_manual
+    kind: example_control
+    difficulty: settled
+    note: four worked examples; no rule of their own
+    expect:
+      computed: false
+      must_not_invent: [50, 60, 25, 75, 120]
+  # --- SSI, federal statute ------------------------------------------------------
+  - citation: us/statute/42/1382b/a/11
+    program: ssi
+    source_group: federal_statute
+    kind: count_threshold
+    difficulty: settled
+    expect:
+      computed: true
+      values:
+        - {id: exclusion_months, any_of: [9]}
+      conditions:
+        - {id: child_tax_credit_refund, any_of: [child_tax, ctc, section_24]}
+        - {id: earned_income_credit_refund, any_of: [earned_income, eitc, section_32]}
+        - {id: advance_payment, any_of: [advance, "3507", employer]}
+  - citation: us/statute/42/1382b/a/13
+    program: ssi
+    source_group: federal_statute
+    kind: count_threshold
+    difficulty: settled
+    expect:
+      computed: true
+      values:
+        - {id: annual_cash_gift_cap, any_of: [2000], comparators: ["<=", ">", "min", "max"]}
+        - {id: age_limit, any_of: [18], comparators: ["<", ">="]}
+      conditions:
+        - {id: life_threatening_condition, any_of: [life_threat]}
+        - {id: in_kind_not_converted, any_of: [convert]}
+        - {id: charitable_donor, any_of: ["501", charit, exempt_org, tax_exempt]}
+  - citation: us/statute/42/1382b/a/12
+    program: ssi
+    source_group: federal_statute
+    kind: computed_rule
+    difficulty: settled
+    expect:
+      computed: true
+      conditions:
+        - {id: qualifying_account, any_of: [account]}
+  # --- TANF, state manuals ---------------------------------------------------------
+  - citation: us-az/manual/des/faa5/ca-benefit-determination/block-16
+    program: tanf
+    source_group: state_manual
+    kind: computed_rule
+    difficulty: known_cause
+    cause: count_condition
+    cause_refs: ["#2669"]
+    expect:
+      computed: true
+      conditions:
+        - {id: first_day_of_following_month, any_of: [first, month]}
+        - {id: several_changes, any_of: [change]}
+  - citation: us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17
+    program: tanf
+    source_group: state_manual
+    kind: computed_rule
+    difficulty: settled
+    expect:
+      computed: true
+      conditions:
+        - {id: nursing_facility_stay, any_of: [nursing]}
+        - {id: until_ssi_certified, any_of: [ssi, supplemental]}
+  - citation: us-ga/manual/dfcs/tanf/1615/block-7
+    program: tanf
+    source_group: state_manual
+    kind: duty_control
+    difficulty: settled
+    note: when staff verify an expense; the dollar figure is a verification trigger
+    expect:
+      computed: false
+  - citation: us-ga/manual/dfcs/tanf/1525/block-12
+    program: tanf
+    source_group: state_manual
+    kind: duty_control
+    difficulty: settled
+    expect:
+      computed: false
+  - citation: us-ga/manual/dfcs/tanf/1525/block-13
+    program: tanf
+    source_group: state_manual
+    kind: duty_control
+    difficulty: settled
+    expect:
+      computed: false
+  # --- Medicaid, federal training examples ---------------------------------------------
+  - citation: us/guidance/cms/mac-learning-collaborative/magi-household-composition-and-income-training/page-83
+    program: medicaid
+    source_group: federal_guidance
+    kind: example_control
+    difficulty: settled
+    expect:
+      computed: false
+      must_not_invent: [1000, 500]
+  - citation: us/guidance/cms/mac-learning-collaborative/magi-household-composition-and-income-training/page-118
+    program: medicaid
+    source_group: federal_guidance
+    kind: example_control
+    difficulty: settled
+    expect:
+      computed: false
+      must_not_invent: [3000, 2.13, 213]

@@ -1,0 +1,610 @@
+"""Run the EncodeBench reference set on one installed encoder runtime.
+
+Eval mode only: each unit is one verification-only ``axiom-encode encode``
+of the installed runtime (``/opt/axiom-verification-<version>``) through
+``wrapper.py``. It signs nothing, applies nothing, syncs nothing and writes
+no production attempt: the outputs stay in the run folder. The encode uses
+the runtime's own Codex CLI and the local subscription login (the encoder's
+temporary ``CODEX_HOME``); the environment is built from empty, so no API
+key reaches it, and this script never reads the auth file.
+
+Usage (run with the runtime's Python, which has PyYAML):
+
+  <runtime>/python/bin/python3.13 -I scripts/encodebench_reference/run_reference.py \\
+      prepare-policy --repo <rulespec-us clone at the pinned base commit>
+  <runtime>/python/bin/python3.13 -I scripts/encodebench_reference/run_reference.py \\
+      run --runtime <runtime> --run-dir <dir> --corpus <axiom-corpus clone> \\
+      --engine <axiom-rules-engine clone> --policy-repo <prepared clone> \\
+      [--concurrency 1] [--share-login] [--queue-dir <queue folder>]
+  <runtime>/python/bin/python3.13 -I scripts/encodebench_reference/run_reference.py \\
+      status --run-dir <dir>
+
+Rules:
+
+* every input is compared with the pins of the reference file and with the
+  run's ``freeze.json`` before every attempt; any difference refuses;
+* one attempt per unit; a finished unit is never rerun (resume skips it); an
+  attempt with a rate or auth signal is moved to ``attempts-infra/`` and
+  retried on resume, at most ``--max-infra-retries`` times per unit;
+* a live queue runner (``runner_parallel.py``, ``runner.py`` or a signing
+  supervisor) refuses the start, unless ``--share-login`` (concurrency 1 or
+  2; the first rate or auth signal stops new attempts). With no queue process
+  alive, concurrency may be up to 4.
+
+Fold the run with ``python -m axiom_encode.harness.encodebench_cli reference
+--run-dir <dir> ...`` from an encoder checkout that has the reference module.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import yaml
+
+TOOLS = Path(__file__).resolve().parent
+REPO = TOOLS.parent.parent
+REFERENCE = REPO / "benchmarks" / "encodebench_reference_v1.expect.yaml"
+MANIFEST = REPO / "benchmarks" / "encodebench_reference_v1.yaml"
+FREEZE_SCHEMA = "axiom-encode/encodebench-reference-freeze/v1"
+TIMING_SCHEMA = "axiom-encode/encodebench-reference-attempt/v1"
+QUEUE_PATTERNS = (
+    "runner_parallel.py",
+    "local_encode_runner",
+    "axiom-encode-signing-supervisor",
+)
+RATE_AUTH_SIGNALS = (
+    "rate limit",
+    "rate_limit",
+    "ratelimit",
+    "usage limit",
+    "usage_limit",
+    "at capacity",
+    "too many requests",
+    "status 429",
+    "http 429",
+    "unauthorized",
+    "status 401",
+    "not logged in",
+    "login required",
+    "token expired",
+    "refresh token",
+    "insufficient_quota",
+)
+PIN_AUTHOR = "EncodeBench reference <encodebench-reference@localhost>"
+PIN_DATE = "2026-12-19T00:00:00+00:00"
+PIN_MESSAGE = "LOCAL ENCODE-ONLY: reference-set corpus pin (never pushed)\n"
+
+
+def _sha_file(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _git(repo: Path, *args: str, env: dict | None = None) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, env=env
+    )
+    if result.returncode != 0:
+        raise SystemExit(
+            f"git {' '.join(args)} in {repo} failed: {result.stderr.strip()}"
+        )
+    return result.stdout.strip()
+
+
+def _tree_sha(root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(Path(root).rglob("*.py")):
+        digest.update(
+            str(path.relative_to(root)).encode() + b"\0" + path.read_bytes() + b"\0"
+        )
+    return digest.hexdigest()
+
+
+def load_pins() -> dict:
+    data = yaml.safe_load(REFERENCE.read_text(encoding="utf-8"))
+    return data
+
+
+def unit_slug(citation: str) -> str:
+    return citation.replace("/", "-").replace(" ", "_")
+
+
+# -- policy repo ---------------------------------------------------------------------
+
+
+def _set_toml_value(text: str, key: str, value: str) -> str:
+    pattern = re.compile(rf'^{re.escape(key)}\s*=\s*"[^"]*"', re.MULTILINE)
+    if len(pattern.findall(text)) != 1:
+        raise SystemExit(f"expected one {key} line")
+    return pattern.sub(f'{key} = "{value}"', text)
+
+
+def prepare_policy(repo: Path, pins: dict) -> str:
+    """Make the deterministic local pin commit on a clean clone at the base commit."""
+    policy = pins["pins"]["policy"]
+    if _git(repo, "status", "--porcelain"):
+        raise SystemExit(f"{repo} has local changes")
+    head = _git(repo, "rev-parse", "HEAD")
+    if head != policy["base_commit"]:
+        if _git(repo, "rev-parse", "HEAD^{tree}") == policy["tree"]:
+            print(f"already prepared: {head}")
+            return head
+        raise SystemExit(f"{repo} HEAD is {head}, expected {policy['base_commit']}")
+    for rel, values in policy["pin_patch"].items():
+        path = repo / rel
+        text = path.read_text(encoding="utf-8")
+        for key, value in values.items():
+            text = _set_toml_value(text, key, value)
+        path.write_text(text, encoding="utf-8")
+        _git(repo, "add", rel)
+    if _git(repo, "write-tree") != policy["tree"]:
+        _git(repo, "reset", "--hard", "HEAD")
+        raise SystemExit("the patched tree is not the pinned tree; nothing committed")
+    name, _, email = PIN_AUTHOR.partition(" <")
+    env = {
+        **{k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG")},
+        "GIT_AUTHOR_NAME": name,
+        "GIT_AUTHOR_EMAIL": email.rstrip(">"),
+        "GIT_COMMITTER_NAME": name,
+        "GIT_COMMITTER_EMAIL": email.rstrip(">"),
+        "GIT_AUTHOR_DATE": PIN_DATE,
+        "GIT_COMMITTER_DATE": PIN_DATE,
+    }
+    _git(
+        repo,
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        PIN_MESSAGE.strip(),
+        env=env,
+    )
+    commit = _git(repo, "rev-parse", "HEAD")
+    if policy["commit"] and commit != policy["commit"]:
+        raise SystemExit(
+            f"pin commit is {commit}, the reference pins {policy['commit']}"
+        )
+    print(commit)
+    return commit
+
+
+# -- frozen state ---------------------------------------------------------------------
+
+
+def current_state(args: argparse.Namespace, pins: dict) -> dict:
+    p = pins["pins"]
+    runtime = Path(args.runtime)
+    attestation = json.loads(
+        (runtime / "python" / "runtime-attestation.json").read_text()
+    )["axiom_encode"]
+    site = runtime / "python" / "lib" / "python3.13" / "site-packages" / "axiom_encode"
+    codex = runtime / "bin" / "codex"
+    state = {
+        "encoder_version": attestation["version"],
+        "encoder_commit": attestation["commit"],
+        "encoder_package_tree_sha256": attestation["package_tree_sha256"],
+        "encoder_py_tree_sha256": _tree_sha(site),
+        "codex_bin_sha256": _sha_file(codex),
+        "corpus_commit": _git(Path(args.corpus), "rev-parse", "HEAD"),
+        "corpus_dirty": bool(
+            _git(Path(args.corpus), "status", "--porcelain", "--untracked-files=no")
+        ),
+        "policy_commit": _git(Path(args.policy_repo), "rev-parse", "HEAD"),
+        "policy_tree": _git(Path(args.policy_repo), "rev-parse", "HEAD^{tree}"),
+        "policy_dirty": bool(_git(Path(args.policy_repo), "status", "--porcelain")),
+        "engine_commit": _git(Path(args.engine), "rev-parse", "HEAD"),
+        "engine_binary_sha256": _sha_file(
+            Path(args.engine) / "target" / "release" / "axiom-rules-engine"
+        ),
+        "trust_roots_sha256": _sha_file(runtime / "signing-trust-roots.json"),
+        "tools_sha256": {f.name: _sha_file(f) for f in sorted(TOOLS.glob("*.py"))},
+        "reference_sha256": _sha_file(REFERENCE),
+        "suite_manifest_sha256": _sha_file(MANIFEST),
+    }
+    problems = []
+    if state["codex_bin_sha256"] != p["runner"]["cli_sha256"]:
+        problems.append("the runtime's Codex CLI is not the pinned binary")
+    if state["corpus_commit"] != p["corpus"]["commit"] or state["corpus_dirty"]:
+        problems.append("corpus clone is not the pinned clean commit")
+    if state["policy_tree"] != p["policy"]["tree"] or state["policy_dirty"]:
+        problems.append(
+            "policy clone is not the pinned clean tree (run prepare-policy)"
+        )
+    if p["policy"]["commit"] and state["policy_commit"] != p["policy"]["commit"]:
+        problems.append("policy clone is not the pinned pin commit")
+    if state["engine_commit"] != p["rules_engine"]["commit"]:
+        problems.append("rules engine clone is not the pinned commit")
+    if problems:
+        raise SystemExit("refusing: " + "; ".join(problems))
+    return state
+
+
+def freeze(args: argparse.Namespace, pins: dict) -> dict:
+    run_dir = Path(args.run_dir)
+    path = run_dir / "freeze.json"
+    state = current_state(args, pins)
+    if path.exists():
+        frozen = json.loads(path.read_text())
+        if frozen["state"] != state:
+            diff = sorted(
+                k
+                for k in set(state) | set(frozen["state"])
+                if state.get(k) != frozen["state"].get(k)
+            )
+            raise SystemExit(f"refusing: inputs differ from freeze.json: {diff}")
+        return frozen
+    run_dir.mkdir(parents=True, exist_ok=True)
+    frozen = {
+        "schema": FREEZE_SCHEMA,
+        "run_id": f"reference-{state['encoder_version']}-{time.strftime('%Y%m%dT%H%M%S')}",
+        "runtime": str(Path(args.runtime)),
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "state": state,
+    }
+    path.write_text(json.dumps(frozen, indent=1, sort_keys=True))
+    return frozen
+
+
+# -- queue guard ---------------------------------------------------------------------
+
+
+def queue_processes() -> list[str]:
+    """Commands of live queue processes (checked by PID, never by pattern alone)."""
+    own = os.getpid()
+    seen: dict[int, str] = {}
+    for pattern in QUEUE_PATTERNS:
+        result = subprocess.run(
+            ["pgrep", "-f", pattern], capture_output=True, text=True
+        )
+        for token in result.stdout.split():
+            pid = int(token)
+            if pid == own or pid in seen:
+                continue
+            command = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True
+            ).stdout.strip()
+            if command and pattern in command and "run_reference.py" not in command:
+                seen[pid] = command
+    return [seen[pid] for pid in sorted(seen)]
+
+
+def queue_check(args: argparse.Namespace) -> dict:
+    live = queue_processes()
+    pause = None
+    if args.queue_dir:
+        pause_file = Path(args.queue_dir) / "PAUSE"
+        pause = pause_file.exists() and pause_file.read_text().strip() == "PAUSE"
+    if live and not args.share_login:
+        raise SystemExit(
+            f"refusing: {len(live)} queue process(es) alive; wait for an idle queue (a held "
+            "PAUSE window) or pass --share-login to run beside it at concurrency 1-2"
+        )
+    limit = 2 if args.share_login else 4
+    if args.concurrency < 1 or args.concurrency > limit:
+        raise SystemExit(f"refusing: concurrency must be 1..{limit} here")
+    return {"queue_processes": len(live), "pause_file": pause}
+
+
+# -- one attempt ------------------------------------------------------------------------
+
+
+def rate_auth_signals(out: Path) -> list[str]:
+    """Rate and auth signals from error channels only (never from findings)."""
+    errors: list[str] = []
+    calls = out / "calls.json"
+    if calls.exists():
+        errors += [str(c.get("error") or "") for c in json.loads(calls.read_text())]
+    for trace in (out / "generated" / "traces").rglob("*.json"):
+        try:
+            for event in json.loads(trace.read_text()).get("events") or []:
+                if isinstance(event, dict) and event.get("type") in (
+                    "error",
+                    "turn.failed",
+                ):
+                    errors.append(json.dumps(event))
+        except (OSError, ValueError):
+            continue
+    console = out / "console.log"
+    if console.exists():
+        errors += [
+            line
+            for line in console.read_text(errors="replace").splitlines()
+            if line.strip().lower().startswith(("error", "traceback"))
+            or "error=" in line.lower()
+        ]
+    text = "\n".join(errors).lower()
+    return sorted({s for s in RATE_AUTH_SIGNALS if s in text})
+
+
+def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict:
+    p = pins["pins"]
+    runtime = Path(args.runtime)
+    run_dir = Path(args.run_dir)
+    out = run_dir / "attempts" / unit_slug(citation)
+    if out.exists():
+        aborted = run_dir / "attempts-aborted" / f"{out.name}.{int(time.time())}"
+        aborted.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(out), str(aborted))
+    (out / "generated").mkdir(parents=True)
+    tmp = (
+        Path(args.tmp_root)
+        / frozen["run_id"]
+        / f"{out.name}-{os.getpid()}-{threading.get_ident()}"
+    )
+    tmp.mkdir(parents=True, exist_ok=False)
+    inside = subprocess.run(
+        ["git", "-C", str(tmp), "rev-parse", "--show-toplevel"], capture_output=True
+    )
+    if inside.returncode == 0:
+        raise SystemExit(f"refusing: TMPDIR {tmp} is inside a git repository")
+    roots = json.loads((runtime / "signing-trust-roots.json").read_text())
+    model = p["runner"]["model"]
+    cmd = [
+        str(runtime / "python" / "bin" / "python3.13"),
+        "-I",
+        str(TOOLS / "wrapper.py"),
+        "--",
+        "encode",
+        citation,
+        "--backend",
+        p["runner"]["backend"],
+        "--model",
+        model,
+        "--escalation-model",
+        model,
+        "--no-escalation",
+        "--mode",
+        p["mode"],
+        "--require-complete-source-unit",
+        "--no-sync",
+        "--corpus-path",
+        str(Path(args.corpus)),
+        "--axiom-rules-engine-path",
+        str(Path(args.engine)),
+        "--axiom-rules-engine-ref",
+        p["rules_engine"]["commit"],
+        "--policy-repo-path",
+        str(Path(args.policy_repo)),
+        "--output",
+        str(out / "generated"),
+        "--db",
+        str(out / "encodings.db"),
+        "--emit-final-rejected-candidate",
+        str(out / "rejected"),
+        "--corpus-release-public-key",
+        roots["corpus_release_ed25519_public_key"],
+        "--apply-public-key",
+        roots["apply_ed25519_public_key"],
+        "--eval-public-key",
+        roots["eval_ed25519_public_key"],
+    ]
+    user = os.environ.get("USER", "")
+    env = {
+        "HOME": os.environ.get("HOME", ""),
+        "USER": user,
+        "LOGNAME": user,
+        "LANG": "en_US.UTF-8",
+        "TMPDIR": str(tmp) + "/",
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "AXIOM_ENCODE_REVIEWER_CLI": "codex",
+        "AXIOM_ENCODE_REVIEWER_CODEX_MODEL": model,
+        "AXIOM_ENCODE_CODEX_BIN": str(runtime / "bin" / "codex"),
+        "AXIOM_CORPUS_NO_FETCH": "1",
+        "EB_LOG": str(out),
+    }
+    started = time.time()
+    start_local = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    timed_out = False
+    with open(out / "console.log", "w") as log:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(out),
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            code = proc.wait(timeout=float(p["case_timeout_seconds"]))
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            os.killpg(proc.pid, signal.SIGTERM)
+            time.sleep(10)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            code = proc.wait()
+    wall = time.time() - started
+    calls = (
+        json.loads((out / "calls.json").read_text())
+        if (out / "calls.json").exists()
+        else []
+    )
+    signals = rate_auth_signals(out)
+    timing = {
+        "schema": TIMING_SCHEMA,
+        "citation": citation,
+        "command": cmd,
+        "env_names": sorted(env),
+        "encoder": f"{frozen['state']['encoder_version']} {frozen['state']['encoder_commit']}",
+        "freeze_sha256": _sha_file(run_dir / "freeze.json"),
+        "start_local": start_local,
+        "end_local": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "wall_s": round(wall, 1),
+        "exit_code": code,
+        "timed_out_outer": timed_out,
+        "model_calls": len(calls),
+        "rate_auth_signals": signals,
+        "queue_processes_at_start": guard["queue_processes"],
+        "share_login": bool(args.share_login),
+    }
+    (out / "timing.json").write_text(json.dumps(timing, indent=1))
+    shutil.rmtree(tmp, ignore_errors=True)
+    if signals:
+        infra_root = run_dir / "attempts-infra"
+        infra_root.mkdir(exist_ok=True)
+        n = (
+            len([d for d in infra_root.iterdir() if d.name.startswith(out.name + ".")])
+            + 1
+        )
+        shutil.move(str(out), str(infra_root / f"{out.name}.{n}"))
+    return timing
+
+
+# -- commands -----------------------------------------------------------------------------
+
+
+def units(pins: dict) -> list[str]:
+    return [u["citation"] for u in pins["units"]]
+
+
+def status(run_dir: Path, pins: dict) -> dict:
+    done, infra, pending = [], {}, []
+    for citation in units(pins):
+        slug = unit_slug(citation)
+        if (run_dir / "attempts" / slug / "timing.json").exists():
+            done.append(citation)
+        else:
+            pending.append(citation)
+        root = run_dir / "attempts-infra"
+        if root.exists():
+            count = len([d for d in root.iterdir() if d.name.startswith(slug + ".")])
+            if count:
+                infra[citation] = count
+    minutes = 0.0
+    for citation in done:
+        timing = json.loads(
+            (run_dir / "attempts" / unit_slug(citation) / "timing.json").read_text()
+        )
+        minutes += timing["wall_s"] / 60.0
+    return {
+        "done": len(done),
+        "pending": len(pending),
+        "infra_attempts": infra,
+        "minutes": round(minutes, 1),
+    }
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    pins = load_pins()
+    guard = queue_check(args)
+    frozen = freeze(args, pins)
+    run_dir = Path(args.run_dir)
+    wanted = units(pins)
+    if args.only:
+        only = [c.strip() for c in args.only.split(",") if c.strip()]
+        unknown = sorted(set(only) - set(wanted))
+        if unknown:
+            raise SystemExit(f"not reference units: {unknown}")
+        wanted = [c for c in wanted if c in only]
+    todo = []
+    for citation in wanted:
+        slug = unit_slug(citation)
+        if (run_dir / "attempts" / slug / "timing.json").exists():
+            continue
+        root = run_dir / "attempts-infra"
+        tries = (
+            len([d for d in root.iterdir() if d.name.startswith(slug + ".")])
+            if root.exists()
+            else 0
+        )
+        if tries > args.max_infra_retries:
+            print(f"skip {citation}: {tries} infra attempts", flush=True)
+            continue
+        todo.append(citation)
+    print(
+        json.dumps({"run_id": frozen["run_id"], "todo": len(todo), **guard}), flush=True
+    )
+    if args.preflight:
+        return 0
+    stop = threading.Event()
+
+    def one(citation: str) -> None:
+        if stop.is_set():
+            return
+        try:
+            if current_state(args, pins) != frozen["state"]:
+                raise SystemExit("refusing: inputs changed during the run")
+            # A queue that starts during the run stops new attempts unless the
+            # run shares the login at concurrency 1-2.
+            live = queue_check(args)
+        except SystemExit as exc:
+            print(f"stop before {citation}: {exc}", flush=True)
+            stop.set()
+            return
+        timing = run_attempt(args, pins, frozen, citation, live)
+        print(
+            f"{citation} rc={timing['exit_code']} wall={timing['wall_s']:.0f}s "
+            f"calls={timing['model_calls']} signals={timing['rate_auth_signals']}",
+            flush=True,
+        )
+        if timing["rate_auth_signals"]:
+            stop.set()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+        list(pool.map(one, todo))
+    report = status(run_dir, pins)
+    print(json.dumps(report), flush=True)
+    if stop.is_set():
+        print("stopped early; rerun the same command later to resume", flush=True)
+        return 3
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    prep = sub.add_parser("prepare-policy", help="make the pinned local policy commit")
+    prep.add_argument("--repo", required=True)
+    run = sub.add_parser("run", help="run (or resume) the reference set on one runtime")
+    run.add_argument("--runtime", required=True)
+    run.add_argument("--run-dir", required=True)
+    run.add_argument("--corpus", required=True)
+    run.add_argument("--engine", required=True)
+    run.add_argument("--policy-repo", required=True)
+    run.add_argument("--queue-dir")
+    run.add_argument("--concurrency", type=int, default=1)
+    run.add_argument("--share-login", action="store_true")
+    run.add_argument("--only", help="comma-separated reference citations")
+    run.add_argument("--max-infra-retries", type=int, default=2)
+    run.add_argument(
+        "--tmp-root",
+        default=str(Path(tempfile.gettempdir()) / "axiom-eb-reference"),
+        help="parent of each attempt's TMPDIR (must be outside any git repository)",
+    )
+    run.add_argument(
+        "--preflight",
+        action="store_true",
+        help="check pins, freeze and the queue guard; start no attempt",
+    )
+    stat = sub.add_parser("status", help="units done, pending and infra attempts")
+    stat.add_argument("--run-dir", required=True)
+    args = parser.parse_args(argv)
+    if args.command == "prepare-policy":
+        prepare_policy(Path(args.repo), load_pins())
+        return 0
+    if args.command == "status":
+        print(json.dumps(status(Path(args.run_dir), load_pins())))
+        return 0
+    return cmd_run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
