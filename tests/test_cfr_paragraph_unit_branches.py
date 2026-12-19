@@ -76,6 +76,14 @@ GLUED = (
         (GLUED, ROMAN_LEAF, ("a",), "(A) The allotment is determined"),
         (GLUED, ROMAN_LEAF, ("a", "2"), "(2) Do not round."),
         (
+            INLINE_ROMAN.replace(
+                "Gain from a business", "Gain from a household\u2019s business"
+            ),
+            LEAF,
+            ("ii",),
+            "(ii) Gain from a household\u2019s business",
+        ),
+        (
             "\n  " + INLINE_ROMAN + "  \n",
             LEAF,
             ("ii",),
@@ -207,6 +215,62 @@ def test_branch_own_text(source, citation_path, path, expected):
             ),
             LEAF,
             ("iii",),
+        ),
+        (
+            "a measurement mark inside a straight single quotation",
+            "(1) Notices: (i) Wages.\n\n(ii) The State agency shall post: 'Boards of "
+            "5\u2019 width are counted.\n\n(iii) Amounts under § 999.11(a) are excluded.'\n",
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a measurement mark inside a low-9 single quotation",
+            "(1) Notices: (i) Wages.\n\n(ii) The State agency shall post: \u201aBoards of "
+            "5\u2019 width are counted.\n\n(iii) Amounts under § 999.11(a) are excluded.\u2019\n",
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a measurement mark inside a closing curly single quotation",
+            "(1) Notices: (i) Wages.\n\n(ii) The State agency shall post: \u2019Boards of "
+            "5\u2019 width are counted.\n\n(iii) Amounts under § 999.11(a) are excluded.\u2019\n",
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a nested single quotation",
+            "(1) Notices: (i) Wages.\n\n(ii) The statement is: 'The term 'eligible' "
+            "includes you.\n\n(iii) You may appeal under § 999.11(a).'\n",
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a colon block at the end of the body",
+            "(1) Income: (i) Wages.\n\n(ii) Tips.\n\n"
+            "(iii) The amounts under § 999.11(a), as follows:\n",
+            LEAF,
+            ("iii",),
+        ),
+        (
+            "a colon block followed by a later label",
+            "(1) Income: (i) The amount stated in:\n\n"
+            "(ii) above, plus the amounts under § 999.11(a).\n",
+            LEAF,
+            ("ii",),
+        ),
+        (
+            "a run-in that starts at the third child after a colon",
+            "(a) Requirements: (3)(i)(A) Upper paragraph.\n\n"
+            "(1) First italic paragraph under § 999.11(a).\n\n(2) Second.\n",
+            "us/regulation/7/999/1/a",
+            ("1",),
+        ),
+        (
+            "a run-in that starts at the third child after a dash",
+            "(a) Requirements\u2014(3)(i)(A) Upper paragraph.\n\n"
+            "(1) First italic paragraph under § 999.11(a).\n\n(2) Second.\n",
+            "us/regulation/7/999/1/a",
+            ("1",),
         ),
         (
             "a table row",

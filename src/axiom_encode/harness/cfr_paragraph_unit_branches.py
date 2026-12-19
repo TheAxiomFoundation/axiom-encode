@@ -23,11 +23,15 @@ anything that the slicer reads loosely:
 
 * a body that only a reading with a printed defect (an omitted or absent
   paragraph) reads;
-* a designation after sentence punctuation in running text that is not a
+* a designation in running text after ``.``, ``:``, ``;``, ``?`` or ``!``
+  and a space, or after a dash, that is not a
   first label ``(1)``, ``(i)`` or ``(A)`` (a run-in that starts at a later
   child, an inline sibling, or a cross-reference that cannot be told apart);
-* a quotation mark, or a table cell delimiter ``|``;
-* a block that ends in a colon and is not followed by its own first child;
+* a quotation mark of any of the slicer's quotation families outside a word
+  (a mark between two letters or digits is an apostrophe), or a table cell
+  delimiter ``|``;
+* a block that ends in a colon and is not followed by a block that starts
+  with a first label ``(1)``, ``(i)`` or ``(A)`` (or is the last block);
 * a parenthetical word glued to a designation (``Reports (annual)(1)``);
 * a line break other than a newline (``\\r``, a form feed, ``\\u2028``...).
 
@@ -45,6 +49,7 @@ import functools
 import re
 
 from axiom_encode.cfr_block_outline import (
+    _QUOTE_FAMILY,
     CfrBlockSliceRefusal,
     cfr_block_outline,
     slice_cfr_block_path,
@@ -57,7 +62,9 @@ _CFR_PARAGRAPH_UNIT = re.compile(
 _MAX_RUN = 60
 # Every line boundary of `str.splitlines` except the newline.
 _OTHER_LINE_BREAKS = frozenset("\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
-_QUOTATION_OR_TABLE = frozenset('"\u201c\u201d\u201e\u2018\u00ab\u00bb|')
+# A table cell delimiter. The slicer marks table rows suspect itself; this
+# guard is defense in depth.
+_TABLE_CELL = "|"
 # A parenthetical that is not a designation, glued to the next designation.
 _GLUED_PARENTHETICAL = re.compile(
     r"\((?![a-z]{1,2}\)|[A-Z]{1,2}\)|\d{1,3}\)|[ivxl]+\)|[IVXL]+\))[^()\n]*\)\("
@@ -65,7 +72,8 @@ _GLUED_PARENTHETICAL = re.compile(
 _LEADING_LABEL = re.compile(r"\((?P<label>[A-Za-z0-9]+)\)")
 _FIRST_LABELS = frozenset({"1", "i", "A"})
 _INLINE_DESIGNATION = re.compile(
-    r"[.:;\u2014][^\S\n]+\((?P<label>[a-z]{1,2}|[A-Z]{1,2}|\d{1,3}|[ivxl]+)\)"
+    r"(?:[.:;?!][^\S\n]+|[\u2013\u2014][^\S\n]*)"
+    r"\((?P<label>[a-z]{1,2}|[A-Z]{1,2}|\d{1,3}|[ivxl]+)\)"
 )
 _ROMAN_NUMERALS = (
     (50, "l"),
@@ -151,12 +159,29 @@ def _slice(text: str, path: tuple[str, ...]) -> str:
         return ""
 
 
+def _quotation_mark_outside_a_word(body: str) -> bool:
+    """Whether a mark of the slicer's quotation families stands outside a word.
+
+    A mark between two letters or digits is an apostrophe (``don’t``); every
+    other mark may open or close a quotation, or be a measurement mark.
+    """
+
+    for index, character in enumerate(body):
+        if character not in _QUOTE_FAMILY:
+            continue
+        before = body[index - 1] if index else " "
+        after = body[index + 1] if index + 1 < len(body) else " "
+        if not (before.isalnum() and after.isalnum()):
+            return True
+    return False
+
+
 def _plain_body(body: str) -> bool:
     """Whether ``body`` has none of the shapes the slicer can misread."""
 
     if any(character in _OTHER_LINE_BREAKS for character in body):
         return False
-    if any(character in _QUOTATION_OR_TABLE for character in body):
+    if _TABLE_CELL in body or _quotation_mark_outside_a_word(body):
         return False
     if _GLUED_PARENTHETICAL.search(body):
         return False

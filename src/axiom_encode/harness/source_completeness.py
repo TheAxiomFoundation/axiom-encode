@@ -12289,10 +12289,11 @@ def _cfr_paragraph_unit_fallback_text(
 ) -> str:
     """Return the slicer's own text of ``path`` in a CFR paragraph unit, else ``""``.
 
-    Called only when the source reader holds no branch at ``path``. When the
-    two readers disagree on one marker (the source reader holds a branch that
-    starts where this text starts, under another path), or the text occurs
-    more than once in the source, the fallback reads nothing.
+    Called only when the source reader holds no branch at ``path``. When a
+    source-reader branch starts where this text starts (the same marker under
+    another path), or the text occurs more than once in the source, the
+    fallback reads nothing. A source-reader branch that only spans this text
+    does not block it.
     """
 
     text = cfr_paragraph_unit_branch_text(source_text, corpus_citation_path, path)
