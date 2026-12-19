@@ -6,33 +6,88 @@ message that names the cause.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from pathlib import Path
 
 import pytest
 import yaml
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from axiom_encode import cli
 from axiom_encode import program_assemble as pa
+from tests.eval_evidence_fixtures import (
+    TEST_APPLY_PRIVATE_KEY_B64,
+    TEST_APPLY_PUBLIC_KEY_B64,
+)
+from tests.signing_broker_fixtures import SigningBrokerFixture
 from tests.test_program_assemble import _assemble, _rule, _slot_map, _tree, _write
 
 PROGRAM_FILE = "programs/us-xx/snap/fy-2026.yaml"
+KEY = ("--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64)
+SLOT_MAP_FILE = "programs/us-xx/snap/fy-2026.slot-map.yaml"
+#: sha256 of the fixture's generated file (slot map digest masked) under
+#: GENERATOR_VERSION 1.
+GOLDEN_V1 = "436aa41246e1f432351dd648918117b1242f0755bf4b4162ff3600980db4934f"
+BROKER = SigningBrokerFixture(
+    apply_private_key=TEST_APPLY_PRIVATE_KEY_B64,
+    apply_public_key=TEST_APPLY_PUBLIC_KEY_B64,
+)
 
 
-def _sign(root: Path, skip: tuple[str, ...] = ()) -> None:
-    """Write one encoding manifest listing every module file's sha256."""
+def _other_broker() -> SigningBrokerFixture:
+    private = Ed25519PrivateKey.generate()
+    raw = private.private_bytes(
+        serialization.Encoding.Raw,
+        serialization.PrivateFormat.Raw,
+        serialization.NoEncryption(),
+    )
+    public = private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    return SigningBrokerFixture(
+        apply_private_key=base64.b64encode(raw).decode(),
+        apply_public_key=base64.b64encode(public).decode(),
+    )
+
+
+def _manifest(root: Path, applied, **extra) -> dict:
+    payload = {
+        "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+        "tool": "axiom-encode promote-reviewed-candidate",
+        "applied_files": applied,
+        **extra,
+    }
+    return payload
+
+
+def _sign(
+    root: Path,
+    skip: tuple[str, ...] = (),
+    *,
+    name: str = "all.json",
+    broker=BROKER,
+    **extra,
+) -> dict:
+    """Write one signed v5 root manifest listing every module file's sha256."""
 
     applied = []
     for path in sorted(root.glob("us*/**/*.yaml")):
         rel = path.relative_to(root).as_posix()
-        if rel in skip:
+        if rel in skip or rel.endswith(".test.yaml"):
             continue
         applied.append(
             {"path": rel, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         )
-    manifest = root / ".axiom" / "encoding-manifests" / "all.json"
+    payload = _manifest(root, applied, **extra)
+    if broker is not None:
+        cli._sign_applied_encoding_manifest(payload, broker)
+    manifest = root / ".axiom" / "encoding-manifests" / name
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps({"applied_files": applied}))
+    manifest.write_text(json.dumps(payload))
+    return payload
 
 
 def _commit_generated(root: Path, slots: Path) -> bytes:
@@ -41,12 +96,10 @@ def _commit_generated(root: Path, slots: Path) -> bytes:
     return text
 
 
-def _check(root: Path, slots: Path) -> list[str]:
-    loaded = pa.load_slot_map(slots)
-    prefixes = sorted({*loaded.pool, *loaded.roots, *loaded.report_unread})
-    modules = pa.index_modules(root, prefixes)
-    assembly = pa.assemble(loaded, modules)
-    return pa.check_generated(loaded, modules, assembly, root / loaded.program_file)
+def _check(root: Path, slots: Path, key: str | None = TEST_APPLY_PUBLIC_KEY_B64):
+    verifier = pa._apply_verifier(key) if key is not None else None
+    failures, _ = pa.check_one(root, slots, verifier)
+    return failures
 
 
 @pytest.fixture
@@ -127,7 +180,8 @@ def test_an_input_module_edited_after_signing_fails(passing) -> None:
     root, slots = passing
     path = root / "us/regulations/7-cfr/999/1.yaml"
     path.write_text(path.read_text() + "# edited\n")
-    _only(_check(root, slots), "us:regulations/7-cfr/999/1 (")
+    failure = _only(_check(root, slots), "is not signed")
+    assert "us:regulations/7-cfr/999/1 (" in failure
 
 
 def test_an_input_module_that_is_not_rulespec_fails(passing) -> None:
@@ -143,7 +197,7 @@ def test_an_input_module_that_is_not_rulespec_fails(passing) -> None:
 def test_an_input_module_that_is_not_yaml_fails_the_cli(passing, tmp_path) -> None:
     root, slots = passing
     (root / "us-xx/policies/agency/manual/eligibility.yaml").write_text("rules: [\n")
-    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check"]
+    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check", *KEY]
     out = tmp_path / "check.json"
     assert pa.run_programs([*argv, "--json", str(out)]) == 1
     payload = json.loads(out.read_text())
@@ -242,7 +296,7 @@ def test_a_missing_committed_file_fails(passing) -> None:
 def test_cli_check_passes_and_never_writes(passing, tmp_path: Path, capsys) -> None:
     root, slots = passing
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check"]
+    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check", *KEY]
     assert pa.run_programs(argv) == 0
     assert "--check: pass" in capsys.readouterr().out
     assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
@@ -254,7 +308,7 @@ def test_cli_check_fails_closed_on_a_difference(passing, capsys) -> None:
     root, slots = passing
     path = root / PROGRAM_FILE
     path.write_bytes(path.read_bytes().replace(b"program_benefit", b"other", 1))
-    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check"]
+    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check", *KEY]
     assert pa.run_programs(argv) == 1
     assert "FAIL" in capsys.readouterr().err
 
@@ -263,16 +317,205 @@ def test_a_federal_manifest_of_the_earlier_layout_signs(passing) -> None:
     root, slots = passing
     federal = "us/regulations/7-cfr/999/1.yaml"
     _sign(root, skip=(federal,))
+    digest = hashlib.sha256((root / federal).read_bytes()).hexdigest()
+    payload = _manifest(
+        root, [{"path": "regulations/7-cfr/999/1.yaml", "sha256": digest}]
+    )
+    cli._sign_applied_encoding_manifest(payload, BROKER)
     legacy = root / ".axiom" / "encoding-manifests" / "regulations" / "999.json"
     legacy.parent.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256((root / federal).read_bytes()).hexdigest()
-    legacy.write_text(
-        json.dumps(
-            {
-                "applied_files": [
-                    {"path": "regulations/7-cfr/999/1.yaml", "sha256": digest}
-                ]
-            }
-        )
-    )
+    legacy.write_text(json.dumps(payload))
     assert _check(root, slots) == []
+
+
+def _weak_reason(root: Path, slots: Path, **sign) -> str:
+    _sign(root, skip=("us-xx/policies/agency/manual/eligibility.yaml",))
+    rel = "us-xx/policies/agency/manual/eligibility.yaml"
+    digest = hashlib.sha256((root / rel).read_bytes()).hexdigest()
+    broker = sign.pop("broker", BROKER)
+    payload = _manifest(root, [{"path": rel, "sha256": digest}], **sign)
+    if broker is not None:
+        cli._sign_applied_encoding_manifest(payload, broker)
+    (root / ".axiom" / "encoding-manifests" / "weak.json").write_text(
+        json.dumps(payload)
+    )
+    return _only(_check(root, slots), "eligibility.yaml) is not signed")
+
+
+def test_an_unsigned_manifest_does_not_sign(passing) -> None:
+    root, slots = passing
+    assert "no ed25519 signature" in _weak_reason(root, slots, broker=None)
+
+
+def test_a_manifest_signed_by_another_key_does_not_sign(passing) -> None:
+    root, slots = passing
+    reason = _weak_reason(root, slots, broker=_other_broker())
+    assert "unknown encoder apply manifest signing key" in reason
+
+
+def test_a_manifest_with_a_bad_signature_does_not_sign(passing) -> None:
+    root, slots = passing
+    rel = "us-xx/policies/agency/manual/eligibility.yaml"
+    _sign(root, skip=(rel,))
+    digest = hashlib.sha256((root / rel).read_bytes()).hexdigest()
+    payload = _manifest(root, [{"path": "x.yaml", "sha256": "0" * 64}])
+    cli._sign_applied_encoding_manifest(payload, BROKER)
+    payload["applied_files"] = [{"path": rel, "sha256": digest}]  # after signing
+    (root / ".axiom" / "encoding-manifests" / "forged.json").write_text(
+        json.dumps(payload)
+    )
+    failure = _only(_check(root, slots), "eligibility.yaml) is not signed")
+    assert "invalid encoder apply manifest signature" in failure
+
+
+def test_a_manual_exception_manifest_does_not_sign(passing) -> None:
+    root, slots = passing
+    reason = _weak_reason(root, slots, manual_exception="hand edit")
+    assert "manual_exception" in reason
+
+
+def test_an_earlier_schema_manifest_does_not_sign(passing) -> None:
+    root, slots = passing
+    reason = _weak_reason(
+        root, slots, broker=None, schema_version="axiom-encode/applied-rulespec/v1"
+    )
+    assert "applied-rulespec/v1" in reason
+
+
+def test_a_jurisdiction_local_manifest_does_not_sign(passing) -> None:
+    root, slots = passing
+    rel = "us-xx/policies/agency/manual/eligibility.yaml"
+    _sign(root, skip=(rel,))
+    digest = hashlib.sha256((root / rel).read_bytes()).hexdigest()
+    payload = _manifest(root, [{"path": rel.removeprefix("us-xx/"), "sha256": digest}])
+    cli._sign_applied_encoding_manifest(payload, BROKER)
+    local = root / "us-xx" / ".axiom" / "encoding-manifests" / "local.json"
+    local.parent.mkdir(parents=True)
+    local.write_text(json.dumps(payload))
+    failure = _only(_check(root, slots), "eligibility.yaml) is not signed")
+    assert "no root encoding manifest" in failure
+
+
+def test_without_a_trust_root_nothing_is_signed(passing) -> None:
+    root, slots = passing
+    failures = _check(root, slots, key=None)
+    _only(failures, "no apply-manifest trust root")
+    _only(failures, "is not signed")
+
+
+def test_a_module_found_only_by_name_must_be_signed(passing) -> None:
+    root, slots = passing
+    # allowance.yaml fills its slot by name, with no slot-map entry.
+    _sign(root, skip=("us-xx/policies/agency/manual/allowance.yaml",))
+    _only(_check(root, slots), "manual/allowance (")
+
+
+def test_a_manifest_that_does_not_parse_fails(passing) -> None:
+    root, slots = passing
+    (root / ".axiom" / "encoding-manifests" / "list.json").write_text("[1, 2]")
+    (root / ".axiom" / "encoding-manifests" / "broken.json").write_text("{")
+    failures = _check(root, slots)
+    _only(failures, "list.json is not an apply manifest")
+    _only(failures, "broken.json does not parse")
+
+
+@pytest.mark.parametrize(
+    "program_file",
+    [
+        "../decoy.yaml",
+        "/tmp/decoy.yaml",
+        "programs/us-xx/other/fy-2026.yaml",
+        "programs/us-xx/snap/../snap/fy-2026.yaml",
+        "programs/us-xx/snap/fy.json",
+    ],
+)
+def test_program_file_must_be_the_programs_own_path(
+    passing, tmp_path: Path, program_file: str
+) -> None:
+    root, slots = passing
+    data = yaml.safe_load(slots.read_text())
+    data["program_file"] = program_file
+    slots.write_text(yaml.safe_dump(data, sort_keys=False))
+    _only(_check(root, slots), "program_file")
+
+
+def test_malformed_module_shapes_fail_closed(passing) -> None:
+    root, slots = passing
+    path = root / "us-xx/policies/agency/manual/root.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["imports"] = 5
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    _only(_check(root, slots), "inputs do not load")
+    data["imports"] = ["us:regulations/7-cfr/999/1", 7]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    _only(_check(root, slots), "imports must be a list of strings")
+    data["imports"] = ["us:regulations/7-cfr/999/1"]
+    data["rules"][0]["versions"] = 5
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    _only(_check(root, slots), "versions must be a list")
+
+
+def test_the_generated_bytes_are_pinned_to_the_generator_version(passing) -> None:
+    root, slots = passing
+    text = (root / PROGRAM_FILE).read_bytes()
+    # Changing the generated bytes for the same inputs needs a new
+    # GENERATOR_VERSION; update both together.
+    assert pa.GENERATOR_VERSION == 1
+    assert (
+        hashlib.sha256(
+            text.replace(pa.load_slot_map(slots).sha256.encode(), b"<slot-map>")
+        ).hexdigest()
+        == GOLDEN_V1
+    )
+
+
+def _check_all_tree(tmp_path: Path) -> Path:
+    root = tmp_path / "rulespec-us"
+    _tree(root)
+    _sign(root)
+    slots = _slot_map(root / SLOT_MAP_FILE)
+    _commit_generated(root, slots)
+    return root
+
+
+def test_check_all_passes_and_checks_each_slot_map(tmp_path: Path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    assert pa.run_programs(argv) == 0
+    assert "1 checked" in capsys.readouterr().out
+
+
+def test_check_all_fails_on_a_generated_file_without_a_slot_map(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    (root / SLOT_MAP_FILE).unlink()
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    assert "without its slot map" in results[PROGRAM_FILE][0]
+
+
+def test_check_all_fails_when_a_slot_map_names_another_file(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    other = root / "programs/us-xx/snap/fy-2027.slot-map.yaml"
+    other.write_bytes((root / SLOT_MAP_FILE).read_bytes())
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    assert (
+        "it must be 'programs/us-xx/snap/fy-2027.yaml'"
+        in results["programs/us-xx/snap/fy-2027.slot-map.yaml"][0]
+    )
+
+
+def test_check_all_fails_on_a_hand_edit(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    path = root / PROGRAM_FILE
+    path.write_text(path.read_text() + "# reviewed\n")
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    _only(results[SLOT_MAP_FILE], "committed bytes differ")
+
+
+def test_check_command_line_is_strict(passing, tmp_path: Path) -> None:
+    root, slots = passing
+    base = ["assemble", "--root", str(root)]
+    assert pa.run_programs([*base, "--check", *KEY]) == 2
+    assert pa.run_programs([*base, "--check-all", "--slot-map", str(slots)]) == 2
+    assert pa.run_programs([*base, "--check", "--check-all", *KEY]) == 2
+    bad = ["--apply-public-key", "not base64"]
+    assert pa.run_programs([*base, "--slot-map", str(slots), "--check", *bad]) == 2
