@@ -69,7 +69,7 @@ The binding holds no reviewer prose. It travels next to the embedded v2 record:
   `replacement_review` (the record of a new module has no such member, and a
   replacement unit without it is refused).
 
-## 3. Verification (`binding_issues`)
+## 3. Verification (`binding_problems`)
 
 A reader recomputes every value from the bytes it is about to sign and refuses
 on the first difference of any kind. All of these must hold:
@@ -91,26 +91,64 @@ on the first difference of any kind. All of these must hold:
    and the new companion in full at their manifest paths with their signed digests.
 
 A binding that its own builder would refuse is never written (`build_binding`
-checks its result with `binding_issues`).
+checks its result with `binding_problems`).
 
 ## 4. What each piece must do (for parallel builders)
 
-- Writer (`promote-reviewed-candidate --replace`, slice 4): with
-  `--require-review`, build the context, run the generalist review with it,
-  build the binding, refuse unless it binds, and write the record file member
-  `replacement_review` when `--review-record-file` is given. With
-  `--require-review-record`, the PR-body record of the unit must carry a binding
-  that verifies against the same inputs.
-- Hosted workflow (slice 5): put the five members that the writer reads into the
-  trusted runtime attestation key `reviewed_replacement_admission`:
-  `workflow_commit`, `selector`, `record`, `generator` (generator identity and
-  evidence sha256), `behavior_change_record` (the record or `null`). The binding
-  digests `generator` and `behavior_change_record` from there. Then pass `--require-review` and, where the new-module
-  lane does, `--review-record-file` / `--require-review-record` to the
-  `--replace` call unchanged. It must not compute or edit a binding.
-- Receipt and guard readers (slice 6 / activation): unchanged by slice 4. A later
-  slice may add `generalist_review_sha256` of the binding to the receipt; until
-  then the binding is evidence in the manifest and the record file.
+The review is made on the local subscription. The hosted signing runner never
+calls a model; it verifies.
+
+- Local step, before dispatch (`review-record create --replacement-base <base
+  commit> --replacement-admission-file <file>`, built): the admission file holds
+  exactly `generator` and `behavior_change_record`, the same object the dispatch
+  wrapper carries. The command reads the predecessor pair from the base as raw
+  Git blobs, runs `replacement_check` against the materialized base tree, builds
+  the context, and runs the generalist review with it. It writes the candidate
+  review record (published in the pull request body as for new modules) and,
+  for a passed review, the binding to `<record file>.replacement-binding.json`.
+- Dispatcher: the wrapper key `replacement` is an object with `generator`,
+  `behavior_change_record` and `review_binding` (the binding file's content),
+  and the wrapper carries `require_review_record: true`.
+- Hosted workflow (slice 5): the binding is required on the hosted path. The
+  wrapper parser checks `review_binding` for shape only (a non-empty object with
+  `schema` `axiom-encode/replacement-review-binding/v1`). The provisioner always
+  writes all six members of the trusted runtime attestation key
+  `reviewed_replacement_admission`: `workflow_commit`, `selector`, `record`,
+  `generator`, `behavior_change_record`, `replacement_review_binding` (from
+  `review_binding`); its protected reader requires all six, and the provision
+  step checks that the attested binding equals the wrapper's. Pass
+  `--require-review-record` (the document read from the pull request body, as
+  for new modules) to the `--replace` call; never `--require-review`. The
+  workflow must not compute or edit a binding; the writer verifies it.
+- Writer (`promote-reviewed-candidate --replace`, slice 4, built): needs exactly
+  one of `--require-review-record` (hosted) and `--require-review` (a local run
+  that calls the reviewer itself). Its attestation reader admits five members
+  (local use with `--require-review`) or six; `--require-review-record` refuses
+  without the sixth. With the record: the pull request body must
+  hold a passed record of the unit bound to the exact candidate bytes, read at
+  the reviewed head, and the attested binding must verify (`binding_problems`)
+  against the predecessor bytes read from the base, the check report the writer
+  computes, the attested generator and behaviour-change record, and the record's
+  embedded v2 review. A missing, stale or other-bytes record or binding refuses
+  before any signature. The signed manifest carries the binding as the
+  top-level member `replacement_review`.
+- Receipt and guard readers (slice 6 / activation): unchanged by slice 4. The
+  guard does not recompute the binding: it lacks the review record and the
+  check report.
+
+### Trust
+
+The record and the binding are not signed by a reviewer identity. Every
+digest in them can be computed from public bytes, so whoever can edit the
+candidate pull request body and write the dispatch can produce a matching
+pair by hand without a model call. The binding proves consistency (the
+claimed review, context, predecessor and generator fit these exact bytes), not
+that a model produced the review. This is the same limit as the new-module
+review record (docs/reviewed-pr-promotion.md, "Review record"). It closes with
+the enrolled-publisher commit status (`axiom/candidate-review` on the exact
+head, creator enrolled; planned, not on main): the
+status should name the record digest and the binding digest. Until then the
+authority is who can dispatch the signing workflow and approve the admission.
 
 ## 5. Not covered
 

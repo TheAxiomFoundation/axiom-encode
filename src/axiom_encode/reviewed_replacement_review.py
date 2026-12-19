@@ -21,12 +21,12 @@ The lane switches (``REVIEWED_REPLACEMENT_ENABLED`` and
    never cut: the reviewer sees the whole old module or there is no review.
 
 2. **The binding** (``axiom-encode/replacement-review-binding/v1``),
-   :func:`build_binding` and :func:`binding_issues`. It ties one embedded
+   :func:`build_binding` and :func:`binding_problems`. It ties one embedded
    ``axiom-encode/generalist-review/v2`` record (no reviewer prose) to the
    replacement: the old and the new primary and companion digests, the base
    commit, the digest of the ``replacement_check`` report, the digest of the
    behaviour-change record and the digest of the context the reviewer saw.
-   :func:`binding_issues` recomputes every digest from the bytes and the
+   :func:`binding_problems` recomputes every digest from the bytes and the
    report that are about to be signed. It refuses when one differs, when the
    check did not pass or is not a same-path check of these bytes, when the
    review did not pass, or when the review did not read the new primary and
@@ -280,7 +280,7 @@ def build_binding(
 ) -> dict[str, object]:
     """The binding of one replacement review; refuses when it would not bind.
 
-    The returned binding always satisfies :func:`binding_issues` for the same
+    The returned binding always satisfies :func:`binding_problems` for the same
     inputs: a binding that its own verifier refuses is never written.
     """
 
@@ -313,7 +313,7 @@ def build_binding(
         "context_sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
         "generalist_review_sha256": canonical_sha256(review_record),
     }
-    issues = binding_issues(
+    problems = binding_problems(
         binding,
         rulespec_path=rulespec_path,
         base_commit=base_commit,
@@ -326,8 +326,8 @@ def build_binding(
         generator=generator,
         review_record=review_record,
     )
-    if issues:
-        raise ReplacementReviewError("; ".join(issues))
+    if problems:
+        raise ReplacementReviewError("; ".join(problems))
     return binding
 
 
@@ -348,7 +348,7 @@ def _review_read_in_full(
     )
 
 
-def binding_issues(
+def binding_problems(
     binding: object,
     *,
     rulespec_path: str,
@@ -372,53 +372,53 @@ def binding_issues(
 
     if not isinstance(binding, Mapping) or set(binding) != BINDING_FIELDS:
         return ["replacement review binding does not have exactly the v1 fields"]
-    issues: list[str] = []
+    problems: list[str] = []
     if binding["schema"] != BINDING_SCHEMA:
-        issues.append(f"replacement review binding schema is not {BINDING_SCHEMA}")
+        problems.append(f"replacement review binding schema is not {BINDING_SCHEMA}")
     if binding["rulespec_path"] != rulespec_path or not is_rulespec_module_path(
         rulespec_path
     ):
-        issues.append("replacement review binding names another module path")
+        problems.append("replacement review binding names another module path")
     if (
         not isinstance(base_commit, str)
         or _COMMIT.fullmatch(base_commit) is None
         or binding["base_commit"] != base_commit
     ):
-        issues.append("replacement review binding names another base commit")
+        problems.append("replacement review binding names another base commit")
     for side, rulespec, companion in (
         ("old", old_rulespec, old_companion),
         ("new", new_rulespec, new_companion),
     ):
         pair = binding[side]
         if not isinstance(pair, Mapping) or set(pair) != PAIR_FIELDS:
-            issues.append(f"replacement review binding {side} pair is malformed")
+            problems.append(f"replacement review binding {side} pair is malformed")
             continue
         if pair["rulespec_sha256"] != _sha(rulespec):
-            issues.append(f"replacement review binding {side} module digest differs")
+            problems.append(f"replacement review binding {side} module digest differs")
         if pair["companion_sha256"] != _sha(companion):
-            issues.append(f"replacement review binding {side} companion digest differs")
+            problems.append(f"replacement review binding {side} companion digest differs")
     if new_companion is None:
-        issues.append("a replacement candidate has no companion test")
+        problems.append("a replacement candidate has no companion test")
     if _sha(old_rulespec) == _sha(new_rulespec):
-        issues.append("the candidate module is byte-equal to the old module")
+        problems.append("the candidate module is byte-equal to the old module")
 
     try:
         _same_path_report(check_report, rulespec_path)
     except ReplacementReviewError as exc:
-        issues.append(str(exc))
+        problems.append(str(exc))
     else:
         if check_report["old"].get("sha256") != _sha(old_rulespec) or check_report[
             "new"
         ][0].get("sha256") != _sha(new_rulespec):
-            issues.append("replacement check report was made for other bytes")
+            problems.append("replacement check report was made for other bytes")
         if check_report.get("passed") is not True:
-            issues.append("replacement check did not pass")
+            problems.append("replacement check did not pass")
     try:
         check_digest = canonical_sha256(check_report)
     except (TypeError, ValueError):
         check_digest = None
     if binding["replacement_check_sha256"] != check_digest:
-        issues.append(
+        problems.append(
             "replacement review binding names another replacement check report"
         )
     try:
@@ -430,22 +430,22 @@ def binding_issues(
     except (TypeError, ValueError):
         record_digest = "unreadable"
     if binding["behavior_change_record_sha256"] != record_digest:
-        issues.append(
+        problems.append(
             "replacement review binding names another behaviour-change record"
         )
 
     if not isinstance(generator, Mapping) or not generator:
-        issues.append("replacement review has no generator evidence")
+        problems.append("replacement review has no generator evidence")
     else:
         try:
             generator_digest = canonical_sha256(generator)
         except (TypeError, ValueError):
             generator_digest = None
         if binding["generator_sha256"] != generator_digest:
-            issues.append("replacement review binding names another generator")
+            problems.append("replacement review binding names another generator")
 
     if binding["context_schema"] != CONTEXT_SCHEMA:
-        issues.append(f"replacement review context schema is not {CONTEXT_SCHEMA}")
+        problems.append(f"replacement review context schema is not {CONTEXT_SCHEMA}")
     try:
         context = replacement_review_context(
             rulespec_path=rulespec_path,
@@ -454,20 +454,20 @@ def binding_issues(
             check_report=check_report,
         )
     except ReplacementReviewError as exc:
-        issues.append(f"replacement review context cannot be rebuilt: {exc}")
+        problems.append(f"replacement review context cannot be rebuilt: {exc}")
     else:
         if (
             binding["context_sha256"]
             != hashlib.sha256(context.encode("utf-8")).hexdigest()
         ):
-            issues.append("the reviewer saw another replacement context")
+            problems.append("the reviewer saw another replacement context")
 
     if (
         not isinstance(review_record, Mapping)
         or review_record.get("schema") != GENERALIST_REVIEW_SCHEMA
     ):
-        issues.append(f"embedded review is not a {GENERALIST_REVIEW_SCHEMA} record")
-        return issues
+        problems.append(f"embedded review is not a {GENERALIST_REVIEW_SCHEMA} record")
+        return problems
     # The record must list exactly the files that are signed: the new module
     # and its companion, with their byte digests.
     signed_files = [(rulespec_path, _sha(new_rulespec))]
@@ -480,7 +480,7 @@ def binding_issues(
         for problem in generalist_review_record_issues(review_record, signed_files)
     ]
     if record_problems:
-        issues.append(
+        problems.append(
             "embedded review record is not valid: " + "; ".join(record_problems)
         )
     try:
@@ -488,28 +488,28 @@ def binding_issues(
     except (TypeError, ValueError):
         review_digest = None
     if binding["generalist_review_sha256"] != review_digest:
-        issues.append("replacement review binding names another review record")
+        problems.append("replacement review binding names another review record")
     if review_requirement_refusal(review_record) is not None:
-        issues.append(
+        problems.append(
             f"the generalist review did not pass (status {review_record.get('status')})"
         )
     if not _review_read_in_full(review_record, rulespec_path, _sha(new_rulespec)):
-        issues.append("the review did not read the new module in full at its path")
+        problems.append("the review did not read the new module in full at its path")
     if new_companion is not None and not _review_read_in_full(
         review_record, companion_test_manifest_path(rulespec_path), _sha(new_companion)
     ):
-        issues.append(
+        problems.append(
             "the review did not read the new companion test in full at its path"
         )
-    return issues
+    return problems
 
 
 def require_bound_replacement_review(binding: object, **inputs: Any) -> None:
     """Refuse unless ``binding`` admits this replacement review (see
-    :func:`binding_issues`). Nothing is signed after a refusal."""
+    :func:`binding_problems`). Nothing is signed after a refusal."""
 
-    issues = binding_issues(binding, **inputs)
-    if issues:
+    problems = binding_problems(binding, **inputs)
+    if problems:
         raise ReplacementReviewError(
-            "reviewed replacement review does not bind: " + "; ".join(issues)
+            "reviewed replacement review does not bind: " + "; ".join(problems)
         )

@@ -91,7 +91,7 @@ def case(repo, tmp_path):  # noqa: F811 - pytest fixture injection
 def test_a_true_replacement_review_binds_and_is_deterministic(case):
     binding = review.build_binding(**case)
     assert set(binding) == review.BINDING_FIELDS
-    assert review.binding_issues(binding, **case) == []
+    assert review.binding_problems(binding, **case) == []
     assert review.build_binding(**case) == binding
     review.require_bound_replacement_review(binding, **case)
 
@@ -122,14 +122,14 @@ def test_the_context_carries_the_whole_old_module_and_the_difference(case):
 def test_each_bound_input_that_changes_refuses(case, key, value, message):
     binding = review.build_binding(**case)
     changed = {**case, key: value}
-    issues = review.binding_issues(binding, **changed)
+    issues = review.binding_problems(binding, **changed)
     assert any(message in issue for issue in issues), issues
 
 
 def test_a_new_module_that_is_not_the_reviewed_one_refuses(case):
     binding = review.build_binding(**case)
     other = case["new_rulespec"] + b"\n# changed after review\n"
-    issues = review.binding_issues(binding, **{**case, "new_rulespec": other})
+    issues = review.binding_problems(binding, **{**case, "new_rulespec": other})
     assert any("new module digest differs" in issue for issue in issues)
     assert any("report was made for other bytes" in issue for issue in issues)
     assert any("did not read the new module" in issue for issue in issues)
@@ -156,14 +156,14 @@ def test_a_swapped_check_report_refuses(case):
     binding = review.build_binding(**case)
     report = copy.deepcopy(case["check_report"])
     report["not_checked"] = [*report["not_checked"], "something"]
-    issues = review.binding_issues(binding, **{**case, "check_report": report})
+    issues = review.binding_problems(binding, **{**case, "check_report": report})
     assert any("another replacement check report" in issue for issue in issues)
 
 
 @pytest.mark.parametrize("record_value", [None, {"schema": "other"}])
 def test_a_dropped_or_swapped_behaviour_record_refuses(case, record_value):
     binding = review.build_binding(**case)
-    issues = review.binding_issues(
+    issues = review.binding_problems(
         binding, **{**case, "behavior_change_record": record_value}
     )
     assert any("another behaviour-change record" in issue for issue in issues)
@@ -198,14 +198,14 @@ def test_a_review_without_the_companion_refuses(case):
 def test_a_swapped_review_record_refuses(case):
     binding = review.build_binding(**case)
     other = _review_record(case["new_rulespec"], NEW_TEST, score=9.5)
-    issues = review.binding_issues(binding, **{**case, "review_record": other})
+    issues = review.binding_problems(binding, **{**case, "review_record": other})
     assert issues == ["replacement review binding names another review record"]
 
 
 def test_the_reviewer_saw_another_context_refuses(case):
     binding = review.build_binding(**case)
     binding["context_sha256"] = hashlib.sha256(b"another context").hexdigest()
-    issues = review.binding_issues(binding, **case)
+    issues = review.binding_problems(binding, **case)
     assert issues == ["the reviewer saw another replacement context"]
 
 
@@ -220,7 +220,7 @@ def test_a_malformed_binding_refuses(case, mutation):
         binding["schema"] = "axiom-encode/replacement-review-binding/v0"
     else:
         binding["old"] = {**binding["old"], "extra": None}
-    assert review.binding_issues(binding, **case)
+    assert review.binding_problems(binding, **case)
 
 
 def test_a_context_over_the_bound_refuses_and_is_never_cut(case, monkeypatch):
@@ -272,5 +272,5 @@ def test_old_bytes_that_are_not_text_refuse(case):
 @pytest.mark.parametrize("generator", [{}, {**GENERATOR, "evidence_sha256": "e" * 64}])
 def test_a_missing_or_swapped_generator_refuses(case, generator):
     binding = review.build_binding(**case)
-    issues = review.binding_issues(binding, **{**case, "generator": generator})
+    issues = review.binding_problems(binding, **{**case, "generator": generator})
     assert any("generator" in issue for issue in issues), issues
