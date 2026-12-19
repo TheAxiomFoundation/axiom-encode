@@ -289,6 +289,7 @@ def test_every_copy_shares_one_lock(monkeypatch):
     assert copy._reset_waits.lock is admission._reset_waits.lock
     assert sorted(vars(admission._reset_waits)) == [
         "lock",
+        "run_rereads",
         "started",
         "thread",
         "waited",
