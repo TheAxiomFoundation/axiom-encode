@@ -15615,7 +15615,7 @@ RuleSpec requirements:
   predicate needed by the requested parent provision, import the child output
   and compose it. Do not copy the child formula or its factual inputs into the
   parent file.
-- Do not create standalone small-number parameters just to restate prose such as "one-time" or "more than one consecutive month" when the number only qualifies a local factual condition. Encode the whole source-stated condition as a fact predicate or derived condition unless the scalar is an independent reusable amount, rate, threshold, cap, or limit.
+- Do not create standalone small-number parameters just to restate prose such as "one-time" when the number only names or labels something. A number that a positive condition compares a count with is a threshold: when the source says "more than N", "at least N", or "no more than N" of something ("more than one residence", "at least two utility expenses"), declare a `dtype: Count` input for how many of those things there are, name N as a `kind: parameter` with `dtype: Count` whose proof atom quotes that condition, compare the input with it using the source operator ("more than N" gives `> N`, "at least N" gives `>= N`, "no more than N" gives `<= N`), and add companion cases at N and at N+1 ("more than N", "no more than N") or N-1 ("at least N"). Do not restate that comparison as a Boolean input. When the counted things are household members or other related persons with a stated attribute ("at least one member who is age 60 or older"), count them with `count_where` over the relation and a Person rule, as the bullet that starts "Name every number" says, instead of a Count input. This applies to the same three wordings only. For that form, add cases for the Person rule where it holds and where it does not, and household cases at N and across N, in the same period, whose member lists differ only in who meets the rule and whose other inputs are identical; give every member every input that the Person rule reads, and do not let the Person rule compare with N. Make that comparison the whole formula or one part of a top-level `and`, and build the Person rule from comparisons of declared Person inputs only; let the other parts of that `and` read only local rules, parameters and declared inputs, with no calls and no comparison with N. For a negated count condition ("has not paid rent for more than one consecutive month") and for other count wordings ("two or more", "fewer than three"), encode the whole source-stated condition as a fact predicate or derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule names; the file path is already the legal ID. Keep names concise and semantic unless a copied public interface must be preserved.
 - For a replacement target, only exact names listed by the Exact-oracle
   replacement contract may retain the target path's year/legal-source identity.
@@ -16173,7 +16173,10 @@ RuleSpec requirements:
   tax-unit outputs. Do not assert relation-child outputs in the parent entity's
   case.
 - Do not collapse a list of cited exceptions or cross-reference carve-outs into one aggregate fact such as `sections_..._do_not_preclude...`. Encode or import each cited exception separately, then combine them in a helper if useful.
-- If `./source.txt` says someone is "aged 18 or over", "under 25", or similar, model the legal age predicate instead of inventing documentary age constants.
+- If the source says someone is "aged 18 or over", "under 25", or similar,
+  model the legal age predicate as a Person rule that compares age with a named
+  threshold parameter (`person_age >= <threshold>`), not as a documentary age
+  input or an unnamed age constant.
 - When source text uses amendment markup like `[old] new`, treat the bracketed value as superseded text. Encode the current unbracketed value/effective date unless the task explicitly asks for historical text.
 - If `./source.txt` makes an allowance, deduction, exemption, or eligibility branch conditional on billed, paid, incurred, anticipated, or other cost/expense facts, encode a positive fact predicate for that source-stated condition. Do not model availability solely as `not` other categories.
 - When the cost/expense fact only matters after exclusion predicates, exported amount/quantity formulas consumed by dependent modules must guard the exclusions before referencing the branch-specific fact, so excluded cases do not require that fact as an input. For example, the amount should use `if other_allowance_eligible: 0 else: if household_has_telephone_cost: amount else: 0` rather than `if telephone_eligible: amount else: 0` when `telephone_eligible` itself references the branch-specific telephone-cost input.
@@ -16184,6 +16187,18 @@ RuleSpec requirements:
 - Do not invent `dtype: String` variables just to restate the effective date.
 - Do not decompose legal dates into numeric `year`, `month`, or `day` scalar variables.
 - Do not create public outputs for structural table row labels, household-size row indexes, or branch numbers. When those labels are source-stated numeric bounds or grid cells, keep them as private named numeric concepts or indexed table/grid values; consuming formulas should reference names rather than embedding the policy literal.
+- Name every number that the source states as a rule's range or threshold bound
+  (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a
+  scalar `kind: parameter` with a proof atom, or as an indexed bound column for
+  an interval table. Keep the source operator: `9-17` gives `>= 9`; "more than
+  8" gives `> 8`. For "a member aged 60 or older" use
+  `count_where(member_of_household, <Person rule: age >= that parameter>) >=
+  <Count parameter for one>`, not an input name, a household proxy age, or an
+  unused parameter. For a count condition, the bullet that starts "Do not
+  create standalone small-number parameters" decides the form; it keeps "two or
+  more", "fewer than three" and negated count conditions as a fact predicate.
+  Do not name labels ("48 States"), dates, citations or page numbers as
+  parameters.
 - If a source-stated scalar is needed to compute another local scalar, reference
   the named scalar concept instead of repeating its literal value in a formula.
   For example, if the source states a five-year period and a one-fifth fraction,

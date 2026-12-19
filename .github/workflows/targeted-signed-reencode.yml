@@ -670,6 +670,13 @@ jobs:
       - name: Preflight live reviewed PR promotion
         id: reviewed_pr_admission
         env:
+          # The job's read-only workflow token, for the admission reads of
+          # this step only (docs/reviewed-pr-promotion.md, "Which reads send a
+          # credential"). It has the token's own budget (1,000 an hour for
+          # this repository, shared by every github.token use), not the
+          # anonymous budget of the runner address. The root provisioner, the
+          # revalidations and the publication recheck read anonymously.
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
           DISPATCH_JSON: ${{ toJSON(inputs) }}
           DISPATCH_ACTOR: ${{ github.triggering_actor }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -693,12 +700,13 @@ jobs:
           set -euo pipefail
           axiom-encode/.venv/bin/python axiom-encode/scripts/read_promotion_review_records.py switch
 
-      # One anonymous read of the candidate pull request; no token; nothing
-      # is signed here. Skipped unless the switch is on.
+      # One read of the candidate pull request with the job's read-only
+      # workflow token; nothing is signed here. Skipped unless the switch is on.
       - name: Read candidate review records
         id: candidate_review_records
         if: ${{ steps.review_record_switch.outputs.required == 'true' }}
         env:
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
           DISPATCH_JSON: ${{ toJSON(inputs) }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
         run: |
