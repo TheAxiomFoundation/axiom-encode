@@ -370,15 +370,22 @@ existence it tested (`os.stat`, `os.lstat`,
 `os.path.exists/lexists/isfile/isdir`, `Path.exists/is_file/is_dir`) and the
 directories it listed outside the four scans above and checkout admission. A
 scan counts as modeled only when the scan function itself lists, matched by
-source file and function name; a helper's listing is recorded. These are
+source file and function name; a helper's listing is recorded, and frames
+of the standard library (frozen modules such as `os.walk` included) are
+passed over. A read that opens each path component by directory descriptor
+(`read_bounded_regular_file`, used for `.axiom/toolchain.toml`) records its
+whole path first. A descriptor path in another letter case than the root
+(macOS gives the case on disk) is placed in the root. These are
 counted as unhooked: `os.access` or `os.fwalk` on a repository path, a
 listing of an absent path, a listing by a descriptor that the system cannot
 name, a stat relative to a directory descriptor, and a `Path.glob` or
 `Path.rglob` pattern with a literal name (the standard library tests that
 name with a function it bound before the hooks). A static test refuses these
-calls in the validator modules. `--verifier-commit` must be the commit of the
+calls in the validator modules; its allowlist names functions, not files.
+`--verifier-commit` must be the commit of the
 running encoder: the `direct_url.json` commit of a VCS install, or the `HEAD`
-of a source checkout with no changed tracked file.
+of a source checkout that tracks the package, with no changed tracked file
+and no untracked file in the package.
 
 With `--existence-trace <file>` (and `--protected-base-tree`,
 `--protected-base-tree-id`, `--verifier-commit`), an added path P selects a

@@ -357,6 +357,91 @@ def test_listing_by_an_unnamed_descriptor_is_counted(root: Path, monkeypatch):
     assert segment["unhooked"]["os.scandir of a file descriptor"] == 1
 
 
+# Known-bad: os.walk is a frozen module, so its frames name no file path.
+def test_the_real_admission_walk_is_a_modeled_listing(root: Path):
+    def step() -> None:
+        validator_pipeline._reject_rulespec_checkout_symlinks(
+            root, label="waiver audit checkout"
+        )
+
+    segment = _traced(root, {PROBING: step})[PROBING]
+
+    assert segment["listed"] == []
+    assert "" in segment["listed_modeled"]["admission"]
+    assert "us/statutes/7" in segment["listed_modeled"]["admission"]
+
+
+def test_a_frozen_standard_library_frame_is_skipped():
+    assert read_trace._standard_library("<frozen os>")
+    assert not read_trace._standard_library(validator_pipeline.__file__)
+
+
+def test_a_file_read_by_directory_descriptor_is_traced(root: Path):
+    from axiom_encode.corpus_resolver import (
+        UnsafeCorpusPathError,
+        read_bounded_regular_file,
+    )
+
+    (root / ".axiom").mkdir()
+    (root / ".axiom" / "toolchain.toml").write_text("engine = 'x'\n")
+
+    read_trace.start(root, probes=True)
+    try:
+        read_trace.drain()
+        read_bounded_regular_file(
+            root, root / ".axiom" / "toolchain.toml", label="pin", max_bytes=64
+        )
+        with pytest.raises((OSError, UnsafeCorpusPathError)):
+            read_bounded_regular_file(
+                root, root / ".axiom" / "absent.toml", label="pin", max_bytes=64
+            )
+        opened = read_trace.drain()
+    finally:
+        read_trace.stop()
+
+    assert {".axiom/toolchain.toml", ".axiom/absent.toml"} <= opened
+
+
+def test_a_descriptor_listing_under_a_root_in_another_case_is_traced(root: Path):
+    spelled = root.parent / root.name.upper()
+    if not spelled.is_dir() or os.path.realpath(spelled) != str(spelled):
+        pytest.skip("needs a case-insensitive filesystem that keeps the spelling")
+    directory = root / "us" / "statutes" / "7"
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        named = read_trace._descriptor_path(descriptor)
+    finally:
+        os.close(descriptor)
+    if named is None:
+        pytest.skip("the system cannot name a descriptor's directory")
+
+    read_trace.start(spelled, probes=True)
+    try:
+        read_trace.drain_segment()
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.listdir(descriptor)
+        finally:
+            os.close(descriptor)
+        segment = read_trace.drain_segment(read_trace.drain())
+    finally:
+        read_trace.stop()
+
+    assert "us/statutes/7" in segment["listed"]
+
+
+def test_a_descriptor_path_in_the_disk_case_is_placed_in_the_root(monkeypatch):
+    monkeypatch.setattr(read_trace, "_root", os.sep + os.path.join("Work", "Rules"))
+
+    disk = os.sep + os.path.join("work", "rules", "us", "statutes")
+    assert read_trace._relative_in_any_case(disk) == "us/statutes"
+    assert (
+        read_trace._relative_in_any_case(os.sep + os.path.join("work", "rules")) == ""
+    )
+    outside = os.sep + os.path.join("work", "rulesx", "us")
+    assert read_trace._relative_in_any_case(outside) is None
+
+
 def test_a_temporary_directory_outside_the_checkout_is_not_counted(root: Path):
     import tempfile
 
@@ -385,14 +470,33 @@ _BANNED_CALLS = {
     ("glob", "glob"),
     ("glob", "iglob"),
 }
-# Existing uses, each outside the audited checkout or not run by validation.
-_ALLOWED = {
-    # The corpus cache writes under its own root, never the checkout.
-    ("axiom_encode/corpus_resolver.py", "dir_fd"),
-    # Eval output files are written under the eval output directory; the
-    # validator imports `evals` for one source-deferral helper only.
-    ("axiom_encode/harness/evals.py", "dir_fd"),
+# Existing descriptor-relative uses, by file and function. Each names the
+# whole path to the trace or works outside the audited checkout.
+_ALLOWED_DIR_FD = {
+    # Records its candidate path with the read trace before the opens.
+    ("axiom_encode/corpus_resolver.py", "read_bounded_regular_file"),
+    # Eval output files live under the eval output directory; the validator
+    # imports `evals` for one source-deferral helper only.
+    ("axiom_encode/harness/evals.py", "_open_secure_eval_parent"),
+    ("axiom_encode/harness/evals.py", "_secure_atomic_eval_write"),
+    ("axiom_encode/harness/evals.py", "_ensure_secure_eval_root"),
+    ("axiom_encode/harness/evals.py", "_secure_eval_read"),
+    ("axiom_encode/harness/evals.py", "_clear_eval_target_artifacts"),
 }
+
+
+def _calls_by_function(node: ast.AST, function: str | None = None):
+    """Each call, in source order, with the name of the function that holds it."""
+
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Call):
+            yield child, function
+        name = (
+            child.name
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+            else function
+        )
+        yield from _calls_by_function(child, name)
 
 
 def _validator_modules() -> list[Path]:
@@ -419,13 +523,12 @@ def _validator_modules() -> list[Path]:
 def _banned_uses(path: Path, package: Path) -> list[str]:
     label = f"axiom_encode/{path.relative_to(package).as_posix()}"
     found = []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if not isinstance(node, ast.Call):
-            continue
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node, holder in _calls_by_function(tree):
         function = node.func
         for keyword in node.keywords:
             if keyword.arg and keyword.arg.endswith("dir_fd"):
-                if (label, "dir_fd") not in _ALLOWED:
+                if (label, holder) not in _ALLOWED_DIR_FD:
                     found.append(f"{label}:{node.lineno} dir_fd")
         if not isinstance(function, ast.Attribute):
             continue
@@ -457,6 +560,24 @@ def test_validator_modules_make_no_existence_test_the_trace_cannot_see():
 
     assert len(modules) > 10
     assert [use for path in modules for use in _banned_uses(path, package)] == []
+
+
+# Known-bad: an allowed file is allowed only in its named functions.
+def test_a_descriptor_use_in_another_function_of_an_allowed_file_is_found(
+    tmp_path: Path,
+):
+    package = tmp_path / "axiom_encode"
+    package.mkdir()
+    module = package / "corpus_resolver.py"
+    module.write_text(
+        "import os\n"
+        "def read_bounded_regular_file():\n"
+        "    os.open('x', 0, dir_fd=3)\n"
+        "def other():\n"
+        "    os.open('x', 0, dir_fd=3)\n"
+    )
+
+    assert _banned_uses(module, package) == ["axiom_encode/corpus_resolver.py:5 dir_fd"]
 
 
 def test_the_static_check_finds_each_banned_form(tmp_path: Path):
@@ -976,7 +1097,13 @@ def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
     from axiom_encode import validation_waiver_existence_trace as existence
 
     def run(arguments, capture_output, text, check, timeout):
-        output = {"rev-parse": COMMIT + "\n", "status": changes}[arguments[3]]
+        command = arguments[3]
+        if command == "ls-files" and not tracked:
+            raise existence.subprocess.CalledProcessError(1, arguments)
+        if command == "status":
+            output = untracked if "--untracked-files=all" in arguments else changes
+        else:
+            output = {"rev-parse": COMMIT + "\n", "ls-files": "__init__.py\n"}[command]
         return type("Done", (), {"stdout": output})()
 
     monkeypatch.setattr(
@@ -987,7 +1114,42 @@ def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
         ),
     )
     monkeypatch.setattr(existence.subprocess, "run", run)
-    changes = ""
+    changes, untracked, tracked = "", "", True
     assert existence.running_verifier_commit() == COMMIT
     changes = " M src/axiom_encode/cli.py\n"
+    assert existence.running_verifier_commit() is None
+    # Known-bad: an untracked module in the package runs but is not HEAD.
+    changes, untracked = "", "?? src/axiom_encode/extra.py\n"
+    assert existence.running_verifier_commit() is None
+    # Known-bad: a package copy inside another repository.
+    untracked, tracked = "", False
+    assert existence.running_verifier_commit() is None
+
+
+def test_the_running_commit_of_a_vcs_install_is_its_recorded_commit(monkeypatch):
+    from axiom_encode import validation_waiver_existence_trace as existence
+
+    package = Path(existence.__file__).resolve().parent
+    located = {"path": package / "__init__.py"}
+
+    class Distribution:
+        def locate_file(self, name):
+            return located["path"]
+
+        def read_text(self, name):
+            assert name == "direct_url.json"
+            return json.dumps(
+                {"url": "https://example.invalid", "vcs_info": {"commit_id": COMMIT}}
+            )
+
+    def no_git(arguments, capture_output, text, check, timeout):
+        raise existence.subprocess.CalledProcessError(128, arguments)
+
+    monkeypatch.setattr(
+        existence.importlib.metadata, "distribution", lambda name: Distribution()
+    )
+    monkeypatch.setattr(existence.subprocess, "run", no_git)
+    assert existence.running_verifier_commit() == COMMIT
+    # Known-bad: the record belongs to files that are not the imported ones.
+    located["path"] = Path("/elsewhere/site-packages/axiom_encode/__init__.py")
     assert existence.running_verifier_commit() is None

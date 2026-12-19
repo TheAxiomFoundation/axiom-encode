@@ -116,6 +116,15 @@ def _relative(raw: object) -> str | None:
 
 
 def _standard_library(filename: str) -> bool:
+    """Whether a code object's file is the standard library or this module.
+
+    Frozen standard library modules (``os``, for ``os.walk``) name their
+    file ``<frozen os>``, not a path.
+    """
+
+    if filename.startswith("<frozen "):
+        return True
+    filename = os.path.realpath(filename)
     if filename == _THIS_FILE:
         return True
     return filename.startswith(_STDLIB) and (
@@ -141,6 +150,60 @@ def _descriptor_path(descriptor: int) -> str | None:
         return None
     path = os.fsdecode(raw.split(b"\0", 1)[0])
     return path or None
+
+
+def _relative_in_any_case(path: str) -> str | None:
+    """Place a path that the system spelled in another case than the root.
+
+    On macOS the descriptor path has the case stored on disk, while the root
+    keeps the caller's spelling. Placing such a path in the root can only add
+    a listing, never hide one.
+    """
+
+    root = _root
+    if root is None:
+        return None
+    folded, folded_root = path.casefold(), root.casefold()
+    if folded == folded_root:
+        return ""
+    if (
+        len(folded) == len(path)
+        and len(folded_root) == len(root)
+        and folded.startswith(folded_root + os.sep)
+    ):
+        return path[len(root) + 1 :].replace(os.sep, "/")
+    return None
+
+
+def _record_opened(relative: str) -> None:
+    index = _probing and _in_index()
+    with _lock:
+        _opened.add(relative)
+        _own_opened.add(relative)
+        if _probing:
+            (_index_opened if index else _other_opened).add(relative)
+
+
+def record_open(raw: object) -> None:
+    """Record a file that code opens by directory descriptor.
+
+    The ``open`` audit event names only the last component of such an open,
+    so the caller names the whole path, before the open, also when the file
+    turns out to be absent.
+    """
+
+    if _root is None or _busy():
+        return
+    _local.busy = True
+    try:
+        relative = _relative(raw)
+        if relative:
+            _record_opened(relative)
+    except Exception:
+        if _probing:
+            _count_unhooked("trace hook error")
+    finally:
+        _local.busy = False
 
 
 def _modeled_kind(code) -> str | None:
@@ -170,9 +233,7 @@ def _modeled_listing() -> str | None:
     """The modeled scan that made this listing itself, if any."""
 
     frame = sys._getframe(1)
-    while frame is not None and _standard_library(
-        os.path.realpath(frame.f_code.co_filename)
-    ):
+    while frame is not None and _standard_library(frame.f_code.co_filename):
         frame = frame.f_back
     return None if frame is None else _modeled_kind(frame.f_code)
 
@@ -194,25 +255,24 @@ def _hook(event: str, args: tuple) -> None:
         if event == "open":
             relative = _relative(args[0] if args else None)
             if relative:
-                index = _probing and _in_index()
-                with _lock:
-                    _opened.add(relative)
-                    _own_opened.add(relative)
-                    if _probing:
-                        (_index_opened if index else _other_opened).add(relative)
+                _record_opened(relative)
         elif _probing and event in {"os.scandir", "os.listdir"}:
             raw = args[0] if args else None
+            descriptor = False
             if raw is None:
                 raw = "."
             if isinstance(raw, int):
                 # A listing by descriptor counts as a listing of the
                 # directory that the descriptor names; when the system cannot
                 # say which directory that is, it is counted as unhooked.
+                descriptor = True
                 raw = _descriptor_path(raw)
                 if raw is None:
                     _count_unhooked(f"{event} of a file descriptor")
                     return
             relative = _relative(raw)
+            if relative is None and descriptor:
+                relative = _relative_in_any_case(raw)
             if relative is None:
                 return
             if not os.path.isdir(raw):
