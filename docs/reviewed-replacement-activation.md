@@ -56,15 +56,26 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
 - Enables: the guard and manifest readers accept the `reviewed_replacement`
   field of a v5 manifest and check it (shape, base digests and owner census,
   installation read set, persistent digests). No writer can produce one yet.
-- Preconditions: none in the encoder. rulespec-us must pin the version that
-  has the switch on, or its guard does not run the readers.
+- Preconditions:
+  - **Reviewer trust is live and required.** The reviewer-trust check of the
+    automatic promotion signing plan (option B) runs and is required: an
+    enrolled publisher sets the commit status `axiom/candidate-review` on the
+    exact candidate head, and the status names the digests of the review
+    record and of the replacement binding (the optional attestation member
+    `replacement_review_binding`, slice 5). Reason: until then no reviewer
+    signs anything. A person who can edit the PR body and dispatch the
+    signing run can forge the review record and the binding without a model
+    call (the same gap as in the new-module lane).
+  - rulespec-us pins the version that has the switch on, or its guard does
+    not run the readers.
 - Known-bad proof: a receipt whose old primary or companion digest is not the
   bytes on main; a receipt whose applied files are fewer, more or other than
   the reviewed primary and companion.
 - Owner ask: "Turn on the replacement receipt readers
   (`REVIEWED_REPLACEMENT_RECEIPT_ENABLED`) in one encoder PR, then move the
-  rulespec-us encoder pin to that version? No replacement can be written yet."
-
+  rulespec-us encoder pin to that version? The `axiom/candidate-review`
+  reviewer-trust status is live and required. No replacement can be written
+  yet."
 - Test lines to change: `tests/test_reviewed_replacement_receipt.py`
   `test_the_switch_is_off_and_pinned`; the "= False" status line in
   `docs/local-reviewed-replacements.md`, "Slices 3-4".

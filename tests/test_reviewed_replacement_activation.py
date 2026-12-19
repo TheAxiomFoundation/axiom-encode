@@ -396,6 +396,33 @@ def test_the_switch_write_scan_finds_each_kind_of_write():
     assert _switch_writes(ast.parse("x = REVIEWED_REPLACEMENT_ENABLED")) == []
 
 
+def _switch_section(text: str, number: int) -> str:
+    start = re.search(rf"^### {number}\. `", text, re.M)
+    assert start, number
+    end = re.search(r"^#{2,3} ", text[start.end() :], re.M)
+    return text[start.end() : start.end() + end.start()] if end else text[start.end() :]
+
+
+def test_the_first_switch_requires_live_reviewer_trust():
+    """Until a reviewer signs, the PR body and a dispatch could forge the
+    review record and the binding; the first switch waits for that check."""
+    section = _switch_section(ACTIVATION_DOC.read_text(encoding="utf-8"), 1)
+    preconditions = " ".join(
+        section.split("- Preconditions:", 1)[1].split("\n- Known-bad")[0].split()
+    )
+    assert "**Reviewer trust is live and required.**" in preconditions
+    for term in (
+        "`axiom/candidate-review`",
+        "exact candidate head",
+        "review record",
+        "replacement binding",
+        "`replacement_review_binding`",
+    ):
+        assert term in preconditions, term
+    owner_ask = section.split("- Owner ask:", 1)[1]
+    assert "`axiom/candidate-review`" in owner_ask
+
+
 def test_the_activation_document_lists_each_switch_in_order():
     text = ACTIVATION_DOC.read_text(encoding="utf-8")
     headings = re.findall(r"^### \d+\. `([A-Z0-9_]+)`", text, re.M)
