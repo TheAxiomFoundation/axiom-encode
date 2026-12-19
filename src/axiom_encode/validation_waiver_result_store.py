@@ -195,7 +195,7 @@ _SECTION_RE = re.compile(rb"^[ \t]*\[")
 _BRANCH_SECTION_RE = re.compile(rb'^[ \t]*\[branch[ \t]+"[^"\n]*"\][ \t]*$')
 
 
-def _git_metadata_bytes(relative: str, raw: bytes) -> bytes:
+def _git_metadata_bytes(relative: str, raw: bytes, *, keep_head: bool = False) -> bytes:
     """Bytes of a Git metadata file as the key holds them.
 
     The same tree checks out differently in a push run on main and in a
@@ -208,10 +208,12 @@ def _git_metadata_bytes(relative: str, raw: bytes) -> bytes:
     validation fetches nothing. The key therefore holds ``HEAD`` as one
     token when it names a branch or a commit, and ``.git/config`` without
     ``extraheader`` lines and ``[branch]`` sections. Every other byte stays.
+    ``keep_head`` keeps ``HEAD`` raw: a configuration with an
+    ``includeIf "onbranch:..."`` reads other files by branch name.
     """
 
     if relative == ".git/HEAD":
-        return b"HEAD\n" if _HEAD_RE.fullmatch(raw) else raw
+        return b"HEAD\n" if not keep_head and _HEAD_RE.fullmatch(raw) else raw
     if relative == ".git/config":
         kept: list[bytes] = []
         in_branch = False
@@ -231,7 +233,16 @@ def _file_digest(path: Path, relative: str = "") -> str:
         return "absent"
     if state != "file":
         raise ResultKeyUnavailable(f"opened path is not a regular file: {path}")
-    return hashlib.sha256(_git_metadata_bytes(relative, path.read_bytes())).hexdigest()
+    keep_head = False
+    if relative == ".git/HEAD":
+        config = Path(path).parent / "config"
+        keep_head = (
+            _path_state(config) == "file"
+            and b"onbranch:" in config.read_bytes().lower()
+        )
+    return hashlib.sha256(
+        _git_metadata_bytes(relative, path.read_bytes(), keep_head=keep_head)
+    ).hexdigest()
 
 
 def _entries(path: Path) -> list[str] | str:
@@ -264,7 +275,12 @@ def _trace_material(root: Path, trace: Mapping[str, Any], *, label: str) -> dict
 
     if not isinstance(trace, Mapping):
         raise ResultKeyUnavailable(f"{label} trace is not an object")
-    if any(trace.get("unhooked", {}).values()):
+    unhooked = trace.get("unhooked", {})
+    if not isinstance(unhooked, Mapping) or not all(
+        isinstance(count, int) for count in unhooked.values()
+    ):
+        raise ResultKeyUnavailable(f"the {label} trace unhooked counts are malformed")
+    if any(unhooked.values()):
         raise ResultKeyUnavailable(
             f"the {label} trace counted an unhooked existence test"
         )
@@ -306,6 +322,37 @@ def _place_label(root: Path, dependency_roots: Sequence[Path], path: Path) -> st
         except ValueError:
             continue
     raise ResultKeyUnavailable("an import closure file is outside every known root")
+
+
+def _shared_dependency_material(root: Path, paths: Sequence[Path]) -> dict[str, str]:
+    """The state of the inputs every waiver's validation reads.
+
+    These are the ledger, ``.axiom/toolchain.toml`` and the Git identity
+    files, read by the scope's static model whether or not the trace saw
+    them. A Git marker of a parent directory is named by its depth above the
+    checkout, never by local path.
+    """
+
+    material: dict[str, str] = {}
+    for path in sorted({Path(os.path.abspath(value)) for value in paths}):
+        try:
+            label = path.relative_to(root).as_posix()
+        except ValueError:
+            depth = len(root.parts) - len(path.parent.parts)
+            if (
+                path.name != ".git"
+                or depth < 1
+                or root.parents[depth - 1] != path.parent
+            ):
+                raise ResultKeyUnavailable(
+                    "a shared validation input is outside the checkout"
+                ) from None
+            label = "../" * depth + ".git"
+        state = _path_state(path)
+        if state == "other":
+            raise ResultKeyUnavailable(f"shared validation input is not plain: {label}")
+        material[label] = _file_digest(path, label) if state == "file" else state
+    return material
 
 
 def _closure_material(
@@ -500,6 +547,7 @@ def _record_name(path: str) -> str:
 
 
 _RUN_ID_RE = re.compile(r"[1-9][0-9]{0,19}")
+_REPOSITORY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 
 
 def write_result_store(
@@ -522,6 +570,10 @@ def write_result_store(
         issue = "GITHUB_RUN_ID is not a run id"
     if issue is None and not _COMMIT_RE.fullmatch(str(environ.get("GITHUB_SHA"))):
         issue = "GITHUB_SHA is not a commit"
+    if issue is None and not _REPOSITORY_RE.fullmatch(
+        str(environ.get("GITHUB_REPOSITORY"))
+    ):
+        issue = "GITHUB_REPOSITORY is not a repository"
     if issue is not None:
         raise ValueError(f"result store writer is not permitted: {issue}")
     directory = Path(directory)
@@ -571,6 +623,7 @@ def open_result_store(
     *,
     trusted_run_id: str | None,
     trusted_head_sha: str | None,
+    trusted_repository: str | None,
 ) -> ResultStore:
     """Return the store, or raise ``ValueError`` when it cannot be trusted.
 
@@ -578,8 +631,17 @@ def open_result_store(
     ``GITHUB_EVENT_NAME=push`` and ``GITHUB_REF=refs/heads/main``. Trust
     comes from the caller, which looked the run up through the GitHub API
     before it downloaded the store and passes the verified run id and head
-    commit. The metadata must name exactly that run and commit.
+    commit. The metadata must name exactly that run and commit, in the
+    repository of the reading run.
     """
+
+    if not isinstance(trusted_repository, str) or not _REPOSITORY_RE.fullmatch(
+        trusted_repository
+    ):
+        raise ValueError(
+            "a result store is read only in a run that names its repository "
+            "(GITHUB_REPOSITORY)"
+        )
 
     if not isinstance(trusted_run_id, str) or not _RUN_ID_RE.fullmatch(trusted_run_id):
         raise ValueError(
@@ -618,6 +680,11 @@ def open_result_store(
             f"result store names run {writer.get('run_id')!r}, not the verified "
             f"run {trusted_run_id}"
         )
+    if writer.get("repository") != trusted_repository:
+        raise ValueError(
+            f"result store names repository {writer.get('repository')!r}, not "
+            f"{trusted_repository}"
+        )
     if writer.get("sha") != trusted_head_sha:
         raise ValueError(
             f"result store names head {writer.get('sha')!r}, not the verified "
@@ -651,19 +718,25 @@ def result_keys(
     context: ResultKeyContext,
     shared_trace: Mapping[str, Any] | None,
     dependency_roots: Sequence[Path] = (),
+    read_sets: Any = None,
 ) -> dict[str, tuple[str, str]]:
     """Return ``("key", key)`` or ``("unavailable", reason)`` for each waiver.
 
     ``waivers`` maps a waiver path to its record kind, its ledger entry
     material and its trace segment. Inputs shared by all waivers (the search
     roots, the placement index, the composition digest) are built once.
+    ``read_sets`` is the selector's own ``_ReadSets`` of this checkout, used
+    when it is of the same root and dependency roots.
     """
 
     from axiom_encode.harness.validator_pipeline import (
         _rulespec_resolution_cache_scope,
     )
     from axiom_encode.repo_routing import _rulespec_routing_cache_scope
-    from axiom_encode.validation_waiver_scope import _ReadSets
+    from axiom_encode.validation_waiver_scope import (
+        _normalize_rulespec_dependency_roots,
+        _ReadSets,
+    )
 
     root = Path(root).resolve()
     answers: dict[str, tuple[str, str]] = {}
@@ -677,7 +750,24 @@ def result_keys(
     places: dict[str, tuple[tuple[Path, ...], bool]] = {}
     closures: dict[str, dict[str, str]] = {}
     with _rulespec_routing_cache_scope(), _rulespec_resolution_cache_scope():
-        reader = _ReadSets(root, dependency_roots)
+        try:
+            reader = (
+                read_sets
+                if isinstance(read_sets, _ReadSets)
+                and read_sets.root == root
+                and read_sets.dependency_roots
+                == _normalize_rulespec_dependency_roots(dependency_roots)
+                else _ReadSets(root, dependency_roots)
+            )
+            shared = {
+                **shared,
+                "dependencies": _shared_dependency_material(
+                    root, sorted(reader.shared_dependencies())
+                ),
+            }
+        except (OSError, ValueError) as exc:
+            reason = f"shared validation inputs unknown: {exc}"
+            return {path: ("unavailable", reason) for path in waivers}
         for path in sorted(waivers):
             try:
                 module, companion, content_root, search_roots, composition = (

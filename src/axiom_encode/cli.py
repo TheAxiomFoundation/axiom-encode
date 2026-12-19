@@ -6606,6 +6606,7 @@ def _result_store_reuse(
             directory,
             trusted_run_id=getattr(args, "trusted_run_id", None),
             trusted_head_sha=getattr(args, "trusted_head_sha", None),
+            trusted_repository=os.environ.get("GITHUB_REPOSITORY"),
         )
     except ValueError as exc:
         return {path: str(exc) for path in unselected}, [], str(exc)
@@ -6628,6 +6629,7 @@ def _result_store_reuse(
         context=_result_key_context(args, root),
         shared_trace=store.metadata.get("shared_trace"),
         dependency_roots=_rulespec_dependency_roots_from_args(args),
+        read_sets=getattr(args, "_validation_waiver_read_sets", None),
     )
     today = date.today()
     reused: list[str] = []
@@ -6915,6 +6917,7 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
     owned_classified = dict(classified)
     if requested_scope == "incremental":
         selection = _select_incremental(list(classified))
+        args._validation_waiver_read_sets = selection.read_sets
         scope = selection.scope
         selection_reasons = selection.reasons
         fallback_reason = selection.fallback_reason

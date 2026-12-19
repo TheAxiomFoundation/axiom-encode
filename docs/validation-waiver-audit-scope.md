@@ -427,7 +427,8 @@ this constant before any workflow passes the option.
 first. The writer identity in the metadata is self-attested: any process can
 set `GITHUB_EVENT_NAME=push` and `GITHUB_REF=refs/heads/main`. The reader
 therefore also needs `--trusted-run-id` and `--trusted-head-sha`, and the
-metadata must name exactly that run and head commit. Before it downloads
+metadata must name exactly that run and head commit, in the repository that
+the reading run names (`GITHUB_REPOSITORY`). Before it downloads
 the store, the calling workflow must verify the run through the GitHub API:
 the event is `push` or `schedule`, the head branch is `main`, the conclusion
 is `success`, the head commit is the protected base commit, the workflow
@@ -446,7 +447,10 @@ checked at use and never stored.
 2. the bytes, or "absent", of each file that W's validation opened, except
    files that only the placement index opened, of each file of W's import
    closure and companion (also when Python did not open it), and of what
-   the audit's parent process read for every waiver (its shared segment);
+   the audit's parent process read for every waiver (its shared segment),
+   and of the inputs that the scope model reads for every waiver: the
+   ledger, `.axiom/toolchain.toml` and the Git identity files, also when no
+   trace saw them;
 3. the state of each path that W's validation tested for existence, and the
    entries of each directory that it listed, the sibling, child and section
    scans included;
@@ -470,7 +474,14 @@ A missing input makes the key unavailable, and the waiver is audited live.
 merge group of the same tree. The key holds `.git/HEAD` as one token when it
 names a branch or a commit, and `.git/config` without `extraheader` lines and
 `[branch "..."]` sections. Validation reads these files, but no waiver
-outcome depends on the branch name, the commit id or the credential.
+outcome depends on the branch name, the commit id or the credential. A
+configuration with an `includeIf "onbranch:..."` keeps `.git/HEAD` raw.
+
+The key reuses the selector's read-set model of the same checkout, so the
+selection and the key see one closure.
+
+Known limit: the ledger is a shared input, so any edit to the ledger changes
+every key and voids all reuse until the next stored full audit.
 
 ## Cost
 
