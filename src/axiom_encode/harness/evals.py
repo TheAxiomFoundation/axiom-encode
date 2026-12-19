@@ -14143,14 +14143,19 @@ _CFR_UNIT_DEFERRAL_NOTE = """- CFR unit: never defer a branch to a provision tha
   condition, classification, amount, or computation, encode it: declare each
   fact it uses as a local `#input.*` named from the branch's own words, and
   bind a principal output to the branch. A branch that states only a duty of
-  the State agency or FNS follows ground (3) or the `source:` rule above; do
-  not make the duty an output.
-- CFR unit: a provision cited after `except as provided in` or
-  `notwithstanding` states an exception or an override, not a dependency.
-  Encode the branch's own general rule and do not defer it to that provision;
-  the exception belongs to the cited provision's module. In this unit this
-  replaces the option to `defer only the final affected surface` in the rule
-  for opening scope phrases such as `except as provided in clause (ii)`.
+  the State agency or FNS follows ground (3); do not make the duty an output.
+- CFR unit: a provision cited after `except as provided in` states an
+  exception to the branch's general rule, not a dependency of it. If copied
+  context supplies the cited provision's export, import it and use it as a
+  guard, as the cross-reference rules say. If the cited paragraph is part of
+  this unit, apply it in the general rule's formula. Otherwise encode the
+  general rule alone and do not defer it; the exception is encoded in the
+  cited provision's own module. For such a citation, this replaces in this
+  unit every deferral option of the exception rules (`defer only the final
+  affected surface`, `defer the affected executable output`, and a deferred
+  module status).
+- CFR unit: a provision cited after `notwithstanding` is one that this branch
+  overrides. Encode this branch without it; do not defer to it.
 """
 
 

@@ -24,10 +24,13 @@ NOTE_LINES = (
     "does not cite",
     "A provision cited only in another branch, in the section heading, or in "
     "your own knowledge of the regulation does not count.",
-    "do not make the duty an output.",
-    "a provision cited after `except as provided in` or `notwithstanding` "
-    "states an exception or an override, not a dependency.",
-    "Encode the branch's own general rule and do not defer it to that provision",
+    "follows ground (3); do not make the duty an output.",
+    "a provision cited after `except as provided in` states an exception to "
+    "the branch's general rule, not a dependency of it.",
+    "If the cited paragraph is part of this unit, apply it in the general "
+    "rule's formula. Otherwise encode the general rule alone and do not defer it",
+    "a provision cited after `notwithstanding` is one that this branch "
+    "overrides. Encode this branch without it; do not defer to it.",
 )
 
 
@@ -35,7 +38,7 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def _prompt(tmp_path, citation):
+def _prompt(tmp_path, citation, retry_feedback=None):
     source_file = tmp_path / "source.txt"
     source_file.write_text("(a) Heading. Text.\n\n(b) The household is eligible.\n")
     workspace = EvalWorkspace(
@@ -55,7 +58,37 @@ def _prompt(tmp_path, citation):
         include_tests=True,
         runner_backend="codex",
         require_complete_source_unit=True,
+        validation_retry_feedback=retry_feedback or (),
+        validation_retry_candidate=(
+            evals.ValidationRetryCandidate(rulespec="# rejected\n", tests="[]\n")
+            if retry_feedback
+            else None
+        ),
     )
+
+
+DEFERRAL_FINDING = (
+    "ci: [complete-source-unit:deferral] `module.deferred_outputs[0]` "
+    "identifies source branch (b) but its deferral does not name an exact "
+    "missing dependency, input, or runtime capability."
+)
+
+
+def test_a_cfr_retry_prompt_carries_the_note_in_the_repair_block(tmp_path):
+    first = _flat(_prompt(tmp_path, CFR))
+    retry = _flat(_prompt(tmp_path, CFR, retry_feedback=[DEFERRAL_FINDING]))
+    assert "Completeness repair:" in retry
+    repair = retry[retry.index("Completeness repair:") :]
+    for line in NOTE_LINES:
+        assert first.count(line) == 1
+        assert retry.count(line) == 2
+        assert line in repair
+
+
+@pytest.mark.parametrize("citation", NON_CFR)
+def test_a_non_cfr_retry_prompt_has_no_cfr_note(tmp_path, citation):
+    retry = _flat(_prompt(tmp_path, citation, retry_feedback=[DEFERRAL_FINDING]))
+    assert "CFR unit:" not in retry
 
 
 def test_a_cfr_unit_prompt_carries_the_cfr_deferral_guidance(tmp_path):
@@ -170,6 +203,20 @@ def test_the_validator_credits_each_cfr_ground_one_example(sentence, provision):
     )
     assert covered == {("b",)}
     assert issues == []
+
+
+def test_the_validator_still_credits_an_except_clause_linked_by_under():
+    # Recorded, not endorsed: the refusal of `except as provided in` above is
+    # lexical (`provided in` is no link phrase); `except as provided under`
+    # still binds. The CFR note tells the encoder not to defer either form.
+    covered, _issues = _coverage(
+        "(a) Heading. Text.\n\n(b) Payments for dependent care when necessary "
+        "for a household member to accept employment, except as provided under "
+        "§ 273.10(d)(1)(i).\n",
+        "b",
+        "Cannot be computed until 7 CFR 273.10(d)(1)(i) is encoded.",
+    )
+    assert covered == {("b",)}
 
 
 @pytest.mark.parametrize(
