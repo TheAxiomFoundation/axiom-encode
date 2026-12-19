@@ -402,9 +402,11 @@ def test_switch_not_exactly_true_refuses_every_entry_point_without_reading(
 
 
 def test_nothing_imports_the_module():
-    """Only the inactive replacement writer imports it (slice 4).
+    """Only inactive, gated code imports it.
 
-    That writer, ``cli._cmd_promote_reviewed_replacement`` with its trusted
+    The gated importers: the replacement writer (slice 4), the pin cascade,
+    the split modules and the hosted run binding (slice 5), each behind its
+    switches. The writer, ``cli._cmd_promote_reviewed_replacement`` with its trusted
     admission reader, refuses unless
     this switch and the receipt switch are both on. The receipt module only
     names it in a comment.
@@ -483,7 +485,7 @@ def test_nothing_imports_the_module():
             # Shape-only readers and writers of the attestation key
             # ``reviewed_replacement_admission`` (replacement lane slice 5):
             # they name the key, and never import or load this module.
-            assert _admission_import_sites(text) == [], path
+            assert _shape_only_reader_sites(text) == [], path
             continue
         elif path == root / "src" / "axiom_encode" / "reviewed_replacement_run.py":
             # The slice 5 run binding imports this module only behind both
@@ -504,8 +506,8 @@ _ADMISSION = "reviewed_replacement_admission"
 
 
 def _names_admission_module(value: str) -> bool:
-    parts = value.replace("/", ".").removesuffix(".py").split(".")
-    return _ADMISSION in parts
+    # ``pkg.mod``, ``pkg/mod.py`` and ``pkg:mod`` (``pkgutil.resolve_name``).
+    return _ADMISSION in re.split(r"[./:]", value.removesuffix(".py"))
 
 
 def _admission_import_sites(text: str) -> list[int]:
@@ -521,7 +523,15 @@ def _admission_import_sites(text: str) -> list[int]:
     time could be this module). The readers name the key through their
     constant, never as a call argument.
     """
-    loaders = {"import_module", "__import__", "spec_from_file_location", "find_spec"}
+    loaders = {
+        "import_module",
+        "__import__",
+        "spec_from_file_location",
+        "find_spec",
+        "resolve_name",
+        "run_module",
+        "run_path",
+    }
 
     def plain(argument: ast.expr) -> bool:
         if isinstance(argument, ast.Constant):
@@ -588,6 +598,68 @@ def _admission_import_sites(text: str) -> list[int]:
     return sites
 
 
+def _admission_key_uses(text: str) -> list[int]:
+    """Lines that use the key as more than a lookup key.
+
+    A module-level constant that holds the bare name, and the bare name
+    itself, may appear only as that one assignment, a subscript key, a
+    comparison operand or the first argument of ``.get``. Any other use
+    (a join, an f-string, an alias, another call's argument) could build a
+    module name for a loader that ``_admission_import_sites`` cannot see,
+    such as an aliased ``import_module`` or ``exec``.
+    """
+    tree = ast.parse(text)
+    keys = {
+        target.id
+        for statement in tree.body
+        if isinstance(statement, (ast.Assign, ast.AnnAssign))
+        and isinstance(statement.value, ast.Constant)
+        and statement.value.value == _ADMISSION
+        for target in (
+            statement.targets
+            if isinstance(statement, ast.Assign)
+            else [statement.target]
+        )
+        if isinstance(target, ast.Name)
+    }
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    sites = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id not in keys:
+                continue
+        elif not (isinstance(node, ast.Constant) and node.value == _ADMISSION):
+            continue
+        parent = parents.get(node)
+        if (
+            isinstance(parent, (ast.Assign, ast.AnnAssign))
+            and parent in tree.body
+            and parent.value is node
+            and isinstance(node, ast.Constant)
+        ):
+            continue  # the constant's one definition
+        if isinstance(parent, ast.Subscript) and parent.slice is node:
+            continue
+        if isinstance(parent, ast.Compare):
+            continue
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Attribute)
+            and parent.func.attr == "get"
+            and parent.args
+            and parent.args[0] is node
+        ):
+            continue
+        sites.append(node.lineno)
+    return sites
+
+
+def _shape_only_reader_sites(text: str) -> list[int]:
+    return sorted({*_admission_import_sites(text), *_admission_key_uses(text)})
+
+
 def _gated_run_binding_problems(text: str) -> list[str]:
     """Where the run binding could import this module with a switch off.
 
@@ -612,19 +684,23 @@ def _gated_run_binding_problems(text: str) -> list[str]:
         "_verify_replacement_run_once",
     }
     problems = []
+    if _admission_key_uses(text):
+        problems.append("the key used as more than a lookup key")
+    # A function's body only: defaults and decorators run at import time.
     inside = set()
     for name, function in functions.items():
-        lines = _admission_import_sites(ast.unparse(function))
-        if lines:
+        body_source = "\n".join(ast.unparse(item) for item in function.body)
+        if _admission_import_sites(body_source):
             inside.add(name)
     every = _admission_import_sites(text)
     covered = {
         site
         for name in inside
-        for site in range(functions[name].lineno, functions[name].end_lineno + 1)
+        for item in functions[name].body
+        for site in range(item.lineno, item.end_lineno + 1)
     }
     if any(site not in covered for site in every):
-        problems.append("an import outside a function")
+        problems.append("an import outside a function body")
     if not inside <= allowed:
         problems.append(f"imports in {sorted(inside - allowed)}")
 
@@ -649,7 +725,7 @@ def _gated_run_binding_problems(text: str) -> list[str]:
                 index
                 for index, statement in enumerate(statements)
                 if isinstance(statement, ast.If)
-                and "receipt.enabled()" in ast.unparse(statement.test)
+                and ast.unparse(statement.test) == "receipt.enabled() is not True"
                 and ast.unparse(statement.body[0]) == "return False"
             ),
             None,
@@ -719,11 +795,20 @@ def test_the_shape_only_readers_import_nothing_of_the_module():
         "CHILD = f'''\\nfrom axiom_encode import reviewed_replacement_admission\\nx = {limit}\\n'''",
         "importlib.import_module(name='axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
         "spec_from_file_location('x', location=package / REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "pkgutil.resolve_name('axiom_encode:reviewed_replacement_admission')",
+        "runpy.run_module('axiom_encode.reviewed_replacement_admission')",
+        # A module name built from the key for a loader the scan cannot name.
+        "im = importlib.import_module; im('axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "exec(f'from axiom_encode import {REVIEWED_REPLACEMENT_ADMISSION_KEY}')",
+        "getattr(importlib, 'import_module')('axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "name = REVIEWED_REPLACEMENT_ADMISSION_KEY",
+        "subprocess.run(['python', '-c', CODE, 'axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY])",
     ],
 )
 def test_a_real_import_in_a_shape_only_reader_fails_the_guard(line):
     text = _source("src/axiom_encode/runtime_attestation.py")
-    assert _admission_import_sites(text + "\n\ndef _bad():\n    " + line + "\n")
+    assert _shape_only_reader_sites(text) == []
+    assert _shape_only_reader_sites(text + "\n\ndef _bad():\n    " + line + "\n")
 
 
 @pytest.mark.parametrize(
@@ -757,6 +842,24 @@ def test_a_real_import_in_a_shape_only_reader_fails_the_guard(line):
             "def admission_problems(admission: object) -> list[str]:\n",
             "def admission_problems(admission: object) -> list[str]:\n"
             "    once = functools.partial(_verify_replacement_run_once)\n",
+        ),
+        # A default runs at import time, before any switch is read.
+        (
+            "    reread_stale_run: bool,\n) -> dict:\n",
+            "    reread_stale_run: bool,\n"
+            "    _eager=__import__('axiom_encode.reviewed_replacement_admission'),\n"
+            ") -> dict:\n",
+        ),
+        # An inverted receipt refusal.
+        (
+            "    if receipt.enabled() is not True:\n",
+            "    if receipt.enabled() is True:\n",
+        ),
+        # The key passed on as a module name.
+        (
+            "def admission_problems(admission: object) -> list[str]:\n",
+            "def admission_problems(admission: object) -> list[str]:\n"
+            "    name = 'axiom_encode.' + ATTESTATION_KEY\n",
         ),
     ],
 )
