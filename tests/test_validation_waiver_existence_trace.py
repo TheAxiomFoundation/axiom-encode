@@ -36,6 +36,7 @@ from axiom_encode.validation_waiver_existence_trace import (
     build_existence_trace,
 )
 from axiom_encode.validation_waiver_scope import select_validation_waiver_scope
+from tests import test_validation_waiver_read_set_live_trace as live
 from tests.test_validation_waiver_incremental_cli import _run_audit
 from tests.test_validation_waiver_incremental_cli import (
     audit_repo as _incremental_audit_repo,
@@ -565,3 +566,38 @@ def test_a_probing_audit_keeps_one_record_per_waiver_even_on_one_worker(
         PROBING: [f"{PROBING}.probe"],
         QUIET: [f"{QUIET}.probe"],
     }
+
+
+# The real validator, with the real engine, on the live-trace repository.
+
+traced_repository = live.traced_repository
+
+
+@pytest.mark.parametrize("index", range(len(live._CASE.values)))
+def test_real_validation_makes_no_unhooked_existence_test(
+    traced_repository, index: int
+):
+    root, corpus, release, engine = traced_repository
+    module = live._CASE.module_path(index)
+    validator_pipeline._rulespec_executable_index_for_roots.cache_clear()
+    read_trace.start(root, probes=True)
+    try:
+        read_trace.drain_segment()
+        results = cli._fingerprint_validation_waiver_modules(
+            [Path(module)],
+            root=root,
+            corpus_path=corpus,
+            axiom_rules_path=engine,
+            corpus_release=release,
+        )
+        segment = read_trace.drain_segment(read_trace.drain())
+    finally:
+        read_trace.stop()
+
+    assert results[0]["path"] == module
+    assert segment["unhooked"] == {}
+    assert module in segment["opened"]
+    # The placement index walk is a modeled listing, not a listed directory.
+    assert "index" in segment["listed_modeled"]
+    record = _trace({module: segment})
+    assert record["unhooked"] == 0
