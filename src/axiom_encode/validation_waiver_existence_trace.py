@@ -234,7 +234,9 @@ def running_verifier_commit() -> str | None:
     An install from a VCS URL records the commit in ``direct_url.json``; the
     record counts only when the distribution's files are the imported ones.
     A source checkout (an editable install) answers with its Git ``HEAD``,
-    and only when no tracked file differs from it. Anything else is unknown.
+    and only when the package is tracked there, no tracked file differs from
+    ``HEAD`` and no untracked file is in the package. Anything else is
+    unknown.
     """
 
     package = Path(__file__).resolve().parent
@@ -252,31 +254,28 @@ def running_verifier_commit() -> str | None:
             )
     except (importlib.metadata.PackageNotFoundError, OSError, TypeError, ValueError):
         pass
-    try:
-        head = subprocess.run(
-            ["git", "-C", str(package), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=30,
-        ).stdout.strip()
-        changes = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(package),
-                "status",
-                "--porcelain",
-                "--untracked-files=no",
-            ],
+
+    def git(*arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(package), *arguments],
             capture_output=True,
             text=True,
             check=True,
             timeout=60,
         ).stdout.strip()
+
+    try:
+        head = git("rev-parse", "HEAD")
+        # The package itself must be tracked: a copy dropped into another
+        # repository would otherwise answer with that repository's HEAD.
+        git("ls-files", "--error-unmatch", "--", str(package / "__init__.py"))
+        changed = git("status", "--porcelain", "--untracked-files=no")
+        untracked = git(
+            "status", "--porcelain", "--untracked-files=all", "--", str(package)
+        )
     except (OSError, subprocess.SubprocessError):
         return None
-    if changes or not _COMMIT_RE.fullmatch(head):
+    if changed or untracked or not _COMMIT_RE.fullmatch(head):
         return None
     return head
 

@@ -25,6 +25,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import AbstractSet, Any, Literal, TypeVar
 
+from axiom_encode import validation_waiver_read_trace as _waiver_read_trace
 from axiom_encode.bare_structure import bare_outline, slice_bare_path
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
@@ -4957,6 +4958,9 @@ def read_bounded_regular_file(
         ) from exc
     if not relative.parts:
         raise UnsafeCorpusPathError(f"{label} is not a file: {candidate}")
+    # The per-component opens below name only one component each, so a
+    # waiver audit's read trace is told the whole path here.
+    _waiver_read_trace.record_open(raw_candidate)
 
     base_flags = os.O_RDONLY | nofollow | getattr(os, "O_CLOEXEC", 0)
     nonblocking = getattr(os, "O_NONBLOCK", 0)
