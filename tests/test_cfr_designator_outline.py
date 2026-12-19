@@ -15,9 +15,10 @@ import pytest
 from axiom_encode.harness.cfr_designator_outline import cfr_designator_branches
 from axiom_encode.harness.source_completeness import (
     CHECK_DEFERRAL_REASON_IMPRECISE,
-    _cfr_dependency_citations,
+    SourceStructureBranch,
     _deferred_coverage,
-    _source_scope_cites_cfr_dependency,
+    _deferred_source_scope_text,
+    _reason_dependency_is_source_bound,
     _unread_deferral_branch_note,
     recognize_source_structure,
 )
@@ -152,6 +153,52 @@ def test_branch_text_is_its_own_text_up_to_the_next_marker():
         ),
         ("a path label of the wrong level", "(i) x\n", "us/regulation/7/1/2/a/i"),
         (
+            "a flush sentence after the last child",
+            "(b) Head.\n\n(1) Income:\n\n(i) wages.\n\n(ii) tips.\n\n"
+            "The State agency shall use the amounts under § 999.5(c).\n\n(2) Other.\n",
+            SECTION_LETTER,
+        ),
+        (
+            "a note after the last child",
+            INLINE_ROMAN + "\nNote to paragraph (b)(1): see § 999.5(c).\n",
+            LEAF,
+        ),
+        (
+            "an example block with its own capital items",
+            INLINE_ROMAN + "\nExample:\n(A) A worker earns $100.\n",
+            LEAF,
+        ),
+        (
+            "a table row",
+            INLINE_ROMAN + "\n| Size | Amount under § 999.5(c) |\n",
+            LEAF,
+        ),
+        (
+            "a label that may be a sibling of the root or a child",
+            "(h) Head.\n(1) a.\n(2) b.\n(i) Service under § 999.5(c).\n",
+            "us/regulation/7/999/2/h",
+        ),
+        (
+            "an italic (2) that may also continue the root's level",
+            "(1) Head:\n\n(i) x:\n\n(A) y:\n\n(1) p\n\n(2) q\n",
+            LEAF,
+        ),
+        (
+            "an inline label after a comma",
+            "(1) Income, (i) wages.\n\n(ii) tips.\n",
+            LEAF,
+        ),
+        (
+            "an inline label after a semicolon",
+            "(1) Income; (i) wages.\n\n(ii) tips.\n",
+            LEAF,
+        ),
+        (
+            "two inline first labels of different levels on one line",
+            "(1) Income: (i) wages. Gifts: (A) cash.\n\n(B) checks.\n",
+            LEAF,
+        ),
+        (
             "an ancestor label of the wrong level",
             "(1) Head:\n\n(i) x\n\n(ii) y\n",
             "us/regulation/7/1/2/1/1",
@@ -160,12 +207,6 @@ def test_branch_text_is_its_own_text_up_to_the_next_marker():
 )
 def test_known_bad_texts_read_nothing(label, text, citation_path):
     assert cfr_designator_branches(text, citation_path) == (), label
-
-
-def test_an_inline_first_label_that_is_not_needed_is_not_read():
-    # Nothing follows the inline (i): the outline reads without it.
-    text = "(1) Income: (i) wages; (ii) tips.\n"
-    assert cfr_designator_branches(text, LEAF) == ()
 
 
 def test_an_outline_with_an_inline_label_it_does_not_need_reads_nothing():
@@ -284,6 +325,22 @@ def test_known_bad_deferrals_stay_refused(label, citation_path, source, output, 
     assert checks == [CHECK_DEFERRAL_REASON_IMPRECISE.id], label
 
 
+def test_a_branch_the_source_reader_holds_keeps_its_text():
+    held = SourceStructureBranch(("ii",), "paragraph", "(ii)", "held text", 0, 9)
+    assert (
+        _deferred_source_scope_text(
+            ("ii",),
+            source_text=INLINE_ROMAN,
+            branches=(held,),
+            corpus_citation_path=LEAF,
+        )
+        == "held text"
+    )
+    assert _deferred_source_scope_text(
+        ("ii",), source_text=INLINE_ROMAN, branches=(), corpus_citation_path=LEAF
+    ).startswith("(ii) Gain from a business")
+
+
 def test_unread_branch_note_stays_for_a_branch_that_does_not_exist():
     branches = recognize_source_structure(INLINE_ROMAN, corpus_citation_path=LEAF)
     kwargs = {"source_text": INLINE_ROMAN, "corpus_citation_path": LEAF}
@@ -293,64 +350,21 @@ def test_unread_branch_note_stays_for_a_branch_that_does_not_exist():
     )
 
 
-# -- a bare list member after a section-sign citation -------------------------
-
-LIST_SOURCE = (
-    "(a) Standards. Households which are categorically eligible "
-    "(as defined in § 999.2(j)(2) or 999.2(j)(4)) do not have to meet the limits.\n"
-)
+# -- a bare list member is not read -------------------------------------------
 
 
-def _cites(reason: str, source: str) -> bool:
-    reason_citations = _cfr_dependency_citations(reason, unit_title="7")
-    return any(
-        _source_scope_cites_cfr_dependency(
-            source,
-            dependency=citation,
-            unit_title="7",
-            reason_citations=reason_citations,
+def test_bare_list_member_still_does_not_bind():
+    # Reading `999.2(j)(4)` in `§ 999.2(j)(2) or 999.2(j)(4)` would let a
+    # branch that also states law (here a dollar limit) be deferred on the
+    # list; it stays unread.
+    source = (
+        "(1) The limit is $2,000. Households categorically eligible "
+        "(as defined in § 999.2(j)(2) or 999.2(j)(4)) do not have to meet it.\n"
+    )
+    for reason in (
+        "Cannot be computed until 7 CFR 999.2(j)(4) is encoded.",
+        "Cannot be computed until § 999.2(j)(4) is encoded.",
+    ):
+        assert not _reason_dependency_is_source_bound(
+            reason, source, corpus_citation_path=LEAF, path=("i",)
         )
-        for citation in reason_citations
-        if citation.fragments == ("j", "4")
-    )
-
-
-def test_bare_list_member_binds_when_the_reason_names_the_whole_list():
-    assert _cites(
-        "Cannot be computed until 7 CFR 999.2(j)(2) and 7 CFR 999.2(j)(4) are encoded.",
-        LIST_SOURCE,
-    )
-
-
-@pytest.mark.parametrize(
-    ("label", "reason", "source"),
-    [
-        (
-            "reason omits the list's first member",
-            "Cannot be computed until 7 CFR 999.2(j)(4) is encoded.",
-            LIST_SOURCE,
-        ),
-        (
-            "member of another part",
-            "Cannot be computed until § 999.2(j)(2) and § 998.2(j)(4) are encoded.",
-            LIST_SOURCE.replace("or 999.2(j)(4)", "or 998.2(j)(4)"),
-        ),
-        (
-            "member after a double section sign",
-            "Cannot be computed until § 999.2(j)(2) and § 999.2(j)(4) are encoded.",
-            LIST_SOURCE.replace("§ 999.2(j)(2)", "§§ 999.2(j)(2)"),
-        ),
-        (
-            "member names another title",
-            "Cannot be computed until § 999.2(j)(2) and § 999.2(j)(4) are encoded.",
-            LIST_SOURCE.replace("999.2(j)(4))", "999.2(j)(4) of 8 CFR)"),
-        ),
-        (
-            "member without a link",
-            "Cannot be computed until § 999.2(j)(2) and § 999.2(j)(4) are encoded.",
-            "(a) The table in § 999.2(j)(2) or 999.2(j)(4) lists the households.\n",
-        ),
-    ],
-)
-def test_known_bad_list_members_stay_unbound(label, reason, source):
-    assert not _cites(reason, source), label

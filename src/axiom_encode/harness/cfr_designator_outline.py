@@ -17,9 +17,12 @@ glued to the marker before it (``(ii)(A)``, ``(3)(i)``), or a first label
 outline cannot be read without it.
 
 The reader returns nothing when any marker has no place, or more than one
-place (an italic ``(2)`` that can also continue a plain ``(2)``), when a
-marker continues the root's own level (a sibling of the unit), or when the
-body does not start with the unit's own marker. Paths are relative to the
+place (an italic ``(2)`` that can also continue a plain ``(2)``; a label
+that can continue the root's own level, as a sibling of the unit, as well
+as open a child), when a marker continues the root's own level, when a
+non-empty line does not start with a marker (unlabeled text, a note, an
+example or a table row), or when the body does not start with the unit's
+own marker. Paths are relative to the
 unit, as the other readers give them: the root has no branch, a child is
 ``(label,)``. Each branch holds its own text only, up to the next marker.
 
@@ -133,11 +136,13 @@ def _unit_root(corpus_citation_path: str) -> tuple[int, int] | None:
 def _place(stack: list[tuple[int, int]], label: str) -> list[tuple[int, int, int]]:
     """Every place of ``label``: ``(stack depth kept, level, index)``.
 
-    Depth 0 is the root, whose own level never continues.
+    Depth 0 is the root: a label that continues the root's own level would be
+    a sibling of the unit. It counts as a place, so that a label that could
+    be either a sibling or a child has two places.
     """
 
     places = []
-    for depth in range(1, len(stack)):
+    for depth in range(len(stack)):
         level, index = stack[depth]
         if _render(level, index + 1) == label:
             places.append((depth, level, index + 1))
@@ -155,7 +160,7 @@ def _parse(
     placed = []
     for marker in markers:
         places = _place(stack, marker.label)
-        if len(places) != 1:
+        if len(places) != 1 or places[0][0] == 0:
             return None
         depth, level, index = places[0]
         del stack[depth:]
@@ -192,8 +197,14 @@ def cfr_designator_branches(
     root = _unit_root(corpus_citation_path)
     if root is None or not isinstance(text, str):
         return ()
+    if any(
+        line.strip() and _LINE_CHAIN.match(line) is None for line in text.splitlines()
+    ):
+        # Unlabeled text (a flush sentence, a note, an example, a table row)
+        # has no place in the outline and would widen the branch before it.
+        return ()
     markers, lines = _line_markers(text)
-    if not markers or text[: markers[0].start].strip():
+    if not markers:
         return ()
     if markers[0].label != _render(*root):
         return ()
