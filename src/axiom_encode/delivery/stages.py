@@ -719,7 +719,10 @@ def stage_table(timelines: Sequence[UnitTimeline]) -> dict[str, dict[str, Any]]:
         before = _required_before(stage)
         table[stage] = {
             "reached": sum(1 for t in timelines if stage in t.stages),
-            "waiting": sum(
+            # An optional stage has no waiting units: a unit may skip it.
+            "waiting": None
+            if stage in OPTIONAL_STAGES
+            else sum(
                 1 for t in timelines if before in t.stages and stage not in t.stages
             ),
             "step": _summary([p[0] for p in pairs if p[0] is not None]),
@@ -866,7 +869,8 @@ def markdown(summary: Mapping[str, Any]) -> str:
     ]
     for stage, row in summary["stages"].items():
         lines.append(
-            f"| {stage} | {row['reached']} | {row['waiting']} | "
+            f"| {stage} | {row['reached']} | "
+            f"{'-' if row['waiting'] is None else row['waiting']} | "
             f"{_fmt(row['step']['median_h'])} | "
             f"{_fmt(row['step']['p90_h'])} | {_fmt(row['since_first']['median_h'])} | "
             f"{_fmt(row['since_first']['p90_h'])} |"
