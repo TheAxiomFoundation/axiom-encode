@@ -372,6 +372,11 @@ def _switch_writes(tree: ast.AST) -> list[str]:
         elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
             if node.name in names:
                 writes.append(f"match {node.name}")
+        elif isinstance(node, ast.MatchMapping):
+            if node.rest in names:
+                writes.append(f"match {node.rest}")
+        elif isinstance(node, ast.TypeAlias):
+            targets = [node.name]
         elif isinstance(node, ast.keyword):
             if node.arg in names:
                 writes.append(f"keyword {node.arg}")
@@ -414,6 +419,8 @@ def test_no_code_in_the_encoder_writes_a_switch_another_way():
         "def PIN_CASCADE_ENABLED(): pass",
         "try:\n    pass\nexcept E as PIN_CASCADE_ENABLED:\n    pass",
         "match x:\n    case PIN_CASCADE_ENABLED:\n        pass",
+        "match x:\n    case {**PIN_CASCADE_ENABLED}:\n        pass",
+        "type REVIEWED_REPLACEMENT_ENABLED = int",
         "def f():\n    global PIN_CASCADE_ENABLED",
         "def f():\n    def g():\n        nonlocal PIN_CASCADE_ENABLED",
         "vars(mod).update(REVIEWED_REPLACEMENT_RECEIPT_ENABLED=True)",

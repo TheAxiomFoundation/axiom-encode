@@ -35,7 +35,8 @@ so it does not depend on the shipped values. It fails when a switch in a
 `reviewed_replacement*.py` module is added without an entry here, or is
 declared twice or written anywhere else in `src/` (assignment, `setattr`,
 a `globals()` key, a loop or tuple target, a `global` statement; and no
-string literal in `src/` equals a switch name). It shows for each switch that:
+string literal in `src/` equals a switch name; a name built at run time is
+outside any static scan). It shows for each switch that:
 
 - (a) off, every public function whose first statement is its module's switch
   gate (61 functions in the seven lane modules) refuses before it uses any
@@ -94,7 +95,6 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   whose rule name, entity, period or dtype changes; a pinned value that changes.
 - Owner ask: "Turn on the pin cascade (`PIN_CASCADE_ENABLED`) in one encoder PR,
   in the same rulespec-us pin move as the receipt readers?"
-
 - Test lines to change: `tests/test_reviewed_replacement_pin_cascade.py`
   `test_the_switch_is_off_and_pinned`; the "= False" status lines in
   `docs/local-reviewed-replacements.md` and
@@ -114,7 +114,6 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   is also refused by `replacement_check`, which the writer runs first.
 - Owner ask: "Turn on whole-tree validation (`UNIVERSE_VALIDATION_ENABLED`) in
   one encoder PR? It runs only inside a replacement signing run."
-
 - Test lines to change: none found (its tests set the value they need).
 
 ### 4. `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER`
@@ -138,7 +137,6 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   deterministic owner record of a pinner without a re-encode, and also becomes
   the owner of a pinner that has no owner manifest. Values the pinner reads
   must still be unchanged."
-
 - Test lines to change: `tests/test_reviewed_replacement_pin_cascade_promotion.py`
   `test_the_owner_decision_is_off_and_pinned`; the "= False" status lines in
   `docs/local-reviewed-replacements.md` and
