@@ -73,6 +73,7 @@ from axiom_encode.constants import (
     RULESPEC_TEST_FILE_SUFFIX,
 )
 from axiom_encode.formula_tokens import formula_identifiers
+from axiom_encode.yaml_serialization import safe_dump_yaml
 
 SLOT_MAP_SCHEMA = "axiom-encode/program-slot-map/v1"
 REPORT_SCHEMA = "axiom-encode/program-assemble-report/v1"
@@ -898,7 +899,7 @@ def _render(slot_map: SlotMap, spec: Mapping[str, Any]) -> bytes:
         "# Do not edit by hand: change the slot map or the landed modules and\n"
         "# generate again. Legal content is refused here; it comes from encoded units.\n"
     )
-    body = yaml.safe_dump(
+    body = safe_dump_yaml(
         dict(spec),
         sort_keys=False,
         default_flow_style=False,
