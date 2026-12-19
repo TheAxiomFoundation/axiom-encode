@@ -142,7 +142,7 @@ def _git(repo: Path, *args: str, when: datetime | None = None) -> None:
         "GIT_AUTHOR_EMAIL": "t@example.invalid",
         "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@example.invalid",
-        "PATH": os.environ["PATH"],
+        "PATH": os.environ.get("PATH", ""),
     }
     if when is not None:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when.isoformat()
