@@ -374,6 +374,7 @@ def is_retired_source_metadata_plan(source_bundle_json: str) -> bool:
     return isinstance(payload, dict) and payload.get("schema_version") in (
         "axiom-encode/retired-source-metadata-migration-plan/v1",
         "axiom-encode/retired-source-metadata-migration-plan/v2",
+        "axiom-encode/retired-source-metadata-migration-plan/v3",
     )
 
 

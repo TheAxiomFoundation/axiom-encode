@@ -1,0 +1,34 @@
+format: rulespec/v1
+module:
+  summary: Probe of one clause.
+  source_verification:
+    corpus_citation_path: us/statute/42/1437g/z
+inputs:
+- name: construction_would_result_in_net_increase_in_units
+  entity: Person
+  dtype: Boolean
+  period: Day
+rules:
+- name: new_construction_use_prohibited
+  kind: derived
+  entity: Person
+  dtype: Judgment
+  period: Day
+  source: 42 U.S.C. 1437g(g)(3)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/42/1437g/z
+          excerpt: Except as provided in subparagraphs (B) and (C), a public housing
+            agency may not use any of the amounts allocated for the agency from the
+            Capital Fund or Operating Fund for the purpose of constructing any public
+            housing unit, if such construction would result in a net increase from
+            the number of public housing units owned, assisted, or operated by the
+            public housing agency on October 1, 1999, including any public housing
+            units demolished as part of any revitalization effort.
+  versions:
+  - effective_from: '0001-01-01'
+    formula: construction_would_result_in_net_increase_in_units
