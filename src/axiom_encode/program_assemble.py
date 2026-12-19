@@ -1560,9 +1560,14 @@ def run_programs(argv: Iterable[str]) -> int:
     """Entry point of ``axiom-encode programs``."""
 
     args = list(argv)
+    if args and args[0] == "slots":
+        from axiom_encode.program_slots import run_slots
+
+        return run_slots(args[1:])
     if not args or args[0] != "assemble":
         print(
-            "usage: axiom-encode programs assemble --root R --slot-map S --dry-run",
+            "usage: axiom-encode programs assemble --root R --slot-map S --dry-run\n"
+            "       axiom-encode programs slots --root R --program P",
             file=sys.stderr,
         )
         return 2

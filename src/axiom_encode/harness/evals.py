@@ -1304,6 +1304,8 @@ class EvalWorkspace:
     review_findings_files: list[EvalContextFile] = field(default_factory=list)
     policy_prefix: str | None = None
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    # Federal slots this unit's source text can fill, as (program, slot).
+    program_slots: tuple[tuple[str, Any], ...] = ()
     # Context files the budget withheld from the model (dropped, or given in
     # interface form). Their real bytes are kept outside the model's
     # workspace, under `withheld_context_root`, so the eval root still gets
@@ -7581,10 +7583,14 @@ def prepare_eval_workspace(
             context_priorities.append((ContextPriority.TEST, len(context_files) - 2))
 
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    program_slots: tuple[tuple[str, Any], ...] = ()
     excluded_imports: dict[str, tuple[str, list[str]]] = {}
     if mode == "repo-augmented":
         sibling_module_rule_names = _same_directory_sibling_rule_names(
             target_rel, context_corpus_root
+        )
+        program_slots = _program_slots_for_prompt(
+            target_rel, context_corpus_root, source_text
         )
         selected = _auto_select_context_files(citation, context_corpus_root)
         precedent_paths = list(selected)
@@ -7826,6 +7832,7 @@ def prepare_eval_workspace(
         review_findings_files=review_findings_files,
         policy_prefix=jurisdiction_prefix(context_corpus_root),
         sibling_module_rule_names=sibling_module_rule_names,
+        program_slots=program_slots,
         withheld_context_root=(
             withheld_context_root if withheld_context_files else None
         ),
@@ -8516,6 +8523,64 @@ def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
         for part in re.split(r"([0-9]+)", name)
         if part
     )
+
+
+def _program_slots_for_prompt(
+    target_rel: Path | None,
+    policy_root: Path,
+    source_text: str,
+) -> tuple[tuple[str, Any], ...]:
+    """The federal slots this unit's source text can fill (prompt advice).
+
+    Selection (``program_slots.select_slots``): the programs whose program
+    file scopes a module in the target's directory; of their federal slots,
+    those whose name shares at least two content words, and at least half of
+    them, with the source text; at most eight. The validator check
+    ``find_program_slot_fill_issues`` stays the gate, so anything unreadable
+    gives an empty list.
+    """
+    if target_rel is None:
+        return ()
+    from axiom_encode.program_slots import slots_for_prompt
+
+    try:
+        return slots_for_prompt(policy_root, Path(target_rel), source_text)
+    except Exception:  # advice only; the validator is the gate
+        return ()
+
+
+def _format_program_slot_section(program_slots: Sequence[tuple[str, Any]]) -> str:
+    """Tell the encoder which federal slots its unit may fill, by name."""
+    if not program_slots:
+        return ""
+    lines = []
+    for program, slot in program_slots:
+        entity = "/".join(slot.entities) or "any entity"
+        period = "/".join(slot.periods) or "any period"
+        kind = slot.dtype_hint or "type not stated"
+        if slot.unit_hint:
+            kind = f"{kind} ({slot.unit_hint})"
+        reader = slot.readers[0]
+        lines.append(
+            f"  - `{slot.name}` (program `{program}`): entity {entity}, period "
+            f"{period}, {kind}; read by `{reader.rule}` "
+            f"({reader.citation or reader.module})"
+        )
+    listing = "\n".join(lines)
+    return f"""
+Federal slots that this source unit may fill:
+- A federal rule on the program's benefit path reads each name below, and no
+  federal rule defines it. The state fills a slot by giving one rule exactly
+  that name, entity and period. Validation rejects a rule that takes a slot
+  name on another entity or period (`Federal slot fill mismatch`).
+{listing}
+- If this source unit states the value of one of these slots for the whole
+  entity and period shown, name that rule exactly as the slot.
+- If the unit states only a part of a slot (one expense type of a total, one
+  route of a condition), or states it per person, per payment or per day, do
+  not use the slot name: name the rule for what the unit states.
+- If the unit states none of them, ignore this list.
+"""
 
 
 def _same_directory_sibling_rule_names(
@@ -14751,7 +14816,7 @@ import or re-export that exact canonical concept instead of duplicating it local
                 workspace.sibling_module_rule_names,
                 rulespec_context_files,
             )
-        )
+        ) + _format_program_slot_section(workspace.program_slots)
         cited_context_imports_section = _format_cited_context_import_guidance(
             source_text,
             rulespec_context_files,

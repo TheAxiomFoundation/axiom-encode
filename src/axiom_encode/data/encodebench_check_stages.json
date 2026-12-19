@@ -192,6 +192,7 @@
     "source_is_outside_requested_source": "source_bound",
     "noncanonical_corpus_citation_path": "source_bound",
     "sibling_rule_name_collision": "structure",
+    "federal_slot_fill_mismatch": "structure",
     "person_scoped_rate_base": "structure",
     "judgment_conditional_formula": "structure",
     "delegated_policy_setting_missing": "structure",
