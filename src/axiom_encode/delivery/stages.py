@@ -379,6 +379,18 @@ def _newer_runtime_ready(
     return min(times) if times else None
 
 
+def _replace_span(attempt: Attempt, start: datetime, end: datetime) -> Attempt:
+    return Attempt(
+        attempt.citation,
+        start,
+        end,
+        attempt.outcome,
+        attempt.review,
+        attempt.encoder_version,
+        attempt.run_name,
+    )
+
+
 def _attempt_segments(
     attempts: Sequence[Attempt],
     until: datetime,
@@ -392,6 +404,14 @@ def _attempt_segments(
     for attempt in attempts:
         start = attempt.started if covered is None else max(attempt.started, covered)
         if covered is not None and attempt.ended <= covered:
+            if attempt.clean and clipped and not clipped[-1].clean:
+                # A clean attempt inside a failed one: the clean one wins its
+                # own span; the rest stays with the outer attempt.
+                outer = clipped.pop()
+                clipped.append(_replace_span(outer, outer.started, attempt.started))
+                clipped.append(_replace_span(attempt, attempt.started, attempt.ended))
+                clipped.append(_replace_span(outer, attempt.ended, outer.ended))
+                clipped = [a for a in clipped if a.ended > a.started]
             continue
         clipped.append(
             Attempt(
@@ -413,7 +433,11 @@ def _attempt_segments(
         reason = (
             "infra"
             if attempt.infra
-            else ("encoding" if attempt.clean else "encoder_refusal")
+            else (
+                "encoding"
+                if attempt.clean or attempt.outcome == "running"
+                else "encoder_refusal"
+            )
         )
         segments.append(Segment(attempt.started, end, reason))
         if index + 1 >= len(attempts) or end >= until:
@@ -723,7 +747,10 @@ def stage_table(timelines: Sequence[UnitTimeline]) -> dict[str, dict[str, Any]]:
             "waiting": None
             if stage in OPTIONAL_STAGES
             else sum(
-                1 for t in timelines if before in t.stages and stage not in t.stages
+                1
+                for t in timelines
+                if before in t.stages
+                and STAGES.index(t.last_stage) < STAGES.index(stage)
             ),
             "step": _summary([p[0] for p in pairs if p[0] is not None]),
             "since_first": _summary([p[1] for p in pairs]),

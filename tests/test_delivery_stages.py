@@ -502,3 +502,44 @@ def test_rule_kind_of_reads_the_latest_clean_candidate(tmp_path):
     kind = delivery_cli._rule_kind_of("x", [attempt, missing])
     assert kind != "unknown"
     assert delivery_cli._rule_kind_of("x", [_attempt(0, 1, "refused")]) == "unknown"
+
+
+def test_as_of_running_attempt_is_encoding():
+    timeline = build_timeline(
+        "us/regulation/7/273/1", attempts=[_attempt(0, 10, "refused")], now=_h(5)
+    )
+    assert _totals(timeline) == {"encoding": 5}
+
+
+def test_clean_attempt_inside_a_failed_one_keeps_its_time():
+    timeline = build_timeline(
+        "us/regulation/7/273/1",
+        attempts=[
+            _attempt(0, 10, "refused"),
+            _attempt(2, 5, "clean_candidate", review="yes"),
+        ],
+    )
+    assert timeline.stages["reviewer_verdict"] == _h(5)
+    assert _totals(timeline) == {"encoder_refusal": 2, "encoding": 3}
+
+
+def test_waiting_leaves_out_units_past_the_stage():
+    timeline = build_timeline(
+        "us/regulation/7/273/1",
+        attempts=[_attempt(0, 1, "clean_candidate", review="yes")],
+        landed=_h(5),
+    )
+    table = summarize([timeline], label="t", now=None)["stages"]
+    assert table["second_review"]["waiting"] == 0
+    assert table["served_read"]["waiting"] == 1
+
+
+def test_cli_rejects_bad_at_and_missing_review_records(tmp_path):
+    units = tmp_path / "u.txt"
+    units.write_text("a\n")
+    with pytest.raises(SystemExit, match="--at"):
+        delivery_cli.main(["stages", "--units", f"s={units}", "--at", "yesterday"])
+    with pytest.raises(SystemExit, match="no such path"):
+        delivery_cli.main(
+            ["stages", "--units", f"s={units}", "--review-records", str(tmp_path / "x")]
+        )

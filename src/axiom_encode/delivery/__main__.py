@@ -343,6 +343,9 @@ def cmd_stages(args: argparse.Namespace) -> int:
     attempts = attempts_from_rows(read_attempt_rows(paths))
     if not attempts:
         print("warning: no attempt rows loaded from --results", file=sys.stderr)
+    missing = [p for p in args.review_records or [] if not Path(p).exists()]
+    if missing:
+        raise SystemExit(f"--review-records: no such path: {missing[0]}")
     reviews = read_review_records(args.review_records or [])
     try:
         events, waits = read_events(args.events or [])
@@ -360,7 +363,10 @@ def cmd_stages(args: argparse.Namespace) -> int:
     if args.rulespec:
         done, _, _ = _events(args)
         landed = first_landed(done)
-    now = _when(args.at, datetime.now(tz=UTC)) if not args.no_open else None
+    try:
+        now = _when(args.at, datetime.now(tz=UTC)) if not args.no_open else None
+    except ValueError as error:
+        raise SystemExit(f"--at: {error}") from None
     documents = []
     texts = []
     for spec in args.units:
