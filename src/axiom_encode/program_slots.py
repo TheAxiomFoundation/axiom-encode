@@ -43,6 +43,7 @@ from axiom_encode.program_assemble import (
     _manifest_hashes,
     _read_module,
     program_scope_targets,
+    program_transformations,
     walk,
 )
 
@@ -431,9 +432,10 @@ class ProgramSlots:
     """A program's slot list and the names its state scope already defines."""
 
     slot_list: SlotList
-    #: Rule name -> the state scope module that defines it (empty unless
-    #: asked for with ``with_state``).
-    state_defined: Mapping[str, str]
+    #: Rule name -> its definers outside the federal scope (state scope
+    #: modules, ``program:<program>``); empty unless asked for with
+    #: ``with_state``.
+    state_defined: Mapping[str, frozenset[str]]
     #: (path relative to the checkout, sha256 or None when missing) of every
     #: file looked up.
     files: tuple[tuple[str, str | None], ...]
@@ -451,15 +453,20 @@ def _sha256(path: Path) -> str | None:
 
 def _state_defined_names(
     root: Path, program: str, spec: Mapping[str, Any], attempted: set[str]
-) -> dict[str, str]:
-    """Rule names that the program's state scope modules define.
+) -> dict[str, frozenset[str]]:
+    """Rule names that the program defines outside the federal scope.
 
-    The program file's own transformations are not counted: they are the
-    hand wiring that a by-name fill replaces (the generated program file has
-    none), so their names stay open to the unit that states them.
+    A name maps to its definers: the state scope modules, and
+    ``program:<program>`` for a transformation of the program file. A
+    hand-written transformation counts: while it is in the served program
+    file, a second rule of its name breaks the program's compile. A generated
+    program file has no transformations, so these slots open by themselves
+    once it replaces the hand-written one.
     """
 
-    defined: dict[str, str] = {}
+    defined: dict[str, set[str]] = {}
+    for rule in program_transformations(program, spec):
+        defined.setdefault(rule.name, set()).add(f"program:{program}")
     for target in sorted(program_scope_targets(program, spec)):
         if target.partition(":")[0] == FEDERAL:
             continue
@@ -471,8 +478,8 @@ def _state_defined_names(
         rules = data.get("rules") if isinstance(data, Mapping) else None
         for raw in rules if isinstance(rules, list) else []:
             if isinstance(raw, Mapping) and isinstance(raw.get("name"), str):
-                defined.setdefault(raw["name"], target)
-    return defined
+                defined.setdefault(raw["name"], set()).add(target)
+    return {name: frozenset(owners) for name, owners in defined.items()}
 
 
 def program_slots(root: Path, program: str, *, with_state: bool = True) -> ProgramSlots:
@@ -514,7 +521,7 @@ def program_slots(root: Path, program: str, *, with_state: bool = True) -> Progr
 
 
 def cached_slots(root: Path, program: str) -> SlotList:
-    return program_slots(root, program).slot_list
+    return program_slots(root, program, with_state=False).slot_list
 
 
 def programs_for_target(root: Path, target_rel: Path) -> tuple[str, ...]:
@@ -609,7 +616,9 @@ def checkout_and_target(root: Path, path: Path) -> tuple[Path, Path] | None:
         absolute = path if path.is_absolute() else root / path
         if not path.is_absolute() and not absolute.exists():
             # A path relative to the checkout, given with a content root.
-            if (checkout / path).exists():
+            if (checkout / path).exists() or (
+                checkout != root and path.parts[:1] == (root.name,)
+            ):
                 absolute = checkout / path
         try:
             return checkout, absolute.resolve().relative_to(checkout.resolve())
@@ -648,12 +657,13 @@ def slots_for_prompt(
             entry = program_slots(root, program)
         except Exception:  # noqa: BLE001 - advice only
             continue
-        # A slot that another module of the state scope already defines is
-        # filled; a second rule of that name would clash in the program.
+        # A slot that another state scope module or the program file already
+        # defines is filled; a second rule of that name would clash in the
+        # program.
         open_slots = [
             slot
             for slot in entry.slot_list.slots
-            if entry.state_defined.get(slot.name, target) == target
+            if entry.state_defined.get(slot.name, frozenset()) <= {target}
             and slot.name not in seen
         ]
         for slot in select_slots(open_slots, source_text):

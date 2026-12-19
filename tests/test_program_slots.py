@@ -488,7 +488,7 @@ def test_cache_sees_a_new_state_module_and_a_new_import(tmp_path):
     assert "snap_total_shelter_costs" not in names
 
 
-def test_a_slot_the_program_file_wires_by_hand_stays_open(tmp_path):
+def test_a_slot_the_program_file_wires_by_hand_is_not_offered(tmp_path):
     root = _checkout(tmp_path)
     spec_path = root / "programs/us-xx/snap/fy-2026.yaml"
     spec = yaml.safe_load(spec_path.read_text())
@@ -504,8 +504,14 @@ def test_a_slot_the_program_file_wires_by_hand_stays_open(tmp_path):
     _write(spec_path, spec)
     text = "Total medical expenses of the household are the allowable costs."
     unit = Path("us-xx") / STATE_DIR / "block-2.yaml"
-    # The generated program file has no hand wiring; the unit that states the
-    # value fills the slot by name.
+    # While the hand-written transformation is served, a rule of its name
+    # would break the program's compile: not offered, also to a scoped unit.
+    assert ps.slots_for_prompt(root, unit, text) == ()
+    scoped = Path("us-xx") / STATE_DIR / "block-1.yaml"
+    assert ps.slots_for_prompt(root, scoped, text) == ()
+    # A generated program file has no transformations: the slot opens.
+    del spec["transformations"]
+    _write(spec_path, spec)
     assert [s.name for _, s in ps.slots_for_prompt(root, unit, text)] == [
         "snap_total_medical_expenses"
     ]
@@ -517,7 +523,32 @@ def test_a_checkout_relative_path_with_a_content_root(tmp_path):
     assert ps.checkout_and_target(
         root / "us-xx", Path("us-xx") / STATE_DIR / "block-1.yaml"
     ) == (root, module.relative_to(root))
+    assert ps.checkout_and_target(
+        root / "us-xx", Path("us-xx") / STATE_DIR / "not-yet.yaml"
+    ) == (root, Path("us-xx") / STATE_DIR / "not-yet.yaml")
     assert ps.checkout_and_target(root / "us-xx", Path(STATE_DIR) / "new.yaml") == (
         root,
         Path("us-xx") / STATE_DIR / "new.yaml",
     )
+
+
+def test_a_slot_two_scoped_modules_define_is_not_offered_to_either(tmp_path):
+    root = _checkout(tmp_path)
+    spec_path = root / "programs/us-xx/snap/fy-2026.yaml"
+    spec = yaml.safe_load(spec_path.read_text())
+    spec["scope"]["state"].append(f"{STATE_DIR}/block-2")
+    _write(spec_path, spec)
+    for block in ("block-1", "block-2"):
+        _write(
+            root / "us-xx" / STATE_DIR / f"{block}.yaml",
+            {
+                "format": "rulespec/v1",
+                "rules": [
+                    _rule("snap_total_medical_expenses", "Household", "Money", "1")
+                ],
+            },
+        )
+    text = "Total medical expenses of the household are the allowable costs."
+    for block in ("block-1", "block-2"):
+        unit = Path("us-xx") / STATE_DIR / f"{block}.yaml"
+        assert ps.slots_for_prompt(root, unit, text) == (), block
