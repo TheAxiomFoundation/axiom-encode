@@ -1,0 +1,19 @@
+{
+  "id": "local-nd-insurance-cap-6d7c5fdd",
+  "run_id": "local-nd-insurance-cap-6d7c5fdd",
+  "citation": "us-nd/statute/57/57-38-29.3",
+  "module": "us-nd/statutes/57/57-38-29/3.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "issues": [
+    "Source scope mismatch: `credit_per_insured` is declared on `Person`, but the embedded source states a `TaxUnit` unit-scoped test. Encode the rule at the source-stated unit scope or cite source text that states the person-level test."
+  ],
+  "rules": {
+    "source-scope": 1
+  },
+  "error": null
+}

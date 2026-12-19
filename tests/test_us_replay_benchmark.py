@@ -109,6 +109,9 @@ SCHEDULE_N_FIXTURE_ALLOWANCE = 4 * 64 * 1024
 # measures 161,766 bytes and has its own three-block allowance.
 FLAT_ROMAN_FIXTURE = "local-435-554-flat-roman-20261127"
 FLAT_ROMAN_FIXTURE_ALLOWANCE = 3 * 64 * 1024
+# The public local-nd-insurance-cap-6d7c5fdd diagnostic has a separate 64 KiB cap.
+ND_INSURED_CAP_FIXTURE = "local-nd-insurance-cap-6d7c5fdd"
+ND_INSURED_CAP_FIXTURE_ALLOWANCE = 64 * 1024
 # The retained 1396a(xx) diagnostic has its own two-block allowance.
 USC_1396A_XX_FIXTURE = "local-usc-42-1396a-xx-outline-67eb657c"
 USC_1396A_XX_FIXTURE_ALLOWANCE = 2 * 64 * 1024
@@ -134,6 +137,7 @@ MAX_FIXTURE_BYTES = (
     + PRINTED_TABLE_FIXTURE_ALLOWANCE
     + SCHEDULE_N_FIXTURE_ALLOWANCE
     + FLAT_ROMAN_FIXTURE_ALLOWANCE
+    + ND_INSURED_CAP_FIXTURE_ALLOWANCE
     + USC_1396A_XX_FIXTURE_ALLOWANCE
     + LEAF_ROMAN_FIXTURE_ALLOWANCE
     + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
@@ -363,6 +367,12 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SCHEDULE_N_FIXTURE_ALLOWANCE == (
         (schedule_n_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    nd_insured_cap_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / ND_INSURED_CAP_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < nd_insured_cap_bytes <= ND_INSURED_CAP_FIXTURE_ALLOWANCE
     flat_roman_bytes = sum(
         path.stat().st_size
         for path in (FIXTURES / FLAT_ROMAN_FIXTURE).rglob("*")
@@ -423,6 +433,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - proof_alias_bytes
         - printed_table_bytes
         - schedule_n_bytes
+        - nd_insured_cap_bytes
         - flat_roman_bytes
         - usc_1396a_xx_bytes
         - leaf_roman_bytes

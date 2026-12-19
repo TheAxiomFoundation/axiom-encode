@@ -25101,6 +25101,24 @@ _PERSON_SCOPE_SOURCE_PATTERN = re.compile(
     r"allowed\s+(?:a\s+)?credit)",
     flags=re.IGNORECASE,
 )
+# A sentence that caps the amount for each person is independent evidence
+# of person scope. A separate taxpayer or household atom makes the combined
+# rule mixed. Keep the amount and optional period bounded so an aggregate
+# limit or a second condition cannot supply that evidence.
+_PER_PERSON_LIMIT = re.compile(
+    r"(?:(?:the|a|an) )?(?:credit|benefit|allowance|deduction|payment|amount) "
+    r"(?:under this section )?for each "
+    r"(?:(?:insured|eligible|qualifying|qualified|resident|nonresident) )?"
+    r"(?:individual|person|member|claimant|child|applicant|recipient|participant|client) "
+    r"(?:(?:(?:may|must|shall) not|cannot) exceed|is limited to) "
+    r"(?:\$?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?(?: dollars?)?"
+    r"|(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
+    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)"
+    r"[ -]){1,9}dollars?)"
+    r"(?: (?:in (?:any|a|each|the)|per) (?:taxable |calendar )?(?:year|month|week|day))?\.?",
+    flags=re.IGNORECASE | re.ASCII,
+)
 _INDIVIDUAL_TAX_CREDIT_AMOUNT_SOURCE_PATTERN = re.compile(
     r"\bcredit\s+against\s+the\s+tax\s+imposed\b"
     r"[\s\S]{0,240}?\b(?:resident\s+)?individuals?\b"
@@ -25511,7 +25529,11 @@ def _classify_source_scope(text: str) -> str | None:
     classification_text = _mask_person_resource_type_description(
         _mask_family_expense_table_instruction(_mask_household_filing_statuses(text))
     )
-    person_scoped = _PERSON_SCOPE_SOURCE_PATTERN.search(classification_text) is not None
+    person_scoped = (
+        _PERSON_SCOPE_SOURCE_PATTERN.search(classification_text) is not None
+        or _PER_PERSON_LIMIT.fullmatch(" ".join(classification_text.split()))
+        is not None
+    )
     unit_scoped = (
         _UNIT_SCOPE_SOURCE_PATTERN.search(classification_text) is not None
         or _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(classification_text) is not None

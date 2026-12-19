@@ -1,0 +1,240 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us-nd/statute/57/57-38-29.3
+    source_sha256: 3b5769073ae9e492aa51aae6bfea8505e58e7826a6d968ad94e6edb76f8a564a
+  summary: |-
+    A credit against an individual's tax liability under this chapter is provided to each taxpayer in
+    the amount of the premiums paid during the taxable year by the taxpayer for qualified long-term
+    care partnership plan insurance coverage for the taxpayer or the taxpayer's spouse, or both.
+    The credit under this section for each insured individual may not exceed two hundred fifty
+    dollars in any taxable year.
+inputs:
+  - name: qualified_long_term_care_policy_under_section_7702B_b
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: policy_issue_date_meets_approved_medicaid_amendment_date
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: policy_meets_adopted_naic_requirements
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: commissioner_certifies_policy_meets_naic_requirements
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: purchaser_age_at_purchase
+    entity: Person
+    dtype: Integer
+    period: Year
+  - name: policy_provides_compound_annual_inflation_protection
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: policy_provides_some_inflation_protection
+    entity: Person
+    dtype: Boolean
+    period: Year
+  - name: qualified_partnership_plan_premiums_paid_by_taxpayer_for_insured
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Year
+rules:
+  - name: annual_credit_cap_per_insured
+    kind: parameter
+    dtype: Money
+    unit: USD
+    period: Year
+    source: N.D.C.C. 57-38-29.3
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "The credit under this section for each insured individual may not exceed two hundred fifty dollars in any taxable year."
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          250
+  - name: compound_inflation_protection_age_ceiling
+    kind: parameter
+    dtype: Integer
+    source: N.D.C.C. 57-38-29.3(3)(a)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Has not attained age sixty-one as of the date of purchase, if the policy provides compound annual inflation protection;"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          61
+  - name: some_inflation_protection_age_floor
+    kind: parameter
+    dtype: Integer
+    source: N.D.C.C. 57-38-29.3(3)(b)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Has attained age sixty-one but has not attained age seventy-six as of the date of purchase, if the policy provides some level of inflation protection; or"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          61
+  - name: some_inflation_protection_age_ceiling
+    kind: parameter
+    dtype: Integer
+    source: N.D.C.C. 57-38-29.3(3)(b)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Has attained age sixty-one but has not attained age seventy-six as of the date of purchase, if the policy provides some level of inflation protection; or"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          76
+  - name: no_inflation_protection_age_floor
+    kind: parameter
+    dtype: Integer
+    source: N.D.C.C. 57-38-29.3(3)(c)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Has attained age seventy-six as of the date of purchase."
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          76
+  - name: qualified_long_term_care_partnership_plan
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Year
+    source: N.D.C.C. 57-38-29.3, definition and items 1 through 3
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: definition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: 'For purposes of this section, "qualified long-term care partnership plan" is one that:'
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Is a qualified long-term care insurance policy, as defined in section 7702B(b) of the Internal Revenue Code of 1986, with an issue date on or after the date specified in an approved Medicaid state plan amendment that provides for the disregard of assets;"
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Meets the requirements of the long-term care insurance model regulations and the long-term care insurance model act promulgated by the national association of insurance commissioners as adopted as of October 2000, or the insurance commissioner certifies that the policy meets those requirements; and"
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Is purchased by an individual who:"
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Has not attained age sixty-one as of the date of purchase, if the policy provides compound annual inflation protection;"
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Has attained age sixty-one but has not attained age seventy-six as of the date of purchase, if the policy provides some level of inflation protection; or"
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "Has attained age seventy-six as of the date of purchase."
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          qualified_long_term_care_policy_under_section_7702B_b
+          and policy_issue_date_meets_approved_medicaid_amendment_date
+          and (policy_meets_adopted_naic_requirements or commissioner_certifies_policy_meets_naic_requirements)
+          and (
+            (purchaser_age_at_purchase < compound_inflation_protection_age_ceiling and policy_provides_compound_annual_inflation_protection)
+            or (purchaser_age_at_purchase >= some_inflation_protection_age_floor and purchaser_age_at_purchase < some_inflation_protection_age_ceiling and policy_provides_some_inflation_protection)
+            or purchaser_age_at_purchase >= no_inflation_protection_age_floor
+          )
+  - name: credit_per_insured
+    kind: derived
+    entity: Person
+    dtype: Money
+    unit: USD
+    period: Year
+    source: N.D.C.C. 57-38-29.3, credit and per-insured limitation
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "A credit against an individual's tax liability under this chapter is provided to each taxpayer in the amount of the premiums paid during the taxable year by the taxpayer for qualified long-term care partnership plan insurance coverage for the taxpayer or the taxpayer's spouse, or both."
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "The credit under this section for each insured individual may not exceed two hundred fifty dollars in any taxable year."
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          min(qualified_partnership_plan_premiums_paid_by_taxpayer_for_insured, annual_credit_cap_per_insured)
+  - name: partnership_credit_taxpayer_or_spouse
+    kind: data_relation
+    data_relation:
+      predicate: partnership_credit_taxpayer_or_spouse
+      arity: 2
+      arguments: [Person, TaxUnit]
+    source: N.D.C.C. 57-38-29.3, taxpayer or spouse
+  - name: long_term_care_partnership_credit
+    kind: derived
+    entity: TaxUnit
+    dtype: Money
+    unit: USD
+    period: Year
+    source: N.D.C.C. 57-38-29.3, credit for taxpayer or spouse or both
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "A credit against an individual's tax liability under this chapter is provided to each taxpayer in the amount of the premiums paid during the taxable year by the taxpayer for qualified long-term care partnership plan insurance coverage for the taxpayer or the taxpayer's spouse, or both."
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us-nd/statute/57/57-38-29.3
+              excerpt: "The credit under this section for each insured individual may not exceed two hundred fifty dollars in any taxable year."
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          sum(partnership_credit_taxpayer_or_spouse.credit_per_insured)
