@@ -64,6 +64,8 @@ GUIDANCE_PHRASES = (
     "differ only in who meets the rule and whose other inputs are identical",
     "do not let the Person rule compare with N",
     "Make that comparison the whole formula or one part of a top-level `and`",
+    "let the other parts of that `and` read only local rules, parameters and "
+    "declared inputs",
 )
 
 
