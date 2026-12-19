@@ -1814,13 +1814,13 @@ def _run_binding_issues(
     null, or when the status is one from before ``in_progress``. Every other
     failure is a present value that differs, and refuses at once.
     """
-    issues: list[tuple[str, bool]] = []
+    failures: list[tuple[str, bool]] = []
 
     def check(name: str, expected: str, observed: object, matches: bool) -> None:
         if observed is None:
-            issues.append((f"{name} expected {expected}, observed missing", True))
+            failures.append((f"{name} expected {expected}, observed missing", True))
         elif not matches:
-            issues.append(
+            failures.append(
                 (
                     f"{name} expected {expected}, observed {_observed_text(observed)}",
                     False,
@@ -1838,7 +1838,7 @@ def _run_binding_issues(
         check(name, repr(expected), observed, observed == expected)
     status = run.get("status")
     if isinstance(status, str) and status in _RUN_STATUSES_BEFORE_IN_PROGRESS:
-        issues.append(
+        failures.append(
             (f"status expected 'in_progress', observed {_observed_text(status)}", True)
         )
     else:
@@ -1861,14 +1861,14 @@ def _run_binding_issues(
             login == selector.actor,
         )
     else:
-        issues.append(
+        failures.append(
             (
                 "triggering_actor expected an object, observed "
                 + _observed_text(actor),
                 False,
             )
         )
-    return issues
+    return failures
 
 
 def _run_reread_wait_seconds() -> float | None:
@@ -1909,13 +1909,13 @@ def _live_signing_run(
         )
         reads += 1
         _log_read_budget("admission", "first")
-        issues = _run_binding_issues(run, selector)
-        if not issues:
+        failures = _run_binding_issues(run, selector)
+        if not failures:
             return run
-        details = "; ".join(text for text, _stale in issues)
+        details = "; ".join(text for text, _stale in failures)
         wait = (
             _run_reread_wait_seconds()
-            if reread_stale_run is True and all(stale for _text, stale in issues)
+            if reread_stale_run is True and all(stale for _text, stale in failures)
             else None
         )
         if wait is None:
