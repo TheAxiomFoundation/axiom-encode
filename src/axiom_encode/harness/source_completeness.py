@@ -2623,6 +2623,36 @@ for those <source-stated modifiers> rates is supplied in the available context`;
 not repeat the dependency in that missing object or append a relative clause."""
 
 
+# A CFR unit's reason that defers on a paragraph of its own section.
+_OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
+    r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
+    r"(?:\s*(?:,|,?\s*and|,?\s*or|through)\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
+    r"\s+of\s+this\s+section\b",
+    flags=re.IGNORECASE,
+)
+_OWN_SECTION_DEPENDENCY_HINT = (
+    "\nThis `reason` defers on a paragraph of the unit's own CFR section. "
+    "A paragraph of the unit's own section is never a dependency to defer on: "
+    "import its export when the context lists one, otherwise declare a local "
+    "input named from this branch's own words, and encode the branch. Never "
+    "defer the branch or the whole unit on it."
+)
+
+
+def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) -> bool:
+    """Whether a CFR unit's ``reason`` names a paragraph of the unit's section."""
+
+    cfr_unit = _cfr_unit_identity(corpus_citation_path)
+    if cfr_unit is None or not reason:
+        return False
+    if _OWN_SECTION_PARAGRAPH_REFERENCE.search(reason):
+        return True
+    return any(
+        citation.identity == cfr_unit and citation.fragments
+        for citation in _cfr_dependency_citations(reason, unit_title=cfr_unit[0])
+    )
+
+
 _RECOGNIZED_DEFERRAL_CITATION_HINT = (
     "\nThe current-source branch citation in `reason` is already "
     "recognized; correct the bounded dependency, runtime-gap, or repeal "
@@ -2718,6 +2748,8 @@ def _imprecise_deferral_retry_shape(
         if _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
         else _IMPRECISE_DEFERRAL_RETRY_EXAMPLE
     )
+    if _reason_defers_on_own_cfr_section(reason, corpus_citation_path):
+        branch_hint += _OWN_SECTION_DEPENDENCY_HINT
     shape = _IMPRECISE_DEFERRAL_RETRY_SHAPE.replace("{example}", example)
     return f"{shape}{branch_hint}"
 
