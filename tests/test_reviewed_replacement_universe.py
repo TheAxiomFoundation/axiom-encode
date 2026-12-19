@@ -3747,3 +3747,59 @@ def test_r7_a_quote_at_the_start_of_the_path_is_read_as_the_engine_reads_it(
     b, _c = _trees(tmp_path, _base_files(), {})
     with pytest.raises(universe.UniverseError, match="would read it differently"):
         universe.engine_closure(b, ["us:'statutes/1/rate"])
+
+
+# --- A failed worker keeps its error output ------------------------------------------
+
+
+def _worker_refusal(monkeypatch, tmp_path, script: str, jobs=None) -> str:
+    monkeypatch.setattr(universe, "_TEST_WORKER", script)
+    jobs = jobs or [("base", tmp_path, "us/statutes/1/amount.test.yaml", None)]
+    with pytest.raises(universe.UniverseError) as caught:
+        universe._run_tests_in_workers(tmp_path, jobs, 1, None)
+    return str(caught.value)
+
+
+def test_failed_worker_keeps_its_whole_error_output(monkeypatch, tmp_path):
+    script = (
+        "import sys\n"
+        "sys.stderr.write('Traceback (most recent call last):\\n"
+        '  File "x.py", line 3\\n    value = (\\n            ^\\n\')\n'
+        "sys.stderr.write('SyntaxError: the real cause\\n        ^\\n')\n"
+        "sys.exit(3)\n"
+    )
+    message = _worker_refusal(monkeypatch, tmp_path, script)
+    first, _, rest = message.partition("\n")
+    assert first == "a companion-test worker failed:         ^"
+    assert "exit code: 3" in rest
+    assert "jobs: base us/statutes/1/amount.test.yaml" in rest
+    assert "Traceback (most recent call last):" in rest
+    assert "SyntaxError: the real cause" in rest
+
+
+def test_failed_worker_error_output_is_bounded(monkeypatch, tmp_path):
+    script = (
+        "import sys\nsys.stderr.write('HEAD' + 'x' * 30000 + 'TAIL')\nsys.exit(1)\n"
+    )
+    message = _worker_refusal(monkeypatch, tmp_path, script)
+    assert "(last 20000 of 30008 characters)" in message
+    first, _, rest = message.partition("\n")
+    assert len(first) == len("a companion-test worker failed: ") + 500
+    assert rest.endswith("TAIL") and "HEAD" not in rest
+    assert len(message) < 21_000
+
+
+def test_worker_with_no_result_and_no_error_output_says_so(monkeypatch, tmp_path):
+    message = _worker_refusal(monkeypatch, tmp_path, "pass\n")
+    assert message.startswith("a companion-test worker failed: no output")
+    assert "exit code: 0" in message and message.endswith("worker stderr:\n(empty)")
+
+
+def test_timed_out_worker_names_its_jobs(monkeypatch, tmp_path):
+    monkeypatch.setattr(universe, "UNIT_TIMEOUT_SECONDS", 1)
+    script = "import sys, time\nsys.stderr.write('started\\n')\nsys.stderr.flush()\ntime.sleep(30)\n"
+    message = _worker_refusal(monkeypatch, tmp_path, script)
+    assert message.startswith("a companion-test worker timed out\n")
+    assert "jobs: base us/statutes/1/amount.test.yaml" in message
+    assert "exit code" not in message
+    assert message.endswith("worker stderr:\nstarted")
