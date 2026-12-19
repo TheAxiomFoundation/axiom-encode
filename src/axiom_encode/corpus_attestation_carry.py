@@ -111,6 +111,7 @@ import yaml
 from yaml.nodes import MappingNode
 
 from axiom_encode import validation_waivers
+from axiom_encode.checks import declare_check
 from axiom_encode.corpus_release import (
     RELEASE_OBJECT_PUBLIC_KEY_ENV,
     CorpusReleaseObjectError,
@@ -151,6 +152,27 @@ _MAX_PROVISIONS_BYTES = 512 * 1024 * 1024
 _ATTESTATION_LOCATIONS = ("", "retired_manifest", "replacement_manifest")
 _YAML_SUFFIXES = (".yaml", ".yml")
 _TEST_SUFFIXES = (".test.yaml", ".test.yml")
+
+
+GUARD_CARRY_CANNOT_INSPECT = declare_check(
+    "guard:attestation-carry/cannot-inspect",
+    title="The attestation carry cannot inspect the checkout",
+    requires=(
+        "When the carry switch is on or unreadable, every Git read of the carry "
+        "succeeds through the trusted Git wrapper."
+    ),
+    why=(
+        "A refused or failed Git read leaves the carry undecided; running the "
+        "guard as if the carry were off would hide that refusal."
+    ),
+    fix=(
+        "Repair the checkout or the trusted Git wrapper so that the carry reads "
+        "succeed, then rerun the guard."
+    ),
+    cause="infra",
+    gate="ci",
+    site="axiom_encode/cli.py:guard_generated_change_issues",
+)
 
 
 class CarryStatus(str, Enum):

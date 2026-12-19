@@ -120,6 +120,7 @@ from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
+from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waivers as _validation_waivers
 from . import version_provenance as _version_provenance
@@ -364,6 +365,9 @@ from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
+    CHECK_RULES_ENGINE_COMPILE_CRASHED,
+    PLURAL_CITATION_HISTORY_STATUS,
+    VALIDATOR_CRASHED_DETAIL,
     ExistingTargetOracleContract,
     RuleSpecCompanionActuals,
     ValidationResult,
@@ -413,6 +417,7 @@ from .harness.validator_pipeline import (
     numeric_value_is_grounded,
     repair_nonnegative_amount_reductions,
     repair_source_table_band_scalar_parameters,
+    static_ci_findings,
 )
 from .legacy_exact_dependent_concepts import (
     LegacyExactDependentConceptError,
@@ -551,6 +556,9 @@ from .owner_checks import (
     OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
 )
 from .owner_checks import (
+    RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+)
+from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
 )
 from .producer_review_guidance import (
@@ -590,10 +598,28 @@ from .retired_source_metadata import (
     MIGRATION_TOOL as RETIRED_SOURCE_METADATA_TOOL,
 )
 from .retired_source_metadata import (
+    OWNER_KIND_ABSENT as RETIRED_SOURCE_METADATA_OWNER_ABSENT,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_LEGACY as RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_MIGRATED as RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_OLD_LAYOUT as RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
+)
+from .retired_source_metadata import (
+    PLAN_SCHEMA_V3 as RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3,
+)
+from .retired_source_metadata import (
     RECEIPT_DIR as RETIRED_SOURCE_METADATA_RECEIPT_DIR,
 )
 from .retired_source_metadata import (
     RetiredSourceMetadataError,
+)
+from .retired_source_metadata import (
+    bind_primaries_to_corpus as bind_retired_source_metadata_primaries_to_corpus,
 )
 from .retired_source_metadata import (
     build_migration as build_retired_source_metadata_migration,
@@ -602,7 +628,22 @@ from .retired_source_metadata import (
     canonical_json_bytes as retired_source_metadata_canonical_bytes,
 )
 from .retired_source_metadata import (
+    legacy_owner_manifest_issues as retired_source_metadata_legacy_owner_issues,
+)
+from .retired_source_metadata import (
     load_plan_bytes as load_retired_source_metadata_plan_bytes,
+)
+from .retired_source_metadata import (
+    plan_waiver_transition as retired_source_metadata_plan_waiver_transition,
+)
+from .retired_source_metadata import (
+    require_corpus_binding as require_retired_source_metadata_corpus_binding,
+)
+from .retired_source_metadata import (
+    require_no_new_finding as require_retired_source_metadata_no_new_finding,
+)
+from .retired_source_metadata import (
+    require_no_new_numeric_finding as require_retired_source_metadata_numeric_grounding,
 )
 from .retired_source_metadata import (
     verify_migration_replay as verify_retired_source_metadata_replay,
@@ -685,6 +726,7 @@ from .toolchain import (
     local_corpus_release_verification,
     local_signing_public_key,
     local_verification_active,
+    parse_rulespec_toolchain_bytes,
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
@@ -3856,6 +3898,26 @@ def main():
         help="Write replayable postimages and an unsigned receipt in a scratch checkout",
     )
     _add_required_corpus_path_argument(retired_metadata_parser)
+    retired_metadata_parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        type=Path,
+        default=None,
+        help=(
+            "Pinned axiom-rules-engine checkout. Required when the plan carries "
+            "waiver_transition: the lane measures every migrated file. Its HEAD "
+            "must be the engine that the base commit pins"
+        ),
+    )
+    retired_metadata_parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help=(
+            "Exact axiom-compose executable for composition modules (no "
+            "discovery); give the one that validation-waivers audit gets"
+        ),
+    )
+    _add_rulespec_dependency_root_argument(retired_metadata_parser)
 
     # test command
     test_parser = subparsers.add_parser(
@@ -5513,6 +5575,7 @@ def _fingerprint_validation_waiver_modules(
     corpus_release: LocalCorpusRelease | None = None,
     log_timings: bool = False,
     progress: _waiver_partition.WaiverAuditProgress | None = None,
+    report_crashed_validators: bool = False,
 ) -> list[dict[str, Any]]:
     """Execute validation and companions against one canonical checkout root.
 
@@ -5548,7 +5611,29 @@ def _fingerprint_validation_waiver_modules(
             corpus_release=corpus_release,
             log_timings=log_timings,
             progress=progress,
+            report_crashed_validators=report_crashed_validators,
         )
+
+
+def _validation_waiver_validator_crashed(validation) -> bool:
+    """Whether a validator did not measure: it raised, or its engine did not judge.
+
+    Two structural marks, no message text: the detail that the pipeline sets
+    when a step raised or its engine or composer did not judge the module
+    (``VALIDATOR_CRASHED_DETAIL``), and an issue of the
+    typed check ``compile:rules-engine/crashed`` (the engine did not judge the
+    artifact; the CI step reports its own engine crash that way, with the
+    shape of one measured finding).
+    """
+
+    if (getattr(validation, "details", None) or {}).get(
+        VALIDATOR_CRASHED_DETAIL
+    ) is True:
+        return True
+    return any(
+        getattr(issue, "check", None) == CHECK_RULES_ENGINE_COMPILE_CRASHED.id
+        for issue in (getattr(validation, "issues", None) or ())
+    )
 
 
 def _fingerprint_validation_waiver_modules_impl(
@@ -5562,8 +5647,16 @@ def _fingerprint_validation_waiver_modules_impl(
     corpus_release: LocalCorpusRelease | None = None,
     log_timings: bool = False,
     progress: _waiver_partition.WaiverAuditProgress | None = None,
+    report_crashed_validators: bool = False,
 ) -> list[dict[str, Any]]:
-    """Fingerprint every module; each validate opens its own resolution scope."""
+    """Fingerprint every module; each validate opens its own resolution scope.
+
+    With ``report_crashed_validators`` each row also lists, as
+    ``crashed_validators``, the validators that did not measure: they raised,
+    or their engine or composer did not judge the module
+    (``_validation_waiver_validator_crashed``). The list is no part of the
+    outcome or its fingerprint; the default rows are unchanged.
+    """
 
     root = Path(root).resolve()
     if not root.is_dir():
@@ -5662,15 +5755,20 @@ def _fingerprint_validation_waiver_modules_impl(
                     companion_outcome,
                     replacements=replacements,
                 )
-                fingerprints.append(
-                    {
-                        "path": relative,
-                        "passed": bool(validate_outcome["passed"])
-                        and bool(companion_outcome["passed"]),
-                        "fingerprint": digest,
-                        "outcome": json.loads(canonical_bytes.decode("utf-8")),
-                    }
-                )
+                row = {
+                    "path": relative,
+                    "passed": bool(validate_outcome["passed"])
+                    and bool(companion_outcome["passed"]),
+                    "fingerprint": digest,
+                    "outcome": json.loads(canonical_bytes.decode("utf-8")),
+                }
+                if report_crashed_validators:
+                    row["crashed_validators"] = sorted(
+                        str(name)
+                        for name, validation in pipeline_result.results.items()
+                        if _validation_waiver_validator_crashed(validation)
+                    )
+                fingerprints.append(row)
     return fingerprints
 
 
@@ -6200,6 +6298,102 @@ def _validation_waiver_ledger_differs(
         return True
 
 
+def _audit_migration_waiver_transition_issues(
+    root: Path,
+    *,
+    changed_paths: set[str],
+    protected_base_file: Path,
+    waiver_file: Path,
+) -> list[str] | None:
+    """Admit a ledger change that a changed migration receipt computes.
+
+    ``None``: no changed receipt carries a waiver transition, so the ordinary
+    protected-base rules decide. Otherwise the head ledger must equal, byte for
+    byte, the protected-base ledger with the receipt's operations applied. The
+    guard replays the receipt against Git; this check needs only the receipt,
+    whose plan binds the sha256 of the base ledger it applies to, so a receipt
+    cannot authorize a change of any other ledger.
+    """
+
+    def refused(message: str) -> ValidationIssue:
+        return ValidationIssue(message, check=_waiver_migration.AUDIT_TRANSITION_CHECK)
+
+    receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+    transitions = []
+    for path in sorted(changed_paths):
+        if Path(path).parts[: len(receipt_dir.parts)] != receipt_dir.parts:
+            continue
+        receipt_file = root / path
+        if receipt_file.is_symlink() or not receipt_file.is_file():
+            continue
+        try:
+            receipt = json.loads(
+                read_bounded_regular_file(
+                    root,
+                    receipt_file,
+                    label="migration receipt",
+                    max_bytes=16 * 1024 * 1024,
+                )
+            )
+            plan = receipt.get("plan") if isinstance(receipt, dict) else None
+            if not isinstance(plan, dict):
+                raise ValueError("migration receipt has no plan")
+            transition = retired_source_metadata_plan_waiver_transition(
+                load_retired_source_metadata_plan_bytes(
+                    retired_source_metadata_canonical_bytes(plan)
+                )
+            )
+        except (OSError, ValueError, UnsafeCorpusPathError) as exc:
+            return [refused(f"{path}: cannot read the migration receipt: {exc}")]
+        if transition is not None:
+            # Each operation must name a file that this receipt migrates and
+            # that this change contains.
+            migrated = {
+                item.get("path")
+                for item in receipt.get("files", [])
+                if isinstance(item, dict)
+            }
+            outside = sorted(transition.changed_paths - (migrated & changed_paths))
+            if outside:
+                return [
+                    refused(
+                        f"{path}: waiver operations name files that the receipt "
+                        "does not migrate in this change: " + ", ".join(outside)
+                    )
+                ]
+            # An importer keeps its bytes: it is neither migrated nor changed.
+            touched = sorted(transition.importers & (migrated | changed_paths))
+            if touched:
+                return [
+                    refused(
+                        f"{path}: waiver operations name importers that this "
+                        "change modifies: " + ", ".join(touched)
+                    )
+                ]
+            transitions.append(transition)
+    if not transitions:
+        return None
+    prefix = "migration waiver transition is invalid: "
+    if len(transitions) != 1:
+        return [refused(prefix + "one change may introduce only one waiver transition")]
+    try:
+        expected = _waiver_migration.waiver_ledger_postimage(
+            Path(protected_base_file).read_bytes(), transitions[0]
+        )
+        live = waiver_file.read_bytes()
+    except (OSError, _validation_waivers.ValidationWaiverError) as exc:
+        return [refused(prefix + str(exc))]
+    if live != expected:
+        return [
+            refused(
+                prefix + f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from "
+                "the ledger that the receipt's operations compute from the "
+                "protected base"
+            )
+        ]
+    return []
+
+
 def _cmd_validation_waivers_audit(args) -> int:
     if hasattr(args, "_validation_waiver_audit_selection"):
         del args._validation_waiver_audit_selection
@@ -6241,13 +6435,29 @@ def _cmd_validation_waivers_audit(args) -> int:
                 "--verifier-restate requires a change of "
                 f"{RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE.as_posix()}"
             )
-    transition_issues = _validation_waivers.protected_base_transition_issues(
-        base,
-        head,
-        changed_paths=changed_paths,
-        waiver_path=waiver_path,
-        **({"verifier_restate": True} if verifier_restate else {}),
+    migration_transition_issues = (
+        None
+        if verifier_restate
+        else _audit_migration_waiver_transition_issues(
+            root,
+            changed_paths=changed_paths,
+            protected_base_file=Path(protected_base_path),
+            waiver_file=waiver_file,
+        )
     )
+    if migration_transition_issues is not None:
+        # The head ledger equals the postimage of the introduced migration
+        # receipt, or the change is refused. The audit below then compares
+        # each changed record with the failure it observes.
+        transition_issues = tuple(migration_transition_issues)
+    else:
+        transition_issues = _validation_waivers.protected_base_transition_issues(
+            base,
+            head,
+            changed_paths=changed_paths,
+            waiver_path=waiver_path,
+            **({"verifier_restate": True} if verifier_restate else {}),
+        )
 
     if transition_issues:
         report = {
@@ -26618,33 +26828,23 @@ def _retired_source_metadata_manifest_entries(migration, base_files):
     return result
 
 
-def _retired_source_metadata_prior_owners(
-    repo_path: Path, migration, base_files, **verification_context
-) -> dict[str, dict[str, object]]:
-    """Require exactly one verified generator owner in the immutable base.
+# A v3 plan may migrate a module that no v5 generator owns. The two extra
+# owner kinds are recorded in the binding, so replay refuses a receipt whose
+# kind differs from the immutable base, and neither kind ever makes the
+# migrated module generator-owned (``_applied_manifest_counts_as_generated``).
+RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS = frozenset(
+    {
+        RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+        RETIRED_SOURCE_METADATA_OWNER_ABSENT,
+        RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+        RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
+    }
+)
 
-    Inspect parsed claims from every manifest, including non-v5 and invalid
-    owners: an invalid second claim must not disappear during verification.
-    """
 
-    expected = _retired_source_metadata_manifest_entries(migration, base_files)
-    # The v5 verifier loads these through the toolchain module. This class
-    # never changes either file, so require its live verification context to
-    # be identical to the authenticated base rather than accepting new policy.
-    for relative in (Path(".axiom/toolchain.toml"), Path("known-validation-gaps.yaml")):
-        base_raw = _rulespec_migration_base_blob(
-            repo_path, migration.plan.base_commit, relative
-        )
-        live_raw = read_bounded_regular_file(
-            repo_path,
-            repo_path / relative,
-            label="migration owner verification context",
-            max_bytes=16 * 1024 * 1024,
-        )
-        if base_raw != live_raw:
-            raise RetiredSourceMetadataError(
-                f"prior owner verification context differs from base: {relative}"
-            )
+def _retired_source_metadata_manifest_claims(base_files) -> dict[str, list[Path]]:
+    """Map every live file to all base manifests that claim it, valid or not."""
+
     claims: dict[str, list[Path]] = defaultdict(list)
     roots = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
     for path, raw in sorted(base_files.items()):
@@ -26669,6 +26869,269 @@ def _retired_source_metadata_prior_owners(
         }
         for path in live_paths:
             claims[path].append(relative)
+    return claims
+
+
+def _retired_source_metadata_refusal_issue(message: str, exc: BaseException) -> str:
+    """Return the guard's typed issue for a refusal of a migration receipt.
+
+    A refusal that a declared check caused carries the typed issues of that
+    check (``RetiredSourceMetadataError.issues``). The guard's message then
+    takes the check, subject and expected value of the first one, so the check
+    id of the cause reaches the guard output. Every other refusal (a receipt
+    that does not replay, a change set that is not exact) is an issue of the
+    receipt check itself: no refusal of a receipt is a bare string.
+    """
+
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        typed = getattr(current, "issues", ())
+        if typed and isinstance(typed[0], ValidationIssue):
+            return retype(typed[0], message)
+        current = current.__cause__
+    return ValidationIssue(message, check=RETIRED_SOURCE_METADATA_RECEIPT_CHECK)
+
+
+def _retired_source_metadata_legacy_owner(
+    *, path: str, owner_path: Path, scope: set[str], base_files
+) -> dict[str, object]:
+    """Bind one historical v1 owner as untrusted lineage (v3 plans only).
+
+    The v1 signature is not trusted and no field of the manifest is read as
+    authority: it must have the v1 shape and bind the exact base bytes of every
+    file it covers. The binding carries kind ``legacy``, which keeps the
+    migrated module out of generator ownership whatever the v1 manifest names.
+    """
+
+    raw = base_files[owner_path.as_posix()]
+    payload, issues = retired_source_metadata_legacy_owner_issues(
+        raw,
+        expected_files={
+            covered: hashlib.sha256(base_files[covered]).hexdigest()
+            for covered in sorted(scope)
+        },
+    )
+    if payload is None or issues:
+        raise RetiredSourceMetadataError(
+            f"{path} prior owner is neither a verified v5 generator owner nor "
+            f"an exact v1 legacy owner: {'; '.join(issues)}",
+            issues=issues,
+        )
+    return {
+        "path": owner_path.as_posix(),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "manifest": payload,
+        "kind": RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+    }
+
+
+# Blobs of an exact commit never change, so one process may read each
+# old-layout position once; replay and the guard ask again for every manifest.
+_RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE: dict[tuple[str, str, str], bytes | None] = {}
+
+
+def _retired_source_metadata_optional_base_blob(
+    repo_path: Path, commit: str, relative: Path
+) -> bytes | None:
+    """One regular base blob, or None when the base tree has no such path."""
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RetiredSourceMetadataError(
+            "migration base_commit must be an exact Git SHA"
+        )
+    key = (str(repo_path.resolve()), commit, relative.as_posix())
+    if key not in _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE:
+        listing = _rulespec_migration_git_bytes(
+            repo_path,
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            "--",
+            commit,
+            relative.as_posix(),
+        )
+        raw = (
+            _rulespec_migration_base_blob(repo_path, commit, relative)
+            if [record for record in listing.split(b"\0") if record]
+            else None
+        )
+        if len(_RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE) >= 4096:
+            _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE.clear()
+        _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE[key] = raw
+    return _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE[key]
+
+
+def _retired_source_metadata_superseded_owners(
+    repo_path: Path, commit: str, primary: Path, scope: set[str], base_files
+) -> list[dict[str, str]]:
+    """Old-layout owner records of one module that the migration must delete.
+
+    The guard refuses a canonical owner beside a jurisdiction-layout or
+    historical-root record that covers the same module
+    (``_guard_old_layout_owner_issues``). Coverage follows
+    ``_old_layout_owner_coverage``, read from the immutable base instead of
+    the working tree, so the answer is the same before and after the install.
+    A record that also names a file outside this module is refused: deleting
+    it would drop another module's record.
+    """
+
+    jurisdiction = primary.parts[0]
+    jurisdictions = {
+        Path(path).parts[0]
+        for path in base_files
+        if _OWNER_LAYOUT_JURISDICTION.fullmatch(Path(path).parts[0])
+    }
+    result: list[dict[str, str]] = []
+    for layout, owner in _old_layout_owner_paths(primary):
+        try:
+            raw = _retired_source_metadata_optional_base_blob(repo_path, commit, owner)
+        except RuntimeError as exc:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} is not a regular base blob"
+            ) from exc
+        if raw is None:
+            continue
+        payload, issues = retired_source_metadata_legacy_owner_issues(
+            raw, expected_files=None
+        )
+        if payload is None or issues:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} cannot be superseded: "
+                + "; ".join(issues),
+                issues=issues,
+            )
+        covered: set[str] = set()
+        for entry in payload["applied_files"]:
+            path = entry["path"]
+            if layout == "jurisdiction":
+                covered.add(f"{jurisdiction}/{path}")
+                continue
+            covered.add(path)
+            if path.split("/", 1)[0] in jurisdictions:
+                continue
+            if not any(
+                f"{other}/{path}" in base_files
+                for other in jurisdictions
+                if other != jurisdiction
+            ):
+                covered.add(f"{jurisdiction}/{path}")
+        if not covered & scope:
+            # Another module's record at this position; the guard ignores it too.
+            continue
+        named = {
+            entry["path"]
+            if layout == "historical-root"
+            and entry["path"].split("/", 1)[0] in jurisdictions
+            else f"{jurisdiction}/{entry['path']}"
+            for entry in payload["applied_files"]
+        }
+        if not named <= scope:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} also names files outside "
+                f"this module: {sorted(named - scope)}"
+            )
+        result.append(
+            {
+                "layout": layout,
+                "path": owner.as_posix(),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "size": len(raw),
+            }
+        )
+    return result
+
+
+RETIRED_SOURCE_METADATA_WAIVER_PATHS = (
+    Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+    Path(".axiom/toolchain.toml"),
+)
+
+
+def _retired_source_metadata_waiver_postimages(
+    repo_path: Path, migration, *, check_expiry: bool
+) -> dict[Path, bytes]:
+    """Compute the ledger and toolchain bytes a waiver transition installs.
+
+    Empty when the plan carries no transition. The postimage comes from the
+    authenticated base blobs and the operations bound in the plan; nothing is
+    read from the live checkout. ``check_expiry`` applies today's date to a
+    consumed pending record: the lane and the introducing change check it, a
+    replay of landed history does not.
+    """
+
+    transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    if transition is None:
+        return {}
+    ledger_relative, toolchain_relative = RETIRED_SOURCE_METADATA_WAIVER_PATHS
+    try:
+        ledger = _waiver_migration.waiver_ledger_postimage(
+            _rulespec_migration_base_blob(
+                repo_path, migration.plan.base_commit, ledger_relative
+            ),
+            transition,
+            today=None if check_expiry else date.min,
+        )
+        toolchain = _waiver_migration.toolchain_postimage(
+            _rulespec_migration_base_blob(
+                repo_path, migration.plan.base_commit, toolchain_relative
+            ),
+            ledger,
+        )
+    except _validation_waivers.ValidationWaiverError as exc:
+        raise RetiredSourceMetadataError(
+            f"migration waiver transition is invalid: {exc}"
+        ) from exc
+    return {ledger_relative: ledger, toolchain_relative: toolchain}
+
+
+def _retired_source_metadata_prior_owners(
+    repo_path: Path, migration, base_files, **verification_context
+) -> dict[str, dict[str, object]]:
+    """Require exactly one owner state per changed file in the immutable base.
+
+    Plans v1 and v2: exactly one verified v5 generator owner. A v3 plan also
+    admits a file whose only owner records are historical v1 manifests (kind
+    ``legacy``: at the canonical position, at an old-layout position that the
+    migration deletes, or both), a file with no owner record at all (kind
+    ``absent``), and a file whose owner is the verified manifest of an earlier
+    migration with one of these kinds (kind ``migrated``). The kind is bound
+    in the receipt and the signed manifest.
+
+    Inspect parsed claims from every manifest, including non-v5 and invalid
+    owners: an invalid second claim must not disappear during verification.
+    """
+
+    expected = _retired_source_metadata_manifest_entries(migration, base_files)
+    non_generator_admitted = (
+        migration.plan.payload.get("schema_version")
+        == RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3
+    )
+    # The v5 verifier loads these through the toolchain module. This class
+    # never changes either file, so require its live verification context to
+    # be identical to the authenticated base rather than accepting new policy.
+    # A plan with a waiver transition changes exactly these two files, to the
+    # postimage computed from the base and the bound operations: before the
+    # install the live file is the base, after it the computed postimage.
+    waiver_postimages = _retired_source_metadata_waiver_postimages(
+        repo_path, migration, check_expiry=False
+    )
+    for relative in (Path(".axiom/toolchain.toml"), Path("known-validation-gaps.yaml")):
+        base_raw = _rulespec_migration_base_blob(
+            repo_path, migration.plan.base_commit, relative
+        )
+        live_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / relative,
+            label="migration owner verification context",
+            max_bytes=16 * 1024 * 1024,
+        )
+        if live_raw != base_raw and live_raw != waiver_postimages.get(relative):
+            raise RetiredSourceMetadataError(
+                f"prior owner verification context differs from base: {relative}"
+            )
+    claims = _retired_source_metadata_manifest_claims(base_files)
 
     result = {}
     for item in migration.files:
@@ -26676,8 +27139,39 @@ def _retired_source_metadata_prior_owners(
         owner_path = _applied_encoding_manifest_path(item.path)
         # Unchanged companions retain exactly the same coverage, too.
         scope = {entry["path"] for entry in expected[owner_path]}
+        superseded = (
+            _retired_source_metadata_superseded_owners(
+                repo_path, migration.plan.base_commit, item.path, scope, base_files
+            )
+            if non_generator_admitted
+            else []
+        )
+        superseded_paths = {Path(record["path"]) for record in superseded}
+
+        def claimants(covered: str) -> list[Path]:
+            return [
+                claimant
+                for claimant in claims.get(covered, [])
+                if claimant not in superseded_paths
+            ]
+
+        if (
+            non_generator_admitted
+            and owner_path.as_posix() not in base_files
+            and not any(claimants(covered) for covered in scope)
+        ):
+            result[path] = {
+                "path": owner_path.as_posix(),
+                "kind": (
+                    RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT
+                    if superseded
+                    else RETIRED_SOURCE_METADATA_OWNER_ABSENT
+                ),
+                **({"superseded": superseded} if superseded else {}),
+            }
+            continue
         for covered in sorted(scope):
-            if claims.get(covered) != [owner_path]:
+            if claimants(covered) != [owner_path]:
                 raise RetiredSourceMetadataError(
                     f"{covered} must have exactly one generator owner at {owner_path}; "
                     f"found {claims.get(covered, [])} (existing v5 owner would go stale)"
@@ -26688,35 +27182,95 @@ def _retired_source_metadata_prior_owners(
             base_commit=migration.plan.base_commit,
             **verification_context,
         )
-        if (
-            payload is None
-            or issues
-            or not _applied_manifest_counts_as_generated(payload)
-        ):
+        if payload is not None and not issues:
+            earlier = payload.get("prior_manifest")
+            # The verified manifest of an earlier migration of this module (a
+            # cascade importer of two plans, for example) that itself has a
+            # non-generator kind: the lineage continues, still not generated.
+            migrated = (
+                non_generator_admitted
+                and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+                and isinstance(earlier, dict)
+                and earlier.get("kind")
+                in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            )
+            if not migrated and not _applied_manifest_counts_as_generated(payload):
+                raise RetiredSourceMetadataError(
+                    f"{path} prior owner is not a verified v5 generator owner: "
+                    f"{owner_path}"
+                )
+            if superseded:
+                # Not this route: a verified v5 owner beside an old-layout
+                # record is a state the guard already refuses to touch.
+                raise RetiredSourceMetadataError(
+                    f"{path} has a verified v5 owner and an old-layout owner "
+                    f"record: {sorted(record['path'] for record in superseded)}"
+                )
+            live_paths = {
+                entry["path"]
+                for entry in payload["applied_files"]
+                if entry.get("deleted") is not True
+            }
+            if live_paths != scope:
+                raise RetiredSourceMetadataError(
+                    f"migration would change existing v5 owner coverage: {owner_path}"
+                )
+            result[path] = {
+                "path": owner_path.as_posix(),
+                "sha256": digest,
+                "manifest": payload,
+                **(
+                    {"kind": RETIRED_SOURCE_METADATA_OWNER_MIGRATED} if migrated else {}
+                ),
+            }
+            continue
+        if not non_generator_admitted:
             raise RetiredSourceMetadataError(
                 f"{path} prior owner is not a verified v5 generator owner: "
                 + ("; ".join(issues) or str(owner_path))
             )
-        live_paths = {
-            entry["path"]
-            for entry in payload["applied_files"]
-            if entry.get("deleted") is not True
-        }
-        if live_paths != scope:
-            raise RetiredSourceMetadataError(
-                f"migration would change existing v5 owner coverage: {owner_path}"
-            )
         result[path] = {
-            "path": owner_path.as_posix(),
-            "sha256": digest,
-            "manifest": payload,
+            **_retired_source_metadata_legacy_owner(
+                path=path, owner_path=owner_path, scope=scope, base_files=base_files
+            ),
+            **({"superseded": superseded} if superseded else {}),
         }
     return result
 
 
+def _retired_source_metadata_superseded_paths(owners) -> list[Path]:
+    """Every old-layout owner record the transaction deletes, sorted."""
+
+    return sorted(
+        {
+            Path(record["path"])
+            for owner in owners.values()
+            for record in owner.get("superseded", ())
+        }
+    )
+
+
+def _retired_source_metadata_superseded_records(owners) -> list[dict[str, object]]:
+    """Path, digest and size of every deleted old-layout record, sorted."""
+
+    records: dict[str, dict[str, object]] = {}
+    for owner in owners.values():
+        for record in owner.get("superseded", ()):
+            bound = {key: record[key] for key in ("path", "sha256", "size")}
+            if records.setdefault(record["path"], bound) != bound:
+                raise RetiredSourceMetadataError(
+                    f"old-layout owner record is bound twice: {record['path']}"
+                )
+    return [records[path] for path in sorted(records)]
+
+
 def _retired_source_metadata_owner_bindings(owners):
     return {
-        path: {"path": owner["path"], "sha256": owner["sha256"]}
+        path: {
+            key: owner[key]
+            for key in ("path", "sha256", "kind", "superseded")
+            if key in owner
+        }
         for path, owner in owners.items()
     }
 
@@ -26724,6 +27278,41 @@ def _retired_source_metadata_owner_bindings(owners):
 _RETIRED_SOURCE_METADATA_REPLAY_CACHE: dict[
     tuple[str, str, str], tuple[object, dict[str, bytes]]
 ] = {}
+
+
+def _retired_source_metadata_require_pinned_corpus_binding(
+    repo_path: Path, migration
+) -> None:
+    """Require a v3 receipt's corpus binding, for the release its base pins.
+
+    A replay has no corpus, so it cannot resolve the bound rows again. It can
+    compare the recorded release with the corpus release that the receipt's
+    own base commit pins in ``.axiom/toolchain.toml``.
+    """
+
+    require_retired_source_metadata_corpus_binding(migration)
+    binding = migration.receipt.get("corpus_binding")
+    if binding is None:
+        return
+    try:
+        pinned = parse_rulespec_toolchain_bytes(
+            _rulespec_migration_base_blob(
+                repo_path, migration.plan.base_commit, Path(".axiom/toolchain.toml")
+            ),
+            root=repo_path,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RetiredSourceMetadataError(
+            f"cannot read the corpus release pin of the migration base: {exc}"
+        ) from exc
+    if (binding["release_name"], binding["release_content_sha256"]) != (
+        pinned.corpus_release,
+        pinned.corpus_release_content_sha256,
+    ):
+        raise RetiredSourceMetadataError(
+            "migration corpus binding names another release than the pin of "
+            "its base commit"
+        )
 
 
 def _retired_source_metadata_replay(
@@ -26816,6 +27405,7 @@ def retired_source_metadata_change_set(
         "receipt_path": receipt_relative.as_posix(),
         "receipt_sha256": migration.receipt_sha256,
     }
+    _retired_source_metadata_require_pinned_corpus_binding(repo_path, migration)
     for item in migration.files:
         live = read_bounded_regular_file(
             repo_path,
@@ -26854,15 +27444,48 @@ def retired_source_metadata_change_set(
                 f"migration manifest differs from replay: {manifest_path}"
             )
     manifest_paths = sorted(path.as_posix() for path in manifest_entries)
+    deleted_owners = _retired_source_metadata_superseded_records(owners)
+    deleted_owner_paths = [record["path"] for record in deleted_owners]
+    for path in deleted_owner_paths:
+        if not _is_unambiguously_absent_repo_path(repo_path, Path(path)):
+            raise RetiredSourceMetadataError(
+                f"migration did not delete the superseded old-layout owner: {path}"
+            )
+    # The waiver ledger and its toolchain digest change only as the bound
+    # operations state: the live bytes must equal the recomputed postimage.
+    waiver_postimages = _retired_source_metadata_waiver_postimages(
+        repo_path, migration, check_expiry=False
+    )
+    for relative, expected_raw in waiver_postimages.items():
+        if (
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / relative,
+                label="migration waiver postimage",
+                max_bytes=16 * 1024 * 1024,
+            )
+            != expected_raw
+        ):
+            raise RetiredSourceMetadataError(
+                f"migration waiver postimage differs from replay: {relative}"
+            )
+    waiver_paths = sorted(path.as_posix() for path in waiver_postimages)
     return {
         "receipt_path": receipt_relative.as_posix(),
         "receipt_sha256": migration.receipt_sha256,
         "files": migration.receipt["files"],
         "manifest_paths": manifest_paths,
+        "deleted_owner_paths": deleted_owner_paths,
+        "waiver_paths": waiver_paths,
+        # Path, content digest and size of each old-layout owner record the
+        # receipt binds: the only deletions the publication slice admits.
+        "deleted_owners": deleted_owners,
         "changed_paths": sorted(
             [
                 receipt_relative.as_posix(),
                 *manifest_paths,
+                *deleted_owner_paths,
+                *waiver_paths,
                 *(item.path.as_posix() for item in migration.files),
             ]
         ),
@@ -26903,6 +27526,7 @@ def _retired_source_metadata_manifest_issues(
             raise RetiredSourceMetadataError(
                 "receipt digest does not match manifest binding"
             )
+        _retired_source_metadata_require_pinned_corpus_binding(repo_path, migration)
         entries = _retired_source_metadata_manifest_entries(migration, base_files)
         expected = entries.get(Path(manifest_label))
         if expected is None or payload.get("applied_files") != expected:
@@ -26923,7 +27547,11 @@ def _retired_source_metadata_manifest_issues(
                 "manifest prior owner differs from verified base blob"
             )
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
-        return [f"{manifest_label} retired source metadata replay failed: {exc}"]
+        return [
+            _retired_source_metadata_refusal_issue(
+                f"{manifest_label} retired source metadata replay failed: {exc}", exc
+            )
+        ]
     return []
 
 
@@ -27094,7 +27722,232 @@ def _retired_source_metadata_change_set_issues(
                 )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             issues.append(
-                f"{path} retired source metadata change set is invalid: {exc}"
+                _retired_source_metadata_refusal_issue(
+                    f"{path} retired source metadata change set is invalid: {exc}",
+                    exc,
+                )
+            )
+    return issues
+
+
+def _retired_source_metadata_admitted_manifests(
+    repo_path: Path, changed: list[str], *, base_ref: str | None
+) -> frozenset[str]:
+    """Owner manifests of the migration transactions this change introduces.
+
+    Call only after ``_retired_source_metadata_change_set_issues`` returned no
+    issue: it has replayed every receipt and required the exact change set. A
+    receipt that the protected base already holds is settled history and
+    admits nothing.
+    """
+
+    if base_ref is None:
+        return frozenset()
+    receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+    admitted: set[str] = set()
+    for path in sorted({Path(label).as_posix() for label in changed}):
+        if Path(path).parts[: len(receipt_dir.parts)] != receipt_dir.parts:
+            continue
+        try:
+            if _rulespec_migration_git_bytes(
+                repo_path, "ls-tree", "-z", "--full-tree", "--", base_ref, path
+            ):
+                continue
+            admitted.update(
+                retired_source_metadata_change_set(repo_path, Path(path))[
+                    "manifest_paths"
+                ]
+            )
+        except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError):
+            # Fail closed: an unreadable transaction admits nothing.
+            return frozenset()
+    return frozenset(admitted)
+
+
+def _retired_source_metadata_measurement_engine_issues(
+    repo_path: Path, base_commit: str, axiom_rules_path: Path
+) -> list[str]:
+    """The lane must measure with the engine that the base commit pins.
+
+    ``validation-waivers audit`` runs in CI on the engine of
+    ``workflow_toolchain.axiom_rules_engine_ref``. A measurement on another
+    engine can agree with a ledger that the audit then refuses, or the
+    reverse, so the engine checkout must be a clean Git checkout at exactly
+    that commit. A base with no pin refuses.
+    """
+
+    import tomllib
+
+    def refused(message: str) -> list[str]:
+        return [
+            ValidationIssue(message, check=_waiver_migration.LANE_MEASUREMENT_CHECK)
+        ]
+
+    try:
+        table = tomllib.loads(
+            _rulespec_migration_base_blob(
+                repo_path, base_commit, Path(".axiom/workflow-toolchain.toml")
+            ).decode("utf-8")
+        )
+    except (RuntimeError, UnicodeError, tomllib.TOMLDecodeError):
+        table = {}
+    section = table.get("workflow_toolchain")
+    pinned = (
+        section.get("axiom_rules_engine_ref") if isinstance(section, dict) else None
+    )
+    if not isinstance(pinned, str) or re.fullmatch(r"[0-9a-f]{40}", pinned) is None:
+        return refused(
+            "the lane measurement needs the validation engine that the base "
+            "commit pins (workflow_toolchain.axiom_rules_engine_ref in "
+            ".axiom/workflow-toolchain.toml), and the base has no such pin"
+        )
+    identity = _git_checkout_execution_identity(Path(axiom_rules_path))
+    if identity.get("kind") != "git" or identity.get("commit") != pinned:
+        return refused(
+            "the lane measurement engine is not the pinned engine: the base pins "
+            f"{pinned}, and --axiom-rules-engine-path is at "
+            f"{identity.get('commit') if identity.get('kind') == 'git' else 'no Git commit'}"
+        )
+    if identity.get("dirty"):
+        return refused(
+            f"the lane measurement engine is at the pinned commit {pinned} with "
+            "working-tree changes; measure with a clean checkout of the pin"
+        )
+    return []
+
+
+def _retired_source_metadata_waiver_measurement_issues(
+    repo_path: Path,
+    migration,
+    *,
+    corpus_path: Path,
+    axiom_rules_path: Path,
+    axiom_compose_path: Path | None = None,
+    rulespec_dependency_roots: Sequence[Path] = (),
+) -> list[str]:
+    """Measure the migrated files and their waived importers against the ledger.
+
+    The lane runs this before it keeps a transaction with a waiver transition.
+    It is the audit's rule: a file with an active record in the computed ledger
+    must fail with exactly that fingerprint, and every other measured file must
+    pass. So a ``retire`` of a file that still fails, a ``reduce`` or ``consume``
+    whose fingerprint is not the observed failure, and a changed file that the
+    plan does not name all refuse the transaction.
+
+    The same rule holds for every waived module that the migration does not
+    change and that reaches a changed file through its imports, whether the
+    plan names it or not. The set is read from the base tree and the base
+    ledger. An importer whose findings change text, or that gains a finding,
+    cannot have a ``retire`` or ``reduce`` operation, so its observed failure
+    differs from the computed ledger and the whole plan is refused.
+
+    A ``reduce`` is a subset proof of measured findings, so the measurement
+    of a path with a ``reduce`` must report its crashed validators, and a
+    crashed validator refuses the plan (``_validation_waiver_validator_crashed``).
+
+    The measurement takes the inputs that ``validation-waivers audit`` takes:
+    the engine checkout, which must be the base's pin, the composer and the
+    dependency roots. With other inputs the lane and the audit could measure
+    two outcomes for one tree.
+    """
+
+    engine_issues = _retired_source_metadata_measurement_engine_issues(
+        repo_path, migration.plan.base_commit, axiom_rules_path
+    )
+    if engine_issues:
+        return engine_issues
+    waivers = _validation_waivers.load_validation_waivers(
+        repo_path / _validation_waivers.DEFAULT_WAIVER_PATH,
+        repo_root=repo_path,
+        allow_expired=True,
+        require_paths=False,
+    )
+    changed = [item.path.as_posix() for item in migration.files]
+    importers = _waiver_migration.waived_importers(
+        _validation_waivers.load_validation_waivers_bytes(
+            _rulespec_migration_base_blob(
+                repo_path,
+                migration.plan.base_commit,
+                Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+            ),
+            allow_expired=True,
+            require_paths=False,
+        ),
+        base_files=_retired_source_metadata_base_files(
+            repo_path, migration.plan.base_commit
+        ),
+        changed_paths=changed,
+    )
+    results = _fingerprint_validation_waiver_modules(
+        [Path(path) for path in (*changed, *importers)],
+        root=repo_path,
+        corpus_path=corpus_path,
+        axiom_rules_path=axiom_rules_path,
+        axiom_compose_path=axiom_compose_path,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+        report_crashed_validators=True,
+    )
+    transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    reduced = {
+        operation.path
+        for operation in (transition.operations if transition is not None else ())
+        if operation.operation == _waiver_migration.OPERATION_REDUCE
+    }
+    issues: list[str] = []
+    by_path = {str(result["path"]): result for result in results}
+    for path, check, subject in (
+        *((path, _waiver_migration.LANE_MEASUREMENT_CHECK, "") for path in changed),
+        *(
+            (
+                path,
+                _waiver_migration.IMPORTER_OUTCOME_CHECK,
+                " (a waived importer that the migration does not change)",
+            )
+            for path in importers
+        ),
+    ):
+
+        def refuse(message: str, check=check) -> None:
+            issues.append(ValidationIssue(message, check=check))
+
+        result = by_path.get(path)
+        if result is None:
+            refuse(f"{path}{subject}: no measurement")
+            continue
+        if path in reduced:
+            # A ``reduce`` is a subset proof of measured findings. A validator
+            # that raised measured nothing, even when its crash text is the
+            # same on both sides; a row without the crash report is refused.
+            crashed = result.get("crashed_validators")
+            if not isinstance(crashed, list):
+                refuse(
+                    f"{path}{subject}: the measurement does not report crashed "
+                    "validators, so a reduce cannot be proven"
+                )
+            elif crashed:
+                refuse(
+                    f"{path}{subject}: validator(s) "
+                    f"{', '.join(f'`{name}`' for name in crashed)} crashed after "
+                    "the migration; a crashed validator is not a measured "
+                    "subset, so the reduce is refused"
+                )
+        entry = waivers.entries.get(path)
+        active = entry.active if entry is not None else None
+        if active is None:
+            if result["passed"] is not True:
+                refuse(
+                    f"{path}{subject}: fails after the migration and the computed "
+                    "ledger holds no active waiver for it"
+                )
+        elif result["passed"] is True:
+            refuse(
+                f"{path}{subject}: passes after the migration; its waiver must be "
+                "retired"
+            )
+        elif result["fingerprint"] != active.fingerprint:
+            refuse(
+                f"{path}{subject}: observed failure {result['fingerprint']} differs "
+                f"from the computed ledger's active record {active.fingerprint}"
             )
     return issues
 
@@ -27104,6 +27957,64 @@ def cmd_migrate_retired_source_metadata(args) -> None:
 
     with _rulespec_migration_clean_ambient_git():
         _cmd_migrate_retired_source_metadata(args)
+
+
+@contextlib.contextmanager
+def _retired_source_metadata_finding_trees(
+    repo_path: Path,
+    migration,
+    local_release: LocalCorpusRelease,
+):
+    """Yield ``findings(path, side)`` over two scratch copies of the checkout.
+
+    ``before`` is the checkout as it is (its tracked files equal the base
+    commit); ``after`` is the same copy with every file that the migration
+    changes. Both copies are made the same way and have the checkout's
+    directory name, so a difference between two runs comes from the planned
+    bytes alone. Each call runs the engine-free CI stage of the validator on
+    one module; the scratch root is cut from every message.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="axiom-migration-findings-") as directory:
+        roots: dict[str, Path] = {}
+        for side in ("before", "after"):
+            root = Path(directory).resolve() / side / repo_path.name
+            shutil.copytree(
+                repo_path,
+                root,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
+            roots[side] = root
+        for item in migration.files:
+            target = roots["after"] / item.path
+            if not target.is_file() or target.is_symlink():
+                raise RetiredSourceMetadataError(
+                    f"{item.path.as_posix()}: changed file is not a regular file"
+                )
+            target.write_bytes(item.after)
+
+        def findings(path: str, side: str) -> list[dict[str, Any]]:
+            root = roots[side]
+            module = root / path
+            content_root = find_policy_repo_root(module)
+            if content_root is None:
+                raise RetiredSourceMetadataError(
+                    f"{path}: module is not inside a jurisdiction root"
+                )
+            return [
+                {
+                    **finding,
+                    "message": finding["message"].replace(str(root), "<checkout>"),
+                }
+                for finding in static_ci_findings(
+                    module,
+                    policy_repo_path=content_root,
+                    local_corpus_release=local_release,
+                )
+            ]
+
+        yield findings
 
 
 def _cmd_migrate_retired_source_metadata(args) -> None:
@@ -27151,8 +28062,19 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
     dry_run = bool(getattr(args, "dry_run", False))
     planned = {item.path: item.after for item in migration.files}
     planned[migration.receipt_relative] = migration.receipt_bytes
+    try:
+        waiver_postimages = _retired_source_metadata_waiver_postimages(
+            repo_path, migration, check_expiry=True
+        )
+    except RetiredSourceMetadataError as exc:
+        raise SystemExit(f"Cannot plan the migration waiver transition: {exc}") from exc
+    # The transaction writes the computed ledger and its toolchain digest.
+    planned.update(waiver_postimages)
+    transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    finding_changes = None
     expected_identity = None
     waiver_sha256 = None
+    manifest_waiver_sha256 = None
     release_identity = None
     signer = None
     if not dry_run:
@@ -27166,7 +28088,75 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             local_release.content_sha256,
             local_release.selector_sha256,
         )
+        try:
+            if "corpus_binding" in migration.receipt:
+                # Each promoted primary must be its own exact row: the
+                # resolver's parent-row fallback is off, and the receipt
+                # records the release and the row that the path is bound to.
+                migration = build_retired_source_metadata_migration(
+                    plan,
+                    base_tree=tree,
+                    base_files=base_files,
+                    prior_manifests=_retired_source_metadata_owner_bindings(owners),
+                    corpus_binding=bind_retired_source_metadata_primaries_to_corpus(
+                        migration,
+                        lambda citation: resolve_local_corpus_source(
+                            citation, local_release, _exact_only=True
+                        ),
+                        release_name=local_release.name,
+                        release_content_sha256=local_release.content_sha256,
+                        release_selector_sha256=local_release.selector_sha256,
+                    ),
+                )
+                planned = {item.path: item.after for item in migration.files}
+                planned[migration.receipt_relative] = migration.receipt_bytes
+                # The rebuilt plan starts again from the files and the receipt:
+                # the ledger and the toolchain digest depend only on the plan
+                # and the base, so the computed postimages go back in.
+                planned.update(waiver_postimages)
+
+                def release_text(citation: str) -> str | None:
+                    try:
+                        return resolve_local_corpus_source(citation, local_release).body
+                    except CorpusResolutionError:
+                        return None
+
+                # One primary citation must not make a number ungrounded that
+                # the listed units ground together.
+                require_retired_source_metadata_numeric_grounding(
+                    migration, base_files=base_files, source_text=release_text
+                )
+                # No changed module may gain a finding of any check: the whole
+                # engine-free CI stage runs on the base tree and on the tree
+                # with every planned file.
+                with _retired_source_metadata_finding_trees(
+                    repo_path, migration, local_release
+                ) as static_findings:
+                    finding_changes = require_retired_source_metadata_no_new_finding(
+                        migration,
+                        findings=static_findings,
+                        source_text=release_text,
+                    )
+        except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
+            raise SystemExit(
+                f"Cannot bind migrated citations to the corpus release: {exc}"
+            ) from exc
         waiver_sha256 = verify_rulespec_validation_waiver_set(repo_path)
+        # With a waiver transition the manifests bind the ledger that this
+        # same transaction installs, as the legacy replacement does.
+        manifest_waiver_sha256 = (
+            hashlib.sha256(
+                waiver_postimages[RETIRED_SOURCE_METADATA_WAIVER_PATHS[0]]
+            ).hexdigest()
+            if waiver_postimages
+            else waiver_sha256
+        )
+        if waiver_postimages and getattr(args, "axiom_rules_path", None) is None:
+            raise SystemExit(
+                "A migration plan with waiver_transition needs "
+                "--axiom-rules-engine-path: the lane measures every migrated "
+                "file before it keeps the transaction"
+            )
         expected_identity = _current_guard_encoder_execution_identity()
         provenance = _require_clean_axiom_encode_git_provenance()
         generated_at = datetime.now(timezone.utc).isoformat()
@@ -27179,7 +28169,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "tool": RETIRED_SOURCE_METADATA_TOOL,
                 "axiom_encode_version": __version__,
                 "axiom_encode_git": dict(provenance),
-                VALIDATION_WAIVER_SET_SHA256_FIELD: waiver_sha256,
+                # With a waiver transition the manifests bind the ledger that
+                # this same transaction installs, as the legacy replacement does.
+                VALIDATION_WAIVER_SET_SHA256_FIELD: manifest_waiver_sha256,
                 "applied_files": entries,
                 "prior_manifest": next(
                     owner
@@ -27195,6 +28187,17 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             planned[manifest_path] = (
                 json.dumps(payload, indent=2, sort_keys=True) + "\n"
             ).encode()
+        # The canonical owner written above replaces every old-layout record
+        # of the same module; the receipt binds each deleted record's bytes.
+        for superseded_path in _retired_source_metadata_superseded_paths(owners):
+            if superseded_path in planned:
+                raise SystemExit(
+                    f"Migration would both write and delete {superseded_path}"
+                )
+            planned[superseded_path] = None
+    deleted_owner_paths = sorted(
+        relative for relative, raw in planned.items() if raw is None
+    )
     tracked = _rulespec_migration_tracked_files(repo_path)
     expected_originals: dict[Path, str | None] = {}
     for relative in planned:
@@ -27247,9 +28250,10 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     f"migration postimage differs from replay: {item.path}"
                 )
         if not dry_run:
-            for relative in planned:
+            for relative, planned_raw in planned.items():
                 if (
-                    relative.parent == Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+                    planned_raw is None
+                    or relative.parent == Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
                     or relative.suffix != ".json"
                 ):
                     continue
@@ -27258,7 +28262,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                         repo_path,
                         relative.as_posix(),
                         signing_broker=signer,
-                        expected_waiver_set_sha256=waiver_sha256,
+                        expected_waiver_set_sha256=manifest_waiver_sha256,
                         expected_encoder_identity=expected_identity,
                     )
                 )
@@ -27267,6 +28271,24 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                         "migration manifest failed verification: " + "; ".join(issues)
                     )
             retired_source_metadata_change_set(repo_path, migration.receipt_relative)
+            if waiver_postimages:
+                issues = _retired_source_metadata_waiver_measurement_issues(
+                    repo_path,
+                    migration,
+                    corpus_path=Path(args.corpus_path),
+                    axiom_rules_path=Path(args.axiom_rules_path),
+                    axiom_compose_path=_resolve_optional_axiom_compose_path(
+                        getattr(args, "axiom_compose_path", None)
+                    ),
+                    rulespec_dependency_roots=_rulespec_dependency_roots_from_args(
+                        args
+                    ),
+                )
+                if issues:
+                    raise RuntimeError(
+                        "migration waiver transition does not match the measured "
+                        "tree: " + "; ".join(issues)
+                    )
 
     _install_apply_transaction(
         [
@@ -27279,6 +28301,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
         expected_originals=expected_originals,
         pre_install_check=pre_install_check,
         post_install_check=post_install_check,
+        historical_manifest_deletions=frozenset(
+            repo_path / relative for relative in deleted_owner_paths
+        ),
     )
     print(
         json.dumps(
@@ -27291,10 +28316,33 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "files": migration.receipt["files"],
                 "primaries": migration.receipt["primaries"],
                 "cascade_rewrites": list(migration.cascade_rewrites),
+                "deleted_owner_paths": [
+                    relative.as_posix() for relative in deleted_owner_paths
+                ],
+                "waiver_paths": sorted(
+                    relative.as_posix() for relative in waiver_postimages
+                ),
+                "waiver_operations": [
+                    {
+                        "path": operation.path,
+                        "operation": operation.operation,
+                        "base_fingerprint": operation.base_fingerprint,
+                        "post_fingerprint": operation.post_fingerprint,
+                        "removed_findings": len(operation.removed_findings),
+                    }
+                    for operation in (
+                        transition.operations if transition is not None else ()
+                    )
+                ],
+                # None: not compared (a dry run, or a plan before v3). Else
+                # one record for each changed file, with every finding that
+                # the migrated file no longer has.
+                "validator_finding_changes": finding_changes,
                 "manifest_paths": sorted(
                     relative.as_posix()
-                    for relative in planned
-                    if _is_applied_encoding_manifest_path(
+                    for relative, planned_raw in planned.items()
+                    if planned_raw is not None
+                    and _is_applied_encoding_manifest_path(
                         relative, roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
                     )
                 ),
@@ -28312,6 +29360,16 @@ def guard_generated_change_issues(
             carry, report = None, None
     if report is not None and attestation_carry_report is not None:
         attestation_carry_report.update(report)
+    if report is not None and report.get("cannot_inspect") is True:
+        # The switch is on or unreadable and Git refused a read: stop, so
+        # that the guard never runs as if the carry were simply off.
+        return [
+            ValidationIssue(
+                f"Attestation carry cannot inspect the checkout: {report['reason']}",
+                check=_attestation_carry.GUARD_CARRY_CANNOT_INSPECT,
+                subject=IssueSubject(field="attestation_carry"),
+            )
+        ]
     if carry is None:
         return _guard_generated_change_issues(repo_path, **kwargs)
     with _attestation_carry.active_guard_carry(carry):
@@ -28339,17 +29397,22 @@ _CARRY_GIT_CONFIG = (
 _CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
 
 
+class _CarryGitError(RuntimeError):
+    """A Git read of the carry was refused, failed, or could not start."""
+
+
 def _carry_git(repo_path: Path, *arguments: str) -> bytes:
-    # core.worktree on the command line beats any repository or included
-    # config, so worktree queries inspect the checkout the guard reads.
-    with _rulespec_migration_clean_ambient_git():
-        return _rulespec_migration_git_bytes(
-            repo_path,
-            *_CARRY_GIT_CONFIG,
-            "-c",
-            f"core.worktree={Path(repo_path).resolve()}",
-            *arguments,
-        )
+    # No work-tree option: ``-c core.worktree`` does not override a
+    # repository's own core.worktree when Git finds the repository itself.
+    # The carry instead requires ``rev-parse --show-toplevel`` to be the
+    # checkout before it reads the work tree.
+    try:
+        with _rulespec_migration_clean_ambient_git():
+            return _rulespec_migration_git_bytes(
+                repo_path, *_CARRY_GIT_CONFIG, *arguments
+            )
+    except (OSError, RuntimeError) as exc:
+        raise _CarryGitError(f"{type(exc).__name__}: {exc}") from exc
 
 
 _CARRY_MAX_BLOB_BYTES = 16 * 1024 * 1024
@@ -28484,8 +29547,12 @@ def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
     others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
     for entry in others.split(b"\0"):
         name = entry.decode("utf-8", errors="replace")
+        # A nested repository is listed as "dir/" and Git lists none of its
+        # files, so no suffix test can see what it holds.
         if name and (
-            name.startswith(".axiom/") or name.endswith((".yaml", ".yml", ".json"))
+            name.endswith("/")
+            or name.startswith(".axiom/")
+            or name.endswith((".yaml", ".yml", ".json"))
         ):
             raise ValueError(f"untracked or ignored file {name}")
     return sorted(paths)
@@ -28496,9 +29563,16 @@ def _open_guard_attestation_carry(
 ) -> tuple[_attestation_carry.GuardCarry | None, dict[str, object] | None]:
     """Open the carry when the protected base turns it on; (None, None) when off.
 
-    The refs are validated first, exactly as the guard validates them; any
-    failure before the switch is known to be on means off, so the guard then
-    runs and reports exactly as without the carry.
+    The refs are validated first, exactly as the guard validates them; a ref
+    that does not validate means off, so the guard then runs and reports
+    exactly as without the carry, and so does a switch file that is too
+    large or not regular.
+
+    A Git read that is refused, fails or cannot start (_CarryGitError) while
+    the switch is on, or while the switch cannot be read, gives a report with ``cannot_inspect``: the
+    guard then fails instead of running without the carry, because a
+    refusal must look neither like an absent switch nor like a checkout
+    that does not qualify.
     """
 
     try:
@@ -28506,14 +29580,28 @@ def _open_guard_attestation_carry(
         frozen_base, frozen_head = _resolve_guard_git_refs(
             repo_path, base_ref=base_ref, head_ref=head_ref
         )
-        if frozen_base is None:
-            return None, None
+    except Exception:
+        return None, None
+    if frozen_base is None:
+        return None, None
+    try:
         raw = _carry_protected_blob(
             repo_path,
             frozen_base,
             _attestation_carry.GUARD_SWITCH_PATH,
             max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
         )
+    except _CarryGitError as exc:
+        # The Git query was refused, failed or could not start.
+        return None, {
+            "switch": "unreadable",
+            "active": False,
+            "cannot_inspect": True,
+            "reason": (
+                "cannot read the switch at the protected base: "
+                f"{type(exc).__name__}: {exc}"
+            ),
+        }
     except Exception:
         return None, None
     state = _attestation_carry.guard_carry_switch_state(raw)
@@ -28585,6 +29673,12 @@ def _open_guard_attestation_carry(
                 repo_path, head_commit, path
             )
         return carry, report
+    except _CarryGitError as exc:
+        _carry, refused = inactive(
+            f"cannot inspect the change: {type(exc).__name__}: {exc}"
+        )
+        refused["cannot_inspect"] = True
+        return None, refused
     except Exception as exc:
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
 
@@ -28723,6 +29817,9 @@ def _guard_generated_change_issues(
     )
     if retired_metadata_change_issues:
         return retired_metadata_change_issues
+    admitted_metadata_migration_manifests = _retired_source_metadata_admitted_manifests(
+        repo_path, changed, base_ref=base_ref
+    )
     if all_files and not protected:
         return [
             "--all found no protected RuleSpec YAML files or changed deletions; "
@@ -28896,6 +29993,9 @@ def _guard_generated_change_issues(
             expected_legacy_replacement_waiver_set_sha256=current_waiver_set_sha256,
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
     manifest_issues.extend(
@@ -29002,6 +30102,9 @@ def _guard_generated_change_issues(
             expected_legacy_replacement_waiver_set_sha256=(current_waiver_set_sha256),
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
 
@@ -29959,6 +31062,84 @@ def _unreceipted_retirement_current_ownership_issues(
     )
 
 
+# OWNER DECISION B2 (confirmed by the owner, 2026-12-16): only a module that
+# was locked before its metadata migration stays locked after it. This
+# constant is the one place that states the choice.
+#
+# - ``legacy`` (the value below): the module had a canonical v1 owner. A plain
+#   re-encode of it is refused before the migration and stays refused after
+#   it; it changes only through another metadata migration or a lane that
+#   replaces a v1 owner.
+# - ``absent`` and ``old-layout`` are NOT locked: before the migration a plain
+#   signed re-encode of such a module is admitted (for ``old-layout``, with the
+#   deletion of the stale record), and it stays admitted after it. The three
+#   federal SNAP COLA tables are ``absent`` and need a re-encode or a split
+#   later, and the replacement and pin-refresh lanes are off today.
+#
+# To lock every first owner state, add the two other kinds here.
+RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS = frozenset(
+    {RETIRED_SOURCE_METADATA_OWNER_LEGACY}
+)
+
+
+def _retired_source_metadata_first_owner_kind(payload: object) -> str | None:
+    """The owner kind of the first migration in a chain of migration manifests.
+
+    Kind ``migrated`` names the manifest of an earlier migration; the chain is
+    followed through ``prior_manifest.manifest`` to the first kind that is not
+    ``migrated``. Returns ``None`` when the chain is not well formed.
+    """
+
+    for _ in range(64):
+        prior = payload.get("prior_manifest") if isinstance(payload, dict) else None
+        kind = prior.get("kind") if isinstance(prior, dict) else None
+        if kind != RETIRED_SOURCE_METADATA_OWNER_MIGRATED:
+            return kind if isinstance(kind, str) else None
+        payload = prior.get("manifest")
+    return None
+
+
+def _retired_source_metadata_locked_base_issue(
+    raw: bytes, *, manifest_path: str
+) -> str | None:
+    """The reason an ordinary head manifest may not displace this base owner.
+
+    A v3 metadata migration writes an owner manifest for a module that no
+    generator owns (prior kind ``legacy``, ``old-layout``, ``absent`` or
+    ``migrated``). The migration changed no rule, so the module keeps the
+    lock of a v1-owned module: a plain re-encode or a swap of the manifest is
+    refused. Only another metadata migration that names these exact base
+    bytes, or a lane that replaces a v1 owner by its exact base bytes, may
+    displace the manifest. Returns ``None`` for every other base manifest.
+    """
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        return None
+    prior = payload.get("prior_manifest") if isinstance(payload, dict) else None
+    if (
+        isinstance(payload, dict)
+        and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+        and isinstance(prior, dict)
+        and "kind" in prior
+    ):
+        first = _retired_source_metadata_first_owner_kind(payload)
+        if (
+            first in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            and first not in RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS
+        ):
+            # A known first owner state that the owner decision leaves open.
+            return None
+        return (
+            f"{manifest_path} at the immutable base is the owner record of a "
+            "metadata migration for a module without a generator owner; only "
+            "another metadata migration or a lane that replaces a v1 owner "
+            "may displace it"
+        )
+    return None
+
+
 def _guard_base_manifest_claims(
     raw: bytes,
     *,
@@ -29997,6 +31178,13 @@ def _guard_base_manifest_claims(
             APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
             APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
             APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
+            # The owner an earlier metadata migration wrote. It is verified
+            # here so that it is an ordering authority and its claims are
+            # obligations for the head. Which head manifest may displace it
+            # is decided by ``_retired_source_metadata_locked_base_issue``:
+            # a migration manifest with a non-generator kind keeps the lock
+            # of a v1 owner.
+            RETIRED_SOURCE_METADATA_TOOL,
         }
     ):
         return set(), [f"{label} has no allowlisted tool/backend contract"]
@@ -30190,6 +31378,7 @@ def _guard_changed_manifest_coverage_issues(
     expected_legacy_replacement_waiver_set_sha256: str,
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
+    admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Require verified head ownership for every changed base receipt claim."""
 
@@ -30244,6 +31433,16 @@ def _guard_changed_manifest_coverage_issues(
             snapshot_commit=base_ref or head_ref,
             proof_cache=path_migration_receipt_proof_cache,
         )
+        if not receipt_issues:
+            locked = _retired_source_metadata_locked_base_issue(
+                raw, manifest_path=manifest_path
+            )
+            if locked is not None:
+                # Like an unverifiable v1 owner: only a head manifest that
+                # names these exact base bytes authenticates it. A manifest
+                # that the head leaves unchanged is not refused; the test
+                # of the manifest swap asserts that first.
+                receipt_issues = [locked]
         if receipt_issues:
             replacement_bases[manifest_path] = (
                 hashlib.sha256(raw).hexdigest(),
@@ -30397,6 +31596,33 @@ def _guard_changed_manifest_coverage_issues(
                 if base and binding.get("legacy_manifest_sha256") == base[0]:
                     replacement_claimants[base_path].append(manifest_path)
                     claimants.append(manifest_path)
+        prior = payload.get("prior_manifest")
+        if (
+            payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            and isinstance(prior, dict)
+            and prior.get("kind")
+            in {
+                RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+                RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+            }
+            and prior.get("path") == manifest_path
+        ):
+            # A v3 metadata migration replaces a manual v1 owner in place. It
+            # names that owner's exact base bytes; its own full verification
+            # below replays the receipt, which re-proves the v1 owner's shape
+            # and that it bound the exact base bytes of the files it covers.
+            #
+            # Kind ``migrated``: the base owner is the manifest of an earlier
+            # metadata migration with a non-generator kind. That manifest is
+            # locked (``_retired_source_metadata_locked_base_issue``), so no
+            # ordinary head manifest can take its place: a plain re-encode or
+            # a manifest swap is refused, as for a v1 owner. Only another
+            # metadata migration that names its exact base bytes, or a lane
+            # that replaces a v1 owner, authenticates it.
+            base = replacement_bases.get(manifest_path)
+            if base and prior.get("sha256") == base[0]:
+                replacement_claimants[manifest_path].append(manifest_path)
+                claimants.append(manifest_path)
         if _replacement_receipt.enabled():
             # A reviewed replacement supersedes every recorded owner whose
             # exact base bytes failed verification; it authenticates them
@@ -30575,6 +31801,9 @@ def _guard_changed_manifest_coverage_issues(
             ),
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
     return issues
@@ -32310,14 +33539,75 @@ def _workflow_toolchain_encoder_verifier(raw: bytes | None) -> str | None:
     return mode if mode in ("pinned", "main") else None
 
 
+def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes | None:
+    """Read one file of a guarded commit, or None when its tree lists no such path.
+
+    Every query has a shape that the signing supervisor's trusted Git wrapper
+    accepts; ``git show <ref>:`` with an empty path, for example, is refused
+    there. A ref that is not a commit, a refused or failed query (also Git
+    that cannot run), and an entry that is not a regular file raise
+    RuntimeError, so that a caller never reads a refusal as an absent file.
+    A path under a parent that is a symlink or a gitlink is not listed, so
+    it reads as absent, as ``git show`` read it before.
+    """
+
+    try:
+        return _guard_commit_file_bytes_unchecked(repo_path, ref, relative)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Cannot run Git to read {relative} at {ref}: {exc}"
+        ) from exc
+
+
+def _guard_commit_file_bytes_unchecked(
+    repo_path: Path, ref: str, relative: str
+) -> bytes | None:
+    commit = (
+        _rulespec_migration_git_bytes(
+            repo_path, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+        )
+        .decode("ascii", errors="replace")
+        .strip()
+    )
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RuntimeError(f"Cannot resolve the guarded commit {ref}")
+    listing = _rulespec_migration_git_bytes(
+        repo_path, "ls-tree", "-z", "--full-tree", "--", commit, relative
+    )
+    records = [record for record in listing.split(b"\0") if record]
+    if not records:
+        return None
+    try:
+        (record,) = records
+        metadata, encoded_path = record.split(b"\t", 1)
+        mode, object_type, object_id = metadata.decode("ascii").split(" ")
+        listed_path = encoded_path.decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RuntimeError(
+            f"The tree entry of {relative} at {commit} is malformed"
+        ) from exc
+    if (
+        mode not in {"100644", "100755"}
+        or object_type != "blob"
+        or listed_path != relative
+    ):
+        raise RuntimeError(f"{relative} at {commit} is not a regular file")
+    if re.fullmatch(r"[0-9a-f]{40}", object_id) is None:
+        raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed")
+    # The exact listed blob, not a second lookup of the path.
+    return _rulespec_migration_git_bytes(repo_path, "cat-file", "blob", object_id)
+
+
 def _guard_change_switches_encoder_verifier(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
     """Return whether the guarded change switches the verifier mode.
 
     Both modes are read from Git objects (the working file when no head ref is
-    given). An unreadable or malformed value is never a switch, so the strict
-    waiver rules apply.
+    given). A malformed value is never a switch, so the strict waiver rules
+    apply. A file that cannot be read (a ref that is not a commit, a refused
+    Git query) raises RuntimeError: an absent file means the pinned verifier,
+    so reading a refusal as an absent file could invent or hide a switch.
     """
 
     if base_ref is None:
@@ -32325,10 +33615,8 @@ def _guard_change_switches_encoder_verifier(
     relative = RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE.as_posix()
 
     def at(ref: str) -> str | None:
-        if _git_show_bytes(repo_path, ref, "") is None:
-            return None  # the ref itself does not resolve
         return _workflow_toolchain_encoder_verifier(
-            _git_show_bytes(repo_path, ref, relative)
+            _guard_commit_file_bytes(repo_path, ref, relative)
         )
 
     base_mode = at(base_ref)
@@ -32349,14 +33637,100 @@ def _guard_change_switches_encoder_verifier(
 def _guard_change_moves_corpus_release(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
-    """Read both corpus release identities from the guarded Git objects."""
+    """Read both corpus release identities from the guarded Git objects.
+
+    A file that cannot be read raises RuntimeError, as for the verifier mode.
+    """
     if base_ref is None:
         return False
     relative = ".axiom/toolchain.toml"
     return _validation_waivers.corpus_release_moves(
-        _git_show_bytes(repo_path, base_ref, relative),
-        _git_show_bytes(repo_path, head_ref or "HEAD", relative),
+        _guard_commit_file_bytes(repo_path, base_ref, relative),
+        _guard_commit_file_bytes(repo_path, head_ref or "HEAD", relative),
     )
+
+
+def _retired_source_metadata_introduced_transitions(
+    repo_path: Path, changed: list[str], *, base_ref: str
+):
+    """Waiver transitions of the migration receipts this change introduces.
+
+    A receipt that the protected base already holds introduces nothing: a
+    landed transition cannot authorize a second ledger change.
+    """
+
+    receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+    transitions = []
+    for path in sorted({Path(label).as_posix() for label in changed}):
+        if Path(path).parts[: len(receipt_dir.parts)] != receipt_dir.parts:
+            continue
+        if _rulespec_migration_git_bytes(
+            repo_path, "ls-tree", "-z", "--full-tree", "--", base_ref, path
+        ):
+            continue
+        migration, _ = _retired_source_metadata_replay(repo_path, Path(path))
+        if migration.plan.base_commit != base_ref:
+            raise RetiredSourceMetadataError(
+                "migration receipt base_commit does not match the protected base"
+            )
+        transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+        if transition is not None:
+            transitions.append(transition)
+    return transitions
+
+
+def _guard_migration_waiver_transition_issues(
+    repo_path: Path,
+    *,
+    base_ref: str,
+    changed: list[str],
+    base_bytes: bytes,
+) -> list[str] | None:
+    """Admit a ledger change only as the exact postimage of introduced receipts.
+
+    ``None``: this change introduces no migration receipt with a waiver
+    transition, so the ordinary rules decide. A list: the transition rules
+    decide alone. The ledger must equal, byte for byte, the protected-base
+    ledger with the bound operations applied; any other ledger line fails.
+    """
+
+    def refused(message: str) -> ValidationIssue:
+        return ValidationIssue(message, check=_waiver_migration.GUARD_TRANSITION_CHECK)
+
+    try:
+        transitions = _retired_source_metadata_introduced_transitions(
+            repo_path, changed, base_ref=base_ref
+        )
+    except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
+        return [refused(f"cannot replay a migration receipt of this change: {exc}")]
+    if not transitions:
+        return None
+    if len(transitions) != 1:
+        return [
+            refused("one change may introduce only one migration waiver transition")
+        ]
+    try:
+        expected = _waiver_migration.waiver_ledger_postimage(base_bytes, transitions[0])
+    except _validation_waivers.ValidationWaiverError as exc:
+        return [refused(str(exc))]
+    try:
+        live = read_bounded_regular_file(
+            repo_path,
+            repo_path / _validation_waivers.DEFAULT_WAIVER_PATH,
+            label="migration waiver postimage",
+            max_bytes=16 * 1024 * 1024,
+        )
+    except (OSError, ValueError, UnsafeCorpusPathError) as exc:
+        return [refused(f"cannot read the waiver ledger: {exc}")]
+    if live != expected:
+        return [
+            refused(
+                f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from the ledger "
+                "that the migration receipt's operations compute from the "
+                "protected base"
+            )
+        ]
+    return []
 
 
 def _guard_manifest_waiver_set_identity(
@@ -32422,12 +33796,36 @@ def _guard_manifest_waiver_set_identity(
     except _validation_waivers.ValidationWaiverError as exc:
         return current_waiver_set_sha256, [prefix + str(exc)]
 
-    verifier_restate = _guard_change_switches_encoder_verifier(
-        repo_path, base_ref=base_ref, head_ref=head_ref
+    migration_issues = _guard_migration_waiver_transition_issues(
+        repo_path, base_ref=base_ref, changed=sorted(changed_set), base_bytes=base_bytes
     )
-    if verifier_restate or _guard_change_moves_corpus_release(
-        repo_path, base_ref=base_ref, head_ref=head_ref
-    ):
+    if migration_issues is not None:
+        if migration_issues:
+            return current_waiver_set_sha256, [
+                "RuleSpec migration waiver transition is invalid: " + issue
+                for issue in migration_issues
+            ]
+        # The ledger equals the postimage that the introduced receipts state.
+        # Its manifests bind this post-migration ledger; the waiver audit then
+        # checks every changed record against the failure it observes.
+        return current_waiver_set_sha256, []
+
+    try:
+        verifier_restate = _guard_change_switches_encoder_verifier(
+            repo_path, base_ref=base_ref, head_ref=head_ref
+        )
+        moves_corpus_release = not verifier_restate and (
+            _guard_change_moves_corpus_release(
+                repo_path, base_ref=base_ref, head_ref=head_ref
+            )
+        )
+    except RuntimeError as exc:
+        # The kind of ledger change decides which rule applies, so an
+        # unreadable verifier mode or corpus release refuses the change.
+        return current_waiver_set_sha256, [
+            prefix + f"cannot read the kind of ledger change: {exc}"
+        ]
+    if verifier_restate or moves_corpus_release:
         if verifier_restate:
             transition = "verifier restate"
             rider_check = _validation_waivers.VERIFIER_RESTATE_PROTECTED_FILES_CHANGED
@@ -32636,8 +34034,18 @@ def _generated_provenance_gate_issues(
     expected_legacy_replacement_waiver_set_sha256: str,
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
+    admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Reject protected files authorized only by manual attestations."""
+    """Reject protected files authorized only by manual attestations.
+
+    One exception, for the change that lands it only: a file whose owner is a
+    retired-source-metadata migration manifest of this change's own verified
+    receipt, with a ``legacy`` or ``absent`` prior owner. The receipt replay
+    has proved that the file is the deterministic metadata-only rewrite of
+    its base bytes, so the change adds no rule content. The file does not
+    become generator-owned: once the receipt is in the protected base, the
+    file is refused here again like any other non-generator file.
+    """
 
     coverage = _manifest_coverage_by_file(
         repo_path,
@@ -32674,6 +34082,13 @@ def _generated_provenance_gate_issues(
             continue
         if _pin_cascade.readers_enabled() and all(
             _pin_refresh_owner_satisfies_provenance(record) for record in records
+        ):
+            continue
+        if all(
+            record["manifest"] in admitted_metadata_migration_manifests
+            and record.get("metadata_migration_prior_kind")
+            in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            for record in records
         ):
             continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
@@ -32982,6 +34397,11 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
         if tool == expected_tool:
             prior = payload.get(field)
             if tool == RETIRED_SOURCE_METADATA_TOOL and isinstance(prior, dict):
+                if "kind" in prior:
+                    # A legacy or absent prior owner (v3 plans) is recorded
+                    # lineage, never generator ownership: a v1 payload is not
+                    # v5-verified, whatever backend it names.
+                    return False
                 prior = prior.get("manifest")
             return isinstance(prior, dict) and _applied_manifest_counts_as_generated(
                 prior, depth=depth + 1
@@ -33055,6 +34475,13 @@ def _manifest_coverage_by_file(
             and isinstance(refresh, dict)
             else None
         )
+        prior_owner = payload.get("prior_manifest")
+        metadata_migration_prior_kind = (
+            prior_owner.get("kind")
+            if payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            and isinstance(prior_owner, dict)
+            else None
+        )
         applied_files = payload.get("applied_files")
         if not isinstance(applied_files, list):
             continue
@@ -33073,6 +34500,7 @@ def _manifest_coverage_by_file(
                     "backend": backend,
                     "is_generated": is_generated,
                     "pin_refresh_prior": pin_refresh_prior,
+                    "metadata_migration_prior_kind": metadata_migration_prior_kind,
                 }
             )
     return dict(result)
@@ -66012,6 +67440,49 @@ def _generated_rulespec_yaml_nonparser_issue(
     return None
 
 
+def _refuse_plural_history_record_for_apply(result, output_file: Path) -> None:
+    """Refuse a candidate whose module carries the plural history record.
+
+    The validator reads the listed units of that record for the atoms that
+    cite them, and only the retired source metadata migration writes it. So
+    no candidate of the encode path may bring it: not a model result of any
+    backend, not a promoted candidate, not a tests-only repair (its digest
+    is the digest of a rejected model candidate), not a manifest refresh (a
+    module that the migration wrote is covered by a migration manifest, and
+    a refresh takes only a model apply manifest, so a refresh never brings
+    the record; one that does is refused here too). A reviewed repair never
+    reaches this point: the caller holds it to its registered postimage and
+    returns first.
+    """
+
+    try:
+        payload = yaml.safe_load(output_file.read_text())
+    except (OSError, UnicodeError, RecursionError, yaml.YAMLError):
+        # No reader can take the record from bytes that do not parse; the
+        # caller reports the parse failure itself.
+        return
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    record = (
+        verification.get("upstream_source_check")
+        if isinstance(verification, dict)
+        else None
+    )
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+    ):
+        return
+    raise RuntimeError(
+        "Cannot apply model result: "
+        "module.source_verification.upstream_source_check with the status "
+        f"{PLURAL_CITATION_HISTORY_STATUS} is written by the retired source "
+        "metadata migration only; remove the record"
+    )
+
+
 def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> None:
     """Mechanically bind model output to the resolver's full stored source body."""
 
@@ -66043,6 +67514,7 @@ def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> 
             )
         return
 
+    _refuse_plural_history_record_for_apply(result, output_file)
     backend = str(getattr(result, "backend", "") or "").strip().lower()
     if backend not in APPLIED_ENCODING_ENCODER_BACKENDS:
         return
