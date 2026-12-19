@@ -9848,7 +9848,11 @@ def _select_own_cfr_section_context_files(
     the live modules at that paragraph's path, or at its nearest ancestor
     paragraph that has any, and then the section file and its live
     subdirectory modules, so the encoder can import the value instead of
-    declaring a new input. The unit's own module is never selected.
+    declaring a new input. The unit's own module is never selected. A
+    selected module whose source contains the unit (the section file, or an
+    ancestor paragraph of the unit) is later left out by
+    `_context_import_exclusions` and listed in the excluded-imports note,
+    because the compile gate refuses its import.
     """
     group = _own_cfr_section_reference_group(citation, source_text)
     if group is None:

@@ -693,7 +693,8 @@ def parse_module(text: str) -> Any:
 
     try:
         payload = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError, RecursionError):
+        # PyYAML raises ValueError for an integer past Python's digit limit.
         return None
     return payload if isinstance(payload, dict) else None
 
