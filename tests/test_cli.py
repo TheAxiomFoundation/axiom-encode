@@ -367,6 +367,7 @@ from axiom_encode.repo_routing import (
 from axiom_encode.signing_broker import get_signing_broker
 from axiom_encode.statute import citation_to_citation_path, parse_usc_citation
 from tests.environment_assertions import (
+    environment_variable,
     hides_environment,
     unset_variable,
 )
@@ -46185,6 +46186,157 @@ class TestGuardGenerated:
             base_sha256,
             [],
         )
+
+    def _trusted_git_path(self, tmp_path: Path) -> str:
+        """Return a PATH whose git is the signing supervisor's trusted wrapper."""
+
+        from scripts.provision_verification_supervisor import (
+            _install_trusted_git_wrapper,
+        )
+
+        tools = tmp_path / "trusted-tools"
+        tools.mkdir()
+        native = Path(shutil.which("git")).resolve()
+        _install_trusted_git_wrapper(tools, Path(sys.executable).resolve(), native)
+        return f"{tools}{os.pathsep}{environment_variable('PATH')}"
+
+    @pytest.mark.parametrize(
+        ("base_mode", "head_mode"),
+        [(None, "main"), ("pinned", "main"), ("main", None)],
+    )
+    def test_guard_sees_a_verifier_switch_through_the_trusted_git_wrapper(
+        self, tmp_path, monkeypatch, base_mode, head_mode
+    ):
+        # The supervised guard runs Git through the trusted wrapper, which
+        # refuses `git show <ref>:` with an empty path. Reading the mode
+        # must use shapes the wrapper accepts, or a restate is never seen.
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, base_sha256, current = self._verifier_restate_repo(
+            tmp_path / "repo",
+            head_waiver_text=restated,
+            base_mode=base_mode,
+            head_mode=head_mode,
+        )
+        monkeypatch.setenv("PATH", self._trusted_git_path(tmp_path))
+        refused = subprocess.run(
+            ["git", "-C", str(repo), "show", f"{base_ref}:"],
+            capture_output=True,
+            check=False,
+        )
+        assert refused.returncode == 126, "the wrapper is not on PATH"
+        assert self._verifier_restate_identity(repo, base_ref, current) == (
+            base_sha256,
+            [],
+        )
+
+    @pytest.mark.parametrize("refused_side", ["base", "head"])
+    def test_guard_refuses_a_ledger_change_whose_kind_cannot_be_read(
+        self, tmp_path, monkeypatch, refused_side
+    ):
+        import axiom_encode.cli as cli
+
+        # An absent workflow toolchain means the pinned verifier. A refused
+        # read must not count as an absent file: here the head removes the
+        # file (a revert to pinned), and a refusal on either side would
+        # otherwise decide the rule for the ledger change.
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, current = self._verifier_restate_repo(
+            tmp_path / "repo",
+            head_waiver_text=restated,
+            base_mode="main",
+            head_mode=None,
+        )
+        head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        refused_commit = base_ref if refused_side == "base" else head
+        real_run = cli.subprocess.run
+
+        @hides_environment
+        def refusing_run(command, *args, **kwargs):
+            if (
+                isinstance(command, list)
+                and "ls-tree" in command
+                and refused_commit in command
+            ):
+                return cli.subprocess.CompletedProcess(
+                    command, 126, b"", b"trusted git wrapper refused arguments"
+                )
+            return real_run(command, *args, **kwargs)
+
+        monkeypatch.setattr(cli.subprocess, "run", refusing_run)
+        expected, issues = self._verifier_restate_identity(repo, base_ref, current)
+        assert expected == current
+        assert len(issues) == 1
+        assert issues[0].startswith(
+            "RuleSpec post-apply waiver retirement is invalid: "
+            "cannot read the kind of ledger change: "
+        ), issues
+
+    def test_guard_refuses_a_ledger_change_when_git_cannot_run(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, current = self._verifier_restate_repo(
+            tmp_path / "repo", head_waiver_text=restated
+        )
+        real_run = cli.subprocess.run
+
+        @hides_environment
+        def missing_git(command, *args, **kwargs):
+            if isinstance(command, list) and "rev-parse" in command:
+                raise FileNotFoundError("git")
+            return real_run(command, *args, **kwargs)
+
+        monkeypatch.setattr(cli.subprocess, "run", missing_git)
+        expected, issues = self._verifier_restate_identity(repo, base_ref, current)
+        assert expected == current
+        assert len(issues) == 1 and "cannot read the kind of ledger change" in issues[0]
+        assert "Cannot run Git" in issues[0]
+
+    def test_guard_refuses_a_ledger_change_whose_base_is_not_a_commit(self, tmp_path):
+        import axiom_encode.cli as cli
+
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, _current = self._verifier_restate_repo(
+            tmp_path / "repo", head_waiver_text=restated
+        )
+        tree = _git(repo, "rev-parse", f"{base_ref}^{{tree}}").stdout.strip()
+        with pytest.raises(RuntimeError, match="rev-parse"):
+            cli._guard_change_switches_encoder_verifier(
+                repo, base_ref=tree, head_ref="HEAD"
+            )
+        with pytest.raises(RuntimeError, match="rev-parse"):
+            cli._guard_change_moves_corpus_release(repo, base_ref=tree, head_ref="HEAD")
+
+    def test_guard_refuses_a_workflow_toolchain_that_is_not_a_regular_file(
+        self, tmp_path
+    ):
+        import axiom_encode.cli as cli
+
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, _current = self._verifier_restate_repo(
+            tmp_path / "repo", head_waiver_text=restated, base_mode="main"
+        )
+        switch = repo / ".axiom/workflow-toolchain.toml"
+        switch.unlink()
+        switch.symlink_to("toolchain.toml")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "link")
+        with pytest.raises(RuntimeError, match="not a regular file"):
+            cli._guard_change_switches_encoder_verifier(
+                repo, base_ref=base_ref, head_ref="HEAD"
+            )
 
     @pytest.mark.parametrize(
         ("mutation", "expected_issue"),

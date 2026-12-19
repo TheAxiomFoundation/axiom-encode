@@ -111,6 +111,28 @@ def test_utah_deferral_rejects_missing_or_inexact_source_link(reason: str, sourc
 
 
 @pytest.mark.parametrize("cue", ["Subject to", "Except as provided in"])
+@pytest.mark.parametrize(
+    "continuation",
+    [
+        "Section 59-10-1003, and Section 59-10-1004, ",
+        "or Section 59-10-1003, ",
+        "59-10-1003, ",
+        "and 59-10-1003, ",
+        "§ 59-10-1003, ",
+        "and subject to Subsection (3), ",
+    ],
+)
+def test_one_section_cannot_defer_a_compound_condition(cue, continuation):
+    source = SOURCE.replace("Except as provided in", cue).replace(
+        ", a claimant", f", {continuation}a claimant"
+    )
+    covered, issues, clauses = _coverage(REASON, source)
+    assert not covered and not clauses
+    assert len(issues) == 1
+    assert "does not name an exact missing dependency" in issues[0]
+
+
+@pytest.mark.parametrize("cue", ["Subject to", "Except as provided in"])
 def test_utah_deferral_preserves_independent_product_obligations(cue):
     source = (
         "(1) Definitions.\n"
@@ -259,3 +281,23 @@ def test_unproven_section_links_cannot_credit_a_clause(change):
         deferred_clauses=clauses,
     )
     assert not paths and not clauses
+
+
+def test_saved_candidate_retains_test_obligation_for_a_list_of_sections():
+    from dataclasses import replace
+
+    from scripts.replay_us_failure_bundles import load_fixture, replay_case
+
+    case = load_fixture(
+        Path(__file__).parent
+        / "fixtures/us_replay_benchmark/local-ut-earned-income-credit-e551d1f4"
+    )
+    one = replay_case(case)
+    compound = case.source.replace(
+        "1002.2,", "1002.2, Section 59-10-1003, and Section 59-10-1004,", 1
+    )
+    many = replay_case(replace(case, source=compound))
+    assert one["error"] is None and many["error"] is None
+    for rule in ("complete-source-unit:deferral", "complete-source-unit:tests"):
+        assert rule not in one["rules"]
+        assert many["rules"][rule] == 1

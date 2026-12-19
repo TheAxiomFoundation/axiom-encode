@@ -12210,7 +12210,9 @@ _UTAH_SECTION = r"[0-9]+[a-z]?-[0-9]+[a-z]?-[0-9]+[a-z]?(?:\.[0-9]+)?"
 _UTAH_LEADING_CONDITION = re.compile(
     r"[ \t]*(?:\([A-Za-z0-9]+\)[ \t]*)+"
     r"(?:subject\s+to|except\s+as\s+provided\s+in)\s+section\s+"
-    rf"(?P<section>{_UTAH_SECTION})\s*,",
+    # The first comma could introduce another dependency. Require the
+    # claimant clause to start here, without including it in the deferral.
+    rf"(?P<section>{_UTAH_SECTION})\s*,(?=\s+a\s+(?:qualifying\s+)?claimant\b)",
     re.IGNORECASE | re.ASCII,
 )
 _UTAH_DEPENDENCY = re.compile(
@@ -38073,8 +38075,16 @@ def _rule_text_has_branching_formula(formula_text: str) -> bool:
     )
 
 
-@functools.lru_cache(maxsize=4096)
 def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
+    # Stack exhaustion depends on caller depth, so it must escape the cache.
+    try:
+        return _cached_formula_text_has_executable_branch_tree(formula_text)
+    except RecursionError:
+        return False
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_formula_text_has_executable_branch_tree(formula_text: str) -> bool:
     """Validate every branch subtree without enumerating branch combinations."""
 
     def validate(candidate: str, *, depth: int) -> bool:
@@ -38085,7 +38095,7 @@ def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
         if node is None:
             return not _rule_text_has_branching_formula(
                 candidate
-            ) and _formula_leaf_has_executable_syntax(candidate)
+            ) and _parse_formula_leaf_syntax(candidate)
         if not all(validate(selector, depth=depth + 1) for selector in node.selectors):
             return False
         if node.kind == "match" and not all(
@@ -38101,7 +38111,19 @@ def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
     return validate(formula_text, depth=0)
 
 
+_formula_text_has_executable_branch_tree.cache_clear = (
+    _cached_formula_text_has_executable_branch_tree.cache_clear
+)
+
+
 def _formula_leaf_has_executable_syntax(text: str) -> bool:
+    try:
+        return _parse_formula_leaf_syntax(text)
+    except RecursionError:
+        return False
+
+
+def _parse_formula_leaf_syntax(text: str) -> bool:
     """Parse a reduced leaf with the pinned RuleSpec expression grammar."""
 
     tokens = _rulespec_formula_tokens(text)
@@ -38244,10 +38266,7 @@ def _formula_leaf_has_executable_syntax(text: str) -> bool:
             return True
         return False
 
-    try:
-        return parse_expression() and peek() == "EOF"
-    except RecursionError:
-        return False
+    return parse_expression() and peek() == "EOF"
 
 
 def _evaluate_rulespec_formula(
@@ -38753,6 +38772,7 @@ def _rulespec_string_token_is_executable(source: str) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=1024)
 def _rulespec_formula_tokens(
     text: str,
 ) -> tuple[tuple[str, str, int, int], ...] | None:
@@ -46719,10 +46739,47 @@ def _source_qualification_exception_idiom(
     )
 
 
+_REFERENCE_UNIT = r"(?:(?:sub)?(?:paragraph|clause|section)|part|chapter|title)"
+_REFERENCE_LABEL = r"(?:\d+[a-z]?(?:\([a-z0-9]+\))*|(?:\([a-z0-9]+\))+)"
+_BARE_REFERENCE_LEAD = re.compile(
+    r"except as (?:otherwise )?provided (?:in|by|under) "
+    rf"{_REFERENCE_UNIT}s? {_REFERENCE_LABEL}"
+    # Consume the entire list. Never backtrack to an earlier comma if the
+    # final citation has a qualifier such as "for members".
+    rf"(?:(?:, *(?:(?:and|or) )?| (?:and|or|through) )"
+    rf"(?:{_REFERENCE_UNIT}s? )?{_REFERENCE_LABEL})*+"
+    rf"(?: of this {_REFERENCE_UNIT})? *, *",
+    flags=re.IGNORECASE,
+)
+
+
 def _source_exception_effect_requirement(text: str) -> str:
     """Classify the minimum isolated effect expressly required by one clause."""
 
     collapsed = _collapse_text(text)
+    requirement = _clause_effect_requirement(collapsed)
+    if requirement != "exclude":
+        return requirement
+    lead = _BARE_REFERENCE_LEAD.match(collapsed)
+    if lead is None:
+        return requirement
+    remainder = collapsed[lead.end() :]
+    if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
+        r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
+    ):
+        return requirement
+    non_conditions = _non_conditional_if_spans(remainder)
+    if any(
+        cue.group().lower() in {"if", "when"}
+        and not _inside_spans(cue.start(), non_conditions)
+        for cue in _source_exception_or_applicability_matches(remainder)
+    ) and _clause_effect_requirement(remainder) in {"change", "enable"}:
+        # A citation alone cannot select a direction. Keep both toggles valid.
+        return "change"
+    return requirement
+
+
+def _clause_effect_requirement(collapsed: str) -> str:
     if _source_has_greater_alternative_condition(collapsed):
         # Selecting the greater amount is an arithmetic condition.  The
         # principal predicate can change in either direction, depending on

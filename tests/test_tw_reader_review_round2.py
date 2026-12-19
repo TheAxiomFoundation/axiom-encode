@@ -8,13 +8,13 @@ a whole context that leaves no room for another instrument's name.
 from __future__ import annotations
 
 import functools
-import time
 
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.taiwan_article_structure import taiwan_source_citations
+from tests.scaling import assert_linear_growth, lowest_work
 
 STATUTE = "tw/statute/j0040051/10-1"
 
@@ -389,24 +389,24 @@ def test_wrapping_every_citation_in_another_law_returns_all_five_findings():
 # --- Finding 4: linear time -------------------------------------------------
 
 
-def _citations_seconds(repetitions: int, item: str) -> float:
+def _citations_work(repetitions: int, item: str):
+    # Work, not seconds: instructions or CPU time of this process, the lowest
+    # of several calls, with the collector off.
     text = item * repetitions
-    timings = []
-    for _ in range(2):
-        started = time.perf_counter()
-        taiwan_source_citations(text, STATUTE)
-        timings.append(time.perf_counter() - started)
-    return min(timings)
+
+    def check(citations):
+        assert citations == ()
+
+    return lowest_work(lambda: taiwan_source_citations(text, STATUTE), check)
 
 
 @pytest.mark.parametrize("item", ["第10條之1第1項。", "第10條之1第1項、", "第3項、"])
 def test_citation_parsing_grows_linearly(item):
-    small = _citations_seconds(30_000, item)
-    large = _citations_seconds(90_000, item)
-
-    # Three times the input; quadratic growth would be about nine times.
-    assert large < max(small, 0.01) * 6
-    assert large < 5
+    # Four times the input: the bound is twelve times the work, and quadratic
+    # growth would be about sixteen times.
+    assert_linear_growth(
+        _citations_work(30_000, item), _citations_work(120_000, item), input_ratio=4
+    )
 
 
 def test_a_long_separator_run_fails_closed():
