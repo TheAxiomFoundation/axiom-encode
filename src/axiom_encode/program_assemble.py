@@ -89,6 +89,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import datetime
 import difflib
 import hashlib
 import json
@@ -392,11 +393,22 @@ def _acknowledged(value: Any, outputs: tuple[str, ...]) -> tuple[Acknowledged, .
         fields = {}
         for key in sorted(_ACKNOWLEDGED_KEYS):
             text = item.get(key)
+            if key == "since" and isinstance(text, datetime.date):
+                # An unquoted YAML date loads as a date.
+                text = text.isoformat()
             if not isinstance(text, str) or not text.strip():
                 raise AssembleError(f"{where}.{key} must be a non-empty string")
-            if any(ord(char) < 32 or ord(char) == 127 for char in text):
+            # One line of printable text: no control, line or paragraph
+            # separator and no format character (YAML 1.1 readers break
+            # lines at U+0085, U+2028 and U+2029; bidi controls disguise a
+            # header line).
+            if not text.isprintable():
                 raise AssembleError(f"{where}.{key} must be one line of plain text")
             fields[key] = text.strip()
+        try:
+            datetime.date.fromisoformat(fields["since"])
+        except ValueError:
+            fields["since"] = ""
         if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", fields["since"]) is None:
             raise AssembleError(f"{where}.since must be a date YYYY-MM-DD")
         if fields["slot"] not in outputs:

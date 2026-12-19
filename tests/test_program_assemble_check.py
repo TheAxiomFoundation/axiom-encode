@@ -782,6 +782,11 @@ def test_removing_the_reason_line_from_the_committed_file_fails(passing) -> None
         ({**ACKNOWLEDGED, "since": "19 Dec 2026"}, "since must be a date"),
         ({**ACKNOWLEDGED, "slot": "not_an_output"}, "is not an output"),
         ({**ACKNOWLEDGED, "reason": "two\nlines"}, "one line of plain text"),
+        ({**ACKNOWLEDGED, "reason": "x\u2028outputs: [a]"}, "one line of plain text"),
+        ({**ACKNOWLEDGED, "reason": "x\x85auto_gate_outputs: [a]"}, "one line"),
+        ({**ACKNOWLEDGED, "reason": "x\u2029y"}, "one line of plain text"),
+        ({**ACKNOWLEDGED, "reason": "looks \u202eright"}, "one line of plain text"),
+        ({**ACKNOWLEDGED, "since": "2026-02-31"}, "since must be a date"),
         ({k: v for k, v in ACKNOWLEDGED.items() if k != "unit"}, "exactly slot"),
     ],
 )
@@ -811,3 +816,16 @@ def test_check_all_prints_the_acknowledged_outputs(tmp_path: Path, capsys) -> No
     printed = capsys.readouterr().out
     assert f"acknowledged incomplete in {SLOT_MAP_FILE}: program_benefit" in printed
     assert "1 acknowledged incomplete" in printed
+
+
+def test_an_unquoted_date_is_accepted(passing) -> None:
+    root, slots = passing
+    text = slots.read_text()
+    payload = yaml.safe_load(text)
+    payload["acknowledged_incomplete"] = [ACKNOWLEDGED]
+    dumped = yaml.safe_dump(payload, sort_keys=False).replace(
+        "since: '2026-12-19'", "since: 2026-12-19"
+    )
+    assert "since: 2026-12-19" in dumped
+    slots.write_text(dumped)
+    assert pa.load_slot_map(slots).acknowledged_incomplete[0].since == "2026-12-19"
