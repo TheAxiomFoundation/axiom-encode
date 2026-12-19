@@ -239,6 +239,12 @@ def test_prompt_has_no_slot_section_outside_a_program(tmp_path):
     assert workspace.program_slots == ()
 
 
+def test_prompt_version_is_bumped_for_the_slot_section():
+    from axiom_encode.prompts import encoder
+
+    assert encoder.__version__ >= 9
+
+
 def _state_module(name, entity, period="Month"):
     rule = _rule(name, entity, "Money", "1", unit="USD")
     rule["period"] = period
