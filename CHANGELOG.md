@@ -1,3 +1,8 @@
+## 0.2.2470
+
+- Bridge an asserted judgment as a boolean in the dependency environment (#2388)
+- Name the CPython build behind each startup-marker finding (#2381)
+
 ## 0.2.2469
 
 - Ask for a Count input, not a fact predicate, for a positive count threshold (#2669)
