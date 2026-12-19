@@ -366,6 +366,7 @@ from .harness.validator_pipeline import (
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
     CHECK_RULES_ENGINE_COMPILE_CRASHED,
+    PLURAL_CITATION_HISTORY_STATUS,
     VALIDATOR_CRASHED_DETAIL,
     ExistingTargetOracleContract,
     RuleSpecCompanionActuals,
@@ -28132,7 +28133,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     repo_path, migration, local_release
                 ) as static_findings:
                     finding_changes = require_retired_source_metadata_no_new_finding(
-                        migration, findings=static_findings
+                        migration,
+                        findings=static_findings,
+                        source_text=release_text,
                     )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             raise SystemExit(
@@ -67319,6 +67322,49 @@ def _generated_rulespec_yaml_nonparser_issue(
     return None
 
 
+def _refuse_plural_history_record_for_apply(result, output_file: Path) -> None:
+    """Refuse a candidate whose module carries the plural history record.
+
+    The validator reads the listed units of that record for the atoms that
+    cite them, and only the retired source metadata migration writes it. So
+    no candidate of the encode path may bring it: not a model result of any
+    backend, not a promoted candidate, not a tests-only repair (its digest
+    is the digest of a rejected model candidate), not a manifest refresh (a
+    module that the migration wrote is covered by a migration manifest, and
+    a refresh takes only a model apply manifest, so a refresh never brings
+    the record; one that does is refused here too). A reviewed repair never
+    reaches this point: the caller holds it to its registered postimage and
+    returns first.
+    """
+
+    try:
+        payload = yaml.safe_load(output_file.read_text())
+    except (OSError, UnicodeError, RecursionError, yaml.YAMLError):
+        # No reader can take the record from bytes that do not parse; the
+        # caller reports the parse failure itself.
+        return
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    record = (
+        verification.get("upstream_source_check")
+        if isinstance(verification, dict)
+        else None
+    )
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+    ):
+        return
+    raise RuntimeError(
+        "Cannot apply model result: "
+        "module.source_verification.upstream_source_check with the status "
+        f"{PLURAL_CITATION_HISTORY_STATUS} is written by the retired source "
+        "metadata migration only; remove the record"
+    )
+
+
 def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> None:
     """Mechanically bind model output to the resolver's full stored source body."""
 
@@ -67350,6 +67396,7 @@ def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> 
             )
         return
 
+    _refuse_plural_history_record_for_apply(result, output_file)
     backend = str(getattr(result, "backend", "") or "").strip().lower()
     if backend not in APPLIED_ENCODING_ENCODER_BACKENDS:
         return
