@@ -2550,11 +2550,21 @@ TOKEN = "ghs_" + "T" * 36
 
 
 class _HeaderWorld:
-    """The real ``github_json`` over a fake connection that keeps each header."""
+    """The real ``github_json`` over a fake connection that keeps each header.
 
-    def __init__(self, api, monkeypatch):
+    ``token_headers`` are the headers of every answer to a read with the
+    token; ``anonymous`` holds, in order, the headers (or the error) of each
+    anonymous read of the run object; other anonymous reads have none.
+    """
+
+    def __init__(self, api, monkeypatch, *, token_headers=None, anonymous=()):
         self.api = api
         self.requests: list[tuple[str, str | None]] = []
+        self.token_headers = token_headers
+        self.anonymous = list(anonymous)
+        self.sleeps: list[float] = []
+        monkeypatch.setattr(admission_module.time, "sleep", self.sleeps.append)
+        monkeypatch.setattr(admission_module, "_jitter_seconds", lambda: 0.0)
         monkeypatch.setattr(
             admission_module.urllib.request, "build_opener", lambda *handlers: self
         )
@@ -2564,12 +2574,18 @@ class _HeaderWorld:
 
     def open(self, request, timeout):
         path = request.full_url.removeprefix("https://api.github.com")
-        self.requests.append((path, request.get_header("Authorization")))
+        authorization = request.get_header("Authorization")
+        self.requests.append((path, authorization))
         payload = json.dumps(self.api[path]).encode()
+        answer_headers = self.token_headers if authorization else None
+        if authorization is None and path == RUN and self.anonymous:
+            answer_headers = self.anonymous.pop(0)
+            if isinstance(answer_headers, BaseException):
+                raise answer_headers
 
         class Answer:
             status = 200
-            headers = None
+            headers = answer_headers
 
             def __enter__(self):
                 return self
@@ -2696,3 +2712,83 @@ def test_the_admission_module_never_reads_the_environment():
     source = inspect.getsource(admission_module)
     assert "os.environ" not in source and "getenv" not in source
     assert "\nimport os" not in source
+
+
+def _budget(remaining, reset_in):
+    import time as real_time
+
+    return {
+        "X-RateLimit-Remaining": str(remaining),
+        "X-RateLimit-Reset": str(int(real_time.time()) + reset_in),
+    }
+
+
+def _waiting_preflight(api, monkeypatch, world_args):
+    monkeypatch.setattr(admission_module, "_decision_open", False)
+    monkeypatch.setattr(admission_module, "_may_wait_for_reset", False)
+    world = _HeaderWorld(api, monkeypatch, **world_args)
+    verify_reviewed_pr(
+        SELECTOR, read_token=TOKEN, may_wait_for_reset=True, reserve_reads=25
+    )
+    return world
+
+
+def _pass(count=1):
+    return ([f"Bearer {TOKEN}"] * 13 + [None]) * count
+
+
+def test_the_reserve_follows_the_anonymous_budget_not_the_token_budget(
+    api, monkeypatch
+):
+    """A full token budget with a low anonymous budget waits for the stated
+    reset once, then reads the whole admission again."""
+    world = _waiting_preflight(
+        api,
+        monkeypatch,
+        {
+            "token_headers": _budget(900, 600),
+            "anonymous": [_budget(5, 600), _budget(60, 4200)],
+        },
+    )
+    assert [header for _path, header in world.requests] == _pass(2)
+    assert len(world.sleeps) == 1 and 600 <= world.sleeps[0] <= 615
+
+
+def test_a_low_token_budget_with_a_full_anonymous_budget_does_not_wait(
+    api, monkeypatch
+):
+    world = _waiting_preflight(
+        api,
+        monkeypatch,
+        {"token_headers": _budget(5, 600), "anonymous": [_budget(900, 600)]},
+    )
+    assert [header for _path, header in world.requests] == _pass(1)
+    assert world.sleeps == []
+
+
+def test_a_used_up_anonymous_budget_on_the_budget_read_restarts_the_admission(
+    api, monkeypatch
+):
+    """The budget read meets the primary limit: the preflight waits for the
+    reset and reads all of the admission again, with the token."""
+    import email.message
+    import io
+    import urllib.error
+
+    headers = email.message.Message()
+    for name, value in _budget(0, 1200).items():
+        headers[name] = value
+    limit = urllib.error.HTTPError(
+        "https://api.github.com" + RUN,
+        403,
+        "rate limit exceeded",
+        headers,
+        io.BytesIO(b'{"message": "API rate limit exceeded"}'),
+    )
+    world = _waiting_preflight(
+        api,
+        monkeypatch,
+        {"token_headers": _budget(900, 600), "anonymous": [limit, _budget(60, 600)]},
+    )
+    assert [header for _path, header in world.requests] == _pass(2)
+    assert len(world.sleeps) == 1 and 1200 <= world.sleeps[0] <= 1215

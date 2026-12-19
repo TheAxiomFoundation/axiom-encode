@@ -340,7 +340,12 @@ signing key, and none after a signed commit exists.
   reserve is advice for when to wait, not a promise that the later reads
   succeed. The same clock rule holds: when the `Date` of that last answer is
   more than 300 seconds from the runner clock, the preflight does not wait.
-- No credential is sent, before or after the wait.
+  When the preflight reads with the job's token ("Which reads send a
+  credential"), "that last answer" is its one extra anonymous read of the
+  run object, so the reserve still describes the anonymous budget.
+- The waits are the same with and without the job's token. The root
+  provisioner, the revalidations and the publication recheck send no
+  credential, before or after a wait.
 - One decision is open at a time in a process. A second one, on another
   thread or in another loaded copy of the file, is refused.
 
@@ -356,6 +361,9 @@ A wait does not make the limit larger: when other users of the runner address
 use up the new budget first, a later read is refused and the run fails, as
 before. Runs that wait for the same reset wake at the same time; when their
 reads together exceed the budget, at least one of them fails.
+The byte-bound immutable content is fully fetched at preflight/provisioning;
+later checks reread mutable head/base/reviews rather than downloading it again.
+
 ### Which reads send a credential
 
 Two reads of a signing job may send the job's own workflow token
@@ -369,8 +377,10 @@ Each of these two steps, and no other step, sets `AXIOM_ADMISSION_READ_TOKEN`
 to that token. The script of the step reads the variable and passes it to the
 admission module explicitly (`read_token`, `token`); the module never reads
 the environment. With no value the reads are anonymous, as before. A value
-that does not look like a GitHub token is refused; the refusal does not
-repeat it. Redirects are refused, so the header goes to `api.github.com`
+that does not look like a GitHub token (20 to 255 letters, digits and
+underscores) is refused, with no anonymous fallback; the refusal does not
+repeat it. If GitHub ever changes the token format, every preflight then
+fails with "the admission read token is not a GitHub token". Redirects are refused, so the header goes to `api.github.com`
 only.
 
 Why these two may: both run before the signing supervisor is provisioned and
@@ -380,7 +390,9 @@ again with its own reads, and the review record is bound by hashes to the
 bytes that the supervised command signs. The token reads the same public
 data as an anonymous read, so the decisions do not change. It gives these
 reads the workflow token's own budget instead of the anonymous budget of the
-runner address, which other users of that address spend too (a run on
+runner address (the workflow token has 1,000 requests an hour for the
+axiom-encode repository, shared by every use of `github.token` in its
+workflows), which other users of that address spend too (a run on
 2026-12-18 saw that budget go from 59 to 41 before its own reads, and the
 root provisioner then met a used-up budget).
 
@@ -399,9 +411,6 @@ answer decides nothing, and only its budget headers decide whether the
 preflight waits for the reset before the rest of the job. Anonymous reads of
 a run with the token: 1 + (11 + 2k) + 12 = `24 + 2k` (26 for one unit, 36 for
 six), against `34 + 4k` (or `35 + 4k` with review records) without it.
-
-The byte-bound immutable content is fully fetched at preflight/provisioning;
-later checks reread mutable head/base/reviews rather than downloading it again.
 
 ## Dispatch
 
@@ -654,8 +663,10 @@ an import that the resolver refuses as unsafe each stop the batch.
 ### Limits
 
 - `MAX_PROMOTION_UNITS` is 6. The bound is the anonymous GitHub API budget of
-  one signing run: 60 requests an hour for one address, and the signing
-  runtime holds no token. One admission of `k` units reads `11 + 2k` times; a
+  one signing run without the job's token in the preflight: 60 requests an
+  hour for one address, and the signing runtime holds no token. With the
+  token a run reads `24 + 2k` times anonymously ("Which reads send a
+  credential"); the limit stays 6. One admission of `k` units reads `11 + 2k` times; a
   revalidation reads 4 times. One run admits twice (preflight and root
   provisioner) and revalidates three times:
   `2 x (11 + 2k) + 3 x 4 = 34 + 4k <= 60`, so `k <= 6` (58 reads). A
@@ -1008,10 +1019,12 @@ on in one place and off in the other.
 
 The read costs one API request for the run, not one for each unit; with the
 job's token it is not an anonymous request.
-With the key, a run of `k` units reads `35 + 4k` times: 39 for one unit, 59
-for six, against GitHub's limit of 60 an hour for one address. Seven units
+With the key, and without the job's token in the preflight and this read, a
+run of `k` units reads `35 + 4k` times anonymously: 39 for one unit, 59 for
+six, against GitHub's limit of 60 an hour for one address. With the token it
+reads `24 + 2k` times anonymously, whether or not the key is set. Seven units
 are refused by `MAX_PROMOTION_UNITS` before anything is read. A batch of six
-leaves one request: the preflight of a second dispatch or a re-run from the
+leaves one request without the token: the preflight of a second dispatch or a re-run from the
 same address in the same hour waits once for the stated reset of the limit
 and reads again; when a later read of that run is refused it fails closed,
 and the refusal names the limit and the count of a run without a wait.

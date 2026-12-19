@@ -353,8 +353,18 @@ def test_only_the_preflight_and_the_reader_steps_hold_the_read_token():
     recheck = names.index("Recheck live reviewed PR authorization before publication")
     assert key_steps and provision < min(key_steps)
     assert all(index < provision for _job, index, _step in holders)
-    for index in (provision, recheck):
-        assert "github.token" not in json.dumps(steps[index])
+    for _job, _index, step in holders:
+        # The holder's script does not hand the token on (no re-export, no
+        # GITHUB_ENV, no second reference to the job token).
+        run = step["run"].lower()
+        for word in ("axiom_admission_read_token", "github_env", "github.token"):
+            assert word not in run
+    # The root provisioner, the publication recheck and every step that holds
+    # the signing key hold no GitHub token in any spelling.
+    for index in (provision, recheck, *key_steps):
+        text = json.dumps(steps[index]).lower()
+        for word in ("github.token", "github_token", "gh_token", "github['token']"):
+            assert word not in text, (names[index], word)
     # The workflow token is read-only in the job that holds it.
     assert workflow["permissions"] == {"actions": "read", "contents": "read"}
     assert "permissions" not in workflow["jobs"]["encode"]

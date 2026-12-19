@@ -840,8 +840,8 @@ class _TokenPull(Pull):
         super().__init__(body, head)
         self.tokens: list[object] = []
 
-    def __call__(self, path, **switch):
-        self.tokens.append(switch.get("token", "<none>"))
+    def __call__(self, path, token="<none>"):
+        self.tokens.append(token)
         return super().__call__(path)
 
 

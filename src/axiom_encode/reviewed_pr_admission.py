@@ -202,8 +202,10 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 
 # --- One wait for the stated reset of the primary limit -----------------------
 #
-# The reads send no credential, so they use the anonymous budget of the runner
-# address: 60 requests an hour, shared with every other user of that address.
+# The reads send no credential (the preflight and the review-record reader may
+# send the job's token, see the module docstring), so they use the anonymous
+# budget of the runner address: 60 requests an hour, shared with every other
+# user of that address.
 # When the budget is used up the answer states its reset, at most one hour
 # away. Inside a decision that can start over (``_read_at_one_moment``) AND
 # that its caller opened with ``may_wait_for_reset`` such an answer is waited
@@ -305,8 +307,10 @@ _decision_open = False
 # ``X-RateLimit-Reset`` text of its answer for its own thread (sanitized as in
 # the retry log line; nothing when the answer has neither header). An
 # admission and a revalidation each write it to stderr after their first read
-# and after their last read, so a run log shows the anonymous budget the run
-# started with and what its last decision left. It is a log line only: no
+# and after their last read, so a run log shows the budget the run started
+# with and what its last decision left (for a preflight that reads with the
+# job's token: the token's budget, then the anonymous budget of its extra
+# read). It is a log line only: no
 # check reads it. A ``fetch`` that does not go through this copy's
 # ``github_json`` keeps nothing, and nothing is written. ``last`` keeps the
 # same two headers of the newest read as numbers, with the ``Date`` of that
@@ -1779,37 +1783,37 @@ def verify_reviewed_pr(
     its answer decides nothing, and only its budget headers decide whether
     the preflight waits for the reset (``_reserve_wait_seconds``). When that
     read meets a used-up budget, the preflight waits for the reset as for any
-    other read, and the whole admission is read again. Without a token
-    nothing changes.
+    other read, and the whole admission is read again. A short retry of that
+    read discards the pass as for any read of an admission (and a second one
+    refuses it): it fails closed, never open. Without a token nothing
+    changes.
     """
     if read_token is None or read_token == "":
-        return _read_at_one_moment(
-            lambda: _verify_reviewed_pr_once(selector, fetch),
-            "decision",
-            rerun_after_retries=True,
-            restart_wait_seconds=0.0,
-            may_wait_for_reset=may_wait_for_reset,
-            reserve_reads=reserve_reads,
-        )
-    _read_token_header(read_token)
-    if fetch is not github_json:
-        raise AdmissionError("a read token needs the default GitHub reader")
 
-    def read_all() -> dict:
-        admission = _verify_reviewed_pr_once(
-            selector, lambda path: github_json(path, token=read_token)
-        )
-        if (
-            may_wait_for_reset is True
-            and type(reserve_reads) is int
-            and reserve_reads > 0
-        ):
-            _forget_read_budget()
-            github_json(
-                "/repos/TheAxiomFoundation/axiom-encode/actions/runs/" + selector.run_id
+        def read_all() -> dict:
+            return _verify_reviewed_pr_once(selector, fetch)
+
+    else:
+        _read_token_header(read_token)
+        if fetch is not github_json:
+            raise AdmissionError("a read token needs the default GitHub reader")
+
+        def read_all() -> dict:
+            admission = _verify_reviewed_pr_once(
+                selector, lambda path: github_json(path, token=read_token)
             )
-            _log_read_budget("admission", "anonymous budget")
-        return admission
+            if (
+                may_wait_for_reset is True
+                and type(reserve_reads) is int
+                and reserve_reads > 0
+            ):
+                _forget_read_budget()
+                github_json(
+                    "/repos/TheAxiomFoundation/axiom-encode/actions/runs/"
+                    + selector.run_id
+                )
+                _log_read_budget("admission", "anonymous budget")
+            return admission
 
     return _read_at_one_moment(
         read_all,

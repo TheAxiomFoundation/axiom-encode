@@ -133,7 +133,14 @@ def main():
             selector_payload = selector.payload()
         if (
             subprocess.check_output(
-                ["git", "-C", str(args.repo), "rev-parse", "HEAD"], text=True
+                ["git", "-C", str(args.repo), "rev-parse", "HEAD"],
+                text=True,
+                # git does not get the read token.
+                env={
+                    name: value
+                    for name, value in os.environ.items()
+                    if name != READ_TOKEN_VARIABLE
+                },
             ).strip()
             != selector.head
         ):
