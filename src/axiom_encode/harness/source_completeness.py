@@ -36999,14 +36999,31 @@ _UNRESOLVED_CONDITION_VALUE = object()
 class _FormulaReadEnvironment(dict[str, Any]):
     """Record identifier lookups during formula execution."""
 
-    def __init__(self, values: dict[str, Any], read_names: set[str]) -> None:
+    def __init__(
+        self,
+        values: dict[str, Any],
+        read_names: set[str],
+        deferred_branches: (
+            Mapping[str, tuple[Any, set[str], str | None]] | None
+        ) = None,
+    ) -> None:
         super().__init__(values)
         self.untracked = values
         self._read_names = read_names
+        self._deferred_branches = deferred_branches or {}
 
     def get(self, key: str, default: Any = None) -> Any:
+        if key in self._deferred_branches:
+            value, branch_reads, _ref_name = self._deferred_branches[key]
+            self._read_names.update(branch_reads)
+            return value
         self._read_names.add(key)
         return super().get(key, default)
+
+    def reference_name(self, key: str) -> str | None:
+        if key in self._deferred_branches:
+            return self._deferred_branches[key][2]
+        return key
 
 
 def _case_formula_execution(
@@ -37569,6 +37586,41 @@ def _asserted_formula_runtime_values_equal(
     )
 
 
+def _formula_leaf_reference_name(leaf: str) -> str | None:
+    tokens = _rulespec_formula_tokens(leaf)
+    if tokens is None:
+        return None
+    start = 0
+    end = len(tokens) - 1
+    while (
+        end - start >= 3
+        and tokens[start][0] == "LPAREN"
+        and tokens[end - 1][0] == "RPAREN"
+    ):
+        start += 1
+        end -= 1
+    if end - start == 1 and tokens[start][0] in {"IDENT", "PATH"}:
+        return tokens[start][1]
+    return None
+
+
+def _unique_embedded_branch_placeholder(
+    index: int,
+    *,
+    texts: tuple[str, ...],
+    environment: Mapping[str, Any],
+    deferred_branches: Mapping[str, Any],
+) -> str:
+    candidate = f"__axiom_embedded_branch_{index}__"
+    while (
+        any(candidate in text for text in texts)
+        or candidate in environment
+        or candidate in deferred_branches
+    ):
+        candidate = f"_{candidate}"
+    return candidate
+
+
 def _execute_formula_text(
     formula_text: str,
     *,
@@ -37577,18 +37629,60 @@ def _execute_formula_text(
 ) -> _FormulaExecution | None:
     """Interpret formula control flow without evaluating the formula itself."""
 
+    result = _execute_formula_text_with_value(
+        formula_text,
+        environment=environment,
+        constant_environment=constant_environment,
+    )
+    return result[0] if result is not None else None
+
+
+def _execute_formula_text_with_value(
+    formula_text: str,
+    *,
+    environment: dict[str, Any],
+    constant_environment: dict[str, Any],
+    tracked_formula_text: str | None = None,
+    remaining_steps: int = 32,
+) -> tuple[_FormulaExecution, Any] | None:
     selected_text = formula_text.strip()
+    tracked_text = (
+        tracked_formula_text if tracked_formula_text is not None else formula_text
+    ).strip()
+    deferred_branches: dict[str, tuple[Any, set[str], str | None]] = (
+        dict(environment._deferred_branches)
+        if isinstance(environment, _FormulaReadEnvironment)
+        else {}
+    )
     trace: list[_FormulaTraceStep] = []
     unproven_trace_start: int | None = None
-    for _depth in range(32):
+
+    def current_eval_environment() -> dict[str, Any]:
+        if deferred_branches and isinstance(environment, _FormulaReadEnvironment):
+            return _FormulaReadEnvironment(
+                environment.untracked,
+                environment._read_names,
+                deferred_branches=deferred_branches,
+            )
+        return environment
+
+    for _depth in range(remaining_steps):
         node = _first_formula_branch_node(selected_text)
+        tracked_node = (
+            _first_formula_branch_node(tracked_text) if deferred_branches else node
+        )
         if node is None:
-            if _rule_text_has_branching_formula(selected_text):
+            if tracked_node is not None or _rule_text_has_branching_formula(
+                selected_text
+            ):
                 return None
             leaf = selected_text.strip()
             if not _formula_leaf_has_executable_syntax(leaf):
                 return None
-            evaluated = _evaluate_formula_selector(leaf, environment)
+            evaluated = _evaluate_formula_selector(
+                tracked_text.strip() if deferred_branches else leaf,
+                current_eval_environment(),
+            )
             value_signature = (
                 None
                 if evaluated is _UNRESOLVED_CONDITION_VALUE
@@ -37611,14 +37705,19 @@ def _execute_formula_text(
                     ),
                 )
             )
-            return _FormulaExecution(
-                tuple(trace),
-                leaf,
-                value_signature,
-                evaluates_to_zero,
-                constant_environment,
-                unproven_trace_start=unproven_trace_start,
+            return (
+                _FormulaExecution(
+                    tuple(trace),
+                    leaf,
+                    value_signature,
+                    evaluates_to_zero,
+                    constant_environment,
+                    unproven_trace_start=unproven_trace_start,
+                ),
+                evaluated,
             )
+        if tracked_node is None:
+            return None
         if not all(
             _formula_text_has_executable_branch_tree(selector)
             for selector in node.selectors
@@ -37628,22 +37727,70 @@ def _execute_formula_text(
             _formula_text_has_executable_branch_tree(choice) for choice in node.choices
         ):
             return None
+        spans_expression = _formula_branch_spans_expression(selected_text, node)
+        # Defer reads from embedded branches until the surrounding expression
+        # actually reaches them (e.g., not short-circuited by `and` or `or`).
+        if not spans_expression and isinstance(environment, _FormulaReadEnvironment):
+            branch_reads: set[str] = set()
+            branch_environment = _FormulaReadEnvironment(
+                environment.untracked,
+                branch_reads,
+                deferred_branches=deferred_branches,
+            )
+            branch_result = _execute_formula_text_with_value(
+                selected_text[node.start : node.end],
+                environment=branch_environment,
+                constant_environment=constant_environment,
+                tracked_formula_text=tracked_text[
+                    tracked_node.start : tracked_node.end
+                ],
+                remaining_steps=remaining_steps - _depth,
+            )
+            if branch_result is None:
+                return None
+            branch_execution, branch_value = branch_result
+            selected_body = branch_execution.leaf
+            if not selected_body:
+                return None
+            if unproven_trace_start is None:
+                unproven_trace_start = len(trace)
+            trace.extend(branch_execution.trace)
+            placeholder = _unique_embedded_branch_placeholder(
+                len(deferred_branches),
+                texts=(selected_text, tracked_text),
+                environment=environment.untracked,
+                deferred_branches=deferred_branches,
+            )
+            deferred_branches[placeholder] = (
+                branch_value,
+                branch_reads,
+                _formula_leaf_reference_name(selected_body),
+            )
+            selected_text = (
+                selected_text[: node.start] + selected_body + selected_text[node.end :]
+            )
+            tracked_text = (
+                tracked_text[: tracked_node.start]
+                + placeholder
+                + tracked_text[tracked_node.end :]
+            )
+            continue
         selected = _select_formula_branch(
             node,
-            environment=environment,
+            environment=current_eval_environment(),
             constant_environment=constant_environment,
+            tracked_node=tracked_node if deferred_branches else None,
         )
         if selected is None:
             return None
         choice, evaluated_selectors, selector_trace = selected
         selected_body = textwrap.dedent(node.choices[choice]).strip()
-        if not selected_body:
+        tracked_body = textwrap.dedent(tracked_node.choices[choice]).strip()
+        if not selected_body or not tracked_body:
             return None
         # Reduction finds embedded branches before the surrounding expression
         # runs. A lazy operand can skip that branch and its selectors entirely.
-        if unproven_trace_start is None and (
-            selector_trace or not _formula_branch_spans_expression(selected_text, node)
-        ):
+        if unproven_trace_start is None and (selector_trace or not spans_expression):
             unproven_trace_start = len(trace)
         trace.extend(selector_trace)
         trace.append(
@@ -37655,6 +37802,13 @@ def _execute_formula_text(
         )
         selected_text = (
             selected_text[: node.start] + selected_body + selected_text[node.end :]
+        )
+        tracked_text = (
+            tracked_text[: tracked_node.start]
+            + tracked_body
+            + tracked_text[tracked_node.end :]
+            if deferred_branches
+            else selected_text
         )
     return None
 
@@ -38383,24 +38537,28 @@ def _select_formula_branch(
     *,
     environment: dict[str, Any],
     constant_environment: dict[str, Any],
+    tracked_node: _FormulaBranchNode | None = None,
 ) -> tuple[int, tuple[str, ...], tuple[_FormulaTraceStep, ...]] | None:
+    eval_node = tracked_node if tracked_node is not None else node
     if node.kind == "if":
         evaluated: list[str] = []
         selector_trace: list[_FormulaTraceStep] = []
         for index, condition in enumerate(node.selectors):
             evaluated.append(condition)
-            reduced_condition = condition
+            eval_condition = eval_node.selectors[index]
             if _rule_text_has_branching_formula(condition):
-                condition_execution = _execute_formula_text(
+                condition_result = _execute_formula_text_with_value(
                     condition,
                     environment=environment,
                     constant_environment=constant_environment,
+                    tracked_formula_text=eval_condition,
                 )
-                if condition_execution is None:
+                if condition_result is None:
                     return None
+                condition_execution, value = condition_result
                 selector_trace.extend(condition_execution.trace)
-                reduced_condition = condition_execution.leaf
-            value = _evaluate_formula_selector(reduced_condition, environment)
+            else:
+                value = _evaluate_formula_selector(eval_condition, environment)
             if not isinstance(value, bool):
                 return None
             if value:
@@ -38409,12 +38567,12 @@ def _select_formula_branch(
             return len(node.selectors), tuple(evaluated), tuple(selector_trace)
         return None
 
-    selector = _evaluate_formula_selector(node.selectors[0], environment)
+    selector = _evaluate_formula_selector(eval_node.selectors[0], environment)
     if selector is _UNRESOLVED_CONDITION_VALUE:
         return None
     if not node.patterns:
         return None
-    for index, pattern in enumerate(node.patterns[:-1]):
+    for index, pattern in enumerate(eval_node.patterns[:-1]):
         expected = _match_arm_value(pattern.strip(), environment=environment)
         if expected is _UNRESOLVED_CONDITION_VALUE:
             return None
@@ -38673,6 +38831,14 @@ def _evaluate_rulespec_formula(
             and value[0] is reference_marker
         )
 
+    def reference_name(value: Any) -> str | None:
+        if not is_reference(value):
+            return None
+        name = value[1]
+        if isinstance(environment, _FormulaReadEnvironment):
+            return environment.reference_name(name)
+        return name
+
     def resolve(value: Any) -> Any:
         if is_reference(value):
             return environment.get(value[1], _UNRESOLVED_CONDITION_VALUE)
@@ -38860,10 +39026,16 @@ def _evaluate_rulespec_formula(
                         consume("COMMA")
                         arguments.append(resolve(parse_expression()))
                 consume("RPAREN")
-                function_name = value[1] if is_reference(value) else ""
+                function_name = reference_name(value) or ""
                 value = evaluate_call(function_name, arguments)
                 continue
             if peek() == "DOT":
+                if (
+                    is_reference(value)
+                    and isinstance(environment, _FormulaReadEnvironment)
+                    and value[1] in environment._deferred_branches
+                ):
+                    resolve(value)
                 consume("DOT")
                 consume("IDENT")
                 value = _UNRESOLVED_CONDITION_VALUE
@@ -38877,10 +39049,8 @@ def _evaluate_rulespec_formula(
                 if type(base) is _DeclaredDateTable:
                     selected = _UNRESOLVED_CONDITION_VALUE
                     if (
-                        is_reference(value)
-                        and value[1] == base.name
-                        and is_reference(index_reference)
-                        and index_reference[1] == base.indexed_by
+                        reference_name(value) == base.name
+                        and reference_name(index_reference) == base.indexed_by
                         and type(index) is int
                         and bool(base.selected_index_atoms)
                         and index == base.selected_index_value

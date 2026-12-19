@@ -1380,6 +1380,70 @@ def test_boolean_selector_can_freeze_a_short_circuited_dependency(
     } == {False, True}
 
 
+@pytest.mark.parametrize(
+    ("alternative", "ordinary"),
+    [
+        ("hardship and (if marker > 0: true else: false)", True),
+        ("hardship and (match marker: 1 => true _ => false)", True),
+        ("hardship and (match status: marker => true _ => false)", True),
+        ("not hardship or (if marker > 0: false else: true)", False),
+        (
+            "hardship and (if (if marker > 0: true else: false): true else: false)",
+            True,
+        ),
+        (
+            "if hardship and (if marker > 0: true else: false): true else: false",
+            True,
+        ),
+    ],
+    ids=[
+        "embedded-if-and",
+        "embedded-match-selector-and",
+        "embedded-match-pattern-and",
+        "embedded-if-or",
+        "nested-embedded-if-and",
+        "outer-if-condition-embedded-if",
+    ],
+)
+@pytest.mark.parametrize("hardship", [False, True], ids=["skipped", "reached"])
+def test_boolean_selector_tracks_reads_for_embedded_branches(
+    alternative, ordinary, hardship
+):
+    usual = "true" if ordinary else "false"
+    rules = rules_for(f"if trigger and not disabled: {usual} else: {alternative}")
+    rules["disabled"] = rule("disabled", "income < 0")
+    rules["marker"] = rule("marker", "if disabled: income + 1 else: 0", "Integer")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {
+                "local_fact": True,
+                "income": income,
+                "hardship": hardship,
+                "status": 1,
+            },
+            "output": {
+                "trigger": "holds",
+                "disabled": disabled,
+                "marker": 0,
+                "duty": "holds" if ordinary != disabled else "not_holds",
+            },
+        }
+        for income, disabled in [(1, False), (-1, True)]
+    ]
+    assert {
+        witness.active_value
+        for witness in c._toggled_formula_boolean_selectors(
+            rules,
+            asserted_by_rule={"duty": cases},
+            formula_environment={},
+            imported_input_reads=imported_input_reads,
+        )
+        if witness.rule_name == "duty" and witness.selector_name == "disabled"
+    } == ({False} if hardship else {False, True})
+
+
 @pytest.mark.parametrize("provider", ["constant", "reads-selector", "unknown"])
 @settings(max_examples=10, deadline=None, derandomize=True)
 @given(limit=st.integers(min_value=2, max_value=1000))
