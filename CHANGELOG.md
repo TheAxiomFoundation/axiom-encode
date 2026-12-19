@@ -1,3 +1,14 @@
+## 0.2.2463
+
+- Report verifier drift on stored RuleSpec for each encoder PR (report only) (#2664)
+- Release the whole running header line of the Virginia SNAP manual from numeric recall (#2640)
+- Let the trusted git wrapper run the attestation carry's reads, and fail when the carry cannot inspect an enabled switch (#2660)
+- Read the verifier mode in shapes the trusted git wrapper accepts, and fail closed (#2659)
+
+## 0.2.2462
+
+- Check a number of a migrated plural module against the unit its own rule cites (#2635)
+
 ## 0.2.2461
 
 - Carry the waiver ledger transition inside a metadata-only migration (#2601)

@@ -60,6 +60,7 @@ from tests.release_object_fixtures import (
 )
 from tests.signing_broker_fixtures import SigningBrokerFixture
 from tests.test_cli import TestCmdEncode as _TestCmdEncode
+from tests.test_signing_app_token import switched_token
 
 ROOT = Path(__file__).parents[1]
 SUPERVISOR_PACKAGE = "./cmd/axiom-encode-signing-supervisor"
@@ -3679,7 +3680,9 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
         "inputs.open_pr && "
         "steps.retired_source_metadata_request.outputs.enabled != 'true' }}"
     )
-    assert publish_step["env"]["GH_TOKEN"] == "${{ secrets.AXIOM_REPO_TOKEN }}"
+    assert publish_step["env"]["GH_TOKEN"] == switched_token(
+        "${{ secrets.AXIOM_REPO_TOKEN }}", "app_token_publish_lane"
+    )
     assert publish_step["env"]["PR_BASE_BRANCH"] == ("${{ inputs.pr_base_branch }}")
     assert "AXIOM_ENCODE_APPLY_SIGNING_KEY" not in publish_step["env"]
     publish_command = publish_step["run"]

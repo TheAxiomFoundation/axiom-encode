@@ -76,12 +76,40 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   no corpus and writes `corpus_binding: null`; the guard refuses a signed
   manifest that binds such a receipt.
 
+- A number of a migrated plural module is checked against the unit that its
+  own rule cites (owner decision, Pavel, 2026-12-17). The validator's numeric
+  grounding check reads, for each number, the module source (the primary) and
+  the evidence of the proof atom at the number's own path. An atom with table
+  cells or an excerpt counts as explicit evidence, and the validator does not
+  then read the cited unit. For a module that this command wrote, one more
+  rule applies: when the module has the record
+  `upstream_source_check.status: plural_citation_history` beside one
+  `corpus_citation_path`, an atom that cites a unit of that record's
+  `checked_paths` also gets the text of that unit as evidence for its own
+  path. So a table on the second listed page stays grounded when its own rule
+  cites that page. The rule is positive and has no fallback: a number that
+  only another listed unit states, a rule with no atom at the number's path,
+  an atom that cites a unit outside the list, and a listed unit with no text
+  in the corpus input all ground nothing. Every module without that exact
+  record gets the same issues as before, from `validate`, the encoder CI gate
+  and the waiver audit; on rulespec-us main no module has the record. Known
+  limit: the module stays one module for two pages; per-page modules come
+  later through the replacement lane. Only this command writes the record:
+  the encode path refuses every candidate whose module carries it ("is
+  written by the retired source metadata migration only"): a model result of
+  any backend value, a promoted candidate and a tests-only repair (the digest
+  that those two carry is the digest of the candidate itself) and a manifest
+  refresh (a module that this command wrote is covered by a migration
+  manifest, and a refresh takes only a model apply manifest, so no real
+  refresh meets it). One result is not refused: a reviewed repair, which is
+  held to its registered postimage. A registered patch may declare a
+  `module` change, so a reviewed repair can add the record; only the code
+  review of the patch registry stops that (known residual). The validator
+  reads the record from the module alone and does not look for a migration
+  receipt.
 - On the signed path, one primary citation must not make a number
   ungrounded. A plural list let every listed unit ground the module's
-  numbers. With one primary, a rule whose proof atom has table cells and no
-  excerpt is grounded by the module source only, because a table atom counts
-  as explicit evidence and the validator does not then read the cited unit.
-  The command runs the validator's scoped grounding check twice for each
+  numbers. The command runs the validator's scoped grounding check twice for each
   promoted module: on the base bytes with the text of all listed units as the
   module source, and on the migrated bytes with the text of the primary. A
   finding that only the second run has refuses the module: it needs a
@@ -101,8 +129,22 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   module's own unit is left out, so "no text of `<no unit>`" and "no text of
   `<primary>`" are one finding. A gained finding refuses the whole plan.
 - A finding that the migrated module no longer has refuses the plan too,
-  unless the retired layout explains it. Three explanations are accepted, each
-  only on a migrated module: the two findings that the layout causes ("Plural
+  unless the retired layout explains it. Four explanations are accepted, each
+  only on a migrated module. The fourth (`own-unit-grounding`, owner decision
+  of 2026-12-17): an "Ungrounded generated numeric literal" finding on a
+  module whose plural list is removed, when the unit that the number's own
+  rule cites states the number. The validator reads no text for a plural
+  list, so on the base bytes it reports each number whose atom has table
+  cells; on the migrated bytes it reads the units. The command proves each
+  such number with the validator's grounding function and no module source
+  text: only the proof atom at the number's own path can ground it, only the
+  listed units are read, and a number that the module writes in several
+  places is explained only when every place is grounded. A module with an
+  atom that has an excerpt, a quote or a table and cites no unit gets no such
+  explanation: the validator accepts that evidence as written, and no listed
+  unit is known to state it. A "Numeric source
+  required" finding (a module with no numeric evidence at all on the base) is
+  not explained. The first three: the two findings that the layout causes ("Plural
   corpus source paths are not supported" and "Rule source locator required");
   a finding of the check `proof:source-evidence/excerpt-required` that names
   the missing unit of a module whose plural list is removed (a finding of
