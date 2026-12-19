@@ -29,6 +29,8 @@ NOTE_LINES = (
     "the branch's general rule, not a dependency of it.",
     "If the cited paragraph is part of this unit, apply it in the general "
     "rule's formula. Otherwise encode the general rule alone and do not defer it",
+    "and the sentence `Do not emit a formula that ignores the carve-out`; still "
+    "invent no local fact for the cited provision.",
     "a provision cited after `notwithstanding` is one that this branch "
     "overrides. Encode this branch without it; do not defer to it.",
 )
@@ -208,7 +210,7 @@ def test_the_validator_credits_each_cfr_ground_one_example(sentence, provision):
 def test_the_validator_still_credits_an_except_clause_linked_by_under():
     # Recorded, not endorsed: the refusal of `except as provided in` above is
     # lexical (`provided in` is no link phrase); `except as provided under`
-    # still binds. The CFR note tells the encoder not to defer either form.
+    # still binds. The CFR note covers the `except as provided in` form only.
     covered, _issues = _coverage(
         "(a) Heading. Text.\n\n(b) Payments for dependent care when necessary "
         "for a household member to accept employment, except as provided under "

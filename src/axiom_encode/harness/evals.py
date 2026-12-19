@@ -14153,7 +14153,8 @@ _CFR_UNIT_DEFERRAL_NOTE = """- CFR unit: never defer a branch to a provision tha
   cited provision's own module. For such a citation, this replaces in this
   unit every deferral option of the exception rules (`defer only the final
   affected surface`, `defer the affected executable output`, and a deferred
-  module status).
+  module status) and the sentence `Do not emit a formula that ignores the
+  carve-out`; still invent no local fact for the cited provision.
 - CFR unit: a provision cited after `notwithstanding` is one that this branch
   overrides. Encode this branch without it; do not defer to it.
 """
