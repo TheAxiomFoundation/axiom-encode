@@ -34155,21 +34155,25 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
 
 # A relative clause that states a condition on a noun of the computation:
 # "gross income from rental property in which a member works at least 20 hours
-# a week", "the income of each member who is less than 18". The clause opens
-# with a preposition and `which`, or with `who`, `whom` or `whose`, so it has
-# its own subject; it runs to the next clause punctuation. `by which` and `to
-# which` are not openers: "the amount by which income exceeds the limit" and
-# "the extent to which" state a difference, which is arithmetic. Inside the
-# clause only a number directly after a bound comparator (`at least`, `at
-# most`, `more than`, `less than`, `fewer than`, `greater than`, optionally
-# after `no` or `not`) is the condition's threshold, not an operand of the
-# branch's arithmetic. Every other number in the clause, and every number
-# outside it, stays an operand ("income minus $20 for property in which a
-# member works at least 20 hours" still demands the first 20). A comma or
-# period between digits (`$2,000`, `1.5`) does not end the clause.
+# a week", "the income of each member who is less than 18". Only `in which`,
+# `who`, `whom` and `whose` open it: each starts a clause with its own subject.
+# Other preposition openers (`of which not more than $200 may be deducted`,
+# `for which no more than $569 is allowed`, `by which income exceeds`) often
+# state a cap or a difference, which is arithmetic, so they are not read. The
+# clause ends at clause punctuation, at a second relative pronoun (`that`,
+# `which`) and at an arithmetic word (`minus`, `plus`, `times`, `multiplied`,
+# `divided`), so a later excess or floor is outside it. Inside the clause only
+# a number directly after a bound comparator (`at least`, `at most`, `more
+# than`, `less than`, `fewer than`, `greater than`, optionally after `no` or
+# `not`) is the condition's threshold, not an operand of the branch's
+# arithmetic. The mask is by position: every other number in the clause, and
+# every number outside it, stays an operand ("income minus $20 for property in
+# which a member works at least 20 hours" still demands the first 20). A comma
+# or period between digits (`$2,000`, `1.5`) does not end the clause.
 _RELATIVE_CONDITION_CLAUSE = re.compile(
-    r"(?<![\w-])(?:(?:in|on|at|for|of|from|under|during|with)[ \t]+which|"
-    r"who|whom|whose)(?![\w-])(?:[^.;:,()\n]|[.,](?=\d))*",
+    r"(?<![\w-])(?:in[ \t]+which|who|whom|whose)(?![\w-])"
+    r"(?:(?!(?<![\w-])(?:that|which|minus|plus|times|multiplied|divided)"
+    r"(?![\w-]))(?:[^.;:,()\n]|[.,](?=\d)))*",
     flags=re.IGNORECASE,
 )
 _RELATIVE_CONDITION_THRESHOLD = re.compile(
@@ -34178,6 +34182,35 @@ _RELATIVE_CONDITION_THRESHOLD = re.compile(
     r"[ \t]+\$?(?P<threshold>\d[\d,]*(?:\.\d+)?)(?![\d.,]*\d)",
     flags=re.IGNORECASE,
 )
+# The operand of `divided by` is a divisor. When a percent is elsewhere in the
+# branch, the grounding stream also reads that operand as a rate that needs a
+# rate context (`12` as 0.12); the divisor has none, so that reading grounds
+# no value and would be a second obligation no formula meets. Only that
+# reading of a divisor, beside its plain reading at the same span, is dropped.
+# The divisor value itself stays demanded, here and by the named-divisor
+# check. Every other rate reading stays: a number of "140 or 150 percent"
+# keeps its obligations.
+_DIVIDED_BY_OPERAND_PREFIX = re.compile(r"(?<![\w-])divided[ \t]+by[ \t]+\Z", re.I)
+
+
+def _is_inert_divisor_rate_reading(
+    occurrence: NumericOccurrenceLike,
+    occurrences: Sequence[NumericOccurrenceLike],
+    text: str,
+) -> bool:
+    """A rate reading of a `divided by` operand without a rate context."""
+
+    return (
+        occurrence.requires_rate_context
+        and not occurrence.has_rate_context
+        and _DIVIDED_BY_OPERAND_PREFIX.search(text, 0, occurrence.start) is not None
+        and any(
+            (other.start, other.end, other.raw)
+            == (occurrence.start, occurrence.end, occurrence.raw)
+            and not other.requires_rate_context
+            for other in occurrences
+        )
+    )
 
 
 def _relative_condition_threshold_spans(text: str) -> tuple[tuple[int, int], ...]:
@@ -34224,6 +34257,13 @@ def _formula_branch_computation_occurrences(
         (occurrence.start, occurrence.end) for occurrence in fractional_percentages
     )
     extracted_occurrences = tuple(extract_numeric_occurrences(recall_text))
+    extracted_occurrences = tuple(
+        occurrence
+        for occurrence in extracted_occurrences
+        if not _is_inert_divisor_rate_reading(
+            occurrence, extracted_occurrences, recall_text
+        )
+    )
     # The extractor reads "2 6/7 per cent" as one rate and also yields the 2, 6
     # and 7 inside it. Those components state no computation of their own, so
     # the gate drops every occurrence nested in one that covers the numeral. The
@@ -36050,11 +36090,6 @@ def _formula_execution_matches_source_branch(
     # source span (e.g. 3.416 as a decimal or grouped thousands). They are
     # alternatives, not independent quantities the formula must both contain.
     # Keep distinct spans and typed contexts as separate evidence obligations.
-    # A reading that requires a rate context its own span lacks (the grounding
-    # stream adds `12` as 0.12 when a percent is elsewhere in the text) can
-    # ground no value, so it is not a second obligation of that span: it joins
-    # the span's other readings. With no other reading at the span it stays
-    # an obligation of its own and still refuses every value.
     evidence_groups: dict[tuple[Any, ...], list[NumericOccurrenceLike]] = {}
     for occurrence in computation_occurrences:
         key = (
@@ -36064,7 +36099,7 @@ def _formula_execution_matches_source_branch(
             occurrence.has_rate_context,
             occurrence.has_temporal_context,
             occurrence.has_structural_context,
-            occurrence.requires_rate_context and occurrence.has_rate_context,
+            occurrence.requires_rate_context,
             occurrence.is_word_number,
         )
         evidence_groups.setdefault(key, []).append(occurrence)

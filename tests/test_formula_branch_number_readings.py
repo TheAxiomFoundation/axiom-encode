@@ -5,11 +5,12 @@
    `12` in "divided by 12" has no rate context, so that reading grounds no
    value. It was a second obligation of the same span, beside the plain 12, so
    a correct `/ 12` formula could never satisfy both and
-   `complete-source-unit:tests/formula-branch-unwitnessed` refused it. Such a
-   reading is now one more alternative of its span. The operation checks and
-   the other readings still decide which values pass.
-2. A relative clause with its own subject ("from a lot in which a member works
-   at least 15 hours a week") states a condition on a noun of the computation.
+   `complete-source-unit:tests/formula-branch-unwitnessed` refused it. That
+   reading of a `divided by` operand is now dropped beside its plain reading.
+   Every other rate reading stays an obligation ("140 or 150 percent").
+2. A relative clause with its own subject ("from a lot in which a member is
+   not actively working at least 15 hours a week") states a condition on a
+   noun of the computation.
    The number right after its bound comparator is the condition's threshold,
    not an operand of the branch's arithmetic, so the executed subtraction no
    longer has to contain it. Every other number stays demanded.
@@ -244,6 +245,54 @@ def test_percent_used_as_a_whole_number_is_still_unwitnessed():
     assert UNWITNESSED in _checks(content, cases, LIMIT_SOURCE, LIMIT_CITATION)
 
 
+GREATER_FIRST = (
+    "(i) The greater of 140 or 150 percent of the yearly base amount shall be "
+    "divided by 12 to set the monthly limit."
+)
+
+
+def _greater_module(low_rate: str) -> str:
+    c = LIMIT_CITATION
+    return (
+        f"""format: rulespec/v1
+module:
+  summary: Synthetic monthly limit.
+  source_verification:
+    corpus_citation_path: {c}
+inputs:
+"""
+        + _inputs(("yearly_base_amount", "Money"))
+        + "rules:\n"
+        + _parameter("low_rate", low_rate, "Rate", GREATER_FIRST, c)
+        + _parameter("limit_rate", "1.50", "Rate", GREATER_FIRST, c)
+        + _parameter("months_per_year", "12", "Integer", GREATER_FIRST, c)
+        + _derived(
+            "monthly_limit",
+            "max(yearly_base_amount * low_rate, yearly_base_amount * limit_rate)"
+            " / months_per_year",
+            GREATER_FIRST,
+            c,
+        )
+    )
+
+
+def test_rate_reading_of_a_listed_percent_still_refuses_the_whole_number():
+    # Known-bad: 140 in "140 or 150 percent" is a rate; the extractor gives it
+    # no rate context, and only a divisor's rate reading is dropped, so a
+    # formula with 140 instead of 1.40 must not pass.
+    p = LIMIT_PREFIX
+    cases = [
+        {
+            "name": "base",
+            "period": "2026-07",
+            "input": {f"{p}#input.yearly_base_amount": 12000},
+            "output": {f"{p}#monthly_limit": 140000},
+        }
+    ]
+    checks = _checks(_greater_module("140"), cases, GREATER_FIRST, LIMIT_CITATION)
+    assert UNWITNESSED in checks
+
+
 # --- 2. The threshold of a relative condition clause ------------------------
 
 RENT_CITATION = "us/regulation/7/273/98/b/2/ii"
@@ -341,6 +390,11 @@ def test_other_numbers_are_not_marked():
         "a lot in which a member works 15 hours a week",
         "a lot in which a member works, at least 15 hours a week",
         "income that is at least 20 percent of the limit",
+        "costs of which not more than $200 a month may be deducted",
+        "shelter costs, for which no more than $569 may be deducted",
+        "rent under which the unit pays no more than 30 percent of income",
+        "expenses for which the member is responsible that are more than $35",
+        "a lot in which a member works minus at least $5",
     ):
         assert _threshold_spans(text) == [], text
 
