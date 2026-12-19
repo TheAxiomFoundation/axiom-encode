@@ -2123,6 +2123,10 @@ def check_all(
                         else ()
                     )
                     if not path.name.endswith(SLOT_MAP_SUFFIX)
+                    # A file with its own current slot map is fully checked.
+                    and not path.with_name(
+                        path.name[: -len(RULESPEC_FILE_SUFFIX)] + SLOT_MAP_SUFFIX
+                    ).is_file()
                 )
                 if remaining:
                     results.setdefault(label, []).append(

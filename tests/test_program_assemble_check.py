@@ -695,3 +695,30 @@ def test_check_all_refuses_a_symlinked_slot_map(tmp_path: Path) -> None:
     _only(results[SLOT_MAP_FILE], "is a symlink")
     argv = ["assemble", "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 1
+
+
+def test_check_all_allows_a_period_rename_of_both_files(tmp_path: Path) -> None:
+    root = _check_all_tree(tmp_path)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
+    base = _git(root, "rev-parse", "HEAD")
+    (root / PROGRAM_FILE).unlink()
+    data = yaml.safe_load((root / SLOT_MAP_FILE).read_text())
+    (root / SLOT_MAP_FILE).unlink()
+    data["program_file"] = "programs/us-xx/snap/fy-2027.yaml"
+    slots = root / "programs/us-xx/snap/fy-2027.slot-map.yaml"
+    slots.write_text(yaml.safe_dump(data, sort_keys=False))
+    (root / data["program_file"]).write_bytes(_assemble(root, slots).text)
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    assert not any(pa.check_all(root, verifier, base).values())
+
+
+def test_an_input_module_under_a_symlinked_directory_fails(
+    passing, tmp_path: Path
+) -> None:
+    root, slots = passing
+    outside = tmp_path / "policies"
+    (root / "us-xx/policies").rename(outside)
+    (root / "us-xx/policies").symlink_to(outside, target_is_directory=True)
+    _only(_check(root, slots), "is a symlink or under one")
