@@ -211,6 +211,7 @@ from .dependency_stubs import (
     validate_rulespec_context_file,
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
+from .engine_read_keys import find_engine_unread_key_issues
 from .eval_evidence import scrub_attestation_signing_keys
 from .importer_interface import (
     ImporterInterface,
@@ -8988,6 +8989,18 @@ _TEMPORAL_YEAR_CUE_PATTERN = re.compile(
     rf"{_TEMPORAL_YEAR_BODY}{_TEMPORAL_YEAR_END})*)",
     re.IGNORECASE,
 )
+# A year label that introduces its own initialism before the year: `Fiscal
+# Year (FY) 2026`, `Tax Year (TY) 2025`. The two capitals in the parentheses
+# must be the initials of the qualifier and of `Year`; any other parenthetical
+# (`(a)`, `(XY)`, `(2)`, an amount) leaves the number to the other rules.
+# The class `[A-Z]{2}` only states the shape: the initials check below accepts
+# two capitals and nothing else, so a wider class reads the same texts. The
+# noun may be plural (`Fiscal Years (FY) 2026`); its initial is the same.
+_TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN = re.compile(
+    rf"(?<![\w-])(?P<qualifier>[A-Za-z]+)[ \t]+(?P<noun>[Yy]ears?)[ \t]+"
+    rf"\((?P<initialism>[A-Z]{{2}})\)[ \t]+"
+    rf"(?P<year>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}"
+)
 _TEMPORAL_YEAR_RANGE_PATTERN = re.compile(
     rf"(?<!\w)(?P<start>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}\s*"
     rf"(?:bis(?:\s+(?:einschließlich|einschl\.?))?|to|through|thru|"
@@ -11384,11 +11397,54 @@ class _NumericEvidenceItem:
     text: str
 
 
+# The status of the ``upstream_source_check`` record that the retired source
+# metadata migration writes for a module whose plural citation list it removed
+# (``retired_source_metadata.PLURAL_HISTORY_STATUS``; a test pins the two).
+PLURAL_CITATION_HISTORY_STATUS: Final = "plural_citation_history"
+
+
+def plural_history_unit_paths(payload: Any) -> frozenset[str]:
+    """Return the units that a migrated plural module lists.
+
+    A module that listed several units (pages of one document, for example)
+    is migrated to one ``corpus_citation_path``; every listed unit, the
+    primary included, stays in ``upstream_source_check.checked_paths`` under
+    the status ``plural_citation_history``. Only that exact record shape
+    counts: a mapping with that status and a list of nonempty strings, beside
+    one singular citation and no plural list. Every other module gives the
+    empty set.
+    """
+
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    if not isinstance(verification, dict):
+        return frozenset()
+    record = verification.get("upstream_source_check")
+    primary = verification.get("corpus_citation_path")
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+        or not isinstance(primary, str)
+        or not primary
+        or "corpus_citation_paths" in verification
+    ):
+        return frozenset()
+    listed = record.get("checked_paths")
+    if not isinstance(listed, list) or not all(
+        isinstance(path, str) and path and path == path.strip() for path in listed
+    ):
+        return frozenset()
+    return frozenset(listed)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
+    listed_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11401,6 +11457,15 @@ def _rule_atom_numeric_evidence_items_by_path(
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
+
+    ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
+    that a migrated plural module lists beside its primary. An atom that cites
+    one of them gets the resolved text of that unit as one more evidence item
+    for its own path, also when it carries table cells or an excerpt. That is
+    what the module source gives an atom that cites the primary: the number
+    must be in the text of the unit that the rule's own atom cites. No other
+    listed unit is read for that path, and an atom that cites a unit outside
+    the list gets nothing from this rule.
     """
     by_path: dict[str, list[_NumericEvidenceItem]] = {}
     cited_by_path: dict[str, list[tuple[str, str]]] = {}
@@ -11475,6 +11540,8 @@ def _rule_atom_numeric_evidence_items_by_path(
             cited_by_path.setdefault(path, []).append(
                 (citation_path, citation_identity or citation_path)
             )
+        if citation_path in listed_unit_paths and resolved_text:
+            fragments.append(_NumericEvidenceItem(citation_identity, resolved_text))
     evidence: dict[str, tuple[_NumericEvidenceItem, ...]] = {}
     for path, fragments in by_path.items():
         if fragments:
@@ -17579,6 +17646,10 @@ def _temporal_numeric_component_spans(
                 match.group("years")
             )
         )
+    for match in _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text):
+        initials = match["qualifier"][0].upper() + match["noun"][0].upper()
+        if match["initialism"] == initials:
+            spans.add(match.span("year"))
     spans.update(span for span, _value in _iter_hebrew_gregorian_month_matches(text))
     return tuple(sorted(spans))
 
@@ -19867,11 +19938,13 @@ def evaluate_numeric_grounding_values_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20017,11 +20090,13 @@ def find_ungrounded_numeric_issues_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -25233,6 +25308,30 @@ _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
     r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A person noun that opens a one-sentence text and is qualified by the unit:
+# "Participants in households with income ...", "Applicants in households
+# that ...". The unit word is a noun there only when a qualifying
+# continuation follows it; "Recipients of household benefits" names benefits.
+# The member nouns of `_HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN` keep their own,
+# older form there.
+_PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
+    r"\A[ \t]*(?:(?:all|each|every|the|any)[ \t]+)?"
+    r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
+    r"[ \t]+(?:of|in)[ \t]+(?:(?:a|the|such|those|these)[ \t]+)?"
+    r"(?:households?|budgetary[ \t]+units?)[ \t]+"
+    r"(?:with|whose|that|who|which|in[ \t]+which|where)\b"
+    # The text is one sentence on one line: a second sentence can name the
+    # unit by another word ("the group", "it").
+    r"[^.;:!?\n]*\.?[ \t]*\Z",
+    flags=re.IGNORECASE,
+)
+# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural,
+# and the taxpayer that `_TAXPAYER_TAX_UNIT_SOURCE_PATTERN` reads as a tax unit.
+_ANY_UNIT_NOUN_PATTERN = re.compile(
+    r"\b(?:households?|famil(?:y|ies)|taxpayers?|"
+    r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
+    flags=re.IGNORECASE,
+)
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -25441,9 +25540,22 @@ def _classify_source_scope(text: str) -> str | None:
     )
     if _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN.search(classification_text):
         return None
+    if _person_noun_qualified_by_only_unit_noun_opens_text(classification_text):
+        return None
     if person_scoped == unit_scoped:
         return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
+
+
+def _person_noun_qualified_by_only_unit_noun_opens_text(text: str) -> bool:
+    """Whether the text opens with a person noun that its only unit noun qualifies.
+
+    A second unit noun anywhere in the text can be a subject of its own, so
+    the text keeps its reading then.
+    """
+    if _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text) is None:
+        return False
+    return len(_ANY_UNIT_NOUN_PATTERN.findall(text)) == 1
 
 
 def _classify_source_unit_entity(text: str) -> str | None:
@@ -38129,6 +38241,13 @@ class RuleSpecCompanionActuals:
     outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
 
 
+# ``ValidationResult.details`` key, ``True`` when the validator did not give
+# measured findings: it raised, or a site of the step found that the engine or
+# the composer did not judge the module. A detail is no part of a waiver
+# outcome or its fingerprint.
+VALIDATOR_CRASHED_DETAIL = "validator_crashed"
+
+
 @dataclass
 class ValidationResult:
     """Result from a single validator."""
@@ -39603,7 +39722,11 @@ class ValidatorPipeline:
             f"Starting compilation check for {rulespec_file.name}",
         )
         compile_start = time.time()
+        unjudged: list[str] = []
+        self._engine_unjudged = unjudged
         results["compile"] = self._run_compile_check(rulespec_file)
+        if unjudged:
+            results["compile"].details[VALIDATOR_CRASHED_DETAIL] = True
         self._log_event(
             "validation_compile_end",
             "Compilation check complete",
@@ -39621,15 +39744,28 @@ class ValidatorPipeline:
         ci_start = time.time()
         self._complete_source_unit_recall = None
         self._complete_source_unit_discharges = None
+        # A shared list: the CI step may run on a copy of this pipeline.
+        unjudged = []
+        self._engine_unjudged = unjudged
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
+            # The crash text is the error and the one issue, the shape of a
+            # measured CI finding. ``VALIDATOR_CRASHED_DETAIL`` tells the two
+            # apart without reading the message.
             results["ci"] = ValidationResult(
                 validator_name="ci",
                 passed=False,
                 error=str(e),
                 issues=[str(e)],
+                details={VALIDATOR_CRASHED_DETAIL: True},
             )
+        self._engine_unjudged = None
+        if unjudged:
+            # The engine or the composer did not run, or gave no result, for
+            # part of the step; the step's issue then has the shape of a
+            # measured finding.
+            results["ci"].details[VALIDATOR_CRASHED_DETAIL] = True
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(
                 self._complete_source_unit_recall
@@ -39967,6 +40103,17 @@ class ValidatorPipeline:
             return result, None
         return result, json.loads(output_path.read_text())
 
+    def _note_engine_did_not_judge(self, site: str) -> None:
+        """Record that the engine or composer did not judge the module.
+
+        ``validate`` turns a record into ``VALIDATOR_CRASHED_DETAIL`` on the
+        step that was running. Outside ``validate`` nothing is recorded.
+        """
+
+        sink = getattr(self, "_engine_unjudged", None)
+        if isinstance(sink, list):
+            sink.append(site)
+
     def _compose_rulespec_module(
         self,
         rules_file: Path,
@@ -39979,10 +40126,12 @@ class ValidatorPipeline:
                 "composition RuleSpec validation requires an explicit "
                 "axiom-compose executable"
             )
+            self._note_engine_did_not_judge("composer-missing")
             return subprocess.CompletedProcess([], 1, "", message), None
         compose_binary = self.axiom_compose_path.resolve(strict=True)
         if not compose_binary.is_file() or not os.access(compose_binary, os.X_OK):
             message = f"axiom-compose executable is not executable: {compose_binary}"
+            self._note_engine_did_not_judge("composer-not-executable")
             return subprocess.CompletedProcess([], 1, "", message), None
 
         program_specs = self._owning_program_specs(rules_file)
@@ -40021,8 +40170,10 @@ class ValidatorPipeline:
             )
         except subprocess.TimeoutExpired as exc:
             message = f"axiom-compose timed out after {exc.timeout} seconds"
+            self._note_engine_did_not_judge("composer-timeout")
             return subprocess.CompletedProcess(command, 1, "", message), None
         except OSError as exc:
+            self._note_engine_did_not_judge("composer-error")
             return subprocess.CompletedProcess(command, 1, "", str(exc)), None
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip()
@@ -40034,6 +40185,7 @@ class ValidatorPipeline:
             ), None
         if not composed_file.is_file() or composed_file.is_symlink():
             message = "axiom-compose succeeded without a regular output file"
+            self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
         return result, composed_file
 
@@ -41293,11 +41445,13 @@ class ValidatorPipeline:
                 env=self._rulespec_engine_env(),
             )
         except subprocess.TimeoutExpired as exc:
+            self._note_engine_did_not_judge("test-case-timeout")
             return None, [
                 f"Test case `{case_name}` execution timed out after "
                 f"{exc.timeout} seconds."
             ]
         except (OSError, subprocess.SubprocessError) as exc:
+            self._note_engine_did_not_judge("test-case-error")
             detail = _normalize_validation_staging_text(
                 str(exc),
                 compiled_path.parent,
@@ -41826,6 +41980,23 @@ class ValidatorPipeline:
         issues.extend(find_zero_branch_test_coverage_issues(content, payload))
         return issues
 
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        """Companion-case checks of a module that has no compiled artifact.
+
+        ``validate`` runs none: the compile failure already blocks the module,
+        and the cases are checked when it compiles. The static CI comparison
+        replaces this, because it never has an artifact.
+        """
+
+        return []
+
     def _rulespec_companion_input_entities(
         self,
         rules_file: Path,
@@ -41909,6 +42080,11 @@ class ValidatorPipeline:
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
         issues.extend(find_interval_table_reencoding_issues(content))
+        issues.extend(
+            find_engine_unread_key_issues(
+                content, module=self._compile_issue_module(rules_file)
+            )
+        )
         issues.extend(self._check_embedded_scalar_literals(rules_file))
 
         tmpdir_cm = tempfile.TemporaryDirectory()
@@ -41940,6 +42116,7 @@ class ValidatorPipeline:
                     execution_capture.compiled(compiled_path)
                 raw_output = self._rulespec_compile_success_output(payload)
             else:
+                execution_pipeline._note_engine_did_not_judge("no-artifact-payload")
                 issues.append(
                     "Axiom rules engine compile did not return an artifact payload."
                 )
@@ -42318,6 +42495,15 @@ class ValidatorPipeline:
                             if observed_suite is not None:
                                 observed_suite.finish(case_issues)
                             issues.extend(case_issues)
+                elif isinstance(payload, list):
+                    issues.extend(
+                        self._uncompiled_companion_test_payload_issues(
+                            content,
+                            payload,
+                            rules_file=rules_file,
+                            strict_layout_checks=strict_layout_checks,
+                        )
+                    )
         elif not issues and not self._is_nonassertable_rulespec_artifact(rules_file):
             issues.append("No tests found.")
 
@@ -49531,3 +49717,149 @@ def run_generalist_review(
         review_context=review_source.single_call_context(),
         review_source=review_source,
     )
+
+
+# The stand-in compile result of a static CI run. It is the same text for
+# every module, so it never differs between two runs that are compared.
+_STATIC_CI_NO_ENGINE: Final = (
+    "static CI findings: the rules engine does not run in this comparison"
+)
+
+
+class _StaticCiPipeline(ValidatorPipeline):
+    """The CI stage with the rules engine left out.
+
+    ``_run_rulespec_ci_impl`` stays the one list of CI checks: this class only
+    replaces the compile call with a fixed refusal and takes no execution
+    snapshot. With no compiled artifact the companion tests are not executed;
+    the static checks of the companion cases, which ``validate`` runs before
+    it executes them, run here on the cases as written. Every check of the
+    stage that reads the module, its source text, its proofs or its imports
+    runs as it does in ``validate``.
+    """
+
+    def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        return self._run_rulespec_ci_impl(rules_file)
+
+    def _compile_rulespec_to_artifact(
+        self,
+        rules_file: Path,
+        output_path: Path,
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+        return subprocess.CompletedProcess([], 1, "", _STATIC_CI_NO_ENGINE), None
+
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        # These checks read the module and its source text beside the cases
+        # (exception coverage, zero branches, derived outputs), so one primary
+        # can change their result. No case is executed: with no artifact the
+        # input-assignment check takes its conservative static form.
+        return self._companion_test_payload_issues(
+            content,
+            payload,
+            rules_file=rules_file,
+            strict_layout_checks=strict_layout_checks,
+        )
+
+
+def static_ci_findings(
+    rules_file: Path,
+    *,
+    policy_repo_path: Path,
+    local_corpus_release: LocalCorpusRelease,
+    rulespec_dependency_roots: Iterable[Path] = (),
+) -> list[dict[str, Any]]:
+    """Every finding of the CI stage that needs no rules engine.
+
+    Returns one record for each blocking issue, advisory issue and report-mode
+    record, in the order the stage gives them: ``mode`` (``blocking``,
+    ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
+    for an untyped issue), ``subject`` and ``expected`` (the typed fields that
+    a fingerprint is made of) and ``message``. The static checks of the
+    companion cases are in the list. The compile finding and the findings of
+    executed companion tests are not: this function
+    runs no engine, no oracle and no model.
+
+    An error of the stage is raised, never turned into a finding, so a caller
+    that compares two runs cannot take a failed run for a clean one.
+    """
+
+    if not isinstance(local_corpus_release, LocalCorpusRelease):
+        raise CorpusResolutionError(
+            "static CI findings require a bound LocalCorpusRelease"
+        )
+    pipeline = _StaticCiPipeline(
+        policy_repo_path=policy_repo_path,
+        axiom_rules_path=policy_repo_path,
+        local_corpus_release=local_corpus_release,
+        enable_oracles=False,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+    )
+    with _rulespec_resolution_cache_scope():
+        result = pipeline._run_ci(rules_file)
+    stand_in = [
+        issue
+        for issue in result.issues
+        if getattr(issue, "check", None) == CHECK_RULES_ENGINE_COMPILE_FAILED.id
+        and _STATIC_CI_NO_ENGINE in str(issue)
+    ]
+    if len(stand_in) != 1:
+        # The stage stopped before its checks (path or YAML preflight) or the
+        # compile call was not the stand-in: there is no complete list.
+        raise RuntimeError(
+            "static CI stage did not run its checks: "
+            + (str(result.issues[0]) if result.issues else "no compile stand-in")
+        )
+    findings: list[dict[str, Any]] = []
+
+    def add(mode: str, issue: Any) -> None:
+        typed = isinstance(issue, ValidationIssue)
+        findings.append(
+            {
+                "mode": mode,
+                "check": issue.check if typed else None,
+                "subject": issue.subject.to_dict() if typed else {},
+                "expected": issue.expected if typed else None,
+                "message": str(issue),
+            }
+        )
+
+    for issue in result.issues:
+        if issue is not stand_in[0]:
+            add("blocking", issue)
+    for issue in getattr(result, "advisory_issues", None) or ():
+        add("advisory", issue)
+    for name in ("source_statement_report", "importer_interface_report"):
+        for record in result.details.get(name) or ():
+            if not isinstance(record, dict):
+                record = {"message": json.dumps(record, sort_keys=True, default=str)}
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": record.get("check"),
+                    "subject": dict(record.get("subject") or {}),
+                    "expected": record.get("expected"),
+                    "message": str(record.get("message"))
+                    + str(record.get("message_sha256") or ""),
+                }
+            )
+    for name in ("source_statement_report_truncated", "source_statement_report_error"):
+        value = result.details.get(name)
+        if value:
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": None,
+                    "subject": {},
+                    "expected": None,
+                    "message": f"{name}: "
+                    + json.dumps(value, sort_keys=True, default=str),
+                }
+            )
+    return findings

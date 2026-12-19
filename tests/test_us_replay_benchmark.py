@@ -126,6 +126,10 @@ COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE = 64 * 1024
 # The first-line entry of a US manual section page that numeric recall refused.
 SECTION_ENTRY_FIXTURE = "local-us-ar-snap-manual-page-412-section-entry-20261217"
 SECTION_ENTRY_FIXTURE_ALLOWANCE = 64 * 1024
+# The year after a year label with its own initialism, `Fiscal Year (FY) 2026`,
+# that numeric recall refused.
+YEAR_LABEL_FIXTURE = "local-usda-snap-fy2026-income-standards-year-label-20261217"
+YEAR_LABEL_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -138,6 +142,7 @@ MAX_FIXTURE_BYTES = (
     + LEAF_ROMAN_FIXTURE_ALLOWANCE
     + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
     + SECTION_ENTRY_FIXTURE_ALLOWANCE
+    + YEAR_LABEL_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -413,6 +418,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SECTION_ENTRY_FIXTURE_ALLOWANCE == (
         (section_entry_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    year_label_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / YEAR_LABEL_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < year_label_bytes <= YEAR_LABEL_FIXTURE_ALLOWANCE
+    assert YEAR_LABEL_FIXTURE_ALLOWANCE == (
+        (year_label_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -425,6 +439,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - leaf_roman_bytes
         - counterfactual_if_bytes
         - section_entry_bytes
+        - year_label_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 

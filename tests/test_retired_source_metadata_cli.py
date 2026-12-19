@@ -21,10 +21,12 @@ from hypothesis import strategies as st
 
 import axiom_encode.cli as cli
 from axiom_encode import __version__
+from axiom_encode.corpus_resolver import CorpusResolutionError
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA,
     RECEIPT_DIR,
+    RETIRED_LAYOUT_FINDINGS,
     RetiredSourceMetadataError,
     canonical_json_bytes,
     receipt_identity_sha256,
@@ -34,6 +36,7 @@ from tests.environment_assertions import (
     Names,
     environment_variable,
     hides_environment,
+    raising,
 )
 from tests.signing_broker_fixtures import SigningBrokerFixture
 from tests.test_cli import (
@@ -1251,3 +1254,761 @@ def test_receipt_postcheck_failure_rolls_back_every_file(checkout, monkeypatch):
     assert repository_bytes(checkout.repo) == before
     assert not (checkout.repo / RECEIPT_DIR).exists()
     assert not (checkout.repo / ".axiom/.apply-transaction").exists()
+
+
+V3_MODULE = "us/statutes/26/30.yaml"
+
+
+def v3_checkout(checkout, verification: str):
+    """Add one owned module and plan its schema v3 migration."""
+
+    from axiom_encode.retired_source_metadata import PLAN_SCHEMA_V3
+
+    repo = checkout.repo
+    release = cli.load_rulespec_local_corpus_release(repo, checkout.args.corpus_path)
+    fixtures = _GuardFixtures()
+    fixtures.source_attestation = resolve_corpus_source_unit(
+        "us/statute/26/1", release
+    ).source_attestation
+    fixtures.source_attestation["generation_input_sha256"] = (
+        fixtures.source_attestation["resolved_text_sha256"]
+    )
+    fixtures.source_attestation["rulespec_root"] = "rulespec-us/us"
+    verification = verification.replace(
+        "SOURCE_SHA256", fixtures.source_attestation["source_sha256"]
+    )
+    (repo / V3_MODULE).write_text(
+        "format: rulespec/v1\nmodule:\n  source_verification:\n" + verification
+    )
+    payload = fixtures._model_manifest(
+        [
+            {
+                "path": V3_MODULE,
+                "sha256": hashlib.sha256((repo / V3_MODULE).read_bytes()).hexdigest(),
+            }
+        ]
+    )
+    cli._sign_applied_encoding_manifest(payload, BROKER)
+    owner = repo / cli._applied_encoding_manifest_path(Path(V3_MODULE))
+    owner.parent.mkdir(parents=True, exist_ok=True)
+    owner.write_text(json.dumps(payload) + "\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "v3 base")
+    checkout.base = checkout.generator_base = git(repo, "rev-parse", "HEAD")
+    checkout.args.plan.write_text(
+        json.dumps(
+            {
+                "schema_version": PLAN_SCHEMA_V3,
+                "base_commit": checkout.base,
+                "modules": [V3_MODULE],
+            }
+        )
+    )
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    return release
+
+
+V3_VALUES = """    corpus_citation_path: us/statute/26/1
+    source_sha256: SOURCE_SHA256
+    values:
+      rate: 0.2
+rules:
+  - name: rate
+    kind: parameter
+    versions:
+      - effective_from: '2025-01-01'
+        formula: '0.20'
+"""
+V3_PLURAL = """    corpus_citation_paths:
+      - us/statute/26/1/a
+      - us/statute/26/2
+rules:
+  - name: cited_rule
+    kind: derived
+    metadata:
+      proof:
+        atoms:
+          - source:
+              corpus_citation_path: us/statute/26/1/a
+"""
+
+
+def test_signed_v3_migration_records_the_corpus_release_in_the_receipt(
+    checkout, capsys, monkeypatch
+):
+    """The command binds the release; the guard admits the bound receipt."""
+
+    release = v3_checkout(checkout, V3_VALUES)
+    report = migrate(checkout, capsys)
+    receipt = json.loads((checkout.repo / report["receipt_path"]).read_bytes())
+    assert receipt["corpus_binding"] == {
+        "release_name": release.name,
+        "release_content_sha256": release.content_sha256,
+        "release_selector_sha256": release.selector_sha256,
+        "primaries": [],
+    }
+    assert receipt["primaries"][0]["removed_values_versions"] == {"rate": "2025-01-01"}
+    # The complete comparison ran: the one finding that goes is the one about
+    # the removed ``values`` entry, and the command prints it.
+    assert report["validator_finding_changes"] == [
+        {
+            "path": V3_MODULE,
+            "findings_before": 3,
+            "findings_after": 2,
+            "removed_findings": [
+                {
+                    "check": "untyped",
+                    "fingerprint": report["validator_finding_changes"][0][
+                        "removed_findings"
+                    ][0]["fingerprint"],
+                    "message": "Source verification value missing: "
+                    "`us/statute/26/1` does not contain `rate` = 0.2.",
+                    "reason": "removed-values",
+                }
+            ],
+        }
+    ]
+    assert guard(checkout, changed(report)) == []
+    # The guard compares the recorded release with the pin of the base commit.
+    pinned = cli.parse_rulespec_toolchain_bytes
+    for field in ("corpus_release", "corpus_release_content_sha256"):
+
+        def another(raw, *, root, field=field):
+            toolchain = pinned(raw, root=root)
+            return SimpleNamespace(
+                **{
+                    "corpus_release": toolchain.corpus_release,
+                    "corpus_release_content_sha256": (
+                        toolchain.corpus_release_content_sha256
+                    ),
+                    field: "f" * 64,
+                }
+            )
+
+        monkeypatch.setattr(cli, "parse_rulespec_toolchain_bytes", another)
+        cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+        issues = guard(checkout, changed(report))
+        assert any("names another release than the pin" in i for i in issues), issues
+        with pytest.raises(RetiredSourceMetadataError, match="another release"):
+            cli.retired_source_metadata_change_set(
+                checkout.repo, Path(report["receipt_path"])
+            )
+
+
+def test_guard_refuses_a_signed_v3_receipt_without_a_corpus_binding(
+    checkout, capsys, monkeypatch
+):
+    """A manifest may not bind a v3 receipt that names no corpus release."""
+
+    v3_checkout(checkout, V3_VALUES)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            cli,
+            "bind_retired_source_metadata_primaries_to_corpus",
+            lambda *_, **__: None,
+        )
+        patch.setattr(
+            cli, "require_retired_source_metadata_corpus_binding", lambda _: None
+        )
+        report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    issues = guard(checkout, changed(report))
+    assert any("no corpus release binding" in issue for issue in issues), issues
+    with pytest.raises(RetiredSourceMetadataError, match="no corpus release binding"):
+        cli.retired_source_metadata_change_set(
+            checkout.repo, Path(report["receipt_path"])
+        )
+    # Each of the two readers refuses on its own.
+    (manifest_path,) = report["manifest_paths"]
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    assert any(
+        "no corpus release binding" in issue
+        for issue in cli._retired_source_metadata_manifest_issues(
+            json.loads((checkout.repo / manifest_path).read_bytes()),
+            repo_path=checkout.repo,
+            manifest_label=manifest_path,
+        )
+    )
+
+
+def test_signed_v3_migration_resolves_a_promoted_primary_as_an_exact_row(
+    checkout, monkeypatch
+):
+    """The command asks the resolver for the exact row and refuses a miss.
+
+    A generator-owned module cannot hold a plural list, so the owner lookup is
+    replaced here. The owner rules are not the subject of this test.
+    """
+
+    v3_checkout(checkout, V3_PLURAL)
+    owner_path = cli._applied_encoding_manifest_path(Path(V3_MODULE))
+    owner_raw = (checkout.repo / owner_path).read_bytes()
+    monkeypatch.setattr(
+        cli,
+        "_retired_source_metadata_prior_owners",
+        lambda *_, **__: {
+            V3_MODULE: {
+                "path": owner_path.as_posix(),
+                "sha256": hashlib.sha256(owner_raw).hexdigest(),
+                "manifest": json.loads(owner_raw),
+            }
+        },
+    )
+    calls = []
+    resolve = cli.resolve_local_corpus_source
+
+    def recorded(citation, release, **options):
+        calls.append((citation, options))
+        return resolve(citation, release, **options)
+
+    monkeypatch.setattr(cli, "resolve_local_corpus_source", recorded)
+    before = repository_bytes(checkout.repo)
+    with pytest.raises(SystemExit, match="Cannot bind migrated citations"):
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    assert calls == [("us/statute/26/1/a", {"_exact_only": True})]
+    assert repository_bytes(checkout.repo) == before
+
+
+def test_signed_v3_migration_runs_the_numeric_grounding_check_on_the_release(
+    checkout, monkeypatch
+):
+    """The command gives the check the base bytes and the text of the release.
+
+    The owner lookup is replaced as in the test above. The check itself is
+    tested on its own; here it is recorded and made to refuse.
+    """
+
+    release = v3_checkout(
+        checkout, V3_PLURAL.replace("us/statute/26/1/a", "us/statute/26/1")
+    )
+    owner_path = cli._applied_encoding_manifest_path(Path(V3_MODULE))
+    owner_raw = (checkout.repo / owner_path).read_bytes()
+    monkeypatch.setattr(
+        cli,
+        "_retired_source_metadata_prior_owners",
+        lambda *_, **__: {
+            V3_MODULE: {
+                "path": owner_path.as_posix(),
+                "sha256": hashlib.sha256(owner_raw).hexdigest(),
+                "manifest": json.loads(owner_raw),
+            }
+        },
+    )
+    seen = {}
+
+    def refuse(migration, *, base_files, source_text):
+        seen["binding"] = migration.receipt["corpus_binding"]["primaries"]
+        seen["base"] = base_files[V3_MODULE]
+        seen["text"] = (source_text("us/statute/26/1"), source_text("us/statute/26/2"))
+        raise RetiredSourceMetadataError("2 numeric finding(s) appear")
+
+    monkeypatch.setattr(
+        cli, "require_retired_source_metadata_numeric_grounding", refuse
+    )
+    before = repository_bytes(checkout.repo)
+    with pytest.raises(SystemExit, match="numeric finding"):
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    assert repository_bytes(checkout.repo) == before
+    assert seen["base"] == (checkout.repo / V3_MODULE).read_bytes()
+    assert seen["binding"][0]["corpus_citation_path"] == "us/statute/26/1"
+    assert seen["text"] == (
+        cli.resolve_local_corpus_source("us/statute/26/1", release).body,
+        None,
+    )
+
+
+# ---- no changed module may gain or lose a validator finding unseen ----
+
+LIMITED_BODY = (
+    "(a) In general. A credit is allowed for the taxable year.\n"
+    "(b) Limitation. The credit amount shall not exceed 500 dollars.\n"
+)
+V3_LIMITED = """    corpus_citation_paths:
+      - us/statute/26/1
+      - us/statute/26/2
+rules:
+  - name: credit_amount
+    kind: derived
+    dtype: Money
+    source: 26 USC 1
+    metadata:
+      proof:
+        atoms:
+          - source:
+              corpus_citation_path: us/statute/26/1
+    versions:
+      - effective_from: '2025-01-01'
+        formula: base_amount
+"""
+
+
+def _plural_owner(checkout, monkeypatch):
+    """Stand in for the owner lookup: no generator owns a plural module."""
+
+    owner_path = cli._applied_encoding_manifest_path(Path(V3_MODULE))
+    owner_raw = (checkout.repo / owner_path).read_bytes()
+    monkeypatch.setattr(
+        cli,
+        "_retired_source_metadata_prior_owners",
+        lambda *_, **__: {
+            V3_MODULE: {
+                "path": owner_path.as_posix(),
+                "sha256": hashlib.sha256(owner_raw).hexdigest(),
+                "manifest": json.loads(owner_raw),
+            }
+        },
+    )
+
+
+def _limited_checkout(checkout, tmp_path, monkeypatch, body=LIMITED_BODY):
+    release = _bind_test_corpus_release(checkout.repo, tmp_path / "corpus-2", body=body)
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: release)
+    v3_checkout(checkout, V3_LIMITED)
+    _plural_owner(checkout, monkeypatch)
+    return release
+
+
+def _spy_on_the_comparison(monkeypatch):
+    """Record what the complete comparison returns or raises."""
+
+    seen = {}
+    real = cli.require_retired_source_metadata_no_new_finding
+
+    def spy(migration, *, findings, source_text):
+        try:
+            seen["report"] = real(migration, findings=findings, source_text=source_text)
+        except RetiredSourceMetadataError as exc:
+            seen["refusal"] = str(exc)
+            raise
+        return seen["report"]
+
+    monkeypatch.setattr(cli, "require_retired_source_metadata_no_new_finding", spy)
+    return seen
+
+
+def test_signed_v3_migration_refuses_a_module_that_gains_a_source_text_finding(
+    checkout, tmp_path, monkeypatch
+):
+    """The known-bad module of confirm round 2, through the real validator.
+
+    The module has no number, so the numeric check passes. Its one rule is a
+    final amount that ignores the limit in the text of the first listed unit.
+    The validator reads no source text from the plural list and is silent on
+    the base bytes; with the primary it reports the limit. The plan is refused
+    and no byte of the checkout changes.
+    """
+
+    from axiom_encode.harness import validator_pipeline
+
+    _limited_checkout(checkout, tmp_path, monkeypatch)
+    seen = _spy_on_the_comparison(monkeypatch)
+    numeric = []
+    real_numeric = cli.require_retired_source_metadata_numeric_grounding
+    monkeypatch.setattr(
+        cli,
+        "require_retired_source_metadata_numeric_grounding",
+        lambda *a, **k: numeric.append(real_numeric(*a, **k)),
+    )
+
+    monkeypatch.setattr(
+        validator_pipeline,
+        "run_rulespec_compile",
+        raising(AssertionError("the comparison must not run the rules engine")),
+    )
+    before = repository_bytes(checkout.repo)
+    with pytest.raises(SystemExit) as refusal:
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    message = str(refusal.value)
+    assert numeric == [None]
+    assert "Cannot bind migrated citations" in message
+    assert V3_MODULE + ": the migration changes the module's validator findings" in (
+        message
+    )
+    assert "1 gained, 0 gone" in message and "checks: untyped" in message
+    assert "Source limitation not applied: `credit_amount`" in message
+    assert seen["refusal"] in message and "report" not in seen
+    assert repository_bytes(checkout.repo) == before
+
+
+def test_signed_v3_migration_compares_the_whole_static_ci_stage(
+    checkout, tmp_path, monkeypatch
+):
+    """With no limit in the text, only the retired layout's findings go.
+
+    The texts of ``RETIRED_LAYOUT_FINDINGS`` are compared here with what the
+    validator itself reports for a plural module.
+    """
+
+    _limited_checkout(
+        checkout,
+        tmp_path,
+        monkeypatch,
+        body="(a) In general. A credit is allowed for the taxable year.\n",
+    )
+    release = cli.load_rulespec_local_corpus_release(checkout.repo, None)
+    base = cli.static_ci_findings(
+        checkout.repo / V3_MODULE,
+        policy_repo_path=checkout.repo / "us",
+        local_corpus_release=release,
+    )
+    # Blocking and report-mode findings are both in the list.
+    assert [item["message"] for item in base if item["mode"] == "blocking"].count(
+        RETIRED_LAYOUT_FINDINGS[0]
+    ) == 2
+    assert [
+        (item["check"], item["subject"], item["expected"])
+        for item in base
+        if item["mode"] == "report"
+    ] == [
+        (
+            "proof:source-evidence/excerpt-required",
+            {"rule": "credit_amount"},
+            "verbatim excerpt of the module unit",
+        )
+    ]
+    seen = _spy_on_the_comparison(monkeypatch)
+    try:
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    except SystemExit as exc:
+        # The stand-in owner is not a subject of this test.
+        assert "validator findings" not in str(exc), exc
+    (record,) = seen["report"]
+    assert record["path"] == V3_MODULE
+    assert record["findings_before"] - record["findings_after"] == 3
+    assert sorted(
+        (item["message"], item["reason"]) for item in record["removed_findings"]
+    ) == sorted(
+        [
+            (RETIRED_LAYOUT_FINDINGS[0], "retired-layout"),
+            (RETIRED_LAYOUT_FINDINGS[0], "retired-layout"),
+            (RETIRED_LAYOUT_FINDINGS[1], "retired-layout"),
+        ]
+    )
+
+
+EXCEPTION_BODY = "A person is eligible unless the person is excluded.\n"
+V3_EXCEPTION = """    corpus_citation_paths:
+      - us/statute/26/1
+      - us/statute/26/2
+rules:
+  - name: person_is_eligible
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Year
+    source: 26 USC 1
+    metadata:
+      proof:
+        atoms:
+          - source:
+              corpus_citation_path: us/statute/26/1
+    versions:
+      - effective_from: '2025-01-01'
+        formula: not person_exclusion_applies
+"""
+V3_COMPANION = V3_MODULE.removesuffix(".yaml") + ".test.yaml"
+POSITIVE_CASE = """- name: eligible
+  period: 2025
+  input:
+    us:statutes/26/30#input.person_exclusion_applies: false
+  output:
+    us:statutes/26/30#person_is_eligible: holds
+"""
+EXCEPTION_FINDING = "Exception test coverage missing: `person_is_eligible`"
+
+
+def _exception_checkout(checkout, tmp_path, monkeypatch):
+    (checkout.repo / V3_COMPANION).write_text(POSITIVE_CASE)
+    release = _bind_test_corpus_release(
+        checkout.repo, tmp_path / "corpus-2", body=EXCEPTION_BODY
+    )
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: release)
+    v3_checkout(checkout, V3_EXCEPTION)
+    _plural_owner(checkout, monkeypatch)
+    return release
+
+
+def test_signed_v3_migration_refuses_a_module_that_gains_a_companion_case_finding(
+    checkout, tmp_path, monkeypatch
+):
+    """The known-bad module of review round 3: a check of the companion cases.
+
+    The rule negates an exception that the text of the first listed unit
+    states ("unless"), and the companion file has one positive case. The
+    exception coverage check reads the module source text, which a plural
+    list does not give: silent on the base bytes, one finding on the migrated
+    bytes. ``validate`` runs that check only when the module compiles; the
+    comparison has no artifact and must run it all the same.
+    """
+
+    from axiom_encode.harness import validator_pipeline
+
+    release = _exception_checkout(checkout, tmp_path, monkeypatch)
+    base = cli.static_ci_findings(
+        checkout.repo / V3_MODULE,
+        policy_repo_path=checkout.repo / "us",
+        local_corpus_release=release,
+    )
+    assert not any(EXCEPTION_FINDING in item["message"] for item in base)
+    seen = _spy_on_the_comparison(monkeypatch)
+    monkeypatch.setattr(
+        validator_pipeline,
+        "run_rulespec_compile",
+        raising(AssertionError("the comparison must not run the rules engine")),
+    )
+    before = repository_bytes(checkout.repo)
+    with pytest.raises(SystemExit) as refusal:
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    message = str(refusal.value)
+    assert V3_MODULE + ": the migration changes the module's validator findings" in (
+        message
+    )
+    assert "1 gained, 0 gone" in message and "checks: untyped" in message
+    assert EXCEPTION_FINDING + " negates `person_exclusion_applies`" in message
+    assert seen["refusal"] in message and "report" not in seen
+    assert repository_bytes(checkout.repo) == before
+
+
+def test_validate_runs_no_companion_case_check_without_a_compiled_artifact():
+    """Only the comparison runs the case checks with no artifact.
+
+    In ``validate`` a module that does not compile is blocked by the compile
+    finding, and its cases are checked when it compiles.
+    """
+
+    from axiom_encode.harness import validator_pipeline
+
+    assert (
+        validator_pipeline.ValidatorPipeline._uncompiled_companion_test_payload_issues(
+            object(), "", [{}], rules_file=Path("x.yaml"), strict_layout_checks=True
+        )
+        == []
+    )
+
+
+def test_static_ci_findings_raise_when_the_stage_does_not_run(checkout):
+    """A module that the stage cannot read is an error, never a clean list."""
+
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+    broken = checkout.repo / "us" / "statutes" / "26" / "broken.yaml"
+    broken.write_text("format: rulespec/v1\nmodule: [unclosed\n")
+    with pytest.raises(RuntimeError, match="static CI stage did not run its checks"):
+        cli.static_ci_findings(
+            broken, policy_repo_path=checkout.repo / "us", local_corpus_release=release
+        )
+    # The release is checked before any work: a path or a mapping is refused.
+    for not_a_release in (None, checkout.args.corpus_path, {"name": "release"}):
+        with pytest.raises(
+            CorpusResolutionError,
+            match="^static CI findings require a bound LocalCorpusRelease$",
+        ):
+            cli.static_ci_findings(
+                checkout.repo / PRIMARY,
+                policy_repo_path=checkout.repo / "us",
+                local_corpus_release=not_a_release,
+            )
+    findings = cli.static_ci_findings(
+        checkout.repo / PRIMARY,
+        policy_repo_path=checkout.repo / "us",
+        local_corpus_release=release,
+    )
+    assert findings and all(
+        set(item) == {"mode", "check", "subject", "expected", "message"}
+        for item in findings
+    )
+    # The stand-in compile finding is not a finding of the module.
+    assert not any("rules engine" in item["message"] for item in findings)
+
+
+def test_static_ci_findings_keep_every_kind_of_finding_and_its_typed_fields(
+    checkout, monkeypatch
+):
+    """Each list of the stage's result is in the findings, with its fields."""
+
+    from axiom_encode.checks import IssueSubject, ValidationIssue
+    from axiom_encode.harness import validator_pipeline as vp
+
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+    stand_in = vp._rules_engine_compile_failed_issue(vp._STATIC_CI_NO_ENGINE, PRIMARY)
+    typed = ValidationIssue(
+        "Rule `rate` cites a unit that the release does not hold.",
+        check=vp.CHECK_RULES_ENGINE_COMPILE_CRASHED,
+        subject=IssueSubject(module=PRIMARY, line=7),
+        expected="a unit of the release",
+        found="none",
+    )
+    advisory = ValidationIssue(
+        "Rule `rate` could quote its text.",
+        check=vp.CHECK_RULES_ENGINE_COMPILE_CRASHED,
+        subject=IssueSubject(module=PRIMARY, line=9),
+        expected="an excerpt",
+        found="none",
+    )
+    statement = {
+        "check": "proof:source-evidence/excerpt-required",
+        "subject": {"rule": "rate"},
+        "expected": "verbatim excerpt of the module unit",
+        "message": "Rule `rate` quotes no text. ",
+        "message_sha256": "abc123",
+    }
+    interface = {
+        "check": "import:interface/changed",
+        "subject": {"rule": "other"},
+        "expected": "one interface",
+        "message": "Importer reads `rate`.",
+    }
+    details = {
+        "source_statement_report": [statement],
+        "importer_interface_report": [interface, ["not", "a", "record"]],
+        "source_statement_report_truncated": {"kept": 1, "total": 3},
+        "source_statement_report_error": "report stopped",
+    }
+
+    def result(*_):
+        return vp.ValidationResult(
+            validator_name="ci",
+            passed=False,
+            issues=[stand_in, typed, "An untyped finding."],
+            details=details,
+            advisory_issues=[advisory],
+        )
+
+    monkeypatch.setattr(vp._StaticCiPipeline, "_run_ci", result)
+    findings = cli.static_ci_findings(
+        checkout.repo / PRIMARY,
+        policy_repo_path=checkout.repo / "us",
+        local_corpus_release=release,
+    )
+    subject = {"module": PRIMARY, "line": 7}
+    assert typed.subject.to_dict() == subject
+    assert findings == [
+        {
+            "mode": "blocking",
+            "check": vp.CHECK_RULES_ENGINE_COMPILE_CRASHED.id,
+            "subject": subject,
+            "expected": "a unit of the release",
+            "message": str(typed),
+        },
+        {
+            "mode": "blocking",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": "An untyped finding.",
+        },
+        {
+            "mode": "advisory",
+            "check": vp.CHECK_RULES_ENGINE_COMPILE_CRASHED.id,
+            "subject": {"module": PRIMARY, "line": 9},
+            "expected": "an excerpt",
+            "message": str(advisory),
+        },
+        {
+            "mode": "report",
+            "check": "proof:source-evidence/excerpt-required",
+            "subject": {"rule": "rate"},
+            "expected": "verbatim excerpt of the module unit",
+            "message": "Rule `rate` quotes no text. abc123",
+        },
+        {
+            "mode": "report",
+            "check": "import:interface/changed",
+            "subject": {"rule": "other"},
+            "expected": "one interface",
+            "message": "Importer reads `rate`.",
+        },
+        {
+            "mode": "report",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": '["not", "a", "record"]',
+        },
+        {
+            "mode": "report",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": 'source_statement_report_truncated: {"kept": 1, "total": 3}',
+        },
+        {
+            "mode": "report",
+            "check": None,
+            "subject": {},
+            "expected": None,
+            "message": 'source_statement_report_error: "report stopped"',
+        },
+    ]
+    # Each kind is a finding of the comparison: gained, it refuses the plan.
+    from axiom_encode.retired_source_metadata import finding_changes
+
+    for index in range(len(findings)):
+        gained, removed = finding_changes(
+            findings[:index] + findings[index + 1 :], findings
+        )
+        assert [item["message"] for item in gained] == [findings[index]["message"]]
+        assert removed == []
+
+
+def test_the_scratch_root_is_cut_from_every_finding_message(checkout, monkeypatch):
+    """Two copies of the checkout must give one message for one finding."""
+
+    from axiom_encode.retired_source_metadata import build_migration, load_plan_bytes
+
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+    commit, tree = cli._rulespec_migration_base_identity(checkout.repo)
+    migration = build_migration(
+        load_plan_bytes(checkout.args.plan.read_bytes()),
+        base_tree=tree,
+        base_files=cli._retired_source_metadata_base_files(checkout.repo, commit),
+    )
+    seen = []
+
+    def fake(module, *, policy_repo_path, local_corpus_release):
+        seen.append((module, policy_repo_path))
+        assert local_corpus_release is release
+        return [
+            {
+                "mode": "blocking",
+                "check": None,
+                "subject": {},
+                "expected": None,
+                "message": f"{module} does not parse (root {policy_repo_path}).",
+            }
+        ]
+
+    monkeypatch.setattr(cli, "static_ci_findings", fake)
+    with cli._retired_source_metadata_finding_trees(
+        checkout.repo, migration, release
+    ) as findings:
+        before, after = findings(PRIMARY, "before"), findings(PRIMARY, "after")
+        roots = [module.parents[len(Path(PRIMARY).parts) - 1] for module, _ in seen]
+        assert roots[0] != roots[1] and all(root.is_dir() for root in roots)
+        assert (roots[1] / PRIMARY).read_bytes() != (
+            checkout.repo / PRIMARY
+        ).read_bytes()
+        assert (roots[0] / PRIMARY).read_bytes() == (
+            checkout.repo / PRIMARY
+        ).read_bytes()
+    assert before == after
+    assert [item["message"] for item in before] == [
+        f"<checkout>/{PRIMARY} does not parse (root <checkout>/us)."
+    ]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "plan-v1"])
+def test_a_dry_run_and_an_earlier_plan_schema_are_not_compared(
+    checkout, capsys, monkeypatch, dry_run
+):
+    def never(*_, **__):
+        raise AssertionError("not a signed v3 plan: nothing is compared")
+
+    monkeypatch.setattr(cli, "require_retired_source_metadata_no_new_finding", never)
+    checkout.args.dry_run = dry_run
+    assert migrate(checkout, capsys)["validator_finding_changes"] is None
