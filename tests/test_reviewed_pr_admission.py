@@ -4,6 +4,7 @@ import base64
 import copy
 import hashlib
 import inspect
+import json
 from dataclasses import replace
 
 import pytest
@@ -2536,3 +2537,162 @@ def test_the_budget_of_a_read_on_another_thread_is_not_logged(api, monkeypatch, 
     verify_reviewed_pr(SELECTOR, fetch=fetch)
     assert len(world.requests) == 13
     assert _budget_lines(capsys.readouterr().err) == []
+
+
+# --- Which reads send a credential (docs/reviewed-pr-promotion.md) ----------
+#
+# Only the preflight and the review-record reader may pass the job's read-only
+# token; the root provisioner, the revalidations and the publication recheck
+# read through the default reader and send no ``Authorization`` header, also
+# when the step variable is set in the process environment.
+
+TOKEN = "ghs_" + "T" * 36
+
+
+class _HeaderWorld:
+    """The real ``github_json`` over a fake connection that keeps each header."""
+
+    def __init__(self, api, monkeypatch):
+        self.api = api
+        self.requests: list[tuple[str, str | None]] = []
+        monkeypatch.setattr(
+            admission_module.urllib.request, "build_opener", lambda *handlers: self
+        )
+        monkeypatch.setattr(admission_module._reset_waits, "started", 0)
+        monkeypatch.setattr(admission_module._reset_waits, "thread", None)
+        monkeypatch.setattr(admission_module._reset_waits, "waited", 0.0)
+
+    def open(self, request, timeout):
+        path = request.full_url.removeprefix("https://api.github.com")
+        self.requests.append((path, request.get_header("Authorization")))
+        payload = json.dumps(self.api[path]).encode()
+
+        class Answer:
+            status = 200
+            headers = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, limit):
+                return payload[:limit]
+
+        return Answer()
+
+    def headers(self):
+        return {header for _path, header in self.requests}
+
+
+def test_the_default_reader_sends_no_credential_even_with_the_variable_set(
+    api, monkeypatch
+):
+    monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", TOKEN)
+    world = _HeaderWorld(api, monkeypatch)
+    admission = verify_reviewed_pr(SELECTOR)
+    assert len(world.requests) == 13 and world.headers() == {None}
+    revalidate_admission(admission)
+    assert len(world.requests) == 17 and world.headers() == {None}
+
+
+def test_the_root_provisioner_sends_no_credential(api, monkeypatch, tmp_path):
+    """The provisioner loads the exported module by path and reads with its
+    default reader: no header, whatever the environment holds."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(
+        "_token_test_provisioner", root / "scripts/provision_verification_supervisor.py"
+    )
+    provisioner = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, provisioner)
+    spec.loader.exec_module(provisioner)
+    monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", TOKEN)
+    world = _HeaderWorld(api, monkeypatch)
+    selector = tmp_path / "selector.json"
+    selector.write_text(json.dumps(SELECTOR.__dict__))
+    result = provisioner._verify_reviewed_pr_selector(
+        root / "src/axiom_encode", selector, "e" * 40
+    )
+    assert result["workflow_commit"] == "e" * 40
+    assert len(world.requests) == 13 and world.headers() == {None}
+
+
+def test_the_preflight_token_goes_on_every_admission_read(api, monkeypatch):
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(SELECTOR, read_token=TOKEN)
+    assert len(world.requests) == 13
+    assert world.headers() == {f"Bearer {TOKEN}"}
+
+
+def test_the_preflight_reserve_reads_the_anonymous_budget_once(api, monkeypatch):
+    """With a token the reserve is decided by one more read, anonymous, of
+    the run object, after the admission passed."""
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(
+        SELECTOR, read_token=TOKEN, may_wait_for_reset=True, reserve_reads=25
+    )
+    assert len(world.requests) == 14
+    assert {header for _path, header in world.requests[:13]} == {f"Bearer {TOKEN}"}
+    assert world.requests[13] == (RUN, None)
+
+
+def test_a_refused_admission_takes_no_budget_read(api, monkeypatch):
+    api[RUN]["head_branch"] = "feature"
+    world = _HeaderWorld(api, monkeypatch)
+    with pytest.raises(AdmissionError, match="live central main signing run"):
+        verify_reviewed_pr(
+            SELECTOR, read_token=TOKEN, may_wait_for_reset=True, reserve_reads=25
+        )
+    assert world.requests == [(RUN, f"Bearer {TOKEN}")]
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_no_token_reads_exactly_as_before(api, monkeypatch, empty):
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=25)
+    before = list(world.requests)
+    world.requests.clear()
+    verify_reviewed_pr(
+        SELECTOR, read_token=empty, may_wait_for_reset=True, reserve_reads=25
+    )
+    assert world.requests == before and world.headers() == {None}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["short", "ghs_" + "T" * 30 + " x", "ghs_" + "T" * 30 + "\n", "T" * 256, 12345],
+    ids=["short", "space", "newline", "long", "not-text"],
+)
+def test_a_value_that_is_not_a_token_is_refused_without_repeating_it(
+    api, monkeypatch, bad
+):
+    world = _HeaderWorld(api, monkeypatch)
+    with pytest.raises(AdmissionError) as raised:
+        verify_reviewed_pr(SELECTOR, read_token=bad)
+    assert str(bad) not in str(raised.value) and world.requests == []
+    with pytest.raises(AdmissionError):
+        admission_module.github_json_single_read(RUN, token=bad)
+    assert world.requests == []
+
+
+def test_a_token_needs_the_default_reader(api):
+    with pytest.raises(AdmissionError, match="default GitHub reader"):
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__, read_token=TOKEN)
+
+
+def test_the_single_read_sends_the_token_only_when_given(api, monkeypatch):
+    world = _HeaderWorld(api, monkeypatch)
+    admission_module.github_json_single_read(PR)
+    admission_module.github_json_single_read(PR, token=TOKEN)
+    assert world.requests == [(PR, None), (PR, f"Bearer {TOKEN}")]
+
+
+def test_the_admission_module_never_reads_the_environment():
+    source = inspect.getsource(admission_module)
+    assert "os.environ" not in source and "getenv" not in source
+    assert "\nimport os" not in source

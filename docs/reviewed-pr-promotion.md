@@ -266,7 +266,8 @@ The root runtime attestation is retained in the checksummed workflow artifact;
 it is audit evidence, not a portable authorization token.
 
 GitHub reads use the fixed TLS API endpoint, no redirects or ambient proxy,
-bounded pages/responses, and no credentials in the signing runtime. API failures
+bounded pages/responses, and no credentials in the signing runtime (see
+"Which reads send a credential" below for the two earlier reads that may). API failures
 and rate limits fail closed; they never admit cached evidence. Public GitHub
 anonymous limits apply, so repeated dispatch/polling is not a retry strategy.
 One read is repeated only for a short rate limit or a transient server answer:
@@ -355,6 +356,49 @@ A wait does not make the limit larger: when other users of the runner address
 use up the new budget first, a later read is refused and the run fails, as
 before. Runs that wait for the same reset wake at the same time; when their
 reads together exceed the budget, at least one of them fails.
+### Which reads send a credential
+
+Two reads of a signing job may send the job's own workflow token
+(`${{ github.token }}`; the workflow grants it `actions: read` and
+`contents: read` only):
+
+- the preflight admission (step `Preflight live reviewed PR promotion`), and
+- the review-record read (step `Read candidate review records`).
+
+Each of these two steps, and no other step, sets `AXIOM_ADMISSION_READ_TOKEN`
+to that token. The script of the step reads the variable and passes it to the
+admission module explicitly (`read_token`, `token`); the module never reads
+the environment. With no value the reads are anonymous, as before. A value
+that does not look like a GitHub token is refused; the refusal does not
+repeat it. Redirects are refused, so the header goes to `api.github.com`
+only.
+
+Why these two may: both run before the signing supervisor is provisioned and
+before the signing key enters the job. Neither hands later steps an
+authority: the preflight writes a selector that the root provisioner checks
+again with its own reads, and the review record is bound by hashes to the
+bytes that the supervised command signs. The token reads the same public
+data as an anonymous read, so the decisions do not change. It gives these
+reads the workflow token's own budget instead of the anonymous budget of the
+runner address, which other users of that address spend too (a run on
+2026-12-18 saw that budget go from 59 to 41 before its own reads, and the
+root provisioner then met a used-up budget).
+
+What stays anonymous, by design: the root provisioner (it builds the root
+attestation that the supervised runtime trusts), the revalidations of the
+promotion command (they run while the signing key is held) and the
+publication recheck (after a signed commit exists). They read through the
+default reader, which sends no `Authorization` header, and their steps hold
+no token. `tests/test_admission_read_token.py` pins this.
+
+The preflight's answers then state the token's budget, not the anonymous one
+that the rest of the job reads from. So a preflight with a token takes one
+more read, anonymous, of the run object after its admission passed; that
+answer decides nothing, and only its budget headers decide whether the
+preflight waits for the reset before the rest of the job. Anonymous reads of
+a run with the token: 1 + (11 + 2k) + 12 = `24 + 2k` (26 for one unit, 36 for
+six), against `34 + 4k` (or `35 + 4k` with review records) without it.
+
 The byte-bound immutable content is fully fetched at preflight/provisioning;
 later checks reread mutable head/base/reviews rather than downloading it again.
 
@@ -898,7 +942,8 @@ anonymous API budget. A body holds 65,536 characters; `render` refuses above
 
 1. **Before the supervisor is provisioned** (step `Read candidate review
    records`, in the protected `encode` job, so after the environment
-   approval): one anonymous read of the candidate pull request. The response
+   approval): one read of the candidate pull request, with the job's
+   read-only workflow token ("Which reads send a credential"). The response
    carries the head commit and the body together; the body is used only when
    the head is the dispatched `rulespec_ref`. The body is read once. Its
    SHA-256 goes into the run summary. The step refuses the run unless every
@@ -960,7 +1005,8 @@ supervised command compares the value with its own parse of the wrapper. When
 they differ the step stops at that comparison, before any command is queued. So spacing or an escape in the key cannot turn the check
 on in one place and off in the other.
 
-The read costs one anonymous API request for the run, not one for each unit.
+The read costs one API request for the run, not one for each unit; with the
+job's token it is not an anonymous request.
 With the key, a run of `k` units reads `35 + 4k` times: 39 for one unit, 59
 for six, against GitHub's limit of 60 an hour for one address. Seven units
 are refused by `MAX_PROMOTION_UNITS` before anything is read. A batch of six

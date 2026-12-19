@@ -24,6 +24,7 @@ write access. The record is not signed: see docs/reviewed-pr-promotion.md,
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -38,6 +39,9 @@ sys.path.insert(0, str(ROOT / "src"))
 
 PROMOTION_SCHEMA = "axiom-encode/reviewed-pr-promotion/v1"
 RECORDS_NAME = "candidate-review-records.json"
+# The step variable that holds the job's read-only workflow token for this
+# read. Only this step and the preflight set it.
+READ_TOKEN_VARIABLE = "AXIOM_ADMISSION_READ_TOKEN"
 BODY_NAME = "candidate-pull-request-body.md"
 SUMMARY_NAME = "candidate-review-records.md"
 
@@ -213,7 +217,13 @@ def main() -> int:
             run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
             # The one read of this decision. It does not wait for the reset
             # of the rate limit: in a signing job only the preflight does.
-            fetch=reviewed_pr_admission.github_json_single_read,
+            # It sends the job's read-only workflow token when the step
+            # passes one (docs/reviewed-pr-promotion.md, "Which reads send a
+            # credential"); without it, anonymously as before.
+            fetch=functools.partial(
+                reviewed_pr_admission.github_json_single_read,
+                token=os.environ.get(READ_TOKEN_VARIABLE, ""),
+            ),
         )
         if not required:
             # The step runs only when the switch step said yes.

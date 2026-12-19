@@ -3,6 +3,25 @@
 Selectors and cached JSON are never authority. The trusted provisioner and the
 protected promotion command each fetch GitHub directly. Public repositories
 need no credential, so no repository token enters the signing runtime.
+
+Which reads send a credential (``docs/reviewed-pr-promotion.md``, "Which
+reads send a credential"):
+
+- The preflight admission and the review-record reader of a signing job may
+  read with the job's own read-only workflow token. Their callers take it
+  from one step variable and pass it here explicitly (``read_token``,
+  ``token``); this module never reads the environment. Both steps run before
+  the signing supervisor is provisioned and before the signing key enters the
+  job, and their result is a selector or a record that later steps check
+  again, never a cached authority. The token gives these reads the workflow
+  token's own budget instead of the anonymous budget of the runner address,
+  which other users of that address spend too. With no token they read
+  anonymously, as before.
+- The root provisioner, the revalidations of the promotion command and the
+  publication recheck never send a credential: they read through the
+  default ``github_json``, which sends an ``Authorization`` header only when
+  a caller passes a token. The provisioner builds the root attestation; the
+  other two run in or after the signing steps.
 """
 
 from __future__ import annotations
@@ -96,6 +115,13 @@ MULTI_UNIT_PROMOTION_ENABLED: Final[bool] = True
 # preflight waits for the reset when its last read left fewer than the reads
 # of the rest of the job (``reads_after_preflight``): 23 + 2k, or 24 + 2k
 # when the run reads its review records.
+# When the preflight and the review-record reader read with the job's token
+# (``read_token``, see the module docstring), the anonymous reads of a run
+# are one budget read of the preflight, the root provisioner's 11 + 2k and
+# the revalidations' 12: 24 + 2k (26 for one unit, 36 for six). The reserve
+# then still counts the review-record read (24 + 2k): one read too many,
+# which only makes the preflight wait sooner. The limit of 6 units stays the
+# bound of a run without the token.
 # ``tests/test_multi_unit_promotion_admission.py`` pins the arithmetic.
 MAX_PROMOTION_UNITS: Final[int] = 6
 ANONYMOUS_REQUESTS_PER_HOUR: Final = 60
@@ -542,8 +568,26 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         return raw
 
 
-def github_json(path: str) -> object:
-    """Read a bounded response only from the fixed GitHub API origin."""
+def _read_token_header(token: object) -> dict[str, str]:
+    """The ``Authorization`` header for a caller's read token, or none.
+
+    ``None`` or an empty string means an anonymous read. Anything else must
+    look like a GitHub token; the refusal does not repeat the value.
+    """
+    if token is None or token == "":
+        return {}
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", token):
+        raise AdmissionError("the admission read token is not a GitHub token")
+    return {"Authorization": f"Bearer {token}"}
+
+
+def github_json(path: str, *, token: str | None = None) -> object:
+    """Read a bounded response only from the fixed GitHub API origin.
+
+    Anonymous unless the caller passes ``token`` (the preflight and the
+    review-record reader only). Redirects are refused, so the header is
+    sent to ``api.github.com`` alone.
+    """
     if not path.startswith("/repos/TheAxiomFoundation/") or "#" in path:
         raise AdmissionError("invalid admission API path")
     request = urllib.request.Request(
@@ -552,6 +596,7 @@ def github_json(path: str) -> object:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "axiom-encode-reviewed-pr-admission",
+            **_read_token_header(token),
         },
     )
     # Ignore environment proxies: the API origin, TLS trust and redirects are
@@ -1446,15 +1491,20 @@ def reads_after_preflight(units: int, *, review_records: bool) -> int:
     return (1 if review_records else 0) + (11 + 2 * units) + 3 * 4
 
 
-def github_json_single_read(path: str) -> object:
+def github_json_single_read(path: str, *, token: str | None = None) -> object:
     """One read that is a whole decision.
 
     Only for a caller whose decision is exactly this one read. A caller that
     combines several reads must not use it: each call is its own moment. It
     does not wait for the stated reset of the rate limit: in a signing job
-    only the preflight does.
+    only the preflight does. ``token`` is for the review-record reader only
+    (see the module docstring); without it the read is anonymous.
     """
-    return _read_at_one_moment(lambda: github_json(path), "single read")
+    if token is None or token == "":
+        # Exactly the read of a caller without a token.
+        return _read_at_one_moment(lambda: github_json(path), "single read")
+    _read_token_header(token)
+    return _read_at_one_moment(lambda: github_json(path, token=token), "single read")
 
 
 def _revalidate_admission_once(
@@ -1688,6 +1738,7 @@ def verify_reviewed_pr(
     fetch: Callable[[str], object] = github_json,
     may_wait_for_reset: bool = False,
     reserve_reads: int = 0,
+    read_token: str | None = None,
 ) -> dict:
     """Derive a module-bound admission from live GitHub state.
 
@@ -1719,9 +1770,49 @@ def verify_reviewed_pr(
     be exactly the primaries and companions of the named units, and the
     admission carries one record per unit, each equal to the record of a
     single-unit admission of that unit.
+
+    ``read_token`` (the preflight only; see the module docstring) makes every
+    read of the admission send the job's read-only token, with the default
+    ``fetch`` only. Its answers state the token's budget, not the anonymous
+    budget that the rest of the job reads from. So when ``reserve_reads`` is
+    set, a passed admission takes one more read, anonymous, of the run object:
+    its answer decides nothing, and only its budget headers decide whether
+    the preflight waits for the reset (``_reserve_wait_seconds``). When that
+    read meets a used-up budget, the preflight waits for the reset as for any
+    other read, and the whole admission is read again. Without a token
+    nothing changes.
     """
+    if read_token is None or read_token == "":
+        return _read_at_one_moment(
+            lambda: _verify_reviewed_pr_once(selector, fetch),
+            "decision",
+            rerun_after_retries=True,
+            restart_wait_seconds=0.0,
+            may_wait_for_reset=may_wait_for_reset,
+            reserve_reads=reserve_reads,
+        )
+    _read_token_header(read_token)
+    if fetch is not github_json:
+        raise AdmissionError("a read token needs the default GitHub reader")
+
+    def read_all() -> dict:
+        admission = _verify_reviewed_pr_once(
+            selector, lambda path: github_json(path, token=read_token)
+        )
+        if (
+            may_wait_for_reset is True
+            and type(reserve_reads) is int
+            and reserve_reads > 0
+        ):
+            _forget_read_budget()
+            github_json(
+                "/repos/TheAxiomFoundation/axiom-encode/actions/runs/" + selector.run_id
+            )
+            _log_read_budget("admission", "anonymous budget")
+        return admission
+
     return _read_at_one_moment(
-        lambda: _verify_reviewed_pr_once(selector, fetch),
+        read_all,
         "decision",
         rerun_after_retries=True,
         restart_wait_seconds=0.0,

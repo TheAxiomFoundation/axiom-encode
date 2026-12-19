@@ -10,6 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The step variable that holds the job's read-only workflow token for the
+# preflight admission. Only this step and the review-record reader set it.
+READ_TOKEN_VARIABLE = "AXIOM_ADMISSION_READ_TOKEN"
+
 
 def load(name):
     path = Path(__file__).resolve().parents[1] / "src" / "axiom_encode" / f"{name}.py"
@@ -139,8 +143,13 @@ def main():
         # The preflight is the one process of a signing job that may wait for
         # the reset of the anonymous rate limit: no signing step has started.
         # It also waits when the budget left would not cover the later reads.
+        # It reads with the job's read-only workflow token when its step
+        # passes one (docs/reviewed-pr-promotion.md, "Which reads send a
+        # credential"); without it, anonymously as before. Only this command
+        # reads the variable: verify-publication above never does.
         admission.verify_reviewed_pr(
             selector,
+            read_token=os.environ.get(READ_TOKEN_VARIABLE, ""),
             may_wait_for_reset=True,
             reserve_reads=admission.reads_after_preflight(
                 len(selector.unit_selectors())

@@ -13,7 +13,7 @@ import yaml
 
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as admission
-from tests.environment_assertions import Names, hides_environment
+from tests.environment_assertions import Names, hides_environment, unset_variable
 
 
 def test_workflow_preflight_uses_locked_runtime_before_identity_checks():
@@ -126,8 +126,12 @@ def dispatch():
     }
 
 
+TOKEN = "ghs_" + "T" * 36
+
+
+@pytest.mark.parametrize("token", ["", TOKEN], ids=["no-token", "job-token"])
 @pytest.mark.parametrize("records", [False, True])
-def test_prepare_derives_only_selector(script, monkeypatch, tmp_path, records):
+def test_prepare_derives_only_selector(script, monkeypatch, tmp_path, records, token):
     calls, switches = [], []
 
     @hides_environment
@@ -155,6 +159,11 @@ def test_prepare_derives_only_selector(script, monkeypatch, tmp_path, records):
         wrapper["require_review_record"] = True
         inputs["source_bundle_json"] = json.dumps(wrapper)
     monkeypatch.setenv("DISPATCH_JSON", json.dumps(inputs))
+    if token:
+        monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", token)
+    else:
+        if "AXIOM_ADMISSION_READ_TOKEN" in os.environ:
+            unset_variable(monkeypatch, "AXIOM_ADMISSION_READ_TOKEN")
     script.main()
     selector = json.loads((tmp_path / "selector.json").read_text())
     assert set(selector) == set(admission.PromotionSelector.__dataclass_fields__)
@@ -163,8 +172,14 @@ def test_prepare_derives_only_selector(script, monkeypatch, tmp_path, records):
     # The preflight is the one process of the job that may wait for the
     # reset. It reserves the reads the rest of a one-unit job takes: 25, and
     # 26 when the run reads its review records.
+    # It passes the step's read token as it is; with none, an empty value
+    # (an anonymous read, as before).
     assert switches == [
-        {"may_wait_for_reset": True, "reserve_reads": 26 if records else 25}
+        {
+            "may_wait_for_reset": True,
+            "reserve_reads": 26 if records else 25,
+            "read_token": token,
+        }
     ]
     assert (tmp_path / "output").read_text() == "enabled=true\n"
 
@@ -278,3 +293,68 @@ def test_publication_reader_refuses_an_unknown_admission_basis(
     with pytest.raises(ValueError, match="admission") as refusal:
         script.main()
     assert type(refusal.value).__name__ == "AdmissionError"
+
+
+def test_the_publication_recheck_never_reads_the_token(script, monkeypatch, tmp_path):
+    """verify-publication revalidates with the default anonymous reader, also
+    when the step variable is set in its environment."""
+    calls = []
+
+    @hides_environment
+    def revalidate(payload, **switch):
+        calls.append((payload, switch))
+
+    monkeypatch.setattr(
+        script,
+        "load",
+        lambda name: SimpleNamespace(revalidate_admission=revalidate),
+    )
+    attestation = tmp_path / "attestation.json"
+    attestation.write_text(json.dumps({"reviewed_pr_admission": {"k": 1}}))
+    monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", TOKEN)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["prepare", "verify-publication", "--attestation", str(attestation)],
+    )
+    script.main()
+    assert calls == [({"k": 1}, {})]
+
+
+def test_only_the_preflight_and_the_reader_steps_hold_the_read_token():
+    """The variable is set in exactly two steps, to the job's own token, both
+    before the supervisor is provisioned and before the signing key enters;
+    no job or workflow level sets it."""
+    root = Path(__file__).resolve().parents[1]
+    text = (root / ".github/workflows/targeted-signed-reencode.yml").read_text()
+    workflow = yaml.safe_load(text)
+    assert "AXIOM_ADMISSION_READ_TOKEN" not in json.dumps(workflow.get("env") or {})
+    holders = []
+    for job_name, job in workflow["jobs"].items():
+        assert "AXIOM_ADMISSION_READ_TOKEN" not in json.dumps(job.get("env") or {})
+        for index, step in enumerate(job.get("steps") or []):
+            # Any spelling, in any field (env, run, if, with).
+            if "axiom_admission_read_token" in json.dumps(step).lower():
+                holders.append((job_name, index, step))
+    assert [(job, step["name"]) for job, _index, step in holders] == [
+        ("encode", "Preflight live reviewed PR promotion"),
+        ("encode", "Read candidate review records"),
+    ]
+    for _job, _index, step in holders:
+        assert step["env"]["AXIOM_ADMISSION_READ_TOKEN"] == "${{ github.token }}"
+    steps = workflow["jobs"]["encode"]["steps"]
+    names = [step.get("name") for step in steps]
+    key_steps = [
+        index
+        for index, step in enumerate(steps)
+        if "AXIOM_ENCODE_APPLY_SIGNING_KEY" in json.dumps(step)
+    ]
+    provision = names.index("Provision protected signing supervisor")
+    recheck = names.index("Recheck live reviewed PR authorization before publication")
+    assert key_steps and provision < min(key_steps)
+    assert all(index < provision for _job, index, _step in holders)
+    for index in (provision, recheck):
+        assert "github.token" not in json.dumps(steps[index])
+    # The workflow token is read-only in the job that holds it.
+    assert workflow["permissions"] == {"actions": "read", "contents": "read"}
+    assert "permissions" not in workflow["jobs"]["encode"]
