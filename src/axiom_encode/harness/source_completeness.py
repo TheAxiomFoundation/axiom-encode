@@ -68,7 +68,9 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
-from axiom_encode.harness.cfr_designator_outline import cfr_designator_branches
+from axiom_encode.harness.cfr_paragraph_unit_branches import (
+    cfr_paragraph_unit_branch_text,
+)
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
@@ -11884,7 +11886,6 @@ def _deferred_coverage(
                     candidate,
                     source_text=source_text,
                     branches=branches,
-                    corpus_citation_path=corpus_citation_path,
                 )
                 for candidate in most_specific_cited_branches
             }
@@ -11958,7 +11959,6 @@ def _deferred_coverage(
                     cited_branch,
                     source_text=source_text,
                     branches=branches,
-                    corpus_citation_path=corpus_citation_path,
                 )
                 display_cited_branch = _deferred_branch_display_path(
                     cited_branch,
@@ -12261,21 +12261,49 @@ def _deferred_source_scope_text(
     """Return the text a deferral of ``path`` binds to.
 
     When the source reader holds no branch at ``path``, a CFR paragraph unit
-    reads it by the grammar of its paragraph designators
-    (`cfr_designator_outline`): the branch's own text, up to the next marker.
-    Any other unit, and any path that grammar does not read, binds to no text.
+    reads the branch's own text with the section slicer
+    (`_cfr_paragraph_unit_fallback_text`). Any other unit, and any path that
+    the fallback does not read, binds to no text.
     """
 
     if not path:
         return source_text
     candidates = [branch.text for branch in branches if branch.path == path]
     if not candidates and corpus_citation_path:
-        candidates = [
-            branch.text
-            for branch in cfr_designator_branches(source_text, corpus_citation_path)
-            if branch.path == path
-        ]
+        fallback = _cfr_paragraph_unit_fallback_text(
+            path,
+            source_text=source_text,
+            branches=branches,
+            corpus_citation_path=corpus_citation_path,
+        )
+        candidates = [fallback] if fallback else []
     return max(candidates, key=len, default="")
+
+
+def _cfr_paragraph_unit_fallback_text(
+    path: tuple[str, ...],
+    *,
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
+    corpus_citation_path: str,
+) -> str:
+    """Return the slicer's own text of ``path`` in a CFR paragraph unit, else ``""``.
+
+    Called only when the source reader holds no branch at ``path``. When the
+    two readers disagree on one marker (the source reader holds a branch that
+    starts where this text starts, under another path), or the text occurs
+    more than once in the source, the fallback reads nothing.
+    """
+
+    text = cfr_paragraph_unit_branch_text(source_text, corpus_citation_path, path)
+    if not text or source_text.count(text) != 1:
+        return ""
+    start = source_text.find(text)
+    for branch in branches:
+        held = source_text[branch.start : branch.end]
+        if branch.start + len(held) - len(held.lstrip()) == start:
+            return ""
+    return text
 
 
 _UNREAD_DEFERRAL_BRANCH_LIST_LIMIT = 12
@@ -12293,16 +12321,19 @@ def _unread_deferral_branch_note(
     A reason binds to the text of the named branch
     (``_deferred_source_scope_text``). When the reader found no branch at that
     path, that text is empty and a citation "required in `reason`" would mislead:
-    the note states the fact and lists the branches the reader did find. It
-    changes no verdict; it is appended only to a deferral that is already
-    refused.
+    the note states the fact and lists the branches the reader did find. A
+    path that the CFR paragraph-unit fallback reads
+    (`_cfr_paragraph_unit_fallback_text`) gets no note. It changes no
+    verdict; it is appended only to a deferral that is already refused.
     """
 
     if not path or any(branch.path == path for branch in branches):
         return ""
-    if any(
-        branch.path == path
-        for branch in cfr_designator_branches(source_text, corpus_citation_path)
+    if corpus_citation_path and _cfr_paragraph_unit_fallback_text(
+        path,
+        source_text=source_text,
+        branches=branches,
+        corpus_citation_path=corpus_citation_path,
     ):
         return ""
     # Document order, each path once.
