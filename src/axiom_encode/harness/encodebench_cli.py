@@ -384,7 +384,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
             run_date=starts[-1] if starts else date.today().isoformat(),
             run_id=f"stored-{args.encoder_version}",
             manifest_sha256=manifest_sha,
-            extra={"stored_selection": meta},
+            extra={"stored_selection": {**meta, "source_texts": texts is not None}},
         )
     if (
         row["origin"] == "run"

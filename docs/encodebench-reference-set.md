@@ -175,8 +175,8 @@ three modes, recorded per attempt (`queue_mode`):
 
 | Mode | When | Concurrency |
 |---|---|---:|
-| `idle` | no queue process | 1 to 4 |
-| `pause_window` | the queue folder holds a plain `PAUSE` and no signing supervisor (no queue encode) is alive | 1 to 4 |
+| `idle` | no queue process (chain driver, batch runner, local runner, signing supervisor) | 1 to 4 |
+| `pause_window` | the queue folder holds a plain `PAUSE` and only the chain driver is alive (the batch runner does not read `PAUSE`, so it must have exited) | 1 to 4 |
 | `share_login` | queue encodes run and `--share-login` is given | 1 to 2 |
 
 A change of mode that is not allowed stops new attempts; the same command

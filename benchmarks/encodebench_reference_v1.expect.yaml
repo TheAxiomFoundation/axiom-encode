@@ -199,8 +199,8 @@ units:
         - {id: earned_income_deduction, any_of: [0.2, 20]}
       conditions:
         - {id: shelter_share, any_of: [shelter]}
-        - {id: dependent_care_share, any_of: [dependent_care, care]}
-        - {id: child_support_share, any_of: [child_support, support]}
+        - {id: dependent_care_share, any_of: [dependent_care]}
+        - {id: child_support_share, any_of: [child_support]}
         - {id: even_share, any_of: [pro_rata, prorat, divid, evenly, even_share, "/\\s*\\w*(count|number|size|members)"]}
   - citation: us/regulation/7/273/5/b/8
     program: snap
@@ -489,7 +489,7 @@ units:
       computed: true
       conditions:
         - {id: first_day_of_following_month, any_of: [first_day, first_of, following_month, next_month, month_after]}
-        - {id: several_changes, any_of: [changes, multiple, several, more_than_one, each_change]}
+        - {id: several_changes, any_of: [multiple_changes, several, more_than_one, each_change]}
   - citation: us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17
     program: tanf
     source_group: state_manual

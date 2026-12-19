@@ -702,21 +702,18 @@ def test_runner_pause_window(runner, monkeypatch, tmp_path):
 
     args = argparse.Namespace(queue_dir=str(tmp_path), share_login=False, concurrency=3)
     (tmp_path / "PAUSE").write_text("PAUSE\n")
-    monkeypatch.setattr(runner, "queue_processes", lambda: ["runner_parallel.py --x"])
+    monkeypatch.setattr(runner, "queue_processes", lambda: ["./fallback_chain_v2.sh 9"])
     assert runner.queue_check(args)["queue_mode"] == "pause_window"
-    # A queue encode still running (its signing supervisor): no window yet.
+    # The batch runner does not read PAUSE: alive between encodes, no window.
     monkeypatch.setattr(
         runner,
         "queue_processes",
-        lambda: [
-            "runner_parallel.py --x",
-            "/opt/x/axiom-encode-signing-supervisor run",
-        ],
+        lambda: ["./fallback_chain_v2.sh 9", "python -I runner_parallel.py --x"],
     )
     with pytest.raises(SystemExit, match="PAUSE window"):
         runner.queue_check(args)
     (tmp_path / "PAUSE").write_text("PAUSE soon\n")
-    monkeypatch.setattr(runner, "queue_processes", lambda: ["runner_parallel.py --x"])
+    monkeypatch.setattr(runner, "queue_processes", lambda: ["./fallback_chain_v2.sh 9"])
     with pytest.raises(SystemExit, match="PAUSE window"):
         runner.queue_check(args)
 

@@ -1185,19 +1185,20 @@ def attempt_record(
                 code=code or None,
                 error=str(result.get("error") or "timeout"),
             )
+        elif isinstance(typed, dict) and typed.get("kind"):
+            # The typed non-computational outcome (never a pass), as the
+            # validator states it; the schema needs a non-zero code (the real
+            # code is in the attempt's timing.json).
+            exit_.update(
+                status="non_computational",
+                code=code if code else 1,
+                error=f"non_computational:{typed['kind']}",
+            )
         elif validation is None:
             exit_.update(
                 status="error",
                 code=code or None,
                 error=str(result.get("error") or "no artifact"),
-            )
-        elif isinstance(typed, dict) and typed.get("kind"):
-            # The typed non-computational outcome (never a pass), as the
-            # validator states it.
-            exit_.update(
-                status="non_computational",
-                code=code if code else 1,
-                error=f"non_computational:{typed['kind']}",
             )
         elif clean and code == 0 and deferred:
             exit_.update(status="deferred_only", code=0)
@@ -1205,7 +1206,9 @@ def attempt_record(
             # As the queue: exit 0 without the companion test file is not a
             # clean candidate.
             exit_.update(
-                status="error", code=None, error="exit 0 without a companion test file"
+                status="error",
+                code=None,
+                error="exit 0 without a companion test file (real exit code 0)",
             )
         elif clean and code == 0:
             exit_.update(status="ok", code=0)
@@ -1588,7 +1591,14 @@ def _paired(
     both_true = fixed = broken = both_false = 0
     for unit in row["per_unit"]:
         old = before.get(unit["citation"])
-        if old is None or old["correct"] is None or unit["correct"] is None:
+        if old is None:
+            continue
+        if key == "gate_pass":
+            # The gate result counts for every measured unit, an
+            # audit-unmeasured gate pass included.
+            if {old["status"], unit["status"]} & {"infra", "missing"}:
+                continue
+        elif old["correct"] is None or unit["correct"] is None:
             continue
         a, b = bool(old[key]), bool(unit[key])
         if a and b:

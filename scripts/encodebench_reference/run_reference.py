@@ -28,7 +28,7 @@ Rules:
   attempt with a rate or auth signal is moved to ``attempts-infra/`` and
   retried on resume, at most ``--max-infra-retries`` times per unit;
 * attempts start only in an idle queue or a held PAUSE window (a plain
-  ``PAUSE`` in the queue folder and no signing supervisor alive), concurrency
+  ``PAUSE`` in the queue folder and only the chain driver alive), concurrency
   up to 4; ``--share-login`` runs beside live queue encodes at concurrency 1
   or 2 and is not recommended (token-refresh risk; see the runbook). The
   first rate or auth signal stops new attempts.
@@ -63,6 +63,7 @@ MANIFEST = REPO / "benchmarks" / "encodebench_reference_v1.yaml"
 FREEZE_SCHEMA = "axiom-encode/encodebench-reference-freeze/v1"
 TIMING_SCHEMA = "axiom-encode/encodebench-reference-attempt/v1"
 QUEUE_PATTERNS = (
+    "fallback_chain",
     "runner_parallel.py",
     "local_encode_runner",
     "axiom-encode-signing-supervisor",
@@ -313,7 +314,9 @@ def queue_check(args: argparse.Namespace) -> dict:
     """Whether attempts may start now, and in which queue mode.
 
     ``idle``: no queue process. ``pause_window``: the queue folder holds a
-    plain PAUSE and no signing supervisor (so no queue encode) is alive.
+    plain PAUSE and only the chain driver is alive (no batch runner, local
+    runner or signing supervisor: the batch runner does not read PAUSE and
+    would start the next encode).
     ``share_login``: queue encodes run and ``--share-login`` was given
     (concurrency 1-2; see the runbook for the token-refresh risk). Anything
     else refuses.
@@ -323,7 +326,7 @@ def queue_check(args: argparse.Namespace) -> dict:
     if args.queue_dir:
         pause_file = Path(args.queue_dir) / "PAUSE"
         pause = pause_file.exists() and pause_file.read_text().strip() == "PAUSE"
-    encoding = [c for c in live if "axiom-encode-signing-supervisor" in c]
+    encoding = [c for c in live if "fallback_chain" not in c]
     if not live:
         mode, limit = "idle", 4
     elif pause and not encoding:
@@ -333,8 +336,8 @@ def queue_check(args: argparse.Namespace) -> dict:
     else:
         raise SystemExit(
             f"refusing: {len(live)} queue process(es) alive and no held PAUSE window "
-            "(a plain PAUSE and no signing supervisor); or pass --share-login to run "
-            "beside the queue at concurrency 1-2"
+            "(a plain PAUSE and only the chain driver alive); or pass --share-login "
+            "to run beside the queue at concurrency 1-2"
         )
     if args.concurrency < 1 or args.concurrency > limit:
         raise SystemExit(f"refusing: concurrency must be 1..{limit} here")
