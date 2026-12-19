@@ -30,6 +30,7 @@ from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA_V2,
     PLAN_SCHEMA_V3,
     RECEIPT_SCHEMA_V3,
+    RETIRED_LAYOUT_FINDINGS,
     RetiredSourceMetadataError,
     legacy_owner_manifest_issues,
 )
@@ -911,6 +912,168 @@ def test_a_plural_module_with_a_grounded_nonzero_number_is_refused_today(
     # The same module with the number absent from the text is refused too, by
     # the earlier numeric check: no plural module with a non-zero number
     # passes the signed path today.
+
+
+PLURAL_LAYOUT_FINDING = RETIRED_LAYOUT_FINDINGS[0]
+OWN_UNIT_RULES = """rules:
+  - name: example_rate
+    kind: parameter
+    dtype: Rate
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            source:
+              corpus_citation_path: us/statute/26/1
+              table:
+                header: Rate of the credit
+    versions:
+      - effective_from: '2025-01-01'
+        formula: '0.20'
+  - name: example_floor
+    kind: parameter
+    dtype: Money
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            source:
+              corpus_citation_path: us/statute/26/1
+    versions:
+      - effective_from: '2025-01-01'
+        formula: '35'
+"""
+
+
+def own_unit_checkout(tmp_path, monkeypatch, rules: str = OWN_UNIT_RULES):
+    return build_checkout(
+        tmp_path,
+        monkeypatch,
+        citation_block=(
+            "    corpus_citation_paths:\n      - us/statute/26/1\n"
+            "      - us/statute/26/2\n"
+        ),
+        rules=rules,
+        body="The rate of the credit is 0.20 of the base amount, at least $35.\n",
+    )
+
+
+def test_a_plural_module_whose_own_unit_states_the_number_migrates(
+    tmp_path, monkeypatch, capsys
+):
+    """Owner decision of 2026-12-17: the number is checked against the unit
+    that its own rule cites.
+
+    The atom of the rate has a table cell, so on the base bytes (no module
+    source text for a plural list) the validator reports 0.20. After the
+    migration the primary states it and the finding goes. The unit that the
+    atom at the number's own path cites is a listed unit and states 0.20, so
+    the command accepts that and prints it.
+    """
+
+    checkout = own_unit_checkout(tmp_path, monkeypatch)
+    report = migrate(checkout, capsys)
+    (module_changes,) = [
+        entry
+        for entry in report["validator_finding_changes"]
+        if entry["path"] == PRIMARY
+    ]
+    gone = [
+        (finding["message"], finding["reason"])
+        for finding in module_changes["removed_findings"]
+    ]
+    assert (
+        "Ungrounded generated numeric literal: 0.20 (0.2) does not appear "
+        "as a substantive numeric value in the source text.",
+        "own-unit-grounding",
+    ) in gone
+    assert (PLURAL_LAYOUT_FINDING, "retired-layout") in gone
+    assert {reason for _, reason in gone} == {"own-unit-grounding", "retired-layout"}
+    assert guard(checkout, changed(report)) == []
+
+
+def test_the_ci_stage_reads_listed_units_only_for_a_module_that_the_migration_wrote(
+    tmp_path, monkeypatch, capsys
+):
+    """``validate``, the encoder CI gate and the waiver audit share this stage.
+
+    The rule has one entry: ``plural_history_unit_paths``. For the module
+    before the migration, and for the importer, it gives no unit, and the
+    stage's findings are the ones of a validator with the rule taken out.
+    """
+
+    from axiom_encode.harness import validator_pipeline
+
+    checkout = own_unit_checkout(tmp_path, monkeypatch)
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+
+    def stage(relative: str):
+        return cli.static_ci_findings(
+            checkout.repo / relative,
+            policy_repo_path=checkout.repo / "us",
+            local_corpus_release=release,
+        )
+
+    real = validator_pipeline.plural_history_unit_paths
+    answers = []
+
+    def spy(payload):
+        answers.append(real(payload))
+        return answers[-1]
+
+    monkeypatch.setattr(validator_pipeline, "plural_history_unit_paths", spy)
+    with_rule = {path: stage(path) for path in (PRIMARY, IMPORTER)}
+    assert answers and set(answers) == {frozenset()}
+    monkeypatch.setattr(
+        validator_pipeline, "plural_history_unit_paths", lambda _: frozenset()
+    )
+    assert {path: stage(path) for path in (PRIMARY, IMPORTER)} == with_rule
+    # The module that the migration writes is the one that the rule reads.
+    monkeypatch.setattr(validator_pipeline, "plural_history_unit_paths", spy)
+    migrate(checkout, capsys)
+    answers.clear()
+    stage(PRIMARY)
+    assert set(answers) == {frozenset({"us/statute/26/1", "us/statute/26/2"})}
+    answers.clear()
+    stage(IMPORTER)
+    # (The importer has no number, so the check does not ask at all.)
+    assert set(answers) <= {frozenset()}
+    # No other code of the validator asks for the listed units.
+    source = Path(validator_pipeline.__file__).read_text()
+    assert source.count("plural_history_unit_paths(") == 3
+    assert source.count("listed_unit_paths=listed_unit_paths") == 2
+    for module in ("evals.py", "../cli.py", "../validation_waivers.py"):
+        other = Path(validator_pipeline.__file__).parent / module
+        assert "plural_history_unit_paths" not in other.read_text()
+
+
+def test_the_same_module_is_refused_when_no_atom_is_at_the_path_of_the_number(
+    tmp_path, monkeypatch
+):
+    """The atom names another path of the rule: it is not the number's atom."""
+
+    rules = OWN_UNIT_RULES.replace(
+        "          - path: versions[0].formula\n            source:\n"
+        "              corpus_citation_path: us/statute/26/1\n"
+        "              table:",
+        "          - path: versions[0].effective_from\n            source:\n"
+        "              corpus_citation_path: us/statute/26/1\n"
+        "              table:",
+    )
+    assert rules != OWN_UNIT_RULES
+    checkout = own_unit_checkout(tmp_path, monkeypatch, rules)
+    before = repository_bytes(checkout.repo)
+    checkout.args.dry_run = False
+    with pytest.raises(SystemExit) as refusal:
+        cli.cmd_migrate_retired_source_metadata(checkout.args)
+    assert (
+        "0 gained, 1 gone that the retired layout does not explain "
+        "(checks: untyped; first: Ungrounded generated numeric literal: 0.20 (0.2)"
+        in str(refusal.value)
+    )
+    assert repository_bytes(checkout.repo) == before
 
 
 def test_a_plural_module_with_an_ungrounded_nonzero_number_is_refused(

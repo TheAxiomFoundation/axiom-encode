@@ -1574,9 +1574,9 @@ def _spy_on_the_comparison(monkeypatch):
     seen = {}
     real = cli.require_retired_source_metadata_no_new_finding
 
-    def spy(migration, *, findings):
+    def spy(migration, *, findings, source_text):
         try:
-            seen["report"] = real(migration, findings=findings)
+            seen["report"] = real(migration, findings=findings, source_text=source_text)
         except RetiredSourceMetadataError as exc:
             seen["refusal"] = str(exc)
             raise

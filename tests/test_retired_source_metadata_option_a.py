@@ -977,11 +977,28 @@ def _grounding(rules: str, texts=UNIT_TEXT):
     )
 
 
-def test_a_table_atom_on_a_second_unit_loses_its_grounding_and_is_refused():
-    """The real shape of the FY 2026 income eligibility standards module."""
+def test_a_table_atom_on_a_second_unit_is_grounded_by_the_unit_it_cites():
+    """The real shape of the FY 2026 income eligibility standards module.
 
+    Owner decision of 2026-12-17: the number is checked against the unit that
+    its own rule cites. Before that decision this module was refused.
+    """
+
+    _grounding(TABLE_ON_SECOND_UNIT)
+
+
+def test_a_table_atom_that_cites_the_first_unit_for_the_second_is_refused():
+    """The table is on the second unit; its rule cites the first one."""
+
+    rules = TABLE_ON_SECOND_UNIT.replace(
+        f"              corpus_citation_path: {SECOND}\n"
+        "              value_key: second_table\n",
+        f"              corpus_citation_path: {FIRST}\n"
+        "              value_key: second_table\n",
+    )
+    assert rules != TABLE_ON_SECOND_UNIT
     with pytest.raises(RetiredSourceMetadataError) as refusal:
-        _grounding(TABLE_ON_SECOND_UNIT)
+        _grounding(rules)
     message = str(refusal.value)
     assert PRIMARY in message and "2 numeric finding(s) appear" in message
     assert "2152" in message and "needs a reviewed decision" in message
