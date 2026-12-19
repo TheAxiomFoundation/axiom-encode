@@ -15,22 +15,24 @@ records. P selects W when at least one holds:
 2. P creates a directory that is in ``probed(W)`` (for example an added
    ``7/2024/e.yaml`` creates ``7/2024``);
 3. the directory whose entries P changes, the deepest ancestor of P that
-   existed at the base, is in ``listed(W)``.
+   is a directory of the protected base tree, is in ``listed(W)``.
 
 The place and rule-name rules of the scope still select independently; the
 union is selected. Everything fails closed: a trace of another verifier
-commit or another tree, a trace that counted an existence test it did not
-hook, an added path in the parent process's shared record, or an added path
-whose base directories cannot be established forces the full audit. A waiver
-with no record in the trace is selected.
+commit or another tree, a verifier commit that is not the commit of the
+running code, a trace that counted an existence test it did not hook, an
+added path in the parent process's shared record, or an added path whose
+base directories cannot be established forces the full audit. A waiver with
+no record in the trace is selected.
 """
 
 from __future__ import annotations
 
-import os
+import importlib.metadata
+import json
 import re
-import stat
-from collections.abc import Iterable, Mapping
+import subprocess
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -201,42 +203,20 @@ def load_existence_trace(
     )
 
 
-def _existed_at_base(root: Path, directory: str, added: frozenset[str]) -> bool:
-    """Return whether a directory of the head tree existed at the base.
+def added_path(base_is_directory: Callable[[str], bool], path: str) -> AddedPath:
+    """Return the directories an added path creates, and the one it changes.
 
-    No changed path is deleted (the scope forces the full audit for one), so
-    a directory existed at the base exactly when it holds a file that the
-    change did not add.
+    ``base_is_directory`` answers from the protected base tree, never from
+    the audited working tree, where an untracked file could stand in for a
+    directory that the base does not have.
     """
 
-    def refuse(error: OSError) -> None:
-        raise error
-
-    for current, directories, files in os.walk(
-        root / directory, onerror=refuse, followlinks=False
-    ):
-        directories.sort()
-        for name in sorted(files):
-            candidate = Path(current) / name
-            relative = candidate.relative_to(root).as_posix()
-            mode = os.lstat(candidate).st_mode
-            if not stat.S_ISREG(mode):
-                raise ValueError(f"not a regular file: {relative}")
-            if relative not in added:
-                return True
-    return False
-
-
-def added_path(root: Path, path: str, added: Iterable[str]) -> AddedPath:
-    """Return the directories an added path creates, and the one it changes."""
-
-    added_paths = frozenset(added)
     parts = PurePosixPath(path).parts
     created: list[str] = []
     anchor = ""
     for depth in range(len(parts) - 1, 0, -1):
         directory = "/".join(parts[:depth])
-        if _existed_at_base(root, directory, added_paths):
+        if base_is_directory(directory):
             anchor = directory
             break
         created.append(directory)
@@ -246,6 +226,59 @@ def added_path(root: Path, path: str, added: Iterable[str]) -> AddedPath:
         created=frozenset(directory.casefold() for directory in created),
         anchor=anchor.casefold(),
     )
+
+
+def running_verifier_commit() -> str | None:
+    """Return the commit of the axiom-encode code that is running, or None.
+
+    An install from a VCS URL records the commit in ``direct_url.json``; the
+    record counts only when the distribution's files are the imported ones.
+    A source checkout (an editable install) answers with its Git ``HEAD``,
+    and only when no tracked file differs from it. Anything else is unknown.
+    """
+
+    package = Path(__file__).resolve().parent
+    try:
+        distribution = importlib.metadata.distribution("axiom-encode")
+        located = Path(distribution.locate_file("axiom_encode/__init__.py"))
+        if located.resolve().parent == package:
+            payload = json.loads(distribution.read_text("direct_url.json") or "null")
+            vcs = payload.get("vcs_info") if isinstance(payload, dict) else None
+            commit = vcs.get("commit_id") if isinstance(vcs, dict) else None
+            return (
+                commit
+                if isinstance(commit, str) and _COMMIT_RE.fullmatch(commit)
+                else None
+            )
+    except (importlib.metadata.PackageNotFoundError, OSError, TypeError, ValueError):
+        pass
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(package), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        ).stdout.strip()
+        changes = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(package),
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if changes or not _COMMIT_RE.fullmatch(head):
+        return None
+    return head
 
 
 def existence_reasons(probes: WaiverProbes, added: AddedPath) -> list[str]:

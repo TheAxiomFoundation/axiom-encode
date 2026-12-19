@@ -649,11 +649,43 @@ def protected_base_tree_reader(
                 )
         return current.read_bytes()
 
+    def is_directory(relative: str) -> bool:
+        """Whether the base has a directory with exactly this spelling."""
+
+        parts = PurePosixPath(relative).parts
+        if (
+            not parts
+            or PurePosixPath(relative).as_posix() != relative
+            or PurePosixPath(relative).is_absolute()
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"protected base path is not canonical: {relative}")
+        current = tree
+        for part in parts:
+            if current not in names:
+                try:
+                    names[current] = frozenset(os.listdir(current))
+                except (FileNotFoundError, NotADirectoryError):
+                    return False
+            if part not in names[current]:
+                return False
+            current = current / part
+            try:
+                mode = os.lstat(current).st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                return False
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"protected base path is a symbolic link: {relative}")
+            if not stat.S_ISDIR(mode):
+                return False
+        return True
+
     if read(waiver_path) != ledger:
         raise ValueError(
             "protected base tree does not hold the protected base ledger: "
             f"{waiver_path}"
         )
+    read.is_directory = is_directory  # type: ignore[attr-defined]
     return read
 
 
@@ -1776,13 +1808,19 @@ def select_validation_waiver_scope(
     added: dict[str, AddedPath] = {}
     if trace is not None:
         assert base_content is not None
+        base_is_directory = getattr(base_content, "is_directory", None)
+        if not callable(base_is_directory):
+            return full(
+                "an existence trace needs a protected base tree that can say "
+                "which directories the base has"
+            )
         # Every added path is checked, of any kind: the trace rule only adds.
         added_names = frozenset(
             changed for changed in changed_kinds if base_content(changed) is None
         )
         for changed in sorted(added_names):
             try:
-                added[changed] = added_path(root, changed, added_names)
+                added[changed] = added_path(base_is_directory, changed)
             except (OSError, ValueError) as exc:
                 return full(
                     f"could not establish which directories added path "

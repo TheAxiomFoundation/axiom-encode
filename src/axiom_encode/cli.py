@@ -706,7 +706,10 @@ from .toolchain import (
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
-from .validation_waiver_existence_trace import build_existence_trace
+from .validation_waiver_existence_trace import (
+    build_existence_trace,
+    running_verifier_commit,
+)
 from .validation_waiver_scope import (
     WaiverAuditScope,
     git_tree_id,
@@ -6336,9 +6339,16 @@ def _existence_trace_selection_arguments(args: argparse.Namespace) -> dict[str, 
     except (OSError, ValueError) as exc:
         trace = {"unreadable": str(exc)}
     base_tree_id = getattr(args, "protected_base_tree_id", None)
+    # The trace binds to the code that runs, not to what the caller says.
+    # An unknown or different running commit gives the selector no commit,
+    # and the selection falls back to the full audit.
+    claimed = getattr(args, "verifier_commit", None)
+    running = running_verifier_commit()
     return {
         "existence_trace": trace,
-        "verifier_commit": getattr(args, "verifier_commit", None),
+        "verifier_commit": claimed
+        if running is not None and claimed == running
+        else None,
         "base_tree_id": base_tree_id if isinstance(base_tree_id, str) else None,
     }
 
@@ -6356,6 +6366,12 @@ def _check_existence_trace_output(args: argparse.Namespace, root: Path) -> None:
         raise ValueError(
             "--write-existence-trace requires --verifier-commit, the resolved "
             "encoder commit (40 or 64 hexadecimal digits)"
+        )
+    running = running_verifier_commit()
+    if running != commit:
+        raise ValueError(
+            f"--verifier-commit {commit} is not the commit of the running "
+            f"encoder ({running or 'unknown: not a VCS install or a clean checkout'})"
         )
     issue = shadow_output_path_issue(
         Path(output),
