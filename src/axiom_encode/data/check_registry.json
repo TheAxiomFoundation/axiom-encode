@@ -1912,14 +1912,14 @@
     {
       "category": "migrate:waiver-transition",
       "cause": "encoder_output",
-      "fix": "Name the importer in the plan with retire or reduce when its outcome only loses findings. When its findings change text or it gains a finding, take the cause out of the plan or land the change that removes it first; the plan cannot carry that importer.",
+      "fix": "Name the importer in the plan with retire or reduce when its outcome only loses findings. When its findings change text or it gains a finding, take the cause out of the plan, land the change that removes it first, or have the owner stage the observed outcome as a pending record in a waiver-only change; the plan then consumes it.",
       "gate": "manifest",
       "id": "migrate:waiver-transition/importer-outcome",
-      "requires": "On the installed tree, every waived module that the migration does not change and that reaches a changed file through its imports either fails with exactly the fingerprint of its record in the computed ledger, or passes and has no record there. The plan may change such a record only by retire or by reduce to a sub-multiset of the waived findings.",
+      "requires": "On the installed tree, every waived module that the migration does not change and that reaches a changed file through its imports either fails with exactly the fingerprint of its record in the computed ledger, or passes and has no record there. The plan may change such a record only by retire, by reduce to a sub-multiset of the waived findings, or by consume of the exact pending record on the protected base.",
       "severity": "important",
       "site": "axiom_encode/cli.py:_retired_source_metadata_waiver_measurement_issues",
       "title": "A waived importer of a migrated file keeps, reduces or ends its waiver",
-      "why": "A migrated import can change what an unchanged importer reports. A finding with another text, or a finding that the load failure hid, is a failure that the waiver's owner did not approve; a transition may never add or widen a waiver."
+      "why": "A migrated import can change what an unchanged importer reports. A finding with another text, or a finding that the load failure hid, is a failure that the waiver's owner did not approve; a transition may never add or widen a waiver unless the owner staged that exact outcome as a pending record on the protected base."
     },
     {
       "category": "migrate:waiver-transition",
