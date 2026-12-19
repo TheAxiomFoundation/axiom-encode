@@ -1,3 +1,7 @@
+## 0.2.2469
+
+- Ask for a Count input, not a fact predicate, for a positive count threshold (#2669)
+
 ## 0.2.2468
 
 - Add programs assemble --check: the fail-closed regeneration check (#2686)
