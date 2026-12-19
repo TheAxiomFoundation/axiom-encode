@@ -5,6 +5,7 @@ real owner manifests on rulespec-us main (named in each fixture), not their
 bytes.
 """
 
+import ast
 import base64
 import copy
 import hashlib
@@ -474,6 +475,20 @@ def test_nothing_imports_the_module():
             lane = inspect.getsource(rc._lane)
             assert lane.split("\n", 1)[1].lstrip().startswith("_require_enabled()")
             text = text.replace(lane, "")
+        elif path in (
+            root / "src" / "axiom_encode" / "runtime_attestation.py",
+            root / "scripts" / "provision_verification_supervisor.py",
+        ):
+            # Shape-only readers and writers of the attestation key
+            # ``reviewed_replacement_admission`` (replacement lane slice 5):
+            # they name the key, and never import or load this module.
+            assert _admission_import_sites(text) == [], path
+            continue
+        elif path == root / "src" / "axiom_encode" / "reviewed_replacement_run.py":
+            # The slice 5 run binding imports this module only behind both
+            # switches (see ``_gated_run_binding_problems``).
+            assert _gated_run_binding_problems(text) == [], path
+            continue
         elif path.name == "reviewed_replacement_receipt.py":
             assert "import" not in "".join(
                 line
@@ -482,6 +497,208 @@ def test_nothing_imports_the_module():
             ), path
             continue
         assert "reviewed_replacement_admission" not in text, path
+
+
+_ADMISSION = "reviewed_replacement_admission"
+
+
+def _names_admission_module(value: str) -> bool:
+    parts = value.replace("/", ".").removesuffix(".py").split(".")
+    return _ADMISSION in parts
+
+
+def _admission_import_sites(text: str) -> list[int]:
+    """Lines that import or load this module, or reach it as an attribute.
+
+    An import or ``from`` import of it, any call given a string that names
+    it as a module (``importlib.import_module``, ``__import__``, a file
+    loader), and an attribute access ``.reviewed_replacement_admission``.
+    A key string in a subscript, a constant or a docstring is not a site.
+    """
+    sites = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            if any(_names_admission_module(alias.name) for alias in node.names):
+                sites.append(node.lineno)
+        elif isinstance(node, ast.ImportFrom):
+            if _names_admission_module(node.module or "") or any(
+                alias.name == _ADMISSION for alias in node.names
+            ):
+                sites.append(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr == _ADMISSION:
+            sites.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if any(
+                isinstance(part, ast.Constant)
+                and isinstance(part.value, str)
+                and _names_admission_module(part.value)
+                for argument in arguments
+                for part in ast.walk(argument)
+            ):
+                sites.append(node.lineno)
+    return sites
+
+
+def _gated_run_binding_problems(text: str) -> list[str]:
+    """Where the run binding could import this module with a switch off.
+
+    Its imports sit only in ``enabled`` (after the receipt switch has
+    returned False), ``RunSelector.replacement_selector`` (a selector exists
+    only after ``__post_init__`` called ``_require_enabled()``) and
+    ``_verify_replacement_run_once`` (called only by
+    ``verify_replacement_run``, which starts with ``_require_enabled()``).
+    """
+    tree = ast.parse(text)
+    functions = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef):
+                    functions[f"{node.name}.{item.name}"] = item
+        elif isinstance(node, ast.FunctionDef) and node in tree.body:
+            functions[node.name] = node
+    allowed = {
+        "enabled",
+        "RunSelector.replacement_selector",
+        "_verify_replacement_run_once",
+    }
+    problems = []
+    inside = set()
+    for name, function in functions.items():
+        lines = _admission_import_sites(ast.unparse(function))
+        if lines:
+            inside.add(name)
+    every = _admission_import_sites(text)
+    covered = {
+        site
+        for name in inside
+        for site in range(functions[name].lineno, functions[name].end_lineno + 1)
+    }
+    if any(site not in covered for site in every):
+        problems.append("an import outside a function")
+    if not inside <= allowed:
+        problems.append(f"imports in {sorted(inside - allowed)}")
+
+    def body(name):
+        statements = functions[name].body if name in functions else []
+        if (
+            statements
+            and isinstance(statements[0], ast.Expr)
+            and isinstance(statements[0].value, ast.Constant)
+        ):
+            statements = statements[1:]
+        return statements
+
+    def starts_with_require(name):
+        statements = body(name)
+        return bool(statements) and ast.unparse(statements[0]) == "_require_enabled()"
+
+    if "enabled" in inside:
+        statements = body("enabled")
+        refusal = next(
+            (
+                index
+                for index, statement in enumerate(statements)
+                if isinstance(statement, ast.If)
+                and "receipt.enabled()" in ast.unparse(statement.test)
+                and ast.unparse(statement.body[0]) == "return False"
+            ),
+            None,
+        )
+        first_import = next(
+            (
+                index
+                for index, statement in enumerate(statements)
+                if _admission_import_sites(ast.unparse(statement))
+            ),
+            None,
+        )
+        if refusal is None or first_import is None or first_import < refusal:
+            problems.append("enabled imports before the receipt switch refuses")
+    if not starts_with_require("RunSelector.__post_init__"):
+        problems.append("a selector can exist with a switch off")
+    if not starts_with_require("verify_replacement_run"):
+        problems.append("verify_replacement_run does not refuse first")
+    callers = {
+        name
+        for name, function in functions.items()
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_verify_replacement_run_once"
+    }
+    if callers - {"verify_replacement_run"}:
+        problems.append(f"_verify_replacement_run_once called by {sorted(callers)}")
+    return problems
+
+
+def _source(relative: str) -> str:
+    return (Path(rra.__file__).resolve().parents[2] / relative).read_text()
+
+
+def test_the_shape_only_readers_import_nothing_of_the_module():
+    for relative in (
+        "src/axiom_encode/runtime_attestation.py",
+        "scripts/provision_verification_supervisor.py",
+    ):
+        text = _source(relative)
+        assert _ADMISSION in text, relative
+        assert _admission_import_sites(text) == [], relative
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from axiom_encode import reviewed_replacement_admission",
+        "from . import reviewed_replacement_admission as admission",
+        "from .reviewed_replacement_admission import verify_replacement_candidate",
+        "import axiom_encode.reviewed_replacement_admission",
+        "importlib.import_module('axiom_encode.reviewed_replacement_admission')",
+        "__import__('axiom_encode.reviewed_replacement_admission')",
+        "spec_from_file_location('x', 'src/axiom_encode/reviewed_replacement_admission.py')",
+        "axiom_encode.reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED",
+    ],
+)
+def test_a_real_import_in_a_shape_only_reader_fails_the_guard(line):
+    text = _source("src/axiom_encode/runtime_attestation.py")
+    assert _admission_import_sites(text + "\n\ndef _bad():\n    " + line + "\n")
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        # An import at module level.
+        (
+            "from .reviewed_pr_admission import (",
+            "from . import reviewed_replacement_admission as eager\n"
+            "from .reviewed_pr_admission import (",
+        ),
+        # enabled() imports before the receipt switch refuses.
+        (
+            "    if receipt.enabled() is not True:\n        return False\n"
+            "    from . import reviewed_replacement_admission as admission\n",
+            "    from . import reviewed_replacement_admission as admission\n"
+            "    if receipt.enabled() is not True:\n        return False\n",
+        ),
+        # A selector without the switch check.
+        (
+            "        _require_enabled()\n        # The candidate fields",
+            "        # The candidate fields",
+        ),
+        # The binding pass reachable without verify_replacement_run's refusal.
+        (
+            "def admission_problems(admission: object) -> list[str]:\n",
+            "def admission_problems(admission: object) -> list[str]:\n"
+            "    _verify_replacement_run_once(None, None, reread_stale_run=False)\n",
+        ),
+    ],
+)
+def test_an_ungated_import_in_the_run_binding_fails_the_guard(old, new):
+    text = _source("src/axiom_encode/reviewed_replacement_run.py")
+    assert _gated_run_binding_problems(text) == []
+    assert text.count(old) == 1
+    assert _gated_run_binding_problems(text.replace(old, new))
 
 
 def test_the_document_states_the_switch():
