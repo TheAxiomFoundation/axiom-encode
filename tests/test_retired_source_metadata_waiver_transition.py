@@ -1879,6 +1879,61 @@ def test_an_importer_consume_binds_its_exact_outcomes(
     refused(checkout, match)
 
 
+def test_a_changed_file_consume_still_binds_no_outcomes(tmp_path, monkeypatch):
+    """The outcome-bound consume form is for importers only."""
+
+    entries = default_entries()
+    entries[PRIMARY] = record("active", BASE_FP) + record("pending", POST_FP)
+    checkout = waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        entries=entries,
+        operations=[
+            plain_operation(IMPORTER, "retire", IMPORTER_FP),
+            reduce_operation(operation="consume"),
+        ],
+        measurements={PRIMARY: POST_FP, IMPORTER: None},
+    )
+    refused(checkout, "only reduce and an importer consume bind outcomes")
+
+
+def test_a_matching_pending_record_is_never_consumed_implicitly(tmp_path, monkeypatch):
+    """An importer that the plan does not name keeps its active record."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=None,
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    refused(checkout, "a waived importer.*differs from the computed ledger")
+
+
+def test_a_head_ledger_that_keeps_the_consumed_pending_record_is_refused(
+    tmp_path, monkeypatch, capsys
+):
+    """The replays admit only the ledger that the bound operations compute."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    report = migrate(checkout, capsys)
+    ledger = checkout.repo / LEDGER
+    computed = ledger.read_text()
+    block = record("active", HIDDEN_FP)
+    assert block in computed
+    ledger.write_text(computed.replace(block, block + record("pending", HIDDEN_FP), 1))
+    found = guard(checkout, changed(report))
+    assert any(LEDGER in str(issue) for issue in found), found
+    issues = audit(checkout, tmp_path, changed(report))
+    assert any("ledger" in str(issue) for issue in issues or []), issues
+
+
 def test_an_importer_without_a_pending_record_that_gains_a_finding_still_refuses(
     tmp_path, monkeypatch
 ):
@@ -2382,6 +2437,41 @@ def test_an_importer_reduce_with_a_crashed_validator_is_refused(
     )
     assert len(found) == 1 and READER in found[0] and "`ci` crashed" in found[0]
     assert typed(found, transition_rules.IMPORTER_OUTCOME_CHECK)
+
+
+def test_an_importer_consume_with_a_crashed_validator_is_refused(
+    tmp_path, monkeypatch, capsys
+):
+    """A crash text is no measured finding, even when the owner staged it."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    migration, _ = cli._retired_source_metadata_replay(
+        checkout.repo, Path(report["receipt_path"])
+    )
+    monkeypatch.setattr(
+        cli,
+        "_fingerprint_validation_waiver_modules",
+        measured(
+            {PRIMARY: POST_FP, IMPORTER: None, READER: HIDDEN_FP},
+            crashed={READER: ["ci"]},
+        ),
+    )
+    found = cli._retired_source_metadata_waiver_measurement_issues(
+        checkout.repo,
+        migration,
+        corpus_path=checkout.args.corpus_path,
+        axiom_rules_path=checkout.args.axiom_rules_path,
+    )
+    assert len(found) == 1 and READER in found[0] and "`ci` crashed" in found[0]
+    assert "importer consume is refused" in found[0]
 
 
 def _amendment_timing_outcome(issues: list[str]) -> dict:

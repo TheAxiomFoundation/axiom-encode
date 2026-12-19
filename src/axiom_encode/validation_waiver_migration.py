@@ -469,9 +469,11 @@ def finding_difference(
 
     Findings are counted with multiplicity, validator by validator, and the
     companion failures as the validator ``companion``. A validator error that
-    is not one of its listed findings counts as a finding, as in
-    :func:`removed_findings`. Both outcomes must have a shape that the
-    producer can emit.
+    is not one of its listed findings counts as a finding on either side. On
+    the post side that is an added finding here, where
+    :func:`removed_findings` refuses it: a reduce may add nothing, and an
+    importer consume binds the owner's exact outcome, error included. Both
+    outcomes must have a shape that the producer can emit.
     """
 
     for label, outcome in (("base", base_outcome), ("post", post_outcome)):
@@ -1064,6 +1066,26 @@ def _measured_outcomes(
     return dict(base_outcome), dict(post_outcome)
 
 
+def _importer_consume_outcomes(
+    path: str,
+    base_results: Mapping[str, Mapping[str, object]],
+    post: Mapping[str, object],
+    base_fingerprint: str,
+) -> tuple[dict[str, object], dict[str, object], tuple[Mapping[str, str], ...]] | None:
+    """The bound outcomes and removals of an importer consume, or ``None``.
+
+    ``None`` when the importer adds no finding: that outcome is a reduce.
+    """
+
+    base_outcome, post_outcome = _measured_outcomes(
+        path, base_results, post, base_fingerprint
+    )
+    added, removed = finding_difference(base_outcome, post_outcome, path=path)
+    if not added:
+        return None
+    return base_outcome, post_outcome, removed
+
+
 def build_waiver_transition(
     base_ledger_raw: bytes,
     *,
@@ -1134,17 +1156,16 @@ def build_waiver_transition(
             path in importer_paths
             and entry.pending is not None
             and post.get("fingerprint") == entry.pending.fingerprint
-            and finding_difference(
-                *_measured_outcomes(path, base_results, post, base_fingerprint),
-                path=path,
-            )[0]
+            and (
+                consumed := _importer_consume_outcomes(
+                    path, base_results, post, base_fingerprint
+                )
+            )
+            is not None
         ):
             # An importer consumes the owner's pending record only for findings
             # that it adds; an outcome that only loses findings is a reduce.
-            base_outcome, post_outcome = _measured_outcomes(
-                path, base_results, post, base_fingerprint
-            )
-            _, removed = finding_difference(base_outcome, post_outcome, path=path)
+            base_outcome, post_outcome, removed = consumed
             record.update(
                 operation=OPERATION_CONSUME,
                 post_fingerprint=post["fingerprint"],

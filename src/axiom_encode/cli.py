@@ -27897,10 +27897,16 @@ def _retired_source_metadata_waiver_measurement_issues(
         report_crashed_validators=True,
     )
     transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    # A ``reduce`` and an importer ``consume`` both bind measured findings and
+    # a ``removed_findings`` claim, so a crashed validator refuses either.
     reduced = {
         operation.path
         for operation in (transition.operations if transition is not None else ())
         if operation.operation == _waiver_migration.OPERATION_REDUCE
+        or (
+            operation.operation == _waiver_migration.OPERATION_CONSUME
+            and operation.path in transition.importers
+        )
     }
     issues: list[str] = []
     by_path = {str(result["path"]): result for result in results}
@@ -27931,14 +27937,15 @@ def _retired_source_metadata_waiver_measurement_issues(
             if not isinstance(crashed, list):
                 refuse(
                     f"{path}{subject}: the measurement does not report crashed "
-                    "validators, so a reduce cannot be proven"
+                    "validators, so a reduce or an importer consume cannot be "
+                    "proven"
                 )
             elif crashed:
                 refuse(
                     f"{path}{subject}: validator(s) "
                     f"{', '.join(f'`{name}`' for name in crashed)} crashed after "
                     "the migration; a crashed validator is not a measured "
-                    "subset, so the reduce is refused"
+                    "subset, so the reduce or importer consume is refused"
                 )
         entry = waivers.entries.get(path)
         active = entry.active if entry is not None else None
