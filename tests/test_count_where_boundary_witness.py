@@ -526,3 +526,124 @@ def test_count_number_stated_twice_in_the_branch_stays_refused():
     )
     checks = _veteran_checks(sentence, "person_service_years >= 2")
     assert BOUNDARY in checks
+
+
+def _asserting(case, output):
+    copy = dict(case)
+    copy["output"] = {f"{PREFIX}#{HOUSEHOLD_RULE}": output}
+    return copy
+
+
+@pytest.mark.parametrize(
+    ("label", "content", "cases"),
+    [
+        # The output never depends on the count; the two cases only spell
+        # "false" two ways.
+        (
+            "mixed_output_spellings",
+            _module(f"count_where({R}, {PERSON_RULE}) >= 1 and household_flag"),
+            PERSON_CASES
+            + [
+                _asserting(
+                    _household("none", [_member(59)], False, household_flag=False),
+                    "not_holds",
+                ),
+                _asserting(
+                    _household("one", [_member(60)], False, household_flag=False),
+                    False,
+                ),
+            ],
+        ),
+        # A local helper reads a name that no case gives (the engine may
+        # derive it from the member list).
+        (
+            "helper_reads_an_unpinned_name",
+            _module(f"count_where({R}, {PERSON_RULE}) >= 1 and household_is_large")
+            + _derived("household_is_large", "Household", "household_size >= 2"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(30)], False),
+                _household("one", [_member(60), _member(30)], True),
+            ],
+        ),
+        # Another term compares with the same number as the count.
+        (
+            "other_term_uses_the_source_number",
+            _module(f"count_where({R}, {PERSON_RULE}) >= 1 and household_size >= 1"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59)], False, household_size=2),
+                _household("one", [_member(60)], True, household_size=2),
+            ],
+        ),
+        # Inverted shapes that keep the source operator inside.
+        (
+            "comparison_compared_with_false",
+            _module(f"(count_where({R}, {PERSON_RULE}) >= 1) == False"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59)], True),
+                _household("one", [_member(60)], False),
+            ],
+        ),
+        (
+            "comparison_inside_a_conditional",
+            _module(f"False if count_where({R}, {PERSON_RULE}) >= 1 else True"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59)], True),
+                _household("one", [_member(60)], False),
+            ],
+        ),
+        # Right shape, but the rule is False inside the source interval.
+        (
+            "inside_case_asserts_false",
+            _module(),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59)], True),
+                _household("one", [_member(60)], False),
+            ],
+        ),
+        # Amount outputs are not truth values.
+        (
+            "amount_output",
+            _module(),
+            PERSON_CASES
+            + [
+                _asserting(_household("none", [_member(59)], False), 0),
+                _asserting(_household("one", [_member(60)], False), 100),
+            ],
+        ),
+        # A version that starts mid-month is not in effect at the month start.
+        (
+            "version_starts_after_the_period_start",
+            _module().replace(
+                "effective_from: '2026-08-01'", "effective_from: '2026-08-15'"
+            ),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+        (
+            "version_ended_before_the_period",
+            _module().replace(
+                "      - effective_from: '2026-08-01'\n",
+                "      - effective_from: '2026-08-01'\n        effective_to: '2026-07-31'\n",
+            ),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+    ],
+)
+def test_count_where_round_two_repros_stay_refused(label, content, cases):
+    checks = _checks(content, cases)
+    assert checks & {BOUNDARY, PAIR}, label
+
+
+def test_count_where_and_term_constant_across_the_pair_is_witnessed():
+    content = _module(
+        f"count_where({R}, {PERSON_RULE}) >= elderly_member_minimum and household_flag"
+    )
+    cases = PERSON_CASES + [
+        _household("none", [_member(59)], False, household_flag=True),
+        _household("one", [_member(60)], True, household_flag=True),
+    ]
+    assert not _checks(content, cases) & {BOUNDARY, PAIR}

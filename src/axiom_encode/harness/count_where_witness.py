@@ -13,19 +13,24 @@ must hold:
 * The source interval of the boundary is read: its direction and whether the
   number itself is inside it. The source fragment is not negated (polarity is
   not negative), and the branch states the number only once.
-* A rule that covers the source branch has one formula text for all versions,
-  with exactly one call, ``count_where(R, P) OP K``, and no ``not``. ``R`` is
-  named only there; no local derived rule that the formula reaches mentions
-  ``R`` or calls anything. After moving the count to the left, ``OP`` is the
-  source operator: ``>=`` for an included lower bound, ``>`` for an excluded
-  one, ``<=`` or ``<`` for an upper bound, ``==`` only for a point. ``K`` is a
-  numeric literal or a ``dtype: Count`` parameter whose every version is the
-  same literal, and it equals the source number.
+* A rule that covers the source branch has one formula text for all versions.
+  That formula is the comparison ``count_where(R, P) OP K`` itself, or a
+  top-level ``and`` with that comparison as one operand. There is no ``not``
+  and no other ``count_where``. ``R`` is named only there. The other operands,
+  and every local derived rule they reach, hold no call and compare with no
+  number equal to the source number; every name they reach is a local rule, a
+  resolved parameter, or an input that both cases of the pair give. After
+  moving the count to the left, ``OP`` is the source operator: ``>=`` for an
+  included lower bound, ``>`` for an excluded one, ``<=`` or ``<`` for an
+  upper bound, ``==`` only for a point. ``K`` is a numeric literal or a
+  ``dtype: Count`` parameter whose every version is the same literal, and it
+  equals the source number.
 * ``P`` is a local derived rule built only from comparisons, ``and``, ``or``,
   ``not``, numeric or Boolean literals, member input names, resolved
   parameters, and other local derived rules of the same form (no cycles). No
   number that ``P`` compares with equals the source number.
-* Every case used is in a period where every version of the covering rule,
+* Every case used is in a period whose first day is on or after the start,
+  and not after the end, of every version of the covering rule,
   ``P`` (and the rules it reaches) and ``K`` is in effect.
 * The unit's cases assert ``P`` true for one person and false for another, and
   the evaluation of ``P`` from each person's inputs agrees with every asserted
@@ -34,8 +39,9 @@ must hold:
   except the member list of ``R``, and both give every other input the formula
   names. Every member carries every input that ``P`` reads. The evaluated
   counts are the source number and a count on the side the source puts across
-  it (both sides for a point), and the asserted values of the covering rule
-  differ.
+  it (both sides for a point). The covering rule is a truth value: the case
+  inside the source interval asserts it true and the other case asserts it
+  false.
 
 Anything that does not resolve gives no witness, and the boundary stays
 missing.
@@ -127,13 +133,21 @@ def _applies(rule: Any, period: str) -> bool:
     versions = rule.get("versions") if isinstance(rule, Mapping) else None
     if not isinstance(versions, list) or not versions:
         return False
+    text = str(period)
+    if len(text) == 4:
+        period_start = f"{text}-01-01"
+    elif len(text) == 7:
+        period_start = f"{text}-01"
+    else:
+        period_start = text[:10]
     for version in versions:
-        start = (
-            str(version.get("effective_from") or "")
-            if isinstance(version, dict)
-            else ""
-        )
-        if len(start) < 7 or start[:7] > str(period)[:7]:
+        if not isinstance(version, dict):
+            return False
+        start = str(version.get("effective_from") or "")[:10]
+        end = str(version.get("effective_to") or "")[:10]
+        if len(start) != 10 or start > period_start:
+            return False
+        if end and end < period_start:
             return False
     return True
 
@@ -190,6 +204,54 @@ def _isolated_relation(
         if len(seen) > 64:
             return False
     return True
+
+
+def _rest_names_and_numbers(
+    terms: Sequence[ast.expr],
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    rules: Mapping[str, Mapping[str, Any]],
+    parse: Callable[[str], ast.expr | None],
+) -> tuple[set[str], list[float]] | None:
+    """Names the rest terms need as case inputs, and numbers they compare with.
+
+    The rest terms and every local derived rule they reach hold no call. Each
+    name they reach is a local derived rule (followed), a resolved parameter,
+    or an input that both cases of the pair must give.
+    """
+
+    inputs: set[str] = set()
+    numbers: list[float] = []
+    pending: list[ast.expr] = list(terms)
+    seen: set[str] = set()
+    while pending:
+        expression = pending.pop()
+        for node in ast.walk(expression):
+            if isinstance(node, ast.Call):
+                return None
+            if isinstance(node, ast.Constant):
+                number = _number(node.value)
+                if number is not None:
+                    numbers.append(number)
+            if not isinstance(node, ast.Name) or node.id in seen:
+                continue
+            seen.add(node.id)
+            rule = rules.get(node.id)
+            if rule is None:
+                inputs.add(node.id)
+                continue
+            if _kind(rule) == "parameter":
+                parameter = _parameter_value(rule, parse)
+                if parameter is None:
+                    return None
+                numbers.append(parameter)
+                continue
+            if _kind(rule) != "derived" or node.id not in principal_rules:
+                return None
+            reached = _single_expression(rule, parse)
+            if reached is None or len(seen) > 64:
+                return None
+            pending.append(reached)
+    return inputs, numbers
 
 
 def _count_comparisons(
@@ -418,15 +480,6 @@ def _as_truth(value: Any) -> bool | None:
     return None
 
 
-def _values_differ(left: Any, right: Any) -> bool:
-    left_number, right_number = _number(left), _number(right)
-    if left_number is not None and right_number is not None:
-        return not math.isclose(left_number, right_number, abs_tol=1e-9)
-    if isinstance(left, (str, bool)) and isinstance(right, (str, bool)):
-        return left != right
-    return False
-
-
 def _predicate_witnessed(
     predicate: _Predicate,
     cases: Sequence[Mapping[str, Any]],
@@ -474,6 +527,7 @@ def witnesses(
     is_lower = lower is not None and math.isclose(float(lower.value), value)
     if is_upper and is_lower:
         needed_sides = {-1, 1}
+        number_inside = True
         required_op: type[ast.cmpop] = ast.Eq
     elif is_upper or is_lower:
         included = (
@@ -483,6 +537,7 @@ def witnesses(
         )
         inside = -1 if is_upper else 1
         needed_sides = {-inside if included else inside}
+        number_inside = included
         if is_upper:
             required_op = ast.LtE if included else ast.Lt
         else:
@@ -510,6 +565,26 @@ def witnesses(
             isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
             for node in ast.walk(expression)
         ):
+            continue
+        # The count comparison is the whole formula, or one operand of a
+        # top-level ``and``; the other operands are the "rest" terms.
+        if isinstance(expression, ast.Compare) and (
+            expression.left is call or expression.comparators[0] is call
+        ):
+            rest_terms: list[ast.expr] = []
+        elif isinstance(expression, ast.BoolOp) and isinstance(expression.op, ast.And):
+            count_terms = [
+                term
+                for term in expression.values
+                if isinstance(term, ast.Compare)
+                and (term.left is call or term.comparators[0] is call)
+            ]
+            if len(count_terms) != 1:
+                continue
+            rest_terms = [
+                term for term in expression.values if term is not count_terms[0]
+            ]
+        else:
             continue
         relation_name = call.args[0].id  # type: ignore[attr-defined]
         predicate_name = call.args[1].id  # type: ignore[attr-defined]
@@ -550,19 +625,13 @@ def witnesses(
             continue
         if not _predicate_witnessed(predicate, predicate_cases, key_names):
             continue
-        called = {
-            node.func.id
-            for node in ast.walk(expression)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        }
-        other_names = {
-            node.id
-            for node in ast.walk(expression)
-            if isinstance(node, ast.Name)
-            and node.id not in {relation_name, predicate_name}
-            and node.id not in rules
-            and node.id not in called
-        }
+        rest = _rest_names_and_numbers(rest_terms, principal_rules, rules, parse)
+        if rest is None:
+            continue
+        other_names, rest_numbers = rest
+        if any(math.isclose(number, value) for number in rest_numbers):
+            # Another term of the formula compares with the source number.
+            continue
 
         counted: list[tuple[Mapping[str, Any], str, int, Any]] = []
         for case in asserted_by_rule.get(rule_name, ()):
@@ -602,8 +671,14 @@ def witnesses(
                 rest_other = {k: v for k, v in other["input"].items() if k != other_key}
                 if rest_other != rest_at:
                     continue
-                if _values_differ(at_output, other_output):
-                    witnessed_sides.add(1 if other_count > value else -1)
+                side = 1 if other_count > value else -1
+                at_truth, other_truth = _as_truth(at_output), _as_truth(other_output)
+                if at_truth is None or other_truth is None or at_truth == other_truth:
+                    continue
+                # The case inside the source interval asserts True.
+                if side not in needed_sides or at_truth is not number_inside:
+                    continue
+                witnessed_sides.add(side)
             if sides <= witnessed_sides:
                 return True
     return False
