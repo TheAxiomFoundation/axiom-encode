@@ -37,7 +37,6 @@ from axiom_encode.cfr_block_outline import (
 _CFR_PARAGRAPH_UNIT = re.compile(
     r"us/regulation/\d+/\d+/\d+/(?P<labels>[a-z0-9]+(?:/[a-z0-9]+)*)"
 )
-_DEEPEST_LEVEL = 6
 _MAX_RUN = 60
 _ROMAN_NUMERALS = (
     (50, "l"),
@@ -86,8 +85,6 @@ def _printed(path: tuple[str, ...], *, first_level: int) -> tuple[str, ...] | No
 
     printed = []
     for level, label in enumerate(path, start=first_level):
-        if level > _DEEPEST_LEVEL:
-            return None
         shown = label.upper() if level == 4 else label
         if _index(level, shown) is None:
             return None
@@ -147,21 +144,25 @@ def cfr_paragraph_unit_branch_text(
     sliced = _slice(text, full)
     if not sliced:
         return ""
-    child_level = len(full) + 1
-    if child_level > _DEEPEST_LEVEL:
-        return sliced
-    first_child = full + (_render(child_level, 1),)
     try:
         outline = cfr_block_outline(text)
     except CfrBlockSliceRefusal:
         return ""
-    if not any(
-        len(opened) == len(first_child) and opened[: len(full)] == full
+    if any(
+        len(opened) > len(full) and opened[: len(full)] == full
         for opened in outline.creations
     ):
-        return sliced
-    child = _slice(text, first_child)
-    cut = sliced.find(child) if child else -1
-    if cut <= 0:
+        # The branch has descendants: its own text ends where its first child
+        # starts. A first child the slicer does not place (absent, or read
+        # through an omitted level) leaves the branch without text.
+        child = _slice(text, full + (_render(len(full) + 1, 1),))
+        cut = sliced.find(child) if child else -1
+        if cut <= 0:
+            return ""
+        sliced = sliced[:cut]
+    own = sliced.strip()
+    if any(separator in own for separator in "\n\r"):
+        # A line inside the own text is text the slicer did not place: a
+        # child, a flush sentence or a note on a single line break.
         return ""
-    return sliced[:cut].strip()
+    return own

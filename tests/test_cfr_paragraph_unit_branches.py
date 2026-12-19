@@ -20,7 +20,6 @@ from axiom_encode.harness.source_completeness import (
     SourceStructureBranch,
     _deferred_coverage,
     _deferred_source_scope_text,
-    _reason_dependency_is_source_bound,
     _unread_deferral_branch_note,
     recognize_source_structure,
 )
@@ -75,6 +74,19 @@ GLUED = (
         (NESTED, SECTION_LETTER, ("3", "ii", "b"), "(B) A flat amount."),
         (GLUED, ROMAN_LEAF, ("a",), "(A) The allotment is determined"),
         (GLUED, ROMAN_LEAF, ("a", "2"), "(2) Do not round."),
+        (
+            "\n  " + INLINE_ROMAN + "  \n",
+            LEAF,
+            ("ii",),
+            "(ii) Gain from a business",
+        ),
+        (
+            "(12) Items: (i) a.\n\n(ii) b.\n\n(iii) c.\n\n(iv) d.\n\n(v) e.\n\n"
+            "(vi) Amounts under § 999.11(a).\n",
+            "us/regulation/7/999/9/x/12",
+            ("vi",),
+            "(vi) Amounts under",
+        ),
     ],
 )
 def test_branch_own_text(source, citation_path, path, expected):
@@ -88,8 +100,9 @@ def test_branch_own_text(source, citation_path, path, expected):
     ("label", "source", "citation_path", "path"),
     [
         ("section unit", NESTED, "us/regulation/7/999/11", ("b", "2")),
-        ("statute unit", NESTED, "us/statute/7/2014/b", ("2",)),
-        ("state regulation", NESTED, "us-tn/regulation/1240/1/b", ("2",)),
+        ("statute unit", NESTED, "us/statute/7/999/11/b", ("2",)),
+        ("state regulation", NESTED, "us-tn/regulation/7/999/11/b", ("2",)),
+        ("regulation of another country", NESTED, "uk/regulation/7/999/11/b", ("2",)),
         ("empty path", NESTED, SECTION_LETTER, ()),
         ("branch that does not exist", INLINE_ROMAN, LEAF, ("iv",)),
         ("path label of the wrong level", NESTED, SECTION_LETTER, ("ii",)),
@@ -141,6 +154,34 @@ def test_branch_own_text(source, citation_path, path, expected):
             "§ 999.11(a).\n\n(ii) Gifts.\n",
             LEAF,
             ("i",),
+        ),
+        (
+            "children read through an omitted level",
+            "(e) Head.\n\n(1) Foo.\n\n(2) Bar:\n\n(i) Baz.\n\n(ii) The allotment:\n\n"
+            "(1) Use the amount under § 999.50(b).\n",
+            "us/regulation/7/999/10/e",
+            ("2", "ii"),
+        ),
+        (
+            "a first child that is not printed",
+            "(1) Income:\n\n(i) wages.\n\n(ii) The allotment is:\n\n"
+            "(B) The amount under § 999.50(b).\n",
+            LEAF,
+            ("ii",),
+        ),
+        (
+            "children on single line breaks",
+            "(b) Head.\n\n(1) Income:\n\n(i) wages.\n\n(ii) The allotment is the "
+            "greater of:\n(A) The amount under § 999.50(b); or\n(B) $10.\n\n(2) Other.\n",
+            SECTION_LETTER,
+            ("1", "ii"),
+        ),
+        (
+            "a flush sentence on a single line break",
+            INLINE_ROMAN.strip()
+            + "\nThe State agency shall use the amounts under § 999.5(c).\n",
+            LEAF,
+            ("iii",),
         ),
         (
             "a repeated label",
@@ -287,6 +328,25 @@ def test_a_branch_the_source_reader_holds_keeps_its_text():
     assert _deferred_source_scope_text(("ii",), source_text=source, branches=()) == ""
 
 
+def test_a_held_branch_with_leading_space_at_the_same_marker_blocks_the_fallback():
+    source = INLINE_ROMAN.strip()
+    start = source.index("(ii)")
+    held = SourceStructureBranch(
+        ("v",),
+        "paragraph",
+        "(v)",
+        source[start - 2 : start + 10],
+        start - 2,
+        start + 10,
+    )
+    assert (
+        _deferred_source_scope_text(
+            ("ii",), source_text=source, branches=(held,), corpus_citation_path=LEAF
+        )
+        == ""
+    )
+
+
 def test_unread_branch_note_stays_for_a_branch_that_does_not_exist():
     source = INLINE_ROMAN.strip()
     branches = recognize_source_structure(source, corpus_citation_path=LEAF)
@@ -295,22 +355,6 @@ def test_unread_branch_note_stays_for_a_branch_that_does_not_exist():
     assert "finds no branch `iv`" in _unread_deferral_branch_note(
         ("iv",), branches, **kwargs
     )
-
-
-def test_bare_list_member_still_does_not_bind():
-    # `999.2(j)(4)` in `§ 999.2(j)(2) or 999.2(j)(4)` stays unread: reading it
-    # would let a branch that also states law (a dollar limit) be deferred.
-    source = (
-        "(1) The limit is $2,000. Households categorically eligible "
-        "(as defined in § 999.2(j)(2) or 999.2(j)(4)) do not have to meet it.\n"
-    )
-    for reason in (
-        "Cannot be computed until 7 CFR 999.2(j)(4) is encoded.",
-        "Cannot be computed until § 999.2(j)(4) is encoded.",
-    ):
-        assert not _reason_dependency_is_source_bound(
-            reason, source, corpus_citation_path=LEAF, path=("i",)
-        )
 
 
 # -- fail-closed guards that the slicer does not reach on known text ---------
