@@ -11,25 +11,31 @@ This module adds one positive structural witness for that shape. All of these
 must hold:
 
 * The source interval of the boundary is read: its direction and whether the
-  number itself is inside it. Without it there is no witness.
-* A rule that covers the source branch has, in every version, exactly one
-  comparison ``count_where(R, P) OP K`` (``<``, ``<=``, ``>``, ``>=``, ``==``)
-  where ``R`` is a name, ``P`` is a local derived rule, and ``K`` is a numeric
-  literal or a parameter whose every version is the same numeric literal. ``K``
-  equals the source number.
-* ``P`` evaluates on one member from that member's own inputs: its formula is
-  made only of comparisons, ``and``, ``or``, ``not``, numeric or Boolean
-  literals, member input names, resolved parameters, and other local derived
-  rules of the same form. Any other name or construct gives no witness.
+  number itself is inside it. The source fragment is not negated (polarity is
+  not negative), and the branch states the number only once.
+* A rule that covers the source branch has one formula text for all versions,
+  with exactly one call, ``count_where(R, P) OP K``, and no ``not``. ``R`` is
+  named only there; no local derived rule that the formula reaches mentions
+  ``R`` or calls anything. After moving the count to the left, ``OP`` is the
+  source operator: ``>=`` for an included lower bound, ``>`` for an excluded
+  one, ``<=`` or ``<`` for an upper bound, ``==`` only for a point. ``K`` is a
+  numeric literal or a ``dtype: Count`` parameter whose every version is the
+  same literal, and it equals the source number.
+* ``P`` is a local derived rule built only from comparisons, ``and``, ``or``,
+  ``not``, numeric or Boolean literals, member input names, resolved
+  parameters, and other local derived rules of the same form (no cycles). No
+  number that ``P`` compares with equals the source number.
+* Every case used is in a period where every version of the covering rule,
+  ``P`` (and the rules it reaches) and ``K`` is in effect.
 * The unit's cases assert ``P`` true for one person and false for another, and
-  the evaluation above agrees with every asserted value of ``P``.
+  the evaluation of ``P`` from each person's inputs agrees with every asserted
+  value of ``P``.
 * Two same-period cases that assert the covering rule have identical inputs
-  except the member list of ``R``. Every member of both lists carries every
-  input that ``P`` reads. The evaluated counts are the source number and a
-  count on the side the source puts across it (inside the interval when the
-  number is excluded, outside it when the number is included). For ``==`` a
-  count on each side is needed. The asserted values of the covering rule
-  differ between the case at the number and each case across it.
+  except the member list of ``R``, and both give every other input the formula
+  names. Every member carries every input that ``P`` reads. The evaluated
+  counts are the source number and a count on the side the source puts across
+  it (both sides for a point), and the asserted values of the covering rule
+  differ.
 
 Anything that does not resolve gives no witness, and the boundary stays
 missing.
@@ -106,6 +112,86 @@ def _single_expression(
     return parse(texts[0])
 
 
+_FLIP = {
+    ast.Lt: ast.Gt,
+    ast.Gt: ast.Lt,
+    ast.LtE: ast.GtE,
+    ast.GtE: ast.LtE,
+    ast.Eq: ast.Eq,
+}
+
+
+def _applies(rule: Any, period: str) -> bool:
+    """Whether every version of ``rule`` is in effect for the case period."""
+
+    versions = rule.get("versions") if isinstance(rule, Mapping) else None
+    if not isinstance(versions, list) or not versions:
+        return False
+    for version in versions:
+        start = (
+            str(version.get("effective_from") or "")
+            if isinstance(version, dict)
+            else ""
+        )
+        if len(start) < 7 or start[:7] > str(period)[:7]:
+            return False
+    return True
+
+
+def _isolated_relation(
+    expression: ast.expr,
+    relation: str,
+    predicate: str,
+    rules: Mapping[str, Mapping[str, Any]],
+    parse: Callable[[str], ast.expr | None],
+) -> bool:
+    """The relation is read only by the one count_where call.
+
+    The covering formula and every local derived rule it reaches (other than
+    the predicate) hold no other call and no other mention of the relation.
+    """
+
+    if (
+        sum(
+            1
+            for node in ast.walk(expression)
+            if isinstance(node, ast.Name) and node.id == relation
+        )
+        != 1
+    ):
+        return False
+    if sum(1 for node in ast.walk(expression) if isinstance(node, ast.Call)) != 1:
+        return False
+    pending = [
+        node.id
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Name) and node.id != predicate
+    ]
+    seen: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        rule = rules.get(name)
+        if _kind(rule) != "derived":
+            continue
+        assert rule is not None
+        reached = _single_expression(rule, parse)
+        if reached is None:
+            return False
+        for node in ast.walk(reached):
+            if isinstance(node, ast.Call):
+                return False
+            if isinstance(node, ast.Name):
+                if node.id == relation:
+                    return False
+                pending.append(node.id)
+        if len(seen) > 64:
+            return False
+    return True
+
+
 def _count_comparisons(
     expression: ast.expr,
 ) -> list[tuple[ast.Call, ast.cmpop, ast.expr, bool]]:
@@ -158,10 +244,13 @@ class _Predicate:
         self.parse = parse
         self.inputs: set[str] = set()
         self.expressions: dict[str, ast.expr] = {}
+        self.visiting: set[str] = set()
         self.ok = self._load(name, 0)
         self.name = name
 
     def _load(self, name: str, depth: int) -> bool:
+        if name in self.visiting:
+            return False
         if name in self.expressions:
             return True
         if depth > _MAX_DEPTH:
@@ -174,6 +263,13 @@ class _Predicate:
         if expression is None:
             return False
         self.expressions[name] = expression
+        self.visiting.add(name)
+        try:
+            return self._load_names(expression, depth)
+        finally:
+            self.visiting.discard(name)
+
+    def _load_names(self, expression: ast.expr, depth: int) -> bool:
         for node in ast.walk(expression):
             if isinstance(node, ast.Name):
                 if node.id in self.rules and _kind(self.rules[node.id]) == "derived":
@@ -198,6 +294,22 @@ class _Predicate:
             ):
                 return False
         return True
+
+    def constants(self) -> list[float]:
+        """Every number the predicate compares with (literals and parameters)."""
+
+        numbers = []
+        for expression in self.expressions.values():
+            for node in ast.walk(expression):
+                if isinstance(node, ast.Constant):
+                    number = _number(node.value)
+                    if number is not None:
+                        numbers.append(number)
+                elif isinstance(node, ast.Name):
+                    parameter = self._parameter(node.id)
+                    if parameter is not None:
+                        numbers.append(parameter)
+        return numbers
 
     def _parameter(self, name: str) -> float | None:
         rule = self.rules.get(name)
@@ -350,8 +462,10 @@ def witnesses(
     parse: Callable[[str], ast.expr | None],
     key_names: Callable[[object], set[str]],
     case_period: Callable[[Mapping[str, Any]], str],
+    source_polarity: int = 0,
+    boundary_value_is_unique: bool = False,
 ) -> bool:
-    if source_interval is None:
+    if source_interval is None or source_polarity < 0 or not boundary_value_is_unique:
         return False
     value = float(boundary_value)
     lower = getattr(source_interval, "lower", None)
@@ -360,6 +474,7 @@ def witnesses(
     is_lower = lower is not None and math.isclose(float(lower.value), value)
     if is_upper and is_lower:
         needed_sides = {-1, 1}
+        required_op: type[ast.cmpop] = ast.Eq
     elif is_upper or is_lower:
         included = (
             bool(source_interval.upper_inclusive)
@@ -368,6 +483,10 @@ def witnesses(
         )
         inside = -1 if is_upper else 1
         needed_sides = {-inside if included else inside}
+        if is_upper:
+            required_op = ast.LtE if included else ast.Lt
+        else:
+            required_op = ast.GtE if included else ast.Gt
     else:
         return False
 
@@ -383,29 +502,78 @@ def witnesses(
         comparisons = _count_comparisons(expression)
         if len(comparisons) != 1:
             continue
-        call, op, threshold, _count_left = comparisons[0]
+        call, op, threshold, count_left = comparisons[0]
+        normalized_op = type(op) if count_left else _FLIP[type(op)]
+        if normalized_op is not required_op:
+            continue
+        if any(
+            isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
+            for node in ast.walk(expression)
+        ):
+            continue
         relation_name = call.args[0].id  # type: ignore[attr-defined]
         predicate_name = call.args[1].id  # type: ignore[attr-defined]
+        threshold_rule = None
         if isinstance(threshold, ast.Constant):
             threshold_value = _number(threshold.value)
         elif isinstance(threshold, ast.Name):
-            threshold_value = _parameter_value(rules.get(threshold.id), parse)
+            threshold_rule = rules.get(threshold.id)
+            threshold_value = _parameter_value(threshold_rule, parse)
+            if str((threshold_rule or {}).get("dtype") or "") != "Count":
+                threshold_value = None
         else:
             threshold_value = None
         if threshold_value is None or not math.isclose(threshold_value, value):
             continue
-        sides = {-1, 1} if isinstance(op, ast.Eq) else needed_sides
-        predicate = _Predicate(predicate_name, principal_rules, parameter_rules, parse)
-        if not predicate.ok or not _predicate_witnessed(
-            predicate, asserted_by_rule.get(predicate_name, ()), key_names
+        if not _isolated_relation(
+            expression, relation_name, predicate_name, principal_rules, parse
         ):
             continue
+        sides = needed_sides
+        predicate = _Predicate(predicate_name, principal_rules, parameter_rules, parse)
+        if not predicate.ok:
+            continue
+        if any(math.isclose(number, value) for number in predicate.constants()):
+            # The source number is also a predicate threshold: which of the
+            # two the boundary names is ambiguous, so no witness.
+            continue
+        timed_rules = [rule, *(principal_rules[name] for name in predicate.expressions)]
+        if threshold_rule is not None:
+            timed_rules.append(threshold_rule)
+
+        def in_effect(case: Mapping[str, Any]) -> bool:
+            period = case_period(case)
+            return all(_applies(item, period) for item in timed_rules)
+
+        predicate_cases = asserted_by_rule.get(predicate_name, ())
+        if not all(in_effect(case) for case in predicate_cases):
+            continue
+        if not _predicate_witnessed(predicate, predicate_cases, key_names):
+            continue
+        called = {
+            node.func.id
+            for node in ast.walk(expression)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        other_names = {
+            node.id
+            for node in ast.walk(expression)
+            if isinstance(node, ast.Name)
+            and node.id not in {relation_name, predicate_name}
+            and node.id not in rules
+            and node.id not in called
+        }
 
         counted: list[tuple[Mapping[str, Any], str, int, Any]] = []
         for case in asserted_by_rule.get(rule_name, ()):
             key = _relation_key(case, relation_name)
             has, output = _output_value(case, rule_name)
-            if key is None or not has:
+            if key is None or not has or not in_effect(case):
+                continue
+            inputs = case["input"]
+            if not all(
+                any(name in key_names(item) for item in inputs) for name in other_names
+            ):
                 continue
             members = case["input"][key]
             if not isinstance(members, list):

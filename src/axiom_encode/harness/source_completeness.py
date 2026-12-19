@@ -30244,16 +30244,26 @@ def _companion_test_issues(
             conjoined_source = conjoined_sources.get(
                 (id(branch), boundary.start, boundary.end)
             )
+            count_source = (
+                conjoined_source
+                if conjoined_source is not None
+                else _source_interval_and_polarity_for_boundary(
+                    branch,
+                    boundary,
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                )
+            )
             if count_where_witnesses(
                 float(boundary.value),
-                (
-                    conjoined_source[0]
-                    if conjoined_source is not None
-                    else _source_interval_and_polarity_for_boundary(
-                        branch,
-                        boundary,
-                        extract_numeric_occurrences=extract_numeric_occurrences,
-                    )[0]
+                count_source[0],
+                source_polarity=count_source[1],
+                boundary_value_is_unique=(
+                    sum(
+                        1
+                        for occurrence in extract_numeric_occurrences(branch.text)
+                        if float(occurrence.value) == float(boundary.value)
+                    )
+                    == 1
                 ),
                 covering_rule_names=tuple(
                     sorted(_rules_covering_branch(branch, principal_rule_paths))

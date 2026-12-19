@@ -139,7 +139,7 @@ HOUSEHOLD_CASES = [
 ]
 
 
-def _checks(content, cases):
+def _checks(content, cases, source=None):
     profile = _numeric_profile_for_citation_path(CITATION)
     bindings = sc.collect_artifact_numeric_bindings(
         content,
@@ -148,7 +148,7 @@ def _checks(content, cases):
     )
     analysis = sc.analyze_complete_source_unit(
         content,
-        SOURCE,
+        SOURCE if source is None else source,
         corpus_citation_path=CITATION,
         test_cases=cases,
         extract_numeric_occurrences=functools.partial(
@@ -256,3 +256,273 @@ def test_count_where_that_does_not_resolve_stays_refused(
 ):
     checks = _checks(_module(count_formula, person_formula), cases)
     assert checks & {BOUNDARY, PAIR}, label
+
+
+R = "member_of_household"
+NONE_ONE = [
+    _household("none", [_member(59), _member(30)], False),
+    _household("one", [_member(60), _member(30)], True),
+]
+
+
+def _shifted(cases, period):
+    shifted = []
+    for case in cases:
+        copy = dict(case)
+        copy["period"] = period
+        shifted.append(copy)
+    return shifted
+
+
+def _two_version_module(count_formula, person_formula, minimum_values=(1, 1)):
+    content = _module(count_formula, person_formula)
+    first, second = minimum_values
+    return content.replace(
+        """    versions:
+      - effective_from: '2026-01-01'
+        formula: '1'
+""",
+        f"""    versions:
+      - effective_from: '2026-01-01'
+        formula: '{first}'
+      - effective_from: '2026-06-01'
+        formula: '{second}'
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "content", "cases"),
+    [
+        # Direction: "at least one" encoded with the opposite or a point test.
+        (
+            "inverted_operator",
+            _module(f"count_where({R}, {PERSON_RULE}) < 1"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59), _member(30)], True),
+                _household("one", [_member(60), _member(30)], False),
+            ],
+        ),
+        (
+            "equality_for_at_least",
+            _module(f"count_where({R}, {PERSON_RULE}) == 1"),
+            PERSON_CASES
+            + HOUSEHOLD_CASES[:2]
+            + [_household("two", [_member(60), _member(61)], False)],
+        ),
+        (
+            "negated_comparison",
+            _module(f"not (count_where({R}, {PERSON_RULE}) >= 1)"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59), _member(30)], True),
+                _household("one", [_member(60), _member(30)], False),
+            ],
+        ),
+        # Another term reads the member list and carries the difference.
+        (
+            "member_list_read_twice",
+            _module(f"count_where({R}, {PERSON_RULE}) > 1 or len({R}) >= 3"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59), _member(30)], False),
+                _household("one", [_member(60), _member(30), _member(10)], True),
+            ],
+        ),
+        (
+            "second_count_where_call",
+            _module(
+                f"count_where({R}, {PERSON_RULE}) >= elderly_member_minimum "
+                f"and count_where({R}, {PERSON_RULE}) >= 0"
+            ),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+        # Timing.
+        (
+            "cases_before_the_rules_take_effect",
+            _module(),
+            _shifted(PERSON_CASES + HOUSEHOLD_CASES, "2026-03"),
+        ),
+        (
+            "pair_in_different_periods",
+            _module(),
+            PERSON_CASES + [NONE_ONE[0], {**NONE_ONE[1], "period": "2026-09"}],
+        ),
+        # Threshold resolution.
+        (
+            "count_parameter_is_another_number",
+            _module().replace(
+                "    dtype: Count\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n"
+                + _atom("parameter")
+                + "    versions:\n      - effective_from: '2026-01-01'\n        formula: '1'\n",
+                "    dtype: Count\n    source: synthetic\n    metadata:\n      proof:\n        atoms:\n"
+                + _atom("parameter")
+                + "    versions:\n      - effective_from: '2026-01-01'\n        formula: '2'\n",
+            ),
+            PERSON_CASES
+            + [
+                _household("one", [_member(60), _member(30)], False),
+                _household("two", [_member(60), _member(61)], True),
+            ],
+        ),
+        (
+            "count_parameter_changes_between_versions",
+            _two_version_module(COUNT_FORMULA, PERSON_FORMULA, (1, 2)),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+        (
+            "count_parameter_not_a_count",
+            _module().replace(
+                "  - name: elderly_member_minimum\n    kind: parameter\n    dtype: Count",
+                "  - name: elderly_member_minimum\n    kind: parameter\n    dtype: Integer",
+            ),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+        (
+            "covering_rule_versions_differ",
+            _module().replace(
+                f"""      - effective_from: '2026-08-01'
+        formula: |-
+          {COUNT_FORMULA}
+""",
+                f"""      - effective_from: '2026-01-01'
+        formula: |-
+          {COUNT_FORMULA}
+      - effective_from: '2026-06-01'
+        formula: |-
+          count_where({R}, {PERSON_RULE}) >= 2
+""",
+            ),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+        # The household cases contradict the formula's count (the engine run
+        # would fail them); the witness must still bind K to the source number.
+        (
+            "count_parameter_differs_from_the_source_number",
+            _module().replace("        formula: '1'\n", "        formula: '2'\n"),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+        # The count comparison is right, but another term reads the list.
+        (
+            "member_list_read_by_another_term",
+            _module(f"count_where({R}, {PERSON_RULE}) >= 1 or len({R}) >= 3"),
+            PERSON_CASES
+            + [
+                _household("none", [_member(59), _member(30)], False),
+                _household("one", [_member(60), _member(30), _member(10)], True),
+            ],
+        ),
+        (
+            "person_cases_before_the_rules_take_effect",
+            _module(),
+            _shifted(PERSON_CASES, "2026-03") + HOUSEHOLD_CASES,
+        ),
+        (
+            "household_cases_before_the_rules_take_effect",
+            _module(),
+            PERSON_CASES + _shifted(HOUSEHOLD_CASES, "2026-03"),
+        ),
+        # A predicate that names itself must not crash the analyzer.
+        (
+            "cyclic_predicate",
+            _module(
+                person_formula=f"person_age >= elderly_age_threshold and {PERSON_RULE}"
+            ),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+    ],
+)
+def test_count_where_review_repros_stay_refused(label, content, cases):
+    checks = _checks(content, cases)
+    assert checks & {BOUNDARY, PAIR}, label
+
+
+def test_count_where_boundary_shared_with_a_predicate_threshold_stays_refused():
+    """The count and the predicate threshold are the same number.
+
+    "at least one member who has lived in the state for at least one year":
+    the person cases never sit at one year, so the count witness must not
+    cover the year boundary just because K is also 1.
+    """
+
+    sentence = (
+        "A household with at least one member who has lived in the state for at "
+        "least one year qualifies for the higher asset limit."
+    )
+    content = _module(
+        person_formula="person_years_resident >= residency_minimum_years"
+    ).replace(SENTENCE, sentence) + _parameter(
+        "residency_minimum_years", 1, "Integer"
+    ).replace(SENTENCE, sentence)
+
+    def resident(years):
+        return {f"{PREFIX}#input.person_years_resident": years}
+
+    def person(name, years, holds):
+        return {
+            "name": name,
+            "period": "2026-08",
+            "input": resident(years),
+            "output": {f"{PREFIX}#{PERSON_RULE}": "holds" if holds else "not_holds"},
+        }
+
+    cases = [
+        person("years_0", 0, False),
+        person("years_5", 5, True),
+        _household("none", [resident(0)], False),
+        _household("one", [resident(5)], True),
+    ]
+    checks = _checks(content, cases, source=f"Asset limits.\n\n{sentence}\n")
+    assert BOUNDARY in checks
+
+
+def _veteran_checks(sentence, person_formula, extra_parameter=""):
+    content = (_module(person_formula=person_formula) + extra_parameter).replace(
+        SENTENCE, sentence
+    )
+
+    def member(years):
+        return {f"{PREFIX}#input.person_service_years": years}
+
+    def person(name, years, holds):
+        return {
+            "name": name,
+            "period": "2026-08",
+            "input": member(years),
+            "output": {f"{PREFIX}#{PERSON_RULE}": "holds" if holds else "not_holds"},
+        }
+
+    cases = [
+        person("years_0", 0, False),
+        person("years_5", 5, True),
+        _household("none", [member(0)], False),
+        _household("one", [member(5)], True),
+    ]
+    return _checks(content, cases, source=f"Asset limits.\n\n{sentence}\n")
+
+
+def test_count_equal_to_an_unstated_predicate_threshold_stays_refused():
+    """The predicate compares with the same number as the count."""
+
+    sentence = (
+        "A household with at least one member who is a veteran qualifies for the "
+        "higher asset limit."
+    )
+    checks = _veteran_checks(
+        sentence,
+        "person_service_years >= service_minimum_years",
+        _parameter("service_minimum_years", 1, "Integer"),
+    )
+    assert BOUNDARY in checks
+
+
+def test_count_number_stated_twice_in_the_branch_stays_refused():
+    """The branch states the count number twice: which one K binds is open."""
+
+    sentence = (
+        "A household with at least one member who is a veteran, and one adult "
+        "who signs the application, qualifies for the higher asset limit."
+    )
+    checks = _veteran_checks(sentence, "person_service_years >= 2")
+    assert BOUNDARY in checks
