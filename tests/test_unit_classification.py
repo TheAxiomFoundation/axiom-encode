@@ -519,6 +519,17 @@ def test_a_proof_kind_this_file_does_not_know_never_excludes(monkeypatch):
     assert classify("Some new furniture").status == uc.ENCODE
 
 
+@pytest.mark.parametrize("kind", ["no_computation", "worked_example"])
+def test_a_proof_form_never_claims_a_class_of_this_file(monkeypatch, kind):
+    # Only the five proof forms of the reused module exclude through it.
+    monkeypatch.setattr(
+        uc,
+        "prove_non_computational",
+        lambda *args, **kwargs: SimpleNamespace(kind=kind, items=1),
+    )
+    assert classify("Some new furniture").status == uc.ENCODE
+
+
 # -- signals route, they never exclude -------------------------------------------
 
 
@@ -545,7 +556,7 @@ def test_a_proof_kind_this_file_does_not_know_never_excludes(monkeypatch):
         (
             "The worker reviews the case of a client who moved.",
             "Example",
-            "worked_example",
+            "example_heading",
         ),
     ],
 )
@@ -659,6 +670,237 @@ def test_text_outside_the_alphabet_is_always_encode(body, heading):
 
 def test_unreadable_text_is_encode_on_any_path():
     record = uc.classify_unit("tw/statute/a/1", "(Reserved) 保留", heading=None)
+    assert record.status == uc.ENCODE
+
+
+# -- no_computation: a list of what a notice must contain -------------------------
+
+REGULATION_PATH = "us/regulation/7/999/1"
+NOTICE_LEAD = (
+    "The agency must send a closure notice to the household that includes the "
+    "following information:\n"
+)
+
+
+def notice(*items: str) -> str:
+    return NOTICE_LEAD + "\n".join(items) + "\n"
+
+
+def regulation(body: str):
+    return uc.classify_unit(REGULATION_PATH, body)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        notice(
+            "(a) A statement that the case is closed;",
+            "(b) A statement explaining the right to a fair hearing; and",
+            "(c) An explanation of how to reapply.",
+        ),
+        # a legal citation is not a value
+        notice(
+            "(a) A statement that the case is closed under § 273.13(a);",
+            "(b) An explanation of how to reapply.",
+        ),
+        "The closure notice must contain the following information:\n"
+        "(1) A statement that the case is closed;\n"
+        "(2) An explanation of how to reapply.\n",
+    ],
+)
+def test_a_notice_contents_list_is_nothing_to_compute(body):
+    record = regulation(body)
+    assert facts(record) == (uc.EXCLUDED, "no_computation", None)
+    assert record.items == len(body.splitlines()) - 1
+    assert record.proof_inputs_sha256 is not None
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "(b) A statement that a hearing may be requested within 90 days.",
+        "(b) A statement that the household must report within thirty days.",
+        "(b) A statement that the benefit is $50.",
+        "(b) A statement that the benefit is reduced by 10 percent.",
+        "(b) A statement that the notice is mailed each October.",
+        "(b) A statement that both members must sign.",
+    ],
+)
+def test_a_notice_contents_list_with_a_value_stays_encode(item):
+    record = regulation(notice("(a) A statement that the case is closed;", item))
+    assert (record.status, record.unit_class) == (uc.ENCODE, None)
+    assert record.suspected_class == "notice_contents"
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "(b) A statement that if the household reapplies, the agency will act on it.",
+        "(b) A statement that the household is eligible only when every member "
+        "is a resident.",
+    ],
+)
+def test_a_notice_contents_list_with_a_condition_needs_a_decision(item):
+    record = regulation(notice("(a) A statement that the case is closed;", item))
+    assert facts(record) == (uc.NEEDS_DECISION, None, "notice_contents")
+    assert "condition" in record.reason
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # an item that is not a statement or an explanation the notice gives
+        notice("(a) The benefit amount of the household;", "(b) An explanation."),
+        # items out of sequence, or one item only
+        notice("(a) A statement that the case is closed;", "(c) An explanation."),
+        notice("(a) A statement that the case is closed."),
+        # a lead-in that does not name a notice
+        "The agency must keep a case record that includes the following "
+        "information:\n(a) A statement that the case is closed;\n"
+        "(b) An explanation of how to reapply.\n",
+        # a sentence after the list
+        notice(
+            "(a) A statement that the case is closed;",
+            "(b) An explanation of how to reapply.",
+            "The household is eligible if it reapplies.",
+        ),
+        # punctuation that does not close the list
+        notice(
+            "(a) A statement that the case is closed.",
+            "(b) An explanation of how to reapply.",
+        ),
+    ],
+)
+def test_a_text_that_is_not_the_notice_form_is_not_excluded(body):
+    assert regulation(body).status == uc.ENCODE
+
+
+def test_a_procedure_paragraph_with_an_eligibility_condition_stays_encode():
+    record = regulation(
+        "The agency must process the application and send the notice. A "
+        "household is eligible only if every member is a resident."
+    )
+    assert facts(record) == (uc.ENCODE, None, None)
+
+
+def test_a_procedure_without_a_value_or_a_condition_is_not_excluded_by_absence():
+    # No positive form, so no class: the absence of a value proves nothing.
+    record = regulation("The agency must send the notice to the household.")
+    assert facts(record) == (uc.ENCODE, None, None)
+
+
+def test_the_notice_form_is_read_on_a_us_path_only():
+    body = notice(
+        "(a) A statement that the case is closed;", "(b) An explanation of it."
+    )
+    assert uc.classify_unit("ca/regulation/1/2", body).status == uc.ENCODE
+
+
+def test_an_unread_text_is_never_nothing_to_compute(monkeypatch):
+    monkeypatch.setattr(uc, "_computation_evidence", lambda *args: None)
+    body = notice(
+        "(a) A statement that the case is closed;", "(b) An explanation of it."
+    )
+    assert regulation(body).status == uc.ENCODE
+
+
+# -- worked_example: a block that is wholly an example ----------------------------
+
+EXAMPLE = (
+    "1) Ann applies for herself and her son Ben. Ben is disqualified. "
+    "Ann earns $800 per month, which is the income for Ann. "
+    "The $800 is divided by 2, which equals $400. "
+    "The total countable income is $400."
+)
+
+
+def example(body: str, heading: str | None = "Examples"):
+    return classify(body, heading)
+
+
+@pytest.mark.parametrize(
+    "body, heading",
+    [
+        (EXAMPLE, "Examples"),
+        (EXAMPLE, "Example 2: Prorated income"),
+        (EXAMPLE, "B. Examples"),
+        # the block marks itself, under any heading
+        ("Example: " + EXAMPLE[3:], "Income"),
+        # honorific names and a checked sum
+        (
+            "Mr. H earns $910 a month. Mrs. H earns $600 a month. Mr. H and "
+            "Mrs. H have $1,510 in total ($910 + $600 = $1,510).",
+            "Example 1: Income",
+        ),
+    ],
+)
+def test_a_block_that_is_wholly_an_example_is_excluded(body, heading):
+    record = example(body, heading)
+    assert facts(record) == (uc.EXCLUDED, "worked_example", None)
+    assert record.items >= 3
+    assert record.value_signal
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # a rule sentence with its own value
+        " The standard deduction is $198.",
+        # a rule sentence without a value
+        " Income of a disqualified member is prorated.",
+        # a figure the example does not account for
+        " The $400 is reduced by $35.",
+        # a pronoun is not a name: the sentence is not anchored
+        " She also receives $50.",
+    ],
+)
+def test_an_example_with_a_rule_sentence_stays_encode(extra):
+    record = example(EXAMPLE + extra)
+    assert (record.status, record.unit_class) == (uc.ENCODE, None)
+    assert record.suspected_class == "example_heading"
+
+
+def test_an_example_with_a_condition_stays_encode():
+    record = example(EXAMPLE + " If Ben moves out, Ann is the only member.")
+    assert record.status == uc.ENCODE
+    assert "condition" in record.reason
+
+
+def test_an_example_with_an_imperative_operation_stays_encode():
+    record = example(EXAMPLE + " Divide the $800 by 2.")
+    assert record.status == uc.ENCODE
+    assert "imperative" in record.reason
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # a generic household is not a named person
+        "A household of 3 with $1,000 of income receives $291.",
+        # a capitalized word after a determiner is not a name
+        "The State agency counts $500. The State agency divides the $500 by 2.",
+        # a name needs two occurrences, one inside a sentence
+        "Ann earns $800. The $800 is divided by 2, which equals $400.",
+    ],
+)
+def test_a_block_without_named_persons_is_not_an_example(body):
+    assert example(body, "Example").status == uc.ENCODE
+
+
+@pytest.mark.parametrize("heading", ["Policy", "Examples of verification", None])
+def test_a_block_without_an_example_marker_is_not_excluded(heading):
+    assert example(EXAMPLE, heading).status == uc.ENCODE
+
+
+def test_a_worked_example_record_binds_its_names():
+    first = example(EXAMPLE)
+    renamed = example(EXAMPLE.replace("Ben", "Cal"))
+    assert first.status == renamed.status == uc.EXCLUDED
+    assert first.proof_inputs_sha256 != renamed.proof_inputs_sha256
+
+
+def test_a_worked_example_is_read_on_a_us_path_only():
+    record = uc.classify_unit("ca/manual/a/1", EXAMPLE, heading="Examples")
     assert record.status == uc.ENCODE
 
 
