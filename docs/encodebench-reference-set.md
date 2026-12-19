@@ -156,6 +156,10 @@ python -m axiom_encode.harness.encodebench_cli reference \
   --encoder-commit <commit> --policy-repo <policy clone> --ledger <dir>/ledger.jsonl
 ```
 
+`run --deadline <epoch seconds>` bounds the run to a window: no attempt
+starts within `--min-start` seconds (default 300) of the deadline, and an
+attempt still running at the deadline is stopped and moved to
+`attempts-aborted/` (not a measurement; a resume runs it again).
 `run --preflight` checks the pins, the subscription login, `freeze.json`
 and the queue guard, and starts nothing.
 

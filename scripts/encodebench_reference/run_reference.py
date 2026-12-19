@@ -495,18 +495,32 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+        limit = float(p["case_timeout_seconds"])
+        cut = args.deadline is not None and args.deadline - time.time() < limit
+        if cut:
+            limit = max(1.0, args.deadline - time.time())
         try:
-            code = proc.wait(timeout=float(p["case_timeout_seconds"]))
+            code = proc.wait(timeout=limit)
         except subprocess.TimeoutExpired:
             timed_out = True
-            os.killpg(proc.pid, signal.SIGTERM)
-            time.sleep(10)
+            # macOS refuses a signal to a group whose members have all exited
+            # (EPERM), Linux reports ESRCH: both mean "already gone".
             try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                time.sleep(10)
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             code = proc.wait()
     wall = time.time() - started
+    if timed_out and cut:
+        # Stopped by the window deadline, not by the case timeout: not a
+        # measurement. Move it aside; a resume runs the unit again.
+        shutil.rmtree(tmp, ignore_errors=True)
+        aborted = run_dir / "attempts-aborted" / f"{out.name}.{int(time.time())}"
+        aborted.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(out), str(aborted))
+        return None
     calls = (
         json.loads((out / "calls.json").read_text())
         if (out / "calls.json").exists()
@@ -634,10 +648,18 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"stop before {citation}: {exc}", flush=True)
             stop.set()
             return
+        if args.deadline is not None and args.deadline - time.time() < args.min_start:
+            print(f"stop before {citation}: window deadline near", flush=True)
+            stop.set()
+            return
         try:
             timing = run_attempt(args, pins, frozen, citation, live)
         except BaseException as exc:  # noqa: BLE001 - stop the run on any failure
             print(f"stop at {citation}: {type(exc).__name__}: {exc}", flush=True)
+            stop.set()
+            return
+        if timing is None:
+            print(f"{citation}: cut by the window deadline (moved aside)", flush=True)
             stop.set()
             return
         print(
@@ -681,6 +703,14 @@ def main(argv: list[str] | None = None) -> int:
         default=str(Path(tempfile.gettempdir()) / "axiom-eb-reference"),
         help="parent of each attempt's TMPDIR (must be outside any git repository)",
     )
+    run.add_argument(
+        "--deadline",
+        type=float,
+        help="epoch seconds: end of the run window; no attempt starts later than "
+        "--min-start seconds before it, and an attempt still running at the "
+        "deadline is stopped and moved aside (not a measurement)",
+    )
+    run.add_argument("--min-start", type=float, default=300.0)
     run.add_argument(
         "--preflight",
         action="store_true",
