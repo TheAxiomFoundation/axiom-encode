@@ -59,6 +59,9 @@ GUIDANCE_PHRASES = (
     "When the counted things are household members or other related persons "
     "with a stated attribute",
     "count them with `count_where` over the relation and a Person rule",
+    "This applies to the same three wordings only.",
+    "household cases at N and across N whose member lists differ only in who "
+    "meets the rule",
 )
 
 
