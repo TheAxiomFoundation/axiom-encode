@@ -428,3 +428,96 @@ def test_issue_is_typed_with_the_declared_check(tmp_path):
         _state_module("snap_total_medical_expenses", "Person"), target, root
     )
     assert issue.check == ps.CHECK_SLOT_FILL_MISMATCH.id
+
+
+def test_prompt_and_validator_handle_a_member_slot(tmp_path):
+    root = _checkout(tmp_path)
+    target = root / "us-xx" / STATE_DIR / "block-2.yaml"
+    from axiom_encode.harness.evals import _format_program_slot_section
+
+    slots = _by_name(ps.derive_slots(root, "us-xx/snap"))
+    section = _format_program_slot_section([("us-xx/snap", slots["member_is_elderly"])])
+    assert "entity the member entity of relation `member_of_household`" in section
+    assert (
+        find_program_slot_fill_issues(
+            _state_module("member_is_elderly", "Person"), target, root
+        )
+        == []
+    )
+    (issue,) = find_program_slot_fill_issues(
+        _state_module("member_is_elderly", "Person", "Year"), target, root
+    )
+    assert "period Year (slot: Month)" in issue
+
+
+def test_cache_sees_a_new_state_module_and_a_new_import(tmp_path):
+    root = _checkout(tmp_path)
+    spec_path = root / "programs/us-xx/snap/fy-2026.yaml"
+    spec = yaml.safe_load(spec_path.read_text())
+    spec["scope"]["state"].append(f"{STATE_DIR}/block-3")
+    _write(spec_path, spec)
+    composition = root / "us/policies/usda/snap/composition.yaml"
+    data = yaml.safe_load(composition.read_text())
+    data["imports"].append("us:regulations/7-cfr/999/2")
+    _write(composition, data)
+    text = "Total medical expenses of the household are the allowable costs."
+    unit = Path("us-xx") / STATE_DIR / "block-2.yaml"
+    assert [s.name for _, s in ps.slots_for_prompt(root, unit, text)] == [
+        "snap_total_medical_expenses"
+    ]
+
+    # A scoped state module that did not exist now defines the slot.
+    _write(
+        root / "us-xx" / STATE_DIR / "block-3.yaml",
+        {
+            "format": "rulespec/v1",
+            "rules": [_rule("snap_total_medical_expenses", "Household", "Money", "1")],
+        },
+    )
+    assert ps.slots_for_prompt(root, unit, text) == ()
+
+    # An import that did not exist now defines a slot federally.
+    _write(
+        root / "us/regulations/7-cfr/999/2.yaml",
+        {
+            "format": "rulespec/v1",
+            "rules": [_rule("snap_total_shelter_costs", "Household", "Money", "1")],
+        },
+    )
+    names = {slot.name for slot in ps.cached_slots(root, "us-xx/snap").slots}
+    assert "snap_total_shelter_costs" not in names
+
+
+def test_a_slot_the_program_file_wires_by_hand_stays_open(tmp_path):
+    root = _checkout(tmp_path)
+    spec_path = root / "programs/us-xx/snap/fy-2026.yaml"
+    spec = yaml.safe_load(spec_path.read_text())
+    spec["transformations"] = [
+        {
+            "pattern": "sum",
+            "name": "snap_total_medical_expenses",
+            "entity": "Household",
+            "period": "Month",
+            "terms": ["a", "b"],
+        }
+    ]
+    _write(spec_path, spec)
+    text = "Total medical expenses of the household are the allowable costs."
+    unit = Path("us-xx") / STATE_DIR / "block-2.yaml"
+    # The generated program file has no hand wiring; the unit that states the
+    # value fills the slot by name.
+    assert [s.name for _, s in ps.slots_for_prompt(root, unit, text)] == [
+        "snap_total_medical_expenses"
+    ]
+
+
+def test_a_checkout_relative_path_with_a_content_root(tmp_path):
+    root = _checkout(tmp_path)
+    module = root / "us-xx" / STATE_DIR / "block-1.yaml"
+    assert ps.checkout_and_target(
+        root / "us-xx", Path("us-xx") / STATE_DIR / "block-1.yaml"
+    ) == (root, module.relative_to(root))
+    assert ps.checkout_and_target(root / "us-xx", Path(STATE_DIR) / "new.yaml") == (
+        root,
+        Path("us-xx") / STATE_DIR / "new.yaml",
+    )

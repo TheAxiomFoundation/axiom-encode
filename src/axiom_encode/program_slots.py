@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import re
 import sys
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ from axiom_encode.program_assemble import (
     walk,
 )
 
+LOGGER = logging.getLogger(__name__)
 SLOTS_SCHEMA = "axiom-encode/program-slots/v1"
 FEDERAL = "us"
 PROGRAMS_DIR = "programs"
@@ -210,8 +212,13 @@ def _target_path(root: Path, target: str) -> Path:
     return root / jurisdiction / f"{rel}.yaml"
 
 
-def load_closure(root: Path, targets: Iterable[str]) -> dict[str, Module]:
-    """Read ``targets`` and every module they import, transitively."""
+def load_closure(
+    root: Path, targets: Iterable[str], attempted: set[str] | None = None
+) -> dict[str, Module]:
+    """Read ``targets`` and every module they import, transitively.
+
+    ``attempted`` collects every target looked up, also a missing one.
+    """
 
     hashes = _manifest_hashes(root)
     modules: dict[str, Module] = {}
@@ -220,6 +227,8 @@ def load_closure(root: Path, targets: Iterable[str]) -> dict[str, Module]:
         target = stack.pop()
         if target in modules:
             continue
+        if attempted is not None:
+            attempted.add(target)
         path = _target_path(root, target)
         if not path.is_file() or path.is_symlink():
             continue
@@ -313,7 +322,10 @@ def _usage_hint(name: str, formula: str) -> str | None:
 
 
 def derive_slots(
-    root: Path, program: str, program_file: Path | None = None
+    root: Path,
+    program: str,
+    program_file: Path | None = None,
+    attempted: set[str] | None = None,
 ) -> SlotList:
     """Derive the federal slots of ``program`` from the checkout at ``root``."""
 
@@ -329,7 +341,7 @@ def derive_slots(
         for target in program_scope_targets(program, spec)
         if target.partition(":")[0] == FEDERAL
     )
-    modules = load_closure(root, federal)
+    modules = load_closure(root, federal, attempted)
     # A hand-written composition in the federal scope still defines rules on
     # the path (on main the federal outputs live in one). Its readers are
     # marked, so a slot read only by a composition is visible as such.
@@ -419,13 +431,15 @@ class ProgramSlots:
     """A program's slot list and the names its state scope already defines."""
 
     slot_list: SlotList
-    #: Rule name -> the state scope module that defines it.
+    #: Rule name -> the state scope module that defines it (empty unless
+    #: asked for with ``with_state``).
     state_defined: Mapping[str, str]
-    #: (path relative to the checkout, sha256) of every file read.
-    files: tuple[tuple[str, str], ...]
+    #: (path relative to the checkout, sha256 or None when missing) of every
+    #: file looked up.
+    files: tuple[tuple[str, str | None], ...]
 
 
-_CACHE: dict[tuple[str, str], ProgramSlots] = {}
+_CACHE: dict[tuple[str, str, bool], ProgramSlots] = {}
 
 
 def _sha256(path: Path) -> str | None:
@@ -436,12 +450,20 @@ def _sha256(path: Path) -> str | None:
 
 
 def _state_defined_names(
-    root: Path, program: str, spec: Mapping[str, Any]
+    root: Path, program: str, spec: Mapping[str, Any], attempted: set[str]
 ) -> dict[str, str]:
+    """Rule names that the program's state scope modules define.
+
+    The program file's own transformations are not counted: they are the
+    hand wiring that a by-name fill replaces (the generated program file has
+    none), so their names stay open to the unit that states them.
+    """
+
     defined: dict[str, str] = {}
     for target in sorted(program_scope_targets(program, spec)):
         if target.partition(":")[0] == FEDERAL:
             continue
+        attempted.add(target)
         try:
             data = yaml.safe_load(_target_path(root, target).read_text()) or {}
         except (OSError, yaml.YAMLError, UnicodeDecodeError):
@@ -453,17 +475,21 @@ def _state_defined_names(
     return defined
 
 
-def program_slots(root: Path, program: str) -> ProgramSlots:
-    """The slots of ``program``, cached on the content of every file read.
+def program_slots(root: Path, program: str, *, with_state: bool = True) -> ProgramSlots:
+    """The slots of ``program``, cached on the content of every file looked up.
 
-    The key is the program file's bytes; a cached entry is used only while
-    every file it was derived from has the same bytes under ``root``, so a
-    new checkout or overlay with equal content hits and an edit misses.
+    The key is the program file's bytes. A cached entry is used only while
+    every file it looked up (the program file, the federal closure, and with
+    ``with_state`` the state scope modules; missing files included) has the
+    same bytes, or is still missing, under ``root``. A new checkout or overlay
+    with equal content hits; an edit or a new file misses. The validator asks
+    without ``with_state``, so a candidate that replaces a state module does
+    not invalidate its entry.
     """
 
     path = program_file_for(root, program)
     raw = path.read_bytes()
-    key = (program, hashlib.sha256(raw).hexdigest())
+    key = (program, hashlib.sha256(raw).hexdigest(), with_state)
     cached = _CACHE.get(key)
     if cached is not None and all(
         _sha256(root / rel) == digest for rel, digest in cached.files
@@ -472,13 +498,13 @@ def program_slots(root: Path, program: str) -> ProgramSlots:
     spec = yaml.safe_load(raw.decode("utf-8")) or {}
     if not isinstance(spec, Mapping):
         raise AssembleError(f"{path}: program file root must be a mapping")
-    slot_list = derive_slots(root, program, path)
-    state_defined = _state_defined_names(root, program, spec)
-    read = [path] + [_target_path(root, target) for target in slot_list.modules]
-    read += [_target_path(root, target) for target in set(state_defined.values())]
-    files = tuple(
-        sorted({(p.relative_to(root).as_posix(), _sha256(p) or "") for p in read})
+    attempted: set[str] = set()
+    slot_list = derive_slots(root, program, path, attempted)
+    state_defined = (
+        _state_defined_names(root, program, spec, attempted) if with_state else {}
     )
+    read = [path] + [_target_path(root, target) for target in attempted]
+    files = tuple(sorted({(p.relative_to(root).as_posix(), _sha256(p)) for p in read}))
     entry = ProgramSlots(slot_list, state_defined, files)
     _CACHE.pop(key, None)
     _CACHE[key] = entry
@@ -581,6 +607,10 @@ def checkout_and_target(root: Path, path: Path) -> tuple[Path, Path] | None:
         if not (checkout / PROGRAMS_DIR).is_dir():
             continue
         absolute = path if path.is_absolute() else root / path
+        if not path.is_absolute() and not absolute.exists():
+            # A path relative to the checkout, given with a content root.
+            if (checkout / path).exists():
+                absolute = checkout / path
         try:
             return checkout, absolute.resolve().relative_to(checkout.resolve())
         except (OSError, ValueError):
@@ -654,6 +684,7 @@ def find_program_slot_fill_issues(
     try:
         return _slot_fill_issues(content, rules_file, policy_repo_path)
     except Exception:  # noqa: BLE001 - never crash validation
+        LOGGER.warning("federal slot check skipped for %s", rules_file, exc_info=True)
         return []
 
 
@@ -684,8 +715,9 @@ def _slot_fill_issues(
     issues: list[ValidationIssue] = []
     for program in programs_for_target(root, target_rel):
         try:
-            slot_list = cached_slots(root, program)
+            slot_list = program_slots(root, program, with_state=False).slot_list
         except Exception:  # noqa: BLE001 - an unreadable program is skipped
+            LOGGER.warning("federal slots of %s not derived", program, exc_info=True)
             continue
         by_name = {slot.name: slot for slot in slot_list.slots}
         for raw in rules:
