@@ -92,6 +92,8 @@ from axiom_encode.harness.non_computational import (
     NonComputationalProof,
     SiblingHeadings,
     non_computational_unit_issues,
+    prove_agency_duty_text,
+    span_is_agency_duty_sentence,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
     StructuralLabelDischarge,
@@ -11793,6 +11795,12 @@ def _deferred_coverage(
                     path=candidate_path,
                     corpus_citation_path=corpus_citation_path,
                 )
+                or _reason_defers_proven_agency_duty_branch(
+                    reason,
+                    candidate_scope_text,
+                    path=candidate_path,
+                    corpus_citation_path=corpus_citation_path,
+                )
             )
 
         valid_root_symbol = (
@@ -18376,6 +18384,40 @@ def _reason_names_source_bound_runtime_gap(
     # Two shared source terms keep an exact self-citation from laundering a vague
     # or invented capability assertion into complete-source coverage.
     return len(substantive_tokens(reason) & substantive_tokens(source_scope_text)) >= 2
+
+
+def _reason_defers_proven_agency_duty_branch(
+    reason: str,
+    source_scope_text: str,
+    *,
+    path: tuple[str, ...],
+    corpus_citation_path: str,
+) -> bool:
+    """Accept a deferral of a branch that states only administering-agency duties.
+
+    The branch's whole text must parse as duty sentences of the State agency or
+    FNS in a unit of 7 CFR parts 271-285 (`prove_agency_duty_text`), so the
+    branch computes nothing for a household, and the reason must cite that exact
+    current branch with a closed terminal. A branch with any other sentence,
+    including one that states a household result next to the duty, keeps the
+    ordinary deferral rules.
+    """
+
+    if not path or not source_scope_text.strip():
+        return False
+    if (
+        prove_agency_duty_text(
+            source_scope_text, corpus_citation_path=corpus_citation_path
+        )
+        is None
+    ):
+        return False
+    return _reason_cites_exact_current_statute_branch(
+        reason,
+        corpus_citation_path=corpus_citation_path,
+        path=path,
+        strict_terminal=True,
+    )
 
 
 def _reason_covers_source_authenticated_repeal(
@@ -30941,6 +30983,22 @@ def _companion_test_issues(
                 missing_exception_branches = row_allocation.unmatched(
                     missing_exception_branches
                 )
+            # A condition whose whole sentence states only a duty of the
+            # administering agency (7 CFR parts 271-285) is proven
+            # non-computational: it needs no case pair. It is dropped only
+            # here, after the allocation above, so it still competes for case
+            # pairs and never hands an operative condition a pair that another
+            # sentence on the same path claimed.
+            missing_exception_branches = tuple(
+                branch
+                for branch in missing_exception_branches
+                if not span_is_agency_duty_sentence(
+                    source_text,
+                    branch.start,
+                    branch.end,
+                    corpus_citation_path=corpus_citation_path,
+                )
+            )
         if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "

@@ -821,3 +821,279 @@ def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
         "and only `module.deferred_outputs`: a deferred_only module is not an "
         "encoded rule and cannot be applied, promoted or signed."
     )
+
+
+# -- administering-agency duty sentences ---------------------------------------
+#
+# A sentence of a federal SNAP regulation can state only a duty of the agency
+# that administers the program: `If the exemption claimed is questionable, the
+# State agency is responsible for verifying the exemption.` Such a sentence
+# computes nothing for a household: it states no eligibility, amount, count,
+# exclusion, denial, approval or sanction. The proof below is a positive
+# grammar of the whole sentence, never a list of words whose absence is taken
+# as proof:
+#
+#   [leading condition ,] ACTOR (shall|must|will) VERB OBJECT .
+#   [leading condition ,] ACTOR (is|are) responsible for VERB-ing OBJECT .
+#
+# * The document type: a unit of 7 CFR parts 271-285 (the Food and Nutrition
+#   Service regulations of the SNAP program, `us/regulation/7/<part>/...`).
+#   The actor set is defined for these parts only (7 CFR 271.2 defines the
+#   "State agency" and "FNS"); no other regulation, statute, manual or State
+#   source gets the rule.
+# * ACTOR, a closed set of administering-agency subjects of 7 CFR 271-285:
+#   the State agency, State agencies, each State agency (the agency that
+#   administers SNAP in a State), FNS and the Food and Nutrition Service (the
+#   federal agency that administers it), the Department and the Secretary (the
+#   Department of Agriculture and its Secretary, 7 CFR 271.2). A pronoun (`it`,
+#   `we`), a designee or any other subject is not in the set.
+# * The modal is a duty: shall, must or will. `May` grants an option, and an
+#   option of the State agency can change what a household gets, so it has no
+#   proof.
+# * VERB, a closed set of informational duties that by themselves change no
+#   household result: verify, notify, inform, advise, document, record,
+#   annotate, submit, publish, explain, mail, request, contact; and provide,
+#   send or issue only with a document object (a notice, notification, form or
+#   copy).
+# * The leading condition opens with if, when, whenever, where or upon and
+#   holds one clause: no comma, semicolon, colon or modal. Its consequence is
+#   the agency's own duty.
+# * OBJECT is one phrase: no comma, semicolon or colon; no finite verb or
+#   modal; no subordinate clause (that, which, who, whom, whose, whether, if,
+#   unless, except, provided, when, where, until, while, because, so); a
+#   coordination joins only another duty verb or a determiner-led noun phrase.
+# * No number, dollar amount or percentage outside a citation.
+#
+# Anything outside the grammar has no proof, so an ambiguous sentence stays
+# computational. A sentence that states both an agency duty and a household
+# result has a second clause or a non-duty verb and stays computational.
+
+_DUTY_PARTS = frozenset(str(part) for part in range(271, 286))
+_DUTY_ACTOR = (
+    r"(?:(?:[Tt]he|[Ee]ach)\s+State\s+agency|(?:[Tt]he\s+)?State\s+agencies|FNS|"
+    r"[Tt]he\s+Food\s+and\s+Nutrition\s+Service|[Tt]he\s+Department|"
+    r"[Tt]he\s+Secretary)"
+)
+_DUTY_VERBS = (
+    "verify",
+    "notify",
+    "inform",
+    "advise",
+    "document",
+    "record",
+    "annotate",
+    "submit",
+    "publish",
+    "explain",
+    "mail",
+    "request",
+    "contact",
+)
+_DOCUMENT_VERBS = ("provide", "send", "issue")
+_GERUNDS = {
+    "verify": "verifying",
+    "notify": "notifying",
+    "inform": "informing",
+    "advise": "advising",
+    "document": "documenting",
+    "record": "recording",
+    "annotate": "annotating",
+    "submit": "submitting",
+    "publish": "publishing",
+    "explain": "explaining",
+    "mail": "mailing",
+    "request": "requesting",
+    "contact": "contacting",
+    "provide": "providing",
+    "send": "sending",
+    "issue": "issuing",
+}
+_ALL_DUTY_VERBS = (*_DUTY_VERBS, *_DOCUMENT_VERBS)
+_DUTY_VERB_ALTERNATION = "|".join(_ALL_DUTY_VERBS)
+_DUTY_GERUND_ALTERNATION = "|".join(_GERUNDS[verb] for verb in _ALL_DUTY_VERBS)
+_DUTY_CONDITION = r"(?:If|When|Whenever|Where|Upon)\b[^,;:]{1,200}"
+_DUTY_SENTENCE = re.compile(
+    rf"(?:(?P<condition>{_DUTY_CONDITION}),\s+)?"
+    rf"{_DUTY_ACTOR}\s+"
+    rf"(?:(?:shall|must|will)\s+(?P<verb>{_DUTY_VERB_ALTERNATION})|"
+    rf"(?:is|are)\s+responsible\s+for\s+(?P<gerund>{_DUTY_GERUND_ALTERNATION}))"
+    r"\b(?P<object>[^,;:]*)\.",
+)
+_MODAL_OR_FINITE = re.compile(
+    r"\b(?:shall|must|will|may|might|can|cannot|could|would|should|is|are|was|"
+    r"were|be|been|being|has|have|had|does|do|did|not)\b",
+    flags=re.IGNORECASE,
+)
+_SUBORDINATOR = re.compile(
+    r"\b(?:that|which|who|whom|whose|whether|if|unless|except|provided|when|"
+    r"whenever|where|until|while|because|so|than)\b",
+    flags=re.IGNORECASE,
+)
+_CONDITION_MODAL = re.compile(
+    r"\b(?:shall|must|will|may|might|can|cannot|could|would|should)\b",
+    flags=re.IGNORECASE,
+)
+_COORDINATION = re.compile(r"\b(?:and|or|nor)\s+(?P<next>[A-Za-z]+)")
+_COORDINATED_DETERMINERS = frozenset(
+    {"the", "a", "an", "any", "all", "each", "its", "their", "such", "other", "FNS"}
+)
+_DOCUMENT_OBJECT = re.compile(
+    r"\s+(?:(?:the|a|an)\s+(?:[a-z]+\s+){0,2}"
+    r"(?:household|individual|participant|applicant|recipient|member)\s+with\s+)?"
+    r"(?:a|an|the)\s+(?:[a-z]+\s+){0,2}(?:notice|notification|form|copy)\b"
+)
+# Citations may carry numbers; nothing else in a duty sentence may.
+_DUTY_CITATION = re.compile(
+    r"§+\s*\d+(?:\.\d+)?(?:\s*\(\s*[0-9A-Za-z]{1,6}\s*\))*|"
+    r"\b\d+\s+CFR\s+\d+(?:\.\d+)?(?:\s*\(\s*[0-9A-Za-z]{1,6}\s*\))*|"
+    r"\b(?:paragraphs?|sections?)\s+(?:\(\s*[0-9A-Za-z]{1,6}\s*\)\s*)+"
+)
+_DUTY_HEADING = re.compile(r"[A-Z][A-Za-z'\- ]{0,60}\.")
+_DUTY_LABEL = re.compile(r"(?:\(\s*[0-9A-Za-z]{1,6}\s*\)\s*)+")
+_SENTENCE_END = re.compile(r"(?<!\bU\.S)(?<!\be\.g)(?<!\bi\.e)(?<!\d)\.(?=\s+|$)")
+
+
+@dataclass(frozen=True)
+class AgencyDutyProof:
+    """The structural proof that a text states only administering-agency duties."""
+
+    #: Number of duty sentences the text parsed into.
+    sentences: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "outcome": NON_COMPUTATIONAL,
+            "kind": "agency_duty",
+            "sentences": self.sentences,
+        }
+
+
+def agency_duty_rule_applies(corpus_citation_path: str) -> bool:
+    """Whether the unit is a federal SNAP regulation (7 CFR parts 271-285)."""
+
+    parts = corpus_citation_path.strip("/").split("/")
+    return (
+        len(parts) >= 4
+        and parts[:3] == ["us", "regulation", "7"]
+        and parts[3] in _DUTY_PARTS
+    )
+
+
+def is_agency_duty_sentence(sentence: str) -> bool:
+    """Whether one whole sentence parses as an administering-agency duty."""
+
+    text = " ".join(sentence.split())
+    if not text or len(text) > 600:
+        return False
+    match = _DUTY_SENTENCE.fullmatch(text)
+    if match is None:
+        return False
+    condition = match.group("condition") or ""
+    if _CONDITION_MODAL.search(condition):
+        return False
+    obj = match.group("object")
+    if _MODAL_OR_FINITE.search(obj) or _SUBORDINATOR.search(obj):
+        return False
+    for coordination in _COORDINATION.finditer(obj):
+        following = coordination.group("next")
+        if following not in _COORDINATED_DETERMINERS and (
+            following.lower() not in _ALL_DUTY_VERBS
+        ):
+            return False
+    verb = match.group("verb") or next(
+        base for base, gerund in _GERUNDS.items() if gerund == match.group("gerund")
+    )
+    if verb in _DOCUMENT_VERBS and _DOCUMENT_OBJECT.match(obj) is None:
+        return False
+    without_citations = _DUTY_CITATION.sub(" ", text)
+    if re.search(r"\d|\$|\bpercent\b|%", without_citations, flags=re.IGNORECASE):
+        return False
+    return True
+
+
+def _split_duty_sentences(text: str) -> list[str] | None:
+    """Split a branch text into sentences, or None when a part has no end."""
+
+    sentences: list[str] = []
+    start = 0
+    for end in _SENTENCE_END.finditer(text):
+        sentences.append(text[start : end.end()].strip())
+        start = end.end()
+    if text[start:].strip():
+        return None
+    return [sentence for sentence in sentences if sentence]
+
+
+def prove_agency_duty_text(
+    text: str, *, corpus_citation_path: str
+) -> AgencyDutyProof | None:
+    """The proof that a whole text states only administering-agency duties.
+
+    The text may open with structural labels (`(v)`) and one short heading
+    (`Verification.`); every sentence after that must be a duty sentence
+    (:func:`is_agency_duty_sentence`). A text with any other sentence, or a
+    unit outside 7 CFR parts 271-285, has no proof.
+    """
+
+    if not agency_duty_rule_applies(corpus_citation_path):
+        return None
+    collapsed = " ".join(text.split())
+    labels = _DUTY_LABEL.match(collapsed)
+    body = collapsed[labels.end() :] if labels else collapsed
+    sentences = _split_duty_sentences(body)
+    if not sentences:
+        return None
+    first = sentences[0]
+    if (
+        len(sentences) > 1
+        and _DUTY_HEADING.fullmatch(first)
+        and len(first.split()) <= 8
+        and not _MODAL_OR_FINITE.search(first)
+        and not is_agency_duty_sentence(first)
+    ):
+        sentences = sentences[1:]
+    if not all(is_agency_duty_sentence(sentence) for sentence in sentences):
+        return None
+    return AgencyDutyProof(len(sentences))
+
+
+def span_is_agency_duty_sentence(
+    source_text: str, start: int, end: int, *, corpus_citation_path: str
+) -> bool:
+    """Whether every sentence that the span ``[start, end)`` touches is a duty.
+
+    The span is a clause of the source (a condition the exception-pair check
+    lists). Its whole sentence is read, also past a `;`, so a sentence that
+    joins an agency duty and a household result has no proof. A span that
+    reaches outside one line of the source has no proof.
+    """
+
+    if not agency_duty_rule_applies(corpus_citation_path):
+        return False
+    if not (0 <= start < end <= len(source_text)):
+        return False
+    line_start = source_text.rfind("\n", 0, start) + 1
+    line_end = source_text.find("\n", end - 1)
+    if line_end == -1:
+        line_end = len(source_text)
+    if "\n" in source_text[start:end].rstrip("\n"):
+        return False
+    line = source_text[line_start:line_end]
+    labels = _DUTY_LABEL.match(line.lstrip())
+    offset = line_start + (len(line) - len(line.lstrip()))
+    if labels:
+        offset += labels.end()
+    body = source_text[offset:line_end]
+    touched: list[str] = []
+    sentence_start = 0
+    for sentence_end in _SENTENCE_END.finditer(body):
+        absolute_start = offset + sentence_start
+        absolute_end = offset + sentence_end.end()
+        if absolute_start < end and start < absolute_end:
+            touched.append(body[sentence_start : sentence_end.end()])
+        sentence_start = sentence_end.end()
+    if body[sentence_start:].strip() and offset + sentence_start < end:
+        return False
+    return bool(touched) and all(
+        is_agency_duty_sentence(sentence) for sentence in touched
+    )
