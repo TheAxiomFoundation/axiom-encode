@@ -11,8 +11,17 @@ Each switch is a `Final[bool]` constant in one module, declared once, read at
 call time, and never set by an environment variable, flag, dispatch input or
 repository setting. Turning one on is one pull request:
 
-1. Change the one line `NAME: Final[bool] = False` to `True`, and the one test
-   line that pins the shipped value. Nothing else.
+1. Change the one line `NAME: Final[bool] = False` to `True`. Change the
+   lines that pin the shipped value, and only those: the `SHIPPED` entry in
+   `tests/test_reviewed_replacement_activation.py` and the tests and status
+   lines listed for that switch below ("Test lines to change"). No other
+   line changes.
+   The lists come from a scan for tests that pin a shipped value
+   (2026-12-19). In the readiness file, a flip of any one switch fails exactly
+   the two tests that read `SHIPPED`, and they pass after the `SHIPPED`
+   change (measured for each switch). The full test run of the turn-on PR is
+   the final check: a test it shows that depends on the shipped value is a
+   finding of that PR.
 2. Run the full review cycle (PR discipline in `CLAUDE.md`).
 3. Merge, then the automatic version bump.
 4. Where the switch changes what the rulespec-us guard reads (switches 1, 2
@@ -20,11 +29,22 @@ repository setting. Turning one on is one pull request:
    to that version. A pin move invalidates signed manifests that are not yet
    landed, so it goes in its own window.
 
-`tests/test_reviewed_replacement_activation.py` is the readiness proof. It
-fails when a switch is added without an entry here, when a switch is declared
-twice or set anywhere else, and it shows for each switch that (a) off, every
-entry point refuses before it reads; (b) turned on alone, it opens no other
-gate; (c) on, each admission rule refuses its known-bad case.
+`tests/test_reviewed_replacement_activation.py` is the readiness proof. Each
+of its tests starts with every switch off and names the switches it turns on,
+so it does not depend on the shipped values. It fails when a switch in a
+`reviewed_replacement*.py` module is added without an entry here, or is
+declared twice or set anywhere else in `src/`. It shows for each switch that:
+
+- (a) off, every public function whose first statement is its module's switch
+  gate (more than 50 functions in the seven lane modules) refuses before it
+  uses any argument, and the entry points that read GitHub make no read;
+- (b) turned on alone, the switch opens no other gate;
+- (c) on, each admission rule refuses its known-bad case.
+
+The CLI side (the writer, the hidden `--replace` flag, the guard readers) is
+behind the same switches. `tests/test_reviewed_replacement_receipt.py`
+(`test_every_cli_reader_change_is_behind_the_switch`,
+`test_every_cli_pin_cascade_use_is_behind_its_switch`) proves that.
 
 ## Switches, in order
 
@@ -43,6 +63,10 @@ gate; (c) on, each admission rule refuses its known-bad case.
   (`REVIEWED_REPLACEMENT_RECEIPT_ENABLED`) in one encoder PR, then move the
   rulespec-us encoder pin to that version? No replacement can be written yet."
 
+- Test lines to change: `tests/test_reviewed_replacement_receipt.py`
+  `test_the_switch_is_off_and_pinned`; the "= False" status line in
+  `docs/local-reviewed-replacements.md`, "Slices 3-4".
+
 ### 2. `PIN_CASCADE_ENABLED`
 
 - Module: `src/axiom_encode/reviewed_replacement_pin_cascade.py`.
@@ -55,6 +79,11 @@ gate; (c) on, each admission rule refuses its known-bad case.
   whose rule name, entity, period or dtype changes; a pinned value that changes.
 - Owner ask: "Turn on the pin cascade (`PIN_CASCADE_ENABLED`) in one encoder PR,
   in the same rulespec-us pin move as the receipt readers?"
+
+- Test lines to change: `tests/test_reviewed_replacement_pin_cascade.py`
+  `test_the_switch_is_off_and_pinned`; the "= False" status lines in
+  `docs/local-reviewed-replacements.md` and
+  `docs/reviewed-replacement-cross-jurisdiction.md` (section 10).
 
 ### 3. `UNIVERSE_VALIDATION_ENABLED`
 
@@ -70,6 +99,8 @@ gate; (c) on, each admission rule refuses its known-bad case.
   is also refused by `replacement_check`, which the writer runs first.
 - Owner ask: "Turn on whole-tree validation (`UNIVERSE_VALIDATION_ENABLED`) in
   one encoder PR? It runs only inside a replacement signing run."
+
+- Test lines to change: none found (its tests set the value they need).
 
 ### 4. `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER`
 
@@ -93,22 +124,40 @@ gate; (c) on, each admission rule refuses its known-bad case.
   the owner of a pinner that has no owner manifest. Values the pinner reads
   must still be unchanged."
 
+- Test lines to change: `tests/test_reviewed_replacement_pin_cascade_promotion.py`
+  `test_the_owner_decision_is_off_and_pinned`; the "= False" status lines in
+  `docs/local-reviewed-replacements.md` and
+  `docs/reviewed-replacement-cross-jurisdiction.md` (section 10.1).
+
 ### 5. `REVIEWED_REPLACEMENT_ENABLED`
 
 - Module: `src/axiom_encode/reviewed_replacement_admission.py`.
 - Enables: the writer. A candidate PR that modifies one module on main at the
   same path is admitted and can be signed with a receipt.
-- Preconditions: switches 1 to 4; the generalist review in replacement mode
+- Preconditions: switches 1 and 3. Switch 2 is needed only for a primary that
+  other modules pin; without it such a primary refuses. Switch 4 is an owner
+  decision and is not needed for a canary whose pinners all have generated
+  owners. Also needed: the generalist review in replacement mode
   with a review record that binds the old digests (slice 4, measured on
   EncodeBench by rule kind before its merge); the hosted workflow slice that
   carries the admission record into the runtime attestation (slice 5) and one
-  dry hosted run; rulespec-us pins a version with switches 1 and 2 on.
+  dry hosted run; rulespec-us pins a version with switch 1 on (and switch 2
+  when a cascade is to land).
 - Known-bad proof: a candidate whose base is not the current main; old bytes
   that do not hash to the main blob; a change set that edits the old module
   and adds child modules (a thin parent in shape (i)).
 - Owner ask: "Turn on reviewed replacement admission
   (`REVIEWED_REPLACEMENT_ENABLED`) in one encoder PR, with the first canary
   7 USC 2017(a) replaced in place?"
+
+- Test lines to change: `tests/test_reviewed_replacement_admission.py`
+  `test_the_switch_is_off_and_pinned` and `test_the_document_states_the_switch`
+  (with its "= False" line in `docs/local-reviewed-replacements.md`,
+  "Slice 1-2"); `tests/test_reviewed_replacement_split_content.py`
+  `test_shipped_switches_refuse_a_valid_split`;
+  `tests/test_reviewed_replacement_split_value.py`
+  `test_shipped_switches_refuse_a_valid_plan` (these two stay true while the
+  split switch is off; change only their admission line).
 
 ### 6. `REPLACEMENT_SPLIT_ENABLED`
 
@@ -124,3 +173,7 @@ gate; (c) on, each admission rule refuses its known-bad case.
   or unchanged.
 - Owner ask: "Turn on the split shape (`REPLACEMENT_SPLIT_ENABLED`) in one
   encoder PR, after slice 6 is merged?"
+- Test lines to change: `tests/test_reviewed_replacement_split.py`
+  `test_the_switch_is_off_and_pinned` and `test_the_document_states_the_switch`
+  (with its "= False" line in `docs/local-reviewed-replacements.md`,
+  "Split scope"); the two "shipped switches" tests named under switch 5.
