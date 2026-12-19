@@ -392,6 +392,7 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
     path_entry = document.entry(block, _PATH_KEY, f"module.{_BLOCK}.{_PATH_KEY}")
     pin_entry = document.entry(block, _PIN_KEY, f"module.{_BLOCK}.{_PIN_KEY}")
 
+    edits: list[_Edit] = []
     if pin_entry is not None:
         declared_pin = _single_line_string(
             document, *pin_entry, f"module.{_BLOCK}.{_PIN_KEY}"
@@ -402,7 +403,13 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
                 "attested source_sha256; the candidate claims another source"
             )
 
-    edits: list[_Edit] = []
+        # Admission can read a plain digest as numeric even when PyYAML
+        # reads a string. Quote only a bare, matching token, never a tag.
+        scalar = pin_entry[1]
+        start, end = scalar.start_mark.index, scalar.end_mark.index
+        if text[start:end] == pin and (rendered := _render_scalar(pin)) != pin:
+            edits.append(_Edit(f"quote_{_PIN_KEY}", start, end, rendered))
+
     if path_entry is not None:
         path_key, path_value = path_entry
         label = f"module.{_BLOCK}.{_PATH_KEY}"
@@ -457,7 +464,8 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
     if pin_entry is None:
         inserted += f"{block_indent}{pin_line}{newline}"
         name += f"+{_PIN_KEY}"
-    return [_Edit(name, position, position, inserted)]
+    edits.append(_Edit(name, position, position, inserted))
+    return edits
 
 
 def _expected_document(text: str, requested: str, pin: str) -> object:
