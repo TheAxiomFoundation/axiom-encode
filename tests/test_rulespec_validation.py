@@ -56400,6 +56400,53 @@ def test_deferred_symlink_audit_recheck_is_bound_to_its_cache(tmp_path, monkeypa
     assert cache is not other
 
 
+def test_composition_owner_refuses_a_program_spec_whose_scope_cannot_be_read(
+    tmp_path, monkeypatch
+):
+    # Valid YAML whose scope entry ``policies/..yaml`` makes the target
+    # derivation raise ("Invalid name '.'"). Discovery must refuse, as it
+    # did before the memo, not drop this ProgramSpec and miss a second owner.
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
+    twin = program_spec.with_name("twin.yaml")
+    twin.write_text(program_spec.read_text() + "    - policies/..yaml\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(ValueError, match="Invalid name"):
+            pipeline._owning_program_specs(rules_file)
+
+
+def test_composition_owner_refuses_an_import_list_that_cannot_be_read(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, _program_spec, mid = _composition_chain_fixture(tmp_path)
+    mid.write_text(
+        "imports:\n  - us-az:policies/..yaml\n  - us-az:policies/example/composition\n"
+    )
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(ValueError, match="Invalid name"):
+            pipeline._owning_program_specs(rules_file)
+
+
+def test_deferred_symlink_audit_recheck_scopes_do_not_nest(monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
+            with pytest.raises(RuntimeError, match="must not be nested"):
+                with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
+                    pass
+
+
 def test_deferred_symlink_audit_rechecks_each_checkout_once(tmp_path, monkeypatch):
     monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
     policy_repo = _canonical_rulespec_content_root(tmp_path, "us")

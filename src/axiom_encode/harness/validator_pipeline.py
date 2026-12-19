@@ -602,8 +602,10 @@ class _RuleSpecResolutionCache:
     program_owners: dict[tuple[Path, Path, tuple[Path, ...]], _CachedProgramOwners] = (
         field(default_factory=dict)
     )
-    # (fact kind, sha256 of file text) -> immutable facts parsed from it.
-    ownership_text_facts: dict[tuple[str, str], Any] = field(default_factory=dict)
+    # (fact function, sha256 of file text) -> immutable facts parsed from it.
+    ownership_text_facts: dict[tuple[Callable[[Any], Any], str], Any] = field(
+        default_factory=dict
+    )
 
 
 _RULESPEC_RESOLUTION_CACHE: ContextVar[_RuleSpecResolutionCache | None] = ContextVar(
@@ -37726,7 +37728,11 @@ def _deferred_symlink_audit_recheck_scope(
     Off when ``AXIOM_ENCODE_SCAN_CACHE`` is off.
     """
 
-    if _DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is not None or not scan_cache_enabled():
+    if _DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is not None:
+        # An inner owner's final re-check would run while the outer scope
+        # still defers, so it would not re-stamp anything.
+        raise RuntimeError("symlink audit deferral scopes must not be nested")
+    if not scan_cache_enabled():
         yield
         return
     token = _DEFERRED_SYMLINK_AUDIT_RECHECKS.set((cache, set()))
@@ -40384,22 +40390,39 @@ class ValidatorPipeline:
                     )
 
         def ownership_facts(path: Path, derive: Callable[[Any], Any]) -> Any:
-            text = read_text(path)
+            """Read ``path`` and return ``derive`` of its parsed payload.
+
+            Returns ``_OWNERSHIP_TEXT_UNPARSEABLE`` for an unreadable or
+            unparseable file, which discovery skips, exactly as before the
+            memo: only the read and the YAML parse are guarded. An error
+            raised by ``derive`` propagates and refuses the discovery.
+            """
+
+            try:
+                text = read_text(path)
+            except UnsafeRulespecContextPath:
+                raise
+            except (OSError, ValueError, yaml.YAMLError):
+                # A read error belongs to this read, not to the text: never
+                # memoized.
+                return _OWNERSHIP_TEXT_UNPARSEABLE
             key = None
             if facts_memo is not None:
                 key = (
-                    derive.__name__,
+                    derive,
                     hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
                 )
                 if key in facts_memo:
                     return facts_memo[key]
             try:
                 payload = _safe_load_unique_keys(text)
+            except UnsafeRulespecContextPath:
+                raise
             except (OSError, ValueError, yaml.YAMLError):
                 facts = _OWNERSHIP_TEXT_UNPARSEABLE
             else:
-                # Outside the parse guard: an error in the derivation must
-                # not read as an unparseable file and drop an owner.
+                # Outside every guard: an error in the derivation must not
+                # read as an unparseable file and drop an owner.
                 facts = derive(payload)
             if key is not None:
                 facts_memo[key] = facts
@@ -40434,14 +40457,9 @@ class ValidatorPipeline:
             for candidate in candidates:
                 if candidate.is_symlink() or not candidate.is_file():
                     continue
-                try:
-                    scoped_targets = ownership_facts(
-                        candidate, _program_spec_ownership_scoped_targets
-                    )
-                except UnsafeRulespecContextPath:
-                    raise
-                except (OSError, ValueError, yaml.YAMLError):
-                    continue
+                scoped_targets = ownership_facts(
+                    candidate, _program_spec_ownership_scoped_targets
+                )
                 if scoped_targets is None or scoped_targets is (
                     _OWNERSHIP_TEXT_UNPARSEABLE
                 ):
@@ -40471,14 +40489,9 @@ class ValidatorPipeline:
                     capture_audits()
                     if target_file is None:
                         continue
-                    try:
-                        edges = ownership_facts(
-                            target_file, _rulespec_ownership_import_edges
-                        )
-                    except UnsafeRulespecContextPath:
-                        raise
-                    except (OSError, ValueError, yaml.YAMLError):
-                        continue
+                    edges = ownership_facts(
+                        target_file, _rulespec_ownership_import_edges
+                    )
                     if edges is _OWNERSHIP_TEXT_UNPARSEABLE:
                         continue
                     resolved_imports[target] = edges
