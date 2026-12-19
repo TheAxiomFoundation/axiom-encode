@@ -362,6 +362,8 @@ def test_cli_writes_a_v1_scorecard(repo, tmp_path):
             "us/regulation",
             "--scope-document",
             "us/statute/none",
+            "--scope-from",
+            "bundle",
         ]
     )
     card = build(args)
@@ -393,6 +395,7 @@ def test_project_reads_a_checklist_as_scope_rung_one():
         "scope": {
             "layers": ["us-az"],
             "documents_not_ingested": ["https://example.invalid/page"],
+            "documents_without_text": ["us-az/manual/b", "us/regulation/7/273/99"],
             "unit_list": [
                 {"citation": "us-az/manual/a/1", "class": "encode"},
                 {"citation": "us-az/manual/a/2", "class": "needs_decision"},
@@ -405,9 +408,14 @@ def test_project_reads_a_checklist_as_scope_rung_one():
     scope.layers["us-az"] = LayerScope("us-az", {"us-az/manual/old"})
     apply_checklist(scope, card)
     assert scope.basis == "checklist+bundle-tier1"
-    assert scope.layers["us"].units == {"us/regulation/7/273/9"}  # untouched
     assert scope.layers["us-az"].units == {"us-az/manual/a/1", "us-az/manual/a/2"}
-    assert scope.layers["us-az"].not_ingested == ["https://example.invalid/page"]
+    assert scope.layers["us-az"].not_ingested == [
+        "https://example.invalid/page",
+        "us-az/manual/b",
+    ]
+    assert scope.layers["us"].units == {"us/regulation/7/273/9"}  # untouched
+    # a federal document without text goes to the federal layer
+    assert scope.layers["us"].not_ingested == ["us/regulation/7/273/99"]
 
     unknown = apply_checklist(ProgramScope("snap", None, "unknown", None), card)
     assert unknown.basis == "checklist"
@@ -639,3 +647,39 @@ def test_node_decisions_are_counted_never_made():
         node_decisions(summary, set(), {"schema": schema, "nodes": {"a": "true-input"}})
     with pytest.raises(ValueError, match="unknown input class"):
         node_decisions(summary, set(), {"schema": schema, "inputs": {"x": "wiring"}})
+
+
+def test_document_walk_stops_at_a_row_of_another_source():
+    from axiom_encode.program_checklist.units import Release
+
+    release = Release(
+        [
+            ("us/x", "vol"),
+            ("us/x/part", "other"),
+            ("us/x/part/sec", "vol"),
+            ("us/x/part/sec/a", "vol"),
+        ]
+    )
+    assert release.document_of("us/x/part/sec/a") == "us/x/part/sec"
+
+
+def test_scope_flag_conflicts_fail(tmp_path):
+    import argparse
+
+    from axiom_encode.program_checklist.cli import (
+        _check_scope_flags,
+        register_program_checklist_parser,
+    )
+
+    parser = argparse.ArgumentParser()
+    register_program_checklist_parser(parser.add_subparsers(dest="command"))
+    base = ["program-checklist", "--rulespec", str(tmp_path), "--program", "p.yaml"]
+    base += ["--artifact", "a=x.json", "--corpus-provisions", str(tmp_path)]
+    for extra, message in (
+        (["--scope-document", "us/r"], "replaces all scope sources"),
+        (["--scope-document", "us/r", "--scope-from", "program"], "replaces all"),
+        (["--scope-from", "bundle"], "needs --bundle"),
+    ):
+        args = parser.parse_args(base + extra)
+        with pytest.raises(SystemExit, match=message):
+            _check_scope_flags(args)

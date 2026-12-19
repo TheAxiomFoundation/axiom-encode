@@ -219,6 +219,8 @@ def apply_checklist(scope: ProgramScope, card: dict) -> ProgramScope:
     """
     if card.get("schema") != CHECKLIST_SCHEMA:
         raise ValueError(f"checklist: schema must be {CHECKLIST_SCHEMA}")
+    # The card's program segment must equal the configured program id
+    # (``us-az/snap`` is scope for ``snap``); there is no alias table.
     if str(card.get("program") or "").rsplit("/", 1)[-1] != scope.program:
         raise ValueError(
             f"checklist: a checklist of {card.get('program')!r} is not scope for {scope.program!r}"
@@ -232,14 +234,23 @@ def apply_checklist(scope: ProgramScope, card: dict) -> ProgramScope:
         if item["class"] != "excluded":
             units.setdefault(code, set()).add(item["citation"])
     program_code = str(card["program"]).split("/", 1)[0]
+    without_text: dict[str, list[str]] = {}
+    for document in section.get("documents_without_text") or []:
+        without_text.setdefault(document.split("/", 1)[0], []).append(document)
     for code in sorted(covered):
+        # bundle screener keys carry no path: they stay with the program's layer
         missing = (
             list(section.get("documents_not_ingested") or [])
-            + list(section.get("documents_without_text") or [])
             if code == program_code
             else []
-        )
+        ) + without_text.get(code, [])
         scope.layers[code] = LayerScope(code, units.get(code, set()), missing)
+    # a layer the checklist does not cover keeps its units, and gains the
+    # checklist's documents without text under it
+    for code, documents in sorted(without_text.items()):
+        if code not in covered:
+            layer = scope.layers.setdefault(code, LayerScope(code))
+            layer.not_ingested = list(layer.not_ingested) + documents
     scope.basis = (
         "checklist" if scope.basis == "unknown" else f"checklist+{scope.basis}"
     )

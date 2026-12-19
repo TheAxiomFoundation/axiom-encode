@@ -110,6 +110,15 @@ def _attempts_by_unit(patterns: list[str] | None) -> dict[str, list[dict]] | Non
     return grouped
 
 
+def _check_scope_flags(args: argparse.Namespace) -> None:
+    if args.scope_document and args.scope_from != "bundle":
+        raise SystemExit(
+            "--scope-document replaces all scope sources: use it with --scope-from bundle"
+        )
+    if args.scope_from == "bundle" and not (args.bundle or args.scope_document):
+        raise SystemExit("--scope-from bundle needs --bundle or --scope-document")
+
+
 def build(args: argparse.Namespace) -> dict:
     repo = RepoAtRef(args.rulespec, args.ref)
     spec_raw = repo.read(args.program)
@@ -152,10 +161,7 @@ def build(args: argparse.Namespace) -> dict:
     every_path = set(read_headings(files)) | {r.citation_path for r in all_rows}
     containers = every_path - {r.citation_path for r in all_rows}
     release = read_release(files)
-    if args.scope_document and args.scope_from == "program":
-        raise SystemExit("--scope-document cannot be used with --scope-from program")
-    if args.scope_from == "bundle" and not (args.bundle or args.scope_document):
-        raise SystemExit("--scope-from bundle needs --bundle or --scope-document")
+    _check_scope_flags(args)
     documents, scope_basis = (
         _scope_documents(args, jurisdiction)
         if args.scope_from != "program"
@@ -220,7 +226,9 @@ def build(args: argparse.Namespace) -> dict:
         else None,
     )
     measures = {
-        "hand_written_nodes": len(main_summary["hand_written_nodes"]),
+        # hand-written nodes plus nodes whose module is missing at the ref
+        "nodes_without_provision": len(main_summary["hand_written_nodes"])
+        + len(main_summary["missing_module_nodes"]),
         "program_file_nodes": main_summary["by_source"]["program-file"],
         "units_needs_decision": scope["by_class"].get("needs_decision", 0),
         "outputs_pending_oracle": sum(
@@ -309,7 +317,12 @@ def markdown(card: dict) -> str:
         "",
         f"Reachable rules: {reach['reachable_rules']} ({reach['reachable_derived']} derived,"
         f" {reach['reachable_parameters']} parameters); provision-backed: {reach['provision_backed_rules']};"
-        f" hand-written nodes: {len(reach['hand_written_nodes'])}.",
+        f" hand-written nodes: {len(reach['hand_written_nodes'])}"
+        + (
+            f"; nodes from modules missing at the ref: {len(reach['missing_module_nodes'])}."
+            if reach["missing_module_nodes"]
+            else "."
+        ),
     ]
     return "\n".join(lines) + "\n"
 
@@ -375,7 +388,8 @@ def register_program_checklist_parser(subparsers) -> None:
     parser.add_argument(
         "--scope-document",
         action="append",
-        help="in-scope document paths (instead of a bundle)",
+        help="in-scope document paths; replaces the bundle and program-file scope"
+        " (needs --scope-from bundle)",
     )
     parser.add_argument(
         "--scope-from",

@@ -199,9 +199,9 @@ PROGRAM_RULES = (
         "no-rule-without-stating-text",
         "encoder source verification and complete-source checks",
         "encoder modules only",
-        "hand_written_nodes",
+        "nodes_without_provision",
     ),
-    ("provisions-only-graph", "decision record", "no", "hand_written_nodes"),
+    ("provisions-only-graph", "decision record", "no", "nodes_without_provision"),
     (
         "state-fills-federal-slot-by-name",
         "decision record; program-file wiring by hand",

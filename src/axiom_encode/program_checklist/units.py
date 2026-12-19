@@ -138,18 +138,24 @@ class Release:
     def document_of(self, citation: str) -> str:
         """The document of a cited path.
 
-        By source: the highest path above (or at) the citation that came from
-        the same source document. Without a recorded source: the child of the
-        nearest collection (a shape guess). ``basis`` records which was used.
+        By source: walking up from the citation, the highest row of the same
+        source document before a row of another source. Without a recorded
+        source: the child of the nearest collection (a shape guess).
+        ``basis`` records which was used.
         """
         parts = citation.split("/")
         source = self.source.get(citation)
         if source:
             self.basis.add("source-document")
-            for end in range(1, len(parts) + 1):
+            document = citation
+            for end in range(len(parts) - 1, 0, -1):
                 prefix = "/".join(parts[:end])
-                if self.source.get(prefix) == source:
-                    return prefix
+                above = self.source.get(prefix)
+                if above == source:
+                    document = prefix
+                elif above is not None:
+                    break
+            return document
         self.basis.add("shape")
         for end in range(len(parts) - 1, 0, -1):
             if self.is_collection("/".join(parts[:end])):
@@ -192,7 +198,8 @@ def real_attempts(attempts: Sequence[Mapping]) -> list[Mapping]:
 
 
 def latest_attempt_state(attempts: Sequence[Mapping]) -> str:
-    """State from the latest attempt; on a tie or a missing time, the later record."""
+    """State from the latest attempt by time. A record with no time sorts
+    before every timed record; on equal times the later record wins."""
     rows = real_attempts(attempts)
     if not rows:
         return "never-tried"
