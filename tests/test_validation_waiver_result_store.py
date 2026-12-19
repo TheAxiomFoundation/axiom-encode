@@ -993,3 +993,18 @@ def test_the_store_is_never_written_inside_the_checkout(
 
     with pytest.raises(ValueError, match="--write-result-store"):
         _run_audit(audit_repo, capsys, execution_inputs=arguments)
+
+
+def test_an_unreadable_dependency_root_makes_the_key_unavailable(root, tmp_path):
+    args = type(
+        "Args",
+        (),
+        {"corpus_path": tmp_path, "rulespec_dependency_root": [tmp_path / "absent"]},
+    )()
+    context = cli._result_key_context(args, root)
+
+    status, reason = _key(root, context=_context(flags=context.flags))
+
+    assert context.flags["rulespec_dependency_roots"] is None
+    assert status == "unavailable"
+    assert "flag input" in reason
