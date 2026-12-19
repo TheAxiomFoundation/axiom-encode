@@ -33,11 +33,13 @@ repository setting. Turning one on is one pull request:
 of its tests starts with every switch off and names the switches it turns on,
 so it does not depend on the shipped values. It fails when a switch in a
 `reviewed_replacement*.py` module is added without an entry here, or is
-declared twice or set anywhere else in `src/`. It shows for each switch that:
+declared twice or written anywhere else in `src/` (assignment, `setattr`,
+a `globals()` key, a loop or tuple target, a `global` statement). It shows for each switch that:
 
 - (a) off, every public function whose first statement is its module's switch
-  gate (more than 50 functions in the seven lane modules) refuses before it
-  uses any argument, and the entry points that read GitHub make no read;
+  gate (61 functions in the seven lane modules) refuses before it uses any
+  argument, and the entry points that read GitHub make no read; a public
+  function that calls a gate must call it as its first statement;
 - (b) turned on alone, the switch opens no other gate;
 - (c) on, each admission rule refuses its known-bad case.
 

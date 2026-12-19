@@ -315,6 +315,87 @@ def test_nothing_else_in_the_encoder_assigns_a_switch():
                     assert "environ" not in line and "getenv" not in line, line
 
 
+def _switch_writes(tree: ast.AST) -> list[str]:
+    """Each write of a switch name: assignment, setattr, or a subscript key."""
+    names = set(SWITCH_NAMES)
+    writes = []
+
+    def target_names(target):
+        if isinstance(target, ast.Name) and target.id in names:
+            yield target.id
+        elif isinstance(target, ast.Attribute) and target.attr in names:
+            yield target.attr
+        elif isinstance(target, ast.Subscript):
+            key = target.slice
+            if isinstance(key, ast.Constant) and key.value in names:
+                yield key.value
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for element in target.elts:
+                yield from target_names(element)
+        elif isinstance(target, ast.Starred):
+            yield from target_names(target.value)
+
+    for node in ast.walk(tree):
+        targets = []
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            targets = [node.target]
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            targets = [node.target]
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            targets = [item.optional_vars for item in node.items if item.optional_vars]
+        elif isinstance(node, ast.NamedExpr):
+            targets = [node.target]
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            writes.extend(
+                f"{type(node).__name__} {n}" for n in node.names if n in names
+            )
+        elif isinstance(node, ast.Call):
+            func = node.func
+            called = getattr(func, "id", None) or getattr(func, "attr", None)
+            if called in {"setattr", "setdefault", "update", "__setitem__"}:
+                for argument in [*node.args, *(k.value for k in node.keywords)]:
+                    if isinstance(argument, ast.Constant) and argument.value in names:
+                        writes.append(f"{called} {argument.value}")
+            writes.extend(f"{called} {k.arg}" for k in node.keywords if k.arg in names)
+        for target in targets:
+            writes.extend(f"assign {name}" for name in target_names(target))
+    return writes
+
+
+def test_no_code_in_the_encoder_writes_a_switch_another_way():
+    """Beyond plain assignment: no setattr, globals() key, tuple or loop
+    target, global statement or keyword argument names a switch."""
+    for path in sorted(SOURCE.rglob("*.py")):
+        writes = _switch_writes(ast.parse(path.read_text(encoding="utf-8")))
+        expected = [
+            f"assign {name}"
+            for module, name in SWITCHES
+            if path.name == Path(module.__file__).name
+        ]
+        if path.name == "reviewed_replacement_universe.py":
+            expected += ["Global UNIVERSE_VALIDATION_ENABLED"]
+            expected += ["assign UNIVERSE_VALIDATION_ENABLED"]
+        assert sorted(writes) == sorted(expected), path
+
+
+def test_the_switch_write_scan_finds_each_kind_of_write():
+    """The scan above is able to fail: each known-bad write is found."""
+    for source in (
+        "REVIEWED_REPLACEMENT_ENABLED = True",
+        "mod.PIN_CASCADE_ENABLED = True",
+        "a, REPLACEMENT_SPLIT_ENABLED = 1, True",
+        'setattr(mod, "UNIVERSE_VALIDATION_ENABLED", True)',
+        'globals()["PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER"] = True',
+        "vars(mod).update(REVIEWED_REPLACEMENT_RECEIPT_ENABLED=True)",
+        "for REVIEWED_REPLACEMENT_ENABLED in (True,): pass",
+        "def f():\n    global PIN_CASCADE_ENABLED",
+    ):
+        assert _switch_writes(ast.parse(source)), source
+    assert _switch_writes(ast.parse("x = REVIEWED_REPLACEMENT_ENABLED")) == []
+
+
 def test_the_activation_document_lists_each_switch_in_order():
     text = ACTIVATION_DOC.read_text(encoding="utf-8")
     headings = re.findall(r"^### \d+\. `([A-Z0-9_]+)`", text, re.M)
@@ -410,6 +491,26 @@ def _gate_first_functions() -> list[tuple[str, object]]:
 
 
 GATE_FIRST = _gate_first_functions()
+# The number of gate-first public functions today. A function that drops its
+# gate changes the count; a new gated function adds one (update it then).
+GATE_FIRST_COUNT = 61
+
+
+def test_a_public_function_that_calls_a_gate_calls_it_first():
+    """A gate moved below other work would drop out of the tripwire set."""
+    first = {label for label, _function in GATE_FIRST}
+    for module in GATED_MODULES:
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef) or node.name.startswith("_"):
+                continue
+            gates = {
+                getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+                for call in ast.walk(node)
+                if isinstance(call, ast.Call)
+            } & _GATES
+            label = f"{module.__name__.rsplit('.', 1)[1]}.{node.name}"
+            assert not gates or label in first, label
 
 
 def test_the_writers_and_readers_are_gated_first():
@@ -433,7 +534,7 @@ def test_the_writers_and_readers_are_gated_first():
         "reviewed_replacement_split_content.verify_split_candidate",
     ):
         assert entry in labels, entry
-    assert len(labels) >= 50
+    assert len(labels) == GATE_FIRST_COUNT
 
 
 @pytest.mark.parametrize(
@@ -830,7 +931,10 @@ def test_on_a_cascade_without_a_needed_refresh_refuses_at_signing(activated):
     """The admission ACCEPTS this PR: it derives the cascade from the PR's own
     files only. The signing run derives the cascade from the whole base tree
     (``admit_cascade``) and refuses unless the admitted record matches it
-    (``record_matches``); the closure check names the stale pinner."""
+    (``record_matches``); the closure check names the stale pinner. That the
+    signing run calls ``record_matches`` is shown in
+    ``tests/test_reviewed_replacement_pin_cascade_promotion.py`` ("differs
+    from the admitted cascade")."""
     base = base_files()
     head = head_files(base, new_primary())
     head[DEEP] = base[DEEP]
@@ -897,8 +1001,10 @@ def test_on_a_same_path_replacement_that_adds_child_modules_refuses(
     head[child.removesuffix(".yaml") + ".test.yaml"] = b"[]\n"
     test = child.removesuffix(".yaml") + ".test.yaml"
     refused(base, head, f"changes {test}, which is neither the replacement of")
+    del head[test]
+    refused(base, head, f"changes {child}, which is neither the replacement of")
     _set(monkeypatch, {"PIN_CASCADE_ENABLED"}, False)
-    refused(base, head, f"changes {test}, which is outside the replacement of")
+    refused(base, head, f"changes {child}, which is outside the replacement of")
 
 
 # F5: the owner decision lifts only the owner-class refusal.
