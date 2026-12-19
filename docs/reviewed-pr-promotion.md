@@ -1204,9 +1204,14 @@ new-module and a replacement admission is refused.
 **Read budget.** After the preflight, one replacement job takes about 61
 anonymous reads (`reads_after_preflight`), more than the 60 an hour of one
 runner address. The count assumes one page each of changed files and of
-reviews. The preflight reserves them and waits for the reset when the budget
-is short, but one window cannot hold all of them: the last reads of a job
-depend on the next window. Open before activation.
+reviews. Every preflight therefore waits for the reset and reads again, and
+the job still starts with fewer reads than it needs. The last reads are the
+publication recheck and the review record read; the publication recheck runs
+after the signature, so a used-up budget there leaves a signature that is not
+published. Open before activation. Proposed fixes, not built: read with the
+job's own token (authenticated budget), or drop one of the writer's two
+candidate re-verifications (16 reads) now that the run recheck runs before
+the signature.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record and

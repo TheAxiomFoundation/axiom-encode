@@ -189,8 +189,9 @@ class Writer:
         # run revalidation refuse, ``events`` orders it against the signature.
         self.run_admission: dict | None = None
         self.omit_run_admission = False
-        self.revoked = False
+        self.revoked: Exception | None = None
         self.events: list[str] = []
+        self.revalidated: list[dict] = []
         self.behavior_change_record = None
         self.generator = {"identity": "codex:gpt-5", "evidence_sha256": "3" * 64}
         # The real tools of whole-tree validation (the ``tools`` fixture);
@@ -453,8 +454,9 @@ class Writer:
 
     def _revalidate_run(self, expected):
         self.events.append("revalidate")
-        if self.revoked:
-            raise AdmissionError("protected run changed after provisioning")
+        self.revalidated.append(expected)
+        if self.revoked is not None:
+            raise self.revoked
         return expected
 
     def _sign(self, payload, broker):
@@ -1986,6 +1988,9 @@ def test_the_run_authorization_is_rechecked_once_before_signing(
     run.run(monkeypatch)
     assert run.signed == 1
     assert run.events == ["revalidate", "sign"]
+    # The attested run admission, as the provisioner wrote it.
+    attested = json.loads((tmp_path / "runtime-attestation.json").read_text())
+    assert run.revalidated == [attested["reviewed_replacement_run"]]
 
 
 def test_an_authorization_revoked_before_signing_refuses(tmp_path, monkeypatch, tools):
@@ -1993,8 +1998,18 @@ def test_an_authorization_revoked_before_signing_refuses(tmp_path, monkeypatch, 
     # approval was dismissed (or main moved, or the run was cancelled).
     run = Writer(tmp_path, "no-owner")
     run.tools = tools
-    run.revoked = True
+    run.revoked = AdmissionError("protected run changed after provisioning")
     with pytest.raises(ValueError, match="run authorization is no longer current"):
+        run.run(monkeypatch)
+    assert run.events == ["revalidate"]
+    run.assert_untouched()
+
+
+def test_a_failed_authorization_read_signs_nothing(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.revoked = OSError("GitHub unreachable")
+    with pytest.raises(OSError, match="GitHub unreachable"):
         run.run(monkeypatch)
     assert run.events == ["revalidate"]
     run.assert_untouched()

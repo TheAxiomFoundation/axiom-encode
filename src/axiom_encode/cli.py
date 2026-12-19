@@ -12327,16 +12327,13 @@ def _reviewed_replacement_universe_tools(
     )
 
 
-def _trusted_reviewed_replacement_admission() -> dict:
-    """The writer member of the trusted replacement admission, or refuse."""
-
-    return _trusted_reviewed_replacement_members()[0]
-
-
-def _trusted_reviewed_replacement_members() -> tuple[dict, dict]:
+def _trusted_reviewed_replacement_admission(
+    *, with_run: bool = False
+) -> dict | tuple[dict, dict]:
     """The run-scoped reviewed replacement admission and run admission, or refuse.
 
-    The run admission (key ``reviewed_replacement_run``) is what the root
+    The writer member alone, or with ``with_run`` the pair. The run
+    admission (key ``reviewed_replacement_run``) is what the root
     provisioner admitted: the protected run, its dispatcher, the reviews. It
     names the same workflow commit, selector and record as the writer member;
     the writer rechecks it live before signing
@@ -12380,7 +12377,7 @@ def _trusted_reviewed_replacement_members() -> tuple[dict, dict]:
             "trusted runtime holds no reviewed replacement run admission for "
             "this admission"
         )
-    return live, run
+    return (live, run) if with_run else live
 
 
 def _revalidate_reviewed_replacement_run(run_admission: dict) -> None:
@@ -12708,7 +12705,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     if git_output("rev-parse", "HEAD").decode().strip() != reviewed_ref:
         raise ValueError("reviewed candidate checkout does not match its exact ref")
 
-    live, run_admission = _trusted_reviewed_replacement_members()
+    live, run_admission = _trusted_reviewed_replacement_admission(with_run=True)
     selector_payload = live["selector"]
     if not isinstance(selector_payload, dict) or str(
         selector_payload.get("run_id")

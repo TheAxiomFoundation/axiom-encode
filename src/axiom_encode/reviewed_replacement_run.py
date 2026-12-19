@@ -246,10 +246,10 @@ def reads_after_preflight() -> int:
     The root provisioner's admission (the run, the PR, the reviews twice and
     one candidate verification), the writer's two live re-verifications, the
     writer's run revalidation before it signs (four reads), the publication
-    recheck (four reads) and the review record read (one): 61.
-    It assumes one page each of changed files and of reviews; a larger
-    candidate or review history takes more, and the preflight then waits
-    for the reset more often.
+    recheck (four reads) and the review record read (one): 61. That is more
+    than the 60 anonymous reads an hour of one runner address, so every
+    preflight waits for the reset and the job still starts short: open
+    before activation (docs/reviewed-pr-promotion.md, "Read budget").
     """
     return (4 + CANDIDATE_READS) + 2 * CANDIDATE_READS + 4 + 4 + 1
 
