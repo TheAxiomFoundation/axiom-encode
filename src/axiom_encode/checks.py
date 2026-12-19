@@ -106,6 +106,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.owner_checks",
     "axiom_encode.producer_review_guidance",
     "axiom_encode.program_entity_reads",
+    "axiom_encode.program_slots",
     "axiom_encode.repair_companion",
     "axiom_encode.reviewed_repair_patch",
     "axiom_encode.reviewed_replacement_pin_cascade",
