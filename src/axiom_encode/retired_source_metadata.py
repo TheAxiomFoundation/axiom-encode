@@ -29,6 +29,7 @@ from .corpus_resolver import (
 )
 from .harness.validator_pipeline import (
     _parse_rulespec_target,
+    evaluate_numeric_grounding_values_scoped,
     find_ungrounded_numeric_issues_scoped,
 )
 from .owner_checks import LEGACY_V1_OWNER_SHAPE_CHECK
@@ -1220,8 +1221,14 @@ def require_no_new_numeric_finding(
     """Refuse a promoted primary that makes a rule's number ungrounded.
 
     A plural list let every listed unit ground the module's numbers. One
-    primary citation does not: a rule whose proof atom carries table cells and
-    no excerpt, for example, is grounded by the module's source text only. So
+    primary citation does not. The validator reads, for each number, the
+    module source (the primary) and the evidence of the proof atom at the
+    number's own path. For a module that this migration writes (the record
+    ``plural_citation_history``), an atom that cites a listed unit also gets
+    the text of that unit (owner decision of 2026-12-17), so a table on the
+    second listed page stays grounded when its own rule cites that page. A
+    number that only another listed unit states, or a rule with no atom at the
+    number's path, is not grounded. So
     the validator's own grounding check runs twice for each module whose
     primary a plural list gave: on the base bytes with the text of all listed
     units as the module source, and on the migrated bytes with the text of the
@@ -1342,6 +1349,83 @@ def finding_identity(
     return name, _sha256(canonical_json_bytes(payload))[:16]
 
 
+# The validator's finding for a number that its evidence does not state. The
+# validator has no typed check for it; a test pins this text against the
+# validator's own output.
+_NUMERIC_FINDING: Final = re.compile(
+    r"Ungrounded generated numeric literal: (?P<display>.+?) does not appear "
+    r"as a substantive numeric value in the source text\."
+)
+
+
+def _has_evidence_atom_without_citation(content: bytes) -> bool:
+    """Say whether a proof atom carries evidence text and cites no unit."""
+
+    try:
+        payload = yaml.safe_load(content.decode("utf-8"))
+    except (UnicodeError, yaml.YAMLError):
+        return True
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    for rule in rules if isinstance(rules, list) else ():
+        metadata = rule.get("metadata") if isinstance(rule, dict) else None
+        proof = metadata.get("proof") if isinstance(metadata, dict) else None
+        if not isinstance(proof, dict) and isinstance(rule, dict):
+            proof = rule.get("proof")
+        atoms = proof.get("atoms") if isinstance(proof, dict) else None
+        for atom in atoms if isinstance(atoms, list) else ():
+            source = atom.get("source") if isinstance(atom, dict) else None
+            if not isinstance(source, dict):
+                continue
+            cited = source.get("corpus_citation_path")
+            if isinstance(cited, str) and cited.strip():
+                continue
+            if any(
+                isinstance(source.get(field), str) and source[field].strip()
+                for field in ("excerpt", "quote")
+            ) or isinstance(source.get("table"), dict):
+                return True
+    return False
+
+
+def own_unit_grounded_numbers(
+    after: bytes, *, listed_paths: "Sequence[str]", source_text
+) -> frozenset[str]:
+    """Return the numbers of a migrated module that their own units state.
+
+    A number is in the result only when the text of the unit that its own
+    rule cites, in the proof atom at the number's own path, states it. The
+    validator's grounding function decides that, as it does for a module with
+    one source; no module source text is given, so nothing but the rule's own
+    atom can ground a number. Only the listed units are read: an atom that
+    cites another unit, or a listed unit that the release does not hold, has no
+    text. A rule with no atom at the number's path grounds nothing. A number
+    that the module writes in several places is in the result only when every
+    place is grounded this way.
+
+    The validator accepts an excerpt, a quote or a table cell of an atom that
+    cites no unit as it is written, with no unit text to hold it to. Such an
+    atom states a number that no listed unit is known to state, so a module
+    that has one gets the empty result: the function cannot tell which
+    numbers that atom grounded.
+
+    Each number is named as the validator's finding names it (``0.20 (0.2)``).
+    ``source_text`` returns the release text of one citation path, or ``None``.
+    """
+
+    if _has_evidence_atom_without_citation(after):
+        return frozenset()
+    texts = {path: source_text(path) for path in listed_paths}
+    grounded: dict[str, bool] = {}
+    for _line, raw, value, is_grounded in evaluate_numeric_grounding_values_scoped(
+        after.decode("utf-8"),
+        module_source_text=None,
+        proof_source_texts=texts,
+    ):
+        display = raw if raw == f"{value:g}" else f"{raw} ({value:g})"
+        grounded[display] = grounded.get(display, True) and bool(is_grounded)
+    return frozenset(display for display, every in grounded.items() if every)
+
+
 def finding_changes(
     before: "Sequence[Mapping[str, object]]",
     after: "Sequence[Mapping[str, object]]",
@@ -1393,6 +1477,7 @@ def require_no_new_finding(
     migration: "RetiredSourceMetadataMigration",
     *,
     findings,
+    source_text=None,
 ) -> list[dict[str, object]]:
     """Refuse a migration that changes a validator finding of a changed module.
 
@@ -1410,8 +1495,9 @@ def require_no_new_finding(
 
     A gained finding refuses the whole plan. A finding that the migrated
     module no longer has refuses it too, unless the retired layout itself
-    explains it. Three explanations are accepted, each only on a primary and
-    each decided from the finding's own text, with no judgment:
+    explains it. Four explanations are accepted, each only on a primary and
+    each decided with no judgment (the first three from the finding's own
+    text, the fourth by the validator's grounding function):
 
     - ``retired-layout``: one of the two findings that the layout causes
       (``RETIRED_LAYOUT_FINDINGS``). The migration exists to remove them.
@@ -1425,6 +1511,14 @@ def require_no_new_finding(
       ``values`` entry, on a module whose ``values`` the migration removes.
       The parameter rule restates that entry (the v3 proof), and the numeric
       grounding check still reads the rule's own number.
+    - ``own-unit-grounding`` (owner decision of 2026-12-17): an "Ungrounded
+      generated numeric literal" finding on a module whose plural list the
+      migration removes, when the unit that the number's own rule cites states
+      the number (``own_unit_grounded_numbers``). On the base bytes the
+      validator reads no text for a plural list, so it reports the number; on
+      the migrated bytes it reads the cited unit. The explanation needs
+      ``source_text`` (the release text of one citation path, or ``None``);
+      without it no numeric finding is explained.
 
     Any other finding that goes is a validator result that one primary
     changed and nobody read: a check that the primary's text now satisfies or
@@ -1459,8 +1553,24 @@ def require_no_new_finding(
             and message.startswith(_REMOVED_VALUES_FINDING)
         ):
             return "removed-values"
+        listed = primary.get("removed_corpus_citation_paths")
+        numeric = _NUMERIC_FINDING.match(message)
+        if (
+            listed is not None
+            and source_text is not None
+            and record["check"] == "untyped"
+            and numeric is not None
+        ):
+            if path not in own_unit:
+                own_unit[path] = own_unit_grounded_numbers(
+                    after_bytes[path], listed_paths=listed, source_text=source_text
+                )
+            if numeric["display"] in own_unit[path]:
+                return "own-unit-grounding"
         return None
 
+    after_bytes = {item.path.as_posix(): item.after for item in migration.files}
+    own_unit: dict[str, frozenset[str]] = {}
     report: list[dict[str, object]] = []
     for item in sorted(migration.files, key=lambda item: item.path.as_posix()):
         path = item.path.as_posix()
