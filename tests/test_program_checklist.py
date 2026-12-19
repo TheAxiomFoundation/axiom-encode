@@ -231,7 +231,7 @@ def _git(repo: Path, *args: str) -> None:
         "GIT_AUTHOR_EMAIL": "t@example.invalid",
         "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@example.invalid",
-        "PATH": os.environ["PATH"],
+        "PATH": os.environ.get("PATH", ""),
     }
     subprocess.run(
         ["git", "-C", str(repo), *args], check=True, capture_output=True, env=env
