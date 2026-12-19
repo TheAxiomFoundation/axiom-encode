@@ -173,6 +173,7 @@ def test_every_rule_is_registered():
         labels.RULE_HISTORY_BLOCK,
         labels.RULE_RUNNING_HEADER,
         labels.RULE_REGISTER_HISTORY,
+        labels.RULE_PA_SECTION_HISTORY,
         labels.RULE_SECTION_LABEL,
         labels.RULE_DIGIT_JOINER,
     }
@@ -437,6 +438,61 @@ def test_register_look_alike_keeps_its_demand(switched_off, source, citation, ke
 
 def test_reporter_of_the_units_own_state():
     assert _rules("13 Pa.B. 1086 (02/01/10)", PA) == [labels.RULE_REGISTER_HISTORY]
+
+
+# -- Pennsylvania legislative history -----------------------------------------
+
+PA_ARTICLE = "us-pa/statute/act-1971-2/article-3"
+PA_NOTE = "(307.7 added Dec. 23, 1983, P.L.370, No.90)"
+
+
+@pytest.mark.parametrize(
+    ("section", "note"),
+    [
+        ("307.7", PA_NOTE),
+        ("308", "(308 added Aug. 31, 1971, P.L.362, No.93)"),
+        ("307.21", "(307.21 added June 22, 2001, P.L.353, No.23)"),
+        ("302.1", "(302.1 amended Aug. 4, 1991, P.L.97, No.22)"),
+    ],
+)
+def test_pa_history_releases_only_own_section(switched_off, section, note):
+    citation = f"{PA_ARTICLE}/section-{section}"
+    source = f"Allow $450.\n{note}\nThe maximum is $925."
+    _assert_released(switched_off, source, citation, [450, 925], [float(section)])
+    (match,) = labels.structural_label_discharges(source, corpus_citation_path=citation)
+    assert match.rule == labels.RULE_PA_SECTION_HISTORY
+    assert source[slice(*match.span)] == section
+    assert source[slice(*match.matched)] == note
+
+
+@pytest.mark.parametrize("profile", PROFILES)
+def test_pa_history_keeps_equal_amount_and_time_limit(profile):
+    source = "Allow $334 for 6 months.\n(334 added Aug. 31, 1971, P.L.362, No.93)"
+    view, typed = _readings(source, f"{PA_ARTICLE}/section-334", profile)
+    assert view == [6, 334]
+    assert typed == {6, 334}
+
+
+@pytest.mark.parametrize(
+    ("citation", "note"),
+    [
+        (f"{PA_ARTICLE}/section-307.70", PA_NOTE),
+        (f"{PA_ARTICLE}/section-307.7/a", PA_NOTE),
+        ("us-pa/regulation/act-1971-2/article-3/section-307.7", PA_NOTE),
+        ("us-ny/statute/act-1971-2/article-3/section-307.7", PA_NOTE),
+        (f"{PA_ARTICLE}/section-307.7", "Pay " + PA_NOTE),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE + " per month."),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("added", "dollars")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("23,", "39,")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("P.L.", "P.X.")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("P.L.370, ", "")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("1983", "198")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace("Dec.", "Tax")),
+        (f"{PA_ARTICLE}/section-307.7", PA_NOTE.replace(", No.90", "")),
+    ],
+)
+def test_pa_history_keeps_unproven_numbers(switched_off, citation, note):
+    _assert_kept(switched_off, f"Allow the following.\n{note}", citation, [307.7])
 
 
 # -- R4a: a dash between digit groups is not a sign ------------------------------

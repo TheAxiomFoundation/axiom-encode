@@ -42,6 +42,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     parenthesized date (``13 DE Reg. 1086 (02/01/10)``), at a history position
     (it opens a line or follows the end of a sentence or of another note).
     Every number inside the note is discharged.
+``statute-history/pa-own-section``
+    A Pennsylvania act's added or amended history line. Only the leading
+    label matching the citation's own section number is discharged.
 ``register-history/annotation-block``
     The History block that ends the stored body of a New Jersey Administrative
     Code section: one ``History HISTORY:`` marker after the end of a sentence,
@@ -86,6 +89,7 @@ from typing import Any
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
+RULE_PA_SECTION_HISTORY = "statute-history/pa-own-section"
 RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_RUNNING_HEADER = "running-header/document-page-line"
@@ -100,6 +104,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
         "a label of a proven list run that is flattened into running text"
     ),
     RULE_REGISTER_HISTORY: "a whole state register history note citation",
+    RULE_PA_SECTION_HISTORY: "the section label in its Pennsylvania act history note",
     RULE_HISTORY_BLOCK: (
         "a note of a New Jersey History block whose every sentence parses"
     ),
@@ -615,6 +620,35 @@ def register_history_discharges(
     )
 
 
+# The section label in a Pennsylvania act's history line is a locator. Require
+# the full publication reference and the same spelling as the owning section
+# (307.10 and 307.1 are distinct). Only the label's own span is discharged.
+_PA_SECTION_PATH = re.compile(
+    r"us-pa/statute/act-[0-9]{4}-[0-9]+/article-[0-9]+/section-([0-9]+(?:\.[0-9]+)?)"
+)
+_PA_SECTION_HISTORY = re.compile(
+    r"^[ \t]*\((?P<section>[0-9]+(?:\.[0-9]+)?)[ \t]+(?:added|amended)[ \t]+"
+    rf"{_MONTH}[ \t]+(?:0?[1-9]|[12][0-9]|3[01]),[ \t]+(?:19|20)[0-9]{{2}},[ \t]+"
+    r"P\.L\.[ \t]*[0-9]+,[ \t]+No\.[ \t]*[0-9]+\)[ \t]*\r?$",
+    re.MULTILINE,
+)
+
+
+def _pa_section_history_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    path = _PA_SECTION_PATH.fullmatch(corpus_citation_path)
+    if path is None:
+        return ()
+    return tuple(
+        StructuralLabelDischarge(
+            RULE_PA_SECTION_HISTORY, note.span("section"), note.span()
+        )
+        for note in _PA_SECTION_HISTORY.finditer(text)
+        if note["section"] == path[1]
+    )
+
+
 # -- R3b: the History block of a New Jersey rule --------------------------------
 #
 # The stored body of a New Jersey Administrative Code section ends with the
@@ -984,6 +1018,9 @@ def structural_label_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *register_history_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+        *_pa_section_history_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *history_block_discharges(

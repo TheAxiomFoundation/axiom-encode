@@ -1,0 +1,14 @@
+format: rulespec/v1
+module:
+  status: deferred
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us-pa/statute/act-1971-2/article-3/section-308
+    source_sha256: ac39f16a552e0cb9a83a97c2f4f0fc47c65ed958a25bb0ede5a7fb1f55ef149b
+  summary: |-
+    The income of a nonresident individual shall be that part of his income derived from sources within this Commonwealth as defined in this article.
+  deferred_outputs:
+    - output: us-pa:statutes/act-1971-2/article-3/section-308#nonresident_income
+      reason: Cannot be computed until us-pa/statute/act-1971-2/article-3 is encoded.
+rules: []
