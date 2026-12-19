@@ -19,6 +19,9 @@ from .landings import REPLAY_VERSION, DoneEvent, replay_done_events
 from .projection import first_event_time, project_milestone, project_scope
 from .scope import apply_checklist, load_corpus_units, program_scopes
 from .stages import (
+    SCHEMA as STAGES_SCHEMA,
+)
+from .stages import (
     attempts_from_rows,
     build_timelines,
     first_landed,
@@ -318,7 +321,11 @@ def _units_file(path: str) -> tuple[list[str], dict[str, str]]:
     """Citations (first tab-separated field) and an optional program (second)."""
     units: list[str] = []
     programs: dict[str, str] = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(f"--units: cannot read {path}: {error.strerror}") from None
+    for line in text.splitlines():
         fields = [f.strip() for f in line.split("\t")]
         citation = fields[0]
         if not citation or citation.startswith("#") or citation in units:
@@ -330,10 +337,25 @@ def _units_file(path: str) -> tuple[list[str], dict[str, str]]:
 
 
 def cmd_stages(args: argparse.Namespace) -> int:
+    if args.no_open and args.at:
+        raise SystemExit("--no-open and --at exclude each other")
     paths = sorted({p for pattern in args.results or [] for p in glob.glob(pattern)})
     attempts = attempts_from_rows(read_attempt_rows(paths))
+    if not attempts:
+        print("warning: no attempt rows loaded from --results", file=sys.stderr)
     reviews = read_review_records(args.review_records or [])
-    events, waits = read_events(args.events or [])
+    try:
+        events, waits = read_events(args.events or [])
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"--events: {error}") from None
+    # Stages with an input source; the open interval before any other stage
+    # is not attributed.
+    sources = {"first_attempt", "clean_candidate", "reviewer_verdict"}
+    if args.review_records:
+        sources.add("second_review")
+    if args.rulespec:
+        sources.add("landed")
+    sources |= {stage for unit in events.values() for stage in unit}
     landed = {}
     if args.rulespec:
         done, _, _ = _events(args)
@@ -356,6 +378,7 @@ def cmd_stages(args: argparse.Namespace) -> int:
             waits=waits,
             now=now,
             rule_kind_of=_rule_kind_of,
+            sources=sources,
         )
         summary = summarize(timelines, label=label, now=now)
         if args.per_unit:
@@ -363,7 +386,7 @@ def cmd_stages(args: argparse.Namespace) -> int:
         documents.append(summary)
         texts.append(stages_markdown(summary))
     _write(
-        {"sets": documents} if len(documents) != 1 else documents[0],
+        {"schema": STAGES_SCHEMA, "sets": documents},
         args.json_out,
         "\n".join(texts),
         args.markdown_out,

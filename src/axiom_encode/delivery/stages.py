@@ -21,9 +21,15 @@ reason of an interval is the work the next stage waits for; recorded
 evidence overrides it: attempt outcomes (a refusal, an infra failure, a
 reviewer no; a retry on a newer runtime waits for that runtime,
 ``runtime_install``, until it is first in use anywhere, and in the queue,
-``queue_wait``, after) and explicit wait events
-(``merge_queue_failure``, ``re_pin``, ``waiver_change`` and the like, over a
-time window). Nothing is guessed: a stage with no source stays missing.
+``queue_wait``, after; the gap between two refused attempts on the same
+runtime counts as ``encoder_refusal``, the cause of the retry) and explicit
+wait events (``merge_queue_failure``, ``re_pin``, ``waiver_change`` and the
+like, over a time window). Nothing is guessed: a stage with no source stays
+missing, an interval that skips an unrecorded stage is ``unattributed``, and
+the open interval before a stage with no input source is ``unattributed``.
+
+A unit that landed before its first recorded attempt (an earlier pipeline
+landed it) is counted, but left out of the durations and the wait shares.
 
 Inputs that GitHub or a person holds (signing runs, train pull requests,
 audits, served reads, wait windows) come in as an events file, one JSON
@@ -40,7 +46,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from .dimensions import unit_dimensions
 from .projection import quantile
@@ -159,6 +165,12 @@ class UnitTimeline:
     attempts: int = 0
 
     @property
+    def landed_before_first_attempt(self) -> bool:
+        landed = self.stages.get("landed")
+        first = self.stages.get("first_attempt")
+        return landed is not None and (first is None or landed < first)
+
+    @property
     def last_stage(self) -> str | None:
         reached = [s for s in STAGES if s in self.stages]
         return reached[-1] if reached else None
@@ -267,7 +279,12 @@ def read_events(
         ):
             if not line.strip():
                 continue
-            event = json.loads(line)
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"{path}:{number}: not JSON ({error.msg})") from None
+            if not isinstance(event, dict):
+                raise ValueError(f"{path}:{number}: not a JSON object")
             citation = str(event.get("citation") or "")
             if not citation:
                 raise ValueError(f"{path}:{number}: event without a citation")
@@ -276,6 +293,10 @@ def read_events(
                 moment = parse_time(event.get("at"))
                 if stage not in STAGES or moment is None:
                     raise ValueError(f"{path}:{number}: bad stage event {event!r}")
+                if stage in _ATTEMPT_STAGES:
+                    raise ValueError(
+                        f"{path}:{number}: {stage} comes from attempt records only"
+                    )
                 current = stages[citation].get(stage)
                 if current is None or moment < current:
                     stages[citation][stage] = moment
@@ -305,10 +326,9 @@ def program_of(run_names: Iterable[str]) -> str:
 
 def _attempt_stages(attempts: Sequence[Attempt]) -> dict[str, datetime]:
     stages: dict[str, datetime] = {}
-    measured = [a for a in attempts if not a.infra]
     if attempts:
         stages["first_attempt"] = attempts[0].started
-    clean = [a for a in measured if a.clean]
+    clean = [a for a in attempts if a.clean]
     if clean:
         stages["clean_candidate"] = clean[0].ended
     yes = [a for a in clean if a.review == "yes"]
@@ -364,8 +384,28 @@ def _attempt_segments(
     until: datetime,
     runtimes: Mapping[str, datetime] | None = None,
 ) -> list[Segment]:
-    """Reasons over the attempt phase, up to the reviewer verdict (``until``)."""
+    """Reasons over the attempt phase, up to ``until``. Attempts that overlap
+    (parallel runs) are clipped so that no time counts twice."""
     segments: list[Segment] = []
+    clipped: list[Attempt] = []
+    covered: datetime | None = None
+    for attempt in attempts:
+        start = attempt.started if covered is None else max(attempt.started, covered)
+        if covered is not None and attempt.ended <= covered:
+            continue
+        clipped.append(
+            Attempt(
+                attempt.citation,
+                start,
+                attempt.ended,
+                attempt.outcome,
+                attempt.review,
+                attempt.encoder_version,
+                attempt.run_name,
+            )
+        )
+        covered = attempt.ended
+    attempts = clipped
     for index, attempt in enumerate(attempts):
         if attempt.started >= until:
             break
@@ -389,7 +429,9 @@ def _attempt_segments(
         elif following.encoder_version != attempt.encoder_version:
             segments.extend(
                 _runtime_split(
-                    end, gap_end, (runtimes or {}).get(following.encoder_version)
+                    end,
+                    gap_end,
+                    _newer_runtime_ready(attempt.encoder_version, runtimes or {}),
                 )
             )
             continue
@@ -417,6 +459,47 @@ def _paint(segments: list[Segment], windows: Sequence[WaitWindow]) -> list[Segme
     return segments
 
 
+def _as_of(
+    now: datetime | None,
+    attempts: Sequence[Attempt],
+    review_times: Sequence[datetime],
+    landed: datetime | None,
+    events: Mapping[str, datetime] | None,
+    waits: Sequence[WaitWindow],
+):
+    """The inputs as they stood at ``now``: later records are left out and
+    running attempts and wait windows end at ``now``."""
+    if now is None:
+        return attempts, review_times, landed, dict(events or {}), list(waits)
+    kept = []
+    for attempt in attempts:
+        if attempt.started >= now:
+            continue
+        if attempt.ended > now:
+            attempt = Attempt(
+                attempt.citation,
+                attempt.started,
+                now,
+                "running",
+                "absent",
+                attempt.encoder_version,
+                attempt.run_name,
+                attempt.candidate_path,
+            )
+        kept.append(attempt)
+    return (
+        kept,
+        [t for t in review_times if t <= now],
+        landed if landed is not None and landed <= now else None,
+        {s: t for s, t in (events or {}).items() if t <= now},
+        [
+            WaitWindow(w.citation, w.reason, w.start, min(w.end, now))
+            for w in waits
+            if w.start < now
+        ],
+    )
+
+
 def build_timeline(
     citation: str,
     *,
@@ -429,8 +512,14 @@ def build_timeline(
     rule_kind: str = "unknown",
     program: str | None = None,
     runtimes: Mapping[str, datetime] | None = None,
+    sources: Collection[str] | None = None,
 ) -> UnitTimeline:
-    """One unit's stages and wait segments; the open interval runs to ``now``."""
+    """One unit's stages and wait segments as of ``now``; the open interval
+    runs to ``now``. ``sources``: the stages that have an input source (None:
+    all); the open interval before a stage without one is ``unattributed``."""
+    attempts, review_times, landed, events, waits = _as_of(
+        now, attempts, review_times, landed, events, waits
+    )
     timeline = UnitTimeline(citation=citation, attempts=len(attempts))
     stages = _attempt_stages(attempts)
     verdict = stages.get("reviewer_verdict")
@@ -442,8 +531,9 @@ def build_timeline(
             stages["second_review"] = max(
                 t for t in later if t - later[0] <= REVIEW_PASS
             )
-    for stage, moment in (events or {}).items():
-        stages.setdefault(stage, moment)
+    for stage, moment in events.items():
+        if stage not in _ATTEMPT_STAGES:
+            stages.setdefault(stage, moment)
     if landed is not None:
         stages.setdefault("landed", landed)
     timeline.stages = stages
@@ -457,50 +547,71 @@ def build_timeline(
     reached = [(s, stages[s]) for s in STAGES if s in stages]
     if not reached:
         return timeline
-    start = reached[0][1]
-    attempt_end = verdict or stages.get("clean_candidate")
     segments: list[Segment] = []
-    if attempts and reached[0][0] == "first_attempt":
-        horizon = attempt_end or (now if now else attempts[-1].ended)
+    cursor = reached[0][1]
+    previous = reached[0][0]
+    if attempts:
+        first = attempts[0].started
+        later_stages = [
+            t for s, t in reached if s not in _ATTEMPT_STAGES and t >= first
+        ]
+        # The attempt phase ends at the reviewer verdict; without one, at the
+        # first later stage (a unit landed without a verdict), else at now.
+        horizon = verdict or (
+            min(later_stages)
+            if later_stages
+            else (now if now else max(a.ended for a in attempts))
+        )
         segments.extend(_attempt_segments(attempts, horizon, runtimes))
-        cursor = max([start, *[s.end for s in segments]])
-        if attempt_end is None:
-            # Never accepted: since the last attempt the unit waits on a
-            # newer runtime (``runtime_install``, then ``queue_wait`` once one
-            # is in use), or on the reviewer.
+        cursor = max([first, *[seg.end for seg in segments]])
+        if verdict is None and horizon > cursor:
+            # Not accepted: since the last attempt the unit waits on a newer
+            # runtime (``runtime_install``, then ``queue_wait`` once one is in
+            # use), or on the reviewer, or on the infrastructure.
             last = attempts[-1]
-            if now and now > cursor:
-                if last.clean and last.review != "yes":
-                    segments.append(Segment(cursor, now, "review_no"))
-                elif last.infra:
-                    segments.append(Segment(cursor, now, "infra"))
-                else:
-                    ready = _newer_runtime_ready(last.encoder_version, runtimes or {})
-                    segments.extend(_runtime_split(cursor, now, ready))
-            timeline.segments = _paint(segments, waits)
-            return timeline
-    cursor = attempt_end if (attempts and attempt_end) else start
-    after = [(s, t) for s, t in reached if t >= cursor and s not in _ATTEMPT_STAGES]
-    previous = (
-        reached[0][0]
-        if not attempts
-        else ("reviewer_verdict" if verdict else "clean_candidate")
-    )
-    for stage, moment in after:
-        if moment > cursor:
+            if last.clean and last.review != "yes":
+                segments.append(Segment(cursor, horizon, "review_no"))
+            elif last.infra or last.outcome == "running":
+                segments.append(
+                    Segment(cursor, horizon, "infra" if last.infra else "encoding")
+                )
+            else:
+                ready = _newer_runtime_ready(last.encoder_version, runtimes or {})
+                segments.extend(_runtime_split(cursor, horizon, ready))
+            cursor = horizon
+        previous = next(
+            s for s in reversed(STAGES) if s in stages and s in _ATTEMPT_STAGES
+        )
+        if verdict is None and later_stages:
+            previous = None  # the next stage starts at the cursor
+    elif reached[0][0] in _ATTEMPT_STAGES:
+        previous = reached[0][0]
+    for stage, moment in reached:
+        if stage in _ATTEMPT_STAGES or moment < cursor:
+            continue
+        if moment > cursor and previous is not None:
             segments.append(Segment(cursor, moment, _interval_reason(previous, stage)))
-        cursor = max(cursor, moment)
+        cursor = moment
         previous = stage
-    last_stage = reached[-1][0]
-    if now and now > cursor and last_stage != STAGES[-1]:
+    last_stage = timeline.last_stage
+    if (
+        now
+        and now > cursor
+        and last_stage != STAGES[-1]
+        and (verdict is not None or not attempts or last_stage not in _ATTEMPT_STAGES)
+    ):
         following = next(
             s
             for s in STAGES[STAGES.index(last_stage) + 1 :]
             if s not in OPTIONAL_STAGES or s == STAGES[-1]
         )
-        segments.append(
-            Segment(cursor, now, DEFAULT_WAIT.get(following, "unattributed"))
+        has_source = sources is None or following in sources
+        reason = (
+            DEFAULT_WAIT.get(following, "unattributed")
+            if has_source
+            else "unattributed"
         )
+        segments.append(Segment(cursor, now, reason))
     timeline.segments = _paint(segments, waits)
     return timeline
 
@@ -560,40 +671,58 @@ def _summary(values: Sequence[float]) -> dict[str, Any]:
     }
 
 
-def stage_durations(timeline: UnitTimeline) -> dict[str, tuple[float, float]]:
-    """Per stage reached after the first attempt: (seconds since the previous
-    reached stage, seconds since the first attempt). A unit with no recorded
-    attempt, and a stage dated before the first attempt (a unit landed by an
-    earlier pipeline), are left out."""
+def _required_before(stage: str) -> str:
+    """The stage just before ``stage``, optional stages not counted."""
+    index = STAGES.index(stage) - 1
+    while STAGES[index] in OPTIONAL_STAGES:
+        index -= 1
+    return STAGES[index]
+
+
+def stage_durations(
+    timeline: UnitTimeline,
+) -> dict[str, tuple[float | None, float]]:
+    """Per stage reached after the first attempt: (seconds since the stage
+    just before it, optional stages not counted, or None when that stage is
+    not recorded; seconds since the first attempt). A unit with no recorded
+    attempt, and a unit that landed before its first attempt, give nothing."""
     first = timeline.stages.get("first_attempt")
-    out: dict[str, tuple[float, float]] = {}
-    if first is None:
+    out: dict[str, tuple[float | None, float]] = {}
+    if first is None or timeline.landed_before_first_attempt:
         return out
-    reached = [
-        (s, timeline.stages[s])
-        for s in STAGES
-        if s in timeline.stages and timeline.stages[s] >= first
-    ]
-    previous = first
-    for stage, moment in reached[1:]:
-        step = max(0.0, (moment - previous).total_seconds())
-        total = max(0.0, (moment - first).total_seconds())
-        out[stage] = (step, total)
-        previous = max(previous, moment)
+    stages = {s: t for s, t in timeline.stages.items() if t >= first}
+    for stage in STAGES[1:]:
+        if stage not in stages:
+            continue
+        before = stages.get(_required_before(stage))
+        step = (
+            max(0.0, (stages[stage] - before).total_seconds())
+            if before is not None
+            else None
+        )
+        out[stage] = (step, max(0.0, (stages[stage] - first).total_seconds()))
     return out
 
 
 def stage_table(timelines: Sequence[UnitTimeline]) -> dict[str, dict[str, Any]]:
+    """Per stage: units that reached it, units waiting for it (reached the
+    stage before it, not this one), and median/p90 of the step and of the
+    time since the first attempt, over the units that reached it (so the
+    figures leave out units still waiting)."""
     table: dict[str, dict[str, Any]] = {}
-    per_stage: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    per_stage: dict[str, list[tuple[float | None, float]]] = defaultdict(list)
     for timeline in timelines:
         for stage, pair in stage_durations(timeline).items():
             per_stage[stage].append(pair)
     for stage in STAGES[1:]:
         pairs = per_stage.get(stage, [])
+        before = _required_before(stage)
         table[stage] = {
             "reached": sum(1 for t in timelines if stage in t.stages),
-            "step": _summary([p[0] for p in pairs]),
+            "waiting": sum(
+                1 for t in timelines if before in t.stages and stage not in t.stages
+            ),
+            "step": _summary([p[0] for p in pairs if p[0] is not None]),
             "since_first": _summary([p[1] for p in pairs]),
         }
     return table
@@ -602,7 +731,9 @@ def stage_table(timelines: Sequence[UnitTimeline]) -> dict[str, dict[str, Any]]:
 def wait_shares(
     timelines: Sequence[UnitTimeline], phase: str = "to_landing"
 ) -> dict[str, dict[str, float]]:
-    totals = wait_totals(timelines, phase)
+    totals = wait_totals(
+        [t for t in timelines if not t.landed_before_first_attempt], phase
+    )
     whole = sum(totals.values())
     return {
         reason: {
@@ -641,13 +772,7 @@ def summarize(
         "last_stage": {s: reached[s] for s in (*STAGES, "none") if reached.get(s)},
         "stages": stage_table(timelines),
         "landed_before_first_attempt": sum(
-            1
-            for t in timelines
-            if "landed" in t.stages
-            and (
-                "first_attempt" not in t.stages
-                or t.stages["landed"] < t.stages["first_attempt"]
-            )
+            1 for t in timelines if t.landed_before_first_attempt
         ),
         "waits": wait_shares(timelines),
         "waits_after_landing": wait_shares(timelines, "after_landing"),
@@ -666,8 +791,14 @@ def build_timelines(
     now: datetime | None,
     rule_kind_of: Callable[[str, Sequence[Attempt]], str] | None = None,
     programs: Mapping[str, str] | None = None,
+    sources: Collection[str] | None = None,
 ) -> list[UnitTimeline]:
-    runtimes = runtime_first_seen(attempts)
+    runtimes = runtime_first_seen(
+        {
+            c: [a for a in unit if now is None or a.started < now]
+            for c, unit in attempts.items()
+        }
+    )
     by_unit: dict[str, list[WaitWindow]] = defaultdict(list)
     for window in waits:
         by_unit[window.citation].append(window)
@@ -688,6 +819,7 @@ def build_timelines(
                 ),
                 program=(programs or {}).get(citation),
                 runtimes=runtimes,
+                sources=sources,
             )
         )
     return out
@@ -725,14 +857,17 @@ def markdown(summary: Mapping[str, Any]) -> str:
         f"Landed before any recorded attempt (left out of the durations): "
         f"{summary['landed_before_first_attempt']}.",
         "",
-        "Durations run from the first attempt; step = since the previous reached stage.",
+        "Durations run from the first attempt, over the units that reached the stage "
+        "(units still waiting are left out). Step = since the stage just before it "
+        "(audit not counted), where that stage is recorded.",
         "",
-        "| Stage | Reached | Step median | Step p90 | Since first attempt median | Since first attempt p90 |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Stage | Reached | Waiting | Step median | Step p90 | Since first attempt median | Since first attempt p90 |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for stage, row in summary["stages"].items():
         lines.append(
-            f"| {stage} | {row['reached']} | {_fmt(row['step']['median_h'])} | "
+            f"| {stage} | {row['reached']} | {row['waiting']} | "
+            f"{_fmt(row['step']['median_h'])} | "
             f"{_fmt(row['step']['p90_h'])} | {_fmt(row['since_first']['median_h'])} | "
             f"{_fmt(row['since_first']['p90_h'])} |"
         )
@@ -761,14 +896,14 @@ def markdown(summary: Mapping[str, Any]) -> str:
             "",
             f"By {dimension.replace('_', ' ')}:",
             "",
-            "| Value | Units | Landed | First attempt to landed, median | p90 | Largest wait to landing |",
+            "| Value | Units | Landed after first attempt | First attempt to landed, median | p90 | Largest wait to landing |",
             "|---|---:|---:|---:|---:|---|",
         ]
         for value, group in groups.items():
             landed = group["stages"]["landed"]
             top = next(iter(group["waits"].items()), None)
             lines.append(
-                f"| {value} | {group['units']} | {landed['reached']} | "
+                f"| {value} | {group['units']} | {landed['since_first']['units']} | "
                 f"{_fmt(landed['since_first']['median_h'])} | "
                 f"{_fmt(landed['since_first']['p90_h'])} | "
                 + (f"{top[0]} {top[1]['share'] * 100:.0f}%" if top else "-")
