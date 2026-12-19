@@ -30238,6 +30238,39 @@ def _companion_test_issues(
                 source_branches=branches,
             ):
                 continue
+        if not boundary.has_rate_context:
+            from .resolved_threshold_witness import (
+                witnesses as resolved_threshold_witnesses,
+            )
+
+            conjoined_source = conjoined_sources.get(
+                (id(branch), boundary.start, boundary.end)
+            )
+            if resolved_threshold_witnesses(
+                float(boundary.value),
+                (
+                    conjoined_source[0]
+                    if conjoined_source is not None
+                    else _source_interval_and_polarity_for_boundary(
+                        branch,
+                        boundary,
+                        extract_numeric_occurrences=extract_numeric_occurrences,
+                    )[0]
+                ),
+                covering_rule_names=tuple(
+                    sorted(_rules_covering_branch(branch, principal_rule_paths))
+                ),
+                principal_rules=principal_rules,
+                parameter_rules=parameter_rules,
+                asserted_by_rule=asserted_by_rule,
+                imported_exports=floor_imported_exports,
+                parse=_parse_formula_expression,
+                first_branch_node=_first_formula_branch_node,
+                branch_spans_expression=_formula_branch_spans_expression,
+                key_names=_input_key_names,
+                case_period=_normalized_case_period,
+            ):
+                continue
         if not _rules_covering_branch(branch, principal_rule_paths) and (
             branch in formula_output_reported_branches
             or branch.path in structure_reported_paths
