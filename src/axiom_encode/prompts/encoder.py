@@ -564,11 +564,11 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   says "more than N", "at least N", or "no more than N" of something ("more
   than one residence", "at least two utility expenses"), declare a
   `dtype: Count` input for how many of those things there are, name N as a
-  `kind: parameter` whose proof atom quotes that condition, compare the input
-  with it using the source operator ("more than one" gives `> 1`, "at least
-  two" gives `>= 2`), and add companion cases at N and at the next whole
-  number on the other side of N. Do not restate that comparison as a Boolean
-  input. For a negated count condition ("has not paid rent for more than one
+  `kind: parameter` with `dtype: Count` whose proof atom quotes that
+  condition, compare the input with it using the source operator ("more than
+  N" gives `> N`, "at least N" gives `>= N`, "no more than N" gives `<= N`),
+  and add companion cases at N and at N+1 ("more than N", "no more than N") or
+  N-1 ("at least N"). Do not restate that comparison as a Boolean input. For a negated count condition ("has not paid rent for more than one
   consecutive month") and for other count wordings ("two or more", "fewer
   than three"), encode the whole source-stated condition as a fact predicate
   or derived condition.

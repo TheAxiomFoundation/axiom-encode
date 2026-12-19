@@ -38,18 +38,24 @@ PAIR = "complete-source-unit:tests/exception-pair-missing"
 CONDITION = (
     "More than one family lives in the same dwelling and shares the heating bill."
 )
-SOURCE = f"""A family is entitled to a heating allowance when this situation occurs:
 
-● {CONDITION}
+
+def _source(condition: str) -> str:
+    return f"""A family is entitled to a heating allowance when this situation occurs:
+
+● {condition}
 
 The allowance is the same for every family in the dwelling."""
+
+
+SOURCE = _source(CONDITION)
 
 GUIDANCE_PHRASES = (
     'when the source\n  says "more than N", "at least N", or "no more than N" of something',
     "declare a\n  `dtype: Count` input for how many of those things there are",
-    '("more than one" gives `> 1`, "at least\n  two" gives `>= 2`)',
-    "add companion cases at N and at the next whole\n  number on the other side of N",
-    "Do not restate that comparison as a Boolean\n  input.",
+    '("more than\n  N" gives `> N`, "at least N" gives `>= N`, "no more than N" gives `<= N`)',
+    'add companion cases at N and at N+1 ("more than N", "no more than N") or\n  N-1 ("at least N")',
+    "Do not restate that comparison as a Boolean input.",
 )
 
 
@@ -86,7 +92,13 @@ def test_eval_prompt_carries_the_same_count_threshold_rule(tmp_path):
     assert start in flat_prompt
 
 
-def _module(input_dtype: str, condition_formula: str, parameter: bool) -> str:
+def _module(
+    input_dtype: str,
+    condition_formula: str,
+    parameter: bool,
+    condition: str = CONDITION,
+    n: int = 1,
+) -> str:
     parameter_rule = (
         f"""  - name: shared_dwelling_family_threshold
     kind: parameter
@@ -99,10 +111,10 @@ def _module(input_dtype: str, condition_formula: str, parameter: bool) -> str:
             kind: parameter
             source:
               corpus_citation_path: {CITATION}
-              excerpt: {CONDITION}
+              excerpt: {condition}
     versions:
       - effective_from: '2026-08-01'
-        formula: '1'
+        formula: '{n}'
 """
         if parameter
         else ""
@@ -147,7 +159,7 @@ rules:
             kind: condition
             source:
               corpus_citation_path: {CITATION}
-              excerpt: {CONDITION}
+              excerpt: {condition}
     versions:
       - effective_from: '2026-08-01'
         formula: |-
@@ -164,7 +176,7 @@ def _case(name: str, verified: bool, key: str, value, holds: bool) -> dict:
     }
 
 
-def _checks(content: str, cases: list[dict]) -> set[str]:
+def _checks(content: str, cases: list[dict], source: str = SOURCE) -> set[str]:
     profile = _numeric_profile_for_citation_path(CITATION)
     bindings = sc.collect_artifact_numeric_bindings(
         content,
@@ -173,7 +185,7 @@ def _checks(content: str, cases: list[dict]) -> set[str]:
     )
     analysis = sc.analyze_complete_source_unit(
         content,
-        SOURCE,
+        source,
         corpus_citation_path=CITATION,
         test_cases=cases,
         extract_numeric_occurrences=functools.partial(
@@ -205,14 +217,27 @@ def _count_cases(values_and_holds) -> list[dict]:
     return cases
 
 
-def test_count_form_the_prompt_asks_for_passes_both_test_checks():
+@pytest.mark.parametrize(
+    ("wording", "operator", "n", "values_and_holds"),
+    [
+        ("More than one", ">", 1, [(1, False), (2, True)]),
+        ("At least two", ">=", 2, [(1, False), (2, True)]),
+        ("No more than two", "<=", 2, [(2, True), (3, False)]),
+    ],
+)
+def test_count_form_the_prompt_asks_for_passes_both_test_checks(
+    wording, operator, n, values_and_holds
+):
+    condition = CONDITION.replace("More than one", wording)
     content = _module(
         "Count",
-        "families_living_in_dwelling_and_sharing_heating_bill > "
-        "shared_dwelling_family_threshold",
+        "families_living_in_dwelling_and_sharing_heating_bill "
+        f"{operator} shared_dwelling_family_threshold",
         parameter=True,
+        condition=condition,
+        n=n,
     )
-    checks = _checks(content, _count_cases([(1, False), (2, True)]))
+    checks = _checks(content, _count_cases(values_and_holds), source=_source(condition))
     assert BOUNDARY not in checks
     assert PAIR not in checks
 
@@ -240,7 +265,7 @@ def test_boolean_form_the_old_prompt_asked_for_is_still_refused():
             "wrong_operator",
             "families_living_in_dwelling_and_sharing_heating_bill >= "
             "shared_dwelling_family_threshold",
-            [(1, True), (2, True)],
+            [(0, False), (1, True)],
         ),
         # Right operator, but no case at the number itself.
         (
@@ -256,3 +281,37 @@ def test_count_form_without_a_correct_boundary_case_is_refused(
 ):
     content = _module("Count", formula, parameter=True)
     assert BOUNDARY in _checks(content, _count_cases(values_and_holds)), label
+
+
+def test_count_form_with_swapped_expected_outputs_is_refused():
+    """Right operator and cases at N and N+1, but the outputs are swapped."""
+    content = _module(
+        "Count",
+        "families_living_in_dwelling_and_sharing_heating_bill > "
+        "shared_dwelling_family_threshold",
+        parameter=True,
+    )
+    checks = _checks(content, _count_cases([(1, True), (2, False)]))
+    assert checks & {BOUNDARY, PAIR}
+
+
+def test_carve_out_wording_count_form_is_refused_today():
+    """Why the bullet keeps "two or more" on the fact-predicate form.
+
+    If this starts to pass, the carve-out in the prompt can be revisited.
+    """
+    condition = (
+        "Two or more families live in the same dwelling and share the heating bill."
+    )
+    content = _module(
+        "Count",
+        "families_living_in_dwelling_and_sharing_heating_bill >= "
+        "shared_dwelling_family_threshold",
+        parameter=True,
+        condition=condition,
+        n=2,
+    )
+    checks = _checks(
+        content, _count_cases([(1, False), (2, True)]), source=_source(condition)
+    )
+    assert PAIR in checks
