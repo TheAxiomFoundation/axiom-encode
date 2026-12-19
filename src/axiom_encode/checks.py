@@ -99,6 +99,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.non_computational",
     "axiom_encode.harness.source_statement_checks",
     "axiom_encode.harness.validator_pipeline",
+    "axiom_encode.corpus_attestation_carry",
     "axiom_encode.encode_apply_checks",
     "axiom_encode.generalist_review_record",
     "axiom_encode.infra_checks",
@@ -113,6 +114,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.reviewed_replacement_split_content",
     "axiom_encode.reviewed_replacement_split_value",
     "axiom_encode.source_verification_binding",
+    "axiom_encode.validation_waiver_migration",
     "axiom_encode.validation_waivers",
 )
 

@@ -11397,11 +11397,54 @@ class _NumericEvidenceItem:
     text: str
 
 
+# The status of the ``upstream_source_check`` record that the retired source
+# metadata migration writes for a module whose plural citation list it removed
+# (``retired_source_metadata.PLURAL_HISTORY_STATUS``; a test pins the two).
+PLURAL_CITATION_HISTORY_STATUS: Final = "plural_citation_history"
+
+
+def plural_history_unit_paths(payload: Any) -> frozenset[str]:
+    """Return the units that a migrated plural module lists.
+
+    A module that listed several units (pages of one document, for example)
+    is migrated to one ``corpus_citation_path``; every listed unit, the
+    primary included, stays in ``upstream_source_check.checked_paths`` under
+    the status ``plural_citation_history``. Only that exact record shape
+    counts: a mapping with that status and a list of nonempty strings, beside
+    one singular citation and no plural list. Every other module gives the
+    empty set.
+    """
+
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    if not isinstance(verification, dict):
+        return frozenset()
+    record = verification.get("upstream_source_check")
+    primary = verification.get("corpus_citation_path")
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+        or not isinstance(primary, str)
+        or not primary
+        or "corpus_citation_paths" in verification
+    ):
+        return frozenset()
+    listed = record.get("checked_paths")
+    if not isinstance(listed, list) or not all(
+        isinstance(path, str) and path and path == path.strip() for path in listed
+    ):
+        return frozenset()
+    return frozenset(listed)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
+    listed_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11414,6 +11457,15 @@ def _rule_atom_numeric_evidence_items_by_path(
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
+
+    ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
+    that a migrated plural module lists beside its primary. An atom that cites
+    one of them gets the resolved text of that unit as one more evidence item
+    for its own path, also when it carries table cells or an excerpt. That is
+    what the module source gives an atom that cites the primary: the number
+    must be in the text of the unit that the rule's own atom cites. No other
+    listed unit is read for that path, and an atom that cites a unit outside
+    the list gets nothing from this rule.
     """
     by_path: dict[str, list[_NumericEvidenceItem]] = {}
     cited_by_path: dict[str, list[tuple[str, str]]] = {}
@@ -11488,6 +11540,8 @@ def _rule_atom_numeric_evidence_items_by_path(
             cited_by_path.setdefault(path, []).append(
                 (citation_path, citation_identity or citation_path)
             )
+        if citation_path in listed_unit_paths and resolved_text:
+            fragments.append(_NumericEvidenceItem(citation_identity, resolved_text))
     evidence: dict[str, tuple[_NumericEvidenceItem, ...]] = {}
     for path, fragments in by_path.items():
         if fragments:
@@ -19884,11 +19938,13 @@ def evaluate_numeric_grounding_values_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20034,11 +20090,13 @@ def find_ungrounded_numeric_issues_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -38161,6 +38219,13 @@ class RuleSpecCompanionActuals:
     outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
 
 
+# ``ValidationResult.details`` key, ``True`` when the validator did not give
+# measured findings: it raised, or a site of the step found that the engine or
+# the composer did not judge the module. A detail is no part of a waiver
+# outcome or its fingerprint.
+VALIDATOR_CRASHED_DETAIL = "validator_crashed"
+
+
 @dataclass
 class ValidationResult:
     """Result from a single validator."""
@@ -39635,7 +39700,11 @@ class ValidatorPipeline:
             f"Starting compilation check for {rulespec_file.name}",
         )
         compile_start = time.time()
+        unjudged: list[str] = []
+        self._engine_unjudged = unjudged
         results["compile"] = self._run_compile_check(rulespec_file)
+        if unjudged:
+            results["compile"].details[VALIDATOR_CRASHED_DETAIL] = True
         self._log_event(
             "validation_compile_end",
             "Compilation check complete",
@@ -39653,15 +39722,28 @@ class ValidatorPipeline:
         ci_start = time.time()
         self._complete_source_unit_recall = None
         self._complete_source_unit_discharges = None
+        # A shared list: the CI step may run on a copy of this pipeline.
+        unjudged = []
+        self._engine_unjudged = unjudged
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
+            # The crash text is the error and the one issue, the shape of a
+            # measured CI finding. ``VALIDATOR_CRASHED_DETAIL`` tells the two
+            # apart without reading the message.
             results["ci"] = ValidationResult(
                 validator_name="ci",
                 passed=False,
                 error=str(e),
                 issues=[str(e)],
+                details={VALIDATOR_CRASHED_DETAIL: True},
             )
+        self._engine_unjudged = None
+        if unjudged:
+            # The engine or the composer did not run, or gave no result, for
+            # part of the step; the step's issue then has the shape of a
+            # measured finding.
+            results["ci"].details[VALIDATOR_CRASHED_DETAIL] = True
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(
                 self._complete_source_unit_recall
@@ -39999,6 +40081,17 @@ class ValidatorPipeline:
             return result, None
         return result, json.loads(output_path.read_text())
 
+    def _note_engine_did_not_judge(self, site: str) -> None:
+        """Record that the engine or composer did not judge the module.
+
+        ``validate`` turns a record into ``VALIDATOR_CRASHED_DETAIL`` on the
+        step that was running. Outside ``validate`` nothing is recorded.
+        """
+
+        sink = getattr(self, "_engine_unjudged", None)
+        if isinstance(sink, list):
+            sink.append(site)
+
     def _compose_rulespec_module(
         self,
         rules_file: Path,
@@ -40011,10 +40104,12 @@ class ValidatorPipeline:
                 "composition RuleSpec validation requires an explicit "
                 "axiom-compose executable"
             )
+            self._note_engine_did_not_judge("composer-missing")
             return subprocess.CompletedProcess([], 1, "", message), None
         compose_binary = self.axiom_compose_path.resolve(strict=True)
         if not compose_binary.is_file() or not os.access(compose_binary, os.X_OK):
             message = f"axiom-compose executable is not executable: {compose_binary}"
+            self._note_engine_did_not_judge("composer-not-executable")
             return subprocess.CompletedProcess([], 1, "", message), None
 
         program_specs = self._owning_program_specs(rules_file)
@@ -40053,8 +40148,10 @@ class ValidatorPipeline:
             )
         except subprocess.TimeoutExpired as exc:
             message = f"axiom-compose timed out after {exc.timeout} seconds"
+            self._note_engine_did_not_judge("composer-timeout")
             return subprocess.CompletedProcess(command, 1, "", message), None
         except OSError as exc:
+            self._note_engine_did_not_judge("composer-error")
             return subprocess.CompletedProcess(command, 1, "", str(exc)), None
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip()
@@ -40066,6 +40163,7 @@ class ValidatorPipeline:
             ), None
         if not composed_file.is_file() or composed_file.is_symlink():
             message = "axiom-compose succeeded without a regular output file"
+            self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
         return result, composed_file
 
@@ -41325,11 +41423,13 @@ class ValidatorPipeline:
                 env=self._rulespec_engine_env(),
             )
         except subprocess.TimeoutExpired as exc:
+            self._note_engine_did_not_judge("test-case-timeout")
             return None, [
                 f"Test case `{case_name}` execution timed out after "
                 f"{exc.timeout} seconds."
             ]
         except (OSError, subprocess.SubprocessError) as exc:
+            self._note_engine_did_not_judge("test-case-error")
             detail = _normalize_validation_staging_text(
                 str(exc),
                 compiled_path.parent,
@@ -41994,6 +42094,7 @@ class ValidatorPipeline:
                     execution_capture.compiled(compiled_path)
                 raw_output = self._rulespec_compile_success_output(payload)
             else:
+                execution_pipeline._note_engine_did_not_judge("no-artifact-payload")
                 issues.append(
                     "Axiom rules engine compile did not return an artifact payload."
                 )

@@ -1,3 +1,23 @@
+## 0.2.2462
+
+- Check a number of a migrated plural module against the unit its own rule cites (#2635)
+
+## 0.2.2461
+
+- Carry the waiver ledger transition inside a metadata-only migration (#2601)
+- Read the queue dispatcher run with the workflow token (#2653)
+
+## 0.2.2460
+
+- Release the notes of a fully parsed New Jersey History block from numeric recall (#2639)
+- Prove a version bump pull request from its commits and run its full suite only in the merge queue (#2654)
+- Admit a declared difference of a split rename pair (inactive) (#2613)
+- Measure five growth tests as work, not wall-clock seconds (#2643)
+- Release the labels of numbered lists flattened into running text from numeric recall (#2638)
+- Stop flagging Senate bill names as Supabase keys in local run sync (#2651)
+- Prepare signed encoding workflows for the planned signing key change (#2648)
+- Build the frozen list of manifests signed before a signing key change (#2646)
+
 ## 0.2.2459
 
 - Cache formula tokens and keep stack exhaustion out of the branch cache (#2633)

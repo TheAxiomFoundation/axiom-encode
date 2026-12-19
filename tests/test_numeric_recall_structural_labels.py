@@ -171,6 +171,7 @@ def test_every_rule_is_registered():
         labels.RULE_LIST_ORDINAL,
         labels.RULE_INLINE_LIST_ORDINAL,
         labels.RULE_HISTORY_BLOCK,
+        labels.RULE_RUNNING_HEADER,
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_PA_SECTION_HISTORY,
         labels.RULE_SECTION_LABEL,

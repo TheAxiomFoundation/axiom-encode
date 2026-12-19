@@ -64,6 +64,16 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     grammar is derived from the citation path (``.../9000-food-stamp-program/
     9046``: four digits that start with ``9``) or recorded for the document
     (``SECTION_LABEL_DOCUMENTS``).
+``running-header/document-page-line``
+    The running header that a document prints on every page, when the unit is
+    one page of that document and the header grammar is recorded for the
+    document (``RUNNING_HEADER_DOCUMENTS``). The Virginia SNAP manual prints
+    ``10/24 VOLUME V, PART II, PAGE 12``: the revision month and year, the
+    volume, the part, an optional appendix and the page. The header must be a
+    whole line at the top of the page (at most two lines of text before it),
+    and the unit must hold exactly one such line. A header inside
+    a sentence, a second header line and ``10/24`` in body text keep their
+    demand.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -82,6 +92,7 @@ RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_PA_SECTION_HISTORY = "statute-history/pa-own-section"
 RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
+RULE_RUNNING_HEADER = "running-header/document-page-line"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
@@ -98,6 +109,9 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
         "a note of a New Jersey History block whose every sentence parses"
     ),
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
+    RULE_RUNNING_HEADER: (
+        "the one whole line that prints the document's recorded page header"
+    ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
 
@@ -884,6 +898,63 @@ def section_label_discharges(
     )
 
 
+# -- R5: the running header of a document's pages --------------------------------
+#
+# A unit that is one PDF page holds the line that the document prints at the top
+# of every page. Its numbers place the page in the document; they state no rule.
+# The grammar of the line is recorded per document, and the line is proven only
+# as a whole line of a page unit of that document, once per page.
+
+_ROMAN_UPPER = r"(?=[IVXL])X{0,3}(?:IX|IV|V?I{0,3})"
+_ROMAN_LOWER = r"(?=[ivxl])x{0,3}(?:ix|iv|v?i{0,3})"
+#: Documents with a recorded running header: the document's citation prefix and
+#: the grammar of the whole header line.
+#: The Virginia SNAP manual: `MM/YY VOLUME <roman>[, PART <roman>][, APPENDIX
+#: <roman>], PAGE <number or lower roman>`.
+RUNNING_HEADER_DOCUMENTS: Mapping[str, str] = {
+    "us-va/manual/dss/snap/full-manual/": (
+        r"(?:0?[1-9]|1[0-2])/\d{2}[ \t]+VOLUME[ \t]+"
+        + _ROMAN_UPPER
+        + r"(?:,[ \t]+PART[ \t]+"
+        + _ROMAN_UPPER
+        + r")?(?:,[ \t]+APPENDIX[ \t]+"
+        + _ROMAN_UPPER
+        + r")?[ \t]*,?[ \t]+PAGE[ \t]+(?:[1-9]\d{0,2}[a-z]?|"
+        + _ROMAN_LOWER
+        + r")"
+    ),
+}
+#: A running header stands at the top of its page: at most this many lines with
+#: text come before it.
+RUNNING_HEADER_LINES_BEFORE = 2
+_RUNNING_HEADERS = {
+    prefix: re.compile(rf"^[ \t]*(?P<header>{grammar})[ \t]*$", re.MULTILINE)
+    for prefix, grammar in RUNNING_HEADER_DOCUMENTS.items()
+}
+
+
+def running_header_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    """The one whole header line of a page unit of a recorded document."""
+
+    path = corpus_citation_path.strip("/").lower()
+    for prefix, pattern in _RUNNING_HEADERS.items():
+        if not path.startswith(prefix):
+            continue
+        if _PAGE_UNIT.fullmatch(path[len(prefix) :]) is None:
+            return ()
+        headers = list(pattern.finditer(text))
+        if len(headers) != 1:
+            return ()
+        span = headers[0].span("header")
+        lines_before = [line for line in text[: span[0]].splitlines() if line.strip()]
+        if len(lines_before) > RUNNING_HEADER_LINES_BEFORE:
+            return ()
+        return (StructuralLabelDischarge(RULE_RUNNING_HEADER, span, span),)
+    return ()
+
+
 # -- digit joiner records --------------------------------------------------------
 
 _DIGIT_JOINER_DASHES = "-\u2010\u2011\u2012\u2013\u2212"
@@ -956,6 +1027,9 @@ def structural_label_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *section_label_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+        *running_header_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
     ]
