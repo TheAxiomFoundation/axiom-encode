@@ -1100,7 +1100,12 @@ exactly `True`. No input, variable or setting turns them.
 `replacement`, read only while both constants are on. With either off the
 wrapper's parser refuses the key with the same error as any unknown key. Its
 value is the dispatch request: the generator evidence and the
-behaviour-change record that the writer signs into the receipt.
+behaviour-change record that the writer signs into the receipt, and the
+review binding. Before the dispatch, the local step
+`review-record create --replacement-base <base> --replacement-admission-file F`
+(F holds exactly `generator` and `behavior_change_record`) runs the review in
+replacement mode on the subscription. It writes the pull request body record
+and `<record>.replacement-binding.json`, whose content is `review_binding`.
 
 ```json
 {
@@ -1109,7 +1114,8 @@ behaviour-change record that the writer signs into the receipt.
   "require_review_record": true,
   "replacement": {
     "generator": {"identity": "codex:gpt-5", "evidence_sha256": "<64 hex>"},
-    "behavior_change_record": null
+    "behavior_change_record": null,
+    "review_binding": {"schema": "axiom-encode/replacement-review-binding/v1", "...": "..."}
   },
   "transaction": {"...": "as above"}
 }
@@ -1117,9 +1123,9 @@ behaviour-change record that the writer signs into the receipt.
 
 A replacement names one unit (no `units`) and always requires
 `require_review_record: true`. The generator identity has the form the receipt
-admits and is never the central validator. The review binding of the passed
-review record digests both request members (see
-`docs/reviewed-replacement-review-record.md`).
+admits and is never the central validator. The parser checks only the form
+of `review_binding` (an object with the binding schema). The writer verifies
+it (see "Writer" below and `docs/reviewed-replacement-review-record.md`).
 
 **Preflight.** `prepare_reviewed_pr_promotion.py prepare` binds the candidate
 to the live signing run (`reviewed_replacement_run.verify_replacement_run`):
@@ -1138,16 +1144,21 @@ tree: the package `__init__` is not run, and a module loaded from outside the
 tree refuses. The binding takes the live reads again, and the provisioner
 writes two keys into the runtime attestation:
 
-- `reviewed_replacement_admission`: exactly the five members the writer
+- `reviewed_replacement_admission`: exactly the six members the writer
   reads, `workflow_commit`, `selector` (with `actor` and `run_id`), `record`,
-  `generator` and `behavior_change_record`;
+  `generator`, `behavior_change_record` and `replacement_review_binding`.
+  The writer treats the binding member as optional (a local
+  `--require-review` run has none). The hosted lane always requires a review
+  record, so it always writes the binding, and the protected reader requires
+  all six;
 - `reviewed_replacement_run`: the whole run admission, for the publication
   recheck.
 
 The step then reads the members with the protected runtime's reader
 (`runtime_attestation.load_reviewed_replacement_admission`). It refuses
 members for another run, country, pull request, head, path or citation, and a
-generator or behaviour-change record that differs from the dispatch wrapper
+generator, behaviour-change record or review binding that differs from the
+dispatch wrapper
 (the selector file crossed the runner's temporary directory). It also
 requires the composer.
 
@@ -1157,19 +1168,26 @@ only when the wrapper's parser and the preflight output agree, with
 candidate admission live, runs the replacement check and whole-tree
 validation, and signs the receipt.
 
-**Activation precondition: the writer does not read the review record yet.**
-In `--replace` mode `promote-reviewed-candidate` does not read
-`--require-review-record` and does not check the review binding against the
-signed generator and behaviour-change record. That check is writer work of
-slice 4 (`docs/reviewed-replacement-review-record.md`, section 4). Do not turn
-the lane on until the writer refuses a replacement without a passed review
-record whose binding matches the attested request.
+The writer in `cli.py` (#2700 and its follow-up) needs exactly one of
+`--require-review` and `--require-review-record`; the hosted lane passes only
+`--require-review-record`. With the record, the writer needs a passed pull
+request body record for the exact new bytes at the reviewed head. The binding
+must verify against the base bytes, its own replacement-check report, the
+attested generator and behaviour-change record, and the record's review.
+Missing, stale or other-bytes input refuses before signing. The manifest
+signs the binding as `replacement_review`.
 
-**Packaging.** For a replacement, the one changed manifest is the canonical
-owner of the requested path. It carries a `reviewed_replacement` receipt for
-that path and the reviewed ref. The deleted manifests are exactly the other
-owners that the receipt supersedes; nothing else is deleted. A new-module
-promotion manifest that carries a receipt fails the run.
+**Activation preconditions.** Do not turn the lane on before both hold:
+
+- The writer consumes `--require-review-record` in `--replace` mode as
+  described above. Until it does, it ignores the record, and a replacement
+  would be signed without a checked review.
+- The option B status check is live. Nothing in this lane is signed by a
+  reviewer: the review record and its binding sit in the pull request body,
+  which anyone with write access can edit. This is the same trust hole as the
+  new-module lane ("Review record" above). It closes with option B: an
+  enrolled-publisher status `axiom/candidate-review` on the exact head that
+  names the record and binding digests. Option B is not built yet.
 
 **Publication recheck.** `verify-publication` revalidates the run admission
 (`revalidate_replacement_run`) in an isolated child of the protected
@@ -1186,8 +1204,8 @@ reviews. The preflight reserves them and waits for the reset when the
 budget is short.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
-model reviewer in the job, which is an API send. The passed review record
-is meant to stand in its place (see the activation precondition above). A pin cascade (receipt with `pin_cascade`) fails
+model reviewer in the job, which is an API send. The passed review record and
+its binding stand in its place (see the activation preconditions above). A pin cascade (receipt with `pin_cascade`) fails
 packaging, because publication of pinner manifests is not wired. An oracle
 comparison of old, new and reference values is not part of this lane.
 

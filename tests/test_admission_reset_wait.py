@@ -131,17 +131,23 @@ def test_only_the_preflight_opens_a_decision_that_may_wait_for_the_reset():
     assert users == [
         "scripts/prepare_reviewed_pr_promotion.py",
         "src/axiom_encode/reviewed_pr_admission.py",
+        "src/axiom_encode/reviewed_replacement_run.py",
     ]
-    # In the module itself: only the pass-through of ``verify_reviewed_pr``.
-    source = Path(admission.__file__).read_text()
-    assert "may_wait_for_reset=True" not in source
-    assert source.count("may_wait_for_reset=may_wait_for_reset") == 1
-    assert source.count("reserve_reads=reserve_reads") == 1
+    # In each module itself: only the pass-through of ``verify_reviewed_pr``
+    # and of the replacement run binding's ``verify_replacement_run``.
+    for source in (
+        Path(admission.__file__).read_text(),
+        (root / "src/axiom_encode/reviewed_replacement_run.py").read_text(),
+    ):
+        assert "may_wait_for_reset=True" not in source
+        assert source.count("may_wait_for_reset=may_wait_for_reset") == 1
+        assert source.count("reserve_reads=reserve_reads") == 1
     script = (root / "scripts/prepare_reviewed_pr_promotion.py").read_text()
     prepare = script.split('if args.command == "verify-publication":')[1]
     recheck, prepare = prepare.split("helper = load(", 1)
     assert "may_wait_for_reset" not in recheck and "revalidate_admission" in recheck
-    assert prepare.count("may_wait_for_reset=True") == 1
+    # The new-module preflight and the reviewed replacement preflight.
+    assert prepare.count("may_wait_for_reset=True") == 2
 
 
 def test_the_single_read_decision_does_not_wait_for_the_reset(world, capsys):

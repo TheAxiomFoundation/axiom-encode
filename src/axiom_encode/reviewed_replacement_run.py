@@ -24,7 +24,7 @@ helpers:
 
 It also reads the dispatch request of a replacement (the generator evidence
 and the behaviour-change record, ``replacement_request_problems``) and builds
-the five members of the trusted runtime attestation key
+the six members of the trusted runtime attestation key
 ``reviewed_replacement_admission`` that the writer
 (``promote-reviewed-candidate --replace``) reads. The review binding of the
 candidate pull request (``reviewed_replacement_review``) digests those two
@@ -63,12 +63,27 @@ ADMISSION_SCHEMA: Final = "axiom-encode/live-reviewed-replacement-admission/v1"
 SELECTOR_FILE_SCHEMA: Final = "axiom-encode/reviewed-replacement-selector/v1"
 # The attestation key the writer reads, and its exact members.
 ATTESTATION_KEY: Final = "reviewed_replacement_admission"
+# The sixth, ``replacement_review_binding``, is optional for the writer (a
+# local ``--require-review`` run has none); the hosted lane always requires a
+# review record, so it always writes it.
 ATTESTATION_MEMBERS: Final = frozenset(
-    {"workflow_commit", "selector", "record", "generator", "behavior_change_record"}
+    {
+        "workflow_commit",
+        "selector",
+        "record",
+        "generator",
+        "behavior_change_record",
+        "replacement_review_binding",
+    }
 )
 # The attestation key of the whole run admission, for the publication recheck.
 RUN_ATTESTATION_KEY: Final = "reviewed_replacement_run"
-REQUEST_FIELDS: Final = frozenset({"generator", "behavior_change_record"})
+REQUEST_FIELDS: Final = frozenset(
+    {"generator", "behavior_change_record", "review_binding"}
+)
+# ``reviewed_replacement_review.BINDING_SCHEMA``, repeated so that the wrapper
+# parser stays free of the review module's imports (a test keeps them equal).
+REVIEW_BINDING_SCHEMA: Final = "axiom-encode/replacement-review-binding/v1"
 GENERATOR_FIELDS: Final = frozenset({"identity", "evidence_sha256"})
 # The identity text the receipt admits (``reviewed_replacement_receipt``), and
 # the identities of the central validator, which the receipt refuses as a
@@ -113,13 +128,16 @@ def replacement_request_problems(value: object) -> list[str]:
 
     The request is the value of the promotion wrapper key ``replacement``:
     exactly ``generator`` (``identity`` and ``evidence_sha256``, in the form
-    the receipt admits, not the central validator) and
-    ``behavior_change_record`` (an object or ``null``; its content is checked
-    by ``replacement_check`` in the writer). Pure: it reads no switch.
+    the receipt admits, not the central validator), ``behavior_change_record``
+    (an object or ``null``; its content is checked by ``replacement_check`` in
+    the writer) and ``review_binding`` (the binding the local review step
+    wrote, ``docs/reviewed-replacement-review-record.md``; only its form is
+    checked here, the writer verifies it). Pure: it reads no switch.
     """
     if not isinstance(value, dict) or set(value) != REQUEST_FIELDS:
         return [
-            "replacement request must hold exactly generator and behavior_change_record"
+            "replacement request must hold exactly generator, "
+            "behavior_change_record and review_binding"
         ]
     problems = []
     generator = value["generator"]
@@ -140,6 +158,9 @@ def replacement_request_problems(value: object) -> list[str]:
     record = value["behavior_change_record"]
     if record is not None and (not isinstance(record, dict) or not record):
         problems.append("replacement behavior_change_record must be an object or null")
+    binding = value["review_binding"]
+    if not isinstance(binding, dict) or binding.get("schema") != REVIEW_BINDING_SCHEMA:
+        problems.append("replacement review_binding is not " + REVIEW_BINDING_SCHEMA)
     return problems
 
 
@@ -367,11 +388,12 @@ def admission_problems(admission: object) -> list[str]:
 
 
 def attestation_member(admission: Mapping, request: Mapping) -> dict:
-    """The five members of ``reviewed_replacement_admission``, or refuse.
+    """The six members of ``reviewed_replacement_admission``, or refuse.
 
     ``workflow_commit``, ``selector`` (with ``actor`` and ``run_id``) and
-    ``record`` come from the run admission; ``generator`` and
-    ``behavior_change_record`` from the dispatch request.
+    ``record`` come from the run admission; ``generator``,
+    ``behavior_change_record`` and ``replacement_review_binding`` from the
+    dispatch request.
     """
     _require_enabled()
     problems = admission_problems(admission) + replacement_request_problems(request)
@@ -393,6 +415,7 @@ def attestation_member(admission: Mapping, request: Mapping) -> dict:
         "record": record,
         "generator": dict(request["generator"]),
         "behavior_change_record": request["behavior_change_record"],
+        "replacement_review_binding": dict(request["review_binding"]),
     }
 
 

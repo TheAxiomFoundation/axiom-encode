@@ -2232,7 +2232,7 @@ jobs:
             /opt/axiom-compose-verification/axiom-compose --help > /dev/null
           fi
           # The protected runtime's own reader of the replacement members:
-          # one bounded read, the five writer members and the run admission
+          # one bounded read, the six writer members and the run admission
           # in agreement. They must name this run and candidate, and carry
           # exactly the request of this dispatch (the selector file crossed
           # the runner's own temporary directory). Whole-tree validation
@@ -2262,6 +2262,7 @@ jobs:
               {
                   "generator": member["generator"],
                   "behavior_change_record": member["behavior_change_record"],
+                  "review_binding": member["replacement_review_binding"],
               },
           )
           dispatched = (

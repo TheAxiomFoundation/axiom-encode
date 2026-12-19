@@ -169,8 +169,17 @@ _load_trusted_runtime_attestation = load_trusted_runtime_attestation
 # the replacement preflight admitted; every other attestation has neither.
 REVIEWED_REPLACEMENT_ADMISSION_KEY = "reviewed_replacement_admission"
 REVIEWED_REPLACEMENT_RUN_KEY = "reviewed_replacement_run"
+# The hosted lane always writes the review binding (its dispatch requires a
+# review record), so this reader requires all six members.
 REVIEWED_REPLACEMENT_ADMISSION_MEMBERS = frozenset(
-    {"workflow_commit", "selector", "record", "generator", "behavior_change_record"}
+    {
+        "workflow_commit",
+        "selector",
+        "record",
+        "generator",
+        "behavior_change_record",
+        "replacement_review_binding",
+    }
 )
 _REPLACEMENT_SELECTOR_FIELDS = frozenset(
     {"country", "pr", "head", "citation", "rulespec_path", "branch", "actor", "run_id"}
@@ -181,7 +190,7 @@ def reviewed_replacement_admission_problems(payload: dict[str, Any]) -> list[str
     """What is wrong with the replacement members of one attestation, or nothing.
 
     Shape only, and the agreement of the two members: the writer member holds
-    exactly the five members the writer reads; its ``workflow_commit`` is the
+    exactly the six members the writer reads; its ``workflow_commit`` is the
     attestation's (or the encoder commit when the run names none); the run
     admission names the same workflow commit, selector and record. Neither
     member present is not a problem here: a caller that needs them uses
@@ -229,6 +238,11 @@ def reviewed_replacement_admission_problems(payload: dict[str, Any]) -> list[str
     behavior = member["behavior_change_record"]
     if behavior is not None and not isinstance(behavior, dict):
         problems.append("the reviewed replacement behaviour-change record is malformed")
+    binding = member["replacement_review_binding"]
+    if not isinstance(binding, dict) or binding.get("schema") != (
+        "axiom-encode/replacement-review-binding/v1"
+    ):
+        problems.append("the reviewed replacement review binding is malformed")
     if (
         run.get("workflow_commit") != commit
         or run.get("selector") != selector

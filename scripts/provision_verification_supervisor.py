@@ -2457,7 +2457,7 @@ def _publish_runtime_attestation(
         # byte-for-byte what it was before this member existed.
         attestation["program_rules_engine"] = dict(program_rules_engine)
     if reviewed_replacement is not None:
-        # Only for a run the replacement preflight admitted: the five members
+        # Only for a run the replacement preflight admitted: the six members
         # the writer reads, and the whole run admission for the publication
         # recheck. Every other attestation is byte-for-byte what it was.
         member, run_admission = reviewed_replacement
@@ -2726,7 +2726,7 @@ def _verify_reviewed_replacement_selector(
     and the dispatch request). The exported encoder's run binding, run in a
     separate isolated interpreter that imports only the exported tree, reads
     the signing run, the reviews and the candidate from GitHub, and builds
-    the writer's five members; switched off, it refuses before any read.
+    the writer's six members; switched off, it refuses before any read.
     """
     if not (encoder_package / "reviewed_replacement_run.py").is_file():
         raise SystemExit(

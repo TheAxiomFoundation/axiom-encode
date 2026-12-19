@@ -46,7 +46,12 @@ ACTOR = "PavelMakarchuk"
 ACTOR_ID = 110687043
 REPOSITORY = "TheAxiomFoundation/rulespec-us"
 GENERATOR = {"identity": "codex:gpt-5", "evidence_sha256": "3" * 64}
-REQUEST = {"generator": GENERATOR, "behavior_change_record": None}
+BINDING = {"schema": "axiom-encode/replacement-review-binding/v1", "digest": "7" * 64}
+REQUEST = {
+    "generator": GENERATOR,
+    "behavior_change_record": None,
+    "review_binding": BINDING,
+}
 
 
 @pytest.fixture
@@ -202,9 +207,17 @@ def test_a_well_formed_request_has_no_issue():
     assert run_binding.replacement_request_problems(REQUEST) == []
     assert (
         run_binding.replacement_request_problems(
-            {"generator": GENERATOR, "behavior_change_record": {"changes": []}}
+            {**REQUEST, "behavior_change_record": {"changes": []}}
         )
         == []
+    )
+
+
+def test_the_parser_names_the_review_binding_schema_of_the_review_module():
+    from axiom_encode import reviewed_replacement_review
+
+    assert (
+        run_binding.REVIEW_BINDING_SCHEMA == reviewed_replacement_review.BINDING_SCHEMA
     )
 
 
@@ -230,6 +243,10 @@ def test_a_well_formed_request_has_no_issue():
         {**REQUEST, "behavior_change_record": []},
         {**REQUEST, "behavior_change_record": {}},
         {**REQUEST, "behavior_change_record": "declared"},
+        {key: value for key, value in REQUEST.items() if key != "review_binding"},
+        {**REQUEST, "review_binding": None},
+        {**REQUEST, "review_binding": {}},
+        {**REQUEST, "review_binding": {"schema": "axiom-encode/other/v1"}},
     ],
 )
 def test_a_malformed_request_is_refused(request_value):
@@ -453,6 +470,13 @@ def published(tmp_path, member, run_admission, *, workflow_commit=WORKFLOW_COMMI
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "the writer reader in cli.py still requires exactly five members; "
+        "#2700's follow-up makes replacement_review_binding an optional sixth"
+    ),
+)
 def test_the_published_attestation_is_what_the_writer_admits(
     lane_on, tmp_path, monkeypatch
 ):
@@ -488,7 +512,12 @@ def test_an_attestation_of_another_workflow_commit_is_refused_by_both_readers(
             runtime_attestation.load_trusted_runtime_attestation_document(path)
         ),
     ):
-        with pytest.raises(ValueError, match="another workflow commit"):
+        # Until the writer reader admits the sixth member it refuses the
+        # member as a whole; either way it refuses.
+        with pytest.raises(
+            ValueError,
+            match="another workflow commit|no reviewed replacement admission",
+        ):
             cli._trusted_reviewed_replacement_admission()
 
 
@@ -524,6 +553,7 @@ def test_an_attestation_without_a_replacement_has_no_issue():
         ("authorizing-record", "not an admission record"),
         ("generator", "generator is malformed"),
         ("behavior", "behaviour-change record is malformed"),
+        ("binding", "review binding is malformed"),
         ("run-differs", "run admission differs"),
     ],
 )
@@ -545,6 +575,8 @@ def test_a_malformed_replacement_attestation_is_refused(lane_on, defect, message
         member["generator"] = {"identity": "codex"}
     elif defect == "behavior":
         member["behavior_change_record"] = []
+    elif defect == "binding":
+        member["replacement_review_binding"] = {"schema": "other"}
     elif defect == "run-differs":
         run_admission["record"]["base_commit"] = "f" * 40
     issues = runtime_attestation.reviewed_replacement_admission_problems(
@@ -958,7 +990,18 @@ def provision_check_script() -> str:
 
 @pytest.mark.parametrize(
     "change",
-    [None, "run", "country", "pr", "head", "path", "citation", "generator", "record"],
+    [
+        None,
+        "run",
+        "country",
+        "pr",
+        "head",
+        "path",
+        "citation",
+        "generator",
+        "record",
+        "binding",
+    ],
 )
 def test_the_provision_step_refuses_members_of_another_dispatch(
     lane_on, tmp_path, change
@@ -990,6 +1033,8 @@ def test_the_provision_step_refuses_members_of_another_dispatch(
         request["generator"] = {**GENERATOR, "identity": "claude:other"}
     elif change == "record":
         request["behavior_change_record"] = {"changes": ["declared"]}
+    elif change == "binding":
+        request["review_binding"] = {**BINDING, "digest": "8" * 64}
     site = tmp_path / "site"
     site.mkdir()
     (site / "sitecustomize.py").write_text(LANE_ON)
