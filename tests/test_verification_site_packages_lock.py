@@ -417,6 +417,8 @@ def _commands(name: str, job: str, script: str) -> list[Command]:
             == Path("$RUNNER_TEMP/reviewed-replacement-selector.json")
             and off_values == on_values == swapped_values
         ):
+            # The replacement variant differs only in its selector field, so
+            # the new-module variant stands for both in the later checks.
             commands[index] = enabled
     return commands
 

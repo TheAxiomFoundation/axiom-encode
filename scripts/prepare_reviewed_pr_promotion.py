@@ -234,6 +234,8 @@ def revalidate_replacement_in_trusted_runtime(attestation):
         check=False,
         capture_output=True,
         text=True,
+        # The recheck's reads retry within this; a hung read refuses.
+        timeout=900,
         env={
             name: value
             for name, value in os.environ.items()

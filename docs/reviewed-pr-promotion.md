@@ -1179,9 +1179,14 @@ signs the binding as `replacement_review`.
 
 **Activation preconditions.** Do not turn the lane on before both hold:
 
-- The writer consumes `--require-review-record` in `--replace` mode as
-  described above. Until it does, it ignores the record, and a replacement
-  would be signed without a checked review.
+- The writer rechecks the run authorization before it signs: the run is
+  still in progress at the same commit, the dispatcher (or the exact-head
+  approvals) is unchanged, and no changes-requested review is new. The
+  new-module writer does this; the replacement writer rechecks only the
+  candidate, so a withdrawn approval is caught only by the publication
+  recheck, after signing. The fix is a `revalidate_replacement_run` call in
+  the writer, and four more reads in `reads_after_preflight` (61, so the
+  preflight waits for the reset more often).
 - The option B status check is live. Nothing in this lane is signed by a
   reviewer: the review record and its binding sit in the pull request body,
   which anyone with write access can edit. This is the same trust hole as the
@@ -1192,9 +1197,9 @@ signs the binding as `replacement_review`.
 **Publication recheck.** `verify-publication` revalidates the run admission
 (`revalidate_replacement_run`) in an isolated child of the protected
 runtime's interpreter, which reads the attestation itself and gets no read
-token: the run is still in progress at the same
-commit with the same dispatcher, the head and base are unchanged, main is the
-base, and the reviews give the same decision. An attestation with both a
+token: the run is still in progress at the same commit with the same
+dispatcher, the head and base are unchanged, main is the base, and the
+reviews give the same decision. An attestation with both a
 new-module and a replacement admission is refused.
 
 **Read budget.** After the preflight, one replacement job takes about 57
@@ -1205,8 +1210,9 @@ budget is short.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record and
-its binding stand in its place (see the activation preconditions above). A pin cascade (receipt with `pin_cascade`) fails
-packaging, because publication of pinner manifests is not wired. An oracle
+its binding stand in its place (see the activation preconditions above). A
+pin cascade (receipt with `pin_cascade`) fails packaging, because
+publication of pinner manifests is not wired. An oracle
 comparison of old, new and reference values is not part of this lane.
 
 **Installer.** The provisioner takes the new flag
