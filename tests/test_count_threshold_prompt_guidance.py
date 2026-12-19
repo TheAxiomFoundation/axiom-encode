@@ -1,0 +1,258 @@
+"""Pin the count-threshold prompt guidance and the analyzer behavior behind it.
+
+The encoder prompt used to tell the model to encode a count condition such as
+"more than one consecutive month" as a fact predicate. The companion-test
+boundary check reads "more than one" as a source-stated boundary at 1 and
+refuses a Boolean input that restates the comparison, because no case can be
+at the number (issue #2305 records that this refusal is right). So the prompt
+asked for a form that the gate refuses. The prompt now asks for a Count input
+compared with a named parameter and cases at N and next to N.
+
+The source sentence and the candidates below are synthetic and test-made.
+They are not policy text and not encoder outputs.
+"""
+
+from __future__ import annotations
+
+import functools
+
+import pytest
+
+from axiom_encode.harness import evals
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import (
+    _numeric_profile_for_citation_path,
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    numeric_value_is_grounded,
+)
+from axiom_encode.prompts import encoder as encoder_prompt
+
+CITATION = "us-az/manual/des/faa5/synthetic-shared-dwelling/block-1"
+PREFIX = "us-az:policies/des/faa5/synthetic-shared-dwelling/block-1"
+OUTPUT = f"{PREFIX}#shared_dwelling_heating_allowance_entitlement"
+BOUNDARY = "complete-source-unit:tests/boundary-unexercised"
+PAIR = "complete-source-unit:tests/exception-pair-missing"
+
+CONDITION = (
+    "More than one family lives in the same dwelling and shares the heating bill."
+)
+SOURCE = f"""A family is entitled to a heating allowance when this situation occurs:
+
+● {CONDITION}
+
+The allowance is the same for every family in the dwelling."""
+
+GUIDANCE_PHRASES = (
+    'when the source\n  says "more than N", "at least N", or "no more than N" of something',
+    "declare a\n  `dtype: Count` input for how many of those things there are",
+    '("more than one" gives `> 1`, "at least\n  two" gives `>= 2`)',
+    "add companion cases at N and at the next whole\n  number on the other side of N",
+    "Do not restate that comparison as a Boolean\n  input.",
+)
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_encoder_prompt_asks_for_a_count_input_for_a_count_threshold():
+    protocol = encoder_prompt._NAMING_PROTOCOL
+    for phrase in GUIDANCE_PHRASES:
+        assert phrase in protocol
+    assert "qualifies a local factual condition" not in protocol
+
+
+def test_eval_prompt_carries_the_same_count_threshold_rule(tmp_path):
+    source = tmp_path / "source.txt"
+    source.write_text("The annual allowance is £100.\n")
+    workspace = evals.EvalWorkspace(tmp_path, source, tmp_path / "manifest.json")
+    prompt = evals._build_eval_prompt(
+        "uk/statute/2020/1/section/1",
+        "cold",
+        workspace,
+        [],
+        "statutes/2020/1/1.yaml",
+        include_tests=True,
+        runner_backend="openai",
+    )
+    flat_prompt = _flat(prompt)
+    for phrase in GUIDANCE_PHRASES:
+        assert _flat(phrase) in flat_prompt
+    assert "qualifies a local factual condition" not in flat_prompt
+    # Both prompt copies hold the identical bullet.
+    start = _flat(encoder_prompt._NAMING_PROTOCOL).split(" - Do not append")[0]
+    assert start in flat_prompt
+
+
+def _module(input_dtype: str, condition_formula: str, parameter: bool) -> str:
+    parameter_rule = (
+        f"""  - name: shared_dwelling_family_threshold
+    kind: parameter
+    dtype: Count
+    source: synthetic shared dwelling block 1
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: {CITATION}
+              excerpt: {CONDITION}
+    versions:
+      - effective_from: '2026-08-01'
+        formula: '1'
+"""
+        if parameter
+        else ""
+    )
+    input_name = (
+        "families_living_in_dwelling_and_sharing_heating_bill"
+        if input_dtype == "Count"
+        else "family_shares_dwelling_and_heating_bill_with_another_family"
+    )
+    return f"""format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: {CITATION}
+  summary: Synthetic shared-dwelling heating allowance.
+inputs:
+  - name: heating_bill_verified
+    entity: Household
+    dtype: Boolean
+    period: Month
+  - name: {input_name}
+    entity: Household
+    dtype: {input_dtype}
+    period: Month
+rules:
+{parameter_rule}  - name: shared_dwelling_heating_allowance_entitlement
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: synthetic shared dwelling block 1
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: {CITATION}
+              excerpt: "A family is entitled to a heating allowance when this situation occurs:"
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: {CITATION}
+              excerpt: {CONDITION}
+    versions:
+      - effective_from: '2026-08-01'
+        formula: |-
+          heating_bill_verified and {condition_formula}
+"""
+
+
+def _case(name: str, verified: bool, key: str, value, holds: bool) -> dict:
+    return {
+        "name": name,
+        "period": "2026-08",
+        "input": {f"{PREFIX}#input.heating_bill_verified": verified, key: value},
+        "output": {OUTPUT: "holds" if holds else "not_holds"},
+    }
+
+
+def _checks(content: str, cases: list[dict]) -> set[str]:
+    profile = _numeric_profile_for_citation_path(CITATION)
+    bindings = sc.collect_artifact_numeric_bindings(
+        content,
+        extract_named_scalars=extract_named_scalar_occurrences,
+        imported_symbol_contents=(),
+    )
+    analysis = sc.analyze_complete_source_unit(
+        content,
+        SOURCE,
+        corpus_citation_path=CITATION,
+        test_cases=cases,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile=profile
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        artifact_numeric_values=tuple(value for _name, value in bindings),
+        artifact_numeric_bindings=bindings,
+    )
+    return {issue.check for issue in analysis.issues}
+
+
+COUNT_KEY = f"{PREFIX}#input.families_living_in_dwelling_and_sharing_heating_bill"
+BOOLEAN_KEY = (
+    f"{PREFIX}#input.family_shares_dwelling_and_heating_bill_with_another_family"
+)
+
+
+def _count_cases(values_and_holds) -> list[dict]:
+    cases = [
+        _case(f"families_{value}", True, COUNT_KEY, value, holds)
+        for value, holds in values_and_holds
+    ]
+    cases.append(_case("bill_not_verified", False, COUNT_KEY, 2, False))
+    return cases
+
+
+def test_count_form_the_prompt_asks_for_passes_both_test_checks():
+    content = _module(
+        "Count",
+        "families_living_in_dwelling_and_sharing_heating_bill > "
+        "shared_dwelling_family_threshold",
+        parameter=True,
+    )
+    checks = _checks(content, _count_cases([(1, False), (2, True)]))
+    assert BOUNDARY not in checks
+    assert PAIR not in checks
+
+
+def test_boolean_form_the_old_prompt_asked_for_is_still_refused():
+    """Known-bad case: the gate keeps refusing the Boolean restatement."""
+    content = _module(
+        "Boolean",
+        "family_shares_dwelling_and_heating_bill_with_another_family",
+        parameter=False,
+    )
+    cases = [
+        _case("shares", True, BOOLEAN_KEY, True, True),
+        _case("does_not_share", True, BOOLEAN_KEY, False, False),
+        _case("bill_not_verified", False, BOOLEAN_KEY, True, False),
+    ]
+    assert BOUNDARY in _checks(content, cases)
+
+
+@pytest.mark.parametrize(
+    ("label", "formula", "values_and_holds"),
+    [
+        # "more than one" read as "at least one": wrong operator.
+        (
+            "wrong_operator",
+            "families_living_in_dwelling_and_sharing_heating_bill >= "
+            "shared_dwelling_family_threshold",
+            [(1, True), (2, True)],
+        ),
+        # Right operator, but no case at the number itself.
+        (
+            "no_case_at_n",
+            "families_living_in_dwelling_and_sharing_heating_bill > "
+            "shared_dwelling_family_threshold",
+            [(2, True), (3, True)],
+        ),
+    ],
+)
+def test_count_form_without_a_correct_boundary_case_is_refused(
+    label, formula, values_and_holds
+):
+    content = _module("Count", formula, parameter=True)
+    assert BOUNDARY in _checks(content, _count_cases(values_and_holds)), label

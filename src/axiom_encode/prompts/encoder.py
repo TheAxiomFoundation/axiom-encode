@@ -8,7 +8,7 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 6
+__version__ = 7
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -559,10 +559,19 @@ _COMPOSITION_AND_DEFERRAL = """- If source text is a broad application, furnishi
 """
 
 _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to restate prose such
-  as "one-time" or "more than one consecutive month" when the number only
-  qualifies a local factual condition. Encode the whole source-stated condition
-  as a fact predicate or derived condition unless the scalar is an independent
-  reusable amount, rate, threshold, cap, or limit.
+  as "one-time" when the number only names or labels something. A number that
+  a positive condition compares a count with is a threshold: when the source
+  says "more than N", "at least N", or "no more than N" of something ("more
+  than one residence", "at least two utility expenses"), declare a
+  `dtype: Count` input for how many of those things there are, name N as a
+  `kind: parameter` whose proof atom quotes that condition, compare the input
+  with it using the source operator ("more than one" gives `> 1`, "at least
+  two" gives `>= 2`), and add companion cases at N and at the next whole
+  number on the other side of N. Do not restate that comparison as a Boolean
+  input. For a negated count condition ("has not paid rent for more than one
+  consecutive month") and for other count wordings ("two or more", "fewer
+  than three"), encode the whole source-stated condition as a fact predicate
+  or derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule
   names; the file path is already the legal ID. Keep names concise and
   semantic unless a copied public interface must be preserved.
