@@ -76,7 +76,37 @@ def _derived(name: str, entity: str, formula: str) -> str:
 """
 
 
-def _module(count_formula: str = COUNT_FORMULA, person_formula: str = PERSON_FORMULA):
+INPUT_ENTITIES = {
+    "person_age": ("Person", "Integer"),
+    "person_service_years": ("Person", "Integer"),
+    "person_years_resident": ("Person", "Integer"),
+    "household_flag": ("Household", "Boolean"),
+    "household_size": ("Household", "Integer"),
+}
+
+
+def _inputs_block(count_formula: str, person_formula: str, extra: str = "") -> str:
+    text = f"{count_formula} {person_formula} {extra}"
+    used = [name for name in INPUT_ENTITIES if name in text]
+    if not used:
+        return ""
+    lines = ["inputs:"]
+    for name in used:
+        entity, dtype = INPUT_ENTITIES[name]
+        lines += [
+            f"  - name: {name}",
+            f"    entity: {entity}",
+            f"    dtype: {dtype}",
+            "    period: Month",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _module(
+    count_formula: str = COUNT_FORMULA,
+    person_formula: str = PERSON_FORMULA,
+    declare: str = "",
+):
     return (
         f"""format: rulespec/v1
 module:
@@ -85,7 +115,7 @@ module:
   source_verification:
     corpus_citation_path: {CITATION}
   summary: synthetic
-rules:
+{_inputs_block(count_formula, person_formula, declare)}rules:
   - name: member_of_household
     kind: data_relation
     data_relation:
@@ -558,7 +588,10 @@ def _asserting(case, output):
         # derive it from the member list).
         (
             "helper_reads_an_unpinned_name",
-            _module(f"count_where({R}, {PERSON_RULE}) >= 1 and household_is_large")
+            _module(
+                f"count_where({R}, {PERSON_RULE}) >= 1 and household_is_large",
+                declare="household_size",
+            )
             + _derived("household_is_large", "Household", "household_size >= 2"),
             PERSON_CASES
             + [
@@ -647,3 +680,88 @@ def test_count_where_and_term_constant_across_the_pair_is_witnessed():
         _household("one", [_member(60)], True, household_flag=True),
     ]
     assert not _checks(content, cases) & {BOUNDARY, PAIR}
+
+
+OTHER = "us-az:policies/des/faa5/synthetic-other/block-1"
+
+
+@pytest.mark.parametrize(
+    ("label", "content", "cases"),
+    [
+        # The predicate threshold is an imported parameter; members carry a
+        # key named after it, which the engine does not read as a value.
+        (
+            "imported_predicate_threshold_given_as_member_key",
+            _module(person_formula="person_service_years >= service_minimum_years"),
+            [
+                {
+                    "name": name,
+                    "period": "2026-08",
+                    "input": {
+                        f"{PREFIX}#input.person_service_years": years,
+                        f"{OTHER}#service_minimum_years": 1,
+                    },
+                    "output": {
+                        f"{PREFIX}#{PERSON_RULE}": "holds" if holds else "not_holds"
+                    },
+                }
+                for name, years, holds in (("y0", 0, False), ("y5", 5, True))
+            ]
+            + [
+                _household(
+                    name,
+                    [
+                        {
+                            f"{PREFIX}#input.person_service_years": years,
+                            f"{OTHER}#service_minimum_years": 1,
+                        }
+                    ],
+                    holds,
+                )
+                for name, years, holds in (("none", 0, False), ("one", 5, True))
+            ],
+        ),
+        # A rest term names an imported rule; the cases carry a key named
+        # after it, which the engine does not read as a value.
+        (
+            "imported_rest_term_given_as_case_key",
+            _module(f"count_where({R}, {PERSON_RULE}) >= 1 and household_is_large"),
+            PERSON_CASES
+            + [
+                {
+                    **_household(name, members, holds),
+                    "input": {
+                        f"{PREFIX}#relation.member_of_household": members,
+                        f"{OTHER}#household_is_large": True,
+                    },
+                }
+                for name, members, holds in (
+                    ("none", [_member(59)], False),
+                    ("one", [_member(60)], True),
+                )
+            ],
+        ),
+        # Member keys without the module's input id.
+        (
+            "bare_member_keys",
+            _module(),
+            PERSON_CASES
+            + [
+                _household("none", [{"person_age": 59}], False),
+                _household("one", [{"person_age": 60}], True),
+            ],
+        ),
+        # The predicate is not a Person rule.
+        (
+            "predicate_not_a_person_rule",
+            _module().replace(
+                f"  - name: {PERSON_RULE}\n    kind: derived\n    entity: Person",
+                f"  - name: {PERSON_RULE}\n    kind: derived\n    entity: Household",
+            ),
+            PERSON_CASES + HOUSEHOLD_CASES,
+        ),
+    ],
+)
+def test_count_where_round_three_repros_stay_refused(label, content, cases):
+    checks = _checks(content, cases)
+    assert checks & {BOUNDARY, PAIR}, label
