@@ -34073,6 +34073,28 @@ def _temporal_name_changes_formula_value(
     return False
 
 
+def _formula_branch_recall_text(
+    branch: SourceStructureBranch,
+    *,
+    annual_evidence: tuple[_AnnualSourceEvidence, ...] = (),
+    measurement_evidence: tuple[MeasurementSourceEvidence, ...] = (),
+) -> str:
+    """The branch text that the computation occurrences are read from."""
+
+    represented_years = tuple(
+        (e.start - branch.start, e.end - branch.start)
+        for e in (*annual_evidence, *measurement_evidence)
+        if branch.start <= e.start < e.end <= branch.end
+        and branch.text[e.start - branch.start : e.end - branch.start] == str(e.year)
+    )
+    return authoritative_numeric_recall_text(
+        _mask_numeric_spans(
+            _mask_numeric_spans(branch.text, represented_years),
+            branch.structural_numeric_spans,
+        )
+    )
+
+
 def _formula_branch_computation_occurrences(
     branch: SourceStructureBranch,
     *,
@@ -34081,17 +34103,10 @@ def _formula_branch_computation_occurrences(
     interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> tuple[NumericOccurrenceLike, ...]:
-    represented_years = tuple(
-        (e.start - branch.start, e.end - branch.start)
-        for e in (*annual_evidence, *measurement_evidence)
-        if branch.start <= e.start < e.end <= branch.end
-        and branch.text[e.start - branch.start : e.end - branch.start] == str(e.year)
-    )
-    recall_text = authoritative_numeric_recall_text(
-        _mask_numeric_spans(
-            _mask_numeric_spans(branch.text, represented_years),
-            branch.structural_numeric_spans,
-        )
+    recall_text = _formula_branch_recall_text(
+        branch,
+        annual_evidence=annual_evidence,
+        measurement_evidence=measurement_evidence,
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
     fractional_spans = tuple(
@@ -35663,6 +35678,459 @@ def _reached_constant_comparison_values(
     return tuple(values)
 
 
+# Two exact templates witness a branch that the value check above refuses.
+# Each is a whole structure in the source and in the module; a branch that
+# does not match a template in full keeps the value check's refusal. Every
+# named constant a template reads has one value for all periods (a parameter
+# with versions is not read).
+#
+# Template 1, rate and divisor: the computation states exactly two numbers,
+# `N percent` and `divided by D`. The witnessing leaf is exactly `(A * r) / d`
+# (`r * A` also). `r` and `d` are named constants with r = N/100 and d = D,
+# and `A` is a name that is neither a constant nor a rule of the module. When
+# the branch states a rounding, the leaf is that expression inside exactly one
+# ceil (`rounded up`, `upward`, `upwards`) or floor (`rounded down`,
+# `downward`, `downwards`) call; a rounding whose direction the grammar below
+# does not read is not witnessed. Every version of the witnessing rule is the
+# leaf itself, or, when the branch states a one-sided range, `if x OP t: leaf
+# else: 0` with OP and t the range bound and x neither a constant, a rule nor
+# a name of the leaf.
+#
+# Template 2, negated condition clause: the computation carries a relative
+# clause `in which <subject> is not <verb> ... at least T` (or `who is not
+# ...`, `does not`, `more than`, `less than`, `fewer than`), read by the
+# grammar below; the clause ends its sentence after at most three unit words,
+# and the sentence before it carries no negating or excepting word. The
+# clause threshold is witnessed when the witnessing rule C
+# is one plain expression in every version, every other rule that refers to C
+# is exactly `if J: C else: 0` in every version (at least one of them asserted
+# by the case), each J is a Judgment that is exactly `x OP t` in every version
+# or is that comparison written in place of J, OP is the complement of the
+# clause comparator, t is a named constant equal to T, x is neither a
+# constant, a rule of the module nor an operand of C, and no rule other than C
+# refers to an operand of C. The other numbers of the branch keep the value
+# check.
+_EXACT_TEMPLATE_PERCENT_SUFFIX = re.compile(r"\s*(?:percent\b|per\s+cent\b|%)", re.I)
+_EXACT_TEMPLATE_DIVIDED_BY_PREFIX = re.compile(r"\bdivided\s+by\s+$", re.I)
+_EXACT_TEMPLATE_ROUNDING_DIRECTION = re.compile(
+    r"\bround(?:ed|ing)?"
+    r"(?:\s+(?:the|its|their))?"
+    r"(?:\s+(?!(?:not|no|never|or|and|to|up|down)\b)[a-z]+)?"
+    r"\s+(?P<direction>up|upwards?|down|downwards?)\b"
+    r"(?!\s+(?:or|and|to)\b)",
+    re.I,
+)
+_EXACT_TEMPLATE_NEGATED_CLAUSE = re.compile(
+    r"\b(?:in\s+which\s+(?:a|an|the)"
+    r"(?:\s+(?!(?:who|which|that|not|no|never|is|are|does|do)\b)[a-z][a-z-]*)"
+    r"{1,6}|who)"
+    r"\s+(?:is|are|does|do)\s+not"
+    r"(?:\s+[a-z]+ly)?"
+    r"\s+(?!(?:not|no|never)\b)[a-z]+"
+    r"(?:\s+(?:in|of|on|for|with)\s+(?:the|a|an|its|their)\s+[a-z][a-z-]*){0,4}"
+    r"\s+(?P<comparator>at\s+least|more\s+than|less\s+than|fewer\s+than)"
+    r"\s+(?P<number>\d+(?:\.\d+)?)(?![\d.,])"
+    # Up to three unit words, then the end of the sentence.
+    r"(?:\s+[a-z]+){0,3}\s*(?:[.;]|$)",
+    re.I,
+)
+# The sentence before the clause must not negate or except the object the
+# clause describes (`except a lot in which ...`). This class only refuses.
+_EXACT_TEMPLATE_OUTER_NEGATION = re.compile(
+    r"\b(?:not|no|never|nor|neither|none|nothing|nobody|cannot|except|"
+    r"excepting|excluding|exclusive|unless|without|other|than|but|save|apart|"
+    r"instead|rather)\b|n['\u2019]t\b",
+    re.I,
+)
+_EXACT_TEMPLATE_NEGATED_OPERATOR = {
+    "at least": "<",
+    "more than": "<=",
+    "less than": ">=",
+    "fewer than": ">=",
+}
+_EXACT_TEMPLATE_GATED_CONSUMER = re.compile(
+    r"\s*if\s+(?P<condition>[A-Za-z_]\w*(?:\s*(?:<=|>=|<|>)\s*[A-Za-z_]\w*)?)"
+    r"\s*:\s*(?P<value>[A-Za-z_]\w*)"
+    r"\s+else\s*:\s*0(?:\.0+)?\s*"
+)
+_EXACT_TEMPLATE_GUARDED_LEAF = re.compile(
+    r"\s*if\s+(?P<subject>[A-Za-z_]\w*)\s*(?P<operator><=|>=|<|>)\s*"
+    r"(?P<threshold>[A-Za-z_]\w*)\s*:\s*(?P<body>.+?)\s+else\s*:\s*0(?:\.0+)?\s*"
+)
+_EXACT_TEMPLATE_JUDGMENT = re.compile(
+    r"\s*(?P<subject>[A-Za-z_]\w*)\s*(?P<operator><=|>=|<|>)\s*"
+    r"(?P<threshold>[A-Za-z_]\w*)\s*"
+)
+
+
+def _rule_version_formula_texts(rule: Mapping[str, Any]) -> tuple[str, ...] | None:
+    versions = rule.get("versions")
+    if not isinstance(versions, list) or not versions:
+        return None
+    texts = []
+    for version in versions:
+        if not isinstance(version, dict) or version.get("formula") is None:
+            return None
+        texts.append(str(version["formula"]))
+    return tuple(texts)
+
+
+def _rule_uniform_formula_text(rule: Mapping[str, Any]) -> str | None:
+    """The one formula that every version of the rule carries, or None."""
+
+    texts = _rule_version_formula_texts(rule)
+    if texts is None:
+        return None
+    normalized = {" ".join(text.split()) for text in texts}
+    return normalized.pop() if len(normalized) == 1 else None
+
+
+def _rule_formula_identifiers(rule: Mapping[str, Any]) -> set[str]:
+    versions = rule.get("versions")
+    if not isinstance(versions, list):
+        return set()
+    return {
+        name
+        for version in versions
+        if isinstance(version, dict) and version.get("formula") is not None
+        for name in _FORMULA_IDENTIFIER.findall(str(version["formula"]))
+    }
+
+
+def _same_formula_expression(left: str, right: str) -> bool:
+    left_expression = _parse_formula_expression(left)
+    right_expression = _parse_formula_expression(right)
+    return (
+        left_expression is not None
+        and right_expression is not None
+        and ast.dump(left_expression) == ast.dump(right_expression)
+    )
+
+
+def _exact_template_constant(
+    name: str,
+    environment: Mapping[str, Any],
+    formula_environment: Mapping[str, Any],
+) -> float | None:
+    """The value of a named constant that has one value for all periods."""
+
+    declared = formula_environment.get(name)
+    if isinstance(declared, _TemporalFormulaValue):
+        values = {
+            _rulespec_runtime_decimal(version[2]) for version in declared.versions
+        }
+        if len(values) != 1 or None in values:
+            return None
+    value = _rulespec_runtime_decimal(environment.get(name))
+    return None if value is None else float(value)
+
+
+def _exact_template_numeral(
+    occurrence: NumericOccurrenceLike,
+) -> tuple[tuple[int, int], float] | None:
+    """The one numeral an occurrence reads (`130` in `130 percent` or in
+    `multiplied by 130`): its span in the recall text and its printed value."""
+
+    numerals = tuple(re.finditer(r"\d+(?:[.,]\d+)*", str(occurrence.raw)))
+    if len(numerals) != 1 or not re.fullmatch(r"\d+(?:\.\d+)?", numerals[0].group()):
+        return None
+    start = occurrence.start + numerals[0].start()
+    return (start, start + len(numerals[0].group())), float(numerals[0].group())
+
+
+def _exact_template_rounding_call(text: str) -> str | None:
+    """`""` when the text states no rounding, the one call that its single
+    rounding direction names, or None when the direction is not read."""
+
+    statements = tuple(_ROUNDING_LANGUAGE.finditer(text))
+    if not statements:
+        return ""
+    directions = tuple(_EXACT_TEMPLATE_ROUNDING_DIRECTION.finditer(text))
+    if (
+        len(statements) != 1
+        or len(directions) != 1
+        or directions[0].start() != statements[0].start()
+    ):
+        return None
+    return "ceil" if directions[0]["direction"].lower().startswith("up") else "floor"
+
+
+def _formula_leaf_matches_rate_divisor_template(
+    leaf: str,
+    *,
+    branch: SourceStructureBranch,
+    recall_text: str,
+    spans: Mapping[tuple[int, int], Sequence[NumericOccurrenceLike]],
+    span_values: Mapping[tuple[int, int], float],
+    interval: _NumericInterval | None,
+    environment: Mapping[str, Any],
+    formula_environment: Mapping[str, Any],
+    source_rule: Mapping[str, Any],
+    principal_rules: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    if len(spans) != 2:
+        return False
+
+    def constant(name: str) -> float | None:
+        return _exact_template_constant(name, environment, formula_environment)
+
+    def free(name: str) -> bool:
+        return name not in principal_rules and constant(name) is None
+
+    uniform = _rule_uniform_formula_text(source_rule)
+    if uniform is None:
+        return False
+    if not _same_formula_expression(uniform, leaf):
+        guarded = _EXACT_TEMPLATE_GUARDED_LEAF.fullmatch(uniform)
+        if (
+            guarded is None
+            or interval is None
+            or (interval.lower is None) == (interval.upper is None)
+            or not _same_formula_expression(guarded["body"], leaf)
+            or not free(guarded["subject"])
+            or guarded["subject"] in _FORMULA_IDENTIFIER.findall(leaf)
+        ):
+            return False
+        bound, operator = (
+            (interval.lower, ">=" if interval.lower_inclusive else ">")
+            if interval.lower is not None
+            else (interval.upper, "<=" if interval.upper_inclusive else "<")
+        )
+        limit = constant(guarded["threshold"])
+        if (
+            guarded["operator"] != operator
+            or limit is None
+            or not math.isclose(limit, float(bound.value), rel_tol=1e-12, abs_tol=1e-12)
+        ):
+            return False
+    elif interval is not None:
+        return False
+    expression = _parse_formula_expression(leaf)
+    rounding = _exact_template_rounding_call(branch.text)
+    if rounding is None:
+        return False
+    if rounding:
+        if not (
+            isinstance(expression, ast.Call)
+            and isinstance(expression.func, ast.Name)
+            and expression.func.id == rounding
+            and len(expression.args) == 1
+            and not expression.keywords
+        ):
+            return False
+        expression = expression.args[0]
+    if not (
+        isinstance(expression, ast.BinOp)
+        and isinstance(expression.op, ast.Div)
+        and isinstance(expression.right, ast.Name)
+        and isinstance(expression.left, ast.BinOp)
+        and isinstance(expression.left.op, ast.Mult)
+        and isinstance(expression.left.left, ast.Name)
+        and isinstance(expression.left.right, ast.Name)
+    ):
+        return False
+    factors = (expression.left.left.id, expression.left.right.id)
+    rates = [name for name in factors if constant(name) is not None]
+    bases = [name for name in factors if free(name)]
+    divisor_name = expression.right.id
+    if len(rates) != 1 or len(bases) != 1 or divisor_name in factors:
+        return False
+    rate = constant(rates[0])
+    divisor = constant(divisor_name)
+    if rate is None or divisor is None:
+        return False
+    percent_spans = [
+        span
+        for span, occurrences in spans.items()
+        if _EXACT_TEMPLATE_PERCENT_SUFFIX.match(recall_text, span[1])
+        and any(occurrence.has_rate_context for occurrence in occurrences)
+        and math.isclose(span_values[span], rate * 100.0, rel_tol=1e-12, abs_tol=1e-12)
+    ]
+    divisor_spans = [
+        span
+        for span, occurrences in spans.items()
+        if _EXACT_TEMPLATE_DIVIDED_BY_PREFIX.search(recall_text[: span[0]])
+        and not _EXACT_TEMPLATE_PERCENT_SUFFIX.match(recall_text, span[1])
+        and any(not occurrence.has_rate_context for occurrence in occurrences)
+        and math.isclose(span_values[span], divisor, rel_tol=1e-12, abs_tol=1e-12)
+    ]
+    return (
+        len(percent_spans) == 1
+        and len(divisor_spans) == 1
+        and percent_spans[0] != divisor_spans[0]
+    )
+
+
+def _negated_clause_threshold_is_gated(
+    threshold: float,
+    operator: str,
+    *,
+    environment: Mapping[str, Any],
+    formula_environment: Mapping[str, Any],
+    source_rule: Mapping[str, Any],
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    case: Mapping[str, Any],
+) -> bool:
+    def constant(name: str) -> float | None:
+        return _exact_template_constant(name, environment, formula_environment)
+
+    computation_name = next(
+        (name for name, rule in principal_rules.items() if rule is source_rule),
+        None,
+    )
+    computation_text = _rule_uniform_formula_text(source_rule)
+    if (
+        computation_name is None
+        or computation_text is None
+        or _parse_formula_expression(computation_text) is None
+    ):
+        return False
+    operands = {
+        name
+        for name in _FORMULA_IDENTIFIER.findall(computation_text)
+        if environment.get(name) is None
+    }
+    if not operands:
+        return False
+    outputs = case.get("output")
+    asserted = (
+        {str(key).rsplit("#", 1)[-1] for key in outputs}
+        if isinstance(outputs, Mapping)
+        else set()
+    )
+    conditions: list[str] = []
+    asserted_consumer = False
+    for name, rule in principal_rules.items():
+        if name == computation_name:
+            continue
+        identifiers = _rule_formula_identifiers(rule)
+        if identifiers & operands:
+            return False
+        if computation_name not in identifiers:
+            continue
+        uniform = _rule_uniform_formula_text(rule)
+        consumer = (
+            _EXACT_TEMPLATE_GATED_CONSUMER.fullmatch(uniform)
+            if uniform is not None
+            else None
+        )
+        if consumer is None or consumer["value"] != computation_name:
+            return False
+        conditions.append(consumer["condition"])
+        asserted_consumer = asserted_consumer or name in asserted
+    if not conditions or not asserted_consumer:
+        return False
+    for condition in conditions:
+        comparison = _EXACT_TEMPLATE_JUDGMENT.fullmatch(condition)
+        if comparison is None:
+            judgment = principal_rules.get(condition)
+            if judgment is None or judgment.get("dtype") != "Judgment":
+                return False
+            uniform = _rule_uniform_formula_text(judgment)
+            comparison = (
+                _EXACT_TEMPLATE_JUDGMENT.fullmatch(uniform)
+                if uniform is not None
+                else None
+            )
+        if comparison is None or comparison["operator"] != operator:
+            return False
+        subject = comparison["subject"]
+        limit = constant(comparison["threshold"])
+        if (
+            subject in operands
+            or subject in principal_rules
+            or environment.get(subject) is not None
+            or limit is None
+            or not math.isclose(limit, threshold, rel_tol=1e-12, abs_tol=1e-12)
+        ):
+            return False
+    return True
+
+
+def _formula_branch_exact_template_witness(
+    execution: _FormulaExecution,
+    branch: SourceStructureBranch,
+    *,
+    evidence_groups: Mapping[tuple[Any, ...], Sequence[NumericOccurrenceLike]],
+    candidate_values: tuple[float, ...],
+    interval: _NumericInterval | None,
+    environment: Mapping[str, Any],
+    formula_environment: Mapping[str, Any],
+    annual_evidence: tuple[_AnnualSourceEvidence, ...],
+    measurement_evidence: tuple[MeasurementSourceEvidence, ...],
+    numeric_value_is_grounded: NumericGroundingPredicate,
+    source_rule: Mapping[str, Any] | None,
+    principal_rules: Mapping[str, Mapping[str, Any]] | None,
+    case: Mapping[str, Any] | None,
+) -> bool:
+    """Witness a branch by one of the two exact templates described above."""
+
+    if source_rule is None or not principal_rules or case is None:
+        return False
+    recall_text = _formula_branch_recall_text(
+        branch,
+        annual_evidence=annual_evidence,
+        measurement_evidence=measurement_evidence,
+    )
+    # Occurrences are grouped by the numeral they read, so `130`, `130
+    # percent` and `multiplied by 130` are one printed number.
+    spans: dict[tuple[int, int], list[NumericOccurrenceLike]] = {}
+    span_values: dict[tuple[int, int], float] = {}
+    group_spans: dict[tuple[Any, ...], tuple[int, int]] = {}
+    for key, alternatives in evidence_groups.items():
+        numerals = {_exact_template_numeral(occurrence) for occurrence in alternatives}
+        if len(numerals) != 1 or None in numerals:
+            return False
+        ((span, value),) = numerals
+        if span_values.setdefault(span, value) != value:
+            return False
+        spans.setdefault(span, []).extend(alternatives)
+        group_spans[key] = span
+    if _formula_leaf_matches_rate_divisor_template(
+        execution.leaf,
+        branch=branch,
+        recall_text=recall_text,
+        spans=spans,
+        span_values=span_values,
+        interval=interval,
+        environment=environment,
+        formula_environment=formula_environment,
+        source_rule=source_rule,
+        principal_rules=principal_rules,
+    ):
+        return True
+    witnessed_thresholds = {
+        clause.span("number")
+        for clause in _EXACT_TEMPLATE_NEGATED_CLAUSE.finditer(recall_text)
+        if clause.span("number") in spans
+        and not _EXACT_TEMPLATE_OUTER_NEGATION.search(
+            re.split(r"[.;:](?=\s)|\n", recall_text[: clause.start()])[-1]
+        )
+        and _negated_clause_threshold_is_gated(
+            float(clause["number"]),
+            _EXACT_TEMPLATE_NEGATED_OPERATOR[
+                " ".join(clause["comparator"].lower().split())
+            ],
+            environment=environment,
+            formula_environment=formula_environment,
+            source_rule=source_rule,
+            principal_rules=principal_rules,
+            case=case,
+        )
+    }
+    if not witnessed_thresholds:
+        return False
+    return all(
+        any(
+            numeric_value_is_grounded(value, (source_occurrence,))
+            for source_occurrence in alternatives
+            for value in candidate_values
+        )
+        for key, alternatives in evidence_groups.items()
+        if group_spans[key] not in witnessed_thresholds
+    )
+
+
 def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
@@ -35937,13 +36405,29 @@ def _formula_execution_matches_source_branch(
             occurrence.is_word_number,
         )
         evidence_groups.setdefault(key, []).append(occurrence)
-    return bool(candidate_values) and all(
+    if bool(candidate_values) and all(
         any(
             numeric_value_is_grounded(value, (source_occurrence,))
             for source_occurrence in alternatives
             for value in candidate_values
         )
         for alternatives in evidence_groups.values()
+    ):
+        return True
+    return _formula_branch_exact_template_witness(
+        execution,
+        numeric_branch,
+        evidence_groups=evidence_groups,
+        candidate_values=tuple(candidate_values),
+        interval=interval,
+        environment=binding_environment,
+        formula_environment=formula_environment,
+        annual_evidence=annual_evidence,
+        measurement_evidence=measurement_evidence,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        source_rule=source_rule,
+        principal_rules=principal_rules,
+        case=case,
     )
 
 
