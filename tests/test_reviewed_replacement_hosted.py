@@ -781,6 +781,61 @@ def test_the_real_exported_encoder_refuses_while_the_lane_is_off(tmp_path):
         )
 
 
+def test_the_exported_binding_resolves_absolute_imports_to_the_exported_tree(
+    tmp_path,
+):
+    """``from axiom_encode.x import`` finds the exported file, not the
+    installed package, and the exported ``__init__`` is never run."""
+    package = _exported(
+        tmp_path,
+        "from axiom_encode.sibling import MARK as ABSOLUTE\n"
+        + (_STUB % WORKFLOW_COMMIT).replace('"mark": MARK', '"mark": ABSOLUTE'),
+    )
+    (package / "sibling.py").write_text("MARK = 'exported absolute'\n")
+    selector_file = tmp_path / "selector.json"
+    selector_file.write_text(
+        json.dumps({"selector": {"run_id": RUN_ID}, "request": REQUEST})
+    )
+    _member, run_admission = provisioner._verify_reviewed_replacement_selector(
+        package, selector_file, WORKFLOW_COMMIT
+    )
+    assert run_admission["mark"] == "exported absolute"
+
+
+def test_a_module_loaded_from_outside_the_exported_tree_refuses(tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text("VALUE = 1\n")
+    package = _exported(
+        tmp_path,
+        "import importlib.util, sys\n"
+        f"_spec = importlib.util.spec_from_file_location('axiom_encode.outside', {str(outside)!r})\n"
+        "_module = importlib.util.module_from_spec(_spec)\n"
+        "_spec.loader.exec_module(_module)\n"
+        "sys.modules['axiom_encode.outside'] = _module\n" + _STUB % WORKFLOW_COMMIT,
+    )
+    selector_file = tmp_path / "selector.json"
+    selector_file.write_text(
+        json.dumps({"selector": {"run_id": RUN_ID}, "request": REQUEST})
+    )
+    with pytest.raises(SystemExit, match="outside the attested encoder"):
+        provisioner._verify_reviewed_replacement_selector(
+            package, selector_file, WORKFLOW_COMMIT
+        )
+
+
+def test_an_unexpected_error_in_the_binding_is_a_refusal(tmp_path):
+    package = _exported(
+        tmp_path,
+        "def read_selector_file(value):\n    return value['missing'], None\n",
+    )
+    selector_file = tmp_path / "selector.json"
+    selector_file.write_text("{}")
+    with pytest.raises(SystemExit, match="admission refused: 'missing'"):
+        provisioner._verify_reviewed_replacement_selector(
+            package, selector_file, WORKFLOW_COMMIT
+        )
+
+
 def test_the_argument_parser_reads_the_replacement_selector(tmp_path):
     args = provisioner._argument_parser().parse_args(
         [
@@ -889,6 +944,79 @@ def test_the_provision_step_checks_the_members_with_the_protected_reader():
     )
     assert "load_reviewed_replacement_admission" in provision["run"]
     assert "test -x /opt/axiom-compose-verification/axiom-compose" in provision["run"]
+
+
+def provision_check_script() -> str:
+    run = step("Provision protected signing supervisor")["run"]
+    body = run.split("python -I - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    # The test reads its own attestation file instead of the protected one.
+    return body.replace(
+        "load_reviewed_replacement_admission()",
+        'load_reviewed_replacement_admission(os.environ.get("TEST_ATTESTATION"))',
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [None, "run", "country", "pr", "head", "path", "citation", "generator", "record"],
+)
+def test_the_provision_step_refuses_members_of_another_dispatch(
+    lane_on, tmp_path, change
+):
+    result = admitted()
+    path = published(tmp_path, run_binding.attestation_member(result, REQUEST), result)
+    variables = {
+        "GITHUB_RUN_ID": RUN_ID,
+        "COUNTRY": "us",
+        "RULESPEC_REF": HEAD,
+        "REPLACE_RULESPEC_PATH": PRIMARY,
+        "CITATION": CITATION,
+    }
+    request = copy.deepcopy(REQUEST)
+    rulespec_pr = 42
+    if change == "run":
+        variables["GITHUB_RUN_ID"] = "999"
+    elif change == "country":
+        variables["COUNTRY"] = "ca"
+    elif change == "pr":
+        rulespec_pr = 43
+    elif change == "head":
+        variables["RULESPEC_REF"] = "d" * 40
+    elif change == "path":
+        variables["REPLACE_RULESPEC_PATH"] = "us/statutes/7/2017/b.yaml"
+    elif change == "citation":
+        variables["CITATION"] = "us/statute/7/2017/b"
+    elif change == "generator":
+        request["generator"] = {**GENERATOR, "identity": "claude:other"}
+    elif change == "record":
+        request["behavior_change_record"] = {"changes": ["declared"]}
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(LANE_ON)
+    payload = json.loads(wrapper(require_review_record=True, replacement=request))
+    payload["rulespec_pr"] = rulespec_pr
+    completed = subprocess.run(
+        [sys.executable, "-"],
+        input=provision_check_script(),
+        check=False,
+        capture_output=True,
+        text=True,
+        env=Names(
+            {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "PYTHONPATH": os.pathsep.join([str(site), str(ROOT / "src")]),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "TEST_ATTESTATION": str(path),
+                "ATOMIC_SOURCE_JSON": json.dumps(payload),
+                **variables,
+            }
+        ),
+    )
+    if change is None:
+        assert completed.returncode == 0, completed.stderr
+    else:
+        assert completed.returncode != 0
+        assert "differs from this run's dispatch" in completed.stderr, completed.stderr
 
 
 def promotion_fragment() -> str:
@@ -1337,23 +1465,65 @@ def test_the_preflight_refuses_an_unbound_replacement(
     assert not (tmp_path / "output").exists()
 
 
-def test_the_publication_recheck_revalidates_the_replacement_run(
+def test_the_publication_recheck_runs_in_the_protected_runtime(
     script, monkeypatch, tmp_path
 ):
     attestation = tmp_path / "runtime-attestation.json"
-    run_admission = {"selector": {"run_id": RUN_ID}}
-    attestation.write_text(json.dumps({"reviewed_replacement_run": run_admission}))
+    attestation.write_text(json.dumps({"reviewed_replacement_run": {}}))
+    monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", "ghs_" + "T" * 36)
     calls = []
-    monkeypatch.setattr(
-        run_binding,
-        "revalidate_replacement_run",
-        lambda value: calls.append(value),
-    )
+
+    @hides_environment
+    def run(argv, **options):
+        calls.append(
+            (argv, "AXIOM_ADMISSION_READ_TOKEN" in options["env"], options["check"])
+        )
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(script.subprocess, "run", run)
     monkeypatch.setattr(
         "sys.argv", ["prepare", "verify-publication", "--attestation", str(attestation)]
     )
     script.main()
-    assert calls == [run_admission]
+    [(argv, token_passed, check)] = calls
+    assert argv[:4] == ["/opt/axiom-verification/python/bin/python", "-I", "-B", "-c"]
+    assert argv[5:] == [str(attestation)]
+    assert "revalidate_replacement_run" in argv[4]
+    # The recheck never reads the step's token.
+    assert token_passed is False and check is False
+
+
+def test_the_publication_recheck_with_the_real_interpreter_refuses_while_off(
+    script, monkeypatch, tmp_path
+):
+    """The child imports the package and reads a real attestation; the lane
+    is off, so it refuses before any GitHub read."""
+    path = published(tmp_path, {"member": True}, {"run": True})
+    monkeypatch.setattr(script, "TRUSTED_PYTHON", sys.executable)
+    monkeypatch.setattr(
+        "sys.argv", ["prepare", "verify-publication", "--attestation", str(path)]
+    )
+    with pytest.raises(ValueError, match="recheck refused: .*switched off"):
+        script.main()
+
+
+def test_a_refused_publication_recheck_stops_the_step(script, monkeypatch, tmp_path):
+    attestation = tmp_path / "runtime-attestation.json"
+    attestation.write_text(json.dumps({"reviewed_replacement_run": {}}))
+    monkeypatch.setattr(
+        script.subprocess,
+        "run",
+        hides_environment(
+            lambda argv, **options: subprocess.CompletedProcess(
+                argv, 1, "", "Traceback\nAdmissionError: protected run changed\n"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["prepare", "verify-publication", "--attestation", str(attestation)]
+    )
+    with pytest.raises(ValueError, match="protected run changed"):
+        script.main()
 
 
 def test_the_publication_recheck_refuses_both_admissions(script, monkeypatch, tmp_path):
@@ -1366,19 +1536,3 @@ def test_the_publication_recheck_refuses_both_admissions(script, monkeypatch, tm
     )
     with pytest.raises(ValueError, match="new-module and a replacement"):
         script.main()
-
-
-def test_switched_off_the_publication_recheck_refuses_a_replacement(
-    script, monkeypatch, tmp_path
-):
-    attestation = tmp_path / "runtime-attestation.json"
-    attestation.write_text(json.dumps({"reviewed_replacement_run": admitted_off()}))
-    monkeypatch.setattr(
-        "sys.argv", ["prepare", "verify-publication", "--attestation", str(attestation)]
-    )
-    with pytest.raises(ValueError, match="switched off"):
-        script.main()
-
-
-def admitted_off() -> dict:
-    return {"schema": run_binding.ADMISSION_SCHEMA}

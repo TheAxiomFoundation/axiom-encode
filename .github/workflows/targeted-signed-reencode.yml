@@ -2169,6 +2169,8 @@ jobs:
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           CITATION: ${{ inputs.citation }}
+          COUNTRY: ${{ inputs.country }}
+          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
           PROGRAM_ENGINE_ENABLED: ${{ steps.program_engine_request.outputs.enabled }}
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
@@ -2231,14 +2233,52 @@ jobs:
           fi
           # The protected runtime's own reader of the replacement members:
           # one bounded read, the five writer members and the run admission
-          # in agreement, for this run and this candidate. Whole-tree
-          # validation needs the composer too.
+          # in agreement. They must name this run and candidate, and carry
+          # exactly the request of this dispatch (the selector file crossed
+          # the runner's own temporary directory). Whole-tree validation
+          # needs the composer too.
           if [ "${LIVE_REPLACEMENT_ADMISSION:-false}" = "true" ]; then
             test -x /opt/axiom-compose-verification/axiom-compose
             AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
-              /opt/axiom-verification/python/bin/python -I -c \
-              'import sys; from axiom_encode.runtime_attestation import load_reviewed_replacement_admission as load; s = load()["selector"]; sys.exit(None if (str(s["run_id"]), s["head"], s["rulespec_path"], s["citation"]) == tuple(sys.argv[1:5]) else "reviewed replacement admission is for another run or candidate")' \
-              "$GITHUB_RUN_ID" "$RULESPEC_REF" "$REPLACE_RULESPEC_PATH" "$CITATION"
+              /opt/axiom-verification/python/bin/python -I - <<'PY'
+          import os
+          import sys
+
+          from axiom_encode.prepare_signed_backfill import split_atomic_source_input
+          from axiom_encode.runtime_attestation import (
+              load_reviewed_replacement_admission,
+          )
+
+          member = load_reviewed_replacement_admission()
+          selector = member["selector"]
+          wrapper = split_atomic_source_input(os.environ.get("ATOMIC_SOURCE_JSON", ""))
+          attested = (
+              str(selector["run_id"]),
+              selector["country"],
+              selector["pr"],
+              selector["head"],
+              selector["rulespec_path"],
+              selector["citation"],
+              {
+                  "generator": member["generator"],
+                  "behavior_change_record": member["behavior_change_record"],
+              },
+          )
+          dispatched = (
+              os.environ.get("GITHUB_RUN_ID"),
+              os.environ.get("COUNTRY"),
+              wrapper.get("rulespec_pr"),
+              os.environ.get("RULESPEC_REF"),
+              os.environ.get("REPLACE_RULESPEC_PATH"),
+              os.environ.get("CITATION"),
+              wrapper.get("promotion_replacement"),
+          )
+          if attested != dispatched:
+              sys.exit(
+                  "reviewed replacement admission differs from this run's "
+                  "dispatch or candidate"
+              )
+          PY
           fi
 
       - name: Verify the attested program engine

@@ -13,6 +13,19 @@ from pathlib import Path
 # The step variable that holds the job's read-only workflow token for the
 # preflight admission. Only this step and the review-record reader set it.
 READ_TOKEN_VARIABLE = "AXIOM_ADMISSION_READ_TOKEN"
+# The protected runtime's interpreter. The publication recheck of a reviewed
+# replacement runs the attested encoder's own run binding in it: the step's
+# own interpreter has neither the package nor its dependencies.
+TRUSTED_PYTHON = "/opt/axiom-verification/python/bin/python"
+_REVALIDATE_REPLACEMENT = (
+    "import json, sys\n"
+    "from axiom_encode.runtime_attestation import "
+    "load_trusted_runtime_attestation_document as load\n"
+    "from axiom_encode.reviewed_replacement_run import "
+    "revalidate_replacement_run\n"
+    "_summary, payload = load(sys.argv[1])\n"
+    "revalidate_replacement_run(payload['reviewed_replacement_run'])\n"
+)
 
 
 def load(name):
@@ -47,9 +60,7 @@ def main():
                 raise ValueError(
                     "the runtime holds a new-module and a replacement admission"
                 )
-            replacement_run().revalidate_replacement_run(
-                payload["reviewed_replacement_run"]
-            )
+            revalidate_replacement_in_trusted_runtime(args.attestation)
             return
         admission.revalidate_admission(payload["reviewed_pr_admission"])
         return
@@ -209,6 +220,32 @@ def replacement_run():
     import importlib
 
     return importlib.import_module("axiom_encode.reviewed_replacement_run")
+
+
+def revalidate_replacement_in_trusted_runtime(attestation):
+    """Recheck a provisioned replacement with the attested run binding.
+
+    An isolated child of the protected interpreter reads the attestation
+    itself and revalidates its run admission with the default anonymous
+    reader; the step's read token is not passed to it.
+    """
+    completed = subprocess.run(
+        [TRUSTED_PYTHON, "-I", "-B", "-c", _REVALIDATE_REPLACEMENT, str(attestation)],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            name: value
+            for name, value in os.environ.items()
+            if name != READ_TOKEN_VARIABLE
+        },
+    )
+    if completed.returncode != 0:
+        lines = [line for line in completed.stderr.splitlines() if line.strip()]
+        raise ValueError(
+            "reviewed replacement recheck refused: "
+            + (lines[-1] if lines else "no reason given")
+        )
 
 
 def write_replacement_selector(args, dispatch, transaction, request, helper):

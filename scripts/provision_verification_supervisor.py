@@ -2677,32 +2677,44 @@ def _verify_reviewed_pr_selector(
     return admission
 
 
-_EXPORTED_PACKAGE = "_provisioned_axiom_encode"
 _MAX_REPLACEMENT_SELECTOR_BYTES = 600 * 1024
+# Seconds the isolated run binding may take; its reads retry within this.
+_REPLACEMENT_BINDING_TIMEOUT = 900
 
-
-def _load_exported_encoder_module(encoder_package: Path, name: str):
-    """One module of the exported encoder, imported as part of its package.
-
-    The package's ``__init__`` is not run (it imports the whole harness): an
-    empty package object whose path is the exported tree stands in for it,
-    so the module's relative imports resolve to the exported files only,
-    never to an installed ``axiom_encode``.
-    """
-    import importlib
-    import types
-
-    for loaded in [
-        key
-        for key in sys.modules
-        if key == _EXPORTED_PACKAGE or key.startswith(_EXPORTED_PACKAGE + ".")
-    ]:
-        del sys.modules[loaded]
-    package = types.ModuleType(_EXPORTED_PACKAGE)
-    package.__path__ = [str(encoder_package)]
-    package.__package__ = _EXPORTED_PACKAGE
-    sys.modules[_EXPORTED_PACKAGE] = package
-    return importlib.import_module(f"{_EXPORTED_PACKAGE}.{name}")
+# Runs in a separate ``-I -B`` interpreter. ``axiom_encode`` is an empty
+# package object whose path is the exported tree: the package ``__init__`` is
+# not run, and every ``axiom_encode`` import, relative or absolute, resolves
+# to the exported files. A module loaded from anywhere else refuses.
+_REPLACEMENT_BINDING_CHILD = """
+import json, os, sys, types
+package_dir, selector_path, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+package = types.ModuleType("axiom_encode")
+package.__path__ = [package_dir]
+package.__package__ = "axiom_encode"
+sys.modules["axiom_encode"] = package
+import importlib
+with open(selector_path, "rb") as stream:
+    raw = stream.read(limit + 1)
+if len(raw) > limit:
+    sys.exit("reviewed replacement selector is oversized")
+try:
+    module = importlib.import_module("axiom_encode.reviewed_replacement_run")
+    selector, request = module.read_selector_file(json.loads(raw))
+    admission = module.verify_replacement_run(selector)
+    member = module.attestation_member(admission, request)
+except Exception as exc:
+    sys.exit(f"reviewed replacement admission refused: {exc}")
+root = os.path.realpath(package_dir) + os.sep
+for name, loaded in sorted(sys.modules.items()):
+    if name.startswith("axiom_encode."):
+        origin = getattr(loaded, "__file__", None)
+        if origin is None or not os.path.realpath(origin).startswith(root):
+            sys.exit(
+                f"reviewed replacement binding loaded {name} outside the "
+                "attested encoder"
+            )
+json.dump({"member": member, "admission": admission}, sys.stdout)
+"""
 
 
 def _verify_reviewed_replacement_selector(
@@ -2711,26 +2723,44 @@ def _verify_reviewed_replacement_selector(
     """The replacement members of the attestation, read live by exported code.
 
     Only the run-scoped selector file crosses from the caller (the selector
-    and the dispatch request). The exported encoder's run binding reads the
-    signing run, the reviews and the candidate from GitHub, and builds the
-    writer's five members; switched off, it refuses before any read.
+    and the dispatch request). The exported encoder's run binding, run in a
+    separate isolated interpreter that imports only the exported tree, reads
+    the signing run, the reviews and the candidate from GitHub, and builds
+    the writer's five members; switched off, it refuses before any read.
     """
     if not (encoder_package / "reviewed_replacement_run.py").is_file():
         raise SystemExit(
             "reviewed replacement run binding is absent from attested encoder"
         )
-    module = _load_exported_encoder_module(encoder_package, "reviewed_replacement_run")
-    with selector_path.open("rb") as selector_stream:
-        raw_selector = selector_stream.read(_MAX_REPLACEMENT_SELECTOR_BYTES + 1)
-    if len(raw_selector) > _MAX_REPLACEMENT_SELECTOR_BYTES:
-        raise SystemExit("reviewed replacement selector is oversized")
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            _REPLACEMENT_BINDING_CHILD,
+            str(encoder_package),
+            str(selector_path),
+            str(_MAX_REPLACEMENT_SELECTOR_BYTES),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=_REPLACEMENT_BINDING_TIMEOUT,
+    )
+    if completed.returncode != 0:
+        lines = [line for line in completed.stderr.splitlines() if line.strip()]
+        raise SystemExit(
+            lines[-1] if lines else "reviewed replacement admission refused"
+        )
     try:
-        selector, request = module.read_selector_file(json.loads(raw_selector))
-        admission = module.verify_replacement_run(selector)
-        member = module.attestation_member(admission, request)
-    except ValueError as exc:
-        raise SystemExit(f"reviewed replacement admission refused: {exc}") from exc
-    if admission["workflow_commit"] != workflow_commit:
+        result = json.loads(completed.stdout)
+        member, admission = result["member"], result["admission"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SystemExit("reviewed replacement binding gave no admission") from exc
+    if not isinstance(admission, dict) or not isinstance(member, dict):
+        raise SystemExit("reviewed replacement binding gave no admission")
+    if admission.get("workflow_commit") != workflow_commit:
         raise SystemExit(
             "reviewed replacement run does not use the attested workflow commit"
         )

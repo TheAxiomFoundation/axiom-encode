@@ -89,11 +89,18 @@ CANDIDATE_READS: Final = 16
 
 
 def enabled() -> bool:
-    """Both lane switches, read at call time; only exactly ``True`` counts."""
-    from . import reviewed_replacement_admission as admission
+    """Both lane switches, read at call time; only exactly ``True`` counts.
+
+    The receipt switch is read first: its module is light, and while it is
+    off the admission module (and its import chain) is not imported at all.
+    """
     from . import reviewed_replacement_receipt as receipt
 
-    return receipt.enabled() and admission.REVIEWED_REPLACEMENT_ENABLED is True
+    if receipt.enabled() is not True:
+        return False
+    from . import reviewed_replacement_admission as admission
+
+    return admission.REVIEWED_REPLACEMENT_ENABLED is True
 
 
 def _require_enabled() -> None:
@@ -215,11 +222,14 @@ def read_selector_file(value: object) -> tuple[RunSelector, dict]:
 def reads_after_preflight() -> int:
     """Reads one replacement signing job still takes after its preflight.
 
-    The root provisioner's admission (the run, the reviews twice and one
-    candidate verification), the writer's two live re-verifications, the
-    publication recheck (four reads) and the review record read (one).
+    The root provisioner's admission (the run, the PR, the reviews twice and
+    one candidate verification), the writer's two live re-verifications, the
+    publication recheck (four reads) and the review record read (one): 57.
+    It assumes one page each of changed files and of reviews; a larger
+    candidate or review history takes more, and the preflight then waits
+    for the reset more often.
     """
-    return (3 + CANDIDATE_READS) + 2 * CANDIDATE_READS + 4 + 1
+    return (4 + CANDIDATE_READS) + 2 * CANDIDATE_READS + 4 + 1
 
 
 def verify_replacement_run(

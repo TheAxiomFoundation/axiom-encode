@@ -1118,8 +1118,8 @@ behaviour-change record that the writer signs into the receipt.
 A replacement names one unit (no `units`) and always requires
 `require_review_record: true`. The generator identity has the form the receipt
 admits and is never the central validator. The review binding of the passed
-review record digests both request members; the writer refuses a request that
-differs from what the review bound.
+review record digests both request members (see
+`docs/reviewed-replacement-review-record.md`).
 
 **Preflight.** `prepare_reviewed_pr_promotion.py prepare` binds the candidate
 to the live signing run (`reviewed_replacement_run.verify_replacement_run`):
@@ -1131,10 +1131,12 @@ reviews read again at the end. It writes the run-scoped selector file
 
 **Provisioner.** The provision step passes
 `--reviewed-replacement-selector` instead of `--reviewed-pr-selector`, and
-only with the program engine. The root provisioner reads the selector file
-with the exported encoder's own run binding (its package `__init__` is not
-run), takes the live reads again, and writes two keys into the runtime
-attestation:
+only with the program engine. The root provisioner runs the exported
+encoder's own run binding in a separate `-I -B` interpreter. In that
+interpreter `axiom_encode` is an empty package whose path is the exported
+tree: the package `__init__` is not run, and a module loaded from outside the
+tree refuses. The binding takes the live reads again, and the provisioner
+writes two keys into the runtime attestation:
 
 - `reviewed_replacement_admission`: exactly the five members the writer
   reads, `workflow_commit`, `selector` (with `actor` and `run_id`), `record`,
@@ -1143,15 +1145,25 @@ attestation:
   recheck.
 
 The step then reads the members with the protected runtime's reader
-(`runtime_attestation.load_reviewed_replacement_admission`) and refuses
-members for another run, head, path or citation. It also requires the
-composer.
+(`runtime_attestation.load_reviewed_replacement_admission`). It refuses
+members for another run, country, pull request, head, path or citation, and a
+generator or behaviour-change record that differs from the dispatch wrapper
+(the selector file crossed the runner's temporary directory). It also
+requires the composer.
 
 **Writer.** The encode step adds `--replace` to `promote-reviewed-candidate`
 only when the wrapper's parser and the preflight output agree, with
 `--require-review-record`, and only with the composer. The writer re-runs the
 candidate admission live, runs the replacement check and whole-tree
 validation, and signs the receipt.
+
+**Activation precondition: the writer does not read the review record yet.**
+In `--replace` mode `promote-reviewed-candidate` does not read
+`--require-review-record` and does not check the review binding against the
+signed generator and behaviour-change record. That check is writer work of
+slice 4 (`docs/reviewed-replacement-review-record.md`, section 4). Do not turn
+the lane on until the writer refuses a replacement without a passed review
+record whose binding matches the attested request.
 
 **Packaging.** For a replacement, the one changed manifest is the canonical
 owner of the requested path. It carries a `reviewed_replacement` receipt for
@@ -1160,19 +1172,22 @@ owners that the receipt supersedes; nothing else is deleted. A new-module
 promotion manifest that carries a receipt fails the run.
 
 **Publication recheck.** `verify-publication` revalidates the run admission
-(`revalidate_replacement_run`): the run is still in progress at the same
+(`revalidate_replacement_run`) in an isolated child of the protected
+runtime's interpreter, which reads the attestation itself and gets no read
+token: the run is still in progress at the same
 commit with the same dispatcher, the head and base are unchanged, main is the
 base, and the reviews give the same decision. An attestation with both a
 new-module and a replacement admission is refused.
 
-**Read budget.** After the preflight, one replacement job takes about 56
+**Read budget.** After the preflight, one replacement job takes about 57
 anonymous reads (`reads_after_preflight`), close to the 60 an hour of one
-runner address. The preflight reserves them and waits for the reset when the
+runner address. The count assumes one page each of changed files and of
+reviews. The preflight reserves them and waits for the reset when the
 budget is short.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record
-stands in its place. A pin cascade (receipt with `pin_cascade`) fails
+is meant to stand in its place (see the activation precondition above). A pin cascade (receipt with `pin_cascade`) fails
 packaging, because publication of pinner manifests is not wired. An oracle
 comparison of old, new and reference values is not part of this lane.
 
