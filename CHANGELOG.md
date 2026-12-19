@@ -1,3 +1,9 @@
+## 0.2.2464
+
+- Mint per-step App tokens for signing, switched by AXIOM_SIGNING_APP_CLIENT_ID (#2666)
+- Delivery measurement: dimensions, landed events, projection with no-date rules, backtest (read-only) (#2667)
+- Let a verifier restate activate an exact owner-approved pending record (#2662)
+
 ## 0.2.2463
 
 - Report verifier drift on stored RuleSpec for each encoder PR (report only) (#2664)
