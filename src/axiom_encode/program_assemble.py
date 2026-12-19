@@ -103,6 +103,14 @@ _FORMULA_WORDS = frozenset(
         "False",
         "None",
         "null",
+        "match",
+        "case",
+        "entity",
+        "amend",
+        "from",
+        "to",
+        "period_start",
+        "period_end",
     }
 )
 _CALL = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
@@ -454,7 +462,18 @@ def _transformation_reads(item: Mapping[str, Any]) -> tuple[str, ...]:
         for value in item.get(key) or []:
             if isinstance(value, str):
                 reads |= formula_reads(value)
-    for key in ("condition", "when_true", "when_false", "relation", "predicate"):
+    for key in (
+        "condition",
+        "when_true",
+        "when_false",
+        "relation",
+        "predicate",
+        "index",
+        "table",
+        "extension",
+        "source_relation",
+        "member_relation",
+    ):
         value = item.get(key)
         if isinstance(value, str):
             reads |= formula_reads(value)
@@ -613,14 +632,20 @@ def walk(
                         queue.append(read)
                 queue.sort()
                 continue
+            slots[name] = set()
+        # Readers found later in the pass count too: decide with the final set.
+        for name in slots:
             slots[name] = consumers.get(name, set())
-            if not discover:
-                continue
+        for name in sorted(slots) if discover else ():
             entities = {
                 reached[c].entity for c in slots[name] if c in reached
             } - _SCALAR_ENTITIES
             named = [r for r in pool_index.get(name, []) if r.module not in scoped]
-            found = [r for r in named if not entities or {r.entity} == entities]
+            if name in selected:
+                named = [r for r in named if r.module == selected[name]]
+            # One entity among the readers is required: a slot read on two
+            # entities is never filled by name.
+            found = [r for r in named if len(entities) <= 1 and {r.entity} >= entities]
             if named and not found:
                 # Same name, another entity: a direct read across entities is a
                 # defect (program-entity-reads), never a fill.
@@ -631,9 +656,6 @@ def walk(
                 added.append(found[0].module)
             elif len(found) > 1:
                 ambiguous[name] = sorted(r.module for r in found)
-        # names in slots may have more consumers found after classification
-        for name in slots:
-            slots[name] = consumers.get(name, set())
         added = sorted(set(added) - set(scoped))
         if not added:
             return Walk(
@@ -646,11 +668,13 @@ def walk(
                 ambiguous=ambiguous,
                 entity_mismatch=entity_mismatch,
             )
-        for target in added:
-            for rule in modules[target].value_rules():
+        grown = _import_closure([*scoped, *added], modules)
+        for target in sorted(set(grown) - set(scoped)):
+            module = modules.get(target)
+            for rule in module.value_rules() if module else ():
                 if rule.name in slots and rule.name not in by_name:
                     by_name[rule.name] = target
-        scoped = _import_closure([*scoped, *added], modules)
+        scoped = grown
 
 
 # --------------------------------------------------------------------------
@@ -711,8 +735,13 @@ def check_fill(
             return refuse(
                 f"source {ref!r} is a parameter: a constant in a program file is legal content"
             )
-        if rule.kind not in _VALUE_KINDS:
+        if rule.kind != "derived":
             return refuse(f"source {ref!r} has kind {rule.kind!r}, not a derived rule")
+        missing = [
+            key for key in ("entity", "dtype", "period") if not getattr(rule, key)
+        ]
+        if missing:
+            return refuse(f"source {ref!r} declares no {', '.join(missing)}")
         module = modules[rule.module]
         if not module.provision_backed:
             return refuse(
@@ -729,11 +758,14 @@ def check_fill(
             f"stated_by {fill.stated_by!r} is neither the unit of a source module nor "
             "of a module that reads the slot"
         )
-    if fill.op == "select":
-        if len(sources) != 1 or sources[0].name != fill.slot:
-            return refuse("select names one source rule whose name is the slot name")
-        return sources, None
-    if defined_elsewhere:
+    refs = [f"{rule.module}#{rule.name}" for rule in sources]
+    if len(set(refs)) != len(refs) or len({rule.name for rule in sources}) != len(
+        sources
+    ):
+        return refuse("sources repeat a rule name: repeating a term is arithmetic")
+    if fill.op == "select" and (len(sources) != 1 or sources[0].name != fill.slot):
+        return refuse("select names one source rule whose name is the slot name")
+    if fill.op != "select" and defined_elsewhere:
         return refuse(
             f"slot {fill.slot!r} is already defined by {', '.join(defined_elsewhere)}: "
             "overriding a defined name is legal content"
@@ -751,6 +783,8 @@ def check_fill(
                 f"source {rule.module}#{rule.name} has period {rule.period}, the slot is read "
                 f"with period {sorted(periods)}"
             )
+    if fill.op == "select":
+        return sources, None
     if fill.op == "alias":
         if len(sources) != 1:
             return refuse("alias names exactly one source")
@@ -880,75 +914,30 @@ def _scope_mapping(program: str, targets: Iterable[str]) -> dict[str, list[str]]
     return ordered
 
 
-def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
-    refusals: list[Refusal] = []
-    for root in slot_map.roots:
-        if root not in modules:
-            raise AssembleError(f"root {root} is not a landed module under the pool")
+def _readers(result: Walk, name: str) -> list[Rule]:
+    return [
+        rule
+        for key, rule in sorted(result.reached.items())
+        if name in rule.reads and key != name
+    ]
 
+
+def _fill_rules(
+    slot_map: SlotMap, accepted: Mapping[str, Sequence[Rule]]
+) -> tuple[list[Rule], dict[str, str], list[str]]:
+    rules: list[Rule] = []
     selected: dict[str, str] = {}
-    fills_by_op: dict[str, list[Fill]] = {op: [] for op in FILL_OPS}
+    sources: set[str] = set()
     for fill in slot_map.fills:
-        fills_by_op.setdefault(fill.op, []).append(fill)
-        if fill.op == "select" and len(fill.sources) == 1:
-            target, _ = _split_rule_ref(fill.sources[0])
-            selected[fill.slot] = target
-
-    # Pass 1: walk with by-name discovery and no generated rule, to learn the
-    # readers of each slot.
-    source_modules: list[str] = []
-    for fill in slot_map.fills:
-        for ref in fill.sources:
-            try:
-                target, _ = _split_rule_ref(ref)
-            except AssembleError:
-                continue
-            if target in modules:
-                source_modules.append(target)
-    start = [*slot_map.roots, *sorted(set(source_modules) - set(slot_map.roots))]
-    first = walk(
-        slot_map.outputs,
-        start,
-        modules,
-        discover=True,
-        pool=slot_map.pool,
-        selected=selected,
-    )
-
-    generated: list[dict[str, Any]] = []
-    generated_rules: list[Rule] = []
-    accepted: dict[str, list[Rule]] = {}
-    unused: list[str] = []
-    for fill in slot_map.fills:
-        if fill.op not in FILL_OPS:
-            refusals.append(check_fill(fill, modules, [], [])[1])  # type: ignore[arg-type]
+        if fill.slot not in accepted:
             continue
-        consumers = [
-            first.reached[name]
-            for name in sorted(first.slots.get(fill.slot, set()))
-            if name in first.reached
-        ]
-        defined = sorted(
-            target
-            for target in first.scoped
-            if target in modules
-            and any(rule.name == fill.slot for rule in modules[target].value_rules())
-        )
-        if fill.op != "select" and fill.slot not in first.slots and not defined:
-            # Valid or not, a fill that no output reads changes nothing; it is
-            # reported, and checked again once its readers are on the path.
-            unused.append(fill.slot)
-            continue
-        sources, refusal = check_fill(fill, modules, consumers, defined)
-        if refusal is not None:
-            refusals.append(refusal)
-            continue
-        accepted[fill.slot] = sources
+        chosen = accepted[fill.slot]
+        sources |= {rule.module for rule in chosen}
         if fill.op == "select":
+            selected[fill.slot] = chosen[0].module
             continue
-        item = _fill_transformation(fill, sources, slot_map.effective_from)
-        generated.append(item)
-        generated_rules.append(
+        item = _fill_transformation(fill, chosen, slot_map.effective_from)
+        rules.append(
             Rule(
                 name=fill.slot,
                 kind="transformation:" + item["pattern"],
@@ -956,20 +945,117 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
                 dtype=item["dtype"],
                 period=item["period"],
                 unit=item.get("unit"),
-                reads=tuple(sorted(rule.name for rule in sources)),
+                reads=tuple(sorted(rule.name for rule in chosen)),
                 module=f"program:{slot_map.program}",
             )
         )
+    return rules, selected, sorted(sources - set(slot_map.roots))
 
-    final = walk(
+
+def _assembly_walk(
+    slot_map: SlotMap,
+    modules: Mapping[str, Module],
+    accepted: Mapping[str, Sequence[Rule]],
+) -> Walk:
+    rules, selected, sources = _fill_rules(slot_map, accepted)
+    return walk(
         slot_map.outputs,
-        start,
+        [*slot_map.roots, *sources],
         modules,
-        generated_rules,
+        rules,
         discover=True,
         pool=slot_map.pool,
         selected=selected,
     )
+
+
+def _duplicate_names(
+    scope_targets: Sequence[str],
+    modules: Mapping[str, Module],
+    generated: Sequence[Mapping[str, Any]],
+) -> list[Refusal]:
+    """The engine rejects a name that two rules define anywhere in the program."""
+
+    owners: dict[str, set[str]] = {}
+    for target in _import_closure(scope_targets, modules):
+        module = modules.get(target)
+        for rule in module.rules if module else ():
+            if rule.kind in _RELATION_KINDS:
+                continue
+            owners.setdefault(rule.name, set()).add(target)
+    for item in generated:
+        owners.setdefault(item["name"], set()).add("program transformations")
+    return [
+        Refusal(
+            name,
+            "scope",
+            "defined by more than one module in the program: "
+            + ", ".join(sorted(targets)),
+        )
+        for name, targets in sorted(owners.items())
+        if len(targets) > 1
+    ]
+
+
+def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
+    for root in slot_map.roots:
+        if root not in modules:
+            raise AssembleError(f"root {root} is not a landed module under the pool")
+
+    # Fixpoint. Start from the roots only: a fill's source module enters the
+    # scope only after the fill is accepted. Each pass checks every fill whose
+    # slot an output reads, against the readers of that pass; a fill accepted
+    # earlier is checked again, so a reader that a later fill brings onto the
+    # path cannot get round the entity and period checks. A refusal is final.
+    refused: dict[str, Refusal] = {}
+    accepted: dict[str, list[Rule]] = {}
+    for fill in slot_map.fills:
+        if fill.op not in FILL_OPS:
+            refused[fill.slot] = check_fill(fill, modules, [], [])[1]  # type: ignore[assignment]
+    for _ in range(4 * len(slot_map.fills) + 4):
+        final = _assembly_walk(slot_map, modules, accepted)
+        changed = False
+        for fill in slot_map.fills:
+            if fill.slot in refused:
+                continue
+            readers = _readers(final, fill.slot)
+            if not readers:
+                if fill.slot in accepted:
+                    # Its readers left the path: drop it and walk again.
+                    del accepted[fill.slot]
+                    changed = True
+                continue
+            defined = sorted(
+                target
+                for target in final.scoped
+                if target in modules
+                and any(
+                    rule.name == fill.slot for rule in modules[target].value_rules()
+                )
+            )
+            sources, refusal = check_fill(fill, modules, readers, defined)
+            if refusal is not None:
+                refused[fill.slot] = refusal
+                accepted.pop(fill.slot, None)
+                changed = True
+            elif fill.slot not in accepted:
+                accepted[fill.slot] = sources
+                changed = True
+        if not changed:
+            break
+    else:
+        raise AssembleError("the fills do not reach a fixpoint")
+    refusals = [refused[fill.slot] for fill in slot_map.fills if fill.slot in refused]
+    unused = [
+        fill.slot
+        for fill in slot_map.fills
+        if fill.slot not in refused and fill.slot not in accepted
+    ]
+    generated = [
+        _fill_transformation(fill, accepted[fill.slot], slot_map.effective_from)
+        for fill in slot_map.fills
+        if fill.slot in accepted and fill.op != "select"
+    ]
     for name, targets in sorted(final.conflicts.items()):
         refusals.append(
             Refusal(
@@ -983,6 +1069,11 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
         {rule.module for rule in final.reached.values() if rule.module in modules}
     )
     scope_targets = sorted(set(read_modules) | set(slot_map.roots))
+    refusals.extend(
+        item
+        for item in _duplicate_names(scope_targets, modules, generated)
+        if item.slot not in final.conflicts
+    )
     spec: dict[str, Any] = {
         "program": slot_map.program,
         "period": slot_map.period,
@@ -1101,6 +1192,9 @@ def compare(
             declared.setdefault(name, item)
     accepted = assembly.report["fills"]["accepted"]
     by_name = assembly.report["fills"]["by_name"]
+    refused_slots = {
+        item["slot"]: item["reason"] for item in assembly.report["refusals"]
+    }
     nodes = []
     for raw in current.get("transformations") or []:
         if not isinstance(raw, Mapping) or not isinstance(raw.get("name"), str):
@@ -1113,6 +1207,9 @@ def compare(
             )
             entry["status"] = "kept" if same else "regenerated"
             entry["filled_by"] = accepted.get(name)
+        elif name in refused_slots:
+            entry["status"] = "removed"
+            entry["replaced_by"] = f"unfilled: fill refused ({refused_slots[name]})"
         elif name in assembly.report["unused_fills"]:
             entry["status"] = "removed"
             entry["replaced_by"] = (
@@ -1162,6 +1259,14 @@ def compare(
         "scope_removed": sorted(current_scope - new_scope),
         "hand_written_transformations": nodes,
         "new_transformations": new_names,
+        # Settings of the hand-written file that are not wiring (for example an
+        # automatic AND-gate over the outputs) are dropped, never carried.
+        "removed_settings": sorted(
+            key
+            for key in current
+            if key not in ("program", "period", "outputs", "scope", "transformations")
+            and key not in assembly.spec
+        ),
         "reach_before": reach_summary(before, modules),
         "scope_with_hand_written_transformations": scope_with_hand,
         "reach_with_hand_written_transformations": reach_summary(with_hand, modules),
@@ -1280,10 +1385,12 @@ def run_programs(argv: Iterable[str]) -> int:
         )
         return 2
     root = options.root.resolve()
-    if options.emit is not None:
-        emit = options.emit.resolve()
-        if emit == root or root in emit.parents:
-            print("programs assemble: --emit must be outside --root", file=sys.stderr)
+    for flag, path in (("--emit", options.emit), ("--json", options.json)):
+        if path is None:
+            continue
+        target = path.resolve()
+        if target == root or root in target.parents:
+            print(f"programs assemble: {flag} must be outside --root", file=sys.stderr)
             return 2
     try:
         slot_map = load_slot_map(options.slot_map)

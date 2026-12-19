@@ -155,6 +155,29 @@ def _assemble(root: Path, slot_map: Path) -> pa.Assembly:
     return pa.assemble(loaded, pa.index_modules(root, prefixes))
 
 
+def _twins(root: Path) -> None:
+    """Extra candidate sources that only the known-bad cases name."""
+    untyped = _rule("xx_untyped_test", "Household", "Judgment", "income_low")
+    del untyped["dtype"]
+    relation = _rule("xx_members", "Household", "Judgment", "member_of")
+    relation["kind"] = "data_relation"
+    _write(
+        root,
+        f"{STATE}/twins.yaml",
+        _module(
+            "us-xx/manual/agency/twins",
+            [
+                _rule("xx_other_test", "Household", "Judgment", "income_low"),
+                _rule(
+                    "xx_daily_test", "Household", "Judgment", "income_low", period="Day"
+                ),
+                untyped,
+                relation,
+            ],
+        ),
+    )
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     root = tmp_path / "rulespec-us"
@@ -303,11 +326,63 @@ def test_an_unread_landed_module_is_reported(repo: Path, tmp_path: Path) -> None
             },
             "overriding a defined name is legal content",
         ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "sum",
+                "from": [
+                    "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                    "us-xx:policies/agency/manual/twins#xx_other_test",
+                ],
+                "stated_by": "us-xx/manual/agency/eligibility",
+            },
+            "sum adds Money rules",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "sum",
+                "from": [
+                    "us-xx:policies/agency/manual/allowance#state_allowance",
+                    "us-xx:policies/agency/manual/allowance#state_allowance",
+                ],
+                "stated_by": "us-xx/manual/agency/allowance",
+            },
+            "repeating a term is arithmetic",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/twins#xx_daily_test",
+                "stated_by": "us-xx/manual/agency/twins",
+            },
+            "has period Day",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/twins#xx_untyped_test",
+                "stated_by": "us-xx/manual/agency/twins",
+            },
+            "declares no dtype",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": "us-xx:policies/agency/manual/twins#xx_members",
+                "stated_by": "us-xx/manual/agency/twins",
+            },
+            "not a derived rule",
+        ),
     ],
 )
 def test_a_transformation_with_legal_content_is_refused(
     repo: Path, tmp_path: Path, fill, reason: str
 ) -> None:
+    _twins(repo)
     result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=[fill]))
 
     assert len(result.refusals) == 1
@@ -315,7 +390,7 @@ def test_a_transformation_with_legal_content_is_refused(
     assert "transformations" not in result.spec
 
 
-def test_output_is_byte_reproducible_and_independent_of_file_order(
+def test_output_is_byte_reproducible_across_runs_and_checkouts(
     tmp_path: Path,
 ) -> None:
     first_root = tmp_path / "a" / "rulespec-us"
@@ -486,3 +561,167 @@ def test_cli_exits_1_on_a_refusal(repo: Path, tmp_path: Path) -> None:
         )
         == 1
     )
+
+
+def test_a_refused_fill_changes_nothing_in_the_output(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        f"{STATE}/allowance-twin.yaml",
+        _module(
+            "us-xx/manual/agency/allowance-twin",
+            [_rule("state_allowance", "Household", "Money", "rent_owed", unit="USD")],
+        ),
+    )
+    fills = [
+        {
+            # Refused (stated_by names no source or reader unit).
+            "slot": "state_allowance",
+            "op": "select",
+            "from": "us-xx:policies/agency/manual/allowance-twin#state_allowance",
+            "stated_by": "us-xx/manual/agency/payments",
+        },
+        {
+            # Refused (not in the closed set); its module also defines
+            # state_allowance, which must not bind through the refused fill.
+            "slot": "state_eligible",
+            "op": "formula",
+            "from": "us-xx:policies/agency/manual/allowance-twin#state_allowance",
+            "stated_by": "us-xx/manual/agency/allowance-twin",
+        },
+    ]
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
+
+    assert [item.slot for item in result.refusals] == [
+        "state_allowance",
+        "state_eligible",
+    ]
+    for target in ("allowance", "allowance-twin"):
+        assert f"us-xx:policies/agency/manual/{target}" not in result.report["scope"]
+    assert "transformations" not in result.spec
+    slot = next(
+        item
+        for item in result.report["unfilled_slots"]
+        if item["slot"] == "state_allowance"
+    )
+    assert len(slot["ambiguous_producers"]) == 2
+
+
+def test_a_select_across_entities_is_refused(repo: Path, tmp_path: Path) -> None:
+    _write(
+        repo,
+        f"{STATE}/allowance.yaml",
+        _module(
+            "us-xx/manual/agency/allowance",
+            [_rule("state_allowance", "Person", "Money", "rent_paid", unit="USD")],
+        ),
+    )
+    fills = [
+        {
+            "slot": "state_allowance",
+            "op": "select",
+            "from": "us-xx:policies/agency/manual/allowance#state_allowance",
+            "stated_by": "us-xx/manual/agency/allowance",
+        }
+    ]
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
+
+    assert len(result.refusals) == 1
+    assert "needs an encoded aggregation" in result.refusals[0].reason
+    assert "us-xx:policies/agency/manual/allowance" not in result.report["scope"]
+
+
+def test_a_slot_read_on_two_entities_is_not_filled_by_name(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        FEDERAL,
+        _module(
+            "us/regulation/7/999/1",
+            [
+                _rule("base_amount", None, "Money", "100", kind="parameter"),
+                _rule(
+                    "benefit",
+                    "Household",
+                    "Money",
+                    "if eligible: base_amount + state_allowance + person_part else: 0",
+                    unit="USD",
+                ),
+                _rule("eligible", "Household", "Judgment", "state_eligible"),
+                _rule("person_part", "Person", "Money", "state_allowance", unit="USD"),
+            ],
+        ),
+    )
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
+
+    assert result.report["fills"]["by_name"] == {}
+    assert "us-xx:policies/agency/manual/allowance" not in result.report["scope"]
+
+
+def test_a_chained_fill_is_checked_once_its_readers_are_on_the_path(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        f"{STATE}/income.yaml",
+        _module(
+            "us-xx/manual/agency/income",
+            [_rule("xx_income_is_low", "Household", "Judgment", "earned_income")],
+        ),
+    )
+    fills = [
+        {
+            "slot": "state_eligible",
+            "op": "alias",
+            "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+            "stated_by": "us-xx/manual/agency/eligibility",
+        },
+        {
+            # Read only by the source of the first fill.
+            "slot": "income_low",
+            "op": "alias",
+            "from": "us-xx:policies/agency/manual/income#xx_income_is_low",
+            "stated_by": "us-xx/manual/agency/income",
+        },
+    ]
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
+
+    assert result.refusals == []
+    assert result.report["unused_fills"] == []
+    assert sorted(result.report["fills"]["accepted"]) == [
+        "income_low",
+        "state_eligible",
+    ]
+    assert "us-xx:policies/agency/manual/income" in result.report["scope"]
+
+
+def test_a_name_defined_twice_in_the_program_is_refused(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        f"{STATE}/allowance.yaml",
+        _module(
+            "us-xx/manual/agency/allowance",
+            [
+                _rule("state_allowance", "Household", "Money", "rent_paid", unit="USD"),
+                _rule("base_amount", None, "Money", "200", kind="parameter"),
+            ],
+        ),
+    )
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
+
+    assert [(item.slot, item.op) for item in result.refusals] == [
+        ("base_amount", "scope")
+    ]
+
+
+def test_cli_refuses_a_json_report_inside_the_checkout(
+    repo: Path, tmp_path: Path
+) -> None:
+    slots = _slot_map(tmp_path / "slots.yaml")
+    argv = ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
+    assert pa.run_programs([*argv, "--json", str(repo / "report.json")]) == 2
+    assert not (repo / "report.json").exists()
