@@ -56210,6 +56210,211 @@ def test_composition_owner_without_programs_root_has_no_owner(tmp_path):
     assert pipeline._owning_program_specs(rules_file) == ()
 
 
+def _composition_chain_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    """ProgramSpec -> outer -> mid -> composition: two resolves per discovery."""
+
+    policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
+    outer = policy_repo / "policies/example/outer.yaml"
+    mid = policy_repo / "policies/example/mid.yaml"
+    outer.write_text("imports:\n  - us-az:policies/example/mid\n")
+    mid.write_text("imports:\n  - us-az:policies/example/composition\n")
+    program_spec.write_text(
+        program_spec.read_text().replace(
+            "- policies/example/composition", "- policies/example/outer"
+        )
+    )
+    return policy_repo, rules_file, program_spec, mid
+
+
+def _counting_yaml_loads(monkeypatch) -> list[str]:
+    loads: list[str] = []
+    original = validator_pipeline._safe_load_unique_keys
+
+    def counting(content):
+        loads.append(content)
+        return original(content)
+
+    monkeypatch.setattr(validator_pipeline, "_safe_load_unique_keys", counting)
+    return loads
+
+
+def test_composition_owner_memoizes_parsed_facts_by_text(tmp_path, monkeypatch):
+    policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
+    second_rules = rules_file.with_name("second-composition.yaml")
+    second_rules.write_text(rules_file.read_text())
+    (policy_repo / "policies/example/mid.yaml").write_text(
+        "imports:\n"
+        "  - us-az:policies/example/composition\n"
+        "  - us-az:policies/example/second-composition\n"
+    )
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    loads = _counting_yaml_loads(monkeypatch)
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        assert pipeline._owning_program_specs(rules_file) == (program_spec,)
+        first_loads = len(loads)
+        # ProgramSpec, outer, mid, and second-composition (popped before the
+        # module from mid's imports).
+        assert first_loads == 4
+        # A second composition module: a new discovery, the same texts.
+        assert pipeline._owning_program_specs(second_rules) == (program_spec,)
+        assert len(loads) == first_loads
+        assert len(cache.ownership_text_facts) == 4
+
+
+def test_composition_owner_reparses_a_changed_program_spec(tmp_path, monkeypatch):
+    policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
+    second_rules = rules_file.with_name("second-composition.yaml")
+    second_rules.write_text(rules_file.read_text())
+    program_spec.write_text(
+        program_spec.read_text() + "    - policies/example/second-composition\n"
+    )
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    loads = _counting_yaml_loads(monkeypatch)
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        assert pipeline._owning_program_specs(rules_file) == (program_spec,)
+        assert len(loads) == 1
+        program_spec.write_text(
+            program_spec.read_text().replace(
+                "    - policies/example/second-composition\n", ""
+            )
+        )
+        assert pipeline._owning_program_specs(second_rules) == ()
+        # The changed ProgramSpec, then the composition module it still names.
+        assert len(loads) == 3
+        assert loads[1] == program_spec.read_text()
+
+
+@pytest.mark.parametrize("swap", ["unrelated_directory", "next_target"])
+def test_composition_owner_refuses_symlink_swapped_in_between_resolves(
+    tmp_path, monkeypatch, swap
+):
+    policy_repo, rules_file, _program_spec, mid = _composition_chain_fixture(tmp_path)
+    unrelated = policy_repo / "statutes/unrelated"
+    unrelated.mkdir(parents=True)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(mid.read_text())
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    original = validator_pipeline._resolve_rulespec_target_file
+    calls: list[object] = []
+
+    def resolve(*args, **kwargs):
+        result = original(*args, **kwargs)
+        calls.append(args[0])
+        if len(calls) == 1:
+            if swap == "unrelated_directory":
+                (unrelated / "link.yaml").symlink_to(outside)
+            else:
+                mid.unlink()
+                mid.symlink_to(outside)
+        return result
+
+    monkeypatch.setattr(validator_pipeline, "_resolve_rulespec_target_file", resolve)
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(validator_pipeline.UnsafeRulespecContextPath):
+            pipeline._owning_program_specs(rules_file)
+    if swap == "unrelated_directory":
+        # Discovery went on to the second resolve; the final re-check refused.
+        assert len(calls) == 2
+
+
+def test_deferred_symlink_audit_rechecks_each_checkout_once(tmp_path, monkeypatch):
+    policy_repo = _canonical_rulespec_content_root(tmp_path, "us")
+    (policy_repo / "statutes/1").mkdir(parents=True)
+    checkout = policy_repo.parent
+    directory_count = sum(1 for _ in os.walk(checkout))
+    stamps: list[Path] = []
+    original = validator_pipeline._path_mutation_stamp
+
+    def counting(path, *args, **kwargs):
+        stamps.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(validator_pipeline, "_path_mutation_stamp", counting)
+    audit = validator_pipeline._reject_rulespec_checkout_symlinks
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        audit(checkout, label="checkout")  # walks and caches
+        with validator_pipeline._deferred_symlink_audit_recheck_scope():
+            stamps.clear()
+            audit(checkout, label="checkout")
+            assert len(stamps) == directory_count  # first check: full re-stamp
+            stamps.clear()
+            audit(checkout, label="checkout")
+            assert stamps == []  # later checks in the scope: deferred
+            (policy_repo / "statutes/1/link").symlink_to(tmp_path)
+            audit(checkout, label="checkout")  # deferred to the owner's re-check
+        stamps.clear()
+        with pytest.raises(
+            validator_pipeline.UnsafeRulespecContextPath,
+            match="contains a symlink",
+        ):
+            audit(checkout, label="checkout")
+        assert len(stamps) >= directory_count
+
+
+def test_composition_owner_caches_only_immutable_facts(tmp_path):
+    policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
+    twin = program_spec.with_name("twin.yaml")
+    twin.write_text(program_spec.read_text())
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        assert set(pipeline._owning_program_specs(rules_file)) == {program_spec, twin}
+        # Identical texts share one entry; each file is still an owner.
+        assert len(cache.ownership_text_facts) == 3
+        for facts in cache.ownership_text_facts.values():
+            assert isinstance(facts, frozenset | tuple)
+            assert all(isinstance(item, str) for item in facts)
+    scoped = validator_pipeline._program_spec_ownership_scoped_targets(
+        {"program": "us-az/snap", "scope": {"state": ["policies/example/outer"]}}
+    )
+    with pytest.raises(AttributeError):
+        scoped.add("us-az:policies/other")  # type: ignore[union-attr]
+    payload = {"imports": ["us-az:policies/example/mid"]}
+    edges = validator_pipeline._rulespec_ownership_import_edges(payload)
+    payload["imports"].append("us-az:policies/example/other")
+    assert edges == ("us-az:policies/example/mid",)
+
+
+def test_composition_owner_without_scan_cache_parses_every_time(tmp_path, monkeypatch):
+    policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
+    second_rules = rules_file.with_name("second-composition.yaml")
+    second_rules.write_text(rules_file.read_text())
+    (policy_repo / "policies/example/mid.yaml").write_text(
+        "imports:\n"
+        "  - us-az:policies/example/composition\n"
+        "  - us-az:policies/example/second-composition\n"
+    )
+    monkeypatch.setenv("AXIOM_ENCODE_SCAN_CACHE", "0")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    loads = _counting_yaml_loads(monkeypatch)
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        assert pipeline._owning_program_specs(rules_file) == (program_spec,)
+        assert pipeline._owning_program_specs(second_rules) == (program_spec,)
+        assert len(loads) == 7  # 4 + ProgramSpec, outer, mid again
+        assert cache.ownership_text_facts == {}
+        with validator_pipeline._deferred_symlink_audit_recheck_scope():
+            assert validator_pipeline._DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is None
+
+
 def test_composition_owner_rejects_symlinked_programs_root(tmp_path):
     policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
     programs_root = program_spec.parents[2]
