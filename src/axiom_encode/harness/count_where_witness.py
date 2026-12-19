@@ -1,0 +1,441 @@
+"""Witness a source count boundary encoded with ``count_where``.
+
+The companion-test boundary check (``complete-source-unit:tests/boundary-
+unexercised``) binds a source number to a formula threshold through an input
+that is compared with it. A count of related persons with a stated attribute
+("at least one member who is age 60 or older") has no such input: the formula
+counts the members of a relation for whom a Person rule holds,
+``count_where(member_of_household, person_is_age_60_or_older) >= minimum``.
+
+This module adds one positive structural witness for that shape. All of these
+must hold:
+
+* The source interval of the boundary is read: its direction and whether the
+  number itself is inside it. Without it there is no witness.
+* A rule that covers the source branch has, in every version, exactly one
+  comparison ``count_where(R, P) OP K`` (``<``, ``<=``, ``>``, ``>=``, ``==``)
+  where ``R`` is a name, ``P`` is a local derived rule, and ``K`` is a numeric
+  literal or a parameter whose every version is the same numeric literal. ``K``
+  equals the source number.
+* ``P`` evaluates on one member from that member's own inputs: its formula is
+  made only of comparisons, ``and``, ``or``, ``not``, numeric or Boolean
+  literals, member input names, resolved parameters, and other local derived
+  rules of the same form. Any other name or construct gives no witness.
+* The unit's cases assert ``P`` true for one person and false for another, and
+  the evaluation above agrees with every asserted value of ``P``.
+* Two same-period cases that assert the covering rule have identical inputs
+  except the member list of ``R``. Every member of both lists carries every
+  input that ``P`` reads. The evaluated counts are the source number and a
+  count on the side the source puts across it (inside the interval when the
+  number is excluded, outside it when the number is included). For ``==`` a
+  count on each side is needed. The asserted values of the covering rule
+  differ between the case at the number and each case across it.
+
+Anything that does not resolve gives no witness, and the boundary stays
+missing.
+"""
+
+from __future__ import annotations
+
+import ast
+import math
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+_OPS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq)
+_MAX_DEPTH = 4
+
+
+class _Unresolved(Exception):
+    pass
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _version_texts(rule: Mapping[str, Any]) -> list[str] | None:
+    versions = rule.get("versions")
+    if not isinstance(versions, list) or not versions:
+        return None
+    texts = []
+    for version in versions:
+        if not isinstance(version, dict) or "formula" not in version:
+            return None
+        texts.append(str(version["formula"]).strip())
+    return texts
+
+
+def _kind(rule: Any) -> str:
+    if not isinstance(rule, Mapping):
+        return ""
+    return str(rule.get("kind") or "").strip().lower()
+
+
+def _parameter_value(
+    rule: Any, parse: Callable[[str], ast.expr | None]
+) -> float | None:
+    if _kind(rule) != "parameter":
+        return None
+    texts = _version_texts(rule)
+    if texts is None:
+        return None
+    values = []
+    for text in texts:
+        node = parse(text)
+        if not isinstance(node, ast.Constant):
+            return None
+        value = _number(node.value)
+        if value is None:
+            return None
+        values.append(value)
+    if not all(math.isclose(value, values[0]) for value in values):
+        return None
+    return values[0]
+
+
+def _single_expression(
+    rule: Mapping[str, Any], parse: Callable[[str], ast.expr | None]
+) -> ast.expr | None:
+    texts = _version_texts(rule)
+    if texts is None or len(set(texts)) != 1:
+        return None
+    return parse(texts[0])
+
+
+def _count_comparisons(
+    expression: ast.expr,
+) -> list[tuple[ast.Call, ast.cmpop, ast.expr, bool]]:
+    found = []
+    for node in ast.walk(expression):
+        if not (
+            isinstance(node, ast.Compare)
+            and len(node.ops) == 1
+            and isinstance(node.ops[0], _OPS)
+        ):
+            continue
+        for count, other, count_left in (
+            (node.left, node.comparators[0], True),
+            (node.comparators[0], node.left, False),
+        ):
+            if (
+                isinstance(count, ast.Call)
+                and isinstance(count.func, ast.Name)
+                and count.func.id == "count_where"
+                and len(count.args) == 2
+                and not count.keywords
+                and all(isinstance(arg, ast.Name) for arg in count.args)
+            ):
+                found.append((count, node.ops[0], other, count_left))
+                break
+    calls = [
+        node
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "count_where"
+    ]
+    if len(calls) != len(found):
+        return []
+    return found
+
+
+class _Predicate:
+    """Evaluate a local Person rule on one member's inputs."""
+
+    def __init__(
+        self,
+        name: str,
+        rules: Mapping[str, Mapping[str, Any]],
+        parameters: Mapping[str, Mapping[str, Any]],
+        parse: Callable[[str], ast.expr | None],
+    ):
+        self.rules = rules
+        self.parameters = parameters
+        self.parse = parse
+        self.inputs: set[str] = set()
+        self.expressions: dict[str, ast.expr] = {}
+        self.ok = self._load(name, 0)
+        self.name = name
+
+    def _load(self, name: str, depth: int) -> bool:
+        if name in self.expressions:
+            return True
+        if depth > _MAX_DEPTH:
+            return False
+        rule = self.rules.get(name)
+        if _kind(rule) != "derived":
+            return False
+        assert rule is not None
+        expression = _single_expression(rule, self.parse)
+        if expression is None:
+            return False
+        self.expressions[name] = expression
+        for node in ast.walk(expression):
+            if isinstance(node, ast.Name):
+                if node.id in self.rules and _kind(self.rules[node.id]) == "derived":
+                    if not self._load(node.id, depth + 1):
+                        return False
+                elif self._parameter(node.id) is None:
+                    self.inputs.add(node.id)
+            elif not isinstance(
+                node,
+                (
+                    ast.Compare,
+                    ast.BoolOp,
+                    ast.UnaryOp,
+                    ast.Constant,
+                    ast.Load,
+                    ast.And,
+                    ast.Or,
+                    ast.Not,
+                    *_OPS,
+                    ast.NotEq,
+                ),
+            ):
+                return False
+        return True
+
+    def _parameter(self, name: str) -> float | None:
+        rule = self.rules.get(name)
+        if rule is None:
+            rule = self.parameters.get(name)
+        return _parameter_value(rule, self.parse)
+
+    def evaluate(self, values: Mapping[str, Any]) -> bool:
+        result = self._eval(self.expressions[self.name], values)
+        if not isinstance(result, bool):
+            raise _Unresolved
+        return result
+
+    def _eval(self, node: ast.expr, values: Mapping[str, Any]) -> Any:
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or _number(node.value) is not None:
+                return node.value
+            raise _Unresolved
+        if isinstance(node, ast.Name):
+            if node.id in self.expressions:
+                return self._eval(self.expressions[node.id], values)
+            parameter = self._parameter(node.id)
+            if parameter is not None:
+                return parameter
+            if node.id not in values:
+                raise _Unresolved
+            value = values[node.id]
+            if isinstance(value, bool) or _number(value) is not None:
+                return value
+            raise _Unresolved
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            operand = self._eval(node.operand, values)
+            if not isinstance(operand, bool):
+                raise _Unresolved
+            return not operand
+        if isinstance(node, ast.BoolOp):
+            items = [self._eval(value, values) for value in node.values]
+            if not all(isinstance(item, bool) for item in items):
+                raise _Unresolved
+            return all(items) if isinstance(node.op, ast.And) else any(items)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            left = self._eval(node.left, values)
+            right = self._eval(node.comparators[0], values)
+            op = node.ops[0]
+            if isinstance(op, (ast.Eq, ast.NotEq)):
+                if isinstance(left, bool) != isinstance(right, bool):
+                    raise _Unresolved
+                equal = left == right
+                return equal if isinstance(op, ast.Eq) else not equal
+            left_number, right_number = _number(left), _number(right)
+            if left_number is None or right_number is None:
+                raise _Unresolved
+            if isinstance(op, ast.Lt):
+                return left_number < right_number
+            if isinstance(op, ast.LtE):
+                return left_number <= right_number
+            if isinstance(op, ast.Gt):
+                return left_number > right_number
+            return left_number >= right_number
+        raise _Unresolved
+
+
+def _member_values(
+    member: Any, names: set[str], key_names: Callable[[object], set[str]]
+) -> dict[str, Any]:
+    if not isinstance(member, dict):
+        raise _Unresolved
+    values: dict[str, Any] = {}
+    for name in names:
+        keys = [key for key in member if name in key_names(key)]
+        if len(keys) != 1:
+            raise _Unresolved
+        values[name] = member[keys[0]]
+    return values
+
+
+def _relation_key(case: Mapping[str, Any], relation: str) -> str | None:
+    inputs = case.get("input")
+    if not isinstance(inputs, dict):
+        return None
+    keys = [
+        key for key in inputs if str(key).rsplit("#", 1)[-1] == f"relation.{relation}"
+    ]
+    return keys[0] if len(keys) == 1 else None
+
+
+def _output_value(case: Mapping[str, Any], rule_name: str) -> tuple[bool, Any]:
+    outputs = case.get("output")
+    if not isinstance(outputs, dict):
+        return False, None
+    matches = [
+        value
+        for key, value in outputs.items()
+        if str(key).rsplit("#", 1)[-1] == rule_name
+    ]
+    if len(matches) != 1:
+        return False, None
+    return True, matches[0]
+
+
+def _as_truth(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if value in ("holds", "not_holds"):
+        return value == "holds"
+    return None
+
+
+def _values_differ(left: Any, right: Any) -> bool:
+    left_number, right_number = _number(left), _number(right)
+    if left_number is not None and right_number is not None:
+        return not math.isclose(left_number, right_number, abs_tol=1e-9)
+    if isinstance(left, (str, bool)) and isinstance(right, (str, bool)):
+        return left != right
+    return False
+
+
+def _predicate_witnessed(
+    predicate: _Predicate,
+    cases: Sequence[Mapping[str, Any]],
+    key_names: Callable[[object], set[str]],
+) -> bool:
+    seen: set[bool] = set()
+    for case in cases:
+        has, value = _output_value(case, predicate.name)
+        truth = _as_truth(value) if has else None
+        if truth is None:
+            return False
+        inputs = case.get("input")
+        try:
+            evaluated = predicate.evaluate(
+                _member_values(inputs, predicate.inputs, key_names)
+            )
+        except _Unresolved:
+            return False
+        if evaluated != truth:
+            return False
+        seen.add(truth)
+    return seen == {True, False}
+
+
+def witnesses(
+    boundary_value: float,
+    source_interval: Any,
+    *,
+    covering_rule_names: Sequence[str],
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+    asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
+    parse: Callable[[str], ast.expr | None],
+    key_names: Callable[[object], set[str]],
+    case_period: Callable[[Mapping[str, Any]], str],
+) -> bool:
+    if source_interval is None:
+        return False
+    value = float(boundary_value)
+    lower = getattr(source_interval, "lower", None)
+    upper = getattr(source_interval, "upper", None)
+    is_upper = upper is not None and math.isclose(float(upper.value), value)
+    is_lower = lower is not None and math.isclose(float(lower.value), value)
+    if is_upper and is_lower:
+        needed_sides = {-1, 1}
+    elif is_upper or is_lower:
+        included = (
+            bool(source_interval.upper_inclusive)
+            if is_upper
+            else bool(source_interval.lower_inclusive)
+        )
+        inside = -1 if is_upper else 1
+        needed_sides = {-inside if included else inside}
+    else:
+        return False
+
+    rules = {**parameter_rules, **principal_rules}
+    for rule_name in covering_rule_names:
+        rule = principal_rules.get(rule_name)
+        if _kind(rule) != "derived":
+            continue
+        assert rule is not None
+        expression = _single_expression(rule, parse)
+        if expression is None:
+            continue
+        comparisons = _count_comparisons(expression)
+        if len(comparisons) != 1:
+            continue
+        call, op, threshold, _count_left = comparisons[0]
+        relation_name = call.args[0].id  # type: ignore[attr-defined]
+        predicate_name = call.args[1].id  # type: ignore[attr-defined]
+        if isinstance(threshold, ast.Constant):
+            threshold_value = _number(threshold.value)
+        elif isinstance(threshold, ast.Name):
+            threshold_value = _parameter_value(rules.get(threshold.id), parse)
+        else:
+            threshold_value = None
+        if threshold_value is None or not math.isclose(threshold_value, value):
+            continue
+        sides = {-1, 1} if isinstance(op, ast.Eq) else needed_sides
+        predicate = _Predicate(predicate_name, principal_rules, parameter_rules, parse)
+        if not predicate.ok or not _predicate_witnessed(
+            predicate, asserted_by_rule.get(predicate_name, ()), key_names
+        ):
+            continue
+
+        counted: list[tuple[Mapping[str, Any], str, int, Any]] = []
+        for case in asserted_by_rule.get(rule_name, ()):
+            key = _relation_key(case, relation_name)
+            has, output = _output_value(case, rule_name)
+            if key is None or not has:
+                continue
+            members = case["input"][key]
+            if not isinstance(members, list):
+                continue
+            try:
+                count = sum(
+                    predicate.evaluate(
+                        _member_values(member, predicate.inputs, key_names)
+                    )
+                    for member in members
+                )
+            except _Unresolved:
+                continue
+            counted.append((case, key, count, output))
+
+        for at_case, at_key, at_count, at_output in counted:
+            if at_count != value:
+                continue
+            rest_at = {k: v for k, v in at_case["input"].items() if k != at_key}
+            witnessed_sides: set[int] = set()
+            for other, other_key, other_count, other_output in counted:
+                if other is at_case or other_key != at_key:
+                    continue
+                if case_period(other) != case_period(at_case) or other_count == value:
+                    continue
+                rest_other = {k: v for k, v in other["input"].items() if k != other_key}
+                if rest_other != rest_at:
+                    continue
+                if _values_differ(at_output, other_output):
+                    witnessed_sides.add(1 if other_count > value else -1)
+            if sides <= witnessed_sides:
+                return True
+    return False
