@@ -56,6 +56,9 @@ GUIDANCE_PHRASES = (
     '("more than\n  N" gives `> N`, "at least N" gives `>= N`, "no more than N" gives `<= N`)',
     'add companion cases at N and at N+1 ("more than N", "no more than N") or\n  N-1 ("at least N")',
     "Do not restate that comparison as a Boolean input.",
+    "When the counted things are household members or other related persons "
+    "with a stated attribute",
+    "count them with `count_where` over the relation and a Person rule",
 )
 
 
@@ -64,9 +67,9 @@ def _flat(text: str) -> str:
 
 
 def test_encoder_prompt_asks_for_a_count_input_for_a_count_threshold():
-    protocol = encoder_prompt._NAMING_PROTOCOL
+    protocol = _flat(encoder_prompt._NAMING_PROTOCOL)
     for phrase in GUIDANCE_PHRASES:
-        assert phrase in protocol
+        assert _flat(phrase) in protocol
     assert "qualifies a local factual condition" not in protocol
 
 
