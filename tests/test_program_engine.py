@@ -590,6 +590,9 @@ GATE = "${{ steps.program_engine_request.outputs.enabled == 'true' }}"
 PARSE = "Parse RuleSpec-pinned program engine reference"
 FETCH = "Fetch RuleSpec-pinned program engine"
 CHECKOUT = "Checkout RuleSpec-pinned program engine"
+# The signing App's token for FETCH (tests/test_signing_app_token.py): gated by
+# the App switch and the same parse output.
+FETCH_TOKEN = "Create App token for fetch RuleSpec-pinned program engine"
 BIND = "Build and bind the program engine to its RuleSpec pin"
 PROVISION = "Provision protected signing supervisor"
 VERIFY = "Verify the attested program engine"
@@ -680,7 +683,11 @@ def test_the_switch_is_read_once_and_every_step_reads_the_parse_output():
         "${{ steps.program_engine_request.outputs.enabled }}"
     )
     assert "if" not in provision
-    gated = {PARSE, FETCH, CHECKOUT, BIND, PROVISION, VERIFY}
+    assert steps[FETCH_TOKEN]["if"] == (
+        "${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && "
+        "(steps.program_engine_request.outputs.enabled == 'true') }}"
+    )
+    gated = {PARSE, FETCH_TOKEN, FETCH, CHECKOUT, BIND, PROVISION, VERIFY}
     for name, step in steps.items():
         if name in gated:
             continue

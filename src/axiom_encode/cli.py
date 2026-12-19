@@ -366,6 +366,7 @@ from .harness.validator_pipeline import (
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
     CHECK_RULES_ENGINE_COMPILE_CRASHED,
+    PLURAL_CITATION_HISTORY_STATUS,
     VALIDATOR_CRASHED_DETAIL,
     ExistingTargetOracleContract,
     RuleSpecCompanionActuals,
@@ -28139,7 +28140,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     repo_path, migration, local_release
                 ) as static_findings:
                     finding_changes = require_retired_source_metadata_no_new_finding(
-                        migration, findings=static_findings
+                        migration,
+                        findings=static_findings,
+                        source_text=release_text,
                     )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             raise SystemExit(
@@ -29364,6 +29367,16 @@ def guard_generated_change_issues(
             carry, report = None, None
     if report is not None and attestation_carry_report is not None:
         attestation_carry_report.update(report)
+    if report is not None and report.get("cannot_inspect") is True:
+        # The switch is on or unreadable and Git refused a read: stop, so
+        # that the guard never runs as if the carry were simply off.
+        return [
+            ValidationIssue(
+                f"Attestation carry cannot inspect the checkout: {report['reason']}",
+                check=_attestation_carry.GUARD_CARRY_CANNOT_INSPECT,
+                subject=IssueSubject(field="attestation_carry"),
+            )
+        ]
     if carry is None:
         return _guard_generated_change_issues(repo_path, **kwargs)
     with _attestation_carry.active_guard_carry(carry):
@@ -29391,17 +29404,22 @@ _CARRY_GIT_CONFIG = (
 _CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
 
 
+class _CarryGitError(RuntimeError):
+    """A Git read of the carry was refused, failed, or could not start."""
+
+
 def _carry_git(repo_path: Path, *arguments: str) -> bytes:
-    # core.worktree on the command line beats any repository or included
-    # config, so worktree queries inspect the checkout the guard reads.
-    with _rulespec_migration_clean_ambient_git():
-        return _rulespec_migration_git_bytes(
-            repo_path,
-            *_CARRY_GIT_CONFIG,
-            "-c",
-            f"core.worktree={Path(repo_path).resolve()}",
-            *arguments,
-        )
+    # No work-tree option: ``-c core.worktree`` does not override a
+    # repository's own core.worktree when Git finds the repository itself.
+    # The carry instead requires ``rev-parse --show-toplevel`` to be the
+    # checkout before it reads the work tree.
+    try:
+        with _rulespec_migration_clean_ambient_git():
+            return _rulespec_migration_git_bytes(
+                repo_path, *_CARRY_GIT_CONFIG, *arguments
+            )
+    except (OSError, RuntimeError) as exc:
+        raise _CarryGitError(f"{type(exc).__name__}: {exc}") from exc
 
 
 _CARRY_MAX_BLOB_BYTES = 16 * 1024 * 1024
@@ -29536,8 +29554,12 @@ def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
     others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
     for entry in others.split(b"\0"):
         name = entry.decode("utf-8", errors="replace")
+        # A nested repository is listed as "dir/" and Git lists none of its
+        # files, so no suffix test can see what it holds.
         if name and (
-            name.startswith(".axiom/") or name.endswith((".yaml", ".yml", ".json"))
+            name.endswith("/")
+            or name.startswith(".axiom/")
+            or name.endswith((".yaml", ".yml", ".json"))
         ):
             raise ValueError(f"untracked or ignored file {name}")
     return sorted(paths)
@@ -29548,9 +29570,16 @@ def _open_guard_attestation_carry(
 ) -> tuple[_attestation_carry.GuardCarry | None, dict[str, object] | None]:
     """Open the carry when the protected base turns it on; (None, None) when off.
 
-    The refs are validated first, exactly as the guard validates them; any
-    failure before the switch is known to be on means off, so the guard then
-    runs and reports exactly as without the carry.
+    The refs are validated first, exactly as the guard validates them; a ref
+    that does not validate means off, so the guard then runs and reports
+    exactly as without the carry, and so does a switch file that is too
+    large or not regular.
+
+    A Git read that is refused, fails or cannot start (_CarryGitError) while
+    the switch is on, or while the switch cannot be read, gives a report with ``cannot_inspect``: the
+    guard then fails instead of running without the carry, because a
+    refusal must look neither like an absent switch nor like a checkout
+    that does not qualify.
     """
 
     try:
@@ -29558,14 +29587,28 @@ def _open_guard_attestation_carry(
         frozen_base, frozen_head = _resolve_guard_git_refs(
             repo_path, base_ref=base_ref, head_ref=head_ref
         )
-        if frozen_base is None:
-            return None, None
+    except Exception:
+        return None, None
+    if frozen_base is None:
+        return None, None
+    try:
         raw = _carry_protected_blob(
             repo_path,
             frozen_base,
             _attestation_carry.GUARD_SWITCH_PATH,
             max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
         )
+    except _CarryGitError as exc:
+        # The Git query was refused, failed or could not start.
+        return None, {
+            "switch": "unreadable",
+            "active": False,
+            "cannot_inspect": True,
+            "reason": (
+                "cannot read the switch at the protected base: "
+                f"{type(exc).__name__}: {exc}"
+            ),
+        }
     except Exception:
         return None, None
     state = _attestation_carry.guard_carry_switch_state(raw)
@@ -29637,6 +29680,12 @@ def _open_guard_attestation_carry(
                 repo_path, head_commit, path
             )
         return carry, report
+    except _CarryGitError as exc:
+        _carry, refused = inactive(
+            f"cannot inspect the change: {type(exc).__name__}: {exc}"
+        )
+        refused["cannot_inspect"] = True
+        return None, refused
     except Exception as exc:
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
 
@@ -33497,14 +33546,75 @@ def _workflow_toolchain_encoder_verifier(raw: bytes | None) -> str | None:
     return mode if mode in ("pinned", "main") else None
 
 
+def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes | None:
+    """Read one file of a guarded commit, or None when its tree lists no such path.
+
+    Every query has a shape that the signing supervisor's trusted Git wrapper
+    accepts; ``git show <ref>:`` with an empty path, for example, is refused
+    there. A ref that is not a commit, a refused or failed query (also Git
+    that cannot run), and an entry that is not a regular file raise
+    RuntimeError, so that a caller never reads a refusal as an absent file.
+    A path under a parent that is a symlink or a gitlink is not listed, so
+    it reads as absent, as ``git show`` read it before.
+    """
+
+    try:
+        return _guard_commit_file_bytes_unchecked(repo_path, ref, relative)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Cannot run Git to read {relative} at {ref}: {exc}"
+        ) from exc
+
+
+def _guard_commit_file_bytes_unchecked(
+    repo_path: Path, ref: str, relative: str
+) -> bytes | None:
+    commit = (
+        _rulespec_migration_git_bytes(
+            repo_path, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+        )
+        .decode("ascii", errors="replace")
+        .strip()
+    )
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RuntimeError(f"Cannot resolve the guarded commit {ref}")
+    listing = _rulespec_migration_git_bytes(
+        repo_path, "ls-tree", "-z", "--full-tree", "--", commit, relative
+    )
+    records = [record for record in listing.split(b"\0") if record]
+    if not records:
+        return None
+    try:
+        (record,) = records
+        metadata, encoded_path = record.split(b"\t", 1)
+        mode, object_type, object_id = metadata.decode("ascii").split(" ")
+        listed_path = encoded_path.decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RuntimeError(
+            f"The tree entry of {relative} at {commit} is malformed"
+        ) from exc
+    if (
+        mode not in {"100644", "100755"}
+        or object_type != "blob"
+        or listed_path != relative
+    ):
+        raise RuntimeError(f"{relative} at {commit} is not a regular file")
+    if re.fullmatch(r"[0-9a-f]{40}", object_id) is None:
+        raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed")
+    # The exact listed blob, not a second lookup of the path.
+    return _rulespec_migration_git_bytes(repo_path, "cat-file", "blob", object_id)
+
+
 def _guard_change_switches_encoder_verifier(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
     """Return whether the guarded change switches the verifier mode.
 
     Both modes are read from Git objects (the working file when no head ref is
-    given). An unreadable or malformed value is never a switch, so the strict
-    waiver rules apply.
+    given). A malformed value is never a switch, so the strict waiver rules
+    apply. A file that cannot be read (a ref that is not a commit, a refused
+    Git query) raises RuntimeError: an absent file means the pinned verifier,
+    so reading a refusal as an absent file could invent or hide a switch.
     """
 
     if base_ref is None:
@@ -33512,10 +33622,8 @@ def _guard_change_switches_encoder_verifier(
     relative = RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE.as_posix()
 
     def at(ref: str) -> str | None:
-        if _git_show_bytes(repo_path, ref, "") is None:
-            return None  # the ref itself does not resolve
         return _workflow_toolchain_encoder_verifier(
-            _git_show_bytes(repo_path, ref, relative)
+            _guard_commit_file_bytes(repo_path, ref, relative)
         )
 
     base_mode = at(base_ref)
@@ -33536,13 +33644,16 @@ def _guard_change_switches_encoder_verifier(
 def _guard_change_moves_corpus_release(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
-    """Read both corpus release identities from the guarded Git objects."""
+    """Read both corpus release identities from the guarded Git objects.
+
+    A file that cannot be read raises RuntimeError, as for the verifier mode.
+    """
     if base_ref is None:
         return False
     relative = ".axiom/toolchain.toml"
     return _validation_waivers.corpus_release_moves(
-        _git_show_bytes(repo_path, base_ref, relative),
-        _git_show_bytes(repo_path, head_ref or "HEAD", relative),
+        _guard_commit_file_bytes(repo_path, base_ref, relative),
+        _guard_commit_file_bytes(repo_path, head_ref or "HEAD", relative),
     )
 
 
@@ -33706,12 +33817,22 @@ def _guard_manifest_waiver_set_identity(
         # checks every changed record against the failure it observes.
         return current_waiver_set_sha256, []
 
-    verifier_restate = _guard_change_switches_encoder_verifier(
-        repo_path, base_ref=base_ref, head_ref=head_ref
-    )
-    if verifier_restate or _guard_change_moves_corpus_release(
-        repo_path, base_ref=base_ref, head_ref=head_ref
-    ):
+    try:
+        verifier_restate = _guard_change_switches_encoder_verifier(
+            repo_path, base_ref=base_ref, head_ref=head_ref
+        )
+        moves_corpus_release = not verifier_restate and (
+            _guard_change_moves_corpus_release(
+                repo_path, base_ref=base_ref, head_ref=head_ref
+            )
+        )
+    except RuntimeError as exc:
+        # The kind of ledger change decides which rule applies, so an
+        # unreadable verifier mode or corpus release refuses the change.
+        return current_waiver_set_sha256, [
+            prefix + f"cannot read the kind of ledger change: {exc}"
+        ]
+    if verifier_restate or moves_corpus_release:
         if verifier_restate:
             transition = "verifier restate"
             rider_check = _validation_waivers.VERIFIER_RESTATE_PROTECTED_FILES_CHANGED
@@ -67326,6 +67447,49 @@ def _generated_rulespec_yaml_nonparser_issue(
     return None
 
 
+def _refuse_plural_history_record_for_apply(result, output_file: Path) -> None:
+    """Refuse a candidate whose module carries the plural history record.
+
+    The validator reads the listed units of that record for the atoms that
+    cite them, and only the retired source metadata migration writes it. So
+    no candidate of the encode path may bring it: not a model result of any
+    backend, not a promoted candidate, not a tests-only repair (its digest
+    is the digest of a rejected model candidate), not a manifest refresh (a
+    module that the migration wrote is covered by a migration manifest, and
+    a refresh takes only a model apply manifest, so a refresh never brings
+    the record; one that does is refused here too). A reviewed repair never
+    reaches this point: the caller holds it to its registered postimage and
+    returns first.
+    """
+
+    try:
+        payload = yaml.safe_load(output_file.read_text())
+    except (OSError, UnicodeError, RecursionError, yaml.YAMLError):
+        # No reader can take the record from bytes that do not parse; the
+        # caller reports the parse failure itself.
+        return
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    record = (
+        verification.get("upstream_source_check")
+        if isinstance(verification, dict)
+        else None
+    )
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+    ):
+        return
+    raise RuntimeError(
+        "Cannot apply model result: "
+        "module.source_verification.upstream_source_check with the status "
+        f"{PLURAL_CITATION_HISTORY_STATUS} is written by the retired source "
+        "metadata migration only; remove the record"
+    )
+
+
 def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> None:
     """Mechanically bind model output to the resolver's full stored source body."""
 
@@ -67357,6 +67521,7 @@ def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> 
             )
         return
 
+    _refuse_plural_history_record_for_apply(result, output_file)
     backend = str(getattr(result, "backend", "") or "").strip().lower()
     if backend not in APPLIED_ENCODING_ENCODER_BACKENDS:
         return
