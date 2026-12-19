@@ -4,9 +4,10 @@ Eval mode only: each unit is one verification-only ``axiom-encode encode``
 of the installed runtime (``/opt/axiom-verification-<version>``) through
 ``wrapper.py``. It signs nothing, applies nothing, syncs nothing and writes
 no production attempt: the outputs stay in the run folder. The encode uses
-the runtime's own Codex CLI and the local subscription login (the encoder's
-temporary ``CODEX_HOME``); the environment is built from empty, so no API
-key reaches it, and this script never reads the auth file.
+the runtime's own Codex CLI and the local subscription login (checked with
+``codex login status`` before the run and before each attempt); the
+environment is built from empty, so no API key reaches it, and this script
+never opens the auth file.
 
 Usage (run with the runtime's Python, which has PyYAML):
 
@@ -15,7 +16,7 @@ Usage (run with the runtime's Python, which has PyYAML):
   <runtime>/python/bin/python3.13 -I scripts/encodebench_reference/run_reference.py \\
       run --runtime <runtime> --run-dir <dir> --corpus <axiom-corpus clone> \\
       --engine <axiom-rules-engine clone> --policy-repo <prepared clone> \\
-      [--concurrency 1] [--share-login] [--queue-dir <queue folder>]
+      --queue-dir <queue folder> [--concurrency 1..4] [--preflight]
   <runtime>/python/bin/python3.13 -I scripts/encodebench_reference/run_reference.py \\
       status --run-dir <dir>
 
@@ -26,10 +27,11 @@ Rules:
 * one attempt per unit; a finished unit is never rerun (resume skips it); an
   attempt with a rate or auth signal is moved to ``attempts-infra/`` and
   retried on resume, at most ``--max-infra-retries`` times per unit;
-* a live queue runner (``runner_parallel.py``, ``runner.py`` or a signing
-  supervisor) refuses the start, unless ``--share-login`` (concurrency 1 or
-  2; the first rate or auth signal stops new attempts). With no queue process
-  alive, concurrency may be up to 4.
+* attempts start only in an idle queue or a held PAUSE window (a plain
+  ``PAUSE`` in the queue folder and no signing supervisor alive), concurrency
+  up to 4; ``--share-login`` runs beside live queue encodes at concurrency 1
+  or 2 and is not recommended (token-refresh risk; see the runbook). The
+  first rate or auth signal stops new attempts.
 
 Fold the run with ``python -m axiom_encode.harness.encodebench_cli reference
 --run-dir <dir> ...`` from an encoder checkout that has the reference module.
@@ -185,6 +187,26 @@ def prepare_policy(repo: Path, pins: dict) -> str:
 # -- frozen state ---------------------------------------------------------------------
 
 
+def _release_file_sha(corpus: Path, p: dict) -> str | None:
+    """Digest of the pinned release file in the corpus clone (None when absent).
+
+    The provisions and releases trees are not tracked in Git; the encoder reads
+    them locally (no fetch), so the clone must hold the pinned release.
+    """
+    release = (
+        corpus
+        / "releases"
+        / p["corpus"]["release"]
+        / f"{p['corpus']['release_content_sha256']}.json"
+    )
+    if (
+        not release.is_file()
+        or not (corpus / "data" / "corpus" / "provisions").is_dir()
+    ):
+        return None
+    return _sha_file(release)
+
+
 def current_state(args: argparse.Namespace, pins: dict) -> dict:
     p = pins["pins"]
     runtime = Path(args.runtime)
@@ -211,6 +233,7 @@ def current_state(args: argparse.Namespace, pins: dict) -> dict:
             Path(args.engine) / "target" / "release" / "axiom-rules-engine"
         ),
         "trust_roots_sha256": _sha_file(runtime / "signing-trust-roots.json"),
+        "corpus_release_file_sha256": _release_file_sha(Path(args.corpus), p),
         "tools_sha256": {f.name: _sha_file(f) for f in sorted(TOOLS.glob("*.py"))},
         "reference_sha256": _sha_file(REFERENCE),
         "suite_manifest_sha256": _sha_file(MANIFEST),
@@ -220,6 +243,10 @@ def current_state(args: argparse.Namespace, pins: dict) -> dict:
         problems.append("the runtime's Codex CLI is not the pinned binary")
     if state["corpus_commit"] != p["corpus"]["commit"] or state["corpus_dirty"]:
         problems.append("corpus clone is not the pinned clean commit")
+    if state["corpus_release_file_sha256"] is None:
+        problems.append(
+            "corpus clone lacks the pinned release file or data/corpus/provisions"
+        )
     if state["policy_tree"] != p["policy"]["tree"] or state["policy_dirty"]:
         problems.append(
             "policy clone is not the pinned clean tree (run prepare-policy)"
@@ -283,20 +310,67 @@ def queue_processes() -> list[str]:
 
 
 def queue_check(args: argparse.Namespace) -> dict:
+    """Whether attempts may start now, and in which queue mode.
+
+    ``idle``: no queue process. ``pause_window``: the queue folder holds a
+    plain PAUSE and no signing supervisor (so no queue encode) is alive.
+    ``share_login``: queue encodes run and ``--share-login`` was given
+    (concurrency 1-2; see the runbook for the token-refresh risk). Anything
+    else refuses.
+    """
     live = queue_processes()
     pause = None
     if args.queue_dir:
         pause_file = Path(args.queue_dir) / "PAUSE"
         pause = pause_file.exists() and pause_file.read_text().strip() == "PAUSE"
-    if live and not args.share_login:
+    encoding = [c for c in live if "axiom-encode-signing-supervisor" in c]
+    if not live:
+        mode, limit = "idle", 4
+    elif pause and not encoding:
+        mode, limit = "pause_window", 4
+    elif args.share_login:
+        mode, limit = "share_login", 2
+    else:
         raise SystemExit(
-            f"refusing: {len(live)} queue process(es) alive; wait for an idle queue (a held "
-            "PAUSE window) or pass --share-login to run beside it at concurrency 1-2"
+            f"refusing: {len(live)} queue process(es) alive and no held PAUSE window "
+            "(a plain PAUSE and no signing supervisor); or pass --share-login to run "
+            "beside the queue at concurrency 1-2"
         )
-    limit = 2 if args.share_login else 4
     if args.concurrency < 1 or args.concurrency > limit:
         raise SystemExit(f"refusing: concurrency must be 1..{limit} here")
-    return {"queue_processes": len(live), "pause_file": pause}
+    return {"queue_processes": len(live), "pause_file": pause, "queue_mode": mode}
+
+
+def subscription_check(args: argparse.Namespace) -> None:
+    """Refuse unless the Codex CLI reports a ChatGPT subscription login.
+
+    The CLI reads its own login; this script never opens the auth file and
+    keeps no output.
+    """
+    codex = Path(args.runtime) / "bin" / "codex"
+    env = {
+        "HOME": os.environ.get("HOME", ""),
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+    }
+    try:
+        result = subprocess.run(
+            [str(codex), "login", "status"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+            env=env,
+        )
+        ok = result.returncode == 0 and "Logged in using ChatGPT" in (
+            (result.stdout or "") + (result.stderr or "")
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    if not ok:
+        raise SystemExit(
+            "refusing: the Codex CLI does not report a ChatGPT subscription login"
+        )
 
 
 # -- one attempt ------------------------------------------------------------------------
@@ -451,6 +525,7 @@ def run_attempt(args, pins, frozen, citation: str, guard: dict) -> dict:
         "model_calls": len(calls),
         "rate_auth_signals": signals,
         "queue_processes_at_start": guard["queue_processes"],
+        "queue_mode": guard["queue_mode"],
         "share_login": bool(args.share_login),
     }
     (out / "timing.json").write_text(json.dumps(timing, indent=1))
@@ -503,6 +578,14 @@ def status(run_dir: Path, pins: dict) -> dict:
 def cmd_run(args: argparse.Namespace) -> int:
     pins = load_pins()
     guard = queue_check(args)
+    if guard["queue_mode"] == "share_login":
+        print(
+            "warning: --share-login runs beside live queue encodes on the same "
+            "subscription login; a token refresh here can invalidate the queue's "
+            "copy of the login (see the runbook)",
+            flush=True,
+        )
+    subscription_check(args)
     frozen = freeze(args, pins)
     run_dir = Path(args.run_dir)
     wanted = units(pins)
@@ -523,7 +606,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             if root.exists()
             else 0
         )
-        if tries > args.max_infra_retries:
+        if tries > args.max_infra_retries:  # 1 first try + N retries
             print(f"skip {citation}: {tries} infra attempts", flush=True)
             continue
         todo.append(citation)
@@ -543,11 +626,17 @@ def cmd_run(args: argparse.Namespace) -> int:
             # A queue that starts during the run stops new attempts unless the
             # run shares the login at concurrency 1-2.
             live = queue_check(args)
+            subscription_check(args)
         except SystemExit as exc:
             print(f"stop before {citation}: {exc}", flush=True)
             stop.set()
             return
-        timing = run_attempt(args, pins, frozen, citation, live)
+        try:
+            timing = run_attempt(args, pins, frozen, citation, live)
+        except BaseException as exc:  # noqa: BLE001 - stop the run on any failure
+            print(f"stop at {citation}: {type(exc).__name__}: {exc}", flush=True)
+            stop.set()
+            return
         print(
             f"{citation} rc={timing['exit_code']} wall={timing['wall_s']:.0f}s "
             f"calls={timing['model_calls']} signals={timing['rate_auth_signals']}",

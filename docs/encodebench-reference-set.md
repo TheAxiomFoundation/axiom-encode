@@ -63,9 +63,10 @@ and the queue.
 
 Each unit records `expect.computed` (true: a correct encoding has a
 substantive rule) and, for computed units, what the audit checks: values
-(`any_of` or `all_of`, with optional comparators), conditions (an id and
-short name patterns), effective dates, and numbers the encoding must not
-invent. The file holds ids, numbers and patterns only, no source text. A
+(`any_of` or `all_of`, with optional comparators and an optional
+`effective_from` that ties the numbers to one rule version), conditions (an
+id and short name patterns), effective dates, and numbers the encoding must
+not invent. The file holds ids, numbers and patterns only, no source text. A
 small count ("more than one", "two or more") may be a fact predicate, so it
 is a condition, not a value (the count-form rule of #2669 leaves those
 wordings alone).
@@ -74,23 +75,26 @@ The audit reads a gate-pass module and never runs it:
 
 | Finding | When |
 |---|---|
-| `value_missing` | no rule holds the expected number (or one of an `all_of` list) |
+| `value_missing` | no rule (no rule version of the value's date, when it gives one) holds the expected number, or one of an `all_of` list |
 | `comparator_missing` | the number is there, but no formula that uses it has an expected comparator |
-| `condition_missing` | no formula or name of a substantive derived rule matches the condition (a declared input that nothing reads, or a staff-duty rule, does not count) |
+| `condition_missing` | nothing of the program rules matches the condition: formulas and names of substantive derived rules, parameter rules, deferred output ids (a declared input that nothing reads, or a staff-duty rule, does not count) |
 | `effective_date_missing` | no rule version starts on an expected date |
-| `invented_value` | a rule holds a number the unit must not invent |
+| `invented_value` | a rule holds a number the unit must not invent (controls included) |
 | `no_substantive_rule` | a computed unit whose module has only duties, examples or constants |
-| `control_encoded` | a control unit whose module has a substantive rule |
+| `control_encoded` | a control unit whose module has a substantive rule; for a worked-example control also a module that encodes the example as rules |
 
 The rule kind of a module (`substantive`, `mixed`, `duty_only`, `example`,
 `other`) is the module-only form of the EncodeBench rule-kind classifier:
-staff-duty rules by name and type, worked-example rules by example words or
-by person names read from the source text, and readers inside the module.
+staff-duty rules by name and type, worked-example rules by example words
+(and, for worked-example controls only, by person names read from the
+source text), and readers inside the module.
 
 Example: the Arizona utility block 4 lists five situations. A module that
 encodes four of them and leaves out the shared-meter situation gets
 `condition_missing:separate_units_shared_meter`, so its gate pass counts as
-a wrong pass.
+a wrong pass. In the count-threshold A/B, both gate passes of the Arizona
+utility block 21 (worked examples) encoded the example persons as rules;
+the audit marks them `control_encoded`.
 
 ## Row
 
@@ -104,34 +108,44 @@ One row per runtime version and origin (`run` or `stored`):
 | `reviewer_yes` | gate passes with reviewer yes |
 | `audit_findings` | findings on gate passes, also by check |
 | `wrong_passes` | gate passes with at least one finding |
-| `controls.refused_correctly` | control units with no substantive pass |
-| `correct` | computed units: substantive pass and no finding; control units: no substantive pass |
-| `comparison` | paired with the previous row: per unit, exact McNemar on gate pass and on `correct`, over units measured in both |
+| `audit_unmeasured` | gate passes whose module could not be read back; their `correct` is unknown |
+| `controls.refused_correctly` | control units with no substantive pass and no finding |
+| `correct` | computed units: substantive pass and no finding; control units: no substantive pass and no finding |
+| `comparison` | paired with the previous row: per unit, exact McNemar on gate pass and on `correct`, over units measured in both; `cross_origin` marks a stored-against-run pair |
 
-A stored row reads queue attempts: the unit's first attempt of a run on that
-encoder version, with the pinned corpus commit, a policy head whose tree is
-the pinned tree, the pinned engine and model, no feedback, no sibling
-overlay and no target module; the candidate file must still hash to its
-recorded digest. It is marked `stored` and is never shown as a rerun. Its
-units without such an attempt are `missing` and drop out of the pairing.
+A stored row reads queue attempts: the unit's earliest measured first
+attempt of a run on that encoder version (infra attempts are skipped), with
+the pinned corpus commit, a policy head whose tree is the pinned tree, the
+pinned engine and model, no feedback, no sibling overlay and no target
+module. A gate pass whose candidate file is gone, has no recorded digest or
+no longer hashes to it is `audit_unmeasured`. The row is marked `stored`
+and is never shown as a rerun. Its units without such an attempt are
+`missing` and drop out of the pairing. A stored attempt ran under the queue
+(signing supervisor, queue settings), a run attempt under the
+verification-only wrapper; the comparison says so (`cross_origin`).
 
 The rows go to a JSON-lines ledger outside Git (one row per version and
-origin; a duplicate refuses). A complete run row also writes an
-`encodebench.org/run/v1` suite-run file with a `reference` block; a row with
-unmeasured units (a stored seed, an interrupted run) has no site file.
+origin; a duplicate refuses; a run row with unmeasured units refuses unless
+`--allow-partial`). A complete run row can also write an
+`encodebench.org/run/v1` suite-run file with a `reference` block, evidence
+`local-unsigned` and the label "local run"; as on the local A/B path, this
+needs `--publish-local-unsigned`. A row with unmeasured units (a stored
+seed, an interrupted run) has no site file.
 
 ## Running it
 
 ```bash
 R=/opt/axiom-verification-<version>
-# once: pinned clones (corpus at the pinned commit, rulespec-us at the base)
+# once: pinned clones. The corpus clone also needs the untracked
+# data/corpus/provisions tree and releases/<pinned release>/ (the encoder
+# reads them locally; the runner refuses without them).
 $R/python/bin/python3.13 -I scripts/encodebench_reference/run_reference.py \
   prepare-policy --repo <rulespec-us clone at 53f9576c>
 # the run (resume: the same command)
 $R/python/bin/python3.13 -I scripts/encodebench_reference/run_reference.py run \
   --runtime $R --run-dir <dir>/run-<version> --corpus <corpus clone> \
   --engine <rules-engine clone> --policy-repo <prepared clone> \
-  --queue-dir <queue folder> --share-login --concurrency 2
+  --queue-dir <queue folder> --concurrency 4
 # the row
 python -m axiom_encode.harness.encodebench_cli reference \
   --run-dir <dir>/run-<version> --corpus <corpus clone> --ledger <dir>/ledger.jsonl \
@@ -142,36 +156,50 @@ python -m axiom_encode.harness.encodebench_cli reference \
   --encoder-commit <commit> --policy-repo <policy clone> --ledger <dir>/ledger.jsonl
 ```
 
-`run --preflight` checks the pins, writes or checks `freeze.json` and the
-queue guard, and starts nothing.
+`run --preflight` checks the pins, the subscription login, `freeze.json`
+and the queue guard, and starts nothing.
 
 **Eval mode only.** Each attempt is the runtime's own `encode` in its
 verification-only mode through `wrapper.py`: no signing, no `--apply`, no
 sync, no production attempt record; outputs stay in the run folder. The
 environment is built from empty (no API keys; the wrapper refuses provider,
-sync, signing and CI names), the encoder uses the subscription login through
-its own temporary `CODEX_HOME`, and the runner never reads the auth file.
+sync, signing and CI names). Before the run and before each attempt the
+runner asks the runtime's Codex CLI for its login status and refuses unless
+it reports a ChatGPT subscription login; the runner never opens the auth
+file.
 Unlike the A/B kits, the wrapper changes no encoder setting: the encoder
 behaves as in production.
 
-**Sharing the login with the queue.** The queue runner refuses to start next
-to another signing supervisor because they would share one login. The
-reference run starts no supervisor, so it does not trigger that refusal, and
-queue workers already share the login among themselves (each discards the
-refreshed token). One more session at concurrency 1 or 2 is the same risk
-class as one more queue worker. A rate limit costs the queue a pause (30
-minutes, doubling) and can turn a queue attempt into an infra result, which
-the queue retries; a reference attempt with a rate or auth signal is moved to
-`attempts-infra/`, retried on resume, and stops new attempts. Neither side
-counts a rate-limited attempt as an outcome, so neither distorts the other;
-contention adds wall time and the risk of a timeout. Each attempt records the
-number of live queue processes. With no queue process alive the run may use
-concurrency up to 4; a queue that starts during the run stops new attempts
-unless `--share-login` is set.
+**Queue guard.** The run starts, and each attempt starts, only in one of
+three modes, recorded per attempt (`queue_mode`):
+
+| Mode | When | Concurrency |
+|---|---|---:|
+| `idle` | no queue process | 1 to 4 |
+| `pause_window` | the queue folder holds a plain `PAUSE` and no signing supervisor (no queue encode) is alive | 1 to 4 |
+| `share_login` | queue encodes run and `--share-login` is given | 1 to 2 |
+
+A change of mode that is not allowed stops new attempts; the same command
+resumes.
+
+**Sharing the login with the queue: not recommended.** A reference attempt
+uses the subscription login in the user's Codex home: generation runs in a
+temporary home whose `auth.json` links to it, and the reviewer runs in it
+directly. Queue encodes run under the signing supervisor with a scratch
+copy of the login. A token refresh in a reference attempt writes the
+rotated token into the user's file while queue attempts still hold the
+earlier copy, which the provider can refuse on their next refresh (an auth
+failure in the queue). A rate limit also costs the queue a pause (30
+minutes, doubling). The standing rule for A/B runs (no A/B shares the login
+while the queue runs) applies here too. So run the set in an idle queue or
+a held PAUSE window; `--share-login` exists for an explicit owner decision
+and prints the risk. A reference attempt with a rate or auth signal is moved
+to `attempts-infra/`, retried on resume, and stops new attempts; it is never
+an outcome.
 
 Time: queue attempts at these pins take a median of 128 s; cold A/B
-attempts about 240 s. 40 units are about 1.5 to 2.5 hours at concurrency 1
-and about 1 hour at concurrency 2.
+attempts about 240 s. 40 units are about 1.5 to 2.5 hours at concurrency 1,
+about 1 hour at concurrency 2, and 30 to 45 minutes at concurrency 4.
 
 ## Not covered
 

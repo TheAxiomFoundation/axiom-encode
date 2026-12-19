@@ -92,7 +92,7 @@ def test_reference_holds_no_source_text(reference):
     for unit in reference.units:
         for condition in unit["expect"].get("conditions") or []:
             for pattern in condition["any_of"]:
-                assert len(pattern) <= 24, pattern
+                assert len(pattern) <= 40, pattern
         assert len(unit.get("note") or "") <= 90
 
 
@@ -237,13 +237,76 @@ def test_audit_tables_dates_and_invented_values(reference):
     checks = {(f["check"], f["id"]) for f in audit_module({"rules": [partial]}, unit)}
     assert ("value_missing", "fy2027_sizes") in checks
     assert ("effective_date_missing", "2026-10-01") in checks
+    # FY2026 amounts under the FY2027 date only: tied to the wrong version.
+    shifted = copy.deepcopy(rule)
+    shifted["versions"] = [
+        {"effective_from": "2025-10-01", "formula": "0"},
+        {"effective_from": "2026-10-01", "formula": " ".join(map(str, fy26 + fy27))},
+    ]
+    checks = {(f["check"], f["id"]) for f in audit_module({"rules": [shifted]}, unit)}
+    assert ("value_missing", "fy2026_sizes") in checks
+    assert ("value_missing", "fy2027_sizes") not in checks
+
+
+def test_audit_controls(reference):
     example = _unit(
         reference, "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21"
     )
     encoded = {"rules": [_rule("sua_eligible", "heats_with_wood and cost > 50")]}
-    assert [f["check"] for f in audit_module(encoded, example)] == ["control_encoded"]
+    assert [(f["check"], f["id"]) for f in audit_module(encoded, example)] == [
+        ("control_encoded", "example_control"),
+        ("invented_value", "50"),
+    ]
     duty = {"rules": [_rule("utility_verification_required", "a")]}
     assert audit_module(duty, example) == []
+    # The example's persons, read from the source text, make an example module.
+    source = (
+        "Example. Then Dana heats with wood. Since Dana pays, the allowance applies."
+    )
+    persons = {"rules": [_rule("dana_gets_allowance", "dana_heats_with_wood")]}
+    assert [f["check"] for f in audit_module(persons, example, source)] == [
+        "control_encoded"
+    ]
+    # A duty control: staff duties only are right; a program rule is not.
+    duty_unit = next(u for u in reference.units if u["kind"] == "duty_control")
+    assert audit_module(duty, duty_unit) == []
+    assert [f["check"] for f in audit_module(encoded, duty_unit)] == ["control_encoded"]
+    # A control is correct only when nothing substantive passed and no finding.
+    outcome = UnitOutcome(
+        citation=example["citation"], kind="example_control", status="ok"
+    )
+    outcome.gate_pass, outcome.module_class = True, "example"
+    outcome.findings = audit_module(persons, example, source)
+    assert outcome.correct is False
+    outcome.findings, outcome.module_class = [], "duty_only"
+    assert outcome.correct is True
+
+
+def test_audit_conditions_read_parameters_and_deferred_outputs(reference):
+    unit = _unit(
+        reference, "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6"
+    )
+    deferred = {
+        "module": {
+            "deferred_outputs": [
+                {"output": "us-az:manuals/x/block-6#assistant_allotment_amount"}
+            ]
+        },
+        "rules": [
+            _rule("assistant_meals_allowed", "provides_two_or_more_meals and employs"),
+            _rule("medical_before_dependent_care", "dependent_care_after_medical"),
+        ],
+    }
+    assert audit_module(deferred, unit) == []
+    federal = _unit(reference, "us/regulation/7/273/9/a/2")
+    codes = {
+        "rules": [
+            _rule(
+                "standard", "{AK: 1, HI: 2, other: 3}", kind="parameter", dtype="Money"
+            )
+        ]
+    }
+    assert audit_module(codes, federal) == []
 
 
 def test_audit_computed_unit_without_a_rule(reference):
@@ -327,9 +390,12 @@ def test_stored_rows_pair_only_measured_units(reference):
     )
     assert stored["units_measured"] == 21
     assert compare_rows(stored, run)["gate_pass"]["paired_units"] == 21
+    with pytest.raises(ReferenceError, match="local-unsigned"):
+        site_run_record(run, published="2026-12-19")
     with pytest.raises(ReferenceError, match="not measured"):
-        site_run_record(stored, published="2026-12-19")
-    site = site_run_record(run, published="2026-12-19")
+        site_run_record(stored, published="2026-12-19", publish_local_unsigned=True)
+    site = site_run_record(run, published="2026-12-19", publish_local_unsigned=True)
+    assert site["evidence"] == "local-unsigned" and site["label"].startswith("local")
     assert site["kind"] == "suite-run" and site["gate_pass"] == {
         "successes": 6,
         "n": 40,
@@ -401,6 +467,16 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
         _queue_row(
             reference, cits[5], tmp_path, outcome="refused", generalist_review="absent"
         ),
+        _queue_row(
+            reference,
+            cits[6],
+            tmp_path,
+            outcome="infra_error",
+            infra_kind="rate_limit",
+            started_utc="2026-12-19T00:00:00Z",
+        ),
+        _queue_row(reference, cits[6], tmp_path),
+        _queue_row(reference, cits[7], tmp_path, candidate_sha256=None),
     ]
     outcomes, meta = stored_outcomes(
         rows, reference, encoder_version="0.2.2446", policy_tree_of=lambda _c: tree
@@ -409,9 +485,19 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
     assert by[cits[0]].gate_pass and by[cits[0]].module_class == "substantive"
     assert by[cits[1]].status == "missing" and by[cits[2]].status == "missing"
     assert by[cits[3]].status == "missing"
-    assert by[cits[4]].findings[0]["check"] == "module_unreadable"
+    # A gate pass whose module changed or has no digest: audit not measured.
+    for c in (cits[4], cits[7]):
+        assert by[c].gate_pass and by[c].audit_unmeasured and by[c].correct is None
+        assert by[c].findings == []
     assert by[cits[5]].status == "refused" and not by[cits[5]].gate_pass
-    assert meta["left_out"] == {"pin:overlay": 1, "pin:corpus": 1, "pin:attempt": 1}
+    # The earlier infra attempt is skipped; the measured attempt 1 counts.
+    assert by[cits[6]].status == "ok" and by[cits[6]].gate_pass
+    assert meta["left_out"] == {
+        "pin:overlay": 1,
+        "pin:corpus": 1,
+        "pin:attempt": 1,
+        "infra": 1,
+    }
     none, _ = stored_outcomes(
         rows, reference, encoder_version="0.2.2446", policy_tree_of=lambda _c: "0" * 40
     )
@@ -421,7 +507,16 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
 # -- run folder -> records -------------------------------------------------------------
 
 
-def _make_run(tmp_path, reference, citation, *, signal=False):
+def _make_run(
+    tmp_path,
+    reference,
+    citation,
+    *,
+    signal=False,
+    tests=True,
+    metrics_extra=None,
+    code=0,
+):
     run_dir = tmp_path / "run"
     state = {
         "encoder_version": "0.2.2461",
@@ -447,12 +542,14 @@ def _make_run(tmp_path, reference, citation, *, signal=False):
     module.write_text(
         yaml.safe_dump({"rules": [_rule("account_excluded", "account and a")]})
     )
+    if tests:
+        (attempt / "generated" / "unit.test.yaml").write_text("- name: case\n")
     (attempt / "timing.json").write_text(
         json.dumps(
             {
                 "start_local": "2026-12-19T02:00:00-0500",
                 "wall_s": 230.0,
-                "exit_code": 0,
+                "exit_code": code,
                 "timed_out_outer": False,
                 "rate_auth_signals": ["status 429"] if signal else [],
             }
@@ -466,6 +563,7 @@ def _make_run(tmp_path, reference, citation, *, signal=False):
         "ungrounded_numeric_count": 0,
         "generalist_review_pass": True,
         "generalist_review_score": 8.0,
+        **(metrics_extra or {}),
     }
     (attempt / "eval-results.json").write_text(
         json.dumps(
@@ -497,6 +595,39 @@ def test_build_run_writes_valid_records(tmp_path, reference):
     assert outcome.gate_pass and outcome.reviewer_yes and outcome.correct
 
 
+@pytest.mark.parametrize(
+    "options,status,gate",
+    [
+        ({"tests": False}, "error", False),
+        ({"metrics_extra": {"deferred_only": True}}, "deferred_only", False),
+        (
+            {
+                "metrics_extra": {
+                    "non_computational": {"outcome": "non_computational", "kind": "x"}
+                },
+                "code": 1,
+            },
+            None,
+            False,
+        ),
+    ],
+)
+def test_build_run_maps_validator_statuses(tmp_path, reference, options, status, gate):
+    from axiom_encode.harness.non_computational import NON_COMPUTATIONAL_KINDS
+
+    if "non_computational" in (options.get("metrics_extra") or {}):
+        kind = sorted(NON_COMPUTATIONAL_KINDS)[0]
+        options["metrics_extra"]["non_computational"]["kind"] = kind
+        status = "non_computational"
+    citation = "us/statute/42/1382b/a/12"
+    run_dir = _make_run(tmp_path, reference, citation, **options)
+    texts = {c: f"text of {c}" for c in reference.citations}
+    run = build_run(run_dir, reference, MANIFEST, texts)
+    write_records(run_dir / "records.jsonl", run.records)
+    outcome = {o.citation: o for o in run.outcomes}[citation]
+    assert outcome.status == status and outcome.gate_pass is gate
+
+
 def test_build_run_infra_attempt_is_not_a_measurement(tmp_path, reference):
     citation = "us/statute/42/1382b/a/12"
     run_dir = _make_run(tmp_path, reference, citation, signal=True)
@@ -517,21 +648,22 @@ def test_cli_reference_folds_a_run(tmp_path, reference, monkeypatch):
         lambda _p, wanted: {c: f"text of {c}" for c in wanted},
     )
     ledger = tmp_path / "ledger.jsonl"
-    code = encodebench_cli.main(
-        [
-            "reference",
-            "--reference",
-            str(REFERENCE),
-            "--suite-manifest",
-            str(MANIFEST),
-            "--run-dir",
-            str(run_dir),
-            "--corpus",
-            str(tmp_path),
-            "--ledger",
-            str(ledger),
-        ]
-    )
+    argv = [
+        "reference",
+        "--reference",
+        str(REFERENCE),
+        "--suite-manifest",
+        str(MANIFEST),
+        "--run-dir",
+        str(run_dir),
+        "--corpus",
+        str(tmp_path),
+        "--ledger",
+        str(ledger),
+    ]
+    assert encodebench_cli.main(argv) != 0  # a partial run row is refused
+    assert not ledger.exists()
+    code = encodebench_cli.main(argv + ["--allow-partial"])
     assert code == 0
     rows = read_ledger(ledger)
     assert rows[0]["gate_passes"] == 1 and rows[0]["origin"] == "run"
@@ -562,7 +694,31 @@ def test_runner_queue_guard(runner, monkeypatch):
         runner.queue_check(args)
     monkeypatch.setattr(runner, "queue_processes", lambda: [])
     args.share_login, args.concurrency = False, 4
-    assert runner.queue_check(args)["queue_processes"] == 0
+    assert runner.queue_check(args)["queue_mode"] == "idle"
+
+
+def test_runner_pause_window(runner, monkeypatch, tmp_path):
+    import argparse
+
+    args = argparse.Namespace(queue_dir=str(tmp_path), share_login=False, concurrency=3)
+    (tmp_path / "PAUSE").write_text("PAUSE\n")
+    monkeypatch.setattr(runner, "queue_processes", lambda: ["runner_parallel.py --x"])
+    assert runner.queue_check(args)["queue_mode"] == "pause_window"
+    # A queue encode still running (its signing supervisor): no window yet.
+    monkeypatch.setattr(
+        runner,
+        "queue_processes",
+        lambda: [
+            "runner_parallel.py --x",
+            "/opt/x/axiom-encode-signing-supervisor run",
+        ],
+    )
+    with pytest.raises(SystemExit, match="PAUSE window"):
+        runner.queue_check(args)
+    (tmp_path / "PAUSE").write_text("PAUSE soon\n")
+    monkeypatch.setattr(runner, "queue_processes", lambda: ["runner_parallel.py --x"])
+    with pytest.raises(SystemExit, match="PAUSE window"):
+        runner.queue_check(args)
 
 
 def test_runner_rate_signals_read_error_channels_only(runner, tmp_path):

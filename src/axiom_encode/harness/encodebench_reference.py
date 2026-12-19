@@ -43,10 +43,12 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import yaml
 
+from axiom_encode.harness.encodebench_encoder_track import LOCAL_UNSIGNED_EVIDENCE
 from axiom_encode.harness.encodebench_facts import (
     QUEUE_ATTEMPT_SCHEMA,
     eval_result_fact,
     queue_fact,
+    queue_outcome_class,
 )
 from axiom_encode.harness.encodebench_local_ab import (
     LOCAL_ATTEMPT_SCHEMA,
@@ -121,7 +123,7 @@ _UNIT = {
     "expect",
 }
 _EXPECT = {"computed", "values", "conditions", "effective_from", "must_not_invent"}
-_VALUE = {"id", "any_of", "all_of", "comparators"}
+_VALUE = {"id", "any_of", "all_of", "comparators", "effective_from"}
 _CONDITION = {"id", "any_of"}
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -220,6 +222,9 @@ def _validate_expect(expect: Any, where: str) -> None:
             raise ReferenceError(f"{at}: needs a non-empty number list")
         for number in numbers:
             _number(number, at)
+        date = value.get("effective_from")
+        if date is not None and (not isinstance(date, str) or not _DATE.match(date)):
+            raise ReferenceError(f"{at}.effective_from: {date!r} is not YYYY-MM-DD")
         comparators = value.get("comparators")
         if comparators is not None:
             if "all_of" in value:
@@ -650,32 +655,82 @@ def _comparator_tokens(formula: str) -> set[str]:
     return tokens
 
 
+def _deferred_output_ids(module: Mapping[str, Any]) -> list[str]:
+    """Output ids a module defers (``deferred_outputs`` at the top or one level down)."""
+    lists = [module.get("deferred_outputs")] + [
+        v.get("deferred_outputs") for v in module.values() if isinstance(v, dict)
+    ]
+    out: list[str] = []
+    for items in lists:
+        for item in items if isinstance(items, list) else []:
+            output = item.get("output") if isinstance(item, dict) else item
+            if isinstance(output, str):
+                out.append(output.rpartition("#")[2])
+    return out
+
+
+def _version_numbers(rules: Sequence[Mapping[str, Any]], date: str) -> list[float]:
+    return [
+        n
+        for r in rules
+        for version in r.get("versions") or []
+        if isinstance(version, dict) and str(version.get("effective_from")) == date
+        for n in _numbers_in({k: v for k, v in version.items() if k not in _SKIP_KEYS})
+    ]
+
+
+def _example_source(unit: Mapping[str, Any], source: str | None) -> str | None:
+    return source if unit["kind"] == "example_control" else None
+
+
 def audit_module(
-    module: Mapping[str, Any], unit: Mapping[str, Any]
+    module: Mapping[str, Any],
+    unit: Mapping[str, Any],
+    source: str | None = None,
 ) -> list[dict[str, str]]:
     """Audit findings of one gate-pass module against a unit's expectation.
 
     * ``value_missing``: no rule holds any (``any_of``) or every (``all_of``)
-      expected number;
+      expected number (in a rule version that starts on the value's
+      ``effective_from`` date, when the value gives one);
     * ``comparator_missing``: the expected number is there, but no formula
       that uses it (the literal or a parameter rule that holds it) has an
       expected comparator;
-    * ``condition_missing``: no formula or name of a substantive derived rule
-      matches the condition's patterns (a declared input that no formula
-      reads, or a staff-duty rule, does not count);
+    * ``condition_missing``: nothing of the program rules matches the
+      condition's patterns: formulas and names of substantive derived rules,
+      names and formulas of parameter rules, and deferred output ids (a
+      declared input that no formula reads, or a staff-duty rule, does not
+      count);
     * ``effective_date_missing``: no rule version starts on an expected date;
-    * ``invented_value``: a rule holds a number the unit must not invent;
+    * ``invented_value``: a rule holds a number the unit must not invent
+      (checked on every unit, controls included);
     * ``no_substantive_rule`` (computed unit) or ``control_encoded``
-      (control unit, a substantive or mixed module).
+      (control unit: a substantive or mixed module; for a worked-example
+      control also a module that encodes the example as rules).
+
+    ``source`` (the unit's text) lets the rule kind see the example's
+    person names; it is read for worked-example controls only (on tables
+    and rule text the name heuristic would take headings for persons).
     """
     expect = unit["expect"]
     findings: list[dict[str, str]] = []
-    classified = classify_module(module)
+    source = _example_source(unit, source)
+    classified = classify_module(module, source)
     rules = [
         r for r in (module.get("rules") or []) if isinstance(r, dict) and r.get("name")
     ]
+    numbers_by_rule = {str(r["name"]): _rule_numbers(r) for r in rules}
+    all_numbers = [n for values in numbers_by_rule.values() for n in values]
+    invented = [
+        {"check": "invented_value", "id": str(number), "detail": ""}
+        for number in expect.get("must_not_invent") or []
+        if any(_same(float(number), m) for m in all_numbers)
+    ]
     if not expect["computed"]:
-        if classified["class"] in SUBSTANTIVE_CLASSES:
+        encoded = classified["class"] in SUBSTANTIVE_CLASSES or (
+            unit["kind"] == "example_control" and classified["class"] == "example"
+        )
+        if encoded:
             findings.append(
                 {
                     "check": "control_encoded",
@@ -683,7 +738,7 @@ def audit_module(
                     "detail": classified["class"],
                 }
             )
-        return findings
+        return findings + invented
     if classified["class"] not in SUBSTANTIVE_CLASSES:
         findings.append(
             {
@@ -692,23 +747,26 @@ def audit_module(
                 "detail": classified["class"],
             }
         )
-    numbers_by_rule = {str(r["name"]): _rule_numbers(r) for r in rules}
-    all_numbers = [n for values in numbers_by_rule.values() for n in values]
     formulas = [(str(r["name"]), f) for r in rules for f in module_formulas(r)]
     counted = set(classified["substantive"])
     program_rules = [
         r for r in rules if r.get("kind") == "derived" and str(r["name"]) in counted
     ]
+    parameters = [r for r in rules if r.get("kind") == "parameter"]
     derived_text = "\n".join(
-        [f for r in program_rules for f in module_formulas(r)]
-        + [str(r["name"]) for r in program_rules]
+        [f for r in program_rules + parameters for f in module_formulas(r)]
+        + [str(r["name"]) for r in program_rules + parameters]
+        + _deferred_output_ids(module)
     ).lower()
     for value in expect.get("values") or []:
+        pool = (
+            _version_numbers(rules, value["effective_from"])
+            if value.get("effective_from")
+            else all_numbers
+        )
         if "all_of" in value:
             missing = [
-                n
-                for n in value["all_of"]
-                if not any(_same(float(n), m) for m in all_numbers)
+                n for n in value["all_of"] if not any(_same(float(n), m) for m in pool)
             ]
             if missing:
                 findings.append(
@@ -720,7 +778,7 @@ def audit_module(
                 )
             continue
         wanted = [float(n) for n in value["any_of"]]
-        if not any(_same(w, m) for w in wanted for m in all_numbers):
+        if not any(_same(w, m) for w in wanted for m in pool):
             findings.append({"check": "value_missing", "id": value["id"], "detail": ""})
             continue
         comparators = value.get("comparators")
@@ -760,12 +818,7 @@ def audit_module(
             findings.append(
                 {"check": "effective_date_missing", "id": date, "detail": ""}
             )
-    for number in expect.get("must_not_invent") or []:
-        if any(_same(float(number), m) for m in all_numbers):
-            findings.append(
-                {"check": "invented_value", "id": str(number), "detail": ""}
-            )
-    return findings
+    return findings + invented
 
 
 # -- unit outcomes -------------------------------------------------------------------
@@ -787,6 +840,9 @@ class UnitOutcome:
     infra_attempts: int = 0
     wall_seconds: float = 0.0
     note: str | None = None
+    #: A gate pass whose module could not be read back (file gone or changed):
+    #: the gate result counts, the audit and ``correct`` are not measured.
+    audit_unmeasured: bool = False
 
     @property
     def measured(self) -> bool:
@@ -806,10 +862,10 @@ class UnitOutcome:
 
     @property
     def correct(self) -> bool | None:
-        if not self.measured:
+        if not self.measured or self.audit_unmeasured:
             return None
         if self.control:
-            return not self.substantive
+            return not self.substantive and not self.findings
         return self.substantive and not self.findings
 
     def to_json(self) -> dict[str, Any]:
@@ -825,6 +881,7 @@ class UnitOutcome:
             "correct": self.correct,
             "attempts": self.attempts,
             "infra_attempts": self.infra_attempts,
+            "audit_unmeasured": self.audit_unmeasured,
             "note": self.note,
         }
 
@@ -838,20 +895,26 @@ def _load_module(path: Path) -> Mapping[str, Any] | None:
 
 
 def _judge(
-    outcome: UnitOutcome, unit: Mapping[str, Any], module_path: Path | None
+    outcome: UnitOutcome,
+    unit: Mapping[str, Any],
+    module_path: Path | None,
+    source: str | None = None,
 ) -> None:
-    """Fill the module class and audit findings of a gate pass."""
+    """Fill the module class and audit findings of a gate pass.
+
+    A gate pass whose module cannot be read is ``audit_unmeasured``: it
+    stays a gate pass, and its ``correct`` is unknown (outside the pairing).
+    """
     if not outcome.gate_pass:
         return
     module = _load_module(module_path) if module_path else None
     if module is None:
-        outcome.module_class = "unreadable"
-        outcome.findings = [
-            {"check": "module_unreadable", "id": "module", "detail": ""}
-        ]
+        outcome.audit_unmeasured = True
         return
-    outcome.module_class = classify_module(module)["class"]
-    outcome.findings = audit_module(module, unit)
+    outcome.module_class = classify_module(module, _example_source(unit, source))[
+        "class"
+    ]
+    outcome.findings = audit_module(module, unit, source)
 
 
 def _tags(citation: str, _record: Any = None):
@@ -862,6 +925,7 @@ def outcome_from_local_records(
     unit: Mapping[str, Any],
     records: Sequence[Mapping[str, Any]],
     module_path: Path | None,
+    source: str | None = None,
 ) -> UnitOutcome:
     """Outcome of one unit from its local attempt records (invocation order)."""
     outcome = UnitOutcome(
@@ -909,30 +973,11 @@ def outcome_from_local_records(
             ),
         )
         outcome.first_failed_stage = fact.get("first_failed_stage")
-    _judge(outcome, unit, module_path)
+    _judge(outcome, unit, module_path, source)
     return outcome
 
 
 # -- run folder -> local attempt records ------------------------------------------------
-
-RATE_AUTH_SIGNALS = (
-    "rate limit",
-    "rate_limit",
-    "ratelimit",
-    "usage limit",
-    "usage_limit",
-    "at capacity",
-    "too many requests",
-    "status 429",
-    "http 429",
-    "unauthorized",
-    "status 401",
-    "not logged in",
-    "login required",
-    "token expired",
-    "refresh token",
-    "insufficient_quota",
-)
 
 
 def _sha(data: bytes) -> str:
@@ -1132,6 +1177,8 @@ def attempt_record(
             and validation["ci_pass"]
             and validation["ungrounded_numeric_count"] == 0
         )
+        typed = (metrics or {}).get("non_computational")
+        deferred = (metrics or {}).get("deferred_only") is True
         if timing.get("timed_out_outer") or result.get("timed_out"):
             exit_.update(
                 status="timeout",
@@ -1143,6 +1190,22 @@ def attempt_record(
                 status="error",
                 code=code or None,
                 error=str(result.get("error") or "no artifact"),
+            )
+        elif isinstance(typed, dict) and typed.get("kind"):
+            # The typed non-computational outcome (never a pass), as the
+            # validator states it.
+            exit_.update(
+                status="non_computational",
+                code=code if code else 1,
+                error=f"non_computational:{typed['kind']}",
+            )
+        elif clean and code == 0 and deferred:
+            exit_.update(status="deferred_only", code=0)
+        elif clean and code == 0 and artifact["tests_sha256"] is None:
+            # As the queue: exit 0 without the companion test file is not a
+            # clean candidate.
+            exit_.update(
+                status="error", code=None, error="exit 0 without a companion test file"
             )
         elif clean and code == 0:
             exit_.update(status="ok", code=0)
@@ -1305,7 +1368,11 @@ def build_run(
         for record in unit_records:
             validate_local_attempt(record)
         records.extend(unit_records)
-        outcomes.append(outcome_from_local_records(unit, unit_records, module_path))
+        outcomes.append(
+            outcome_from_local_records(
+                unit, unit_records, module_path, texts.get(citation)
+            )
+        )
     return ReferenceRun(records=records, outcomes=outcomes, freeze=freeze)
 
 
@@ -1327,6 +1394,7 @@ def stored_outcomes(
     *,
     encoder_version: str,
     policy_tree_of: Callable[[str], str | None],
+    texts: Mapping[str, str] | None = None,
 ) -> tuple[list[UnitOutcome], dict[str, Any]]:
     """Outcomes of one runtime from stored queue attempts that match the pins.
 
@@ -1335,9 +1403,11 @@ def stored_outcomes(
     tree is the pinned tree (``policy_tree_of`` resolves a commit to its
     tree), the pinned engine and model, no reviewer or person
     feedback, no sibling overlay, and no target module in the policy repo.
-    When several runs hold a matching first attempt the earliest counts.
-    Every other unit is ``missing``. The candidate file must still exist and
-    hash to the recorded digest.
+    When several runs hold a matching first attempt the earliest measured
+    one counts (an infra attempt is retried by the queue and is not a
+    measurement). Every other unit is ``missing``. A gate pass whose
+    candidate file is gone, has no recorded digest, or no longer hashes to
+    it is ``audit_unmeasured``.
     """
     pins = reference.pins
     wanted = set(reference.citations)
@@ -1380,6 +1450,9 @@ def stored_outcomes(
         if failed:
             skip("pin:" + failed[0])
             continue
+        if queue_outcome_class(row) == "infra":
+            skip("infra")
+            continue
         current = first.get(row["citation"])
         if current is None or str(row.get("started_utc")) < str(
             current.get("started_utc")
@@ -1397,14 +1470,11 @@ def stored_outcomes(
         fact = queue_fact(row, _tags(unit["citation"]))
         outcome.attempts = 1
         outcome.wall_seconds = float(row.get("wall_s") or 0.0)
-        if fact.get("outcome_class") == "infra":
-            outcome.status = "infra"
-            outcomes.append(outcome)
-            continue
         queue_outcome = str(row.get("outcome"))
         outcome.status = {
             "clean_candidate": "ok",
             "deferred_module": "deferred_only",
+            "deferred_only": "deferred_only",
             "non_computational": "non_computational",
             "timeout": "timeout",
         }.get(queue_outcome, "refused" if queue_outcome == "refused" else "error")
@@ -1418,15 +1488,14 @@ def stored_outcomes(
         path = (
             Path(str(row.get("candidate_path"))) if row.get("candidate_path") else None
         )
-        if outcome.gate_pass and path is not None and path.exists():
-            if (
-                row.get("candidate_sha256")
-                and _sha(path.read_bytes()) != row["candidate_sha256"]
-            ):
-                path = None
-        elif outcome.gate_pass:
+        if outcome.gate_pass and (
+            path is None
+            or not path.is_file()
+            or not row.get("candidate_sha256")
+            or _sha(path.read_bytes()) != row["candidate_sha256"]
+        ):
             path = None
-        _judge(outcome, unit, path)
+        _judge(outcome, unit, path, (texts or {}).get(unit["citation"]))
         outcomes.append(outcome)
     return outcomes, {"left_out": left_out, "matched": len(first)}
 
@@ -1492,6 +1561,7 @@ def fold_row(
         "audit_findings": sum(len(o.findings) for o in measured),
         "audit_findings_by_check": dict(sorted(findings.items())),
         "wrong_passes": sum(o.wrong_pass for o in measured),
+        "audit_unmeasured": sum(o.audit_unmeasured for o in measured),
         "computed": {
             "units": sum(1 for o in outcomes if not o.control),
             "measured": len(computed),
@@ -1551,6 +1621,10 @@ def compare_rows(previous: Mapping[str, Any], row: Mapping[str, Any]) -> dict[st
             "version": previous["encoder"]["version"],
             "origin": previous["origin"],
         },
+        # A stored row ran under the queue (signing supervisor, queue
+        # reviewer settings); a run row under the verification-only wrapper.
+        "origins": [previous["origin"], row["origin"]],
+        "cross_origin": previous["origin"] != row["origin"],
         "gate_pass": _paired(previous, row, "gate_pass"),
         "correct": _paired(previous, row, "correct"),
     }
@@ -1615,12 +1689,22 @@ def append_ledger(path: Path, row: Mapping[str, Any]) -> None:
         handle.write(json.dumps(row, sort_keys=True) + "\n")
 
 
-def site_run_record(row: Mapping[str, Any], *, published: str) -> dict[str, Any]:
+def site_run_record(
+    row: Mapping[str, Any], *, published: str, publish_local_unsigned: bool = False
+) -> dict[str, Any]:
     """The ``encodebench.org/run/v1`` suite-run file of a complete run row.
 
     A row with units that were not measured (a stored seed, an interrupted
     run) is refused: a suite-run point covers every unit of the suite.
+    Reference rows are local, unsigned measurements: as the local A/B path,
+    the file is refused unless ``publish_local_unsigned`` is set, and it is
+    labelled a local run.
     """
+    if not publish_local_unsigned:
+        raise ReferenceError(
+            "refusing to publish a local-unsigned reference row; pass "
+            "publish_local_unsigned to publish it labelled as a local run"
+        )
     if row["units_measured"] != row["units"]:
         raise ReferenceError(
             f"{row['units'] - row['units_measured']} units were not measured; a site "
@@ -1638,6 +1722,8 @@ def site_run_record(row: Mapping[str, Any], *, published: str) -> dict[str, Any]
         "schema": SITE_RUN_SCHEMA,
         "id": f"{row['suite']}-{row['encoder']['version']}",
         "published": published,
+        "evidence": LOCAL_UNSIGNED_EVIDENCE,
+        "label": "local run (unsigned local measurement)",
         "suite": {
             "name": row["suite"],
             "units": row["units"],

@@ -322,6 +322,13 @@ def cmd_reference(args: argparse.Namespace) -> int:
             manifest_sha256=manifest_sha,
         )
     else:
+        texts = (
+            load_corpus_texts(
+                args.corpus / "data" / "corpus" / "provisions", reference.citations
+            )
+            if args.corpus
+            else None
+        )
         if not (args.encoder_version and args.encoder_commit and args.policy_repo):
             raise ValueError(
                 "--queue-results needs --encoder-version, --encoder-commit and "
@@ -361,6 +368,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
             reference,
             encoder_version=args.encoder_version,
             policy_tree_of=tree_of,
+            texts=texts,
         )
         starts = sorted(
             str(r.get("started_utc"))[:10]
@@ -378,18 +386,34 @@ def cmd_reference(args: argparse.Namespace) -> int:
             manifest_sha256=manifest_sha,
             extra={"stored_selection": meta},
         )
+    if (
+        row["origin"] == "run"
+        and row["units_measured"] < row["units"]
+        and args.ledger
+        and not args.dry_run
+        and not args.allow_partial
+    ):
+        raise ValueError(
+            f"{row['units'] - row['units_measured']} units are not measured yet; "
+            "resume the run first, or pass --allow-partial (the ledger keeps one "
+            "run row per version)"
+        )
     ledger_rows = read_ledger(args.ledger) if args.ledger else []
     previous = previous_row(ledger_rows, row)
     if previous is not None:
         row["comparison"] = compare_rows(previous, row)
+    site = None
+    if args.site_run_out:
+        site = reference_site_run_record(
+            row,
+            published=args.published or date.today().isoformat(),
+            publish_local_unsigned=args.publish_local_unsigned,
+        )
     if args.ledger and not args.dry_run:
         append_ledger(args.ledger, row)
     if args.row_out:
         args.row_out.write_text(json.dumps(row, indent=1, sort_keys=True) + "\n")
-    if args.site_run_out:
-        site = reference_site_run_record(
-            row, published=args.published or date.today().isoformat()
-        )
+    if site is not None:
         args.site_run_out.write_text(json.dumps(site, indent=2) + "\n")
     summary = {
         k: row[k]
@@ -402,6 +426,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
             "reviewer_yes",
             "audit_findings",
             "wrong_passes",
+            "audit_unmeasured",
             "correct",
             "minutes",
         )
@@ -524,7 +549,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("benchmarks/encodebench_reference_v1.yaml"),
     )
     ref.add_argument("--run-dir", type=Path, help="run folder of run_reference.py")
-    ref.add_argument("--corpus", type=Path, help="(--run-dir) pinned corpus clone")
+    ref.add_argument(
+        "--corpus",
+        type=Path,
+        help="pinned corpus clone with its provisions (required with --run-dir; "
+        "optional with --queue-results, for example person names)",
+    )
     ref.add_argument(
         "--records-out",
         type=Path,
@@ -545,6 +575,16 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument("--row-out", type=Path)
     ref.add_argument("--site-run-out", type=Path, help="encodebench.org suite-run file")
     ref.add_argument("--published", help="YYYY-MM-DD for the site run file")
+    ref.add_argument(
+        "--publish-local-unsigned",
+        action="store_true",
+        help="allow the site file of this local, unsigned run (labelled a local run)",
+    )
+    ref.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="append a run row with unmeasured units to the ledger",
+    )
     ref.set_defaults(func=cmd_reference)
     return parser
 

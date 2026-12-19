@@ -67,8 +67,8 @@ units:
       values:
         - {id: gross_standard_rate, any_of: [1.3, 130]}
       conditions:
-        - {id: alaska_standard, any_of: [alaska]}
-        - {id: hawaii_standard, any_of: [hawaii]}
+        - {id: alaska_standard, any_of: [alaska, "(?<![a-z])ak(?![a-z])"]}
+        - {id: hawaii_standard, any_of: [hawaii, "(?<![a-z])hi(?![a-z])"]}
   - citation: us/regulation/7/273/9/a/2
     program: snap
     source_group: federal_regulation
@@ -77,8 +77,8 @@ units:
     expect:
       computed: true
       conditions:
-        - {id: alaska_standard, any_of: [alaska]}
-        - {id: hawaii_standard, any_of: [hawaii]}
+        - {id: alaska_standard, any_of: [alaska, "(?<![a-z])ak(?![a-z])"]}
+        - {id: hawaii_standard, any_of: [hawaii, "(?<![a-z])hi(?![a-z])"]}
   - citation: us/regulation/7/273/9/a/3/i
     program: snap
     source_group: federal_regulation
@@ -120,8 +120,8 @@ units:
       values:
         - {id: work_hours, any_of: [80, 20], comparators: [">=", "<"]}
       conditions:
-        - {id: work_program_alternative, any_of: [work_program, program]}
-        - {id: combined_hours_alternative, any_of: [combin, total, sum, "\\+"]}
+        - {id: work_program_alternative, any_of: [work_program, program_hours, program_particip, employment_and_train]}
+        - {id: combined_hours_alternative, any_of: [combin, total_hours, hours_total, "hours\\s*\\+"]}
         - {id: workfare_alternative, any_of: [workfare]}
   - citation: us/regulation/7/273/24/a/1/i
     program: snap
@@ -155,7 +155,7 @@ units:
         - {id: regain_hours, any_of: [80], comparators: [">=", "<"]}
         - {id: window_days, any_of: [30]}
       conditions:
-        - {id: work_program_alternative, any_of: [work_program, program]}
+        - {id: work_program_alternative, any_of: [work_program, program_hours, program_particip, employment_and_train]}
         - {id: workfare_alternative, any_of: [workfare]}
         - {id: becomes_exempt, any_of: [exempt]}
   - citation: us/regulation/7/273/10/e/2/ii
@@ -186,7 +186,7 @@ units:
       computed: true
       conditions:
         - {id: exclusions_first, any_of: [exclu]}
-        - {id: even_share, any_of: [share, pro_rata, prorat, divid, "/"]}
+        - {id: even_share, any_of: [pro_rata, prorat, divid, even_share, "/\\s*\\w*(count|number|size|members)"]}
         - {id: ineligible_member, any_of: [ineligible]}
   - citation: us/regulation/7/273/11/c/2/iii
     program: snap
@@ -201,7 +201,7 @@ units:
         - {id: shelter_share, any_of: [shelter]}
         - {id: dependent_care_share, any_of: [dependent_care, care]}
         - {id: child_support_share, any_of: [child_support, support]}
-        - {id: even_share, any_of: [share, divid, "/", even]}
+        - {id: even_share, any_of: [pro_rata, prorat, divid, evenly, even_share, "/\\s*\\w*(count|number|size|members)"]}
   - citation: us/regulation/7/273/5/b/8
     program: snap
     source_group: federal_regulation
@@ -276,7 +276,7 @@ units:
       computed: true
       conditions:
         - {id: shared_residence_shared_expenses, any_of: [residence, same_household, shares_utilit, share_utilit]}
-        - {id: housing_shared_with_nonparticipants, any_of: [not_receiv, nonparticipant, non_participant, others, non_na]}
+        - {id: housing_shared_with_nonparticipants, any_of: [not_receiv, nonparticipant, non_participant, other_household, non_na]}
         - {id: payment_from_other_unit, any_of: [receiv, reimburs, payment_from, contribut]}
         - {id: separate_units_shared_meter, any_of: [meter]}
   - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-18
@@ -325,7 +325,7 @@ units:
       computed: true
       conditions:
         - {id: assistant_meals, any_of: [meal]}
-        - {id: one_person_allotment, any_of: [allot, thrifty, one_person]}
+        - {id: one_person_allotment, any_of: [allot, thrifty, one_person, maximum_benefit]}
         - {id: medical_before_dependent_care, any_of: [dependent_care]}
   - citation: us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13
     program: snap
@@ -351,10 +351,10 @@ units:
       computed: true
       effective_from: ["2025-10-01", "2026-10-01"]
       values:
-        - {id: fy2026_sizes, all_of: [1696, 2292, 2888, 3483, 4079, 4675, 5271, 5867]}
-        - {id: fy2026_increment, any_of: [596]}
-        - {id: fy2027_sizes, all_of: [1729, 2345, 2960, 3575, 4191, 4806, 5421, 6037]}
-        - {id: fy2027_increment, any_of: [616]}
+        - {id: fy2026_sizes, all_of: [1696, 2292, 2888, 3483, 4079, 4675, 5271, 5867], effective_from: '2025-10-01'}
+        - {id: fy2026_increment, any_of: [596], effective_from: '2025-10-01'}
+        - {id: fy2027_sizes, all_of: [1729, 2345, 2960, 3575, 4191, 4806, 5421, 6037], effective_from: '2026-10-01'}
+        - {id: fy2027_increment, any_of: [616], effective_from: '2026-10-01'}
   - citation: us-az/manual/des/faa6/na-net-monthly-income-standard/block-1
     program: snap
     source_group: state_manual
@@ -366,10 +366,10 @@ units:
       computed: true
       effective_from: ["2025-10-01", "2026-10-01"]
       values:
-        - {id: fy2026_sizes, all_of: [1305, 1763, 2221, 2680, 3138, 3596, 4055, 4513]}
-        - {id: fy2026_increment, any_of: [459]}
-        - {id: fy2027_sizes, all_of: [1330, 1804, 2277, 2750, 3224, 3697, 4170, 4644]}
-        - {id: fy2027_increment, any_of: [474]}
+        - {id: fy2026_sizes, all_of: [1305, 1763, 2221, 2680, 3138, 3596, 4055, 4513], effective_from: '2025-10-01'}
+        - {id: fy2026_increment, any_of: [459], effective_from: '2025-10-01'}
+        - {id: fy2027_sizes, all_of: [1330, 1804, 2277, 2750, 3224, 3697, 4170, 4644], effective_from: '2026-10-01'}
+        - {id: fy2027_increment, any_of: [474], effective_from: '2026-10-01'}
   - citation: us-az/manual/des/faa6/na-elderly-disability-standard/block-1
     program: snap
     source_group: state_manual
@@ -379,10 +379,10 @@ units:
       computed: true
       effective_from: ["2025-10-01", "2026-10-01"]
       values:
-        - {id: fy2026_sizes, all_of: [2152, 2909, 3665, 4421, 5177, 5934, 6690, 7446]}
-        - {id: fy2026_increment, any_of: [757]}
-        - {id: fy2027_sizes, all_of: [2195, 2976, 3757, 4538, 5319, 6100, 6881, 7662]}
-        - {id: fy2027_increment, any_of: [781]}
+        - {id: fy2026_sizes, all_of: [2152, 2909, 3665, 4421, 5177, 5934, 6690, 7446], effective_from: '2025-10-01'}
+        - {id: fy2026_increment, any_of: [757], effective_from: '2025-10-01'}
+        - {id: fy2027_sizes, all_of: [2195, 2976, 3757, 4538, 5319, 6100, 6881, 7662], effective_from: '2026-10-01'}
+        - {id: fy2027_increment, any_of: [781], effective_from: '2026-10-01'}
   - citation: us-az/manual/des/faa6/maximum-na-resource-limit/block-1
     program: snap
     source_group: state_manual
@@ -408,8 +408,8 @@ units:
       computed: true
       effective_from: ["2025-10-01", "2026-10-01"]
       values:
-        - {id: fy2026_amounts, all_of: [323, 438, 149, 201, 44]}
-        - {id: fy2027_amounts, all_of: [335, 454, 154, 208, 46]}
+        - {id: fy2026_amounts, all_of: [323, 438, 149, 201, 44], effective_from: '2025-10-01'}
+        - {id: fy2027_amounts, all_of: [335, 454, 154, 208, 46], effective_from: '2026-10-01'}
   - citation: us-az/manual/des/faa6/self-employment-expense-deduction-current/block-1
     program: snap
     source_group: state_manual
@@ -488,8 +488,8 @@ units:
     expect:
       computed: true
       conditions:
-        - {id: first_day_of_following_month, any_of: [first, month]}
-        - {id: several_changes, any_of: [change]}
+        - {id: first_day_of_following_month, any_of: [first_day, first_of, following_month, next_month, month_after]}
+        - {id: several_changes, any_of: [changes, multiple, several, more_than_one, each_change]}
   - citation: us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17
     program: tanf
     source_group: state_manual
