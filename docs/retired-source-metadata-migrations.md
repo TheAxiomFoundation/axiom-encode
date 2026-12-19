@@ -161,7 +161,8 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   when the declared hash is unchanged, the expected hash moves exactly along
   the one cascade pair (base hash to replacement hash) that the receipt
   records for the same target module, and, with the expected hash masked,
-  the module's base and migrated finding sets are the same multiset. A
+  the module's base and migrated finding sets are the same multiset (by
+  finding identity, as the gate compares findings everywhere). A
   typed finding, another message, a finding more or less, a pair of another
   target or a target with two pairs still refuses the plan. The rule adds no
   receipt field and no waiver operation: the module's waiver outcome still

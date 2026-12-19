@@ -1712,18 +1712,26 @@ def require_no_new_finding(
             ) from exc
         explained = [(record, explanation(path, record)) for record in removed]
         unexplained = [record for record, reason in explained if reason is None]
-        if (
-            (gained or unexplained)
-            and path not in primaries
-            and cascade_rekeyed_findings(
+        rekeyed = (
+            cascade_rekeyed_findings(
                 before, after, migration.receipt.get("cascade_rewrites") or ()
             )
-            is not None
-        ):
+            if (gained or unexplained) and path not in primaries
+            else None
+        )
+        if rekeyed is not None:
             # A stale pin of an importer that the cascade does not rewrite:
             # the same findings, keyed by the target module's new hash.
-            explained = [(record, CASCADE_REKEYED_REASON) for record in removed]
-            gained, unexplained = [], []
+            moved = {str(finding.get("message")) for finding in rekeyed}
+            explained = [
+                (
+                    record,
+                    CASCADE_REKEYED_REASON if record["message"] in moved else reason,
+                )
+                for record, reason in explained
+            ]
+            gained = []
+            unexplained = [record for record, reason in explained if reason is None]
         if gained or unexplained:
             changed = gained or unexplained
             raise RetiredSourceMetadataError(

@@ -322,3 +322,94 @@ def test_the_receipt_of_a_plan_without_a_stale_pin_is_unchanged():
     base = {PRIMARY: leaf, MIDDLE: _importer("us:statutes/26/example", leaf)}
     migration = build_migration(_plan(), base_tree=TREE, base_files=base)
     assert hashlib.sha256(migration.receipt_bytes).hexdigest() == RECEIPT_SHA256
+
+
+def _mismatch(atom: int, target: str, expected: str, rule: str = "result") -> dict:
+    return _untyped(
+        f"Proof import hash mismatch: `{rule}` proof atom {atom} imports "
+        f"`{target}` with `hash: {STALE_PIN}`, expected `{expected}`."
+    )
+
+
+def _hashes(base, after, path):
+    return (
+        "sha256:" + hashlib.sha256(base[path]).hexdigest(),
+        "sha256:" + hashlib.sha256(after[path]).hexdigest(),
+    )
+
+
+@pytest.mark.parametrize("second", ["no pair", "two pairs", "not the replacement"])
+def test_a_second_stale_pin_must_move_along_its_own_pair(stale, second):
+    """One valid re-key does not carry a second stale pin in the same file."""
+
+    migration, base, after, _, _ = stale
+    leaf_base, leaf_after = _hashes(base, after, PRIMARY)
+    middle_base, middle_after = _hashes(base, after, MIDDLE)
+    rewrites = list(migration.receipt["cascade_rewrites"])
+    elsewhere = "sha256:" + "5" * 64
+    if second == "no pair":
+        target, old, new = (
+            "us:statutes/26/other#amount",
+            elsewhere,
+            "sha256:" + "6" * 64,
+        )
+    elif second == "two pairs":
+        target, old, new = (
+            "us:statutes/26/other#amount",
+            elsewhere,
+            "sha256:" + "6" * 64,
+        )
+        rewrites += [
+            {"target_path": OTHER, "base_target_hash": old, "replacement_hash": new},
+            {
+                "target_path": OTHER,
+                "base_target_hash": old,
+                "replacement_hash": leaf_after,
+            },
+        ]
+    else:
+        target, old, new = "us:statutes/26/importer#result", middle_base, elsewhere
+        assert middle_base != middle_after
+    before = [
+        _mismatch(0, "us:statutes/26/example#amount", leaf_base),
+        _mismatch(1, target, old),
+    ]
+    after_findings = [
+        _mismatch(0, "us:statutes/26/example#amount", leaf_after),
+        _mismatch(1, target, new),
+    ]
+    assert cascade_rekeyed_findings(before, after_findings, rewrites) is None
+    # The first pin alone is accepted.
+    assert cascade_rekeyed_findings(before[:1], after_findings[:1], rewrites) == [
+        before[0]
+    ]
+
+
+def test_the_base_expected_hash_must_be_the_pair_base(stale):
+    migration, base, after, _, _ = stale
+    _, leaf_after = _hashes(base, after, PRIMARY)
+    before = [_mismatch(0, "us:statutes/26/example#amount", "sha256:" + "4" * 64)]
+    after_findings = [_mismatch(0, "us:statutes/26/example#amount", leaf_after)]
+    assert (
+        cascade_rekeyed_findings(
+            before, after_findings, migration.receipt["cascade_rewrites"]
+        )
+        is None
+    )
+    with pytest.raises(RetiredSourceMetadataError, match="1 gained, 1 gone"):
+        _gate(migration, {(STALE, "before"): before, (STALE, "after"): after_findings})
+
+
+@pytest.mark.parametrize("wrap", ["Note: {}", "{} See the importer."])
+def test_a_message_that_only_contains_the_hash_finding_is_refused(stale, wrap):
+    migration, _, _, before_findings, after_findings = stale
+    before = [_untyped(wrap.format(before_findings[0]["message"]))]
+    after_findings = [_untyped(wrap.format(after_findings[0]["message"]))]
+    assert (
+        cascade_rekeyed_findings(
+            before, after_findings, migration.receipt["cascade_rewrites"]
+        )
+        is None
+    )
+    with pytest.raises(RetiredSourceMetadataError, match="1 gained, 1 gone"):
+        _gate(migration, {(STALE, "before"): before, (STALE, "after"): after_findings})
