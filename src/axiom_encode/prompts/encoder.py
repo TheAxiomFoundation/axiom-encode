@@ -577,9 +577,11 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   not, and household cases at N and across N, in the same period, whose member
   lists differ only in who meets the rule and whose other inputs are identical;
   give every member every input that the Person rule reads, and do not let the
-  Person rule compare with N. For a negated count condition ("has not paid rent
-  for more than one consecutive month") and for other count wordings ("two or
-  more", "fewer than three"), encode the whole source-stated condition as a
+  Person rule compare with N. Make that comparison the whole formula or one
+  part of a top-level `and`, and build the Person rule from comparisons of
+  declared Person inputs only. For a negated count condition ("has not paid
+  rent for more than one consecutive month") and for other count wordings ("two
+  or more", "fewer than three"), encode the whole source-stated condition as a
   fact predicate or derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule
   names; the file path is already the legal ID. Keep names concise and

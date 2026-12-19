@@ -63,6 +63,7 @@ GUIDANCE_PHRASES = (
     "household cases at N and across N, in the same period, whose member lists "
     "differ only in who meets the rule and whose other inputs are identical",
     "do not let the Person rule compare with N",
+    "Make that comparison the whole formula or one part of a top-level `and`",
 )
 
 
@@ -387,6 +388,11 @@ module:
   source_verification:
     corpus_citation_path: {CITATION}
   summary: synthetic
+inputs:
+  - name: person_age
+    entity: Person
+    dtype: Integer
+    period: Month
 rules:
   - name: member_of_household
     kind: data_relation
