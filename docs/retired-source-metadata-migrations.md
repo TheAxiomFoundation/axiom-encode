@@ -152,7 +152,22 @@ V1 receipts are replayed under v1 semantics and remain byte-identical.
   value missing" finding on a module whose
   `values` are removed. Any other finding that goes is a validator result that
   the one primary changed (a check that its text now satisfies or exempts)
-  and needs the same reviewed decision as a gained one. The command prints
+  and needs the same reviewed decision as a gained one. One case on an
+  importer that is not a migrated module (`cascade-rekeyed-stale-pin`, owner
+  decision of 2026-12-18): a pin that is already stale on the base keeps its
+  bytes, because the cascade rewrites only current pins, so its "Proof import
+  hash mismatch" finding names the target module's new hash as the expected
+  value. The gained and the gone findings are accepted as one finding only
+  when the declared hash is unchanged, the expected hash moves exactly along
+  the one cascade pair (base hash to replacement hash) that the receipt
+  records for the same target module, and, with the expected hash masked,
+  the module's base and migrated finding sets are the same multiset (by
+  finding identity, as the gate compares findings everywhere). A
+  typed finding, another message, a finding more or less, a pair of another
+  target or a target with two pairs still refuses the plan. The rule adds no
+  receipt field and no waiver operation: the module's waiver outcome still
+  changes, so its ledger entry needs a `consume` of an approved pending
+  record. The command prints
   each accepted one with its explanation in `validator_finding_changes`. The
   field is `null` for a dry run and for a plan before v3, which are not
   compared. The static checks of the companion cases (exception coverage,
