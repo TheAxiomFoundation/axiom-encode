@@ -1,3 +1,10 @@
+## 0.2.2468
+
+- Add programs assemble --check: the fail-closed regeneration check (#2686)
+- Program checklist: read-only scorecard with reachable vs provision-backed rules (stacked on #2667) (#2668)
+- Read the preflight and review-record admission with the job token; the rest stays anonymous (#2675)
+- Read a two-step method, a labeled income table caption and a trailing rounding direction structurally (#2676)
+
 ## 0.2.2467
 
 - Witness count_where count boundaries from member-set cases (#2671)
