@@ -1,0 +1,1 @@
+Added a design document for grouped promotion runs on the owner lane (`docs/grouped-promotion-runs.md`): the candidate pull request of a group, its review records, the dispatch, the train stages and the hosted canary. No code changes.
