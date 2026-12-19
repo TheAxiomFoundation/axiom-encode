@@ -23,7 +23,7 @@ SOURCE = (
     "section.\n\n(2) A household may appeal.\n"
 )
 RULE = "another paragraph of the unit's own section"
-HINT = "A paragraph of the unit's own section is never a dependency to defer on"
+HINT = "This `reason` defers on another paragraph of the unit's own CFR section"
 
 
 def _normalized(text: str) -> str:
@@ -60,22 +60,27 @@ def test_prompt_version_names_the_change():
 def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
     normalized = _normalized(_prompt(tmp_path, complete=True))
     assert normalized.count(RULE) == 1
-    assert (
-        "In this U.S. regulation unit, another paragraph of the unit's own section "
-        "(`paragraph (e)(1) of this section`, or a `§`/CFR citation with the "
-        "unit's own title, part and section) is not a dependency to defer on."
-    ) in normalized
-    assert (
-        "Never defer the whole unit because it refers to such a paragraph."
-        in normalized
-    )
-    # The existing exception and deferred-context rules keep their force.
-    assert (
-        "The rules for `except`, `unless`, `subject to` and sibling exceptions, "
-        "and for cited context that is deferred or has no usable export, still "
-        "apply; so does a repeal or runtime-gap deferral whose `reason` cites the "
-        "branch itself." in normalized
-    )
+    for sentence in (
+        "In this U.S. regulation paragraph unit, another paragraph of the unit's "
+        "own section (`paragraph (e)(1) of this section`, or a `§`/CFR citation "
+        "with the unit's own title, part and section) is not a dependency to "
+        "defer on: the completeness validator never accepts it as one.",
+        "import that paragraph's export when the context lists one; otherwise "
+        "declare that amount or determination as a local `input:` whose name "
+        "keeps the paragraph pointer (for example `allotment_under_paragraph_e_1`), "
+        "and encode the branch.",
+        "For such a paragraph this replaces the cross-reference rules above that "
+        "say to defer the affected output or the module, or not to model the value "
+        "as a local input.",
+        "Never defer the whole unit because it refers to such a paragraph.",
+        "For example, a 7 CFR 273.10(a) unit that says `as calculated in paragraph "
+        "(e)(1) of this section` imports the 273.10(e)(1) export or declares that "
+        "amount as an input.",
+        "The rules for `except`, `unless`, `subject to` and sibling exceptions "
+        "still apply, and so does a repeal or runtime-gap deferral whose `reason` "
+        "cites the branch itself.",
+    ):
+        assert sentence in normalized, sentence
     assert (
         normalized.index("Complete-source-unit mode is enabled")
         < normalized.index(RULE)
@@ -89,6 +94,7 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         "us/statute/7/2014/e",
         "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20",
         "us-tn/regulation/1240/1/1/a",
+        "us/regulation/7/999/10",
     ],
 )
 def test_other_units_get_no_rule_and_an_unchanged_prompt(tmp_path, unit, monkeypatch):
@@ -125,6 +131,9 @@ def test_default_prompt_has_no_rule(tmp_path):
         "Cannot be computed until us/regulation/7/999/10/e/1 is encoded.",
         "Cannot be computed until Paragraph (E)(1) of This Section is encoded.",
         "The amount depends on 7 CFR 999.10(e) through (g).",
+        "CANNOT BE COMPUTED UNTIL 7 CFR 999.10(E)(1) IS ENCODED.",
+        "Cannot be computed until paragraphs (a)(1) and (e)(1) of this section "
+        "are encoded.",
     ],
 )
 def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
@@ -132,6 +141,10 @@ def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
         corpus_citation_path=UNIT, path=("1",), reason=reason, own_section_hint=True
     )
     assert HINT in shape
+    plain = sc._imprecise_deferral_retry_shape(
+        corpus_citation_path=UNIT, path=("1",), reason=reason
+    )
+    assert shape == plain + sc._OWN_SECTION_DEPENDENCY_HINT
     # Only the reason-imprecise caller asks for it.
     assert HINT not in sc._imprecise_deferral_retry_shape(
         corpus_citation_path=UNIT, path=("1",), reason=reason
@@ -194,6 +207,28 @@ def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
             "the unit's own branch in a dependency frame",
             UNIT,
             "Cannot be computed until us/regulation/7/999/10/a/1 is encoded.",
+        ),
+        (
+            "the unit's own branch in the this-section form",
+            UNIT,
+            "Cannot be computed until paragraph (a)(1) of this section is encoded.",
+        ),
+        (
+            "a runtime gap of the unit's own branch in the this-section form",
+            UNIT,
+            "Paragraph (a)(2) of this section depends on a State agency notice "
+            "workflow that the runtime lacks.",
+        ),
+        (
+            "an own-section paragraph outside the dependency frame",
+            UNIT,
+            "Cannot be computed until 7 CFR 999.9(d) is encoded. See paragraph (e) "
+            "of this section.",
+        ),
+        (
+            "a section unit, which holds its paragraphs",
+            "us/regulation/7/999/10",
+            "Cannot be computed until paragraph (e)(1) of this section is encoded.",
         ),
         (
             "an own-section paragraph without a dependency frame",

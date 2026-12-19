@@ -9430,33 +9430,46 @@ class _CitedCfrSectionGroup:
         return f"{self.title} CFR {self.part}.{self.section}"
 
 
-# Rendered only for a federal CFR unit, inside the complete-source deferral
-# rules. In the CFR-deferral A/B, 60 of 156 refused deferral entries named a
-# paragraph of the unit's own section, which no reason can pass.
+# Rendered only for a federal CFR paragraph unit, inside the complete-source
+# deferral rules. In the CFR-deferral A/B of 2026-12-19, 60 of 156 refused
+# deferral entries named a paragraph of the unit's own section, which the
+# validator never accepts as a dependency. A section unit holds its
+# paragraphs itself and gets no rule.
 _CFR_OWN_SECTION_DEFERRAL_RULE = """\
-  In this U.S. regulation unit, another paragraph of the unit's own section
-  (`paragraph (e)(1) of this section`, or a `§`/CFR citation with the unit's
-  own title, part and section) is not a dependency to defer on. When a branch
-  uses an amount or determination from such a paragraph, import that
-  paragraph's export when the context lists one; otherwise declare that
-  amount or determination as a local `input:` named from the branch's own
-  words, and encode the branch. Never defer the whole unit because it refers
-  to such a paragraph. For example, a 7 CFR 273.10 unit that says `as
-  calculated in paragraph (e)(1) of this section` imports the 273.10(e)(1)
-  export or declares that amount as an input. The rules for `except`,
-  `unless`, `subject to` and sibling exceptions, and for cited context that is
-  deferred or has no usable export, still apply; so does a repeal or
-  runtime-gap deferral whose `reason` cites the branch itself.
+  In this U.S. regulation paragraph unit, another paragraph of the unit's own
+  section (`paragraph (e)(1) of this section`, or a `§`/CFR citation with the
+  unit's own title, part and section) is not a dependency to defer on: the
+  completeness validator never accepts it as one. When a branch uses an amount
+  or determination from such a paragraph, import that paragraph's export when
+  the context lists one; otherwise declare that amount or determination as a
+  local `input:` whose name keeps the paragraph pointer (for example
+  `allotment_under_paragraph_e_1`), and encode the branch. For such a
+  paragraph this replaces the cross-reference rules above that say to defer
+  the affected output or the module, or not to model the value as a local
+  input. Never defer the whole unit because it refers to such a paragraph. For
+  example, a 7 CFR 273.10(a) unit that says `as calculated in paragraph (e)(1)
+  of this section` imports the 273.10(e)(1) export or declares that amount as
+  an input. The rules for `except`, `unless`, `subject to` and sibling
+  exceptions still apply, and so does a repeal or runtime-gap deferral whose
+  `reason` cites the branch itself.
 """
 
 
 def _cfr_own_section_deferral_rule(corpus_citation_path: str | None) -> str:
-    """Return the own-section deferral rule for a federal CFR unit, else ``""``."""
+    """Return the own-section deferral rule for a CFR paragraph unit, else ``""``."""
 
     if (
         not corpus_citation_path
         or _us_cfr_unit_section_key(corpus_citation_path) is None
     ):
+        return ""
+    try:
+        citation_path = _corpus_resolver.normalize_corpus_identifier(
+            corpus_citation_path
+        )
+    except (_corpus_resolver.CorpusResolutionError, ValueError):
+        return ""
+    if len(citation_path.split("/")) <= 5:
         return ""
     return _CFR_OWN_SECTION_DEFERRAL_RULE
 

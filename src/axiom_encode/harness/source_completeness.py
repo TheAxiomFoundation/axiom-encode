@@ -2623,48 +2623,72 @@ for those <source-stated modifiers> rates is supplied in the available context`;
 not repeat the dependency in that missing object or append a relative clause."""
 
 
-# A refused CFR reason that defers on another paragraph of the unit's own
-# section: `paragraph (h) of this section`, or a closed-grammar CFR citation of
-# the unit's title, part and section, in a dependency frame (`until ... is
-# encoded`, `depends on`). A citation of the unit's own paragraph or of one of
-# its branches is the branch citation that a repeal or runtime-gap reason
-# needs, not a dependency.
+# A refused reason of a CFR paragraph unit that defers on another paragraph of
+# the unit's own section: `paragraph (h) of this section`, or a closed-grammar
+# CFR citation of the unit's title, part and section, inside a dependency frame
+# (`until ... is encoded`, or `depends on` to the end of its sentence). A
+# reference to the unit's own paragraph or to one of its branches, in any of
+# these forms, is the branch citation that a repeal or runtime-gap reason
+# needs, not a dependency. A section unit holds its paragraphs itself.
 _OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
     r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
     r"(?:\s*(?:,|,?\s*and|,?\s*or|through)\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
     r"\s+of\s+this\s+section\b",
     flags=re.IGNORECASE,
 )
+_PARAGRAPH_CHAIN = re.compile(r"(?:\(\s*[A-Za-z0-9]+\s*\))+")
 _DEPENDENCY_FRAME = re.compile(
-    r"\buntil\b(?:[^.;]|(?<=\d)\.(?=\d))*\b(?:is|are)\s+encoded\b"
-    r"|\bdepends?\s+on\b",
+    r"\buntil\b(?:[^.;]|(?<=\d)\.(?=\d))*?\b(?:is|are)\s+encoded\b"
+    r"|\bdepends?\s+on\b(?:[^.;]|(?<=\d)\.(?=\d))*",
     flags=re.IGNORECASE,
 )
 _OWN_SECTION_DEPENDENCY_HINT = (
     "\nThis `reason` defers on another paragraph of the unit's own CFR "
-    "section. A paragraph of the unit's own section is never a dependency to "
-    "defer on: when the branch uses an amount or determination from it, import "
-    "its export when the context lists one, otherwise declare that amount or "
-    "determination as a local input named from this branch's own words, and "
-    "encode the branch."
+    "section, which is not a dependency to defer on. When the branch uses an "
+    "amount or determination from that paragraph, import its export when the "
+    "context lists one; otherwise declare that amount or determination as a "
+    "local input whose name keeps the paragraph pointer (for example "
+    "`..._under_paragraph_e_1`), and encode the branch. An `except`, `unless` "
+    "or `subject to` reference to that paragraph keeps the exception rules."
 )
 
 
 def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) -> bool:
-    """Whether a CFR unit's ``reason`` defers on another paragraph of its section."""
+    """Whether a CFR paragraph unit's ``reason`` defers on another own paragraph."""
 
     cfr_unit = _cfr_unit_identity(corpus_citation_path)
-    if cfr_unit is None or not reason or not _DEPENDENCY_FRAME.search(reason):
+    if cfr_unit is None or not reason:
         return False
-    if _OWN_SECTION_PARAGRAPH_REFERENCE.search(reason):
-        return True
     unit_fragments = tuple(
         part.lower() for part in corpus_citation_path.strip("/").split("/")[5:]
     )
+    if not unit_fragments:
+        return False
+
+    def outside_unit(fragments: tuple[str, ...]) -> bool:
+        return bool(fragments) and fragments[: len(unit_fragments)] != unit_fragments
+
+    frames = [match.span() for match in _DEPENDENCY_FRAME.finditer(reason)]
+
+    def in_frame(start: int, end: int) -> bool:
+        return any(low <= start and end <= high for low, high in frames)
+
+    for match in _OWN_SECTION_PARAGRAPH_REFERENCE.finditer(reason):
+        if not in_frame(*match.span()):
+            continue
+        chains = [
+            tuple(
+                label.lower()
+                for label in re.findall(r"\(\s*([A-Za-z0-9]+)\s*\)", chain.group(0))
+            )
+            for chain in _PARAGRAPH_CHAIN.finditer(match.group(0))
+        ]
+        if any(outside_unit(chain) for chain in chains):
+            return True
     return any(
         citation.identity == cfr_unit
-        and citation.fragments
-        and citation.fragments[: len(unit_fragments)] != unit_fragments
+        and outside_unit(citation.fragments)
+        and in_frame(*citation.match.span())
         for citation in _cfr_dependency_citations(reason, unit_title=cfr_unit[0])
     )
 
