@@ -1,3 +1,11 @@
+## 0.2.2473
+
+- Add the EncodeBench reference set: frozen units, eval-only runner, ledger row per runtime (#2687)
+
+## 0.2.2472
+
+- Add programs slots: federal slots as an encoder input and a validator rule (#2674)
+
 ## 0.2.2471
 
 - Let a waived importer consume its exact owner-approved pending record (#2694)
