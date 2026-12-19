@@ -757,7 +757,9 @@ def test_two_producers_of_one_slot_fail_even_when_signed_and_regenerated(
     _twin(root)
     _sign(root)
     _commit_generated(root, slots)
-    failure = _only(_check(root, slots), "more than one producer")
+    failures = _check(root, slots)
+    assert len(failures) == 1, failures
+    failure = _only(failures, "more than one producer")
     assert "state_allowance" in failure
     assert "us-xx:policies/agency/manual/allowance-twin" in failure
 
