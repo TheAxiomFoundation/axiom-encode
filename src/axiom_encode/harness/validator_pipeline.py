@@ -33768,6 +33768,17 @@ def _normalize_rule_name_suffix_token(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
 
 
+def find_program_slot_fill_issues(
+    content: str, rules_file: Path, policy_repo_path: Path | None
+) -> list[ValidationIssue]:
+    """A state rule that takes a federal slot's name uses its entity and period."""
+    from axiom_encode.program_slots import (
+        find_program_slot_fill_issues as _find_program_slot_fill_issues,
+    )
+
+    return _find_program_slot_fill_issues(content, rules_file, policy_repo_path)
+
+
 def find_sibling_rule_name_collision_issues(
     content: str, rules_file: Path
 ) -> list[str]:
@@ -42390,6 +42401,11 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_sibling_rule_name_collision_issues(content, rules_file))
+        issues.extend(
+            find_program_slot_fill_issues(
+                content, rules_file, policy_repo_path=self.policy_repo_path
+            )
+        )
         issues.extend(find_synthetic_source_authorized_input_issues(content))
         issues.extend(
             find_child_fragment_reencoding_issues(

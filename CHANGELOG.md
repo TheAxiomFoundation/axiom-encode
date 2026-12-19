@@ -1,3 +1,31 @@
+## 0.2.2471
+
+- Let a waived importer consume its exact owner-approved pending record (#2694)
+
+## 0.2.2470
+
+- Bridge an asserted judgment as a boolean in the dependency environment (#2388)
+- Name the CPython build behind each startup-marker finding (#2381)
+
+## 0.2.2469
+
+- Ask for a Count input, not a fact predicate, for a positive count threshold (#2669)
+
+## 0.2.2468
+
+- Add programs assemble --check: the fail-closed regeneration check (#2686)
+- Program checklist: read-only scorecard with reachable vs provision-backed rules (stacked on #2667) (#2668)
+- Read the preflight and review-record admission with the job token; the rest stays anonymous (#2675)
+- Read a two-step method, a labeled income table caption and a trailing rounding direction structurally (#2676)
+
+## 0.2.2467
+
+- Witness count_where count boundaries from member-set cases (#2671)
+
+## 0.2.2466
+
+- Add read-only programs assemble: program file from a slot map, with an unread-module report (#2672)
+
 ## 0.2.2465
 
 - Accept a stale proof pin that the cascade only re-keyed in the migration finding gate (#2679)

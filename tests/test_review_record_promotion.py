@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ from axiom_encode import candidate_review_record as crr
 from axiom_encode import cli
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode.cli import main
+from tests.environment_assertions import unset_variable
 from tests.test_candidate_review_record import CLEAN, FAIL, PASS, make_record
 from tests.test_generalist_review_promotion import RULE_PATH, _Promotion
 from tests.test_multi_unit_promotion_cli import (
@@ -829,3 +831,32 @@ def test_the_dispatch_record_states_the_switch():
         )
         is None
     )
+
+
+class _TokenPull(Pull):
+    """A pull that also keeps how each read was asked for."""
+
+    def __init__(self, body, head):
+        super().__init__(body, head)
+        self.tokens: list[object] = []
+
+    def __call__(self, path, token="<none>"):
+        self.tokens.append(token)
+        return super().__call__(path)
+
+
+@pytest.mark.parametrize("token", ["", "ghs_" + "T" * 36], ids=["none", "job"])
+def test_the_reader_sends_the_step_token_only_when_the_step_sets_it(
+    tmp_path, monkeypatch, token
+):
+    promotion = _Promotion(tmp_path / "p")
+    body = crr.render_block(unit_record(tmp_path, promotion))
+    pull = _TokenPull(body, promotion.ref)
+    if token:
+        monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", token)
+    elif "AXIOM_ADMISSION_READ_TOKEN" in os.environ:
+        unset_variable(monkeypatch, "AXIOM_ADMISSION_READ_TOKEN")
+    status, _summary = run_reader_main(tmp_path, monkeypatch, promotion, pull)
+    assert status == 0
+    # Without the variable the read is exactly the anonymous read of before.
+    assert pull.tokens == [token or "<none>"]

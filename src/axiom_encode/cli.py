@@ -2287,10 +2287,12 @@ def main():
     from .ci_parity import register_ci_parser
     from .harness.admission_cli import register_admission_score_parser
     from .new_jurisdiction import register_new_jurisdiction_parser
+    from .program_checklist.cli import register_program_checklist_parser
 
     register_ci_parser(subparsers)
     register_admission_score_parser(subparsers)
     register_new_jurisdiction_parser(subparsers)
+    register_program_checklist_parser(subparsers)
 
     # validate command
     validate_parser = subparsers.add_parser(
@@ -4964,6 +4966,11 @@ def main():
         from .new_jurisdiction import run_new_jurisdiction
 
         sys.exit(run_new_jurisdiction(args))
+
+    if args.command == "program-checklist":
+        from .program_checklist.cli import cmd_program_checklist
+
+        sys.exit(cmd_program_checklist(args))
 
     if args.command in _judge_cli.COMMANDS:
         sys.exit(_judge_cli.dispatch(args))
@@ -27838,8 +27845,10 @@ def _retired_source_metadata_waiver_measurement_issues(
     change and that reaches a changed file through its imports, whether the
     plan names it or not. The set is read from the base tree and the base
     ledger. An importer whose findings change text, or that gains a finding,
-    cannot have a ``retire`` or ``reduce`` operation, so its observed failure
-    differs from the computed ledger and the whole plan is refused.
+    cannot have a ``retire`` or ``reduce`` operation. Unless the owner staged
+    exactly that outcome as a pending record that the plan consumes, its
+    observed failure differs from the computed ledger and the whole plan is
+    refused.
 
     A ``reduce`` is a subset proof of measured findings, so the measurement
     of a path with a ``reduce`` must report its crashed validators, and a
@@ -27888,10 +27897,16 @@ def _retired_source_metadata_waiver_measurement_issues(
         report_crashed_validators=True,
     )
     transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    # A ``reduce`` and an importer ``consume`` both bind measured findings and
+    # a ``removed_findings`` claim, so a crashed validator refuses either.
     reduced = {
         operation.path
         for operation in (transition.operations if transition is not None else ())
         if operation.operation == _waiver_migration.OPERATION_REDUCE
+        or (
+            operation.operation == _waiver_migration.OPERATION_CONSUME
+            and operation.path in transition.importers
+        )
     }
     issues: list[str] = []
     by_path = {str(result["path"]): result for result in results}
@@ -27922,14 +27937,15 @@ def _retired_source_metadata_waiver_measurement_issues(
             if not isinstance(crashed, list):
                 refuse(
                     f"{path}{subject}: the measurement does not report crashed "
-                    "validators, so a reduce cannot be proven"
+                    "validators, so a reduce or an importer consume cannot be "
+                    "proven"
                 )
             elif crashed:
                 refuse(
                     f"{path}{subject}: validator(s) "
                     f"{', '.join(f'`{name}`' for name in crashed)} crashed after "
                     "the migration; a crashed validator is not a measured "
-                    "subset, so the reduce is refused"
+                    "subset, so the reduce or importer consume is refused"
                 )
         entry = waivers.entries.get(path)
         active = entry.active if entry is not None else None
