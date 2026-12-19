@@ -1929,9 +1929,16 @@ def test_a_head_ledger_that_keeps_the_consumed_pending_record_is_refused(
     assert block in computed
     ledger.write_text(computed.replace(block, block + record("pending", HIDDEN_FP), 1))
     found = guard(checkout, changed(report))
-    assert any(LEDGER in str(issue) for issue in found), found
+    assert any(
+        f"prior owner verification context differs from base: {LEDGER}" in str(issue)
+        for issue in found
+    ), found
     issues = audit(checkout, tmp_path, changed(report))
-    assert any("ledger" in str(issue) for issue in issues or []), issues
+    assert any(
+        f"{LEDGER} differs from the ledger that the receipt's operations compute"
+        in str(issue)
+        for issue in issues or []
+    ), issues
 
 
 def test_an_importer_without_a_pending_record_that_gains_a_finding_still_refuses(
