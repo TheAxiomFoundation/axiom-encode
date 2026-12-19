@@ -493,7 +493,9 @@ when the body of the candidate pull request holds, for every unit, one review
 record (`axiom-encode/candidate-review-record/v1`) with the status `passed`
 whose citation, module path and SHA-256 of the module and of the companion
 equal the bytes that the command signs. The workflow reads the body once, in a
-step without a token, and gives the supervised command the document it wrote.
+step that holds only the job's read-only workflow token (before provisioning;
+`docs/reviewed-pr-promotion.md`, "Which reads send a credential"), and gives
+the supervised command the document it wrote.
 The record comes from `axiom-encode review-record create` on the machine that
 encoded the candidate. It is not signed: the gate proves that a hash-bound
 review record was published for exactly the signed bytes, not that a model

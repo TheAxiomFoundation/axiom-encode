@@ -1,3 +1,11 @@
+## 0.2.2467
+
+- Witness count_where count boundaries from member-set cases (#2671)
+
+## 0.2.2466
+
+- Add read-only programs assemble: program file from a slot map, with an unread-module report (#2672)
+
 ## 0.2.2465
 
 - Accept a stale proof pin that the cascade only re-keyed in the migration finding gate (#2679)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import re
@@ -642,3 +643,26 @@ def test_replay_keeps_commit_order_when_a_committer_time_goes_back(tmp_path):
     _git(repo, "commit", "-qam", "remove", when=T0)  # earlier than its parent
     events = replay_done_events(repo, "main")
     assert [(e.delta, e.at) for e in events] == [(1, T0 + WEEK), (-1, T0 + WEEK)]
+
+
+def test_read_attempts_drops_runner_note_records(tmp_path):
+    from axiom_encode.delivery.attempts import ATTEMPT_SCHEMA, read_attempts
+
+    rows = [
+        {
+            "schema": ATTEMPT_SCHEMA,
+            "citation": "us/a",
+            "outcome": "already_cited_on_main",
+        },
+        {
+            "schema": ATTEMPT_SCHEMA,
+            "citation": "us/a",
+            "outcome": "review_retry_not_run",
+        },
+        {"schema": ATTEMPT_SCHEMA, "citation": "us/a", "outcome": "refused"},
+        {"schema": ATTEMPT_SCHEMA, "citation": "us/a", "outcome": "rate_limited"},
+    ]
+    path = tmp_path / "results.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    facts = list(read_attempts([path]))
+    assert [f["outcome"] for f in facts] == ["refused"]
