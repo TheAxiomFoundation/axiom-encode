@@ -1005,6 +1005,18 @@ def _duplicate_names(
     ]
 
 
+def _defined_names(
+    targets: Iterable[str], modules: Mapping[str, Module]
+) -> dict[str, set[str]]:
+    owners: dict[str, set[str]] = {}
+    for target in targets:
+        module = modules.get(target)
+        for rule in module.rules if module else ():
+            if rule.kind not in _RELATION_KINDS:
+                owners.setdefault(rule.name, set()).add(target)
+    return owners
+
+
 def _decide_fills(
     slot_map: SlotMap,
     modules: Mapping[str, Module],
@@ -1012,14 +1024,22 @@ def _decide_fills(
     accepted: Mapping[str, Sequence[Rule]],
     static: Mapping[str, Refusal],
 ) -> tuple[dict[str, list[Rule]], dict[str, Refusal]]:
-    """Judge every fill against one walk. Return the accepted and the refused."""
+    """Judge every fill against one walk, in slot-map order.
 
-    owners: dict[str, set[str]] = {}
-    for target in result.scoped:
-        module = modules.get(target)
-        for rule in module.rules if module else ():
-            if rule.kind not in _RELATION_KINDS:
-                owners.setdefault(rule.name, set()).add(target)
+    The program without fills is the walk's scope minus what only the accepted
+    fills bring. Fills are then added one by one in slot-map order: a fill
+    whose source closure defines a name that the program, or an earlier fill,
+    already defines is refused, and the reason names the earlier owner. Two
+    fills that exclude each other therefore keep the first, as if the second
+    were absent.
+    """
+
+    roots = set(_import_closure(slot_map.roots, modules))
+    brought: set[str] = set()
+    for slot, sources in accepted.items():
+        brought |= set(_import_closure([r.module for r in sources], modules))
+    owners = _defined_names(sorted(set(result.scoped) - (brought - roots)), modules)
+    generated_by: dict[str, str] = {}
     decided: dict[str, list[Rule]] = {}
     refused: dict[str, Refusal] = dict(static)
     for fill in slot_map.fills:
@@ -1030,41 +1050,47 @@ def _decide_fills(
             continue
         defined = sorted(owners.get(fill.slot, set()))
         sources, refusal = check_fill(fill, modules, readers, defined)
+        closure: set[str] = set()
         if refusal is None:
-            # The source modules bring their import closure into the program;
-            # a name that closure shares with another module is a conflict.
             closure = set(_import_closure([r.module for r in sources], modules))
+            missing = sorted(target for target in closure if target not in modules)
             clash = sorted(
-                rule.name
-                for target in closure
-                for rule in modules[target].rules
-                if rule.kind not in _RELATION_KINDS
-                and (owners.get(rule.name, set()) - closure)
+                {
+                    f"{rule.name} ({', '.join(sorted(owners[rule.name] - closure))})"
+                    for target in sorted(closure - set(missing))
+                    for rule in modules[target].rules
+                    if rule.kind not in _RELATION_KINDS
+                    and owners.get(rule.name, set()) - closure
+                }
+                | {
+                    f"{rule.name} (fill {generated_by[rule.name]})"
+                    for target in sorted(closure - set(missing))
+                    for rule in modules[target].rules
+                    if rule.name in generated_by
+                }
             )
-            others = {
-                other.slot
-                for other in slot_map.fills
-                if other.slot in accepted
-                and other.slot != fill.slot
-                and other.op != "select"
-            }
-            clash += sorted(
-                rule.name
-                for target in closure
-                for rule in modules[target].rules
-                if rule.name in others
-            )
-            if clash:
+            if missing:
+                refusal = Refusal(
+                    fill.slot,
+                    fill.op,
+                    "the source modules import targets outside the pool, whose names "
+                    "cannot be checked: " + ", ".join(missing),
+                )
+            elif clash:
                 refusal = Refusal(
                     fill.slot,
                     fill.op,
                     "the source modules define names that the program already "
-                    "defines: " + ", ".join(sorted(set(clash))),
+                    "defines: " + ", ".join(clash),
                 )
         if refusal is not None:
             refused[fill.slot] = refusal
-        else:
-            decided[fill.slot] = sources
+            continue
+        decided[fill.slot] = sources
+        for name, targets in _defined_names(sorted(closure), modules).items():
+            owners.setdefault(name, set()).update(targets)
+        if fill.op != "select":
+            generated_by[fill.slot] = fill.slot
     return decided, refused
 
 
@@ -1073,17 +1099,14 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
         if root not in modules:
             raise AssembleError(f"root {root} is not a landed module under the pool")
 
-    # Fixpoint. Start from the roots only: a fill's source module enters the
-    # scope only after the fill is accepted. Each pass checks every fill whose
-    # slot an output reads, against the readers of that pass; a fill accepted
-    # earlier is checked again, so a reader that a later fill brings onto the
-    # path cannot get round the entity and period checks. A refusal is final.
-    # Refusals that do not depend on readers are final; every other decision
+    # Fixed point. Start from the roots only: a fill's source module enters
+    # the scope only after the fill is accepted. Refusals that do not depend on readers are final; every other decision
     # is made again on each pass, from scratch, against the walk of the fills
     # accepted so far. The result is a fixed point: the output is the walk of
     # the accepted fills, and every other fill is judged against that walk, so
-    # a refused or unused fill changes nothing. A fill whose own acceptance
-    # removes or changes its readers (no fixed point) is refused.
+    # a refused or unused fill changes nothing. When the passes cycle, the
+    # last toggling fill in slot-map order is refused and the passes go on;
+    # each cycle refuses one fill, so the bound below is a safety net only.
     static: dict[str, Refusal] = {}
     for fill in slot_map.fills:
         if fill.op not in FILL_OPS:
@@ -1091,7 +1114,7 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
     accepted: dict[str, list[Rule]] = {}
     refused: dict[str, Refusal] = {}
     seen: list[frozenset[str]] = []
-    for _ in range(8 * len(slot_map.fills) + 8):
+    for _ in range(64 * (len(slot_map.fills) + 1) ** 2):
         final = _assembly_walk(slot_map, modules, accepted)
         decided, refused = _decide_fills(slot_map, modules, final, accepted, static)
         if set(decided) == set(accepted):
@@ -1100,15 +1123,15 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
         if state in seen:
             cycle = seen[seen.index(state) :]
             toggling = frozenset().union(*cycle) - frozenset.intersection(*cycle)
-            for fill in slot_map.fills:
-                if fill.slot in toggling:
-                    static[fill.slot] = Refusal(
-                        fill.slot,
-                        fill.op,
-                        "accepting this fill changes its own readers: no stable wiring",
-                    )
+            last = [fill for fill in slot_map.fills if fill.slot in toggling][-1]
+            static[last.slot] = Refusal(
+                last.slot,
+                last.op,
+                "accepting this fill changes its own readers or those of another "
+                "fill: no stable wiring",
+            )
             seen = []
-            accepted = {k: v for k, v in decided.items() if k not in toggling}
+            accepted = {}
             continue
         seen.append(state)
         accepted = decided
@@ -1211,6 +1234,13 @@ def assemble(slot_map: SlotMap, modules: Mapping[str, Module]) -> Assembly:
         "unfilled_slots": unfilled,
         "unread_landed_modules": unread,
         "reach": reach_summary(final, modules),
+        # Imports the program pulls in that are not indexed under the pool: the
+        # walk and the duplicate check cannot see their names.
+        "imports_outside_pool": sorted(
+            target
+            for target in _import_closure(scope_targets, modules)
+            if target not in modules
+        ),
     }
     return Assembly(spec=spec, text=text, report=report, refusals=refusals)
 

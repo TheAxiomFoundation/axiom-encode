@@ -173,6 +173,8 @@ def _twins(root: Path) -> None:
                 ),
                 untyped,
                 relation,
+                _rule("xx_rent_a", "Household", "Money", "rent_a", unit="USD"),
+                _rule("xx_rent_b", "Household", "Money", "rent_b", unit="USD"),
             ],
         ),
     )
@@ -376,6 +378,36 @@ def test_an_unread_landed_module_is_reported(repo: Path, tmp_path: Path) -> None
                 "stated_by": "us-xx/manual/agency/twins",
             },
             "not a derived rule",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "alias",
+                "from": [
+                    "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                    "us-xx:policies/agency/manual/twins#xx_other_test",
+                ],
+                "stated_by": "us-xx/manual/agency/eligibility",
+            },
+            "alias names exactly one source",
+        ),
+        (
+            {
+                "slot": "rent_paid",
+                "op": "sum",
+                "from": ["us-xx:policies/agency/manual/twins#xx_rent_a"],
+                "stated_by": "us-xx/manual/agency/twins",
+            },
+            "sum names two or more sources",
+        ),
+        (
+            {
+                "slot": "state_eligible",
+                "op": "select",
+                "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
+                "stated_by": "us-xx/manual/agency/eligibility",
+            },
+            "select names one source rule whose name is the slot name",
         ),
     ],
 )
@@ -846,7 +878,10 @@ def test_a_fill_whose_module_redefines_a_program_name_is_refused(
     )
 
     assert len(result.refusals) == 1
-    assert result.refusals[0].reason.endswith("already defines: k, n_name")
+    assert result.refusals[0].reason.endswith(
+        "already defines: k (us-xx:policies/agency/manual/root), "
+        "n_name (us-xx:policies/agency/manual/root)"
+    )
     assert result.report["scope"] == ["us-xx:policies/agency/manual/root"]
 
 
@@ -906,3 +941,102 @@ def test_comparison_shows_refusal_reasons_and_dropped_settings(
     assert comparison["removed_settings"] == ["auto_gate_outputs"]
     [node] = comparison["hand_written_transformations"]
     assert node["replaced_by"].startswith("unfilled: fill refused (operation 'any_of'")
+
+
+def test_a_sum_of_money_rules_is_accepted(repo: Path, tmp_path: Path) -> None:
+    _twins(repo)
+    fills = [
+        {
+            "slot": "rent_paid",
+            "op": "sum",
+            "from": [
+                "us-xx:policies/agency/manual/twins#xx_rent_a",
+                "us-xx:policies/agency/manual/twins#xx_rent_b",
+            ],
+            "stated_by": "us-xx/manual/agency/twins",
+        }
+    ]
+    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
+
+    assert result.refusals == []
+    [item] = result.spec["transformations"]
+    assert item["pattern"] == "sum_terms"
+    assert item["terms"] == ["xx_rent_a", "xx_rent_b"]
+    assert item["unit"] == "USD"
+
+
+def test_a_fill_that_removes_its_own_readers_is_refused(tmp_path: Path) -> None:
+    # Accepting the fill brings a Person reader of its own slot, which refuses
+    # it, which removes that reader again.
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r", [_money("out", "Household", "a_slot")], kind="composition"
+            ),
+            f"{STATE}/ma.yaml": _module(
+                "ma",
+                [
+                    _money("a_src", "Household", "p_helper"),
+                    _money("p_helper", "Person", "a_slot"),
+                ],
+            ),
+        },
+    )
+    result = _assemble(
+        root, _probe_slots(tmp_path / "s.yaml", [_fill("a_slot", "ma#a_src", "ma")])
+    )
+
+    assert len(result.refusals) == 1
+    assert "no stable wiring" in result.refusals[0].reason
+    assert result.report["scope"] == ["us-xx:policies/agency/manual/root"]
+
+
+def test_two_fills_that_exclude_each_other_keep_the_first(tmp_path: Path) -> None:
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r", [_money("out", "Household", "a_slot + b_slot")], kind="composition"
+            ),
+            f"{STATE}/ma.yaml": _module(
+                "ma", [_money("a_src", "Household", "h"), _money("h", "Household", "x")]
+            ),
+            f"{STATE}/mb.yaml": _module(
+                "mb", [_money("b_src", "Household", "h"), _money("h", "Household", "y")]
+            ),
+        },
+    )
+    first = _fill("a_slot", "ma#a_src", "ma")
+    second = _fill("b_slot", "mb#b_src", "mb")
+    both = _assemble(root, _probe_slots(tmp_path / "both.yaml", [first, second]))
+    alone = _assemble(root, _probe_slots(tmp_path / "alone.yaml", [first]))
+
+    assert [item.slot for item in both.refusals] == ["b_slot"]
+    assert "h (us-xx:policies/agency/manual/ma)" in both.refusals[0].reason
+    assert both.spec == alone.spec
+
+
+def test_a_fill_importing_outside_the_pool_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "rulespec-us"
+    _probe_tree(
+        root,
+        {
+            f"{STATE}/root.yaml": _module(
+                "r", [_money("out", "Household", "a_slot")], kind="composition"
+            ),
+            f"{STATE}/ma.yaml": _module(
+                "ma",
+                [_money("a_src", "Household", "x")],
+                imports=["us:statutes/26/1/a"],
+            ),
+        },
+    )
+    result = _assemble(
+        root, _probe_slots(tmp_path / "s.yaml", [_fill("a_slot", "ma#a_src", "ma")])
+    )
+
+    assert len(result.refusals) == 1
+    assert "us:statutes/26/1/a" in result.refusals[0].reason
