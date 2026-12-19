@@ -368,3 +368,33 @@ def test_only_the_preflight_and_the_reader_steps_hold_the_read_token():
     # The workflow token is read-only in the job that holds it.
     assert workflow["permissions"] == {"actions": "read", "contents": "read"}
     assert "permissions" not in workflow["jobs"]["encode"]
+
+
+def test_git_in_the_preflight_does_not_get_the_read_token(
+    script, monkeypatch, tmp_path
+):
+    """The step's token is for the admission reads only: the child git
+    process that checks the checkout runs without the variable."""
+    seen = []
+
+    @hides_environment
+    def check_output(*args, env, **kwargs):
+        seen.append("AXIOM_ADMISSION_READ_TOKEN" in env)
+        return "a" * 40
+
+    verifier = SimpleNamespace(
+        PromotionSelector=admission.PromotionSelector,
+        BatchPromotionSelector=admission.BatchPromotionSelector,
+        reads_after_preflight=admission.reads_after_preflight,
+        verify_reviewed_pr=hides_environment(lambda selector, **switch: None),
+    )
+    monkeypatch.setattr(
+        script,
+        "load",
+        lambda name: verifier if name == "reviewed_pr_admission" else helper,
+    )
+    monkeypatch.setattr(script.subprocess, "check_output", check_output)
+    monkeypatch.setenv("DISPATCH_JSON", json.dumps(dispatch()))
+    monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", TOKEN)
+    script.main()
+    assert seen == [False]
