@@ -706,8 +706,10 @@ from .toolchain import (
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
+from .validation_waiver_existence_trace import build_existence_trace
 from .validation_waiver_scope import (
     WaiverAuditScope,
+    git_tree_id,
     protected_base_tree_reader,
     select_validation_waiver_scope,
 )
@@ -2461,6 +2463,34 @@ def main():
             "after this many seconds and record it as inconclusive "
             f"(default {_WAIVER_SHADOW_DEADLINE_SECONDS:g}, at most "
             f"{_WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS:g})"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--write-existence-trace",
+        type=Path,
+        help=(
+            "Report only, with --scope full: audit each waiver in a fresh "
+            "process and write, per waiver, the repository paths its "
+            "validation opened, tested for existence and listed (needs "
+            "--verifier-commit). Nothing reads it unless --existence-trace "
+            "is given"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--existence-trace",
+        type=Path,
+        help=(
+            "Per-waiver existence trace of a full audit of the protected base "
+            "tree (--write-existence-trace). With --protected-base-tree and "
+            "--verifier-commit, the incremental selection selects a waiver "
+            "for an added path from what its validation looked for"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--verifier-commit",
+        help=(
+            "The resolved commit of the encoder that runs this audit (40 or "
+            "64 hexadecimal digits), never a branch name"
         ),
     )
     validation_waivers_audit_parser.add_argument(
@@ -5795,6 +5825,8 @@ class _WaiverAuditTaskResult:
     error: Exception | None = None
     # Repository paths this task opened; empty unless a read trace is active.
     opened: frozenset[str] = frozenset()
+    # This task's existence-probe segment; None unless probes are traced.
+    probes: dict[str, Any] | None = None
 
 
 def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
@@ -5814,12 +5846,20 @@ def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
         # Returning the exception preserves its type/message, while the note
         # retains the worker traceback that a normal failed Future would carry.
         error.add_note(traceback.format_exc())
+        opened = _waiver_read_trace.drain()
         return _WaiverAuditTaskResult(
-            [], output.getvalue(), error, opened=_waiver_read_trace.drain()
+            [], output.getvalue(), error, opened=opened, probes=_task_probes(opened)
         )
+    opened = _waiver_read_trace.drain()
     return _WaiverAuditTaskResult(
-        rows, output.getvalue(), opened=_waiver_read_trace.drain()
+        rows, output.getvalue(), opened=opened, probes=_task_probes(opened)
     )
+
+
+def _task_probes(opened: frozenset[str]) -> dict[str, Any] | None:
+    if not _waiver_read_trace.probing():
+        return None
+    return _waiver_read_trace.drain_segment(opened)
 
 
 def _wait_for_waiver_tasks(
@@ -5873,7 +5913,9 @@ def _fingerprint_validation_waiver_modules_parallel(
     """
     ordered = sorted(str(module) for module in modules)
     workers = _waiver_audit_worker_count(len(ordered))
-    if workers <= 1:
+    # A per-waiver existence trace needs each module in its own worker
+    # process, so it never takes the serial path.
+    if workers <= 1 and not _waiver_read_trace.probing():
         _waiver_partition.write_audit_line(
             f"validation-waivers audit plan: {len(ordered)} module(s) on 1 "
             "worker, in path order"
@@ -5985,6 +6027,8 @@ def _fingerprint_validation_waiver_modules_parallel(
                 try:
                     task = future.result()
                     _waiver_read_trace.merge(task.opened)
+                    if task.probes is not None:
+                        _waiver_read_trace.record_waiver(path, task.probes)
                 except Exception as error:
                     failures.append((failure_rank(path), error))
                     continue
@@ -6274,6 +6318,86 @@ def _protected_base_tree_id(args: argparse.Namespace) -> str:
     return value
 
 
+_VERIFIER_COMMIT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _existence_trace_selection_arguments(args: argparse.Namespace) -> dict[str, Any]:
+    """Selector arguments for a per-waiver existence trace; empty without one.
+
+    A trace that cannot be read is passed on as an unreadable record, so the
+    selection falls back to the full audit with the reason.
+    """
+
+    trace_path = getattr(args, "existence_trace", None)
+    if trace_path is None:
+        return {}
+    try:
+        trace: Any = json.loads(Path(trace_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        trace = {"unreadable": str(exc)}
+    base_tree_id = getattr(args, "protected_base_tree_id", None)
+    return {
+        "existence_trace": trace,
+        "verifier_commit": getattr(args, "verifier_commit", None),
+        "base_tree_id": base_tree_id if isinstance(base_tree_id, str) else None,
+    }
+
+
+def _check_existence_trace_output(args: argparse.Namespace, root: Path) -> None:
+    """Refuse a trace output that this run cannot write soundly."""
+
+    output = getattr(args, "write_existence_trace", None)
+    if output is None:
+        return
+    if getattr(args, "scope", "full") != "full":
+        raise ValueError("--write-existence-trace requires --scope full")
+    commit = getattr(args, "verifier_commit", None)
+    if not isinstance(commit, str) or not _VERIFIER_COMMIT_RE.fullmatch(commit):
+        raise ValueError(
+            "--write-existence-trace requires --verifier-commit, the resolved "
+            "encoder commit (40 or 64 hexadecimal digits)"
+        )
+    issue = shadow_output_path_issue(
+        Path(output),
+        root=root,
+        inputs=[
+            Path(value)
+            for name in _VALIDATION_WAIVER_AUDIT_PATH_INPUTS
+            for value in _listed_argument_values(getattr(args, name, None))
+        ],
+    )
+    if issue is not None:
+        raise ValueError(f"--write-existence-trace {issue}")
+
+
+def _listed_argument_values(value: object) -> list[object]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if item is not None]
+    return [value]
+
+
+def _write_existence_trace(
+    output: Path,
+    *,
+    root: Path,
+    verifier_commit: str,
+    segments: tuple[dict[str, Any], dict[str, dict[str, Any]]],
+) -> None:
+    """Write the per-waiver existence trace of this full audit."""
+
+    shared, waivers = segments
+    record = build_existence_trace(
+        verifier_commit=verifier_commit,
+        tree_id=git_tree_id(root),
+        checkout=root.name,
+        shared=shared,
+        waivers=waivers,
+    )
+    write_shadow_record(output, record)
+
+
 def _cmd_validation_waivers_audit(args) -> int:
     try:
         return _cmd_validation_waivers_audit_traced(args)
@@ -6294,6 +6418,7 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
         raise ValueError("--scope must be full or incremental")
     if not root.is_dir():
         raise ValueError(f"RuleSpec repository root does not exist: {root}")
+    _check_existence_trace_output(args, root)
     waiver_path = _validation_waivers.DEFAULT_WAIVER_PATH
     waiver_file = root / waiver_path
 
@@ -6433,6 +6558,7 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
                 )
                 if isinstance(value, (str, Path))
             ),
+            **_existence_trace_selection_arguments(args),
         )
         if selection.scope == "incremental" and _validation_waiver_ledger_differs(
             head, base, head_file=waiver_file, base_file=Path(protected_base_path)
@@ -6503,7 +6629,10 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
     # Report-only: with the shadow record requested, record which repository
     # paths the audit opens, so the record can name any path that the scope
     # claims no audit reads. The trace changes no module's execution.
-    if getattr(args, "incremental_shadow_report", None) is not None:
+    existence_trace_path = getattr(args, "write_existence_trace", None)
+    if existence_trace_path is not None:
+        _waiver_read_trace.start(root, probes=True)
+    elif getattr(args, "incremental_shadow_report", None) is not None:
         _waiver_read_trace.start(root)
     executed = (
         _fingerprint_validation_waiver_modules_parallel(
@@ -6583,7 +6712,17 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
 
     # The trace ends here, before the report and before the shadow's own
     # selector reads the checkout.
+    existence_segments = (
+        _waiver_read_trace.waiver_segments() if _waiver_read_trace.probing() else None
+    )
     read_trace = _waiver_read_trace.stop() if _waiver_read_trace.active() else None
+    if existence_trace_path is not None and existence_segments is not None:
+        _write_existence_trace(
+            Path(existence_trace_path),
+            root=root,
+            verifier_commit=args.verifier_commit,
+            segments=existence_segments,
+        )
 
     results: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -6708,6 +6847,7 @@ _VALIDATION_WAIVER_AUDIT_PATH_INPUTS = (
     "axiom_rules_path",
     "axiom_compose_path",
     "rulespec_dependency_root",
+    "existence_trace",
 )
 
 
