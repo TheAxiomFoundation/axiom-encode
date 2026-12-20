@@ -128,6 +128,16 @@ def test_without_the_rule_the_released_sentences_are_refused(text):
         "is reduced.",
         "Members are excluded from the household size in determining household "
         "eligibility the household income is counted.",
+        # A clause connective opens a second clause, and one phrase names
+        # two units.
+        "Ineligible members are excluded from the household size whereas "
+        "household income determines eligibility.",
+        "Ineligible members are excluded from the household size yet household "
+        "income determines eligibility.",
+        "Ineligible members are excluded from the household size thus household "
+        "income determines eligibility.",
+        "Ineligible members are excluded from the household size household "
+        "income determines eligibility.",
         # A list marker before the subject is no sentence start (strict).
         "(a) Sanctioned members are excluded from the household benefit.",
         # Another sentence still supplies the unit reading.
@@ -222,7 +232,12 @@ def test_a_person_rule_with_one_released_and_one_unit_excerpt_is_refused():
 def test_long_coordinations_do_not_backtrack():
     import time
 
-    for tail in (" and from the household" * 40 + ",", " and in x" * 40 + " :"):
+    for tail in (
+        " and from the household" * 40 + ",",
+        " and in x" * 40 + " :",
+        " and in determining x" * 40 + " :",
+        " or when assigning x" * 40 + " :",
+    ):
         text = "Members are excluded from the household" + tail
         start = time.perf_counter()
         v._person_subject_unit_object_sentence_spans(text)

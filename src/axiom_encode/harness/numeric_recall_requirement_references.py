@@ -32,6 +32,7 @@ after entry" and "the 5-year period" are never discharged.
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Iterable
 
@@ -99,17 +100,29 @@ _SENTENCE_END_PATTERN = re.compile(
 # The word before a period: a capitalized word of up to four letters (`Sec.`,
 # `Pub.`, `L.`) or a dotted initialism (`U.S.C.`) is an abbreviation, and its
 # period does not end the sentence.
-_WORD_BEFORE_PERIOD_PATTERN = re.compile(r"([A-Za-z][A-Za-z.]*)\.\Z")
+_WORD_BEFORE_PERIOD_PATTERN = re.compile(r"(?<![A-Za-z.])([A-Za-z][A-Za-z.]*)\.\Z")
+#: How far before a period its word is read; a longer word is no abbreviation.
+_WORD_BEFORE_PERIOD_WINDOW = 40
 
 
 def _ends_sentence(text: str, match: re.Match[str]) -> bool:
     if match.group() != ".":
         return True
-    word = _WORD_BEFORE_PERIOD_PATTERN.search(text, 0, match.end())
+    word = _WORD_BEFORE_PERIOD_PATTERN.search(
+        text, max(0, match.end() - _WORD_BEFORE_PERIOD_WINDOW), match.end()
+    )
     if word is None:
         return True
     token = word.group(1)
     return "." not in token and not (token[0].isupper() and len(token) <= 4)
+
+
+def _sentence_ends(text: str) -> list[tuple[int, int]]:
+    return [
+        match.span()
+        for match in _SENTENCE_END_PATTERN.finditer(text)
+        if _ends_sentence(text, match)
+    ]
 
 
 _STRING_LITERAL_PATTERN = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'")
@@ -123,15 +136,13 @@ def _number_value(token: str) -> int | None:
     return _NUMBER_WORDS.get(token)
 
 
-def _sentence_span(text: str, start: int, end: int) -> tuple[int, int]:
-    sentence_start = 0
-    for match in _SENTENCE_END_PATTERN.finditer(text, 0, start):
-        if _ends_sentence(text, match):
-            sentence_start = match.end()
-    for match in _SENTENCE_END_PATTERN.finditer(text, end):
-        if _ends_sentence(text, match):
-            return sentence_start, match.start()
-    return sentence_start, len(text)
+def _sentence_span(
+    ends: list[tuple[int, int]], text_length: int, start: int, end: int
+) -> tuple[int, int]:
+    index = bisect.bisect_left(ends, (start, start))
+    sentence_start = ends[index - 1][1] if index else 0
+    later = bisect.bisect_left(ends, (end, end))
+    return sentence_start, ends[later][0] if later < len(ends) else text_length
 
 
 def _module_name_token_sequences(content: str) -> list[list[str]]:
@@ -207,13 +218,14 @@ def requirement_reference_discharges(
     sequences = _module_name_token_sequences(content)
     if not sequences:
         return ()
+    ends = _sentence_ends(source_text)
     discharges: list[StructuralLabelDischarge] = []
     for match in matches:
         number = _number_value(match.group("number"))
         if number is None:
             continue
         sentence_start, sentence_end = _sentence_span(
-            source_text, match.start(), match.end()
+            ends, len(source_text), match.start(), match.end()
         )
         number_start, number_end = match.span("number")
         if any(

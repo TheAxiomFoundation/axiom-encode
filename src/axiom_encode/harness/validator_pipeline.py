@@ -25343,8 +25343,10 @@ _PERSON_SUBJECT_HEAD = (
 _PERSON_SUBJECT_MODIFIER = (
     r"(?:[a-z]+ed|ineligible|eligible|qualifying|resident|nonresident)"
 )
+# Atomic: "in determining x" has one reading (frame "in determining"), so a
+# failing search never retries it as frame "in" plus the words "determining x".
 _PERSON_EFFECT_OBJECT_FRAME = (
-    r"(?:(?:in|when|while|for(?:\s+the\s+purposes?\s+of)?)\s+"
+    r"(?>(?:in|when|while|for(?:\s+the\s+purposes?\s+of)?)\s+"
     r"(?:determining|computing|calculating|assigning|counting|establishing)"
     r"|in|from|toward|towards)"
 )
@@ -25357,7 +25359,9 @@ _PERSON_EFFECT_OBJECT_WORD = (
     r"(?!(?:if|unless|when|whenever|where|whose|who|whom|which|that|provided|"
     r"except|because|while|whether|until|but|so|as|after|before|once|"
     r"and|or|nor|is|are|was|were|be|been|being|am|has|have|had|does|do|did|"
-    r"must|shall|should|may|might|will|would|can|could)\b)"
+    r"must|shall|should|may|might|will|would|can|could|"
+    r"whereas|yet|thus|hence|therefore|then|however|although|though|since|"
+    r"otherwise|plus)\b)"
     r"[A-Za-z0-9$][\w’'$-]*"
 )
 _PERSON_EFFECT_OBJECT_PHRASE = (
@@ -25381,6 +25385,11 @@ _PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN = re.compile(
 )
 
 
+# The object's phrases: a conjunction is never a word of a phrase, so each
+# one joins two frames.
+_OBJECT_PHRASE_JOINER = re.compile(r",?[ \t]+(?:or|and)[ \t]+", flags=re.IGNORECASE)
+
+
 def _person_subject_unit_object_sentence_spans(text: str) -> list[tuple[int, int]]:
     """Spans of sentences whose person subject is left out of a unit object."""
     spans: list[tuple[int, int]] = []
@@ -25392,6 +25401,14 @@ def _person_subject_unit_object_sentence_spans(text: str) -> list[tuple[int, int
         if _ANY_UNIT_NOUN_PATTERN.search(match.group("subject")):
             continue
         if not _ANY_UNIT_NOUN_PATTERN.search(match.group("object")):
+            continue
+        # Each frame's noun phrase names at most one unit: a second unit noun
+        # in one phrase ("the household size ... household income determines
+        # eligibility") is a second clause, not what the person is left out of.
+        if any(
+            len(_ANY_UNIT_NOUN_PATTERN.findall(phrase)) > 1
+            for phrase in _OBJECT_PHRASE_JOINER.split(match.group("object"))
+        ):
             continue
         spans.append(match.span("subject")[:1] + match.span()[1:])
     return spans

@@ -393,3 +393,20 @@ def test_a_percent_compound_keeps_its_demand():
     )
     content = module("household_not_meeting_130_percent_gross_income_requirement")
     assert demanded(source, content) == {1.3}
+
+
+def test_long_sources_stay_fast():
+    import time
+
+    source = (
+        "The agency reviews the case. "
+        * 1000
+        + "Residents not meeting the seven-year residency requirement are "
+        "prorated. "
+    ) * 8
+    start = time.perf_counter()
+    discharges = requirement_reference_discharges(
+        source, module(STATUS), corpus_citation_path=MANUAL
+    )
+    assert time.perf_counter() - start < 1.0
+    assert len(discharges) == 8
