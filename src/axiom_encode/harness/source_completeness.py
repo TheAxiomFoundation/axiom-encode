@@ -94,6 +94,9 @@ from axiom_encode.harness.non_computational import (
     SiblingHeadings,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_requirement_references import (
+    requirement_reference_discharges,
+)
 from axiom_encode.harness.numeric_recall_structural_labels import (
     StructuralLabelDischarge,
     digit_joiner_records,
@@ -3551,6 +3554,7 @@ def complete_source_numeric_recall_occurrences(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     exempt_source_spans: Iterable[tuple[int, int]] = (),
     discharge_records: list[dict[str, Any]] | None = None,
+    rulespec_content: str | None = None,
 ) -> tuple[NumericOccurrenceLike, ...]:
     """Return the source numbers a complete-source occurrence count demands.
 
@@ -3575,6 +3579,10 @@ def complete_source_numeric_recall_occurrences(
     ``discharge_records``, when given, receives one record per applied
     structural label discharge and per digit-joiner reading (positions in the
     stripped source text), as `CompleteSourceUnitAnalysis` records them.
+
+    ``rulespec_content``, when given, is the module; a number of a requirement
+    reference that it names (`numeric_recall_requirement_references`) is
+    discharged as `analyze_complete_source_unit` discharges it.
     """
 
     source_text = authoritative_source_text.strip()
@@ -3593,6 +3601,10 @@ def complete_source_numeric_recall_occurrences(
     label_discharges = structural_label_discharges(
         source_text, corpus_citation_path=corpus_citation_path
     )
+    if rulespec_content is not None:
+        label_discharges = label_discharges + requirement_reference_discharges(
+            source_text, rulespec_content
+        )
     exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
     with (
@@ -10572,7 +10584,7 @@ def _analyze_rulespec_payload(
     label_discharges = structural_label_discharges(
         source_text,
         corpus_citation_path=corpus_citation_path,
-    )
+    ) + requirement_reference_discharges(source_text, content)
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:
         undischarged = []
