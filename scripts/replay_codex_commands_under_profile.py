@@ -3,8 +3,8 @@
 For each recorded trace in a local queue runs folder, take every completed
 ``command_execution`` item and run its command in the recorded workspace twice
 under the trusted Codex binary's sandbox: (a) ``read-only`` alone, as the eval
-runner did when it recorded the trace, and (b) ``read-only`` plus the profile
-from ``codex_permission_profile_args``. A command breaks when (b) differs from
+runner did when it recorded the trace, and (b) the eval runner's own sandbox
+arguments now (``codex_eval_sandbox_args``: mode plus profile). A command breaks when (b) differs from
 (a) in exit code or output. Both runs read the same workspace now, so changes
 since the recording cancel out; the baseline exit is also compared with the
 recorded one.
@@ -12,6 +12,10 @@ recorded one.
 The worker environment is rebuilt as the signing supervisor builds it
 (``cleanChildEnvironment``): PATH is the trusted Python's ``bin`` folder and
 HOME is the trusted Python runtime.
+
+Limits: ``codex sandbox`` runs the command without a model turn, so a shell
+snapshot is not sourced; the backend's ``workspace-write`` path is not in the
+recorded traces (tests/test_codex_permission_profile.py covers it end to end).
 
 Usage:
   uv run python scripts/replay_codex_commands_under_profile.py \\
@@ -31,7 +35,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from axiom_encode.codex_cli import codex_permission_profile_args
+from axiom_encode.harness.evals import codex_eval_sandbox_args
 
 _TRACE_GLOB = "workers/*/units/*/attempt-*/generated/traces/*/*.json"
 _DENIED = "Operation not permitted"
@@ -90,9 +94,8 @@ def main() -> int:
         "CODEX_HOME": options.codex_home,
     }
 
-    def sandboxed(workspace: Path, script: str, profile: list[str]):
-        argv = [options.codex, "sandbox", "-c", 'sandbox_mode="read-only"']
-        argv += [*profile, "--", "/bin/zsh", "-lc", script]
+    def sandboxed(workspace: Path, script: str, sandbox: list[str]):
+        argv = [options.codex, "sandbox", *sandbox, "--", "/bin/zsh", "-lc", script]
         try:
             done = subprocess.run(
                 argv,
@@ -117,8 +120,14 @@ def main() -> int:
         if not workspace.is_dir():
             return record | {"skipped": "workspace missing"}
         script = shell_body(item.get("command") or "")
-        profile = codex_permission_profile_args(workspace, writable=False)
-        base_exit, base_out = sandboxed(workspace, script, [])
+        profile = codex_eval_sandbox_args(
+            workspace,
+            Path(options.codex_home),
+            codex_executable=options.codex,
+        )
+        base_exit, base_out = sandboxed(
+            workspace, script, ["-c", 'sandbox_mode="read-only"']
+        )
         profile_exit, profile_out = sandboxed(workspace, script, profile)
         record |= {
             "base_exit": base_exit,

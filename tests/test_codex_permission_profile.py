@@ -3,7 +3,14 @@
 The sandbox modes alone (`read-only`, `workspace-write`) let a command the
 model runs read any file on the disk: the policy checkouts, the corpus, the
 module a route-N re-encode replaces, and the login file. The profile denies
-the home folder and the login file and gives the work folder back by path.
+the home folder, the Codex home and the login file, and gives the work folder
+back by path.
+
+The last two tests run the real runners end to end with a real Codex binary
+(AXIOM_ENCODE_TEST_CODEX_BIN, macOS) against a local mock of the Responses
+API that asks for one shell command: no model is called. They prove the
+profile holds under `codex exec`, which drops it when the mode comes from
+`-s` / `--sandbox`.
 """
 
 import json
@@ -11,7 +18,9 @@ import os
 import pwd
 import subprocess
 import sys
+import threading
 import tomllib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -19,73 +28,121 @@ import pytest
 from axiom_encode import codex_cli
 from axiom_encode.harness import backends, evals
 
-from .test_codex_prompt_stdin import _eval_workspace, _install_fake_codex
+from .test_codex_prompt_stdin import _install_fake_codex
+
+_PROFILE = codex_cli.CODEX_PERMISSION_PROFILE
 
 
-def _table(args: list[str]) -> dict[str, str]:
-    assert args[0] == "-c" and args[2] == "-c"
-    assert args[1] == f'default_permissions="{codex_cli.CODEX_PERMISSION_PROFILE}"'
-    key, value = args[3].split("=", 1)
-    assert key == f"permissions.{codex_cli.CODEX_PERMISSION_PROFILE}.filesystem"
-    return tomllib.loads(f"t = {value}")["t"]
+def _parse(args: list[str]) -> tuple[str, dict[str, str]]:
+    """The mode and the filesystem table from ``codex_sandbox_args`` output."""
+    assert args[0::2] == ["-c", "-c", "-c"]
+    mode_key, mode = args[1].split("=", 1)
+    assert mode_key == "sandbox_mode"
+    assert args[3] == f'default_permissions="{_PROFILE}"'
+    key, value = args[5].split("=", 1)
+    assert key == f"permissions.{_PROFILE}.filesystem"
+    return json.loads(mode), tomllib.loads(f"t = {value}")["t"]
 
 
-def test_profile_denies_home_and_named_paths_and_keeps_the_work_folder(
-    tmp_path, monkeypatch
-):
-    home = tmp_path / "home"
+def _from_argv(argv: list[str]) -> tuple[str, dict[str, str]]:
+    assert "-s" not in argv and "--sandbox" not in argv
+    start = argv.index(f'default_permissions="{_PROFILE}"') - 3
+    return _parse(argv[start : start + 6])
+
+
+def _real(path: Path) -> str:
+    return os.path.realpath(path)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    folder = tmp_path / "home"
+    folder.mkdir()
+    monkeypatch.setattr(codex_cli, "account_home", lambda: folder)
+    return folder
+
+
+def test_read_only_profile_denies_home_and_codex_home(tmp_path, home):
     work = home / "runs" / "workspace"
+    work.mkdir(parents=True)
     codex_home = tmp_path / "codex-home"
-    for folder in (work, codex_home):
-        folder.mkdir(parents=True)
-    monkeypatch.setattr(codex_cli, "account_home", lambda: home)
 
-    table = _table(
-        codex_cli.codex_permission_profile_args(
-            work,
-            writable=False,
-            deny=(codex_home / "auth.json",),
-            keep_readable=(codex_home,),
-        )
+    mode, table = _parse(
+        codex_cli.codex_sandbox_args("read-only", work, codex_home=codex_home)
     )
 
-    real = os.path.realpath
+    assert mode == "read-only"
     assert table[":root"] == "read"
-    assert table[real(home)] == "none"
-    assert table[real(codex_home / "auth.json")] == "none"
-    assert table[real(codex_home)] == "read"
-    assert table[real(work)] == "read"
+    assert table[_real(home)] == "none"
+    assert table[_real(codex_home)] == "none"
+    assert table[_real(codex_home / "auth.json")] == "none"
+    assert table[_real(codex_home / "tmp")] == "read"
+    assert table[_real(codex_home / "shell_snapshots")] == "read"
+    assert table[_real(work)] == "read"
     assert "write" not in table.values()
 
 
-def test_profile_gives_write_only_to_the_work_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(codex_cli, "account_home", lambda: tmp_path)
-    work = tmp_path / "out"
+def test_workspace_write_profile_keeps_the_mode_writable_roots(tmp_path, home):
+    work = home / "out"
     work.mkdir()
-    table = _table(codex_cli.codex_permission_profile_args(work, writable=True))
-    writable = {k for k, v in table.items() if v == "write"}
-    assert writable == {os.path.realpath(work), ":tmpdir", ":slash_tmp"}
+
+    mode, table = _parse(
+        codex_cli.codex_sandbox_args(
+            "workspace-write", work, codex_home=tmp_path / "ch"
+        )
+    )
+
+    assert mode == "workspace-write"
+    writable = {key for key, value in table.items() if value == "write"}
+    assert writable == {_real(work), ":tmpdir", ":slash_tmp"}
+    for name in (".git", ".codex", ".agents"):
+        assert table[os.path.join(_real(work), name)] == "read"
+
+
+def test_other_modes_pass_through_unchanged(tmp_path):
+    args = codex_cli.codex_sandbox_args(
+        "danger-full-access", tmp_path, codex_home=tmp_path
+    )
+    assert args == ["--sandbox", "danger-full-access"]
+
+
+def test_the_codex_executable_folder_stays_readable(tmp_path, home):
+    tools = home / ".local" / "bin"
+    tools.mkdir(parents=True)
+    codex = tools / "codex"
+    codex.write_text("")
+    _mode, table = _parse(
+        codex_cli.codex_sandbox_args(
+            "read-only",
+            tmp_path,
+            codex_home=tmp_path / "ch",
+            codex_executable=str(codex),
+        )
+    )
+    assert table[_real(tools)] == "read"
 
 
 def test_profile_never_denies_the_root_or_the_work_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_cli, "account_home", lambda: Path("/"))
     work = tmp_path / "w"
     work.mkdir()
-    table = _table(
-        codex_cli.codex_permission_profile_args(
-            work, writable=False, deny=(work, Path("/"))
+    _mode, table = _parse(
+        codex_cli.codex_sandbox_args(
+            "read-only", work, codex_home=tmp_path / "ch", deny=(work, Path("/"))
         )
     )
-    expected = {p: "read" for p in {str(work), os.path.realpath(work)}}
-    assert table == {":root": "read", **expected}
+    assert table[":root"] == "read"
+    assert "/" not in table
+    assert table[_real(work)] == "read"
 
 
-def test_profile_paths_survive_quotes_and_non_ascii(tmp_path, monkeypatch):
-    monkeypatch.setattr(codex_cli, "account_home", lambda: tmp_path / "h")
+def test_profile_paths_survive_quotes_and_non_ascii(tmp_path, home):
     work = tmp_path / 'wörk "q" \\ x'
     work.mkdir()
-    table = _table(codex_cli.codex_permission_profile_args(work, writable=False))
-    assert table[os.path.realpath(work)] == "read"
+    _mode, table = _parse(
+        codex_cli.codex_sandbox_args("read-only", work, codex_home=tmp_path / "c")
+    )
+    assert table[_real(work)] == "read"
 
 
 def test_account_home_comes_from_the_user_database_not_home(monkeypatch, tmp_path):
@@ -94,20 +151,27 @@ def test_account_home_comes_from_the_user_database_not_home(monkeypatch, tmp_pat
     runtime.mkdir()
     monkeypatch.setenv("HOME", str(runtime))
     assert codex_cli.account_home() == Path(pwd.getpwuid(os.getuid()).pw_dir)
-    work = tmp_path / "w"
-    work.mkdir()
-    table = _table(codex_cli.codex_permission_profile_args(work, writable=False))
+    _mode, table = _parse(
+        codex_cli.codex_sandbox_args("read-only", tmp_path, codex_home=tmp_path / "c")
+    )
     assert table[str(codex_cli.account_home())] == "none"
-    assert str(runtime) not in table and os.path.realpath(runtime) not in table
+    assert str(runtime) not in table and _real(runtime) not in table
 
 
-def _argv(record_path: Path) -> list[str]:
-    return json.loads(record_path.read_text())["argv"]
+def _eval_workspace_in(folder: Path) -> evals.EvalWorkspace:
+    root = folder / "_eval_workspaces" / "codex-test" / "unit" / "workspace"
+    root.mkdir(parents=True)
+    (root / "source.txt").write_text("inside\n")
+    return evals.EvalWorkspace(
+        root=root,
+        source_text_file=root / "source.txt",
+        manifest_file=root / "manifest.json",
+    )
 
 
-def test_eval_codex_command_carries_the_profile(tmp_path, monkeypatch):
+def test_eval_codex_command_carries_the_profile(tmp_path, home, monkeypatch):
     fake, record_path = _install_fake_codex(tmp_path)
-    workspace = _eval_workspace(tmp_path)
+    workspace = _eval_workspace_in(home / "runs")
     source_home = tmp_path / "supervisor-codex-home"
     source_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(source_home))
@@ -119,27 +183,31 @@ def test_eval_codex_command_carries_the_profile(tmp_path, monkeypatch):
     )
 
     assert response.error is None
-    argv = _argv(record_path)
-    assert argv[argv.index("-s") + 1] == "read-only"
+    argv = json.loads(record_path.read_text())["argv"]
     assert argv[-1] == "-"
-    start = (
-        argv.index(f'default_permissions="{codex_cli.CODEX_PERMISSION_PROFILE}"') - 1
-    )
-    table = _table(argv[start : start + 4])
-    assert table[os.path.realpath(workspace.root)] == "read"
-    assert table[os.path.realpath(source_home)] == "none"
-    assert table[os.path.realpath(codex_cli.account_home())] == "none"
-    denied_logins = [
-        k for k, v in table.items() if k.endswith("/auth.json") and v == "none"
-    ]
-    assert denied_logins, table
+    mode, table = _from_argv(argv)
+    assert mode == "read-only"
+    assert table[_real(workspace.root)] == "read"
+    assert table[_real(workspace.root.parent)] == "read"
+    assert table[_real(workspace.root.parent / "withheld-context")] == "none"
+    assert table[_real(source_home)] == "none"
+    assert table[_real(home)] == "none"
+    denied_logins = [key for key, value in table.items() if key.endswith("/auth.json")]
+    assert denied_logins and all(table[key] == "none" for key in denied_logins)
 
 
-def test_backend_codex_command_carries_the_profile(tmp_path, monkeypatch):
+def test_backend_codex_command_carries_the_profile(tmp_path, home, monkeypatch):
     fake, record_path = _install_fake_codex(tmp_path)
     monkeypatch.setattr(backends, "resolve_codex_cli", lambda: str(fake))
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
-    work = tmp_path / "work"
+    # The backend's child environment has no CODEX_HOME, so Codex uses
+    # $HOME/.codex of that environment; that is the home the profile denies.
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "ignored"))
+    monkeypatch.setattr(
+        backends,
+        "scrub_attestation_signing_keys",
+        lambda: {"HOME": str(tmp_path / "env-home"), "LANG": "C.UTF-8"},
+    )
+    work = home / "work"
     work.mkdir()
 
     output, returncode = backends.CodexCLIBackend()._run_codex_exec(
@@ -147,104 +215,204 @@ def test_backend_codex_command_carries_the_profile(tmp_path, monkeypatch):
     )
 
     assert returncode == 0, output[:500]
-    argv = _argv(record_path)
-    start = (
-        argv.index(f'default_permissions="{codex_cli.CODEX_PERMISSION_PROFILE}"') - 1
-    )
-    table = _table(argv[start : start + 4])
-    assert table[os.path.realpath(work)] == "write"
-    assert table[os.path.realpath(tmp_path / "codex-home" / "auth.json")] == "none"
+    mode, table = _from_argv(json.loads(record_path.read_text())["argv"])
+    assert mode == "workspace-write"
+    assert table[_real(work)] == "write"
+    codex_home = tmp_path / "env-home" / ".codex"
+    assert table[_real(codex_home)] == "none"
+    assert table[_real(codex_home / "auth.json")] == "none"
 
+
+# --- End to end with a real Codex binary and a local mock of the Responses API.
 
 _REAL_CODEX = os.environ.get("AXIOM_ENCODE_TEST_CODEX_BIN")
-
-
-@pytest.mark.skipif(
+_needs_real_codex = pytest.mark.skipif(
     not _REAL_CODEX or sys.platform != "darwin",
     reason="needs a real Codex 0.159+ binary (AXIOM_ENCODE_TEST_CODEX_BIN) on macOS",
 )
-def test_real_codex_sandbox_refuses_a_read_outside_the_work_folder(
-    tmp_path, monkeypatch
+
+
+class _MockResponses:
+    """Answers the first request with one shell call, then a final message."""
+
+    def __init__(self, command: str):
+        self.outputs: list[str] = []
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                results = [
+                    item.get("output")
+                    for item in body.get("input") or []
+                    if item.get("type") == "function_call_output"
+                ]
+                mock.outputs.extend(str(result) for result in results)
+                tools = [tool.get("name") for tool in body.get("tools") or []]
+                if results:
+                    item = {
+                        "type": "message",
+                        "role": "assistant",
+                        "id": "msg_1",
+                        "content": [{"type": "output_text", "text": "done"}],
+                    }
+                elif "exec_command" in tools:
+                    item = _call("exec_command", {"cmd": command})
+                else:
+                    item = _call("shell", {"command": ["/bin/zsh", "-lc", command]})
+                events = [
+                    {"type": "response.created", "response": {"id": "r"}},
+                    {"type": "response.output_item.done", "item": item},
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "r",
+                            "status": "completed",
+                            "output": [item],
+                            "usage": {
+                                "input_tokens": 1,
+                                "output_tokens": 1,
+                                "total_tokens": 2,
+                            },
+                        },
+                    },
+                ]
+                payload = "".join(
+                    f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def provider_args(self) -> list[str]:
+        url = f"http://127.0.0.1:{self.server.server_port}/v1"
+        return [
+            "-c",
+            'model_provider="axiom_test_mock"',
+            "-c",
+            f'model_providers.axiom_test_mock={{name="mock",base_url="{url}",'
+            'wire_api="responses"}',
+        ]
+
+    def close(self):
+        self.server.shutdown()
+
+
+def _call(name: str, arguments: dict) -> dict:
+    return {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": name,
+        "arguments": json.dumps(arguments),
+    }
+
+
+def _with_mock_provider(argv: list[str], mock: _MockResponses) -> list[str]:
+    assert argv[-1] == "-"
+    return [_REAL_CODEX, *argv[1:-1], *mock.provider_args(), "-"]
+
+
+@_needs_real_codex
+def test_real_eval_encode_cannot_read_outside_the_workspace(
+    tmp_path, home, monkeypatch
 ):
-    """Known bad: with the profile, `cat` of a file beside the work folder fails."""
-    home = tmp_path / "home"
-    work = home / "runs" / "workspace"
-    codex_home = tmp_path / "codex-home"
-    for folder in (work, codex_home, home / "checkout", tmp_path / "sandbox-home"):
-        folder.mkdir(parents=True)
-    (work / "context.yaml").write_text("inside\n")
+    """Known bad, end to end: the eval runner's own command line under `exec`."""
+    workspace = _eval_workspace_in(home / "runs")
+    (home / "checkout").mkdir()
     (home / "checkout" / "replaced.yaml").write_text("outside\n")
-    (codex_home / "auth.json").write_text('{"token": "not-a-real-credential"}\n')
-    (codex_home / "helper.txt").write_text("helper\n")
-    monkeypatch.setattr(codex_cli, "account_home", lambda: home)
-    profile = codex_cli.codex_permission_profile_args(
-        work,
-        writable=False,
-        deny=(codex_home / "auth.json",),
-        keep_readable=(codex_home,),
+    withheld = workspace.root.parent / "withheld-context"
+    withheld.mkdir()
+    (withheld / "held.yaml").write_text("withheld\n")
+    source_home = tmp_path / "source-codex-home"
+    source_home.mkdir()
+    (source_home / "auth.json").write_text('{"token": "not-a-real-credential"}\n')
+    monkeypatch.setenv("CODEX_HOME", str(source_home))
+    monkeypatch.setattr(evals, "resolve_codex_cli", lambda: _REAL_CODEX)
+    monkeypatch.setattr(evals, "_codex_prompt_timeouts", lambda _: (120, 120))
+    mock = _MockResponses(
+        "cat source.txt; echo work=$?; "
+        f"cat {home / 'checkout' / 'replaced.yaml'}; echo checkout=$?; "
+        "cat ../withheld-context/held.yaml; echo withheld=$?; "
+        'cat "$CODEX_HOME/auth.json"; echo login=$?; '
+        "ls -la >/dev/null; echo list=$?"
     )
+    real_popen = subprocess.Popen
 
-    def cat(path: Path, *extra: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [
-                _REAL_CODEX,
-                "sandbox",
-                "-c",
-                'sandbox_mode="read-only"',
-                *extra,
-                "--",
-                "/bin/cat",
-                str(path),
-            ],
-            cwd=work,
-            env={**os.environ, "CODEX_HOME": str(tmp_path / "sandbox-home")},
-            capture_output=True,
-            text=True,
-            timeout=60,
+    def popen(argv, **kwargs):
+        return real_popen(_with_mock_provider(argv, mock), **kwargs)
+
+    monkeypatch.setattr(evals.subprocess, "Popen", popen)
+    try:
+        evals._run_codex_prompt_eval(
+            evals.parse_runner_spec("codex:test-model"), workspace, "Encode."
         )
+    finally:
+        mock.close()
 
-    assert cat(home / "checkout" / "replaced.yaml").stdout == "outside\n"  # today
-    refused = cat(home / "checkout" / "replaced.yaml", *profile)
-    assert refused.returncode != 0 and "outside" not in refused.stdout
-    assert cat(work / "context.yaml", *profile).stdout == "inside\n"
-    assert cat(codex_home / "helper.txt", *profile).stdout == "helper\n"
-    login = cat(codex_home / "auth.json", *profile)
-    assert login.returncode != 0 and "not-a-real-credential" not in login.stdout
+    output = "\n".join(mock.outputs)
+    assert "inside" in output and "work=0" in output
+    assert "checkout=1" in output and "outside" not in output
+    assert "withheld=1" in output and "withheld\n" not in output
+    assert "login=1" in output and "not-a-real-credential" not in output
+    assert "list=0" in output
 
 
-@pytest.mark.skipif(
-    not _REAL_CODEX or sys.platform != "darwin",
-    reason="needs a real Codex 0.159+ binary (AXIOM_ENCODE_TEST_CODEX_BIN) on macOS",
-)
-def test_real_codex_workspace_write_keeps_work_and_temp_writes(tmp_path, monkeypatch):
-    """The backend's writable profile: the work folder and a here-document work,
-    a write beside the work folder and a read of the login file do not."""
-    home = tmp_path / "home"
+@_needs_real_codex
+def test_real_backend_encode_writes_only_the_work_folder(tmp_path, home, monkeypatch):
+    """Known bad, end to end: the backend's workspace-write command under `exec`."""
     work = home / "out"
-    codex_home = tmp_path / "codex-home"
-    for folder in (work, codex_home, tmp_path / "sandbox-home"):
-        folder.mkdir(parents=True)
+    work.mkdir()
+    # The backend runs without --skip-git-repo-check: its output folder is in
+    # a policy checkout.
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    codex_home = tmp_path / "env-home" / ".codex"
+    codex_home.mkdir(parents=True)
     (codex_home / "auth.json").write_text('{"token": "not-a-real-credential"}\n')
-    monkeypatch.setattr(codex_cli, "account_home", lambda: home)
-    profile = codex_cli.codex_permission_profile_args(
-        work, writable=True, deny=(codex_home / "auth.json",)
+    # The scrubbed environment's HOME is /nonexistent outside the trusted
+    # runtime, where Codex cannot start; give the child a usable one.
+    monkeypatch.setattr(
+        backends,
+        "scrub_attestation_signing_keys",
+        lambda: {
+            "HOME": str(tmp_path / "env-home"),
+            "LANG": "C.UTF-8",
+            "PATH": "/usr/bin:/bin",
+        },
     )
-    script = (
+    monkeypatch.setattr(backends, "resolve_codex_cli", lambda: _REAL_CODEX)
+    mock = _MockResponses(
         "echo rule > rule.yaml; echo work=$?; "
         "cat <<EOF\nheredoc\nEOF\n"
         f"echo x > {home / 'beside.txt'}; echo beside=$?; "
+        "echo x > .git/hook; echo git=$?; "
         f"cat {codex_home / 'auth.json'}; echo login=$?"
     )
-    done = subprocess.run(
-        [_REAL_CODEX, "sandbox", "-c", 'sandbox_mode="workspace-write"', *profile]
-        + ["--", "/bin/zsh", "-c", script],
-        cwd=work,
-        env={**os.environ, "CODEX_HOME": str(tmp_path / "sandbox-home")},
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert "work=0" in done.stdout and (work / "rule.yaml").read_text() == "rule\n"
-    assert "heredoc" in done.stdout
-    assert "beside=1" in done.stdout and not (home / "beside.txt").exists()
-    assert "login=1" in done.stdout and "not-a-real-credential" not in done.stdout
+    real_run = subprocess.run
+
+    def run(argv, **kwargs):
+        return real_run(_with_mock_provider(argv, mock), **kwargs)
+
+    monkeypatch.setattr(backends.subprocess, "run", run)
+    try:
+        result = backends.CodexCLIBackend()._run_codex_exec(
+            "Encode.", "test-model", 120, work
+        )
+    finally:
+        mock.close()
+
+    output = "\n".join(mock.outputs)
+    assert "work=0" in output, result[0][-800:]
+    assert (work / "rule.yaml").read_text() == "rule\n"
+    assert "heredoc" in output
+    assert "beside=1" in output and not (home / "beside.txt").exists()
+    assert "git=1" in output and not (work / ".git" / "hook").exists()
+    assert "login=1" in output and "not-a-real-credential" not in output

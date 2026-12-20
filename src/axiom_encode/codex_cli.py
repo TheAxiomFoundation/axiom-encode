@@ -92,8 +92,13 @@ def with_codex_model_availability_hint(error: str | None) -> str | None:
 # file. The profile keeps every file readable (`:root`) except the account's
 # home folder and the named paths, and gives the work folder back by its exact
 # path (a more specific entry wins over the home deny; `:workspace` does not).
-# It only takes access away: the sandbox mode still decides writes.
+# Codex drops a profile without a message when the mode comes from `-s` /
+# `--sandbox`, so the mode is set with `-c sandbox_mode=...` next to it.
 CODEX_PERMISSION_PROFILE = "axiom_encode_work_folder"
+_CONFINED_SANDBOX_MODES = ("read-only", "workspace-write")
+# Folders inside a writable work folder that `workspace-write` keeps
+# read-only; the profile replaces the mode's own rules, so it repeats them.
+_PROTECTED_WORK_SUBFOLDERS = (".git", ".codex", ".agents")
 
 
 def account_home() -> Path:
@@ -115,34 +120,60 @@ def _real_and_literal(path: Path | str) -> list[str]:
     return [literal] if real == literal else [literal, real]
 
 
-def codex_permission_profile_args(
+def _executable_folder(executable: str | None) -> list[Path]:
+    if not executable:
+        return []
+    located = executable if os.path.isabs(executable) else shutil.which(executable)
+    if not located:
+        return []
+    return [Path(located).parent, Path(os.path.realpath(located)).parent]
+
+
+def codex_sandbox_args(
+    sandbox_mode: str,
     work_dir: Path | str,
     *,
-    writable: bool,
+    codex_home: Path | str,
+    codex_executable: str | None = None,
     deny: tuple[Path | str, ...] = (),
     keep_readable: tuple[Path | str, ...] = (),
 ) -> list[str]:
-    """``-c`` overrides that confine the model's commands to ``work_dir``.
+    """The sandbox arguments for ``codex exec``: the mode and the profile.
 
-    Every file stays readable (``:root``) except the account's home folder
-    (``account_home()``) and the ``deny`` paths. ``work_dir`` is readable, and
-    writable when ``writable`` (with the temp folders, as ``workspace-write``
-    allows); each ``keep_readable`` path (the running Codex
-    home, whose helpers the commands call) stays readable. A more specific
-    entry wins, so these stay reachable inside the home folder, and a denied
-    file inside a kept folder (the login file) stays denied. Paths are given
-    as written and resolved, because the sandbox checks resolved paths and a
-    link such as ``/var`` or ``/tmp`` differs.
+    For ``read-only`` and ``workspace-write``, every file stays readable
+    (``:root``) except the account's home folder (``account_home()``), the
+    Codex home (``codex_home``, with its login file named on its own, since
+    it may be a link) and the ``deny`` paths. ``work_dir`` is readable, and
+    writable in ``workspace-write`` together with the temp folders, except its
+    ``.git``, ``.codex`` and ``.agents`` folders, as the mode itself allows.
+    Codex's helper commands on PATH (``<codex_home>/tmp``), its shell
+    snapshots, the folder of the Codex executable (it runs itself for
+    ``apply_patch``) and the ``keep_readable`` paths stay readable. A more
+    specific entry wins. Paths are given as written and resolved, because the
+    sandbox checks resolved paths and a link such as ``/var`` differs. Any
+    other mode is passed through unchanged with ``--sandbox``.
     """
+    if sandbox_mode not in _CONFINED_SANDBOX_MODES:
+        return ["--sandbox", sandbox_mode]
+    writable = sandbox_mode == "workspace-write"
+    codex_home = Path(codex_home)
     work = _real_and_literal(work_dir)
-    keep = [p for k in keep_readable for p in _real_and_literal(k)]
+    keep = [
+        candidate
+        for path in (
+            codex_home / "tmp",
+            codex_home / "shell_snapshots",
+            *_executable_folder(codex_executable),
+            *keep_readable,
+        )
+        for candidate in _real_and_literal(path)
+    ]
     entries: dict[str, str] = {":root": "read"}
     if writable:
         # `workspace-write` also lets commands write the temp folders (a zsh
-        # here-document needs one); keep that, since this profile replaces
-        # the mode's own writable roots.
+        # here-document needs one).
         entries |= {":tmpdir": "write", ":slash_tmp": "write"}
-    for path in (account_home(), *deny):
+    for path in (account_home(), codex_home, codex_home / "auth.json", *deny):
         for candidate in _real_and_literal(path):
             if candidate != os.sep and candidate not in work and candidate not in keep:
                 entries[candidate] = "none"
@@ -150,11 +181,16 @@ def codex_permission_profile_args(
         entries.setdefault(candidate, "read")
     for candidate in work:
         entries[candidate] = "write" if writable else "read"
+        if writable:
+            for name in _PROTECTED_WORK_SUBFOLDERS:
+                entries[os.path.join(candidate, name)] = "read"
     table = ",".join(
         f"{json.dumps(key, ensure_ascii=False)}={json.dumps(value)}"
         for key, value in entries.items()
     )
     return [
+        "-c",
+        f"sandbox_mode={json.dumps(sandbox_mode)}",
         "-c",
         f'default_permissions="{CODEX_PERMISSION_PROFILE}"',
         "-c",
