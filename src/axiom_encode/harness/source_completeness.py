@@ -49831,10 +49831,16 @@ def _string_literal_occurrence_is_one_item(
     split = gap_tokens.index("or")
     head = list(tokens[occurrence[0] : gap[0]])
     tail = list(tokens[gap[-1] + 1 : occurrence[-1] + 1])
-    return any(
-        words in (head + gap_tokens[:split], gap_tokens[split + 1 :] + tail)
-        for words in other_literal_words
-    )
+    before, after = gap_tokens[:split], gap_tokens[split + 1 :]
+    # Shared head: the gap is "<other item end> or" (nothing after ``or``).
+    # Shared tail: the gap is "or <other item start>" (nothing before it).
+    if before and not after:
+        partner = head + before
+    elif after and not before:
+        partner = after + tail
+    else:
+        return False
+    return partner in other_literal_words
 
 
 def _string_literal_list_region(
@@ -49859,6 +49865,8 @@ def _string_literal_list_region(
     tokens = _string_condition_tokens(condition_text)
     covered: set[int] = set()
     word_lists = {literal: _string_literal_words(literal) for literal in literals}
+    edges: list[tuple[int, int]] = []
+    distributed = False
     for literal in literals:
         words = set(word_lists[literal])
         occurrences = _string_literal_occurrences(tokens, literal)
@@ -49872,11 +49880,35 @@ def _string_literal_list_region(
         for occurrence in occurrences:
             if not _string_literal_occurrence_is_one_item(tokens, occurrence, others):
                 return None
+            distributed = distributed or (
+                occurrence[-1] - occurrence[0] + 1 != len(occurrence)
+            )
+            edges.append((occurrence[0], occurrence[-1]))
             covered.update(occurrence)
     first, last = min(covered), max(covered)
     if any(
         index not in covered and tokens[index] not in _STRING_LIST_INTERIOR_SEPARATORS
         for index in range(first, last + 1)
+    ):
+        return None
+    # Each occurrence is a whole item: it starts at the list start or right
+    # after a comma or ``or``, and ends at the list end or right before one.
+    if any(
+        (start != first and tokens[start - 1] not in _STRING_LIST_INTERIOR_SEPARATORS)
+        or (end != last and tokens[end + 1] not in _STRING_LIST_INTERIOR_SEPARATORS)
+        for start, end in edges
+    ):
+        return None
+    # A distributed ``or`` is read only in a two-item list (no comma) or in a
+    # list whose final coordinator is ", or"; "A, B or C D" is refused.
+    region_tokens = tokens[first : last + 1]
+    if (
+        distributed
+        and "," in region_tokens
+        and not any(
+            region_tokens[index : index + 2] == [",", "or"]
+            for index in range(len(region_tokens))
+        )
     ):
         return None
     if any(token not in _STRING_CLAUSE_END_TOKENS for token in tokens[last + 1 :]):

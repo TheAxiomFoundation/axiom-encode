@@ -763,3 +763,91 @@ def test_literal_with_or_in_its_words_is_not_one_list_item():
         LIVE_CASES[:1] + LIVE_CASES[2:], source=source, formula=formula
     )
     assert finding.found == "1 condition(s) unpaired"
+
+
+DISTRIBUTED_SOURCE = (
+    "(C) The housing costs for the dwelling if temporarily left by the "
+    "household because of work or study away from home, illness, or loss "
+    "caused by a storm or fire."
+)
+DISTRIBUTED_LITERALS = (
+    "work away from home",
+    "study away from home",
+    "illness",
+    "loss caused by a storm",
+    "loss caused by fire",
+)
+
+
+def _choice_formula(literals) -> str:
+    return (
+        "pays_housing_costs\nand (\n"
+        + "\n  or ".join(
+            f'temporary_absence_reason == "{literal}"' for literal in literals
+        )
+        + "\n)"
+    )
+
+
+def _choice_findings(literals, listed: str, *, source: str = DISTRIBUTED_SOURCE):
+    cases = [
+        _case("listed", listed, True),
+        VACATION,
+        _case("no_costs", listed, False, pays=False),
+    ]
+    return _pair_findings(cases, source=source, formula=_choice_formula(literals))
+
+
+def test_distributed_modifier_list_is_a_witness():
+    assert not _choice_findings(DISTRIBUTED_LITERALS, "study away from home")
+
+
+@pytest.mark.parametrize(
+    ("literals", "listed", "source"),
+    [
+        # B1: an item split into a bare head and a shared tail literal.
+        (
+            ("work", "study", "away from home", *DISTRIBUTED_LITERALS[2:]),
+            "study",
+            DISTRIBUTED_SOURCE,
+        ),
+        # B3: "hospital care" split into two literals.
+        (
+            ("military service away from home", "hospital", "care", "flood damage"),
+            "care",
+            SOURCE,
+        ),
+        # A1: a shared tail claimed through a bare head literal.
+        (
+            ("work", "work away from home", "study", *DISTRIBUTED_LITERALS[2:]),
+            "study",
+            DISTRIBUTED_SOURCE,
+        ),
+        # A2: a shared head claimed through a bare tail literal.
+        (
+            (*DISTRIBUTED_LITERALS[:3], "a storm", "loss caused by fire", "fire"),
+            "a storm",
+            DISTRIBUTED_SOURCE,
+        ),
+        # A distributed "or" in "A, B or C D" (no ", or" coordinator).
+        (
+            ("illness", "work away from home", "study away from home"),
+            "illness",
+            DISTRIBUTED_SOURCE.replace(
+                "work or study away from home, illness, or loss caused by a "
+                "storm or fire",
+                "illness, work or study away from home",
+            ),
+        ),
+    ],
+    ids=[
+        "B1-split-item",
+        "B3-split-item",
+        "A1-bare-head",
+        "A2-bare-tail",
+        "no-comma-or",
+    ],
+)
+def test_literal_that_is_part_of_a_list_item_is_not_a_witness(literals, listed, source):
+    (finding,) = _choice_findings(literals, listed, source=source)
+    assert finding.found == "1 condition(s) unpaired"
