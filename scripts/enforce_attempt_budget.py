@@ -26,6 +26,7 @@ on a bare runner before any toolchain setup.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -76,6 +77,26 @@ class Decision:
     @property
     def exhausted(self) -> bool:
         return self.streak >= self.budget
+
+
+def dispatched_source_bundle(environment) -> str:
+    """The expanded source_bundle_json (scripts/expand_source_bundle_input.py).
+
+    The workflow names the expanded file in ATOMIC_SOURCE_JSON_FILE and passes
+    no raw input; the SOURCE_BUNDLE_JSON variable is the local fallback.
+    """
+
+    path = environment.get("ATOMIC_SOURCE_JSON_FILE")
+    if path:
+        expected = environment.get("ATOMIC_SOURCE_JSON_SHA256", "")
+        if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+            raise ValueError("expanded source bundle sha256 is missing or malformed")
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("expanded source bundle differs from its recorded sha256")
+        return data.decode("utf-8")
+    return environment.get("SOURCE_BUNDLE_JSON", "")
 
 
 def run_citation(run_name: object) -> str | None:
@@ -388,8 +409,9 @@ def main() -> int:
     # A reviewed exact patch is deliberately not the replay budget exemption.
     # This is conservative routing only; the protected parser validates every
     # wrapper field and registry binding before artifact acquisition.
+    source_bundle_json = dispatched_source_bundle(os.environ)
     try:
-        source_request = json.loads(os.environ.get("SOURCE_BUNDLE_JSON", ""))
+        source_request = json.loads(source_bundle_json)
     except (ValueError, RecursionError):
         source_request = None
     reviewed_repair = (
@@ -397,9 +419,7 @@ def main() -> int:
         and source_request.get("schema")
         == "axiom-encode/reviewed-repair-transaction/v1"
     )
-    metadata_migration = is_retired_source_metadata_plan(
-        os.environ.get("SOURCE_BUNDLE_JSON", "")
-    )
+    metadata_migration = is_retired_source_metadata_plan(source_bundle_json)
     override = os.environ.get("ATTEMPT_BUDGET_OVERRIDE", "").strip().lower()
     try:
         budget = int(os.environ.get("ATTEMPT_BUDGET", str(DEFAULT_BUDGET)))
