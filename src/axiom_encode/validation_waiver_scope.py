@@ -57,6 +57,13 @@ from axiom_encode.repo_routing import (
     monorepo_checkout_name,
 )
 from axiom_encode.scan_memo import ParseOutcome
+from axiom_encode.validation_waiver_existence_trace import (
+    AddedPath,
+    ExistenceTrace,
+    added_path,
+    existence_reasons,
+    load_existence_trace,
+)
 from axiom_encode.validation_waivers import (
     DEFAULT_WAIVER_PATH,
     JURISDICTION_RE,
@@ -670,11 +677,43 @@ def protected_base_tree_reader(
                 )
         return current.read_bytes()
 
+    def is_directory(relative: str) -> bool:
+        """Whether the base has a directory with exactly this spelling."""
+
+        parts = PurePosixPath(relative).parts
+        if (
+            not parts
+            or PurePosixPath(relative).as_posix() != relative
+            or PurePosixPath(relative).is_absolute()
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"protected base path is not canonical: {relative}")
+        current = tree
+        for part in parts:
+            if current not in names:
+                try:
+                    names[current] = frozenset(os.listdir(current))
+                except (FileNotFoundError, NotADirectoryError):
+                    return False
+            if part not in names[current]:
+                return False
+            current = current / part
+            try:
+                mode = os.lstat(current).st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                return False
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"protected base path is a symbolic link: {relative}")
+            if not stat.S_ISDIR(mode):
+                return False
+        return True
+
     if read(waiver_path) != ledger:
         raise ValueError(
             "protected base tree does not hold the protected base ledger: "
             f"{waiver_path}"
         )
+    read.is_directory = is_directory  # type: ignore[attr-defined]
     return read
 
 
@@ -1520,9 +1559,19 @@ def _waiver_selection_reasons(
 
 
 def _changed_module_facts(
-    head: bytes, changed: str, base_content: Callable[[str], bytes | None] | None
+    head: bytes,
+    changed: str,
+    base_content: Callable[[str], bytes | None] | None,
+    *,
+    existence_traced: bool = False,
 ) -> frozenset[tuple[str, str]] | str:
-    """Return the placement pairs a changed module has or had, or why not."""
+    """Return the placement pairs a changed module has or had, or why not.
+
+    With ``existence_traced``, a per-waiver existence trace decides what an
+    added path's existence tests can change
+    (`validation_waiver_existence_trace`), and an added module is placed by
+    its head pairs alone.
+    """
 
     unknown = "validation searches changed module"
     now = executable_rule_facts(head)
@@ -1532,6 +1581,8 @@ def _changed_module_facts(
         # As before this rule: every waiver of the search roots.
         return unknown
     earlier = base_content(changed)
+    if earlier is None and existence_traced:
+        return now
     if earlier is None:
         # An added module (and any directory it creates) changes the answer
         # of the validator's existence tests: cross-reference placeholders
@@ -1612,8 +1663,19 @@ def select_validation_waiver_scope(
     rulespec_dependency_roots: Sequence[Path] = (),
     shared_execution_inputs: Sequence[Path] = (),
     base_content: Callable[[str], bytes | None] | None = None,
+    existence_trace: Mapping[str, Any] | None = None,
+    verifier_commit: str | None = None,
+    base_tree_id: str | None = None,
 ) -> WaiverAuditScope:
     """Select only when every changed path has a proven dependency class.
+
+    ``existence_trace`` is the per-waiver trace of a full audit of the
+    protected base tree (``base_tree_id``) by the verifier commit that runs
+    now (``verifier_commit``). With it, an added path selects a waiver only
+    when that waiver's validation opened it, tested whether it or a directory
+    it creates exists, or listed the directory it changes, or when the place
+    and rule-name rules select it. A trace that cannot decide this run forces
+    the full audit.
 
     ``base_content`` returns the bytes that a repository path had at the
     revision the changed paths are relative to, or ``None`` when the path did
@@ -1649,6 +1711,20 @@ def select_validation_waiver_scope(
         # path. Below a `statutes` directory that section can hold the whole
         # checkout, every jurisdiction included.
         return full(f"checkout is below a directory named statutes: {root}")
+
+    trace: ExistenceTrace | None = None
+    if existence_trace is not None:
+        if base_content is None:
+            return full("an existence trace needs the protected base tree")
+        try:
+            trace = load_existence_trace(
+                existence_trace,
+                verifier_commit=verifier_commit,
+                base_tree_id=base_tree_id,
+                checkout=root.name,
+            )
+        except ValueError as exc:
+            return full(f"existence trace cannot decide this run: {exc}")
 
     if not changed_paths:
         # An empty change set cannot be told from a change set that was never
@@ -1787,7 +1863,10 @@ def select_validation_waiver_scope(
                     return full(f"changed path has no valid RuleSpec module: {changed}")
             if kind == "module":
                 changed_facts[changed] = _changed_module_facts(
-                    (root / changed).read_bytes(), changed, base_content
+                    (root / changed).read_bytes(),
+                    changed,
+                    base_content,
+                    existence_traced=trace is not None,
                 )
             elif kind == "manifest":
                 # A manifest stands for its module. When the module itself
@@ -1900,6 +1979,30 @@ def select_validation_waiver_scope(
         changed_kinds[changed] = kind
         if kind == "manifest":
             manifest_modules[changed] = module_relative
+    added: dict[str, AddedPath] = {}
+    if trace is not None:
+        assert base_content is not None
+        base_is_directory = getattr(base_content, "is_directory", None)
+        if not callable(base_is_directory):
+            return full(
+                "an existence trace needs a protected base tree that can say "
+                "which directories the base has"
+            )
+        # Every added path is checked, of any kind: the trace rule only adds.
+        added_names = frozenset(
+            changed for changed in changed_kinds if base_content(changed) is None
+        )
+        for changed in sorted(added_names):
+            try:
+                added[changed] = added_path(base_is_directory, changed)
+            except (OSError, ValueError) as exc:
+                return full(
+                    f"could not establish which directories added path "
+                    f"changes: {changed}: {exc}"
+                )
+            shared = existence_reasons(trace.shared, added[changed])
+            if shared:
+                return full(f"shared by every waiver: {shared[0]}")
     # Each entry is (reason label, kind, repository path that is matched). A
     # manifest stands for its module; when the module changed too, the module
     # entry already selects everything the manifest could.
@@ -1984,6 +2087,19 @@ def select_validation_waiver_scope(
                     selected_reasons = [
                         f"validation read set could not be established: {detail}"
                     ]
+                if added and trace is not None:
+                    probes = trace.waivers.get(path)
+                    if probes is None:
+                        selected_reasons.append(
+                            "existence trace has no record of this waiver; "
+                            "validation may test whether an added path exists: "
+                            f"{min(added)}"
+                        )
+                    else:
+                        for changed in sorted(added):
+                            selected_reasons.extend(
+                                existence_reasons(probes, added[changed])
+                            )
                 if selected_reasons:
                     reasons[path] = selected_reasons
     except (OSError, ValueError, yaml.YAMLError, _GitProbeError) as exc:

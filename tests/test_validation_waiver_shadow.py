@@ -1137,7 +1137,11 @@ def test_every_path_argument_of_the_audit_is_protected(tmp_path, monkeypatch):
 
     audit = subparser(subparser(captured[0], "validation-waivers"), "audit")
     path_arguments = {action.dest for action in audit._actions if action.type is Path}
-    shadow_outputs = {"incremental_shadow_report", "incremental_shadow_summary"}
+    shadow_outputs = {
+        "incremental_shadow_report",
+        "incremental_shadow_summary",
+        "write_existence_trace",
+    }
     assert path_arguments - shadow_outputs - {"root"} == set(
         cli._VALIDATION_WAIVER_AUDIT_PATH_INPUTS
     )

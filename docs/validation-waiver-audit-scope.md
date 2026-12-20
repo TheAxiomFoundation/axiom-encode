@@ -387,6 +387,58 @@ Limit: the trace test has no fixture in a statute section four levels deep,
 so the same-section scan is covered by the code reading and by the location
 tests, not by a traced run.
 
+### An added path and the existence trace (shadow only)
+
+Without a trace, an added module selects every waiver of its search roots:
+validation tests whether paths exist that a waived module's text names
+(cross-reference placeholders, same-section subsection imports), and those
+tests open nothing. A train that adds one federal module then selects the
+whole ledger.
+
+`validation-waivers audit --scope full --write-existence-trace <file>
+--verifier-commit <sha>` audits each waiver in a fresh spawned worker and
+records, per waiver, the files its validation opened, the absent paths whose
+existence it tested (`os.stat`, `os.lstat`,
+`os.path.exists/lexists/isfile/isdir`, `Path.exists/is_file/is_dir`) and the
+directories it listed outside the four scans above and checkout admission. A
+scan counts as modeled only when the scan function itself lists, matched by
+source file and function name; a helper's listing is recorded, and frames
+of the standard library (frozen modules such as `os.walk` included) are
+passed over. A read that opens each path component by directory descriptor
+(`read_bounded_regular_file`, used for `.axiom/toolchain.toml`) records its
+whole path, and not the single components that its opens name. A descriptor path in another letter case than the root
+(macOS gives the case on disk) is placed in the root. These are
+counted as unhooked: `os.access` or `os.fwalk` on a repository path, a
+listing of an absent path, a listing by a descriptor that the system cannot
+name, a stat relative to a directory descriptor, and a `Path.glob` or
+`Path.rglob` pattern with a literal name (the standard library tests that
+name with a function it bound before the hooks). A static test refuses these
+calls in the validator modules; its allowlist names functions, not files.
+`--verifier-commit` must be the commit of the
+running encoder: the `direct_url.json` commit of a VCS install, or the `HEAD`
+of a source checkout that tracks the package, with no changed tracked file
+and no untracked or ignored file in the package except `__pycache__`
+bytecode. Limit: bytecode forged to match its source's header runs; it
+needs write access to the encoder's own files.
+
+With `--existence-trace <file>` (and `--protected-base-tree`,
+`--protected-base-tree-id`, `--verifier-commit`), an added path P selects a
+waiver W when P is in `opened(W)` or `probed(W)`, when P creates a directory
+in `probed(W)`, or when the deepest ancestor of P that is a directory of the
+protected base tree is in `listed(W)`. The base tree decides, never the
+audited working tree, where an untracked file could stand in for a
+directory. An added module is then placed by its head rule pairs, and
+the four scans select as above; the union is selected. The full audit runs
+when the trace is of another verifier commit, when `--verifier-commit` is not
+the running encoder's commit, of another tree than the
+protected base, of another checkout, counts an unhooked existence test, or
+when an added path is in the record of the audit's parent process. A waiver
+with no record is selected. No workflow passes these options.
+
+Limits: the engine child process and the composer are not traced; their
+static read sets stay in force. A call that reaches `os.stat` through a
+reference bound before the hooks were installed is not recorded.
+
 ## Cost
 
 The selector runs inside each audit job on that job's own partition of the
