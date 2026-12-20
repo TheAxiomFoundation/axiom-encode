@@ -29,6 +29,7 @@ rest of the unit is not parsed.
 
 from __future__ import annotations
 
+import bisect
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -50,12 +51,13 @@ CHECK_LIST_LEAD_IN_UNJOINED = declare_check(
         "When the source introduces a run of marked items with a lead-in that "
         "ends with a colon, one rule applies the lead-in to the items: a rule "
         "that reads every encoded item (directly or through the rules it "
-        "reads), or a rule that cites the lead-in and is joined to the item "
-        "rules by a read path. Refused shapes: a lead-in that says all, each "
-        "or both of the following, whose items are split over two or more "
-        "rules that no rule reads together and no rule cites the lead-in; and "
-        "an unread derived Judgment that cites a lead-in while a rule that "
-        "cites one of its other items has no read path to it."
+        "reads), a rule that cites the lead-in and is joined to each item rule "
+        "by a read path, or one rule citing the lead-in's paragraph that an "
+        "item rule of each item reads. Refused shapes: a lead-in that says all, each or "
+        "both of the following, whose items are split over two or more "
+        "Judgment rules that nothing joins; and an unread derived Judgment "
+        "that cites a lead-in while a rule on the same entity that cites one "
+        "of its other items has no read path to it."
     ),
     why=(
         "A lead-in governs its items. When the items are encoded as separate "
@@ -75,6 +77,8 @@ CHECK_LIST_LEAD_IN_UNJOINED = declare_check(
 )
 
 _DERIVED_KINDS = frozenset({"derived", "derived_relation"})
+# An excerpt printed more often than this is not located at every place.
+_MAX_OCCURRENCES = 20
 
 # A list item marker at the start of a line: a bullet, or an enumeration in
 # parentheses or followed by a period or a closing parenthesis.
@@ -119,6 +123,8 @@ class SourceList:
     lead_in: tuple[int, int]
     items: tuple[tuple[int, int], ...]
     conjunctive: bool
+    #: The whole paragraph that ends with the lead-in (join evidence only).
+    paragraph: tuple[int, int] = (0, 0)
 
 
 def _roman_value(text: str) -> int | None:
@@ -232,8 +238,9 @@ def _item_run(
 ) -> tuple[tuple[int, int], ...]:
     """The marked items directly under the block at ``lead_index``.
 
-    The run keeps the kind of its first marker. A sibling has that kind and a
-    later ordinal; a marker of another kind that opens its own sequence
+    The first item opens a sequence (ordinal 1, or a bullet) and is not the
+    next sibling of a marked lead-in. The run keeps the kind of its first
+    marker. A sibling has that kind and a later ordinal; a marker of another kind that opens its own sequence
     (ordinal 1, or a bullet) or continues the nested sequence belongs to the
     current item. An annotation block is skipped. Anything else ends the run.
     """
@@ -242,6 +249,7 @@ def _item_run(
     run_kind: str | None = None
     run_ordinal: int | None = None
     nested: tuple[str, int | None] | None = None
+    lead = blocks[lead_index].marker
     for block in blocks[lead_index + 1 :]:
         if block.marker is None:
             if _is_annotation(source_text, block):
@@ -249,7 +257,18 @@ def _item_run(
             break
         candidates = block.marker.candidates
         if run_kind is None:
-            choice = next((c for c in candidates if c[1] in (None, 1)), candidates[0])
+            # The first item opens a sequence, and it is not the next sibling
+            # of a marked lead-in ("(3) ... records:" then "(4)"; "(h) ...:"
+            # then "(i)" read as the letter after "h").
+            if lead is not None and any(
+                c[0] == k and c[1] is not None and o is not None and c[1] == o + 1
+                for c in candidates
+                for k, o in lead.candidates
+            ):
+                break
+            choice = next((c for c in candidates if c[1] in (None, 1)), None)
+            if choice is None:
+                break
             run_kind, run_ordinal = choice
             items.append([block.body_start, block.end])
             continue
@@ -317,6 +336,7 @@ def read_source_lists(source_text: str) -> tuple[SourceList, ...]:
                 lead_in=(lead_start, block.end),
                 items=items,
                 conjunctive=_ALL_EACH_BOTH.search(lead_text) is not None,
+                paragraph=(block.body_start, block.end),
             )
         )
     return tuple(lists)
@@ -384,8 +404,12 @@ def _declared_outputs(module: Any) -> set[str]:
     return names
 
 
-def _overlaps(spans: Iterable[tuple[int, int]], target: tuple[int, int]) -> bool:
-    return any(start < target[1] and end > target[0] for start, end in spans)
+def _overlaps(spans: Sequence[tuple[int, int]], target: tuple[int, int]) -> bool:
+    """Whether a span overlaps ``target``; ``spans`` is sorted by start."""
+
+    # Only spans that start before the target ends can overlap it.
+    index = bisect.bisect_left(spans, (target[1],))
+    return any(end > target[0] for _start, end in spans[:index])
 
 
 def _excerpt_spans(
@@ -406,6 +430,8 @@ def _excerpt_spans(
     )
     if found:
         return (found,)
+    # Pieces between ellipses: more than one tuple is returned, and the caller
+    # counts them toward a join only.
     pieces = [piece.strip() for piece in re.split(r"\.\.\.|…", excerpt)]
     located = tuple(
         _source_proof_evidence_spans(source_text=source_text, evidence_text=piece)
@@ -429,6 +455,85 @@ def _item_citations(
         for name, located in spans.items()
     }
     return {name: cited for name, cited in cites.items() if cited}
+
+
+_FORMULA_WORDS = frozenset(
+    {"and", "or", "not", "if", "else", "elif", "in", "is", "true", "false"}
+    | {"True", "False", "None"}
+)
+
+
+def _operands(text: str) -> set[str]:
+    return {name for name in formula_identifiers(text) if name not in _FORMULA_WORDS}
+
+
+def _is_constant(rule: Mapping[str, Any]) -> bool:
+    """A rule whose formulas read nothing (a literal such as ``false``)."""
+
+    texts = list(_formula_texts(rule))
+    return bool(texts) and not any(_operands(text) for text in texts)
+
+
+def _split_top(text: str, word: str) -> list[str]:
+    """Split ``text`` at ``word`` outside parentheses and strings."""
+
+    parts: list[str] = []
+    depth, start, index, quote = 0, 0, 0, ""
+    pattern = re.compile(rf"\b{word}\b")
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif depth == 0 and (match := pattern.match(text, index)):
+            if index == 0 or not (text[index - 1].isalnum() or text[index - 1] == "_"):
+                parts.append(text[start:index])
+                start = index = match.end()
+                continue
+        index += 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts]
+
+
+def _chains(text: str, depth: int = 0) -> list[tuple[int, frozenset[str]]]:
+    """Each and/or chain of a formula: its operands that read a name, counted,
+    and the names that the chain reads."""
+
+    text = re.sub(r"#[^\n]*", " ", text).strip()
+    while text.startswith("not "):
+        text = text[4:].strip()
+    if depth > 40 or not text:
+        return []
+    for word in ("or", "and"):
+        parts = _split_top(text, word)
+        if len(parts) > 1:
+            names = frozenset().union(*(_operands(part) for part in parts))
+            own = sum(1 for part in parts if _operands(part))
+            nested = [c for part in parts for c in _chains(part, depth + 1)]
+            return [(own, names), *nested]
+    if text.startswith("(") and text.endswith(")"):
+        return _chains(text[1:-1], depth + 1)
+    return []
+
+
+def _encodes_items_inline(rule: Mapping[str, Any], item_count: int) -> bool:
+    """A formula that reads the lead-in's own condition and, in one and/or
+    chain apart from it, an operand for each item."""
+
+    for text in _formula_texts(rule):
+        reads = _operands(text)
+        for count, names in _chains(text):
+            if count >= item_count and reads - names:
+                return True
+    return False
 
 
 def _is_unread_gate(
@@ -512,10 +617,11 @@ def list_lead_in_join_issues(
         return closures[name]
 
     # A proof excerpt locates every place the source prints it. A refusal
-    # rests only on excerpts of derived rules that the source prints once; an
-    # excerpt printed more than once (a repeated lead-in such as "An
-    # individual who is:"), and the excerpts of parameters, only ever count
-    # toward a join.
+    # rests only on excerpts of derived rules that the source prints once, as
+    # written; an excerpt printed more than once (a repeated lead-in such as
+    # "An individual who is:"), pieces between ellipses and the excerpts of
+    # parameters only ever count toward a join. An excerpt printed many times
+    # is not located at every place (it is join evidence nowhere useful).
     citation = corpus_citation_path.strip("/").lower()
     spans_any: dict[str, tuple[tuple[int, int], ...]] = {}
     spans_unique: dict[str, tuple[tuple[int, int], ...]] = {}
@@ -530,21 +636,37 @@ def list_lead_in_join_issues(
             if not pieces:
                 unlocated.add(name)
             for found in pieces:
-                located.update(found)
-                if len(found) == 1:
+                if len(found) <= _MAX_OCCURRENCES:
+                    located.update(found)
+                if len(pieces) == 1 and len(found) == 1:
                     unique.update(found)
         spans_any[name] = tuple(sorted(located))
         spans_unique[name] = tuple(sorted(unique)) if name in derived else ()
     outputs = _declared_outputs(payload.get("module"))
+    constant = {name for name in derived if _is_constant(named[name])}
+
+    def entity(name: str) -> str:
+        return str(named[name].get("entity") or "").strip()
+
+    def connected(left: str, right: str) -> bool:
+        return left == right or left in closure(right) or right in closure(left)
 
     refusals: list[ValidationIssue] = []
     for source_list in lists:
         lead_citers = {
             name for name in derived if _overlaps(spans_any[name], source_list.lead_in)
         }
-        # Evidence that refuses: derived rules that cite an item by a unique
-        # excerpt. Evidence that joins: any rule that may cite an item.
-        item_rules = _item_citations(source_list, spans_unique)
+        paragraph_citers = {
+            name for name in named if _overlaps(spans_any[name], source_list.paragraph)
+        }
+        # Evidence that refuses: non-constant derived rules that cite an item
+        # by a unique excerpt. Evidence that joins: any rule that may cite an
+        # item.
+        item_rules = {
+            name: cited
+            for name, cited in _item_citations(source_list, spans_unique).items()
+            if name not in constant
+        }
         item_any = _item_citations(source_list, spans_any)
 
         def covered(name: str) -> frozenset[int]:
@@ -555,17 +677,56 @@ def list_lead_in_join_issues(
                 )
             )
 
+        def shared_paragraph_rule(members: Iterable[str]) -> bool:
+            """One rule that cites the lead-in's paragraph is read, for each
+            cited item, by a member that cites that item."""
+
+            members = list(members)
+            cited = frozenset().union(*(item_rules[m] for m in members))
+            return bool(cited) and any(
+                all(
+                    any(
+                        shared in closure(member)
+                        for member in members
+                        if index in item_rules[member]
+                    )
+                    for index in cited
+                )
+                for shared in paragraph_citers
+            )
+
         form: str | None = None
         detail = ""
-        if source_list.conjunctive and len(item_rules) >= 2 and not lead_citers:
+        # An item rule is joined to the lead-in when it cites the lead-in
+        # itself or has a read path to a rule that cites it.
+        unjoined = sorted(
+            name
+            for name in item_rules
+            if not any(connected(name, citer) for citer in lead_citers)
+        )
+        if (
+            source_list.conjunctive
+            and len(item_rules) >= 2
+            and unjoined
+            # Count or money items are factors of an amount, not conditions.
+            and all(
+                str(named[name].get("dtype") or "").strip() == "Judgment"
+                for name in item_rules
+            )
+        ):
             cited = frozenset().union(*item_rules.values())
-            if not any(covered(name) >= cited for name in derived):
+            if not any(
+                covered(name) >= cited for name in derived
+            ) and not shared_paragraph_rule(item_rules):
                 form = "split"
                 detail = (
                     "the lead-in states that all of the items hold, but the items "
                     f"are encoded in {len(item_rules)} rules "
                     f"({', '.join(f'`{n}`' for n in sorted(item_rules))}) that no "
-                    "rule reads together, and no rule cites the lead-in"
+                    "rule reads together, and "
+                    f"{', '.join(f'`{n}`' for n in unjoined)} "
+                    f"{'has' if len(unjoined) == 1 else 'have'} no read path "
+                    "to a rule that cites the lead-in"
                 )
         if form is None:
             for gate in sorted(lead_citers - unlocated):
@@ -580,6 +741,17 @@ def list_lead_in_join_issues(
                     spans_unique=spans_unique[gate],
                 ):
                     continue
+                # Another rule that cites the lead-in and reads an item rule
+                # applies the lead-in to the items.
+                if any(
+                    other != gate and closure(other) & set(item_any)
+                    for other in lead_citers
+                ):
+                    continue
+                # The gate encodes the items itself: beside the lead-in's own
+                # condition, one and/or chain reads an operand per item.
+                if _encodes_items_inline(named[gate], len(source_list.items)):
+                    continue
                 # The gate is unread and neither it nor a rule it reads cites
                 # an item, so no item rule has a read path to or from it.
                 loose = sorted(
@@ -587,7 +759,13 @@ def list_lead_in_join_issues(
                     for name in item_rules
                     # An item rule that cites the lead-in applies it itself.
                     if name not in lead_citers
+                    # No read path is possible across entities.
+                    and not (
+                        entity(name) and entity(gate) and entity(name) != entity(gate)
+                    )
                 )
+                if loose and shared_paragraph_rule(loose):
+                    loose = []
                 if loose:
                     form = "unread-gate"
                     detail = (

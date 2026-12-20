@@ -501,19 +501,32 @@ in the current item; a `NOTE` block between items is skipped; anything else
 ends the run. A rule cites a lead-in or an item when one of its proof excerpts
 lies on that text in the source. It refuses two shapes:
 
+An item run opens with an item that starts a sequence (ordinal 1, or a bullet);
+a marked lead-in followed by its own next sibling, such as `(3) ...:` then
+`(4)`, has no items. An item rule is a derived rule that cites an item and
+reads something; a rule with a constant formula is not an item rule.
+
 - `split`: the lead-in says all, each or both of the following; two or more
-  derived rules cite the items; no derived rule reads every cited item
-  (directly or through the rules it reads); and no derived rule cites the
-  lead-in.
+  item rules cite the items, and all of them are `Judgment` rules (a count or
+  money item is a factor of an amount); at least one item rule has no read
+  path to or from a rule that cites the lead-in; no derived rule reads every
+  cited item (directly or through the rules it reads); and no rule that cites
+  the paragraph of the lead-in is read, for each cited item, by an item rule
+  that cites that item.
 - `unread-gate`: a derived Judgment that no rule reads and that is not a
-  declared output cites the lead-in, and neither it nor a rule it reads cites
-  an item; a derived rule that does not cite the lead-in cites an item.
+  declared or deferred output cites the lead-in, and neither it nor a rule it
+  reads cites an item; an item rule on the same entity that does not cite the
+  lead-in cites an item. It does not fire when another rule that cites the
+  lead-in reads an item rule, when the gate's formula reads an operand for
+  each item in one and/or chain beside the lead-in's own condition, or when
+  the loose item rules read one rule that cites the paragraph of the lead-in
+  in the same way.
 
 A refusal rests only on excerpts of derived rules that the source prints once.
-A repeated excerpt, a parameter's excerpt and an excerpt between ellipses count
-only toward a join. A gate with an excerpt that is not located, or one that
-also cites text after the lead-in, is not read as a gate, because the local
-reading may not reach all of its items.
+A repeated excerpt, a parameter's excerpt and the pieces of an excerpt with an
+ellipsis count only toward a join. A gate with an excerpt that is not located,
+or one that also cites text after the lead-in, is not read as a gate, because
+the local reading may not reach all of its items.
 
 ## Keys the rules engine does not read
 

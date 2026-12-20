@@ -71,8 +71,8 @@ def _forms(payload, source):
 
 # -- known-bad shapes ------------------------------------------------------------
 
-# A conjunctive list whose items are split over a gate and a count (the shape of
-# the refused utility-allowance unit).
+# A conjunctive list whose items are split over two condition rules that no
+# rule reads together and that cite no lead-in.
 ALLOWANCE_SOURCE = """
 Costs billed apart from rent on a regular basis are used to set the widget allowance for the group.
 
@@ -103,7 +103,15 @@ ALLOWANCE_GATE = _rule(
     ],
     "owes_widget_costs and widget_costs_checked",
 )
-ALLOWANCE_SIZE = _rule(
+ALLOWANCE_SIZE_JUDGMENT = _rule(
+    "widget_group_sized",
+    [
+        "The size of the group",
+        "Members who are barred still count toward the size of the group.",
+    ],
+    "group_member_count_known",
+)
+ALLOWANCE_SIZE_COUNT = _rule(
     "widget_group_size",
     [
         "The size of the group",
@@ -114,15 +122,13 @@ ALLOWANCE_SIZE = _rule(
 )
 
 
-def test_a_conjunctive_list_split_over_two_unjoined_rules_is_refused():
-    assert _forms(_payload(ALLOWANCE_GATE, ALLOWANCE_SIZE), ALLOWANCE_SOURCE) == [
-        "split"
-    ]
+def test_a_conjunctive_list_split_over_two_unjoined_conditions_is_refused():
+    payload = _payload(ALLOWANCE_GATE, ALLOWANCE_SIZE_JUDGMENT)
+    assert _forms(payload, ALLOWANCE_SOURCE) == ["split"]
 
 
 # The lead-in is the last sentence of its paragraph, an annotation sits between
-# the items, and the consumer reads a raw input instead of the item rules (the
-# shape of the clean residency candidates).
+# the items, and the consumer reads a raw input instead of the item rules.
 HOME_SOURCE = """
 Living in the state is a condition of the program.
 
@@ -149,6 +155,11 @@ HOME_RESIDENT = _rule(
     ],
     "made_lasting_home and (not away_for_a_while or means_to_come_back)",
 )
+HOME_ARRIVAL = _rule(
+    "home_rule_met_on_arrival",
+    ["A person may meet the home rule on the day of arrival."],
+    "arrived_in_state",
+)
 HOME_MINIMUM_STAY = _rule(
     "minimum_stay_required",
     [
@@ -165,35 +176,43 @@ HOME_CONSUMER = _rule(
 
 
 def test_a_last_sentence_lead_in_with_an_annotation_between_items_is_refused():
-    payload = _payload(HOME_RESIDENT, HOME_MINIMUM_STAY, HOME_CONSUMER)
+    payload = _payload(HOME_RESIDENT, HOME_ARRIVAL, HOME_CONSUMER)
     assert _forms(payload, HOME_SOURCE) == ["split"]
 
 
 # A "for such cases, all of the following apply" list whose two items are
-# encoded as four separate duties that cite no lead-in.
+# encoded as four separate duties that read raw inputs and cite no lead-in.
 CASES_SOURCE = """
-Only the first part month is payable in some requests.
-
-For such cases, all of the following apply:
+Only the first part month is payable in some requests. For such cases, all of the following apply:
 
 ● Deny the part month and send a notice.
 
 ● Approve the later months and note that the first month is not paid.
 """
 
+CASES_DUTIES = (
+    _rule("part_month_denied", ["Deny the part month"], "only_part_month"),
+    _rule("denial_notice_sent", ["send a notice."], "only_part_month"),
+    _rule("later_months_approved", ["Approve the later months"], "later_ok"),
+    _rule(
+        "first_month_unpaid_noted",
+        ["note that the first month is not paid."],
+        "later_ok",
+    ),
+)
+
 
 def test_a_conjunctive_list_encoded_as_four_separate_duties_is_refused():
-    payload = _payload(
-        _rule("part_month_denied", ["Deny the part month"], "only_part_month"),
-        _rule("denial_notice_sent", ["send a notice."], "only_part_month"),
-        _rule("later_months_approved", ["Approve the later months"], "later_ok"),
-        _rule(
-            "first_month_unpaid_noted",
-            ["note that the first month is not paid."],
-            "later_ok",
-        ),
+    assert _forms(_payload(*CASES_DUTIES), CASES_SOURCE) == ["split"]
+
+
+def test_a_rule_that_cites_the_lead_in_without_a_read_path_does_not_join():
+    citer = _rule(
+        "such_case_steps_apply",
+        ["For such cases, all of the following apply:"],
+        "only_part_month",
     )
-    assert _forms(payload, CASES_SOURCE) == ["split"]
+    assert _forms(_payload(citer, *CASES_DUTIES), CASES_SOURCE) == ["split"]
 
 
 # An unread Judgment cites only a lead-in, while the item rules have no read
@@ -228,8 +247,8 @@ def test_an_unread_gate_on_a_lead_in_with_unjoined_item_rules_is_refused():
 
 def test_the_refusal_is_typed_and_reaches_the_complete_source_gate():
     analysis = analyze_complete_source_unit(
-        yaml.safe_dump(_payload(ALLOWANCE_GATE, ALLOWANCE_SIZE), sort_keys=False),
-        ALLOWANCE_SOURCE,
+        yaml.safe_dump(_payload(*CASES_DUTIES), sort_keys=False),
+        CASES_SOURCE,
         corpus_citation_path=CITATION,
         test_cases=[],
         extract_numeric_occurrences=functools.partial(
@@ -247,10 +266,7 @@ def test_the_refusal_is_typed_and_reaches_the_complete_source_gate():
         if getattr(issue, "check", None) == CHECK_LIST_LEAD_IN_UNJOINED.id
     ]
     assert len(found) == 1
-    assert (
-        "The amount of the widget allowance is set by all of the following:"
-        in (found[0])
-    )
+    assert "For such cases, all of the following apply:" in found[0]
     assert found[0].subject.citation == CITATION
 
 
@@ -261,9 +277,9 @@ def test_a_rule_that_reads_every_item_rule_joins_the_list():
     joiner = _rule(
         "widget_allowance_basis_met",
         ["Costs billed apart from rent on a regular basis"],
-        "widget_costs_usable and widget_group_size > 0",
+        "widget_costs_usable and widget_group_sized",
     )
-    payload = _payload(ALLOWANCE_GATE, ALLOWANCE_SIZE, joiner)
+    payload = _payload(ALLOWANCE_GATE, ALLOWANCE_SIZE_JUDGMENT, joiner)
     assert _forms(payload, ALLOWANCE_SOURCE) == []
 
 
@@ -271,9 +287,9 @@ def test_the_rule_that_cites_the_lead_in_and_reads_the_items_joins_the_list():
     joiner = _rule(
         "home_rule_met",
         ["Meeting the home rule includes all of the following:"],
-        "state_resident and not minimum_stay_required",
+        "state_resident and home_rule_met_on_arrival",
     )
-    payload = _payload(HOME_RESIDENT, HOME_MINIMUM_STAY, HOME_CONSUMER, joiner)
+    payload = _payload(HOME_RESIDENT, HOME_ARRIVAL, HOME_CONSUMER, joiner)
     assert _forms(payload, HOME_SOURCE) == []
 
 
@@ -398,8 +414,8 @@ def test_a_lead_in_printed_twice_is_not_evidence_of_a_gate():
 
 
 def test_a_gate_that_also_cites_text_after_the_lead_in_is_not_a_gate():
-    # The skipped letter "E" and the unmarked paragraph end the local run
-    # early; the gate's own excerpt after the lead-in keeps it out.
+    # The unmarked paragraph ends the local run before item C; the gate's own
+    # excerpt after the lead-in keeps it out.
     source = """
 The sponsor's income is not counted for the following people:
 
@@ -471,5 +487,262 @@ The amount of the allowance is set by all of the following.
 ● A duty to pay
 
 ● The size of the group
+"""
+    assert read_source_lists(source.strip()) == ()
+
+
+def test_a_count_item_is_a_factor_of_an_amount_not_a_split_condition():
+    payload = _payload(ALLOWANCE_GATE, ALLOWANCE_SIZE_COUNT)
+    assert _forms(payload, ALLOWANCE_SOURCE) == []
+
+
+def test_a_constant_item_rule_is_not_an_item_rule():
+    payload = _payload(HOME_RESIDENT, HOME_MINIMUM_STAY, HOME_CONSUMER)
+    assert _forms(payload, HOME_SOURCE) == []
+
+
+def test_item_rules_that_read_one_rule_citing_the_lead_in_paragraph_are_joined():
+    shared = _rule(
+        "only_part_month_payable",
+        ["Only the first part month is payable in some requests."],
+        "only_part_month",
+    )
+    duties = tuple(
+        {
+            **rule,
+            "versions": [
+                {"effective_from": "2026-01-01", "formula": "only_part_month_payable"}
+            ],
+        }
+        for rule in CASES_DUTIES
+    )
+    assert _forms(_payload(shared, *duties), CASES_SOURCE) == []
+
+
+def test_a_transitive_reader_of_every_item_rule_joins_the_list():
+    middle = _rule(
+        "widget_costs_and_size",
+        ["Costs billed apart from rent on a regular basis"],
+        "widget_costs_usable and widget_group_sized",
+    )
+    top = _rule(
+        "widget_allowance_set",
+        ["The group gets the full allowance when it pays a heating cost."],
+        "widget_costs_and_size",
+    )
+    payload = _payload(ALLOWANCE_GATE, ALLOWANCE_SIZE_JUDGMENT, middle, top)
+    assert _forms(payload, ALLOWANCE_SOURCE) == []
+
+
+def test_another_lead_in_citer_that_reads_an_item_rule_applies_the_lead_in():
+    other = _rule(
+        "allowance_selected",
+        ["Groups billed apart get one of the following allowances:"],
+        "full_allowance or billed_apart",
+    )
+    assert _forms(_payload(CHOICE_GATE, other, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+
+
+def test_no_read_path_is_asked_across_entities():
+    gate = {**CHOICE_GATE, "entity": "Person"}
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+
+
+def test_a_gate_with_one_operand_per_item_in_one_chain_encodes_the_items():
+    gate = {
+        **CHOICE_GATE,
+        "versions": [
+            {
+                "effective_from": "2026-01-01",
+                "formula": "billed_apart and (pays_heating or pays_two_other_costs"
+                " or pays_only_phone)",
+            }
+        ],
+    }
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+
+
+def test_a_declared_or_deferred_output_is_not_an_unread_gate():
+    for key, entry in (
+        ("outputs", "allowance_choice_applies"),
+        (
+            "deferred_outputs",
+            {"output": f"{CITATION}#allowance_choice_applies", "reason": "x"},
+        ),
+    ):
+        payload = _payload(CHOICE_GATE, *CHOICE_ITEMS)
+        payload["module"][key] = [entry]
+        assert _forms(payload, CHOICE_SOURCE) == [], key
+
+
+def test_a_parameter_excerpt_only_joins():
+    parameter = {
+        **_rule(
+            "heating_cost_minimum",
+            ["Full allowance when a heating cost is paid"],
+            "1",
+            dtype="Count",
+            kind="parameter",
+        )
+    }
+    gate = {
+        **CHOICE_GATE,
+        "versions": [
+            {"effective_from": "2026-01-01", "formula": "heating_cost_minimum > 0"}
+        ],
+    }
+    # A gate that reads a parameter citing an item covers that item.
+    assert _forms(_payload(gate, parameter, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+    # Parameters that cite the items of a conjunctive list are not item rules.
+    params = [
+        _rule(f"p{index}", [excerpt], "1", dtype="Count", kind="parameter")
+        for index, excerpt in enumerate(
+            ["Deny the part month", "Approve the later months"]
+        )
+    ]
+    assert _forms(_payload(*params, CHOICE_GATE), CASES_SOURCE) == []
+
+
+def test_a_gate_with_an_excerpt_that_is_not_located_is_not_a_gate():
+    gate = _rule(
+        "allowance_choice_applies",
+        [
+            "Groups billed apart get one of the following allowances:",
+            "Text that the source does not print.",
+        ],
+        "billed_apart",
+    )
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+
+
+def test_ellipsis_pieces_join_but_do_not_refuse():
+    # Two rules that cite the items only through pieces between ellipses are
+    # not item rules, so the split shape has no evidence.
+    by_pieces = _payload(
+        _rule("denied", ["Deny the part month ... send a notice."], "only_part_month"),
+        _rule(
+            "approved",
+            ["Approve the later months ... the first month is not paid."],
+            "later_ok",
+        ),
+    )
+    assert _forms(by_pieces, CASES_SOURCE) == []
+    # A joiner located only through pieces still joins the duties.
+    joiner = _rule(
+        "steps_applied",
+        ["Deny the part month ... note that the first month is not paid."],
+        "part_month_denied and later_months_approved",
+    )
+    two = (CASES_DUTIES[0], CASES_DUTIES[2])
+    assert _forms(_payload(*two), CASES_SOURCE) == ["split"]
+    assert _forms(_payload(*two, joiner), CASES_SOURCE) == []
+
+
+def test_a_marked_lead_in_followed_by_its_own_next_sibling_has_no_items():
+    source = """
+(3) Keep the following records:
+
+(4) Another duty.
+
+(h) Report the following:
+
+(i) A later duty.
+"""
+    assert read_source_lists(source.strip()) == ()
+
+
+def test_a_bullet_lead_in_keeps_its_bullet_items():
+    source = """
+● A card with one of the following codes:
+
+● Code one
+
+● Code two
+"""
+    (only,) = read_source_lists(source.strip())
+    assert len(only.items) == 2
+
+
+def test_a_gate_chain_that_only_encodes_the_lead_in_condition_is_refused():
+    # The chain has as many operands as there are items, but no operand of
+    # the gate lies outside it, so it encodes the lead-in's own condition.
+    gate = {
+        **CHOICE_GATE,
+        "versions": [
+            {
+                "effective_from": "2026-01-01",
+                "formula": "not in_shared_house and not in_foster_care and billed",
+            }
+        ],
+    }
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
+
+
+def test_an_item_with_one_reader_of_the_paragraph_rule_is_joined():
+    # One of the two rules on the first item reads the paragraph rule; the
+    # other does not. Each item still has a rule that reads it.
+    shared = _rule(
+        "only_part_month_payable",
+        ["Only the first part month is payable in some requests."],
+        "only_part_month",
+    )
+    reads_shared = [
+        {
+            **rule,
+            "versions": [
+                {"effective_from": "2026-01-01", "formula": "only_part_month_payable"}
+            ],
+        }
+        for rule in CASES_DUTIES
+    ]
+    payload = _payload(shared, reads_shared[0], CASES_DUTIES[1], *reads_shared[2:])
+    assert _forms(payload, CASES_SOURCE) == []
+    # No rule on the second item reads it: refused.
+    payload = _payload(shared, *reads_shared[:2], *CASES_DUTIES[2:])
+    assert _forms(payload, CASES_SOURCE) == ["split"]
+
+
+def test_loose_item_rules_that_read_a_rule_on_the_lead_in_paragraph_are_joined():
+    source = """
+Groups billed apart pay their own costs. Groups billed apart get one of the following allowances:
+
+● Full allowance when a heating cost is paid
+
+● Part allowance when two other costs are paid
+"""
+    shared = _rule(
+        "billed_apart_group", ["Groups billed apart pay their own costs."], "apart"
+    )
+    items = [
+        _rule(name, [excerpt], "billed_apart_group")
+        for name, excerpt in (
+            ("full_allowance", "Full allowance when a heating cost is paid"),
+            ("part_allowance", "Part allowance when two other costs are paid"),
+        )
+    ]
+    assert _forms(_payload(CHOICE_GATE, shared, *items), source) == []
+    # Without the shared read the gate governs nothing.
+    raw = [
+        {**rule, "versions": [{"effective_from": "2026-01-01", "formula": "x"}]}
+        for rule in items
+    ]
+    assert _forms(_payload(CHOICE_GATE, shared, *raw), source) == ["unread-gate"]
+
+
+def test_parameters_that_cite_the_items_are_not_item_rules():
+    parameters = [
+        {**rule, "kind": "parameter", "dtype": "Judgment"} for rule in CHOICE_ITEMS
+    ]
+    other = _rule("other_rule", [], "billed_apart")
+    assert _forms(_payload(CHOICE_GATE, other, *parameters), CHOICE_SOURCE) == []
+
+
+def test_a_run_that_does_not_open_a_sequence_is_not_a_list():
+    source = """
+Report the following:
+
+(c) A third duty.
+
+(d) A fourth duty.
 """
     assert read_source_lists(source.strip()) == ()
