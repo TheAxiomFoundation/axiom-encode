@@ -376,6 +376,22 @@ def _formula_file(identifiers: int, *, rules: int = 1, prefix: str = "v") -> str
     return "rules:\n" + body
 
 
+def test_a_small_file_of_many_nodes_selects_every_composition(tmp_path: Path):
+    # Bytes do not bound the composer's parse: one list of short scalars
+    # costs far more time and memory than long lines of the same size.
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "oracle-coverage-pending.yaml"
+    (root / changed).write_bytes(
+        b"x: [" + b",".join([b"a"] * scope.COMPOSER_EVENT_LIMIT) + b"]\n"
+    )
+
+    selection = _select(root, {changed}, base=lambda path: b"pending: []\n")
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert selection.reasons[TARIFF][0].startswith("composer parses changed files")
+
+
 def test_composer_index_work_bounds_the_composers_quadratic_cost():
     # One rule with k unique identifiers: the composer checks each against
     # its list of the rule's identifiers and of the file's identifiers.
@@ -435,7 +451,17 @@ def test_the_composer_bounds_hold_for_all_changed_files_together(
     assert select({first}).paths == ()
     by_bytes = select({first, second})
 
+    monkeypatch.setattr(scope, "COMPOSER_FILE_BYTES_LIMIT", 16 * 1024 * 1024)
+    events = scope._composer_payload(_formula_file(30).encode())[1]
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", events + events // 2)
+    assert select({first}).paths == ()
+    by_events = select({first, second})
+
     assert set(by_work.paths) == set(by_bytes.paths) == {COMPOSITION, TARIFF}
+    assert set(by_events.paths) == {COMPOSITION, TARIFF}
+    assert by_events.reasons[TARIFF][0].startswith(
+        f"composer parses changed files of over {events + events // 2} YAML events"
+    )
     assert by_work.reasons[TARIFF][0].startswith("composer index work")
     assert by_bytes.reasons[TARIFF][0].startswith(
         f"composer loads changed files of over {size + size // 2} bytes in all"
@@ -979,13 +1005,17 @@ def test_the_composer_file_limit_is_sixteen_mebibytes():
 
 
 def test_real_composer_and_selector_agree_on_a_dense_file_at_the_size_limit(
-    real_composer: Path, tmp_path: Path
+    real_composer: Path, tmp_path: Path, monkeypatch
 ):
     # The limit is where the evidence ends. A dense file of exactly the
     # limit composes the same program, and the same file with a last line
     # that breaks the composer's load fails the composition. The scope must
     # read to that last line: a parse that stops early, or that is skipped
     # for a large file, misses it.
+    # This file has about 2.4 million YAML events, over the event bound
+    # (`test_a_small_file_of_many_nodes_selects_every_composition`). Lift that
+    # bound here: this test is about the byte limit and the last line.
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", 10**9)
     root = _composer_repository(tmp_path)
     (root / _LARGE).write_bytes(b"entries: []\n")
     base_tree = tmp_path / "base" / "rulespec-us"

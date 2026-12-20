@@ -1304,6 +1304,8 @@ class EvalWorkspace:
     review_findings_files: list[EvalContextFile] = field(default_factory=list)
     policy_prefix: str | None = None
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    # Federal slots this unit's source text can fill, as (program, slot).
+    program_slots: tuple[tuple[str, Any], ...] = ()
     # Context files the budget withheld from the model (dropped, or given in
     # interface form). Their real bytes are kept outside the model's
     # workspace, under `withheld_context_root`, so the eval root still gets
@@ -7581,10 +7583,14 @@ def prepare_eval_workspace(
             context_priorities.append((ContextPriority.TEST, len(context_files) - 2))
 
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    program_slots: tuple[tuple[str, Any], ...] = ()
     excluded_imports: dict[str, tuple[str, list[str]]] = {}
     if mode == "repo-augmented":
         sibling_module_rule_names = _same_directory_sibling_rule_names(
             target_rel, context_corpus_root
+        )
+        program_slots = _program_slots_for_prompt(
+            target_rel, context_corpus_root, source_text
         )
         selected = _auto_select_context_files(citation, context_corpus_root)
         precedent_paths = list(selected)
@@ -7826,6 +7832,7 @@ def prepare_eval_workspace(
         review_findings_files=review_findings_files,
         policy_prefix=jurisdiction_prefix(context_corpus_root),
         sibling_module_rule_names=sibling_module_rule_names,
+        program_slots=program_slots,
         withheld_context_root=(
             withheld_context_root if withheld_context_files else None
         ),
@@ -8516,6 +8523,72 @@ def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
         for part in re.split(r"([0-9]+)", name)
         if part
     )
+
+
+def _program_slots_for_prompt(
+    target_rel: Path | None,
+    policy_root: Path,
+    source_text: str,
+) -> tuple[tuple[str, Any], ...]:
+    """The federal slots this unit's source text can fill (prompt advice).
+
+    Selection (``program_slots.select_slots``): the programs whose program
+    file scopes a module in the target's directory; of their federal slots,
+    those whose name shares at least two content words, and at least half of
+    them, with the source text; at most eight. The validator check
+    ``find_program_slot_fill_issues`` stays the gate, so anything unreadable
+    gives an empty list.
+    """
+    if target_rel is None:
+        return ()
+    from axiom_encode.program_slots import slots_for_prompt
+
+    try:
+        return slots_for_prompt(policy_root, Path(target_rel), source_text)
+    except Exception:  # advice only; the validator is the gate
+        return ()
+
+
+def _format_program_slot_section(program_slots: Sequence[tuple[str, Any]]) -> str:
+    """Tell the encoder which federal slots its unit may fill, by name."""
+    if not program_slots:
+        return ""
+    lines = []
+    for program, slot in program_slots:
+        entity = (
+            "/".join(
+                f"the member entity of relation `{item[len('member of ') :]}`"
+                if item.startswith("member of ")
+                else item
+                for item in slot.entities
+            )
+            or "any entity"
+        )
+        period = "/".join(slot.periods) or "any period"
+        kind = slot.dtype_hint or "type not stated"
+        if slot.unit_hint:
+            kind = f"{kind} ({slot.unit_hint})"
+        reader = slot.readers[0]
+        lines.append(
+            f"  - `{slot.name}` (program `{program}`): entity {entity}, period "
+            f"{period}, {kind}; read by `{reader.rule}` "
+            f"({reader.citation or reader.module})"
+        )
+    listing = "\n".join(lines)
+    return f"""
+Federal slots that this source unit may fill:
+- A federal rule on the program's benefit path reads each name below, and no
+  federal rule defines it. The state fills a slot by giving one rule exactly
+  that name, entity and period. Validation rejects a rule that takes a slot
+  name on another entity or period (`Federal slot fill mismatch`).
+{listing}
+- If this source unit states the value of one of these slots for the whole
+  entity and period shown, name that rule exactly as the slot.
+- If the unit states only a part of a slot (one expense type of a total, one
+  route of a condition), or states it per person, per payment or per day, do
+  not use the slot name: name the rule for what the unit states.
+- If the unit states none of them, ignore this list.
+"""
 
 
 def _same_directory_sibling_rule_names(
@@ -9355,6 +9428,69 @@ class _CitedCfrSectionGroup:
     @property
     def label(self) -> str:
         return f"{self.title} CFR {self.part}.{self.section}"
+
+
+# Rendered only for a federal CFR paragraph unit, inside the complete-source
+# deferral rules. In the CFR-deferral A/B of 2026-12-19, 60 of 156 refused
+# deferral entries named a paragraph of the unit's own section, which the
+# validator never accepts as a dependency. A section unit holds its
+# paragraphs itself and gets no rule.
+_CFR_OWN_SECTION_DEFERRAL_RULE = """\
+  In this U.S. regulation paragraph unit, another paragraph of the unit's own
+  section outside this unit (`paragraph (e)(1) of this section`, or a `§`/CFR
+  citation with the unit's own title, part and section; not this paragraph,
+  its branches or the paragraphs that contain it) is not a dependency to defer
+  on: the completeness validator never accepts it as one. When a branch uses
+  an amount or determination from such a paragraph, import that paragraph's
+  export when the context lists one; otherwise declare that amount or
+  determination as a local `input:` whose name keeps the paragraph pointer
+  (for example `allotment_under_paragraph_e_1`), and encode the branch. When a
+  branch makes an exception for such a paragraph (`except`, `unless`, `subject
+  to`), import that paragraph's export as a guard when the context lists one.
+  Otherwise, for each paragraph that the exception cites, emit the general
+  rule that the branch states as an output named with the suffix
+  `_before_paragraph_<markers>_limit`, and emit the branch's output as that
+  rule guarded by one local Boolean input for each cited paragraph, named
+  after the source's own exception words and keeping that paragraph's pointer
+  (for `except as provided in paragraph (h)`:
+  `household_may_appeal_before_paragraph_h_limit and not
+  household_appeal_barred_as_provided_in_paragraph_h`), with companion tests
+  that toggle each input; do not defer it. Where `except`, `unless` or
+  `subject to` comes before the citation of such a paragraph in the same
+  sentence or clause, and the branch uses an amount or determination from that
+  paragraph without an import, also emit a derived output named with the
+  suffix for that paragraph whose formula is the local input (for example
+  `allotment_before_paragraph_e_1_limit` with formula
+  `allotment_under_paragraph_e_1`). For such
+  a paragraph this rule replaces every other rule in this prompt that says to
+  defer the affected output or the module on a cross-reference, not to model a
+  cross-referenced value as a local input, to stop with a missing-upstream
+  request, or not to emit a formula that ignores a carve-out, including
+  deferral ground (1) of the branch coverage plan. Never defer the whole unit
+  because it refers to such a paragraph. For example, a 7 CFR 273.10(a) unit
+  that says `as calculated in paragraph (e)(1) of this section` imports the
+  273.10(e)(1) export or declares that amount as an input. A repeal or
+  runtime-gap deferral whose `reason` cites the branch itself is not affected.
+"""
+
+
+def _cfr_own_section_deferral_rule(corpus_citation_path: str | None) -> str:
+    """Return the own-section deferral rule for a CFR paragraph unit, else ``""``."""
+
+    if (
+        not corpus_citation_path
+        or _us_cfr_unit_section_key(corpus_citation_path) is None
+    ):
+        return ""
+    try:
+        citation_path = _corpus_resolver.normalize_corpus_identifier(
+            corpus_citation_path
+        )
+    except (_corpus_resolver.CorpusResolutionError, ValueError):
+        return ""
+    if len(citation_path.split("/")) <= 5:
+        return ""
+    return _CFR_OWN_SECTION_DEFERRAL_RULE
 
 
 def _us_cfr_unit_section_key(citation: str) -> tuple[str, str, str] | None:
@@ -14751,7 +14887,7 @@ import or re-export that exact canonical concept instead of duplicating it local
                 workspace.sibling_module_rule_names,
                 rulespec_context_files,
             )
-        )
+        ) + _format_program_slot_section(workspace.program_slots)
         cited_context_imports_section = _format_cited_context_import_guidance(
             source_text,
             rulespec_context_files,
@@ -15386,7 +15522,9 @@ Complete-source-unit mode is enabled for this request:
   the unit's own path (here `us/regulation/7/273/10`). Follow the citation
   with the concrete missing input or runtime capability; do not infer a
   citation beyond the supplied source.
-  Never guess a blocker target.
+"""
+            + _cfr_own_section_deferral_rule(corpus_citation_path)
+            + """  Never guess a blocker target.
 """
             + _format_branch_coverage_plan(
                 deferral_anchor,
@@ -15558,7 +15696,7 @@ RuleSpec requirements:
   predicate needed by the requested parent provision, import the child output
   and compose it. Do not copy the child formula or its factual inputs into the
   parent file.
-- Do not create standalone small-number parameters just to restate prose such as "one-time" or "more than one consecutive month" when the number only qualifies a local factual condition. Encode the whole source-stated condition as a fact predicate or derived condition unless the scalar is an independent reusable amount, rate, threshold, cap, or limit.
+- Do not create standalone small-number parameters just to restate prose such as "one-time" when the number only names or labels something. A number that a positive condition compares a count with is a threshold: when the source says "more than N", "at least N", or "no more than N" of something ("more than one residence", "at least two utility expenses"), declare a `dtype: Count` input for how many of those things there are, name N as a `kind: parameter` with `dtype: Count` whose proof atom quotes that condition, compare the input with it using the source operator ("more than N" gives `> N`, "at least N" gives `>= N`, "no more than N" gives `<= N`), and add companion cases at N and at N+1 ("more than N", "no more than N") or N-1 ("at least N"). Do not restate that comparison as a Boolean input. When the counted things are household members or other related persons with a stated attribute ("at least one member who is age 60 or older"), count them with `count_where` over the relation and a Person rule, as the bullet that starts "Name every number" says, instead of a Count input. This applies to the same three wordings only. For that form, add cases for the Person rule where it holds and where it does not, and household cases at N and across N, in the same period, whose member lists differ only in who meets the rule and whose other inputs are identical; give every member every input that the Person rule reads, and do not let the Person rule compare with N. Make that comparison the whole formula or one part of a top-level `and`, and build the Person rule from comparisons of declared Person inputs only; let the other parts of that `and` read only local rules, parameters and declared inputs, with no calls and no comparison with N. For a negated count condition ("has not paid rent for more than one consecutive month") and for other count wordings ("two or more", "fewer than three"), encode the whole source-stated condition as a fact predicate or derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule names; the file path is already the legal ID. Keep names concise and semantic unless a copied public interface must be preserved.
 - For a replacement target, only exact names listed by the Exact-oracle
   replacement contract may retain the target path's year/legal-source identity.
@@ -16116,7 +16254,10 @@ RuleSpec requirements:
   tax-unit outputs. Do not assert relation-child outputs in the parent entity's
   case.
 - Do not collapse a list of cited exceptions or cross-reference carve-outs into one aggregate fact such as `sections_..._do_not_preclude...`. Encode or import each cited exception separately, then combine them in a helper if useful.
-- If `./source.txt` says someone is "aged 18 or over", "under 25", or similar, model the legal age predicate instead of inventing documentary age constants.
+- If the source says someone is "aged 18 or over", "under 25", or similar,
+  model the legal age predicate as a Person rule that compares age with a named
+  threshold parameter (`person_age >= <threshold>`), not as a documentary age
+  input or an unnamed age constant.
 - When source text uses amendment markup like `[old] new`, treat the bracketed value as superseded text. Encode the current unbracketed value/effective date unless the task explicitly asks for historical text.
 - If `./source.txt` makes an allowance, deduction, exemption, or eligibility branch conditional on billed, paid, incurred, anticipated, or other cost/expense facts, encode a positive fact predicate for that source-stated condition. Do not model availability solely as `not` other categories.
 - When the cost/expense fact only matters after exclusion predicates, exported amount/quantity formulas consumed by dependent modules must guard the exclusions before referencing the branch-specific fact, so excluded cases do not require that fact as an input. For example, the amount should use `if other_allowance_eligible: 0 else: if household_has_telephone_cost: amount else: 0` rather than `if telephone_eligible: amount else: 0` when `telephone_eligible` itself references the branch-specific telephone-cost input.
@@ -16127,6 +16268,18 @@ RuleSpec requirements:
 - Do not invent `dtype: String` variables just to restate the effective date.
 - Do not decompose legal dates into numeric `year`, `month`, or `day` scalar variables.
 - Do not create public outputs for structural table row labels, household-size row indexes, or branch numbers. When those labels are source-stated numeric bounds or grid cells, keep them as private named numeric concepts or indexed table/grid values; consuming formulas should reference names rather than embedding the policy literal.
+- Name every number that the source states as a rule's range or threshold bound
+  (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a
+  scalar `kind: parameter` with a proof atom, or as an indexed bound column for
+  an interval table. Keep the source operator: `9-17` gives `>= 9`; "more than
+  8" gives `> 8`. For "a member aged 60 or older" use
+  `count_where(member_of_household, <Person rule: age >= that parameter>) >=
+  <Count parameter for one>`, not an input name, a household proxy age, or an
+  unused parameter. For a count condition, the bullet that starts "Do not
+  create standalone small-number parameters" decides the form; it keeps "two or
+  more", "fewer than three" and negated count conditions as a fact predicate.
+  Do not name labels ("48 States"), dates, citations or page numbers as
+  parameters.
 - If a source-stated scalar is needed to compute another local scalar, reference
   the named scalar concept instead of repeating its literal value in a formula.
   For example, if the source states a five-year period and a one-fifth fraction,
