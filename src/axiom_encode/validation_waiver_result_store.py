@@ -648,7 +648,10 @@ def writer_identity_issue(environ: Mapping[str, str]) -> str | None:
     if owner != writer.repository_owner:
         return f"repository owner {owner!r} is not {writer.repository_owner}"
     repository = str(environ.get("GITHUB_REPOSITORY"))
-    if repository.partition("/")[0] != writer.repository_owner:
+    if (
+        not _REPOSITORY_RE.fullmatch(repository)
+        or repository.partition("/")[0] != writer.repository_owner
+    ):
         return f"repository {repository!r} is not owned by {writer.repository_owner}"
     return None
 

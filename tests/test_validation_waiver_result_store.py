@@ -100,6 +100,27 @@ REFUSED_WRITERS = {
         k: v for k, v in PERMITTED.items() if k != "GITHUB_REF_PROTECTED"
     },
     "main marked unprotected": dict(PERMITTED, GITHUB_REF_PROTECTED="false"),
+    # Variant spellings: the rule compares exact values.
+    "event spelled Push": dict(PERMITTED, GITHUB_EVENT_NAME="Push"),
+    "event with a trailing space": dict(PERMITTED, GITHUB_EVENT_NAME="push "),
+    "ref with a trailing space": dict(PERMITTED, GITHUB_REF="refs/heads/main "),
+    "protection spelled True": dict(PERMITTED, GITHUB_REF_PROTECTED="True"),
+    "protection spelled 1": dict(PERMITTED, GITHUB_REF_PROTECTED="1"),
+    "protection empty": dict(PERMITTED, GITHUB_REF_PROTECTED=""),
+    "owner in lowercase": dict(
+        PERMITTED,
+        GITHUB_REPOSITORY_OWNER="theaxiomfoundation",
+        GITHUB_REPOSITORY="theaxiomfoundation/rulespec-us",
+    ),
+    "owner variable in lowercase": dict(
+        PERMITTED, GITHUB_REPOSITORY_OWNER="theaxiomfoundation"
+    ),
+    "repository owner part in lowercase": dict(
+        PERMITTED, GITHUB_REPOSITORY="theaxiomfoundation/rulespec-us"
+    ),
+    "repository without a name": dict(
+        PERMITTED, GITHUB_REPOSITORY="TheAxiomFoundation"
+    ),
 }
 # The command's options; the reader's repository comes from its environment.
 TRUSTED = {"trusted_run_id": RUN_ID, "trusted_head_sha": HEAD_SHA}
@@ -662,6 +683,15 @@ def test_the_writer_identity_is_one_constant():
 @pytest.mark.parametrize("writer", sorted(REFUSED_WRITERS))
 def test_the_rule_refuses_each_other_writer(writer):
     assert store.writer_identity_issue(REFUSED_WRITERS[writer]) is not None
+
+
+# The owner check itself needs the full owner/name form.
+def test_a_repository_without_a_name_fails_the_owner_check():
+    issue = store.writer_identity_issue(
+        dict(PERMITTED, GITHUB_REPOSITORY="TheAxiomFoundation")
+    )
+
+    assert issue is not None and "is not owned by" in issue
 
 
 @pytest.mark.parametrize("event", ["push", "schedule"])
