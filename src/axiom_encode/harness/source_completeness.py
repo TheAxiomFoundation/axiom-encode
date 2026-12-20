@@ -2650,8 +2650,10 @@ _OWN_SECTION_DEPENDENCY_HINT = (
     "local input whose name keeps the paragraph pointer (for example "
     "`..._under_paragraph_e_1`), and encode the branch. For an `except`, "
     "`unless` or `subject to` reference to that paragraph, import its export as "
-    "a guard when the context lists one; otherwise encode the general rule "
-    "without a deferral."
+    "a guard when the context lists one; otherwise encode the general rule, "
+    "without a deferral, as an output whose name ends in "
+    "`_before_paragraph_<markers>_limit` (for example "
+    "`..._before_paragraph_e_1_limit`)."
 )
 
 

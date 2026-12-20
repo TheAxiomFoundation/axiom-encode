@@ -9446,11 +9446,15 @@ _CFR_OWN_SECTION_DEFERRAL_RULE = """\
   `allotment_under_paragraph_e_1`), and encode the branch. When a branch makes
   an exception for such a paragraph (`except`, `unless`, `subject to`), import
   that paragraph's export as a guard when the context lists one; otherwise
-  encode the general rule that the branch states, and do not defer it. For such
-  a paragraph this rule replaces every other rule in this prompt that says to
-  defer the affected output or the module on a cross-reference, not to model a
-  cross-referenced value as a local input, or to stop with a missing-upstream
-  request, including deferral ground (1) of the branch coverage plan. Never
+  encode the general rule that the branch states as an output whose name ends
+  in `_before_paragraph_<markers>_limit` (for paragraph (e)(1):
+  `household_is_eligible_before_paragraph_e_1_limit`), which marks the
+  exception as not yet applied, and do not defer it. For such a paragraph this
+  rule replaces every other rule in this prompt that says to defer the
+  affected output or the module on a cross-reference, not to model a
+  cross-referenced value as a local input, to stop with a missing-upstream
+  request, or not to emit a formula that ignores a carve-out, including
+  deferral ground (1) of the branch coverage plan. Never
   defer the whole unit because it refers to such a paragraph. For example, a 7
   CFR 273.10(a) unit that says `as calculated in paragraph (e)(1) of this
   section` imports the 273.10(e)(1) export or declares that amount as an

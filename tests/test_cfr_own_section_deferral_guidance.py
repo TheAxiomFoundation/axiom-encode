@@ -72,12 +72,15 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         "When a branch makes an exception for such a paragraph (`except`, "
         "`unless`, `subject to`), import that paragraph's export as a guard when "
         "the context lists one; otherwise encode the general rule that the branch "
-        "states, and do not defer it.",
+        "states as an output whose name ends in `_before_paragraph_<markers>_limit` "
+        "(for paragraph (e)(1): `household_is_eligible_before_paragraph_e_1_limit`), "
+        "which marks the exception as not yet applied, and do not defer it.",
         "For such a paragraph this rule replaces every other rule in this prompt "
         "that says to defer the affected output or the module on a "
         "cross-reference, not to model a cross-referenced value as a local input, "
-        "or to stop with a missing-upstream request, including deferral ground "
-        "(1) of the branch coverage plan.",
+        "to stop with a missing-upstream request, or not to emit a formula that "
+        "ignores a carve-out, including deferral ground (1) of the branch coverage "
+        "plan.",
         "Never defer the whole unit because it refers to such a paragraph.",
         "For example, a 7 CFR 273.10(a) unit that says `as calculated in paragraph "
         "(e)(1) of this section` imports the 273.10(e)(1) export or declares that "
@@ -133,6 +136,10 @@ def test_default_prompt_has_no_rule(tmp_path):
         "encoded.",
         "Cannot be computed until 7 CFR 999.10(e)(1) is encoded.",
         "Cannot be computed until § 999.10(e)(1) is encoded.",
+        "Cannot be computed until paragraphs (e)(1) through (e)(3) of this section "
+        "are encoded.",
+        "Cannot be computed until paragraph (e)(1) or (e)(2) of this section is "
+        "encoded.",
         "Cannot be computed until us/regulation/7/999/10/e/1 is encoded.",
         "Cannot be computed until Paragraph (E)(1) of This Section is encoded.",
         "The amount depends on 7 CFR 999.10(e) through (g).",
@@ -153,6 +160,8 @@ def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
         corpus_citation_path=UNIT, path=("1",), reason=reason
     )
     assert shape == plain + sc._OWN_SECTION_DEPENDENCY_HINT
+    assert "`_before_paragraph_<markers>_limit`" in sc._OWN_SECTION_DEPENDENCY_HINT
+    assert "declare that amount or determination as a local input" in shape
     # Only the reason-imprecise caller asks for it.
     assert HINT not in sc._imprecise_deferral_retry_shape(
         corpus_citation_path=UNIT, path=("1",), reason=reason
@@ -255,6 +264,23 @@ def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
             "Cannot be computed until 7 CFR 999.10(d)(6)(ii)(A) is encoded.",
         ),
         (
+            "a `depends on` frame that ends at its sentence",
+            UNIT,
+            "The amount depends on 7 CFR 999.9(d). Paragraph (e) of this section "
+            "states the rest.",
+        ),
+        (
+            "an `until` frame that ends at its sentence",
+            UNIT,
+            "Cannot be computed until 7 CFR 999.9(d) changes. Paragraph (e) of this "
+            "section is encoded.",
+        ),
+        (
+            "a frame that only overlaps the reference",
+            UNIT,
+            "Cannot be computed until paragraph (e is encoded) of this section.",
+        ),
+        (
             "a section unit, which holds its paragraphs",
             "us/regulation/7/999/10",
             "Cannot be computed until paragraph (e)(1) of this section is encoded.",
@@ -296,6 +322,47 @@ def test_own_section_deferral_stays_refused_and_gets_the_rule():
     assert covered == set()
     assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
     assert HINT in issues[0]
+
+
+def test_a_sibling_under_the_same_top_paragraph_gets_the_rule():
+    unit = "us/regulation/7/999/10/d/6"
+    for reason in (
+        "Cannot be computed until paragraph (d)(5) of this section is encoded.",
+        "Cannot be computed until 7 CFR 999.10(d)(5) is encoded.",
+    ):
+        assert sc._reason_defers_on_own_cfr_section(reason, unit)
+    assert not sc._reason_defers_on_own_cfr_section(
+        "Cannot be computed until paragraph (d)(6)(i) of this section is encoded.", unit
+    )
+
+
+def test_the_rules_exception_output_passes_the_same_section_import_check(tmp_path):
+    from axiom_encode.harness.validator_pipeline import (
+        find_missing_same_section_subsection_import_issues,
+    )
+
+    section = tmp_path / "regulations/7-cfr/999/10"
+    section.mkdir(parents=True)
+    (section / "e.yaml").write_text("format: rulespec/v1\nrules: []\n")
+    summary = (
+        "Except as provided in paragraph (e) of this section, a household is eligible."
+    )
+
+    def module(name: str) -> str:
+        return (
+            "format: rulespec/v1\nmodule:\n"
+            f'  summary: "{summary}"\n'
+            f'rules:\n- name: {name}\n  kind: derived\n  versions:\n  - formula: "true"\n'
+        )
+
+    def issues(name: str) -> list[str]:
+        return find_missing_same_section_subsection_import_issues(
+            module(name), rules_file=section / "a.yaml", policy_repo_path=tmp_path
+        )
+
+    # The plain general rule fails the check; the rule's marked name passes it.
+    assert issues("household_is_eligible")
+    assert issues("household_is_eligible_before_paragraph_e_limit") == []
 
 
 @pytest.mark.parametrize(("path", "branch_is_read"), [((), True), (("9",), False)])
