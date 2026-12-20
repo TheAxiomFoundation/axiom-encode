@@ -1,3 +1,7 @@
+## 0.2.2482
+
+- Audit a composition waiver again only when its composed program can change (#2623)
+
 ## 0.2.2481
 
 - Do not force the full waiver audit for repository paths that no audit reads (incremental scope, trace-checked) (#2622)
