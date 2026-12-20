@@ -402,3 +402,196 @@ def test_missing_related_child_fact_remains_runtime_failure(
         validation=SimpleNamespace(results={"ci": result}),
     )
     assert test.read_bytes() == before
+
+
+def _rule_with(expr):
+    data = artifact()
+    rule = data["program"]["derived"][0]
+    rule["expr"] = expr
+    rule["versions"][0]["expr"] = copy.deepcopy(expr)
+    return data
+
+
+def _count(where):
+    return {
+        "kind": "count_related",
+        "relation": "us:policies/example/m#relation.members",
+        "current_slot": 0,
+        "related_slot": 1,
+        "where": where,
+    }
+
+
+@pytest.mark.parametrize("kind", ["ceil", "floor"])
+def test_rounding_of_a_strict_operand_is_strict(kind):
+    strict = {"kind": kind, "value": {"kind": "input", "name": "amount"}}
+    assert compiled_program_has_strict_input_reads(_rule_with(strict))
+    # Known-bad twins: a defaulted operand, an extra field, a missing operand.
+    defaulted = {
+        "kind": kind,
+        "value": {
+            "kind": "input_or_else",
+            "name": "amount",
+            "default": {"kind": "integer", "value": 0},
+        },
+    }
+    assert not compiled_program_has_strict_input_reads(_rule_with(defaulted))
+    assert not compiled_program_has_strict_input_reads(
+        _rule_with({**strict, "default": {"kind": "integer", "value": 0}})
+    )
+    assert not compiled_program_has_strict_input_reads(_rule_with({"kind": kind}))
+
+
+def test_count_related_reads_each_where_strictly():
+    where = {"kind": "input", "name": "qualifies"}
+    assert compiled_program_has_strict_input_reads(_rule_with(_count(where)))
+    assert compiled_program_has_strict_input_reads(_rule_with(_count(None)))
+    # Known-bad twins: a defaulted predicate, a missing `where` key, a bad slot,
+    # an unknown field.
+    defaulted = {
+        "kind": "input_or_else",
+        "name": "qualifies",
+        "default": {"kind": "bool", "value": False},
+    }
+    assert not compiled_program_has_strict_input_reads(_rule_with(_count(defaulted)))
+    no_where = _count(where)
+    del no_where["where"]
+    assert not compiled_program_has_strict_input_reads(_rule_with(no_where))
+    assert not compiled_program_has_strict_input_reads(
+        _rule_with({**_count(where), "current_slot": -1})
+    )
+    assert not compiled_program_has_strict_input_reads(
+        _rule_with({**_count(where), "current_slot": True})
+    )
+    assert not compiled_program_has_strict_input_reads(
+        _rule_with({**_count(where), "value": {"kind": "input", "name": "x"}})
+    )
+
+
+def _ci_with_spy(root, module, real_engine, monkeypatch):
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root / "us",
+        axiom_rules_path=real_engine.root,
+        local_corpus_release=None,
+        enable_oracles=False,
+        enforce_repository_layout=False,
+    )
+    calls = []
+    original = pipeline._run_rulespec_test_cases
+
+    def run(**kwargs):
+        calls.append(kwargs["cases"])
+        return original(**kwargs)
+
+    monkeypatch.setattr(pipeline, "_run_rulespec_test_cases", run)
+    return pipeline._run_rulespec_ci(module), calls
+
+
+@pytest.mark.parametrize("mode", ["valid", "missing_reached_amount"])
+def test_ceil_program_executes_sparse_cases(tmp_path, real_engine, monkeypatch, mode):
+    root = tmp_path / "rulespec-us"
+    module = root / "us/policies/example/lazy_inputs.yaml"
+    module.parent.mkdir(parents=True, exist_ok=True)
+    content = declaration()
+    content["rules"][0]["versions"][0]["formula"] = (
+        "if selected: ceil(amount / 2) else: unused"
+    )
+    module.write_text(yaml.safe_dump(content))
+    facts = {f"{TARGET}#input.selected": True}
+    if mode == "valid":
+        facts[f"{TARGET}#input.amount"] = 7
+    case = {
+        "name": "sparse",
+        "period": "2026-01",
+        "input": facts,
+        "output": {f"{TARGET}#result": 4},
+    }
+    module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
+    # The source-only check still names the unselected `unused`.
+    assert find_test_input_assignment_issues(module.read_text(), [case])
+    result, calls = _ci_with_spy(root, module, real_engine, monkeypatch)
+    assert calls == [[case]]
+    assert not any("Test input assignment missing:" in i for i in result.issues)
+    runtime_errors = [i for i in result.issues if "missing input" in i.lower()]
+    # Known-bad twin: the selected branch's own input stays a refusal.
+    assert bool(runtime_errors) == (mode == "missing_reached_amount")
+
+
+def count_declaration():
+    return {
+        "format": "rulespec/v1",
+        "module": {"proof_validation": {"required": True}},
+        "inputs": [
+            {"name": "is_child", "entity": "Person", "dtype": "Boolean"},
+            {"name": "is_adult", "entity": "Person", "dtype": "Boolean"},
+            {"name": "medical", "entity": "Person", "dtype": "Boolean"},
+        ],
+        "rules": [
+            {
+                "name": "members",
+                "kind": "data_relation",
+                "data_relation": {"arity": 2, "arguments": ["Household", "Person"]},
+            },
+            {
+                "name": "qualifies",
+                "kind": "derived",
+                "entity": "Person",
+                "dtype": "Judgment",
+                "period": "Month",
+                "versions": [
+                    {
+                        "effective_from": "2026-01-01",
+                        "formula": "is_child or (is_adult and not medical)",
+                    }
+                ],
+            },
+            {
+                "name": "any_qualifies",
+                "kind": "derived",
+                "entity": "Household",
+                "dtype": "Judgment",
+                "period": "Month",
+                "versions": [
+                    {
+                        "effective_from": "2026-01-01",
+                        "formula": "count_where(members, qualifies) > 0",
+                    }
+                ],
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "row,error",
+    [
+        # `medical` is read only on the adult arm, which a child never reaches.
+        ({"is_child": True}, False),
+        # Known-bad twin: the first-read fact of the row is absent.
+        ({"is_adult": True, "medical": False}, True),
+    ],
+)
+def test_count_where_program_executes_sparse_rows(
+    tmp_path, real_engine, monkeypatch, row, error
+):
+    target = "us:policies/example/count_rows"
+    root = tmp_path / "rulespec-us"
+    module = root / "us/policies/example/count_rows.yaml"
+    module.parent.mkdir(parents=True)
+    module.write_text(yaml.safe_dump(count_declaration()))
+    case = {
+        "name": "sparse_row",
+        "period": "2026-01",
+        "input": {
+            f"{target}#relation.members": [
+                {f"{target}#input.{name}": value for name, value in row.items()}
+            ]
+        },
+        "output": {f"{target}#any_qualifies": "holds"},
+    }
+    module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
+    result, calls = _ci_with_spy(root, module, real_engine, monkeypatch)
+    assert calls == [[case]]
+    assert not any("Test input assignment missing:" in i for i in result.issues)
+    runtime_errors = [i for i in result.issues if "missing input" in i.lower()]
+    assert bool(runtime_errors) == error
