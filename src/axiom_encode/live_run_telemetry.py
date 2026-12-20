@@ -515,7 +515,7 @@ class LiveRunTelemetry:
             ).execute()
             return True
         except Exception as exc:
-            print(f"live-run telemetry disabled: {exc}", file=sys.stderr)
+            print(f"live-run telemetry disabled: {type(exc).__name__}", file=sys.stderr)
             return False
 
     def _send_direct(self, kind: str, fields: dict) -> None:

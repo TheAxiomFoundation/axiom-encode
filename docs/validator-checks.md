@@ -96,9 +96,11 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- One check is advisory:
+- Two checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300). A test pins that list.
+  #2300) and `program:entity/cross-entity-read` (a report-only check of a
+  compiled program, `axiom-encode program-entity-reads`; no validation path
+  calls it). A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -486,6 +488,58 @@ admitted candidate into a refusal, and it adds a refusal to a candidate that
 other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
+
+## A list lead-in joined to its items
+
+`complete-source-unit:list/lead-in-unjoined`
+([`harness/list_lead_in_join.py`](../src/axiom_encode/harness/list_lead_in_join.py))
+reads each source list locally: a lead-in sentence that ends with a colon and
+the run of marked items (a bullet, or an enumeration such as `(1)`, `(a)`,
+`(i)` or `1.`) directly under it. An item has the run's marker kind and a
+later ordinal; a marker of another kind that opens its own sequence is nested
+in the current item; a `NOTE` block between items is skipped; an unmarked
+paragraph that is not a lead-in and is followed by the exact next
+enumerated sibling continues the item before it (after a skipped letter it
+does not); bullets of the same glyph are siblings, also after an item that
+ends with a colon; anything else ends the run. The source words read are the
+quantifier "all/each/both of the following" and the `NOTE` label. The run opens with an item that starts a sequence (ordinal 1,
+or a bullet); a marked lead-in followed by its own next sibling, such as
+`(3) ...:` then `(4)`, or a bullet lead-in followed by the same bullet, has
+no items. An item ends at a section heading printed inside its text (a
+section number such as `1111.2222` or `1111.2222.01` followed by a
+capitalized title), because a corpus row may print the next sections after
+the last item.
+
+A rule cites a lead-in or an item when one of its proof excerpts lies on that
+text in the source. An item rule is a derived rule that cites an item and
+reads something; a rule with a constant formula is not an item rule. An item
+rule is joined when it cites the lead-in or has a read path to or from a rule
+that cites the lead-in. The check refuses two shapes:
+
+- `split`: the lead-in says all, each or both of the following; a `Judgment`
+  item rule (a condition) is not joined; no derived rule reads every item
+  that the condition rules cite (directly or through the rules it reads); and
+  no rule that cites the paragraph of the lead-in is read, for each cited
+  item, by a condition rule that cites that item. Count, money, date and text
+  item rules are values, not conditions, and are left out of the split.
+- `unread-gate`: a derived Judgment that no rule reads and that is not a
+  declared or deferred output cites the lead-in, and cites no text after the
+  last item (it may cite items); an item rule is not joined, also when the
+  gate cites the same item (a citation does not apply the lead-in). It does
+  not fire when the loose item rules read one rule that cites the paragraph of
+  the lead-in, per item as above. A count or an amount item
+  rule on another entity than the gate is not loose: it may take the gate's
+  result as an aggregated input (a sum over members), which is not a formula
+  read that this check sees. Any other item rule on another entity (a
+  condition, a date, a text) is still loose.
+
+A refusal rests only on excerpts of derived rules that the source prints once.
+A repeated excerpt, a parameter's excerpt and the pieces of an excerpt with an
+ellipsis (also a leading or trailing one) count only toward a join. An excerpt
+that the source prints more than 20 times is skipped, and its rule is read
+like one with an unlocated excerpt. A gate with an excerpt that is not located,
+or one that also cites text after the last item, is not read as a gate, because
+the local reading may not reach all of its items.
 
 ## Keys the rules engine does not read
 
