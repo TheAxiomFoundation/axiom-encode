@@ -26,6 +26,7 @@ Known-bad cases, each of which must refuse reuse:
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -1323,9 +1324,9 @@ def test_the_writer_skips_waivers_whose_git_probe_fails(
 @pytest.mark.parametrize(
     "includes",
     [
-        "[include]\n\tpath = {a} ; x\n\tpath = {b}\n",
-        "[include]\n\tpath = {a}#x\n\tpath = {b}\n",
-        "[include]\n\tpath = \\\n{a}\n\tpath = {b}\n",
+        "[include]\n\tpath = {a} ; x\n\tpath = {b} ; x\n",
+        "[include]\n\tpath = {a}#x\n\tpath = {b}#x\n",
+        "[include]\n\tpath = \\\n{a}\n\tpath = \\\n{b}\n",
         "[include] path = {a}\n[include] path = {b}\n",
     ],
 )
@@ -1387,6 +1388,15 @@ def test_an_onbranch_include_keeps_the_raw_head(git_root, where):
 
     assert on_main[0] == on_other[0] == "key"
     assert on_main != on_other
+
+
+# Known-bad: a global configuration that is a FIFO would hang Git's reading.
+def test_a_git_config_that_is_not_a_plain_file_is_refused(root: Path, tmp_path):
+    fifo = tmp_path / "gitconfig-fifo"
+    os.mkfifo(fifo)
+
+    with pytest.raises(store.ResultKeyUnavailable, match="not plain"):
+        store._shared_dependency_material(root, [fifo], config_inputs=[fifo])
 
 
 # Known-bad: a configuration that includes itself; Git refuses the cycle.

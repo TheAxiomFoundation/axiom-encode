@@ -218,8 +218,10 @@ def _git_config_material(root: Path) -> dict[str, Any]:
 
     import subprocess
 
+    from axiom_encode.repo_routing import _run_git_probe
+
     try:
-        completed = subprocess.run(
+        completed = _run_git_probe(
             [
                 "git",
                 "-C",
@@ -230,29 +232,25 @@ def _git_config_material(root: Path) -> dict[str, Any]:
                 "--show-origin",
                 "--show-scope",
                 "-z",
-            ],
-            capture_output=True,
-            check=False,
-            timeout=60,
+            ]
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
         raise ResultKeyUnavailable(
             f"Git configuration cannot be listed: {exc}"
         ) from exc
     if completed.returncode != 0:
         raise ResultKeyUnavailable("Git configuration cannot be listed")
-    fields = completed.stdout.split(b"\0")
-    if fields and fields[-1] == b"":
+    fields = completed.stdout.split("\0")
+    if fields and fields[-1] == "":
         fields.pop()
     if len(fields) % 3:
         raise ResultKeyUnavailable("Git configuration listing is malformed")
-    labels: dict[tuple[bytes, bytes], str] = {}
-    counts: dict[bytes, int] = {}
+    labels: dict[tuple[str, str], str] = {}
+    counts: dict[str, int] = {}
     entries: list[list[str | None]] = []
     keep_head = False
     for scope, origin, setting in zip(fields[::3], fields[1::3], fields[2::3]):
-        name, separator, raw_value = setting.partition(b"\n")
-        key = name.decode("utf-8", "backslashreplace")
+        key, separator, raw_value = setting.partition("\n")
         lowered = key.lower()
         if lowered.startswith("includeif.onbranch:"):
             keep_head = True
@@ -263,13 +261,9 @@ def _git_config_material(root: Path) -> dict[str, Any]:
         ):
             continue
         if (scope, origin) not in labels:
-            labels[(scope, origin)] = f"{scope.decode('ascii', 'replace')}-" + str(
-                counts.setdefault(scope, 0)
-            )
+            labels[(scope, origin)] = f"{scope}-{counts.setdefault(scope, 0)}"
             counts[scope] += 1
-        value: str | None = (
-            raw_value.decode("utf-8", "backslashreplace") if separator else None
-        )
+        value: str | None = raw_value if separator else None
         if lowered == "include.path" or (
             lowered.startswith("includeif.") and lowered.endswith(".path")
         ):
@@ -427,11 +421,12 @@ def _shared_dependency_material(
     material: dict[str, Any] = {}
     outside: list[str] = []
     for path in sorted({Path(os.path.abspath(value)) for value in paths}):
-        if str(path) in configs or _is_git_config_file(path):
-            continue
         state = _path_state(path)
         if state == "other":
+            # A FIFO or device would hang or change Git's reading.
             raise ResultKeyUnavailable("a shared validation input is not plain")
+        if str(path) in configs or _is_git_config_file(path):
+            continue
         try:
             label = path.relative_to(root).as_posix()
         except ValueError:
