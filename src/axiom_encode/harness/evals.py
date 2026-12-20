@@ -9443,15 +9443,19 @@ _CFR_OWN_SECTION_DEFERRAL_RULE = """\
   or determination from such a paragraph, import that paragraph's export when
   the context lists one; otherwise declare that amount or determination as a
   local `input:` whose name keeps the paragraph pointer (for example
-  `allotment_under_paragraph_e_1`), and encode the branch. For such a
-  paragraph this replaces the cross-reference rules above that say to defer
-  the affected output or the module, or not to model the value as a local
-  input. Never defer the whole unit because it refers to such a paragraph. For
-  example, a 7 CFR 273.10(a) unit that says `as calculated in paragraph (e)(1)
-  of this section` imports the 273.10(e)(1) export or declares that amount as
-  an input. The rules for `except`, `unless`, `subject to` and sibling
-  exceptions still apply, and so does a repeal or runtime-gap deferral whose
-  `reason` cites the branch itself.
+  `allotment_under_paragraph_e_1`), and encode the branch. When a branch makes
+  an exception for such a paragraph (`except`, `unless`, `subject to`), import
+  that paragraph's export as a guard when the context lists one; otherwise
+  encode the general rule that the branch states, and do not defer it. For such
+  a paragraph this rule replaces every other rule in this prompt that says to
+  defer the affected output or the module on a cross-reference, not to model a
+  cross-referenced value as a local input, or to stop with a missing-upstream
+  request, including deferral ground (1) of the branch coverage plan. Never
+  defer the whole unit because it refers to such a paragraph. For example, a 7
+  CFR 273.10(a) unit that says `as calculated in paragraph (e)(1) of this
+  section` imports the 273.10(e)(1) export or declares that amount as an
+  input. A repeal or runtime-gap deferral whose `reason` cites the branch itself
+  is not affected.
 """
 
 

@@ -2632,14 +2632,14 @@ not repeat the dependency in that missing object or append a relative clause."""
 # needs, not a dependency. A section unit holds its paragraphs itself.
 _OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
     r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
-    r"(?:\s*(?:,|,?\s*and|,?\s*or|through)\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
+    r"(?:\s*(?:,|,?\s*and|,?\s*or|through|[-\u2013])\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
     r"\s+of\s+this\s+section\b",
     flags=re.IGNORECASE,
 )
 _PARAGRAPH_CHAIN = re.compile(r"(?:\(\s*[A-Za-z0-9]+\s*\))+")
 _DEPENDENCY_FRAME = re.compile(
-    r"\buntil\b(?:[^.;]|(?<=\d)\.(?=\d))*?\b(?:is|are)\s+encoded\b"
-    r"|\bdepends?\s+on\b(?:[^.;]|(?<=\d)\.(?=\d))*",
+    r"\buntil\b(?:[^.;]|(?<=\d)\.(?=\d)|(?<=\b[A-Z])\.)*?\b(?:is|are)\s+encoded\b"
+    r"|\bdepends?\s+on\b(?:[^.;]|(?<=\d)\.(?=\d)|(?<=\b[A-Z])\.)*",
     flags=re.IGNORECASE,
 )
 _OWN_SECTION_DEPENDENCY_HINT = (
@@ -2648,8 +2648,10 @@ _OWN_SECTION_DEPENDENCY_HINT = (
     "amount or determination from that paragraph, import its export when the "
     "context lists one; otherwise declare that amount or determination as a "
     "local input whose name keeps the paragraph pointer (for example "
-    "`..._under_paragraph_e_1`), and encode the branch. An `except`, `unless` "
-    "or `subject to` reference to that paragraph keeps the exception rules."
+    "`..._under_paragraph_e_1`), and encode the branch. For an `except`, "
+    "`unless` or `subject to` reference to that paragraph, import its export as "
+    "a guard when the context lists one; otherwise encode the general rule "
+    "without a deferral."
 )
 
 

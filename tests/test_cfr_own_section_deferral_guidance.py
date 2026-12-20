@@ -1,7 +1,7 @@
 """A paragraph of a CFR unit's own section is never a deferral dependency.
 
 The prompt states the rule once, inside the complete-source deferral rules,
-for a federal CFR unit only; every other prompt is unchanged.
+for a federal CFR paragraph unit only; every other prompt is unchanged.
 The retry text repeats it when a refused CFR reason defers on a paragraph of
 the unit's own section. The retry text changes no verdict: the deferral stays
 refused exactly as on main.
@@ -69,16 +69,21 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         "declare that amount or determination as a local `input:` whose name "
         "keeps the paragraph pointer (for example `allotment_under_paragraph_e_1`), "
         "and encode the branch.",
-        "For such a paragraph this replaces the cross-reference rules above that "
-        "say to defer the affected output or the module, or not to model the value "
-        "as a local input.",
+        "When a branch makes an exception for such a paragraph (`except`, "
+        "`unless`, `subject to`), import that paragraph's export as a guard when "
+        "the context lists one; otherwise encode the general rule that the branch "
+        "states, and do not defer it.",
+        "For such a paragraph this rule replaces every other rule in this prompt "
+        "that says to defer the affected output or the module on a "
+        "cross-reference, not to model a cross-referenced value as a local input, "
+        "or to stop with a missing-upstream request, including deferral ground "
+        "(1) of the branch coverage plan.",
         "Never defer the whole unit because it refers to such a paragraph.",
         "For example, a 7 CFR 273.10(a) unit that says `as calculated in paragraph "
         "(e)(1) of this section` imports the 273.10(e)(1) export or declares that "
         "amount as an input.",
-        "The rules for `except`, `unless`, `subject to` and sibling exceptions "
-        "still apply, and so does a repeal or runtime-gap deferral whose `reason` "
-        "cites the branch itself.",
+        "A repeal or runtime-gap deferral whose `reason` cites the branch itself "
+        "is not affected.",
     ):
         assert sentence in normalized, sentence
     assert (
@@ -134,6 +139,9 @@ def test_default_prompt_has_no_rule(tmp_path):
         "CANNOT BE COMPUTED UNTIL 7 CFR 999.10(E)(1) IS ENCODED.",
         "Cannot be computed until paragraphs (a)(1) and (e)(1) of this section "
         "are encoded.",
+        "Cannot be computed until 7 C.F.R. 999.10(e)(1) is encoded.",
+        "Cannot be computed until paragraph (e)(1)(i)\u2013(iii) of this section "
+        "is encoded.",
     ],
 )
 def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
@@ -226,6 +234,27 @@ def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
             "of this section.",
         ),
         (
+            "an own-section citation outside the dependency frame",
+            UNIT,
+            "Cannot be computed until 7 CFR 999.9(d) is encoded; see 7 CFR 999.10(e).",
+        ),
+        (
+            "an own-section paragraph after `until` without `is encoded`",
+            UNIT,
+            "Encode the amount until paragraph (e) of this section changes.",
+        ),
+        (
+            "the unit's own branch in upper-case markers in a deep unit",
+            "us/regulation/7/999/10/d/6/ii/a",
+            "Cannot be computed until paragraph (d)(6)(ii)(A)(1) of this section is "
+            "encoded.",
+        ),
+        (
+            "the unit's own branch as an upper-case citation in a deep unit",
+            "us/regulation/7/999/10/d/6/ii/a",
+            "Cannot be computed until 7 CFR 999.10(d)(6)(ii)(A) is encoded.",
+        ),
+        (
             "a section unit, which holds its paragraphs",
             "us/regulation/7/999/10",
             "Cannot be computed until paragraph (e)(1) of this section is encoded.",
@@ -267,6 +296,19 @@ def test_own_section_deferral_stays_refused_and_gets_the_rule():
     assert covered == set()
     assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
     assert HINT in issues[0]
+
+
+@pytest.mark.parametrize(("path", "branch_is_read"), [((), True), (("9",), False)])
+def test_retry_text_names_the_rule_for_a_root_or_unread_branch(path, branch_is_read):
+    reason = "Cannot be computed until paragraph (e)(1) of this section is encoded."
+    shape = sc._imprecise_deferral_retry_shape(
+        corpus_citation_path=UNIT,
+        path=path,
+        reason=reason,
+        branch_is_read=branch_is_read,
+        own_section_hint=True,
+    )
+    assert shape.endswith(sc._OWN_SECTION_DEPENDENCY_HINT)
 
 
 def test_branch_dropped_from_output_has_no_rule():
