@@ -1,0 +1,623 @@
+"""Refuse a source list whose lead-in is not joined to its items.
+
+A source list is a lead-in sentence that ends with a colon, directly followed
+by a run of marked items (a bullet such as ``●`` or ``•``, or an enumeration
+such as ``(1)``, ``(a)``, ``(i)`` or ``1.``). The lead-in governs its items:
+the module must have one rule that applies the lead-in to the items. Two
+shapes break that join (gap note "computed but unread", form A2c and A1):
+
+``split`` (A2c)
+    The lead-in says that all, each or both of the following hold. Two or
+    more derived rules cite the items, no derived rule reads every cited
+    item (directly or through the rules it reads), and no derived rule
+    cites the lead-in. The conjunction the lead-in states is encoded by no
+    rule.
+
+``unread-gate`` (A1)
+    A derived Judgment that no rule reads and that is not a declared output
+    cites the lead-in. Another derived rule cites an item that the gate does
+    not cover, and neither rule reads the other (directly or transitively).
+    The gate is computed but governs nothing.
+
+Both shapes are read from layout and from the rule graph: the colon, the item
+markers, proof excerpt positions in the source, and formula reads. The only
+words read are the closed quantifier "all/each/both of the following" of the
+``split`` lead-in; it narrows the refusal to lists that state a conjunction.
+The list is read locally, from its lead-in to the end of its item run; the
+rest of the unit is not parsed.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any, Iterable, Mapping, Sequence
+
+from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.formula_tokens import formula_identifiers
+from axiom_encode.harness.proof_validator import (
+    _source_proof_evidence_spans,
+    _typographic_source_evidence_spans,
+)
+
+_SITE = "axiom_encode/harness/list_lead_in_join.py"
+
+CHECK_LIST_LEAD_IN_UNJOINED = declare_check(
+    "complete-source-unit:list/lead-in-unjoined",
+    title="A source list's lead-in is not joined to its items",
+    requires=(
+        "When the source introduces a run of marked items with a lead-in that "
+        "ends with a colon, one rule applies the lead-in to the items: a rule "
+        "that reads every encoded item (directly or through the rules it "
+        "reads), or a rule that cites the lead-in and is joined to the item "
+        "rules by a read path. Refused shapes: a lead-in that says all, each "
+        "or both of the following, whose items are split over two or more "
+        "rules that no rule reads together and no rule cites the lead-in; and "
+        "an unread derived Judgment that cites a lead-in while a rule that "
+        "cites one of its other items has no read path to it."
+    ),
+    why=(
+        "A lead-in governs its items. When the items are encoded as separate "
+        "rules and nothing combines them, or the lead-in is a gate that no "
+        "rule reads, the module computes each item but never the requirement "
+        "the list states, and every test of a single item still passes."
+    ),
+    fix=(
+        "Encode one rule that applies the lead-in to its items: it reads the "
+        "item rules, or the item rules read it, and its proof cites the "
+        "lead-in. Do not leave the lead-in gate unread, and do not split a "
+        "conjunctive list into rules that nothing combines."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=f"{_SITE}:list_lead_in_join_issues",
+)
+
+_DERIVED_KINDS = frozenset({"derived", "derived_relation"})
+
+# A list item marker at the start of a line: a bullet, or an enumeration in
+# parentheses or followed by a period or a closing parenthesis.
+_BULLETS = "●•▪◦‣○■□►▸➢✓✔◆◇–—*-"
+_MARKER = re.compile(
+    r"[ \t]*(?:"
+    rf"(?P<bullet>[{re.escape(_BULLETS)}])"
+    r"|\((?P<paren>[0-9]{1,3}|[A-Za-z]{1,2}|[ivxlcdmIVXLCDM]{1,7})\)"
+    r"|(?P<dotted>[0-9]{1,3}|[A-Za-z]|[ivxlcdmIVXLCDM]{1,7})(?P<closer>[.)])"
+    r")[ \t]+(?=\S)"
+)
+_ROMAN = re.compile(r"[ivxlcdm]+|[IVXLCDM]+")
+_ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+_ALL_EACH_BOTH = re.compile(r"\b(?:all|each|both)\s+of\s+the\s+following\b", re.I)
+# A layout label of an annotation block between items (manual sources).
+_ANNOTATION = re.compile(r"NOTE\b")
+# A sentence end inside a lead-in paragraph. A chain of single letters with
+# periods ("U.S.", "e.g.") is an abbreviation, not a sentence end.
+_SENTENCE_END = re.compile(r"[.;?!][\"'”’)\]]*\s+")
+_ABBREVIATION_TAIL = re.compile(r"(?:^|[^A-Za-z])(?:[A-Za-z]\.)+$")
+
+
+@dataclass(frozen=True)
+class _Marker:
+    """One item marker: its kind candidates as ``(kind, ordinal)`` pairs."""
+
+    candidates: tuple[tuple[str, int | None], ...]
+
+
+@dataclass(frozen=True)
+class _Block:
+    start: int
+    end: int
+    body_start: int
+    marker: _Marker | None
+
+
+@dataclass(frozen=True)
+class SourceList:
+    """A colon lead-in and the marked items directly under it."""
+
+    lead_in: tuple[int, int]
+    items: tuple[tuple[int, int], ...]
+    conjunctive: bool
+
+
+def _roman_value(text: str) -> int | None:
+    if not _ROMAN.fullmatch(text):
+        return None
+    total = 0
+    values = [_ROMAN_VALUES[c] for c in text.lower()]
+    for index, value in enumerate(values):
+        if index + 1 < len(values) and value < values[index + 1]:
+            total -= value
+        else:
+            total += value
+    return total
+
+
+def _marker(line: str) -> tuple[_Marker, int] | None:
+    match = _MARKER.match(line)
+    if match is None:
+        return None
+    if match.group("bullet"):
+        return _Marker(((f"bullet:{match.group('bullet')}", None),)), match.end()
+    label = match.group("paren") or match.group("dotted")
+    wrapper = "()" if match.group("paren") else match.group("closer")
+    candidates: list[tuple[str, int | None]] = []
+    if label.isdigit():
+        candidates.append((f"digit{wrapper}", int(label)))
+    else:
+        roman = _roman_value(label)
+        case = "lower" if label.islower() else "upper"
+        if roman is not None:
+            candidates.append((f"roman-{case}{wrapper}", roman))
+        if len(label) == 1:
+            candidates.append((f"letter-{case}{wrapper}", ord(label.lower()) - 96))
+        elif len(label) == 2 and label[0] == label[1]:
+            # "(aa)" continues "(z)" in some outlines.
+            candidates.append(
+                (f"letter-{case}{wrapper}", 26 + ord(label[0].lower()) - 96)
+            )
+        if not candidates:
+            return None
+    return _Marker(tuple(candidates)), match.end()
+
+
+def _blocks(source_text: str) -> list[_Block]:
+    """Paragraph blocks; a line that starts with an item marker starts one."""
+
+    blocks: list[_Block] = []
+    current: list[int] | None = None  # [start, end, body_start]
+    current_marker: _Marker | None = None
+    position = 0
+    for line in source_text.splitlines(keepends=True):
+        start = position
+        position += len(line)
+        text = line.rstrip("\r\n")
+        if not text.strip():
+            if current is not None:
+                blocks.append(
+                    _Block(current[0], current[1], current[2], current_marker)
+                )
+            current, current_marker = None, None
+            continue
+        marked = _marker(text)
+        end = start + len(text.rstrip())
+        if marked is not None or current is None:
+            if current is not None:
+                blocks.append(
+                    _Block(current[0], current[1], current[2], current_marker)
+                )
+            leading = len(text) - len(text.lstrip())
+            body = start + (marked[1] if marked is not None else leading)
+            current = [start + leading, end, body]
+            current_marker = marked[0] if marked is not None else None
+        else:
+            current[1] = end
+    if current is not None:
+        blocks.append(_Block(current[0], current[1], current[2], current_marker))
+    return blocks
+
+
+def _ends_with_colon(text: str) -> bool:
+    stripped = text.rstrip()
+    return bool(stripped) and unicodedata.normalize("NFKC", stripped[-1]) == ":"
+
+
+def _lead_in_start(source_text: str, block: _Block) -> int:
+    """Start of the last sentence of a colon-ended block."""
+
+    body = source_text[block.body_start : block.end]
+    start = 0
+    for match in _SENTENCE_END.finditer(body):
+        if match.end() >= len(body):
+            break
+        head = body[: match.start() + 1].rstrip("\"'”’)]")
+        if _ABBREVIATION_TAIL.search(head):
+            continue
+        start = match.end()
+    return block.body_start + start
+
+
+def _is_annotation(source_text: str, block: _Block) -> bool:
+    text = source_text[block.start : block.end]
+    return (
+        block.marker is None
+        and _ANNOTATION.match(text) is not None
+        and not _ends_with_colon(text)
+    )
+
+
+def _item_run(
+    source_text: str, blocks: Sequence[_Block], lead_index: int
+) -> tuple[tuple[int, int], ...]:
+    """The marked items directly under the block at ``lead_index``.
+
+    The run keeps the kind of its first marker. A sibling has that kind and a
+    later ordinal; a marker of another kind that opens its own sequence
+    (ordinal 1, or a bullet) or continues the nested sequence belongs to the
+    current item. An annotation block is skipped. Anything else ends the run.
+    """
+
+    items: list[list[int]] = []
+    run_kind: str | None = None
+    run_ordinal: int | None = None
+    nested: tuple[str, int | None] | None = None
+    for block in blocks[lead_index + 1 :]:
+        if block.marker is None:
+            if _is_annotation(source_text, block):
+                continue
+            break
+        candidates = block.marker.candidates
+        if run_kind is None:
+            choice = next((c for c in candidates if c[1] in (None, 1)), candidates[0])
+            run_kind, run_ordinal = choice
+            items.append([block.body_start, block.end])
+            continue
+        # A sibling has the run's kind and a later ordinal (a source may skip
+        # a letter); the next ordinal is preferred when a label has two
+        # readings, such as "(i)" after "(h)".
+        siblings = [
+            c
+            for c in candidates
+            if c[0] == run_kind
+            and (run_ordinal is None or (c[1] is not None and c[1] > run_ordinal))
+        ]
+        sibling = next(
+            (
+                c
+                for c in siblings
+                if run_ordinal is not None and c[1] == run_ordinal + 1
+            ),
+            siblings[0] if siblings else None,
+        )
+        if sibling is not None:
+            run_ordinal = sibling[1]
+            nested = None
+            items.append([block.body_start, block.end])
+            continue
+        inner = next(
+            (
+                c
+                for c in candidates
+                if c[0] != run_kind
+                and (
+                    c[1] in (None, 1)
+                    or (
+                        nested is not None
+                        and c[0] == nested[0]
+                        and nested[1] is not None
+                        and c[1] == nested[1] + 1
+                    )
+                )
+            ),
+            None,
+        )
+        if inner is None:
+            break
+        nested = inner
+        items[-1][1] = block.end
+    return tuple((start, end) for start, end in items)
+
+
+def read_source_lists(source_text: str) -> tuple[SourceList, ...]:
+    """Every colon lead-in with a marked item run directly under it."""
+
+    blocks = _blocks(source_text)
+    lists: list[SourceList] = []
+    for index, block in enumerate(blocks):
+        if not _ends_with_colon(source_text[block.start : block.end]):
+            continue
+        items = _item_run(source_text, blocks, index)
+        if not items:
+            continue
+        lead_start = _lead_in_start(source_text, block)
+        lead_text = source_text[lead_start : block.end]
+        lists.append(
+            SourceList(
+                lead_in=(lead_start, block.end),
+                items=items,
+                conjunctive=_ALL_EACH_BOTH.search(lead_text) is not None,
+            )
+        )
+    return tuple(lists)
+
+
+# -- rule graph ----------------------------------------------------------------
+
+
+def _strings(node: Any) -> Iterable[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            yield from _strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _strings(value)
+
+
+def _formula_texts(rule: Mapping[str, Any]) -> Iterable[str]:
+    for key in ("formula", "indexed_by"):
+        if isinstance(rule.get(key), str):
+            yield rule[key]
+    versions = rule.get("versions")
+    if isinstance(versions, list):
+        for version in versions:
+            if isinstance(version, Mapping) and isinstance(version.get("formula"), str):
+                yield version["formula"]
+    if "derived_relation" in rule:
+        yield from _strings(rule["derived_relation"])
+
+
+def _excerpts(rule: Mapping[str, Any], citation_path: str) -> list[str]:
+    metadata = rule.get("metadata")
+    proof = metadata.get("proof") if isinstance(metadata, Mapping) else None
+    if not isinstance(proof, Mapping):
+        proof = rule.get("proof")
+    atoms = proof.get("atoms") if isinstance(proof, Mapping) else None
+    found: list[str] = []
+    for atom in atoms if isinstance(atoms, list) else ():
+        source = atom.get("source") if isinstance(atom, Mapping) else None
+        if not isinstance(source, Mapping):
+            continue
+        excerpt = source.get("excerpt")
+        path = str(source.get("corpus_citation_path") or "").strip("/").lower()
+        if isinstance(excerpt, str) and excerpt.strip() and path == citation_path:
+            found.append(excerpt.strip())
+    return found
+
+
+def _declared_outputs(module: Any) -> set[str]:
+    names: set[str] = set()
+    if not isinstance(module, Mapping):
+        return names
+    for key in ("outputs", "deferred_outputs"):
+        entries = module.get(key)
+        for entry in entries if isinstance(entries, list) else ():
+            value = entry
+            if isinstance(entry, Mapping):
+                value = entry.get("output") or entry.get("name")
+            if isinstance(value, str) and value.strip():
+                tail = value.strip().rsplit("#", 1)[-1]
+                names.add(tail)
+                names.add(tail.rsplit("/", 1)[-1])
+    return names
+
+
+def _overlaps(spans: Iterable[tuple[int, int]], target: tuple[int, int]) -> bool:
+    return any(start < target[1] and end > target[0] for start, end in spans)
+
+
+def _excerpt_spans(
+    source_text: str, excerpt: str
+) -> tuple[tuple[tuple[int, int], ...], ...]:
+    """The source spans of one excerpt, as proof validation locates it.
+
+    An excerpt that the source does not print as written is read as its
+    pieces between ellipses (older modules quote that way); each piece is
+    located on its own, and the excerpt is located only when every piece is.
+    An excerpt that is not located returns nothing.
+    """
+
+    found = _source_proof_evidence_spans(
+        source_text=source_text, evidence_text=excerpt
+    ) or _typographic_source_evidence_spans(
+        source_text=source_text, evidence_text=excerpt
+    )
+    if found:
+        return (found,)
+    pieces = [piece.strip() for piece in re.split(r"\.\.\.|…", excerpt)]
+    located = tuple(
+        _source_proof_evidence_spans(source_text=source_text, evidence_text=piece)
+        for piece in pieces
+        if piece
+    )
+    if len(pieces) < 2 or not all(located):
+        return ()
+    return located
+
+
+def _item_citations(
+    source_list: SourceList, spans: Mapping[str, Sequence[tuple[int, int]]]
+) -> dict[str, frozenset[int]]:
+    cites = {
+        name: frozenset(
+            index
+            for index, item in enumerate(source_list.items)
+            if _overlaps(located, item)
+        )
+        for name, located in spans.items()
+    }
+    return {name: cited for name, cited in cites.items() if cited}
+
+
+def _is_unread_gate(
+    name: str,
+    rule: Mapping[str, Any],
+    source_list: SourceList,
+    *,
+    readers: set[str],
+    outputs: set[str],
+    covered: frozenset[int],
+    spans_any: Sequence[tuple[int, int]],
+    spans_unique: Sequence[tuple[int, int]],
+) -> bool:
+    """A derived Judgment that cites only the lead-in and that nothing reads.
+
+    It cites the lead-in by an excerpt the source prints once. Neither it nor
+    a rule it reads cites an item, and it cites no text after the lead-in (a
+    gate that does may cite an item the local reading did not reach).
+    """
+
+    return (
+        str(rule.get("dtype") or "").strip() == "Judgment"
+        and name not in readers
+        and name not in outputs
+        and not covered
+        and _overlaps(spans_unique, source_list.lead_in)
+        and all(start < source_list.lead_in[1] for start, _ in spans_any)
+    )
+
+
+def list_lead_in_join_issues(
+    payload: Mapping[str, Any],
+    source_text: str,
+    *,
+    corpus_citation_path: str,
+) -> tuple[ValidationIssue, ...]:
+    """Typed refusals for source lists whose lead-in is not joined."""
+
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return ()
+    named = {
+        str(rule.get("name")).strip(): rule
+        for rule in rules
+        if isinstance(rule, Mapping) and str(rule.get("name") or "").strip()
+    }
+    derived = {
+        name
+        for name, rule in named.items()
+        if str(rule.get("kind") or "").strip().lower() in _DERIVED_KINDS
+    }
+    if len(derived) < 2:
+        return ()
+    lists = read_source_lists(source_text)
+    if not lists:
+        return ()
+
+    reads = {
+        name: {
+            identifier
+            for text in _formula_texts(rule)
+            for identifier in formula_identifiers(text)
+            if identifier in named and identifier != name
+        }
+        for name, rule in named.items()
+    }
+    readers = {name for targets in reads.values() for name in targets}
+
+    closures: dict[str, frozenset[str]] = {}
+
+    def closure(name: str) -> frozenset[str]:
+        if name not in closures:
+            seen: set[str] = set()
+            todo = list(reads.get(name, ()))
+            while todo:
+                current = todo.pop()
+                if current not in seen:
+                    seen.add(current)
+                    todo.extend(reads.get(current, ()))
+            closures[name] = frozenset(seen)
+        return closures[name]
+
+    # A proof excerpt locates every place the source prints it. A refusal
+    # rests only on excerpts of derived rules that the source prints once; an
+    # excerpt printed more than once (a repeated lead-in such as "An
+    # individual who is:"), and the excerpts of parameters, only ever count
+    # toward a join.
+    citation = corpus_citation_path.strip("/").lower()
+    spans_any: dict[str, tuple[tuple[int, int], ...]] = {}
+    spans_unique: dict[str, tuple[tuple[int, int], ...]] = {}
+    # A rule with an excerpt that is not located may cite text that this
+    # reading cannot see; it is never read as a gate.
+    unlocated: set[str] = set()
+    for name, rule in named.items():
+        located: set[tuple[int, int]] = set()
+        unique: set[tuple[int, int]] = set()
+        for excerpt in _excerpts(rule, citation):
+            pieces = _excerpt_spans(source_text, excerpt)
+            if not pieces:
+                unlocated.add(name)
+            for found in pieces:
+                located.update(found)
+                if len(found) == 1:
+                    unique.update(found)
+        spans_any[name] = tuple(sorted(located))
+        spans_unique[name] = tuple(sorted(unique)) if name in derived else ()
+    outputs = _declared_outputs(payload.get("module"))
+
+    refusals: list[ValidationIssue] = []
+    for source_list in lists:
+        lead_citers = {
+            name for name in derived if _overlaps(spans_any[name], source_list.lead_in)
+        }
+        # Evidence that refuses: derived rules that cite an item by a unique
+        # excerpt. Evidence that joins: any rule that may cite an item.
+        item_rules = _item_citations(source_list, spans_unique)
+        item_any = _item_citations(source_list, spans_any)
+
+        def covered(name: str) -> frozenset[int]:
+            return frozenset().union(
+                *(
+                    item_any.get(member, frozenset())
+                    for member in {name, *closure(name)}
+                )
+            )
+
+        form: str | None = None
+        detail = ""
+        if source_list.conjunctive and len(item_rules) >= 2 and not lead_citers:
+            cited = frozenset().union(*item_rules.values())
+            if not any(covered(name) >= cited for name in derived):
+                form = "split"
+                detail = (
+                    "the lead-in states that all of the items hold, but the items "
+                    f"are encoded in {len(item_rules)} rules "
+                    f"({', '.join(f'`{n}`' for n in sorted(item_rules))}) that no "
+                    "rule reads together, and no rule cites the lead-in"
+                )
+        if form is None:
+            for gate in sorted(lead_citers - unlocated):
+                if not _is_unread_gate(
+                    gate,
+                    named[gate],
+                    source_list,
+                    readers=readers,
+                    outputs=outputs,
+                    covered=covered(gate),
+                    spans_any=spans_any[gate],
+                    spans_unique=spans_unique[gate],
+                ):
+                    continue
+                # The gate is unread and neither it nor a rule it reads cites
+                # an item, so no item rule has a read path to or from it.
+                loose = sorted(
+                    name
+                    for name in item_rules
+                    # An item rule that cites the lead-in applies it itself.
+                    if name not in lead_citers
+                )
+                if loose:
+                    form = "unread-gate"
+                    detail = (
+                        f"the unread Judgment `{gate}` cites the lead-in, but the "
+                        f"item rule(s) {', '.join(f'`{n}`' for n in loose)} have no "
+                        f"read path to or from `{gate}`, so the lead-in governs "
+                        "nothing"
+                    )
+                    break
+        if form is None:
+            continue
+        lead_start, lead_end = source_list.lead_in
+        lead_text = re.sub(r"\s+", " ", source_text[lead_start:lead_end]).strip()
+        shown = lead_text if len(lead_text) <= 200 else lead_text[:197] + "..."
+        refusals.append(
+            ValidationIssue(
+                "[complete-source-unit:list] The source list introduced by "
+                f"`{shown}` ({len(source_list.items)} marked items) is not "
+                f"joined to its lead-in: {detail}. Encode one rule that applies "
+                "the lead-in to its items: it reads the item rules, or the item "
+                "rules read it, and its proof cites the lead-in.",
+                check=CHECK_LIST_LEAD_IN_UNJOINED,
+                subject=IssueSubject(
+                    citation=corpus_citation_path or None,
+                    clause=shown,
+                    span=f"{lead_start}:{lead_end}",
+                ),
+                expected="one rule that joins the lead-in and its items",
+                found=form,
+                evidence=shown,
+            )
+        )
+    return tuple(refusals)

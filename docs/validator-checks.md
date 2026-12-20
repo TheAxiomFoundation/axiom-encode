@@ -489,6 +489,32 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## A list lead-in joined to its items
+
+`complete-source-unit:list/lead-in-unjoined`
+([`harness/list_lead_in_join.py`](../src/axiom_encode/harness/list_lead_in_join.py))
+reads each source list locally: a lead-in sentence that ends with a colon and
+the run of marked items (a bullet, or an enumeration such as `(1)`, `(a)`,
+`(i)` or `1.`) directly under it. An item has the run's marker kind and a
+later ordinal; a marker of another kind that opens its own sequence is nested
+in the current item; a `NOTE` block between items is skipped; anything else
+ends the run. A rule cites a lead-in or an item when one of its proof excerpts
+lies on that text in the source. It refuses two shapes:
+
+- `split`: the lead-in says all, each or both of the following; two or more
+  derived rules cite the items; no derived rule reads every cited item
+  (directly or through the rules it reads); and no derived rule cites the
+  lead-in.
+- `unread-gate`: a derived Judgment that no rule reads and that is not a
+  declared output cites the lead-in, and neither it nor a rule it reads cites
+  an item; a derived rule that does not cite the lead-in cites an item.
+
+A refusal rests only on excerpts of derived rules that the source prints once.
+A repeated excerpt, a parameter's excerpt and an excerpt between ellipses count
+only toward a join. A gate with an excerpt that is not located, or one that
+also cites text after the lead-in, is not read as a gate, because the local
+reading may not reach all of its items.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
