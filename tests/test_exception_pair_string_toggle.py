@@ -9,6 +9,7 @@ toggle stays unbound. The sentences are constructed.
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from axiom_encode.checks import ValidationIssue
@@ -106,9 +107,10 @@ def _pair_findings(
     source: str = SOURCE,
     formula: str = FORMULA,
     inputs: dict | None = None,
+    excerpt: str | None = None,
 ):
     analysis = sc.analyze_complete_source_unit(
-        _module(formula, source, inputs),
+        _module(formula, excerpt or source, inputs),
         source,
         corpus_citation_path=CITATION,
         test_cases=cases,
@@ -317,9 +319,8 @@ def test_string_toggle_of_a_rule_that_does_not_quote_the_condition_is_not_a_witn
     assert "helper's meals" in str(finding)
 
 
-NOT_EQUAL_FORMULA = (
-    'pays_housing_costs and (temporary_absence_reason == "hospital care"'
-    ' or temporary_absence_reason != "vacation")'
+NOT_EQUAL_FORMULA = FORMULA.replace(
+    '"flood damage"\n', '"flood damage"\n  or temporary_absence_reason != "vacation"\n'
 )
 
 
@@ -358,42 +359,187 @@ def test_input_name_not_linked_to_the_condition_is_not_a_witness():
         assert finding.found == "1 condition(s) unpaired", name
 
 
-def test_negation_inside_the_literal_span_is_not_a_statement():
+def _renamed(name: str, cases: list) -> tuple[dict, list]:
+    inputs = {
+        (name if key == "temporary_absence_reason" else key): dtype
+        for key, dtype in INPUTS.items()
+    }
+    renamed = [
+        {
+            **case,
+            "input": {
+                key.replace("temporary_absence_reason", name): value
+                for key, value in case["input"].items()
+            },
+        }
+        for case in cases
+    ]
+    return inputs, renamed
+
+
+def test_negation_inside_the_literal_list_is_not_a_statement():
     # Known-bad twin: "temporarily not occupied" does not state the literal
     # "temporarily occupied", although its words occur in order.
-    source = "(C) The housing costs for the dwelling if the dwelling is temporarily not occupied."
-    formula = (
-        'pays_housing_costs and temporary_absence_reason == "temporarily occupied"'
+    source = (
+        "(C) The housing costs for the dwelling if the household is "
+        "temporarily not occupied or partly occupied."
     )
-    cases = [
-        _case("occupied", "temporarily occupied", True),
-        _case("rented", "rented", False),
-        _case("no_costs", "temporarily occupied", False, pays=False),
-    ]
-    (finding,) = _pair_findings(cases, source=source, formula=formula)
+    formula = (
+        'pays_housing_costs and (dwelling_use == "temporarily occupied"'
+        ' or dwelling_use == "partly occupied")'
+    )
+    inputs, cases = _renamed(
+        "dwelling_use",
+        [
+            _case("occupied", "temporarily occupied", True),
+            _case("rented", "rented", False),
+            _case("no_costs", "temporarily occupied", False, pays=False),
+        ],
+    )
+    (finding,) = _pair_findings(cases, source=source, formula=formula, inputs=inputs)
     assert finding.found == "1 condition(s) unpaired"
     assert (
-        sc._string_literal_source_span(
-            "if the dwelling is temporarily not occupied", "temporarily occupied"
+        sc._string_literal_list_region(
+            "if temporarily not occupied or partly occupied.",
+            {"temporarily occupied", "partly occupied"},
         )
         is None
     )
 
 
 def test_condition_that_states_a_number_is_not_witnessed_by_a_string_toggle():
-    source = SOURCE.replace("hospital care,", "hospital care at one listed hospital,")
+    source = SOURCE.replace("household because", "household for a fortnight because")
     (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
     assert finding.found == "1 condition(s) unpaired"
+
+
+@pytest.mark.parametrize(
+    ("name", "literals", "on", "off"),
+    [
+        # One literal is never a list (the inverse "at home" of "away from home").
+        ("service_location", ["home"], "home", "office"),
+        ("military_status", ["hospital care"], "hospital care", "employed"),
+        # A name token that occurs only inside the list.
+        ("flood_source", ["hospital care", "flood damage"], "hospital care", "theft"),
+        # The tail of the list: the first item is not compared.
+        (
+            "temporary_absence_reason",
+            ["hospital care", "flood damage"],
+            "hospital care",
+            "vacation",
+        ),
+        # A list item and a word outside the list.
+        (
+            "temporary_absence_reason",
+            ["household", "flood damage"],
+            "household",
+            "landlord",
+        ),
+    ],
+)
+def test_literals_that_do_not_tile_the_whole_stated_list_are_not_a_witness(
+    name, literals, on, off
+):
+    formula = (
+        "pays_housing_costs and ("
+        + " or ".join(f'{name} == "{literal}"' for literal in literals)
+        + ")"
+    )
+    inputs, cases = _renamed(
+        name,
+        [
+            _case("on", on, True),
+            _case("off", off, False),
+            _case("no_costs", on, False, pays=False),
+        ],
+    )
+    (finding,) = _pair_findings(cases, formula=formula, inputs=inputs)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # "apart from" before the whole list (the negation narrowing).
+        SOURCE.replace("because of", "for any reason apart from"),
+        # The list does not end the clause.
+        SOURCE.replace("flood damage.", "flood damage in the area."),
+        # A literal also occurs outside the list.
+        SOURCE.replace("if temporarily", "unless hospital care ends, if temporarily"),
+    ],
+    ids=["apart-from", "not-clause-end", "second-occurrence"],
+)
+def test_list_that_is_not_the_clean_end_of_the_condition_is_not_a_witness(source):
+    (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_helper_rule_that_reads_the_input_blocks_the_witness():
+    # Known-bad twin: ``!= "vacation"`` behind a helper rule decides the pair.
+    payload = yaml.safe_load(_module())
+    helper = dict(payload["rules"][0])
+    helper["name"] = "absence_is_not_vacation"
+    helper["versions"] = [
+        {
+            "effective_from": "2025-01-01",
+            "formula": 'temporary_absence_reason != "vacation"',
+        }
+    ]
+    payload["rules"][0]["versions"][0]["formula"] = FORMULA.replace(
+        '"flood damage"\n', '"flood damage"\n  or absence_is_not_vacation\n'
+    )
+    payload["rules"].append(helper)
+    cases = [
+        _case("hospital", "hospital care", True),
+        _case("vacation", "vacation", False),
+        _case("no_costs", "hospital care", False, pays=False),
+    ]
+    # Assert the helper too, so the principal formula executes.
+    for case, helper_value in zip(cases, (True, False, True)):
+        case["output"][f"{MODULE}#absence_is_not_vacation"] = helper_value
+    analysis = sc.analyze_complete_source_unit(
+        yaml.safe_dump(payload, sort_keys=False),
+        SOURCE,
+        corpus_citation_path=CITATION,
+        test_cases=cases,
+        extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
+        extract_numeric_grounding_occurrences=vp.extract_typed_numeric_occurrences_from_text,
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    findings = [
+        issue
+        for issue in analysis.issues
+        if isinstance(issue, ValidationIssue)
+        and issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+    ]
+    assert findings
 
 
 def test_stated_literal_that_blocks_under_a_change_requirement_is_not_a_witness():
     # Known-bad twin: the formula negates the stated reason, so the stated
     # literal gives the blocking output.
-    formula = 'pays_housing_costs and not (temporary_absence_reason == "hospital care")'
+    formula = FORMULA.replace(
+        "pays_housing_costs\nand (", "pays_housing_costs\nand not ("
+    )
     cases = [
         _case("hospital", "hospital care", False),
         _case("vacation", "vacation", True),
         _case("no_costs", "vacation", False, pays=False),
     ]
     (finding,) = _pair_findings(cases, formula=formula)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_rule_whose_proof_does_not_quote_the_condition_is_not_a_witness():
+    (finding,) = _pair_findings(
+        [*QUALIFYING, VACATION],
+        excerpt="(C) The housing costs for the dwelling",
+    )
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_ordinary_value_stated_outside_the_list_is_not_a_witness():
+    source = SOURCE.replace("household because", "household after a vacation because")
+    (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
     assert finding.found == "1 condition(s) unpaired"
