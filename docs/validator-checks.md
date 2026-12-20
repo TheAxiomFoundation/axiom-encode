@@ -524,9 +524,8 @@ that cites the lead-in. The check refuses two shapes:
   item rules are values, not conditions, and are left out of the split.
 - `unread-gate`: a derived Judgment that no rule reads and that is not a
   declared or deferred output cites the lead-in, and cites no text after the
-  last item (it may cite items); an item rule is not joined, and it cites an
-  item that the gate does not cite or nothing reads it (proof citations alone
-  do not apply the lead-in). It does not fire when the loose item rules read
+  last item (it may cite items); an item rule is not joined, also when the
+  gate cites the same item (a citation does not apply the lead-in). It does not fire when the loose item rules read
   one rule that cites the paragraph of the lead-in, per item as above. A count or an amount item
   rule on another entity than the gate is not loose: it may take the gate's
   result as an aggregated input (a sum over members), which is not a formula

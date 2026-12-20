@@ -861,12 +861,15 @@ def test_a_gate_that_also_cites_one_item_leaves_the_others_loose():
     # Proof citations alone do not apply the lead-in: an unread item rule on
     # the item that the gate cites stays loose.
     assert _forms(_payload(gate, CHOICE_ITEMS[0]), CHOICE_SOURCE) == ["unread-gate"]
-    # When a rule reads that item rule (or it is an output), it is not loose.
+    # A reader that cites nothing, or an output, does not join it to the
+    # lead-in either: the reader drops the lead-in's condition.
     reader = _rule("allowance_paid", [], "full_allowance")
-    assert _forms(_payload(gate, CHOICE_ITEMS[0], reader), CHOICE_SOURCE) == []
+    assert _forms(_payload(gate, CHOICE_ITEMS[0], reader), CHOICE_SOURCE) == [
+        "unread-gate"
+    ]
     payload = _payload(gate, CHOICE_ITEMS[0])
     payload["module"]["outputs"] = ["full_allowance"]
-    assert _forms(payload, CHOICE_SOURCE) == []
+    assert _forms(payload, CHOICE_SOURCE) == ["unread-gate"]
 
 
 def test_a_gate_that_cites_every_item_beside_unread_item_rules_is_refused():

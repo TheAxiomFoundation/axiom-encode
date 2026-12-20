@@ -19,12 +19,10 @@ shapes break that join (gap note "computed but unread", form A2c and A1):
     A derived Judgment that no rule reads and that is not a declared or
     deferred output cites the lead-in and no text after the last item. An
     item rule has no read path to or from any rule that cites the lead-in,
-    and it cites an item that the gate does not cite or no rule reads it and
-    it is not an output (proof citations alone do not apply the lead-in).
-    The gate is computed
-    but governs at least one item that it does not reach. A count or an
-    amount on another entity than the gate is exempt: it may take the
-    gate's result as an aggregated input.
+    also when the gate cites the same item (a citation does not apply the
+    lead-in). The gate is computed but governs at least one item that it
+    does not reach. A count or an amount on another entity than the gate is
+    exempt: it may take the gate's result as an aggregated input.
 
 An item rule is a derived rule that cites an item by an excerpt the source
 prints once and that reads something (a rule with a constant formula is
@@ -762,22 +760,15 @@ def list_lead_in_join_issues(
                     continue
                 # An item rule is loose when it has no read path to or from
                 # any rule that cites the lead-in (the gate included).
-                own = item_any.get(gate, frozenset())
                 loose = sorted(
                     name
                     for name in unjoined
-                    # An item rule on items that the gate also cites is not
-                    # loose only when a rule reads it or it is an output:
-                    # proof citations alone do not apply the lead-in.
-                    if not (
-                        item_rules[name] <= own and (name in readers or name in outputs)
-                    )
                     # A count or an amount on another entity than the gate may
                     # take the gate's result as an aggregated input (a sum
                     # over members), which is not a formula read that this
                     # check sees. Any other item rule on another entity (a
                     # condition, a date, a text) still needs a read path.
-                    and not (
+                    if not (
                         entity(name)
                         and entity(gate)
                         and entity(name) != entity(gate)
