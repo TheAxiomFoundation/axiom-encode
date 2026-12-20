@@ -249,13 +249,13 @@ def apply_read_trace(
 # At most this many distinct reasons are named in a store block; the rest are
 # counted under "other". A reason is cut to this many characters.
 _STORE_REASONS_LIMIT = 20
-_STORE_REASON_CHARS = 200
+STORE_REASON_CHARS = 200
 
 
 def _store_reasons(reasons: Iterable[str]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for reason in reasons:
-        text = str(reason)[:_STORE_REASON_CHARS]
+        text = str(reason)[:STORE_REASON_CHARS]
         counts[text] = counts.get(text, 0) + 1
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     named = dict(ranked[:_STORE_REASONS_LIMIT])
@@ -270,6 +270,8 @@ def _reuse_difference(stored: object, live: object) -> str | None:
 
     if not isinstance(stored, Mapping):
         return "the stored result is not an object"
+    if stored.get("success") is not True:
+        return "the stored result is not green"
     if not isinstance(live, Mapping):
         return "the full audit has no result for it"
     if live.get("success") is not True:
@@ -301,7 +303,9 @@ def apply_store_check(
     a reused result can be checked: a would-reuse waiver that the full audit
     flags, or whose kind, pass state or fingerprint differs from the stored
     result, is listed in ``reused_but_live_differs`` and makes the verdict
-    ``incremental_missed``. An ``inconclusive`` record stays inconclusive.
+    ``incremental_missed``. An ``inconclusive`` record passed in stays
+    inconclusive (the command adds the block only after a complete
+    comparison).
 
     A refused store reuses nothing, so it gives no miss and is not unsafe. A
     store decision that could not be made (``error``, a malformed ``check``)
@@ -368,7 +372,9 @@ def apply_store_check(
         "count": len(live),
         "reasons": _store_reasons(live.values()),
     }
-    store["store_refusal"] = refusal
+    store["store_refusal"] = (
+        refusal[:STORE_REASON_CHARS] if refusal is not None else None
+    )
     store["reused_but_live_differs"] = differs
     if differs and updated.get("verdict") != VERDICT_INCONCLUSIVE:
         updated["verdict"] = VERDICT_MISSED

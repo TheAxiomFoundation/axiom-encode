@@ -156,6 +156,8 @@ def test_a_reused_waiver_whose_live_result_differs_is_missed(live, why):
         {"success": True, "passed": False, "fingerprint": FINGERPRINT},
         {"success": True, "kind": "active", "fingerprint": FINGERPRINT},
         {"success": True, "kind": "active", "passed": False},
+        {"kind": "active", "passed": False, "fingerprint": FINGERPRINT},
+        _stored(success=False),
     ],
 )
 def test_a_stored_result_without_its_fields_is_a_difference(stored):
@@ -262,6 +264,18 @@ def test_a_malformed_store_decision_is_recorded_and_changes_nothing(check, messa
     assert record["verdict"] == VERDICT_AGREE and record["unsafe"] is False
     assert record["store"]["would_reuse"] == 0
     assert record["store"]["reused_but_live_differs"] == []
+
+
+def test_a_long_refusal_is_cut():
+    refusal = "r" * 500
+    record = apply_store_check(
+        _agree_record(),
+        full_report=_full(),
+        unselected=PATHS,
+        check=_check(live=dict.fromkeys(PATHS, refusal), refusal=refusal),
+    )
+
+    assert record["store"]["store_refusal"] == "r" * 200
 
 
 def test_a_store_decision_error_is_recorded_and_changes_nothing():
@@ -505,6 +519,33 @@ def test_a_stored_record_with_a_stale_key_is_not_reused(
     assert record["store"]["audited_live"] == {
         "count": 1,
         "reasons": {"key differs from the stored key": 1},
+    }
+
+
+def test_the_shadow_decides_as_the_incremental_audit_does(
+    keyed_repo, capsys, tmp_path, monkeypatch
+):
+    directory = _green_store(keyed_repo, capsys, tmp_path, monkeypatch)
+    path, stored = _records(directory)[0]
+    stored["key"] = "sha256:" + "f" * 64
+    path.write_text(json.dumps(stored))
+    changed = keyed_repo.root / keyed_repo.paths[-1]
+    changed.write_text(changed.read_text() + "\n# edited\n")
+
+    _code, _out, _report, record = _shadow(
+        keyed_repo, capsys, tmp_path, store=directory
+    )
+    _code, _out, report, _record = _shadow(
+        keyed_repo, capsys, tmp_path, store=directory, scope="incremental"
+    )
+
+    reused = report["result_store"]["reused"]
+    live = report["result_store"]["audited_live"]
+    assert len(reused) == len(keyed_repo.paths) - 2 and len(live) == 2
+    assert record["store"]["would_reuse"] == len(reused)
+    assert record["store"]["audited_live"] == {
+        "count": len(live),
+        "reasons": {"key differs from the stored key": 2},
     }
 
 

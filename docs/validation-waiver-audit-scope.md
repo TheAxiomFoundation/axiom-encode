@@ -902,13 +902,14 @@ block to the record:
 |---|---|
 | `unselected` | the waivers the selection leaves out |
 | `would_reuse` | how many of them the store would reuse |
-| `audited_live` | `count` and `reasons` (reason text to count, the 20 most frequent, the rest under `other`) of those the store cannot vouch for |
-| `store_refusal` | why the store was not opened (writer, run id, head commit, repository, metadata), else `null` |
-| `reused_but_live_differs` | each would-reuse waiver (`path`, `why`) whose full-audit result on this leg is flagged, missing, or has another `kind`, `passed` or `fingerprint` than the stored result |
+| `audited_live` | `count` and `reasons` (reason text, cut to 200 characters, to count; the 20 most frequent, the rest under `other`) of those the store cannot vouch for |
+| `store_refusal` | why the store was not opened (writer, run id, head commit, repository, metadata), cut to 200 characters, else `null` |
+| `reused_but_live_differs` | each would-reuse waiver (`path`, `why`) whose full-audit result on this leg is flagged or missing, whose stored result is not a green object, or that has another `kind`, `passed` or `fingerprint` than the stored result |
 
-Any `reused_but_live_differs` entry makes the verdict `incremental_missed`
-(an `inconclusive` record stays `inconclusive`): this is the miss detector
-for reuse. A refused store reuses nothing, so it gives no miss and is not
+Any `reused_but_live_differs` entry makes the verdict `incremental_missed`:
+this is the miss detector for reuse. The block is added only after a
+complete comparison, so the verdict it changes is `agree`,
+`incremental_extra` or already `incremental_missed`. A refused store reuses nothing, so it gives no miss and is not
 unsafe. A store decision that fails, is stopped at the deadline, or has no
 complete comparison to check against gives `store.error` and changes nothing
 else. The reuse rate of a period is the sum of `would_reuse` over the sum of

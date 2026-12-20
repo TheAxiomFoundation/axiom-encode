@@ -734,6 +734,7 @@ from .validation_waiver_scope import (
 )
 from .validation_waiver_shadow import (
     SHADOW_SCHEMA,
+    STORE_REASON_CHARS,
     append_shadow_summary,
     apply_read_trace,
     apply_store_check,
@@ -7256,7 +7257,15 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
             head=head,
             base=base,
         )
-        return {"audited_live": live, "would_reuse": reused, "store_refusal": refusal}
+        # Reasons are cut here, so a long refusal repeated per waiver cannot
+        # push the child's result over its size limit.
+        return {
+            "audited_live": {
+                path: why[:STORE_REASON_CHARS] for path, why in live.items()
+            },
+            "would_reuse": reused,
+            "store_refusal": refusal,
+        }
 
     _validation_waiver_incremental_shadow(
         args,
