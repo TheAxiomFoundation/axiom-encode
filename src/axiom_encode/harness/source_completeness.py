@@ -69,6 +69,11 @@ from axiom_encode.harness.bound_form_operands import (
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.imported_judgment_resolution import (
+    imported_judgment_scope,
+    resolve_imported_judgment,
+    scoped_imported_judgment_providers,
+)
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
@@ -9469,31 +9474,33 @@ def analyze_complete_source_unit(
         if shape_problem is not None:
             return _unanalyzable_complete_source_unit(None, reason=shape_problem)
         try:
-            analysis = _analyze_rulespec_payload(
-                payload,
-                content=content,
-                execution_evidence=execution_evidence,
-                local_relation_context=local_relation_context,
-                referral_context=referral_context,
-                source_text=source_text,
-                raw_source_text=authoritative_source_text,
-                corpus_citation_path=corpus_citation_path,
-                test_cases=test_cases,
-                extract_numeric_occurrences=extract_numeric_occurrences,
-                extract_numeric_grounding_occurrences=(
-                    extract_numeric_grounding_occurrences or extract_numeric_occurrences
-                ),
-                extract_named_scalars=extract_named_scalars,
-                numeric_value_is_grounded=numeric_value_is_grounded,
-                artifact_numeric_values=artifact_numeric_values,
-                artifact_numeric_bindings=artifact_numeric_bindings,
-                authenticated_same_act_aliases=authenticated_same_act_aliases,
-                imported_symbol_contents=imported_symbol_contents,
-                imported_export_bindings=imported_export_bindings,
-                imported_proof_source_context=imported_proof_source_context,
-                resolved_dependency_outputs=resolved_dependency_outputs,
-                source_context=source_context,
-            )
+            with imported_judgment_scope(payload, imported_export_bindings):
+                analysis = _analyze_rulespec_payload(
+                    payload,
+                    content=content,
+                    execution_evidence=execution_evidence,
+                    local_relation_context=local_relation_context,
+                    referral_context=referral_context,
+                    source_text=source_text,
+                    raw_source_text=authoritative_source_text,
+                    corpus_citation_path=corpus_citation_path,
+                    test_cases=test_cases,
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                    extract_numeric_grounding_occurrences=(
+                        extract_numeric_grounding_occurrences
+                        or extract_numeric_occurrences
+                    ),
+                    extract_named_scalars=extract_named_scalars,
+                    numeric_value_is_grounded=numeric_value_is_grounded,
+                    artifact_numeric_values=artifact_numeric_values,
+                    artifact_numeric_bindings=artifact_numeric_bindings,
+                    authenticated_same_act_aliases=authenticated_same_act_aliases,
+                    imported_symbol_contents=imported_symbol_contents,
+                    imported_export_bindings=imported_export_bindings,
+                    imported_proof_source_context=imported_proof_source_context,
+                    resolved_dependency_outputs=resolved_dependency_outputs,
+                    source_context=source_context,
+                )
             empty_claim_issues, non_computational = non_computational_unit_issues(
                 payload,
                 source_text,
@@ -34401,6 +34408,12 @@ def _formula_branch_test_witnesses(
                 )
                 if evaluation_environment is None:
                     continue
+                evaluation_environment = _with_resolved_imported_judgments(
+                    execution.leaf,
+                    rule,
+                    case=case,
+                    evaluation_environment=evaluation_environment,
+                )
                 temporal_bindings = _formula_leaf_temporal_bindings(
                     execution.leaf,
                     measurement_evidence=measurement_evidence,
@@ -34521,6 +34534,54 @@ def _selected_principal_formula_has_exact_source_proof(
         for path, citation_path, excerpt in _rule_source_excerpt_atoms(rule)
         if (version_index := _formula_proof_version_index(path)) is not None
     )
+
+
+def _with_resolved_imported_judgments(
+    leaf: str,
+    rule: dict[str, Any],
+    *,
+    case: dict[str, Any],
+    evaluation_environment: dict[str, Any],
+) -> dict[str, Any]:
+    """Add identity-bound imported Judgments the leaf reads and the case fixes.
+
+    Each imported Judgment that the leaf reads and the environment lacks is
+    evaluated from its provider and this case's own inputs and relation rows
+    (`harness/imported_judgment_resolution.py`). The values are used only
+    when every such name resolves and the leaf, evaluated with them, gives
+    the value that the case asserts for this rule. Otherwise the environment
+    is returned unchanged, and the temporal witness stays as strict as before.
+    """
+
+    providers = scoped_imported_judgment_providers()
+    if not providers:
+        return evaluation_environment
+    expression = _parse_formula_expression(leaf)
+    if expression is None:
+        return evaluation_environment
+    missing = {
+        node.id
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Name) and node.id not in evaluation_environment
+    }
+    if not missing or not missing <= providers.keys():
+        return evaluation_environment
+    resolved = dict(evaluation_environment)
+    for name in sorted(missing):
+        value = resolve_imported_judgment(providers[name], case)
+        if value is None:
+            return evaluation_environment
+        resolved[name] = value
+    rule_name = str(rule.get("name") or "").strip()
+    asserted = _test_case_asserted_output_value(case, rule_name)
+    leaf_value = _evaluate_condition_expression(expression, resolved)
+    if (
+        asserted is _UNRESOLVED_CONDITION_VALUE
+        or leaf_value is _UNRESOLVED_CONDITION_VALUE
+        or not _asserted_formula_runtime_values_equal(rule, leaf_value, asserted)
+    ):
+        return evaluation_environment
+    return resolved
 
 
 def _formula_leaf_temporal_bindings(
@@ -40665,9 +40726,16 @@ def _branch_boundary_test_witnesses(
                     replay_interval: _NumericInterval | None = source_interval,
                     replay_polarity: int = source_boolean_polarity,
                     leaf_only: bool = False,
+                    bound_execution: _FormulaExecution | None = None,
                 ) -> bool:
+                    # ``bound_execution`` is the reached leaf with one derived
+                    # percent-of-base limit written in place (see
+                    # `_derived_percent_of_base_executions`). It only feeds the
+                    # static binding of the boundary; the replay below always
+                    # runs the authored rule and its real dependencies.
+                    bound_execution = bound_execution or controller_execution
                     if not _formula_execution_references_names(
-                        controller_execution, input_names
+                        bound_execution, input_names
                     ):
                         return False
                     replay_changes_effect = functools.partial(
@@ -40690,11 +40758,11 @@ def _branch_boundary_test_witnesses(
                         root_execution=execution,
                     )
                     return _formula_execution_binds_boundary(
-                        controller_execution,
+                        bound_execution,
                         boundary,
                         source_text=authoritative_numeric_recall_text(branch.text),
                         input_names=input_names,
-                        formula_environment=controller_execution.constant_environment,
+                        formula_environment=bound_execution.constant_environment,
                         evaluation_environment=execution_environment,
                         source_bound_constant_occurrences=(
                             source_bound_constant_occurrences or {}
@@ -40743,6 +40811,18 @@ def _branch_boundary_test_witnesses(
                             replay_interval=scaled_source_interval,
                             replay_polarity=scaled_effect_polarity,
                             leaf_only=True,
+                            bound_execution=scaled_execution,
+                        )
+                        for scaled_execution in (
+                            controller_execution,
+                            *_derived_percent_of_base_executions(
+                                controller_rule,
+                                controller_execution,
+                                case,
+                                principal_rules=principal_rules,
+                                dependency_environment=dependency_environment,
+                                execution_environment=execution_environment,
+                            ),
                         )
                         for (
                             input_key,
@@ -40754,7 +40834,7 @@ def _branch_boundary_test_witnesses(
                         ) in (
                             _case_scaled_percentage_boundary_evidence(
                                 case,
-                                controller_execution,
+                                scaled_execution,
                                 boundary,
                                 selector_names=selector_names,
                                 source_text=authoritative_numeric_recall_text(
@@ -40770,6 +40850,114 @@ def _branch_boundary_test_witnesses(
                     witnesses.add(witness)
                     break
     return witnesses
+
+
+def _derived_percent_of_base_executions(
+    controller_rule: dict[str, Any],
+    execution: _FormulaExecution,
+    case: dict[str, Any],
+    *,
+    principal_rules: dict[str, dict[str, Any]],
+    dependency_environment: dict[str, Any],
+    execution_environment: dict[str, Any],
+) -> tuple[_FormulaExecution, ...]:
+    """Write one level of a derived ``rate * base`` limit into the reached leaf.
+
+    The percent-of-base evidence reads an inline ``amount OP rate * base``. An
+    encoder may put the limit in its own rule instead
+    (``amount OP limit`` with ``limit = base * rate``). This is the same
+    comparison, so the limit's body is written in place of its name and the
+    inline evidence runs unchanged on the result. All of these must hold:
+
+    * ``limit`` is a name the leaf compares, a local ``derived`` rule other
+      than the controller, on the controller's entity and period;
+    * every version of ``limit`` has the same formula, and that formula is
+      exactly one multiplication of two operands (no call, condition, sum or
+      further factor); the operands are checked by the inline evidence (one is
+      a case input that is the source's percentage base, the other evaluates
+      to the source rate and reads no input);
+    * the body evaluates for this case, and when the case's dependency
+      environment holds a value for ``limit`` (an asserted value), it is equal.
+
+    Only one level is followed: a limit whose body names another rule stays
+    unbound. Anything else yields nothing, and the boundary stays missing.
+    """
+
+    expression = _parse_formula_expression(execution.leaf)
+    if expression is None:
+        return ()
+    controller_name = str(controller_rule.get("name") or "").strip()
+    compared_names = {
+        operand.id
+        for comparison, _negated in _formula_comparisons_with_polarity(expression)
+        for operand in (comparison.left, *comparison.comparators)
+        if isinstance(operand, ast.Name)
+    }
+    results: list[_FormulaExecution] = []
+    for name in sorted(compared_names):
+        limit_rule = principal_rules.get(name)
+        if (
+            name == controller_name
+            or not isinstance(limit_rule, dict)
+            or str(limit_rule.get("kind") or "").strip().lower() != "derived"
+            or any(
+                limit_rule.get(field) != controller_rule.get(field)
+                for field in ("entity", "period")
+            )
+        ):
+            continue
+        versions = limit_rule.get("versions")
+        if not isinstance(versions, list) or not versions:
+            continue
+        formulas = {
+            str(version.get("formula")).strip()
+            if isinstance(version, dict) and version.get("formula") is not None
+            else None
+            for version in versions
+        }
+        if len(formulas) != 1 or None in formulas:
+            continue
+        body = _parse_formula_expression(next(iter(formulas)))
+        if (
+            not isinstance(body, ast.BinOp)
+            or not isinstance(body.op, ast.Mult)
+            or isinstance(body.left, ast.BinOp)
+            or isinstance(body.right, ast.BinOp)
+            or any(
+                isinstance(node, (ast.Call, ast.IfExp, ast.BoolOp, ast.Compare))
+                for node in ast.walk(body)
+            )
+            or name
+            in {node.id for node in ast.walk(body) if isinstance(node, ast.Name)}
+        ):
+            continue
+        body_environment = dict(execution.constant_environment)
+        body_environment.update(execution_environment)
+        body_environment.pop(name, None)
+        body_value = _rulespec_runtime_decimal(
+            _evaluate_condition_expression(body, body_environment)
+        )
+        if body_value is None:
+            continue
+        if name in dependency_environment:
+            held_value = _rulespec_runtime_decimal(dependency_environment[name])
+            if held_value is None or held_value != body_value:
+                continue
+
+        class _WriteLimitInPlace(ast.NodeTransformer):
+            def visit_Name(self, node: ast.Name) -> ast.AST:
+                if node.id == name:
+                    return ast.copy_location(copy.deepcopy(body), node)
+                return node
+
+        rewritten = ast.fix_missing_locations(
+            _WriteLimitInPlace().visit(copy.deepcopy(expression))
+        )
+        leaf = ast.unparse(rewritten)
+        if _parse_formula_expression(leaf) is None:
+            continue
+        results.append(replace(execution, leaf=leaf, trace=()))
+    return tuple(results)
 
 
 def _case_scaled_percentage_boundary_evidence(
