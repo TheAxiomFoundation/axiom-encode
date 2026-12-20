@@ -1026,6 +1026,78 @@ def test_an_ordinal_in_a_name_is_not_a_second_count_of_one():
                 ),
             ],
         ),
+        # Any negation or exception cue before the comparator in the branch
+        # (also across a colon or a line break) is not this shape.
+        (
+            "other_than_more_than_one",
+            "Other than a household with more than one member who is age 60 or older, or with a household flag, a household qualifies for the higher asset limit.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
+        (
+            "excluding_more_than_one",
+            "A household qualifies for the higher asset limit, excluding a household with more than one member who is age 60 or older, or with a household flag.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
+        (
+            "does_not_have_colon_newline",
+            "A household qualifies for the higher asset limit if it does not have:\nmore than one member who is age 60 or older, or a household flag.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
+        (
+            "lacks_more_than_one",
+            "A household qualifies for the higher asset limit if it lacks more than one member who is age 60 or older, or a household flag.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
+        (
+            "fails_to_have_more_than_one",
+            "A household that fails to have more than one member who is age 60 or older, or a household flag, qualifies for the higher asset limit.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
         # A run of spaces before "of the following" does not hide the "of".
         (
             "spaced_one_of_the_following",
@@ -1158,7 +1230,14 @@ def test_one_third_is_not_a_count_of_one():
         ("it does not qualify unless it has more than one member", False),
         ("a household that doesn't have more than one member", False),
         ("at least one    of the following", False),
-        ("no flag. A household with more than one member", True),
+        ("no flag. A household with more than one member", False),
+        ("other than a household with more than one member", False),
+        ("excluding a household with more than one member", False),
+        ("if it does not have:\nmore than one member", False),
+        ("it lacks more than one member", False),
+        ("it fails to have more than one member", False),
+        ("it cannot have more than one member", False),
+        ("another household with more than one member", True),
     ],
 )
 def test_count_of_one_shape(text, expected):

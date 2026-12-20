@@ -52107,15 +52107,18 @@ _ORDINAL_NUMERAL = re.compile(
 _COUNT_OF_ONE_COMPARATOR = re.compile(
     r"\b(?:more\s+than|at\s+least)\s+$", flags=re.IGNORECASE
 )
-# Narrows the count-of-one shape only (strict direction): a negation or
-# exception cue earlier in the same clause can turn the side of the count
-# around ("no more than one", "neither ... nor more than one", "unless it has
-# more than one").
+# Narrows the count-of-one shape only (strict direction): the shape holds
+# only when the branch text before the comparator has no negation or
+# exception cue at all, since such a cue can turn the side of the count around
+# ("no more than one", "neither ... nor more than one", "unless it has more
+# than one", "other than a household with more than one", "if it does not
+# have:\nmore than one", "lacks more than one", "fails to have more than one").
 _NEGATION_OR_EXCEPTION_CUE = re.compile(
-    r"\b(?:no|not|nor|neither|never|none|unless|except|without)\b|n't\b",
+    r"\b(?:no|nor|neither|never|none|nothing|unless|except|excepting|excluding|"
+    r"without|other\s+than|lack(?:s|ed|ing)?|fail(?:s|ed|ing)?\s+to)\b"
+    r"|not\b|n't\b",
     flags=re.IGNORECASE,
 )
-_CLAUSE_BOUNDARY = re.compile(r"(?<!\d)\.(?!\d)|[;:\n]")
 _COUNTED_NOUN_AFTER = re.compile(r"\s+(?!of\b)[A-Za-z]", flags=re.IGNORECASE)
 
 
@@ -52126,7 +52129,7 @@ def _is_count_of_one_threshold(
 
     The number is the cardinal `one` (or `1`) at its own position in the
     branch text, right after `more than` or `at least` (with no negation
-    or exception cue earlier in the same clause) and right before a word
+    or exception cue anywhere before it in the branch) and right before a word
     other than `of`. A duration ("more than one month") can match; that is
     harmless, because the only route this shape opens is a `count_where`
     over relation members.
@@ -52145,15 +52148,8 @@ def _is_count_of_one_threshold(
     comparator = _COUNT_OF_ONE_COMPARATOR.search(text, 0, start)
     if comparator is None:
         return False
-    clause_start = max(
-        (
-            match.end()
-            for match in _CLAUSE_BOUNDARY.finditer(text, 0, comparator.start())
-        ),
-        default=0,
-    )
     return bool(
-        not _NEGATION_OR_EXCEPTION_CUE.search(text, clause_start, comparator.start())
+        not _NEGATION_OR_EXCEPTION_CUE.search(text, 0, comparator.start())
         # A noun follows; "one of the following" selects, it does not count.
         and _COUNTED_NOUN_AFTER.match(text, end)
     )
