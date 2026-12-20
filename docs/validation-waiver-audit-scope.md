@@ -345,10 +345,11 @@ Evidence:
   call stack of every file that a real fingerprint opens. A module outside
   the waived module's read set (its closure and the closures of its child
   modules) is opened only by the four scans: by the index only inside the
-  search roots, and by another scan only in its place. The fixture has no
-  `programs/` directory, so the federal slot check opens nothing there; that
-  read is covered by the slot tests of the rule-lookup file, which run the
-  validator's own check. A child fragment
+  search roots, and by another scan only in its place. A second fixture adds
+  a program whose state scope holds a waived module's directory: the federal
+  slot check opens the program's federal reader, and those opens are
+  explained only by the scope's slot rule (without it the reader is
+  reported). A child fragment
   imports a module outside every place, and a read set without the child
   modules' imports is reported.
 - `tests/test_validation_waiver_incremental_invariant.py` (real engine): for

@@ -829,8 +829,9 @@ def _real_slot_issues(root: Path, relative: str) -> list:
 
     program_slots._CACHE.clear()
     rules_file = (root / relative).resolve()
+    # The audit's validation passes the jurisdiction's content root.
     return validator_pipeline.find_program_slot_fill_issues(
-        rules_file.read_text(encoding="utf-8"), rules_file, root
+        rules_file.read_text(encoding="utf-8"), rules_file, root / "us-az"
     )
 
 
@@ -886,4 +887,73 @@ def test_slot_reads_that_cannot_be_established_select_every_changed_module(
     assert set(selection.paths) == {STATE}
     assert selection.reasons[STATE][0].startswith(
         "federal slot reads of the waived module could not be established"
+    )
+
+
+def test_a_slot_reader_two_imports_deep_selects_the_state_waiver(tmp_path: Path):
+    root = (tmp_path / "rulespec-us").resolve()
+    _slot_repository(root)
+    deep = "us/statutes/7/2014/e/8.yaml"
+    middle = "us/statutes/7/2014/e/9.yaml"
+    top = yaml.safe_load((root / SLOT_READER).read_text())
+    top["imports"] = ["us:statutes/7/2014/e/9"]
+    # Only the deep module reads the slot, through the chain of rules.
+    top["rules"][0]["versions"][0]["formula"] = "federal_middle"
+    _write(root, SLOT_READER, yaml.safe_dump(top, sort_keys=False))
+    _write(
+        root,
+        middle,
+        yaml.safe_dump(
+            {
+                "format": "rulespec/v1",
+                "imports": ["us:statutes/7/2014/e/8"],
+                "rules": [_slot_rule("federal_middle", "federal_deep")],
+            },
+            sort_keys=False,
+        ),
+    )
+    _write(
+        root,
+        deep,
+        _slot_module(_slot_rule("federal_deep", "snap_excess_shelter_costs + 1")),
+    )
+    assert _real_slot_issues(root, STATE) == []
+    earlier = (root / deep).read_bytes()
+    _write(
+        root,
+        deep,
+        _slot_module(
+            _slot_rule("federal_deep", "snap_excess_shelter_costs + 1", "Year")
+        ),
+    )
+    assert len(_real_slot_issues(root, STATE)) == 1
+
+    selection = _select(root, {deep}, base=lambda path: earlier)
+
+    assert selection.reasons[STATE] == [
+        f"federal slot check reads changed module: {deep}"
+    ]
+
+
+def test_a_module_added_at_a_looked_up_slot_target_selects_the_state_waiver(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _slot_repository(root)
+    missing = "us/statutes/7/2014/e/10.yaml"
+    top = yaml.safe_load((root / SLOT_READER).read_text())
+    top["imports"] = ["us:statutes/7/2014/e/10"]
+    _write(root, SLOT_READER, yaml.safe_dump(top, sort_keys=False))
+    _write(
+        root,
+        missing,
+        _slot_module(_slot_rule("federal_new", "snap_excess_shelter_costs", "Year")),
+    )
+
+    selection = _select(root, {missing}, base=lambda path: None)
+
+    assert STATE in selection.paths
+    assert any(
+        reason.startswith("federal slot check reads changed module")
+        for reason in selection.reasons[STATE]
     )

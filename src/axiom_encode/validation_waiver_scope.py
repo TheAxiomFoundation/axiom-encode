@@ -785,6 +785,7 @@ class _ReadSets:
         self._executable_facts: dict[Path, frozenset[tuple[str, str]] | None] = {}
         self._slot_keys: dict[Path, frozenset[_AliasKey] | None] = {}
         self._program_slot_files: dict[tuple[Path, str], frozenset[str]] = {}
+        self._directory_programs: dict[tuple[Path, Path], tuple[str, ...]] = {}
 
     def relative(self, path: Path) -> str | None:
         # Do not resolve an absent target through a different path. The same
@@ -1226,7 +1227,13 @@ class _ReadSets:
                 return frozenset()
             checkout, target_rel = located
             keys: set[_AliasKey] = set()
-            for program in programs_for_target(checkout, target_rel):
+            # The programs depend only on the waived module's directory.
+            directory = (checkout, target_rel.parent)
+            if directory not in self._directory_programs:
+                self._directory_programs[directory] = programs_for_target(
+                    checkout, target_rel
+                )
+            for program in self._directory_programs[directory]:
                 cache_key = (checkout, program)
                 if cache_key not in self._program_slot_files:
                     # The validator skips a program whose slots it cannot
