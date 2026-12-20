@@ -1,3 +1,8 @@
+## 0.2.2475
+
+- Re-stamp each checkout once per ProgramSpec ownership discovery and memoize its parse facts (#2699)
+- Activation readiness tests and activation document for the replacement lane (no switch change) (#2702)
+
 ## 0.2.2474
 
 - Fail programs assemble --check on ambiguous slot producers (#2703)
