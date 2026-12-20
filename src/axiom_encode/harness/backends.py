@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from axiom_encode.codex_cli import (
+    codex_auth_json_path,
+    codex_permission_profile_args,
     resolve_codex_cli,
     with_codex_model_availability_hint,
 )
@@ -456,6 +458,21 @@ class CodexCLIBackend(EncoderBackend):
             str(execution_root),
             "--sandbox",
             self.sandbox,
+            # The model's commands read only the output directory and the files
+            # outside the home folder; the login file is denied.
+            *codex_permission_profile_args(
+                execution_root,
+                writable=self.sandbox != "read-only",
+                deny=(codex_auth_json_path(),),
+                # Codex puts its helper commands (apply_patch) on PATH from
+                # tmp/ and may source a shell snapshot; the rest of a Codex
+                # home inside the home folder (sessions, login copies) stays
+                # denied.
+                keep_readable=(
+                    codex_auth_json_path().parent / "tmp",
+                    codex_auth_json_path().parent / "shell_snapshots",
+                ),
+            ),
             # The prompt carries the whole source text. As an argv element it
             # hits the kernel's argument limits (131,072 bytes per argument on
             # Linux, ARG_MAX in total on macOS) and exec fails with E2BIG

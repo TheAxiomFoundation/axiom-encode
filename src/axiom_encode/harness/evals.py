@@ -45,6 +45,7 @@ from axiom_encode.codex_cli import (
     DEFAULT_CODEX_REASONING_EFFORT,
     codex_auth_error,
     codex_auth_secrets,
+    codex_permission_profile_args,
     redact_codex_auth_secrets,
     resolve_codex_cli,
     stop_codex_process,
@@ -20290,8 +20291,21 @@ def _run_codex_prompt_eval(
         tempfile.NamedTemporaryFile(mode="w+", delete=False) as stderr_file,
     ):
         codex_home = _prepare_codex_eval_home(Path(codex_home_dir))
-        # auth.json is readable from the read-only sandbox. Record its
-        # credential strings now and after the run, and keep none of them.
+        # The model's commands read only the workspace and the files outside
+        # the home folder; the policy checkout, the corpus, the source Codex
+        # home and the login file (a link here, so both ends) are denied.
+        cmd[-1:-1] = codex_permission_profile_args(
+            workspace.root,
+            writable=False,
+            deny=(
+                codex_home / "auth.json",
+                Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"),
+            ),
+            keep_readable=(codex_home,),
+        )
+        # auth.json was readable from the read-only sandbox before the profile
+        # above. Record its credential strings now and after the run, and keep
+        # none of them.
         auth_secrets = codex_auth_secrets(codex_home)
         codex_env = scrub_attestation_signing_keys()
         codex_env["CODEX_HOME"] = str(codex_home)

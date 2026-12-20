@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import shutil
 import signal
 import subprocess
@@ -82,6 +83,83 @@ def with_codex_model_availability_hint(error: str | None) -> str | None:
         "--runner codex:MODEL`, or AXIOM_ENCODE_REVIEWER_CODEX_MODEL=MODEL "
         "for the Codex reviewer."
     )
+
+
+# Codex permission profile for every command the model runs (Codex 0.159+).
+# The sandbox modes alone (`read-only`, `workspace-write`) let a command read
+# any file on the disk, so a model could open the policy checkouts, the
+# corpus, the replaced module a route-N encode must not see, or the login
+# file. The profile keeps every file readable (`:root`) except the account's
+# home folder and the named paths, and gives the work folder back by its exact
+# path (a more specific entry wins over the home deny; `:workspace` does not).
+# It only takes access away: the sandbox mode still decides writes.
+CODEX_PERMISSION_PROFILE = "axiom_encode_work_folder"
+
+
+def account_home() -> Path:
+    """The account's home folder from the user database, not ``$HOME``.
+
+    The signing supervisor starts the encoder with ``HOME`` set to the trusted
+    Python runtime, so ``Path.home()`` there names that runtime (which the
+    model's ``python3`` needs) and not the folder that holds the checkouts.
+    """
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        return Path.home()
+
+
+def _real_and_literal(path: Path | str) -> list[str]:
+    literal = os.path.abspath(os.fspath(path))
+    real = os.path.realpath(literal)
+    return [literal] if real == literal else [literal, real]
+
+
+def codex_permission_profile_args(
+    work_dir: Path | str,
+    *,
+    writable: bool,
+    deny: tuple[Path | str, ...] = (),
+    keep_readable: tuple[Path | str, ...] = (),
+) -> list[str]:
+    """``-c`` overrides that confine the model's commands to ``work_dir``.
+
+    Every file stays readable (``:root``) except the account's home folder
+    (``account_home()``) and the ``deny`` paths. ``work_dir`` is readable, and
+    writable when ``writable`` (with the temp folders, as ``workspace-write``
+    allows); each ``keep_readable`` path (the running Codex
+    home, whose helpers the commands call) stays readable. A more specific
+    entry wins, so these stay reachable inside the home folder, and a denied
+    file inside a kept folder (the login file) stays denied. Paths are given
+    as written and resolved, because the sandbox checks resolved paths and a
+    link such as ``/var`` or ``/tmp`` differs.
+    """
+    work = _real_and_literal(work_dir)
+    keep = [p for k in keep_readable for p in _real_and_literal(k)]
+    entries: dict[str, str] = {":root": "read"}
+    if writable:
+        # `workspace-write` also lets commands write the temp folders (a zsh
+        # here-document needs one); keep that, since this profile replaces
+        # the mode's own writable roots.
+        entries |= {":tmpdir": "write", ":slash_tmp": "write"}
+    for path in (account_home(), *deny):
+        for candidate in _real_and_literal(path):
+            if candidate != os.sep and candidate not in work and candidate not in keep:
+                entries[candidate] = "none"
+    for candidate in keep:
+        entries.setdefault(candidate, "read")
+    for candidate in work:
+        entries[candidate] = "write" if writable else "read"
+    table = ",".join(
+        f"{json.dumps(key, ensure_ascii=False)}={json.dumps(value)}"
+        for key, value in entries.items()
+    )
+    return [
+        "-c",
+        f'default_permissions="{CODEX_PERMISSION_PROFILE}"',
+        "-c",
+        f"permissions.{CODEX_PERMISSION_PROFILE}.filesystem={{{table}}}",
+    ]
 
 
 def codex_auth_json_path() -> Path:
