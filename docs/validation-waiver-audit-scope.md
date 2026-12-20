@@ -407,6 +407,97 @@ Limits: the engine child process and the composer are not traced; their
 static read sets stay in force. A call that reaches `os.stat` through a
 reference bound before the hooks were installed is not recorded.
 
+### A stored result and its key (shadow only)
+
+A selection leaves out the waivers that a change cannot affect. A result
+store lets an incremental audit go one step further only with proof: it
+reuses an earlier green result of a waiver that the selection left out.
+The store can only add live audits; it never removes a selected waiver.
+
+`--write-result-store DIR` writes `metadata.json` and one
+`{path, key, result, trace}` record per waiver. It writes only when the
+audit ran in full, the audit is green, every waiver ran in its own traced
+worker, and the run is a permitted writer. Owner decision 2026-12-20: only
+green full audits from push or schedule runs on protected main write the
+store. The rule is one constant, `RESULT_STORE_WRITER` in
+`src/axiom_encode/validation_waiver_result_store.py`: the event
+`GITHUB_EVENT_NAME` is `push` or `schedule`, the ref `GITHUB_REF` is
+`refs/heads/main`, `GITHUB_REF_PROTECTED` is `true`, and both
+`GITHUB_REPOSITORY_OWNER` and the owner part of `GITHUB_REPOSITORY` are
+`TheAxiomFoundation` (a fork's push and schedule runs execute in the fork).
+A `pull_request`, `merge_group` or `workflow_dispatch` run never writes,
+because code that is not on protected main can run in those jobs. The
+reader refuses a store whose recorded writer fields break the constant.
+
+`--read-result-store DIR` (with `--scope incremental`) reads the metadata
+first. The writer identity in the metadata is self-attested: any process can
+set `GITHUB_EVENT_NAME=push` and `GITHUB_REF=refs/heads/main`. The reader
+therefore also needs `--trusted-run-id` and `--trusted-head-sha`, and the
+metadata must name exactly that run and head commit, in the repository that
+the reading run names (`GITHUB_REPOSITORY`). Before it downloads
+the store, the calling workflow must verify the run through the GitHub API:
+the event is `push` or `schedule`, the head branch is `main`, the conclusion
+is `success`, the head commit is the protected base commit, the workflow
+path is the expected audit workflow, the repository is the same repository,
+and the artifact digest is the digest that the API reports. A store without
+these values, with other values, or whose metadata names another writer is
+not read, and every waiver is audited live. The writer also refuses a
+`--verifier-commit` that is not the commit of the running encoder. For each unselected waiver it computes the key now
+and reuses the stored result only when the keys are equal, the stored
+result is green, and the waiver has not expired today. The expiry is
+checked at use and never stored.
+
+`key(W)` is a sha256 over:
+
+1. the waiver path, its record kind and its ledger entry;
+2. the bytes, or "absent", of each file that W's validation opened, except
+   files that only the placement index opened, of each file of W's import
+   closure and companion (also when Python did not open it), and of what
+   the audit's parent process read for every waiver (its shared segment),
+   and of the inputs that the scope model reads for every waiver: the
+   ledger, `.axiom/toolchain.toml` and the Git identity files, also when no
+   trace saw them. Validation reads the origin and worktree through Git,
+   and a global, system or included configuration can change both, so the
+   effective Git configuration is keyed too (below). An opened directory is
+   keyed by its state;
+3. the state of each path that W's validation tested for existence, and the
+   entries of each directory that it listed, the sibling, child and section
+   scans included;
+4. the placement index lookups of W's executable rule pairs in W's search
+   roots, and the digests of modules in those roots whose rule pairs cannot
+   be established;
+5. for a composition, every YAML file of the checkout;
+6. the resolved verifier commit (never the string `main`, and only when it is
+   the running encoder's commit) and the verifier mode, the engine, composer
+   and artifact-engine commits, and the sha256 of every engine binary that
+   validation can bind and of the composer executable;
+7. the corpus release name, its content sha256 and the trust-root digest;
+8. the checkout name;
+9. the exact `sys.version`, the verifier `uv.lock` sha256, the sha256 of the
+   installed distributions, the runner image and the rustc version;
+10. the audit flags that change outcomes, with the Git tree id of each
+    dependency root.
+
+A missing input makes the key unavailable, and the waiver is audited live.
+`actions/checkout` writes Git metadata differently for a push on main and a
+merge group of the same tree. The key holds `.git/HEAD` as one token when it
+names a branch or a commit. Git configuration is keyed by Git's own listing
+(`git config --list --includes --show-origin --show-scope`), so Git parses
+comments, continued values and conditional includes: the effective entries
+in load order, without `http.*.extraheader`, `branch.*` and `safe.directory`
+entries, each origin named by its scope and load-order place, and each
+include `path` value as one token (`actions/checkout` can keep its
+credentials in an included file of a random name). The configuration
+files' raw bytes are not keyed. An `includeIf "onbranch:..."` entry in any
+configuration file keeps `.git/HEAD` raw. A Git probe error (for example
+`GIT_CONFIG_GLOBAL` set) makes the key unavailable.
+
+The key reuses the selector's read-set model of the same checkout, so the
+selection and the key see one closure.
+
+Known limit: the ledger is a shared input, so any edit to the ledger changes
+every key and voids all reuse until the next stored full audit.
+
 ## Cost
 
 The selector runs inside each audit job on that job's own partition of the

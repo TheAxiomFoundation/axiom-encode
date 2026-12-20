@@ -15,7 +15,7 @@ import os
 import re
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -76,6 +76,8 @@ class WaiverAuditScope:
     paths: tuple[str, ...]
     reasons: dict[str, list[str]]
     fallback_reason: str | None = None
+    # The selector's read-set model, for the result key to reuse.
+    read_sets: Any = field(default=None, compare=False, repr=False)
 
 
 class _PathAliases:
@@ -1930,4 +1932,4 @@ def select_validation_waiver_scope(
                     reasons[path] = selected_reasons
     except (OSError, ValueError, yaml.YAMLError, _GitProbeError) as exc:
         return full(f"could not establish validation read set: {exc}")
-    return WaiverAuditScope("incremental", tuple(reasons), reasons)
+    return WaiverAuditScope("incremental", tuple(reasons), reasons, read_sets=reader)

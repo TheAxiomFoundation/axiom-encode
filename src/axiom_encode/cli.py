@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import traceback
 import unicodedata
 import warnings
@@ -709,6 +710,21 @@ from .toolchain import (
 from .validation_waiver_existence_trace import (
     build_existence_trace,
     running_verifier_commit,
+)
+from .validation_waiver_result_store import (
+    ResultKeyContext,
+    composer_sha256,
+    engine_binaries_sha256,
+    entry_material,
+    open_result_store,
+    python_version,
+    result_keys,
+    reuse_issue,
+    sha256_file,
+    site_packages_sha256,
+    trust_roots_sha256,
+    write_result_store,
+    writer_run_issue,
 )
 from .validation_waiver_scope import (
     WaiverAuditScope,
@@ -2488,6 +2504,58 @@ def main():
             "--verifier-commit, the incremental selection selects a waiver "
             "for an added path from what its validation looked for"
         ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--write-result-store",
+        type=Path,
+        help=(
+            "Report only, with --scope full: when the audit is green and this "
+            "run is a permitted writer (RESULT_STORE_WRITER: a push or schedule "
+            "run on protected main of the canonical owner), write "
+            "{key, result, trace} per waiver to this "
+            "directory. Needs the result key inputs below"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--read-result-store",
+        type=Path,
+        help=(
+            "With --scope incremental: audit live every waiver that the "
+            "selection leaves out unless this store, written by a permitted "
+            "writer, holds a green result under the key computed now"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--trusted-run-id",
+        help=(
+            "With --read-result-store: the id of the writer run, which the "
+            "caller verified through the GitHub API (event push or schedule, "
+            "head branch main, conclusion success, head commit, workflow path, "
+            "repository and artifact digest). Without it no store is read"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--trusted-head-sha",
+        help="With --read-result-store: the head commit of the verified writer run",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--verifier-mode",
+        help="Result key input: the verifier mode the caller resolved (main or hold)",
+    )
+    for option, text in (
+        ("--engine-commit", "the axiom-rules-engine commit of the validation build"),
+        ("--composer-commit", "the axiom-compose commit"),
+        ("--artifact-engine-commit", "the artifact axiom-rules-engine commit"),
+        ("--runner-image", "the runner image name and version"),
+        ("--rustc-version", "the rustc version of the engine build"),
+    ):
+        validation_waivers_audit_parser.add_argument(
+            option, help=f"Result key input: {text}"
+        )
+    validation_waivers_audit_parser.add_argument(
+        "--verifier-uv-lock",
+        type=Path,
+        help="Result key input: the uv.lock of the running verifier",
     )
     validation_waivers_audit_parser.add_argument(
         "--verifier-commit",
@@ -6414,6 +6482,253 @@ def _write_existence_trace(
     write_shadow_record(output, record)
 
 
+def _check_result_store_arguments(args: argparse.Namespace, root: Path) -> None:
+    write = getattr(args, "write_result_store", None)
+    read = getattr(args, "read_result_store", None)
+    scope = getattr(args, "scope", "full")
+    if write is not None and scope != "full":
+        raise ValueError("--write-result-store requires --scope full")
+    if read is not None and scope != "incremental":
+        raise ValueError("--read-result-store requires --scope incremental")
+    if write is not None:
+        commit = getattr(args, "verifier_commit", None)
+        if not isinstance(commit, str) or not _VERIFIER_COMMIT_RE.fullmatch(commit):
+            raise ValueError(
+                "--write-result-store requires --verifier-commit, the resolved "
+                "encoder commit (40 or 64 hexadecimal digits)"
+            )
+        running = running_verifier_commit()
+        if running != commit:
+            raise ValueError(
+                f"--verifier-commit {commit} is not the commit of the running "
+                f"encoder ({running or 'unknown'})"
+            )
+        issue = shadow_output_path_issue(
+            Path(write),
+            root=root,
+            inputs=[
+                Path(value)
+                for name in _VALIDATION_WAIVER_AUDIT_PATH_INPUTS
+                for value in _listed_argument_values(getattr(args, name, None))
+            ],
+        )
+        if issue is not None:
+            raise ValueError(f"--write-result-store {issue}")
+
+
+def _result_key_context(args: argparse.Namespace, root: Path) -> ResultKeyContext:
+    """The run-wide result key inputs; a missing one leaves a key unavailable."""
+
+    corpus_release = corpus_sha256 = trust_sha256 = None
+    try:
+        toolchain = tomllib.loads(
+            (root / ".axiom" / "toolchain.toml").read_text(encoding="utf-8")
+        ).get("toolchain", {})
+        corpus_release = toolchain.get("axiom_corpus_release")
+        corpus_sha256 = toolchain.get("axiom_corpus_release_content_sha256")
+        release = load_rulespec_local_corpus_release(root, args.corpus_path)
+        trust_sha256 = trust_roots_sha256(release.public_key)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    uv_lock = getattr(args, "verifier_uv_lock", None)
+    try:
+        uv_lock_sha256 = sha256_file(Path(uv_lock)) if uv_lock is not None else None
+    except OSError:
+        uv_lock_sha256 = None
+    runner_image = getattr(args, "runner_image", None)
+    if runner_image is None and os.environ.get("ImageOS"):
+        runner_image = (
+            f"{os.environ.get('ImageOS')} {os.environ.get('ImageVersion', '')}".strip()
+        )
+    claimed = getattr(args, "verifier_commit", None)
+    dependency_roots = []
+    try:
+        for value in _listed_argument_values(
+            getattr(args, "rulespec_dependency_root", None)
+        ):
+            dependency_roots.append([Path(value).name, git_tree_id(Path(value))])
+        dependencies_known = True
+    except (OSError, ValueError):
+        dependencies_known = False
+    engine_path = getattr(args, "axiom_rules_path", None)
+    compose_path = getattr(args, "axiom_compose_path", None)
+    return ResultKeyContext(
+        # The key holds the commit of the code that runs; a claimed commit
+        # that is not it leaves the key unavailable.
+        verifier_commit=claimed if claimed == running_verifier_commit() else None,
+        verifier_mode=getattr(args, "verifier_mode", None),
+        engine_commit=getattr(args, "engine_commit", None),
+        composer_commit=getattr(args, "composer_commit", None),
+        artifact_engine_commit=getattr(args, "artifact_engine_commit", None),
+        corpus_release=corpus_release,
+        corpus_release_sha256=corpus_sha256,
+        corpus_trust_roots_sha256=trust_sha256,
+        checkout=root.name,
+        python_version=python_version(),
+        uv_lock_sha256=uv_lock_sha256,
+        site_packages_sha256=site_packages_sha256(),
+        runner_image=runner_image,
+        rustc_version=getattr(args, "rustc_version", None),
+        engine_binaries_sha256=engine_binaries_sha256(
+            Path(engine_path) if isinstance(engine_path, (str, Path)) else None
+        ),
+        composer_sha256=composer_sha256(
+            Path(compose_path) if isinstance(compose_path, (str, Path)) else None
+        ),
+        flags={
+            "rulespec_dependency_roots": (
+                sorted(dependency_roots) if dependencies_known else None
+            ),
+            "verifier_restate": bool(getattr(args, "verifier_restate", False)),
+        },
+    )
+
+
+def _entry_for(head, base, path: str):
+    return head.entries.get(path) or base.entries.get(path)
+
+
+def _result_store_reuse(
+    args: argparse.Namespace,
+    root: Path,
+    directory: Path,
+    *,
+    unselected: Sequence[str],
+    kinds: Mapping[str, str],
+    head,
+    base,
+) -> tuple[dict[str, str], list[str], str | None]:
+    """Split the unselected waivers into live audits (with why) and reuses."""
+
+    if not unselected:
+        return {}, [], None
+    try:
+        store = open_result_store(
+            directory,
+            trusted_run_id=getattr(args, "trusted_run_id", None),
+            trusted_head_sha=getattr(args, "trusted_head_sha", None),
+            trusted_repository=os.environ.get("GITHUB_REPOSITORY"),
+        )
+    except ValueError as exc:
+        return {path: str(exc) for path in unselected}, [], str(exc)
+    live: dict[str, str] = {}
+    candidates: dict[str, tuple[str, Mapping[str, Any], Mapping[str, Any]]] = {}
+    for path in unselected:
+        record = store.record(path)
+        trace = record.get("trace") if record is not None else None
+        if not isinstance(trace, Mapping):
+            live[path] = "result store has no record of this waiver"
+            continue
+        candidates[path] = (
+            kinds[path],
+            entry_material(_entry_for(head, base, path)),
+            trace,
+        )
+    keys = result_keys(
+        root,
+        waivers=candidates,
+        context=_result_key_context(args, root),
+        shared_trace=store.metadata.get("shared_trace"),
+        dependency_roots=_rulespec_dependency_roots_from_args(args),
+        read_sets=getattr(args, "_validation_waiver_read_sets", None),
+    )
+    today = date.today()
+    reused: list[str] = []
+    for path in sorted(candidates):
+        status, value = keys[path]
+        refusal = (
+            f"key unavailable: {value}"
+            if status != "key"
+            else reuse_issue(
+                store, path, key=value, entry=_entry_for(head, base, path), today=today
+            )
+        )
+        if refusal is None:
+            reused.append(path)
+        else:
+            live[path] = refusal
+    return live, reused, None
+
+
+def _write_validation_waiver_result_store(
+    args: argparse.Namespace,
+    root: Path,
+    directory: Path,
+    *,
+    report: Mapping[str, Any],
+    segments: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None,
+    head,
+    base,
+) -> None:
+    """Write the store only for a green full audit by a permitted writer."""
+
+    def skip(reason: str) -> None:
+        sys.stderr.write(f"validation-waivers result store not written: {reason}\n")
+
+    if report.get("scope") != "full" or not report.get("success"):
+        skip("the audit was not a green full audit")
+        return
+    identity = writer_run_issue(os.environ)
+    if identity is not None:
+        skip(identity)
+        return
+    if segments is None:
+        skip("no per-waiver trace was recorded")
+        return
+    shared, traces = segments
+    if any(shared.get("unhooked", {}).values()):
+        skip("the audit's own process made an unhooked existence test")
+        return
+    results = {
+        result["path"]: result
+        for result in report.get("results", [])
+        if result.get("success") is True and "fingerprint" in result
+    }
+    candidates = {
+        path: (
+            result["kind"],
+            entry_material(_entry_for(head, base, path)),
+            traces[path],
+        )
+        for path, result in results.items()
+        if path in traces
+    }
+    keys = result_keys(
+        root,
+        waivers=candidates,
+        context=_result_key_context(args, root),
+        shared_trace=shared,
+        dependency_roots=_rulespec_dependency_roots_from_args(args),
+    )
+    records = {
+        path: {
+            "path": path,
+            "key": value,
+            "result": {
+                "success": True,
+                "kind": results[path]["kind"],
+                "passed": results[path]["passed"],
+                "fingerprint": results[path]["fingerprint"],
+            },
+            "trace": candidates[path][2],
+        }
+        for path, (status, value) in keys.items()
+        if status == "key"
+    }
+    write_result_store(
+        directory,
+        environ=os.environ,
+        verifier_commit=args.verifier_commit,
+        records=records,
+        shared_trace=shared,
+    )
+    skipped = len(results) - len(records)
+    sys.stderr.write(
+        f"validation-waivers result store: wrote {len(records)} record(s), "
+        f"{skipped} without a key\n"
+    )
+
+
 def _cmd_validation_waivers_audit(args) -> int:
     try:
         return _cmd_validation_waivers_audit_traced(args)
@@ -6435,6 +6750,7 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
     if not root.is_dir():
         raise ValueError(f"RuleSpec repository root does not exist: {root}")
     _check_existence_trace_output(args, root)
+    _check_result_store_arguments(args, root)
     waiver_path = _validation_waivers.DEFAULT_WAIVER_PATH
     waiver_file = root / waiver_path
 
@@ -6599,8 +6915,10 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
     scope = "full"
     selection_reasons: dict[str, list[str]] = {}
     fallback_reason = None
+    owned_classified = dict(classified)
     if requested_scope == "incremental":
         selection = _select_incremental(list(classified))
+        args._validation_waiver_read_sets = selection.read_sets
         scope = selection.scope
         selection_reasons = selection.reasons
         fallback_reason = selection.fallback_reason
@@ -6616,6 +6934,30 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
         }
         if fallback_reason is not None:
             args._validation_waiver_audit_selection["fallback_reason"] = fallback_reason
+
+    result_store_report: dict[str, Any] | None = None
+    store_directory = getattr(args, "read_result_store", None)
+    if store_directory is not None:
+        # The store only adds live audits: a waiver that the selection left
+        # out keeps its earlier result only when the store vouches for it.
+        live, reused, store_refusal = _result_store_reuse(
+            args,
+            root,
+            Path(store_directory),
+            unselected=sorted(set(owned_classified) - set(classified)),
+            kinds=owned_classified,
+            head=head,
+            base=base,
+        )
+        for path, why in live.items():
+            classified[path] = owned_classified[path]
+            selection_reasons[path] = [f"result store cannot vouch: {why}"]
+        classified = dict(sorted(classified.items()))
+        result_store_report = {
+            "reused": reused,
+            "audited_live": sorted(live),
+            "store_refusal": store_refusal,
+        }
 
     deleted_removed: set[str] = set()
     missing_required: set[str] = set()
@@ -6646,7 +6988,8 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
     # paths the audit opens, so the record can name any path that the scope
     # claims no audit reads. The trace changes no module's execution.
     existence_trace_path = getattr(args, "write_existence_trace", None)
-    if existence_trace_path is not None:
+    store_output = getattr(args, "write_result_store", None)
+    if existence_trace_path is not None or store_output is not None:
         _waiver_read_trace.start(root, probes=True)
     elif getattr(args, "incremental_shadow_report", None) is not None:
         _waiver_read_trace.start(root)
@@ -6834,7 +7177,19 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
             report["fallback_reason"] = fallback_reason
     if partition is not None:
         report["partition"] = partition
+    if result_store_report is not None:
+        report["result_store"] = result_store_report
     _print_validation_waiver_audit_report(report, as_json=args.json)
+    if store_output is not None:
+        _write_validation_waiver_result_store(
+            args,
+            root,
+            Path(store_output),
+            report=report,
+            segments=existence_segments,
+            head=head,
+            base=base,
+        )
     # Report-only: the selection runs after the full audit has finished and
     # printed, so it cannot change the audit's results, report or exit code.
     if requested_scope != "full":
@@ -6864,6 +7219,8 @@ _VALIDATION_WAIVER_AUDIT_PATH_INPUTS = (
     "axiom_compose_path",
     "rulespec_dependency_root",
     "existence_trace",
+    "read_result_store",
+    "verifier_uv_lock",
 )
 
 
