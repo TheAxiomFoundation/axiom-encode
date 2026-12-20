@@ -1,3 +1,11 @@
+## 0.2.2479
+
+- Refuse a source list whose lead-in is not joined to its items (#2723)
+
+## 0.2.2478
+
+- Recognize ceil, floor and count_related as strict compiled reads (#2722)
+
 ## 0.2.2477
 
 - Tell the encoder a CFR unit's own section is never a deferral dependency (prompt, CFR units only) (#2712)
