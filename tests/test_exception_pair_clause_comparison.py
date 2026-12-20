@@ -147,7 +147,7 @@ FLAG = "staff_note_present"
 TARGET = "flat_deduction_available"
 
 
-def _net_module(target_excerpt=NET_CLAUSE):
+def _net_module(target_excerpt=NET_CLAUSE, shown_excerpt=NET_LEAD):
     return (
         _header(NET_CITATION)
         + _inputs((TOGGLE, "Money"), (FLAG, "Boolean"))
@@ -163,7 +163,7 @@ def _net_module(target_excerpt=NET_CLAUSE):
         )
         + _derived(
             NET_CITATION,
-            NET_CLAUSE,
+            shown_excerpt,
             "flat_amount_shown",
             "Money",
             "flat_amount",
@@ -335,6 +335,14 @@ def test_relaxed_pair_does_not_bind_through_the_name_route():
         for case in NET_CASES
     ]
     assert PAIR in _net_checks(cases, module=module)
+
+
+def test_unjoined_value_rule_citing_the_clause_is_refused():
+    """Another amount cites the same clause but never reads the pair's rule:
+    the clause's effect may sit where the condition does not gate it."""
+
+    module = _net_module(shown_excerpt=NET_CLAUSE)
+    assert PAIR in _net_checks(NET_CASES, module=module)
 
 
 def test_rule_that_does_not_own_the_clause_is_refused():

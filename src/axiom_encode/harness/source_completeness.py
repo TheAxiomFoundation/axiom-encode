@@ -48275,6 +48275,33 @@ def _clause_comparison_witness(
     )
     if not owned_excerpts:
         return False
+    # Every other value (non-Boolean) rule that cites the same clause must be
+    # joined to the pair's rule through the module's reads; otherwise the
+    # clause's computed effect may sit in a rule the condition never gates.
+    # Sibling flags (for example a duty to verify) may stand apart.
+    witness_reads = _rule_transitive_read_names(witness.rule_name, principal_rules)
+    citation = corpus_citation_path.strip("/").lower()
+    for other_name, other_rule in principal_rules.items():
+        if (
+            other_name == witness.rule_name
+            or other_name in witness_reads
+            or other_rule.get("kind") == "parameter"
+            or str(other_rule.get("dtype", "")).strip().lower()
+            in {"boolean", "judgment"}
+        ):
+            continue
+        if not any(
+            (collapsed := _collapse_text(excerpt))
+            and collapsed in clause
+            and condition in collapsed
+            for excerpt_citation, excerpt in _rule_formula_source_excerpts(other_rule)
+            if excerpt_citation.strip("/").lower() == citation
+        ):
+            continue
+        if witness.rule_name not in _rule_transitive_read_names(
+            other_name, principal_rules
+        ):
+            return False
     if numeric_interval is not None:
         if _interval_contains(numeric_interval, ordinary_value) or not (
             _interval_contains(numeric_interval, exception_value)
