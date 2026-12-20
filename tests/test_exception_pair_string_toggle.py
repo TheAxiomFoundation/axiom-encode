@@ -851,3 +851,49 @@ def test_distributed_modifier_list_is_a_witness():
 def test_literal_that_is_part_of_a_list_item_is_not_a_witness(literals, listed, source):
     (finding,) = _choice_findings(literals, listed, source=source)
     assert finding.found == "1 condition(s) unpaired"
+
+
+LIST = "military service away from home, hospital care, or flood damage"
+
+
+@pytest.mark.parametrize(
+    ("items", "literals", "listed"),
+    [
+        # E1: the first item loses its head word ("hospital care" as "care").
+        (
+            "hospital care, military service away from home, or flood damage",
+            ("care", "military service away from home", "flood damage"),
+            "care",
+        ),
+        # H3: "self-employment" as "employment".
+        ("self-employment or training", ("employment", "training"), "training"),
+        # L5: the list starts inside an item ("loss caused by flood or fire").
+        ("uninsured loss caused by flood or fire", ("flood", "fire"), "fire"),
+        # A quoted item.
+        (
+            "'military service away from home', hospital care, or flood damage",
+            ("military service away from home", "hospital care", "flood damage"),
+            "hospital care",
+        ),
+    ],
+    ids=["E1-first-item-head", "H3-hyphen-head", "L5-no-causal-lead", "quoted-item"],
+)
+def test_list_that_does_not_start_after_a_causal_lead_is_not_a_witness(
+    items, literals, listed
+):
+    (finding,) = _choice_findings(literals, listed, source=SOURCE.replace(LIST, items))
+    assert finding.found == "1 condition(s) unpaired"
+
+
+@pytest.mark.parametrize(
+    "lead", ["due to", "by reason of", "on account of"], ids=lambda lead: lead
+)
+def test_list_after_another_causal_lead_is_a_witness(lead):
+    source = SOURCE.replace("because of", lead).replace(
+        "household", "household's members"
+    )
+    assert not _choice_findings(
+        ("military service away from home", "hospital care", "flood damage"),
+        "hospital care",
+        source=source,
+    )

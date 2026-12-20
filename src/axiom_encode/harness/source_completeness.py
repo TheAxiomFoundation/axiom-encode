@@ -49709,6 +49709,15 @@ _STRING_LIST_EXAMPLE_LEADS = frozenset(
     {"such", "including", "include", "includes", "example", "instance", "like"}
 )
 _STRING_CLAUSE_END_TOKENS = frozenset({".", ";", ":"})
+# The closed set of leads that a coordinated list of causes may follow.
+_STRING_LIST_CAUSAL_LEADS = (
+    ["because", "of"],
+    ["due", "to"],
+    ["by", "reason", "of"],
+    ["on", "account", "of"],
+)
+# An opening single quote (not an apostrophe inside or after a word).
+_STRING_OPENING_SINGLE_QUOTE = re.compile(r"(?:^|[\s,;:(])['\u2018][A-Za-z0-9]")
 _STRING_SELECTOR_VALUE_CARRIER_TOKENS = frozenset(
     {"reason", "type", "code", "category", "status", "kind", "value", "name"}
     | {"class", "label", "option", "choice"}
@@ -49850,17 +49859,22 @@ def _string_literal_list_region(
 
     Every compared literal (two or more) is stated, and the tokens from the
     first to the last word of all their occurrences are literal words, commas
-    and ``or`` only. Each literal names one list item (its words hold no
+    and ``or`` only. The list starts right after a causal lead ("because
+    of", "due to", "by reason of", "on account of"). Each literal names one
+    list item (its words hold no
     ``or`` / ``and`` and an occurrence crosses no separator except a
     distributed ``or``, see ``_string_literal_occurrence_is_one_item``). The
     list is the end of its clause (only ``.``, ``;`` or
-    ``:`` follow), it does not start right after a separator (so it is the
-    whole list, not its tail), no negation word is among the three words
+    ``:`` follow), no negation word is among the three words
     before it, and it is not an example list. A condition with a quotation
     mark is refused.
     """
 
-    if len(literals) < 2 or re.search(r"[\"\u201c\u201d\u00ab\u00bb]", condition_text):
+    if (
+        len(literals) < 2
+        or re.search(r"[\"\u201c\u201d\u00ab\u00bb]", condition_text)
+        or _STRING_OPENING_SINGLE_QUOTE.search(condition_text)
+    ):
         return None
     tokens = _string_condition_tokens(condition_text)
     covered: set[int] = set()
@@ -49913,7 +49927,12 @@ def _string_literal_list_region(
         return None
     if any(token not in _STRING_CLAUSE_END_TOKENS for token in tokens[last + 1 :]):
         return None
-    if first == 0 or tokens[first - 1] in _STRING_LIST_SEPARATORS:
+    # The list starts right after a closed causal lead, so the first item
+    # cannot drop a head word ("self-employment" as "employment").
+    if not any(
+        first >= len(lead) and list(tokens[first - len(lead) : first]) == lead
+        for lead in _STRING_LIST_CAUSAL_LEADS
+    ):
         return None
     # Only the three words before the list: a negation farther back in the
     # condition is not seen here (a known limit; the name link below must
