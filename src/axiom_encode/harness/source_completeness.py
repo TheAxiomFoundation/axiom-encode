@@ -47879,9 +47879,13 @@ def _exception_witnesses_for_branch(
     clause_comparison_witnesses = (
         set()
         if _source_has_greater_alternative_condition(branch.text)
+        or (
+            corpus_citation_path.startswith("ca/")
+            and _is_residence_applicability_candidate(branch.text)
+        )
         else {
             witness
-            for witness in candidate_selectors - residence_candidates
+            for witness in candidate_selectors
             if witness.rule_name in affecting_rules
             and _clause_comparison_witness(
                 branch,
@@ -48061,22 +48065,128 @@ def _selector_constant_comparisons(
     return tuple(found)
 
 
-def _source_stated_values(
+# English comparison phrases that state which side of a number a bound
+# keeps. This closed grammar only narrows the clause-comparison route: a
+# number with no such phrase next to it cannot bind there.
+_STATED_BOUND_BEFORE = (
+    (
+        ">",
+        r"(?:more|greater)\s+than|in\s+excess\s+of|exceeds?|exceeding|over|above",
+    ),
+    (
+        ">=",
+        r"at\s+least|(?:no|not)\s+less\s+than|(?:a\s+)?minimum\s+of",
+    ),
+    ("<", r"(?:less|fewer)\s+than|under|below"),
+    (
+        "<=",
+        r"at\s+most|(?:no|not)\s+more\s+than|up\s+to|only|(?:a\s+)?maximum\s+of",
+    ),
+)
+_STATED_BOUND_AFTER = ((">=", r"or\s+more"), ("<=", r"or\s+(?:less|fewer)"))
+
+
+def _stated_bounds(
     text: str,
     *,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
-) -> tuple[float, ...]:
-    values: list[float] = []
+) -> tuple[tuple[float, str], ...]:
+    """Return ``(value, relation)`` for numbers a comparison phrase bounds."""
+
+    bounds: list[tuple[float, str]] = []
     for occurrence in extract_numeric_occurrences(text):
-        values.append(float(occurrence.value))
-        values.extend(float(value) for value in occurrence.alternative_values)
-    return tuple(values)
+        values = (float(occurrence.value), *map(float, occurrence.alternative_values))
+        before = text[max(0, occurrence.start - 48) : occurrence.start]
+        after = text[occurrence.end : occurrence.end + 48]
+        relations = {
+            relation
+            for relation, pattern in _STATED_BOUND_BEFORE
+            if re.search(
+                rf"\b(?:{pattern})\s+(?:the\s+)?\$?\s*$", before, flags=re.IGNORECASE
+            )
+        } | {
+            relation
+            for relation, pattern in _STATED_BOUND_AFTER
+            if re.match(
+                rf"\s*(?:[A-Za-z]+\s+){{0,2}}?(?:{pattern})\b", after, flags=re.I
+            )
+        }
+        if len(relations) != 1:
+            continue
+        relation = next(iter(relations))
+        bounds.extend((value, relation) for value in values)
+    return tuple(bounds)
 
 
-def _value_is_stated(value: Decimal, stated: Sequence[float]) -> bool:
+_BOUND_PROBE = Decimal("0.0001")
+_STATED_RELATION_HOLDS: dict[str, Callable[[float, float], bool]] = {
+    ">": lambda number, bound: number > bound,
+    ">=": lambda number, bound: number >= bound,
+    "<": lambda number, bound: number < bound,
+    "<=": lambda number, bound: number <= bound,
+}
+
+
+def _predicate_keeps_bound(
+    predicate: Callable[[float], bool], value: float, relation: str
+) -> bool:
+    """True when ``predicate`` is the stated bound around ``value``."""
+
+    number = Decimal(str(value))
+    below, at, above = (
+        predicate(float(number - _BOUND_PROBE)),
+        predicate(float(number)),
+        predicate(float(number + _BOUND_PROBE)),
+    )
+    expected = {
+        ">": (False, False, True),
+        ">=": (False, True, True),
+        "<": (True, False, False),
+        "<=": (True, True, False),
+    }.get(relation)
+    return expected == (below, at, above)
+
+
+def _comparison_keeps_a_stated_bound(
+    predicate: Callable[[float], bool],
+    constant: Decimal,
+    bounds: Sequence[tuple[float, str]],
+    *,
+    negated: bool = False,
+) -> bool:
     return any(
-        math.isclose(float(value), number, rel_tol=0.0, abs_tol=1e-9)
-        for number in stated
+        math.isclose(float(constant), value, rel_tol=0.0, abs_tol=1e-9)
+        and _predicate_keeps_bound(
+            (lambda number: not predicate(number)) if negated else predicate,
+            value,
+            relation,
+        )
+        for value, relation in bounds
+    )
+
+
+def _rule_owned_clause_excerpts(
+    rule: dict[str, Any],
+    formula: str,
+    *,
+    corpus_citation_path: str,
+) -> tuple[str, ...]:
+    """Formula proof excerpts from this source for the formula version in use."""
+
+    versions = rule.get("versions")
+    if not isinstance(versions, list):
+        return ()
+    indices = {
+        index
+        for index, version in enumerate(versions)
+        if isinstance(version, dict) and str(version.get("formula")) == formula
+    }
+    citation = corpus_citation_path.strip("/").lower()
+    return tuple(
+        excerpt
+        for path, excerpt_citation, excerpt in _rule_source_excerpt_atoms(rule)
+        if _formula_proof_version_index(path) in indices
+        and excerpt_citation.strip("/").lower() == citation
     )
 
 
@@ -48100,20 +48210,24 @@ def _clause_comparison_witness(
 
     - the pair has the shape `_structural_case_pair_toggle_key` proves (this
       also holds every same-key pair to equal side outputs);
-    - the pair's rule owns the clause: one of its formula proof excerpts from
-      this source unit lies inside the clause and contains the whole condition
-      region;
-    - the rule's formula compares the toggled selector with a literal or
-      parameter whose value is a number stated in that excerpt, and the
-      comparison changes value between the two cases;
-    - orientation: when the condition region states an interval, the ordinary
-      value lies outside it and the exception value inside it. Without an
-      interval only a ``change`` requirement can be met;
-    - the effect meets the clause's requirement, or, for ``enable``, the rule
-      is the implication form (`_clause_implication_enables`).
+    - the pair's rule owns the clause: a formula proof excerpt of the formula
+      version the cases use, from this source unit, lies inside the clause and
+      contains the whole condition region;
+    - an interval: the one the condition region states, else the one bound
+      that the condition region, or failing that the owned excerpt, states
+      with a comparison phrase; the ordinary value lies outside it and the
+      exception value inside it;
+    - the formula compares the toggled selector with a literal or parameter
+      whose value is that interval's bound, which the excerpt states with a
+      comparison phrase ("more than $145", "at least $35.01");
+    - polarity: that comparison keeps the stated bound in the source's
+      direction, holds at the exception value and fails at the ordinary one,
+      and the effect meets the clause's requirement; or, for ``enable``, the
+      rule is the implication form (`_clause_implication_enables`), whose
+      guard is the negated comparison.
 
-    The selector's name and the source's words play no part. A pair of any
-    shape is bound only here (`_ExceptionWitness.relaxed_pair`).
+    The selector's name plays no part. A pair of any shape is bound only here
+    (`_ExceptionWitness.relaxed_pair`).
     """
 
     transition = witness.numeric_transition
@@ -48125,27 +48239,9 @@ def _clause_comparison_witness(
     ):
         return False
     ordinary_value, exception_value = transition
-    if numeric_interval is not None:
-        if _interval_contains(numeric_interval, ordinary_value) or not (
-            _interval_contains(numeric_interval, exception_value)
-        ):
-            return False
-    elif requirement != "change":
-        return False
     clause = _collapse_text(_strip_source_clause_marker(branch.text))
     condition = _collapse_text(condition_text)
     if not clause or not condition:
-        return False
-    citation = corpus_citation_path.strip("/").lower()
-    owned_excerpts = tuple(
-        collapsed
-        for excerpt_citation, excerpt in _rule_source_excerpts(rule)
-        if excerpt_citation.strip("/").lower() == citation
-        and (collapsed := _collapse_text(excerpt))
-        and collapsed in clause
-        and condition in collapsed
-    )
-    if not owned_excerpts:
         return False
     pair_cases = tuple(
         case for case in asserted_cases if id(case) in witness.case_pair_identity
@@ -48168,6 +48264,52 @@ def _clause_comparison_witness(
     formula = next(iter(formulas))
     if formula is None:
         return False
+    owned_excerpts = tuple(
+        collapsed
+        for excerpt in _rule_owned_clause_excerpts(
+            rule, formula, corpus_citation_path=corpus_citation_path
+        )
+        if (collapsed := _collapse_text(excerpt))
+        and collapsed in clause
+        and condition in collapsed
+    )
+    if not owned_excerpts:
+        return False
+    if numeric_interval is not None:
+        if _interval_contains(numeric_interval, ordinary_value) or not (
+            _interval_contains(numeric_interval, exception_value)
+        ):
+            return False
+        interval_bounds = {
+            float(occurrence.value)
+            for occurrence in (numeric_interval.lower, numeric_interval.upper)
+            if occurrence is not None
+        }
+    else:
+        # No parsed interval: the condition region, else the owned excerpt,
+        # must bound exactly one number with a comparison phrase ("more than
+        # the $145 SMD amount", "at least $40.01 when ...").
+        stated_bound = None
+        for texts in ((condition,), owned_excerpts):
+            found = {
+                bound
+                for text in texts
+                for bound in _stated_bounds(
+                    text, extract_numeric_occurrences=extract_numeric_occurrences
+                )
+            }
+            if found:
+                if len(found) != 1:
+                    return False
+                stated_bound = next(iter(found))
+                break
+        if stated_bound is None:
+            return False
+        value, relation = stated_bound
+        holds = _STATED_RELATION_HOLDS[relation]
+        if holds(ordinary_value, value) or not holds(exception_value, value):
+            return False
+        interval_bounds = {value}
     case_environment = _formula_environment_for_case(
         dict(formula_environment), pair_cases[0]
     )
@@ -48175,26 +48317,38 @@ def _clause_comparison_witness(
         dict(formula_environment), pair_cases[1]
     ):
         return False
-    stated = tuple(
-        value
+    bounds = tuple(
+        bound
         for excerpt in owned_excerpts
-        for value in _source_stated_values(
+        for bound in _stated_bounds(
             excerpt, extract_numeric_occurrences=extract_numeric_occurrences
         )
     )
-    expressions = _parsed_formula_expressions(formula)
-    if not any(
-        _value_is_stated(constant, stated)
-        and predicate(ordinary_value) != predicate(exception_value)
-        for expression in expressions
+    bounds = tuple(
+        (value, relation)
+        for value, relation in bounds
+        if any(
+            math.isclose(value, bound, rel_tol=0.0, abs_tol=1e-9)
+            for bound in interval_bounds
+        )
+    )
+    comparisons = tuple(
+        (predicate, constant)
+        for expression in _parsed_formula_expressions(formula)
         for _node, predicate, constant in _selector_constant_comparisons(
             expression,
             witness.selector_name,
             formula_environment=case_environment,
         )
-    ):
-        return False
-    if _exception_witness_satisfies_requirement(witness, requirement, rule=rule):
+    )
+    # Polarity from the rule body: the formula states the source's comparison
+    # in the source's direction, and it holds at the exception value only.
+    if any(
+        predicate(exception_value)
+        and not predicate(ordinary_value)
+        and _comparison_keeps_a_stated_bound(predicate, constant, bounds)
+        for predicate, constant in comparisons
+    ) and _exception_witness_satisfies_requirement(witness, requirement, rule=rule):
         return True
     return requirement == "enable" and _clause_implication_enables(
         witness,
@@ -48222,18 +48376,16 @@ def _clause_implication_enables(
 
     - the condition region (``clause``) is a preposed condition and its
       effect (``When C, E``);
-    - the whole formula is one disjunction with no control flow;
-    - exactly one operand reads the selector. It is a comparison of the
-      selector with a number stated in C, true at the ordinary value and false
-      at the exception value (the negated condition);
-    - another operand compares a different name with a number stated in E
-      (the effect's own limit).
-
-    When the two numbers cannot be told apart (the guard's number is also
-    stated in E, or the limit's number also in C), the disjunction is
-    symmetric and structure cannot say which operand is the condition. The
-    selector must then also pass the source-selector relevance check on C
-    alone, which only narrows this route.
+    - the whole formula is one disjunction of exactly two comparisons, with
+      no control flow;
+    - the guard reads the selector: its negation keeps a bound C states on a
+      number ("more than one"), it holds at the ordinary value and fails at the
+      exception value;
+    - the limit compares another name with a number E bounds ("only one") and
+      keeps that bound;
+    - the selector also passes the source-selector relevance check on C. The
+      disjunction is symmetric, so structure alone cannot say which variable
+      is the condition's; this word check only narrows the route.
     """
 
     if _first_formula_branch_node(formula) is not None:
@@ -48246,65 +48398,66 @@ def _clause_implication_enables(
     if len(expressions) != 1:
         return False
     expression = expressions[0]
-    if not isinstance(expression, ast.BoolOp) or not isinstance(expression.op, ast.Or):
+    if (
+        not isinstance(expression, ast.BoolOp)
+        or not isinstance(expression.op, ast.Or)
+        or len(expression.values) != 2
+    ):
         return False
     selector_name = witness.selector_name
     if witness.numeric_transition is None:
         return False
     ordinary_value, exception_value = witness.numeric_transition
-    guards = [
-        operand
-        for operand in expression.values
-        if any(
-            isinstance(node, ast.Name) and node.id == selector_name
-            for node in ast.walk(operand)
+
+    def reads_selector(node: ast.AST) -> bool:
+        return any(
+            isinstance(child, ast.Name) and child.id == selector_name
+            for child in ast.walk(node)
         )
-    ]
+
+    guards = [operand for operand in expression.values if reads_selector(operand)]
     if len(guards) != 1:
         return False
     guard = guards[0]
-    condition_values = _source_stated_values(
-        condition, extract_numeric_occurrences=extract_numeric_occurrences
-    )
-    effect_values = _source_stated_values(
-        effect, extract_numeric_occurrences=extract_numeric_occurrences
-    )
+    limit = next(operand for operand in expression.values if operand is not guard)
     guard_comparisons = _selector_constant_comparisons(
         guard, selector_name, formula_environment=formula_environment
     )
     if not (
         len(guard_comparisons) == 1
         and guard_comparisons[0][0] is guard
-        and _value_is_stated(guard_comparisons[0][2], condition_values)
         and guard_comparisons[0][1](ordinary_value)
         and not guard_comparisons[0][1](exception_value)
-    ):
-        return False
-    guard_constant = guard_comparisons[0][2]
-    limit_constants = [
-        constant
-        for operand in expression.values
-        if operand is not guard
-        for node in ast.walk(operand)
-        if isinstance(node, ast.Compare)
-        for name in {
-            side.id
-            for side in (node.left, *node.comparators)
-            if isinstance(side, ast.Name)
-        }
-        - {selector_name}
-        for _node, _predicate, constant in _selector_constant_comparisons(
-            node, name, formula_environment=formula_environment
+        and _comparison_keeps_a_stated_bound(
+            guard_comparisons[0][1],
+            guard_comparisons[0][2],
+            _stated_bounds(
+                condition, extract_numeric_occurrences=extract_numeric_occurrences
+            ),
+            negated=True,
         )
-        if _node is node and _value_is_stated(constant, effect_values)
-    ]
-    if not limit_constants:
-        return False
-    if _value_is_stated(guard_constant, effect_values) or any(
-        _value_is_stated(constant, condition_values) for constant in limit_constants
     ):
-        return _source_exception_selector_is_relevant(condition, selector_name)
-    return True
+        return False
+    if not isinstance(limit, ast.Compare):
+        return False
+    effect_bounds = _stated_bounds(
+        effect, extract_numeric_occurrences=extract_numeric_occurrences
+    )
+    limit_names = {
+        side.id
+        for side in (limit.left, *limit.comparators)
+        if isinstance(side, ast.Name)
+    } - {selector_name}
+    if not any(
+        node is limit
+        and _comparison_keeps_a_stated_bound(predicate, constant, effect_bounds)
+        for name in limit_names
+        for node, predicate, constant in _selector_constant_comparisons(
+            limit, name, formula_environment=formula_environment
+        )
+    ):
+        return False
+    return _source_exception_selector_is_relevant(condition, selector_name)
 
 
 def _selector_targets_numeric_condition(
@@ -49483,6 +49636,10 @@ def _numeric_exception_witness_matches_source(
     *,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> bool:
+    if witness.relaxed_pair:
+        # A pair proven only by the module's reads binds through the
+        # clause-owned comparison route (`_clause_comparison_witness`) alone.
+        return False
     source_text = _collapse_text(_strip_source_clause_marker(branch.text)).lower()
     if re.search(r"\(\s*or\s*,\s*if\s+greater\s*,", source_text):
         # Maximum evidence accounts only for its isolated operand comparison;
@@ -51704,9 +51861,13 @@ def _cases_have_same_output_keys(
 def _rule_transitive_read_names(
     rule_name: str,
     principal_rules: Mapping[str, dict[str, Any]],
-) -> set[str]:
+) -> frozenset[str]:
     """Every identifier a local rule reads, through local derived rules."""
 
+    key = (rule_name, id(principal_rules))
+    cached = _TRANSITIVE_READ_CACHE.get(key)
+    if cached is not None and cached[0] is principal_rules:
+        return cached[1]
     read: set[str] = set()
     pending = [rule_name]
     visited: set[str] = set()
@@ -51722,7 +51883,18 @@ def _rule_transitive_read_names(
             read.add(identifier)
             if identifier in principal_rules and identifier not in visited:
                 pending.append(identifier)
-    return read
+    result = frozenset(read)
+    if len(_TRANSITIVE_READ_CACHE) > 4096:
+        _TRANSITIVE_READ_CACHE.clear()
+    _TRANSITIVE_READ_CACHE[key] = (principal_rules, result)
+    return result
+
+
+# Keyed by rule name and the identity of the rule mapping; the mapping itself
+# is held so a reused id() of a freed mapping never returns stale reads.
+_TRANSITIVE_READ_CACHE: dict[
+    tuple[str, int], tuple[Mapping[str, dict[str, Any]], frozenset[str]]
+] = {}
 
 
 def _input_key_module(key: object) -> str:
@@ -51735,7 +51907,7 @@ def _structural_case_pair_toggle_key(
     *,
     rule_name: str,
     principal_rules: Mapping[str, dict[str, Any]],
-) -> str | None:
+) -> Any | None:
     """Return the one toggled input of a pair proven by the module's reads.
 
     A pair asserts the target output in both cases and changes the value of
@@ -51806,7 +51978,7 @@ def _structural_case_pair_toggle_key(
             or names & shared_reads
         ):
             return None
-    return str(toggled_key)
+    return toggled_key
 
 
 def _exception_effect_is_zero(value: Any) -> bool:

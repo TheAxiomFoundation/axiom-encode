@@ -269,6 +269,74 @@ def test_one_sided_input_read_by_a_shared_output_is_refused():
     assert PAIR in _net_checks(cases)
 
 
+def _net_rule(formula):
+    return _net_module().replace(
+        f"if {TOGGLE} >= flat_minimum: flat_amount\n          else: 0", formula
+    )
+
+
+def test_inverted_minimum_rule_is_refused():
+    """The comparison holds below the stated minimum: polarity is wrong."""
+
+    module = _net_rule(f"if {TOGGLE} < flat_minimum: flat_amount\n          else: 0")
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 0}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 150}),
+        *SIDE_CASES,
+    ]
+    assert PAIR in _net_checks(cases, module=module)
+
+
+def test_rule_comparing_with_another_stated_number_is_refused():
+    """The threshold is the effect amount, not the stated minimum."""
+
+    module = _net_rule(f"if {TOGGLE} >= flat_amount: flat_amount\n          else: 0")
+    cases = [
+        _net("at_amount", {TOGGLE: 150, FLAG: True}, {TARGET: 150}),
+        _net("below_amount", {TOGGLE: 149}, {TARGET: 0}),
+        *SIDE_CASES,
+    ]
+    assert PAIR in _net_checks(cases, module=module)
+
+
+def test_pair_on_one_side_of_the_minimum_is_refused():
+    cases = [
+        _net("well_above", {TOGGLE: 500, FLAG: True}, {TARGET: 150}),
+        _net("at_minimum", {TOGGLE: 40.01}, {TARGET: 150}),
+        *SIDE_CASES,
+    ]
+    assert PAIR in _net_checks(cases)
+
+
+def test_one_sided_input_from_another_module_is_refused():
+    other = "us-az:policies/des/faa5/synthetic-other/block-1#input.staff_note_present"
+    at_minimum = _net("at_minimum", {TOGGLE: 40.01}, {TARGET: 150})
+    at_minimum["input"][other] = True
+    cases = [at_minimum, _net("below_minimum", {TOGGLE: 40}, {TARGET: 0})]
+    assert PAIR in _net_checks([*cases, *SIDE_CASES])
+
+
+def test_relaxed_pair_does_not_bind_through_the_name_route():
+    """The toggled input's name repeats the condition words, but the rule does
+    not own the clause: a relaxed pair may bind only through the clause route.
+    """
+
+    module = _net_module(target_excerpt=NET_LEAD).replace(
+        TOGGLE, "flat_deduction_use_total"
+    )
+    cases = [
+        {
+            **case,
+            "input": {
+                key.replace(TOGGLE, "flat_deduction_use_total"): value
+                for key, value in case["input"].items()
+            },
+        }
+        for case in NET_CASES
+    ]
+    assert PAIR in _net_checks(cases, module=module)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)
@@ -287,7 +355,7 @@ def _limit_source(clause):
     return f"Allowance limits.\n\nNOTE {clause}\n"
 
 
-def _limit_module(clause, *, site_mark, grant_limit, guard=SITES):
+def _limit_module(clause, *, site_mark, grant_limit, guard=SITES, formula=None):
     return (
         _header(LIMIT_CITATION)
         + _inputs((SITES, "Count"), (GRANTS, "Count"), (OTHER, "Boolean"))
@@ -299,7 +367,7 @@ def _limit_module(clause, *, site_mark, grant_limit, guard=SITES):
             clause,
             "allowance_request_within_limit",
             "Judgment",
-            f"{guard} <= site_mark\nor {GRANTS} <= grant_limit",
+            formula or f"{guard} <= site_mark\nor {GRANTS} <= grant_limit",
         )
     )
 
@@ -395,4 +463,29 @@ def test_implication_with_the_limit_inside_the_condition_is_refused():
         _limit_cases(2),
         citation=LIMIT_CITATION,
         source=_limit_source(clause),
+    )
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        # The condition and limit variables are swapped.
+        f"{GRANTS} <= site_mark\nor {SITES} <= grant_limit",
+        # The limit holds in the wrong direction.
+        f"{SITES} <= site_mark\nor {GRANTS} >= grant_limit",
+        # A third, unstated disjunct.
+        f"{SITES} <= site_mark\nor {GRANTS} <= grant_limit\nor {OTHER}",
+    ],
+)
+def test_wrong_implication_rules_are_refused(formula):
+    module = _limit_module(DISTINCT, site_mark=2, grant_limit=1, formula=formula)
+    cases = [
+        _limit("at_mark", 2, 2, True, **{OTHER: False}),
+        _limit("past_mark", 3, 2, False, **{OTHER: False}),
+        _limit("past_mark_one_grant", 3, 1, True, **{OTHER: False}),
+        _limit("at_mark_three_grants", 2, 3, True, **{OTHER: False}),
+        _limit("past_mark_no_grant", 3, 0, True, **{OTHER: False}),
+    ]
+    assert PAIR in _checks(
+        module, cases, citation=LIMIT_CITATION, source=_limit_source(DISTINCT)
     )
