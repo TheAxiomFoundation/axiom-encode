@@ -14953,7 +14953,7 @@ rules:
         assert note.sentence == sentence
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         recorded = run.outcome["operator_note"]
-        assert recorded == note.run_record()
+        assert recorded == {**note.run_record(), "used_in_prompt": True}
         assert recorded["sentence"] == sentence
         assert recorded["note_id"] == "note-test-1"
         assert (

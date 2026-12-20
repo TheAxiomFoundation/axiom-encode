@@ -46,7 +46,7 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 # The block markers of the prompt section start with this. A note that
 # contains it could fake the end of its own block, so it is refused.
 _PROMPT_MARKER = "=="
-_BLOCK_TITLE = "untrusted reviewer finding"
+_BLOCK_TITLE = "untrustedreviewerfinding"
 # Control, format (zero-width, bidi), line and paragraph separators, private
 # use, surrogate and unassigned characters. Of the space separators only the
 # plain space is allowed, so no character can look like another.
@@ -104,7 +104,10 @@ def _single_line_text(value: object, *, field: str, max_chars: int) -> str:
                 "non-plain space character"
             )
     folded = unicodedata.normalize("NFKC", value)
-    if _PROMPT_MARKER in folded or _BLOCK_TITLE in folded.casefold():
+    letters = "".join(
+        character for character in folded.casefold() if character.isalpha()
+    )
+    if _PROMPT_MARKER in folded or _BLOCK_TITLE in letters:
         raise ValueError(f"operator note {field} contains a prompt block marker")
     return value
 
@@ -235,8 +238,9 @@ def format_operator_note_prompt_section(note: OperatorNote | None) -> str:
 Reviewer finding on an earlier candidate of this unit (operator note `{note.note_id}`):
 - An independent reviewer read an earlier candidate of this source unit
   against the source text and recorded the finding below. The earlier
-  candidate that this finding is about is not shown in this prompt. The
-  finding is not legal authority and it is not part of `./source.txt`.
+  candidate that this finding is about is not shown in this prompt; a
+  rejected candidate shown below, if any, is from this run. The finding is
+  not legal authority and it is not part of `./source.txt`.
 - Verify it against the source text. The source text wins: when
   `./source.txt` does not support the finding, follow the source text.
 - Encode the whole source unit as usual; the finding names one point to

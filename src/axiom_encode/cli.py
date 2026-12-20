@@ -46838,7 +46838,10 @@ def _run_encode_attempts_with_retries(
             outcome["pre_encode_gate"] = pre_encode_gate.to_dict()
         if operator_note is not None:
             # Absent without a note, so a plain run records what it did before.
-            outcome["operator_note"] = operator_note.run_record()
+            outcome["operator_note"] = {
+                **operator_note.run_record(),
+                "used_in_prompt": True,
+            }
         db_path = getattr(args, "db", DEFAULT_DB)
         logged_run = execution.logged_run
         if logged_run is None:
