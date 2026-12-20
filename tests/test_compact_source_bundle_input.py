@@ -313,6 +313,14 @@ def test_refuses_repeated_key(tmp_path: Path, monkeypatch) -> None:
     _refused(raw, "repeats a key", tmp_path, monkeypatch)
 
 
+def test_refuses_deeply_nested_expansion_without_traceback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    expanded = b"[" * 200000 + b"]" * 200000
+    raw = _compact_raw(expanded)
+    _refused(raw, "not UTF-8 JSON", tmp_path, monkeypatch)
+
+
 def test_refuses_deep_nesting_without_traceback(tmp_path: Path, monkeypatch) -> None:
     raw = ("[" * 200000 + json.dumps(COMPACT_SCHEMA) + "]" * 200000).encode()
     _refused(raw, "nested too deeply", tmp_path, monkeypatch)

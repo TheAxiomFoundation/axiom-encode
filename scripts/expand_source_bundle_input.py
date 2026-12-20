@@ -146,7 +146,7 @@ def expand(raw: bytes) -> bytes:
         raise CompactInputError("compact source bundle sha256 differs")
     try:
         plan = json.loads(expanded.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise CompactInputError("compact source bundle is not UTF-8 JSON") from None
     if not isinstance(plan, dict) or plan.get("schema_version") not in (
         MIGRATION_PLAN_SCHEMAS
