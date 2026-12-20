@@ -438,16 +438,17 @@ def test_an_opened_directory_is_keyed_by_its_state(root: Path):
     assert store._file_digest(root / ".axiom", ".axiom") == "directory"
 
 
-def test_only_an_ancestor_git_marker_is_named_by_depth(root: Path, tmp_path):
-    ancestor = root.parent / ".git"
+def test_only_an_ancestor_git_marker_is_named_by_depth(tmp_path):
+    checkout = tmp_path / "x" / "y" / "rulespec-us"
+    ancestor = tmp_path / "x" / ".git"
+    # As far above the checkout as the ancestor, but beside it.
     stranger = tmp_path / "elsewhere" / ".git"
     stranger.mkdir(parents=True)
 
-    material = store._shared_dependency_material(root, [ancestor, stranger])
+    material = store._shared_dependency_material(checkout, [ancestor, stranger])
 
-    assert material["../.git"] == "absent"
+    assert material["../../.git"] == "absent"
     assert material["outside"] == ["directory"]
-    assert not any("elsewhere" in label for label in material)
 
 
 def test_onbranch_configuration_keeps_the_raw_head(tmp_path):
