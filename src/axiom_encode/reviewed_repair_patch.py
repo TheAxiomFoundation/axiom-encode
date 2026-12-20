@@ -1559,6 +1559,8 @@ if __name__ == "__main__":
     import argparse
     import os
 
+    from axiom_encode.dispatched_source_bundle import read_dispatched_source_bundle
+
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["resolve-request"])
     parser.add_argument("--checkout", type=Path, required=True)
@@ -1566,7 +1568,7 @@ if __name__ == "__main__":
     print(
         json.dumps(
             resolve_request(
-                os.environ.get("ATOMIC_SOURCE_JSON", "[]"),
+                read_dispatched_source_bundle(default="[]"),
                 dict(os.environ),
                 arguments.checkout,
             ),
