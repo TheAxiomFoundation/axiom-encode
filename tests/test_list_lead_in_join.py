@@ -534,22 +534,34 @@ def test_a_transitive_reader_of_every_item_rule_joins_the_list():
     assert _forms(payload, ALLOWANCE_SOURCE) == []
 
 
-def test_another_lead_in_citer_that_reads_an_item_rule_applies_the_lead_in():
+def test_another_lead_in_citer_that_reads_one_item_rule_leaves_the_others_loose():
     other = _rule(
         "allowance_selected",
         ["Groups billed apart get one of the following allowances:"],
         "full_allowance or billed_apart",
     )
-    assert _forms(_payload(CHOICE_GATE, other, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+    assert _forms(_payload(CHOICE_GATE, other, *CHOICE_ITEMS), CHOICE_SOURCE) == [
+        "unread-gate"
+    ]
+    # A citer that reads every item rule joins them all.
+    joiner = _rule(
+        "allowance_selected",
+        ["Groups billed apart get one of the following allowances:"],
+        "full_allowance or part_allowance or phone_allowance",
+    )
+    assert _forms(_payload(CHOICE_GATE, joiner, *CHOICE_ITEMS), CHOICE_SOURCE) == []
 
 
-def test_item_rules_on_another_entity_than_the_gate_are_not_loose():
-    # A group item may take a member gate's result as an aggregated input.
+def test_amount_items_on_another_entity_than_the_gate_are_not_loose():
+    # A group amount may take a member gate's result as an aggregated input.
     gate = {**CHOICE_GATE, "entity": "Person"}
-    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
-    # One item rule on the gate's entity is still loose.
-    items = [{**CHOICE_ITEMS[0], "entity": "Person"}, *CHOICE_ITEMS[1:]]
-    assert _forms(_payload(gate, *items), CHOICE_SOURCE) == ["unread-gate"]
+    amounts = [{**rule, "dtype": "Money"} for rule in CHOICE_ITEMS]
+    assert _forms(_payload(gate, *amounts), CHOICE_SOURCE) == []
+    # A condition item on another entity still needs a read path.
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
+    # An amount item on the gate's entity is loose.
+    same = [{**amounts[0], "entity": "Person"}, *amounts[1:]]
+    assert _forms(_payload(gate, *same), CHOICE_SOURCE) == ["unread-gate"]
 
 
 def test_a_gate_that_encodes_items_inline_without_citing_them_is_refused():
@@ -599,8 +611,11 @@ def test_a_parameter_excerpt_only_joins():
             {"effective_from": "2026-01-01", "formula": "heating_cost_minimum > 0"}
         ],
     }
-    # A gate that reads a parameter citing an item covers that item.
-    assert _forms(_payload(gate, parameter, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+    # A gate that reads a parameter on one item is still a gate: the item
+    # rules have no read path to it.
+    assert _forms(_payload(gate, parameter, *CHOICE_ITEMS), CHOICE_SOURCE) == [
+        "unread-gate"
+    ]
     # Parameters that cite the items of a conjunctive list are not item rules.
     params = [
         _rule(f"p{index}", [excerpt], "1", kind="parameter")
@@ -670,13 +685,23 @@ def test_a_marked_lead_in_followed_by_its_own_next_sibling_has_no_items():
     assert read_source_lists(source.strip()) == ()
 
 
-def test_a_bullet_lead_in_keeps_its_bullet_items():
+def test_a_bullet_lead_in_followed_by_the_same_bullet_has_no_items():
+    # Layout does not show where a list under a bullet item would end.
     source = """
 ● A card with one of the following codes:
 
 ● Code one
 
 ● Code two
+"""
+    assert read_source_lists(source.strip()) == ()
+    # Another bullet opens a list under it.
+    source = """
+● A card with one of the following codes:
+
+○ Code one
+
+○ Code two
 """
     (only,) = read_source_lists(source.strip())
     assert len(only.items) == 2
@@ -805,3 +830,81 @@ def test_a_leading_or_trailing_ellipsis_piece_only_joins():
             _rule("approved", [excerpts[1]], "later_ok"),
         )
         assert _forms(payload, CASES_SOURCE) == [], excerpts
+
+
+def test_a_gate_that_reads_one_item_rule_leaves_the_others_loose():
+    gate = {
+        **CHOICE_GATE,
+        "versions": [
+            {
+                "effective_from": "2026-01-01",
+                "formula": "billed_apart and full_allowance",
+            }
+        ],
+    }
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
+
+
+def test_a_gate_whose_own_excerpt_cites_an_item_is_not_a_gate():
+    gate = _rule(
+        "allowance_choice_applies",
+        [
+            "Groups billed apart get one of the following allowances:",
+            "Full allowance when a heating cost is paid",
+        ],
+        "billed_apart",
+    )
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+
+
+def test_a_value_item_does_not_hide_a_split_of_conditions():
+    # Two condition items split, beside a date rule and a text rule.
+    payload = _payload(
+        *CASES_DUTIES,
+        _rule("later_month_start", ["Approve the later months"], "x", dtype="Date"),
+        _rule("notice_text", ["send a notice."], "y", dtype="String"),
+    )
+    assert _forms(payload, CASES_SOURCE) == ["split"]
+    # One condition rule alone is no split.
+    payload = _payload(
+        CASES_DUTIES[0],
+        _rule("later_month_start", ["Approve the later months"], "x", dtype="Date"),
+    )
+    assert _forms(payload, CASES_SOURCE) == []
+
+
+def test_condition_rules_on_one_item_are_no_split():
+    payload = _payload(CASES_DUTIES[0], CASES_DUTIES[1])
+    assert _forms(payload, CASES_SOURCE) == []
+
+
+def test_an_item_that_ends_with_a_colon_ends_the_run():
+    source = """
+A card shows one of the following codes:
+
+● Code one
+
+● Code two, unless the holder shows one of the following:
+
+● A visa
+
+● A passport
+"""
+    # The run ends after the item that is a new lead-in; that lead-in has no
+    # items of its own, because the same bullet follows it.
+    (first,) = read_source_lists(source.strip())
+    assert len(first.items) == 2
+    # A nested list of another marker kind stays inside its item.
+    source = """
+A card shows one of the following codes:
+
+● Code one, with one of the following:
+
+(1) Mark A
+
+(2) Mark B
+
+● Code two
+"""
+    outer = read_source_lists(source.strip())[0]
+    assert len(outer.items) == 2
