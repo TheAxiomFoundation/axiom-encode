@@ -374,7 +374,7 @@ source file and function name; a helper's listing is recorded, and frames
 of the standard library (frozen modules such as `os.walk` included) are
 passed over. A read that opens each path component by directory descriptor
 (`read_bounded_regular_file`, used for `.axiom/toolchain.toml`) records its
-whole path first. A descriptor path in another letter case than the root
+whole path, and not the single components that its opens name. A descriptor path in another letter case than the root
 (macOS gives the case on disk) is placed in the root. These are
 counted as unhooked: `os.access` or `os.fwalk` on a repository path, a
 listing of an absent path, a listing by a descriptor that the system cannot
@@ -385,7 +385,9 @@ calls in the validator modules; its allowlist names functions, not files.
 `--verifier-commit` must be the commit of the
 running encoder: the `direct_url.json` commit of a VCS install, or the `HEAD`
 of a source checkout that tracks the package, with no changed tracked file
-and no untracked file in the package.
+and no untracked or ignored file in the package except `__pycache__`
+bytecode. Limit: bytecode forged to match its source's header runs; it
+needs write access to the encoder's own files.
 
 With `--existence-trace <file>` (and `--protected-base-tree`,
 `--protected-base-tree-id`, `--verifier-commit`), an added path P selects a

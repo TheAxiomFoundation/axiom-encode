@@ -236,8 +236,9 @@ def running_verifier_commit() -> str | None:
     record counts only when the distribution's files are the imported ones.
     A source checkout (an editable install) answers with its Git ``HEAD``,
     and only when the package is tracked there, no tracked file differs from
-    ``HEAD`` and no untracked file is in the package. Anything else is
-    unknown.
+    ``HEAD`` and no untracked or ignored file is in the package except
+    ``__pycache__`` bytecode, which the interpreter writes as it imports and
+    checks against its source. Anything else is unknown.
     """
 
     package = Path(__file__).resolve().parent
@@ -271,14 +272,37 @@ def running_verifier_commit() -> str | None:
         # repository would otherwise answer with that repository's HEAD.
         git("ls-files", "--error-unmatch", "--", str(package / "__init__.py"))
         changed = git("status", "--porcelain", "--untracked-files=no")
+        # Ignored files can run too (a legacy ``.pyc``, a ``.pth``, an
+        # extension module); only cache bytecode is expected.
         untracked = git(
-            "status", "--porcelain", "--untracked-files=all", "--", str(package)
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored",
+            "--",
+            str(package),
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    if changed or untracked or not _COMMIT_RE.fullmatch(head):
+    if changed or not _COMMIT_RE.fullmatch(head):
+        return None
+    if any(not _cache_bytecode(line) for line in untracked.splitlines()):
         return None
     return head
+
+
+def _cache_bytecode(status_line: str) -> bool:
+    """Whether a ``git status`` line is an ignored ``__pycache__`` ``.pyc``."""
+
+    if not status_line.startswith("!! "):
+        return False
+    parts = PurePosixPath(status_line[3:]).parts
+    return (
+        len(parts) >= 2
+        and parts[-2] == "__pycache__"
+        and parts[-1].endswith(".pyc")
+        and "__pycache__" not in parts[:-2]
+    )
 
 
 def existence_reasons(probes: WaiverProbes, added: AddedPath) -> list[str]:

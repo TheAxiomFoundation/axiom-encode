@@ -376,7 +376,7 @@ def test_a_frozen_standard_library_frame_is_skipped():
     assert not read_trace._standard_library(validator_pipeline.__file__)
 
 
-def test_a_file_read_by_directory_descriptor_is_traced(root: Path):
+def test_a_file_read_by_directory_descriptor_is_traced(root: Path, monkeypatch):
     from axiom_encode.corpus_resolver import (
         UnsafeCorpusPathError,
         read_bounded_regular_file,
@@ -384,6 +384,9 @@ def test_a_file_read_by_directory_descriptor_is_traced(root: Path):
 
     (root / ".axiom").mkdir()
     (root / ".axiom" / "toolchain.toml").write_text("engine = 'x'\n")
+    # As in CI: the working directory is the checkout, so a component name
+    # alone would read as a root-level path.
+    monkeypatch.chdir(root)
 
     read_trace.start(root, probes=True)
     try:
@@ -399,7 +402,7 @@ def test_a_file_read_by_directory_descriptor_is_traced(root: Path):
     finally:
         read_trace.stop()
 
-    assert {".axiom/toolchain.toml", ".axiom/absent.toml"} <= opened
+    assert opened == {".axiom/toolchain.toml", ".axiom/absent.toml"}
 
 
 def test_a_descriptor_listing_under_a_root_in_another_case_is_traced(root: Path):
@@ -440,6 +443,19 @@ def test_a_descriptor_path_in_the_disk_case_is_placed_in_the_root(monkeypatch):
     )
     outside = os.sep + os.path.join("work", "rulesx", "us")
     assert read_trace._relative_in_any_case(outside) is None
+
+
+# Known-bad: case folding that changes the length would cut the path wrongly.
+@pytest.mark.parametrize(
+    ("root_name", "disk_name"), [("STRASSE", "straße"), ("Straße", "STRASSE")]
+)
+def test_case_folding_that_changes_the_length_places_nothing(
+    monkeypatch, root_name, disk_name
+):
+    monkeypatch.setattr(read_trace, "_root", os.sep + os.path.join("w", root_name))
+
+    disk = os.sep + os.path.join("w", disk_name, "us", "statutes")
+    assert read_trace._relative_in_any_case(disk) is None
 
 
 def test_a_temporary_directory_outside_the_checkout_is_not_counted(root: Path):
@@ -1101,7 +1117,11 @@ def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
         if command == "ls-files" and not tracked:
             raise existence.subprocess.CalledProcessError(1, arguments)
         if command == "status":
-            output = untracked if "--untracked-files=all" in arguments else changes
+            if "--untracked-files=all" in arguments:
+                # Ignored files are listed too, so stray bytecode is seen.
+                output = untracked if "--ignored" in arguments else ""
+            else:
+                output = changes
         else:
             output = {"rev-parse": COMMIT + "\n", "ls-files": "__init__.py\n"}[command]
         return type("Done", (), {"stdout": output})()
@@ -1120,6 +1140,12 @@ def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
     assert existence.running_verifier_commit() is None
     # Known-bad: an untracked module in the package runs but is not HEAD.
     changes, untracked = "", "?? src/axiom_encode/extra.py\n"
+    assert existence.running_verifier_commit() is None
+    # Bytecode that the interpreter caches as it imports is expected.
+    untracked = "!! src/axiom_encode/__pycache__/cli.cpython-313.pyc\n"
+    assert existence.running_verifier_commit() == COMMIT
+    # Known-bad: an ignored file that can run (a legacy .pyc beside no source).
+    untracked = "!! src/axiom_encode/stale.pyc\n"
     assert existence.running_verifier_commit() is None
     # Known-bad: a package copy inside another repository.
     untracked, tracked = "", False
