@@ -1,0 +1,398 @@
+"""Pin the clause-owned comparison route of the exception-pair check.
+
+The sources, modules and cases below are synthetic and test-made. They are
+not policy text and not encoder outputs.
+
+Two shapes are pinned:
+
+- a pair whose cases assert different auxiliary outputs, or state an extra
+  input that nothing they assert reads, binds a source condition only through
+  the module's structure: the pair's rule owns the clause, and its formula
+  compares the toggled input with a number the clause states;
+- ``When C, E`` encoded as ``not C or E`` enables the limit E, so a pair whose
+  output turns off when C becomes true meets the ``enable`` requirement.
+
+Each must-pass case has a must-fail twin.
+"""
+
+from __future__ import annotations
+
+import functools
+
+import pytest
+
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import (
+    _numeric_profile_for_citation_path,
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    numeric_value_is_grounded,
+)
+
+PAIR = "complete-source-unit:tests/exception-pair-missing"
+
+
+def _checks(content, cases, *, citation, source):
+    profile = _numeric_profile_for_citation_path(citation)
+    bindings = sc.collect_artifact_numeric_bindings(
+        content,
+        extract_named_scalars=extract_named_scalar_occurrences,
+        imported_symbol_contents=(),
+    )
+    analysis = sc.analyze_complete_source_unit(
+        content,
+        source,
+        corpus_citation_path=citation,
+        test_cases=cases,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile=profile
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        artifact_numeric_values=tuple(value for _name, value in bindings),
+        artifact_numeric_bindings=bindings,
+    )
+    return {issue.check for issue in analysis.issues}
+
+
+def _atom(citation, excerpt, kind):
+    return f"""          - path: versions[0].formula
+            kind: {kind}
+            source:
+              corpus_citation_path: {citation}
+              excerpt: "{excerpt}"
+"""
+
+
+def _parameter(citation, excerpt, name, value, dtype):
+    return f"""  - name: {name}
+    kind: parameter
+    dtype: {dtype}
+    source: synthetic
+    metadata:
+      proof:
+        atoms:
+{_atom(citation, excerpt, "parameter")}    versions:
+      - effective_from: '2026-01-01'
+        formula: '{value}'
+"""
+
+
+def _derived(citation, excerpt, name, dtype, formula, kind="condition"):
+    unit = "    unit: USD\n" if dtype == "Money" else ""
+    indented = "\n".join(f"          {line}" for line in formula.splitlines())
+    return f"""  - name: {name}
+    kind: derived
+    entity: Household
+    dtype: {dtype}
+{unit}    period: Month
+    source: synthetic
+    metadata:
+      proof:
+        atoms:
+{_atom(citation, excerpt, kind)}    versions:
+      - effective_from: '2026-08-01'
+        formula: |-
+{indented}
+"""
+
+
+def _inputs(*declarations):
+    lines = ["inputs:"]
+    for name, dtype in declarations:
+        lines += [
+            f"  - name: {name}",
+            "    entity: Household",
+            f"    dtype: {dtype}",
+            "    period: Month",
+        ]
+        if dtype == "Money":
+            lines.append("    unit: USD")
+    return "\n".join(lines) + "\n"
+
+
+def _header(citation):
+    return f"""format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: {citation}
+  summary: synthetic
+"""
+
+
+def _case(prefix, name, inputs, outputs):
+    return {
+        "name": name,
+        "period": "2026-08",
+        "input": {f"{prefix}#input.{key}": value for key, value in inputs.items()},
+        "output": {f"{prefix}#{key}": value for key, value in outputs.items()},
+    }
+
+
+# --- Shape 1: a stated minimum inside a list item ------------------------
+
+NET_CITATION = "us-az/manual/des/faa5/synthetic-outlay/block-1"
+NET_PREFIX = "us-az:policies/des/faa5/synthetic-outlay/block-1"
+NET_LEAD = "Staff confirm the outlays before allowing the following deduction:"
+NET_CLAUSE = "At least $40.01 when using the flat deduction."
+NET_SOURCE = f"Outlay deduction.\n\n{NET_LEAD}\n\n\u25cf {NET_CLAUSE}\n"
+TOGGLE = "confirmed_outlay_total"
+FLAG = "staff_note_present"
+TARGET = "flat_deduction_available"
+
+
+def _net_module(target_excerpt=NET_CLAUSE):
+    return (
+        _header(NET_CITATION)
+        + _inputs((TOGGLE, "Money"), (FLAG, "Boolean"))
+        + "rules:\n"
+        + _parameter(NET_CITATION, NET_CLAUSE, "flat_minimum", 40.01, "Money")
+        + _parameter(NET_CITATION, NET_CLAUSE, "flat_amount", 150, "Money")
+        + _derived(
+            NET_CITATION,
+            target_excerpt,
+            TARGET,
+            "Money",
+            f"if {TOGGLE} >= flat_minimum: flat_amount\nelse: 0",
+        )
+        + _derived(
+            NET_CITATION,
+            NET_CLAUSE,
+            "flat_amount_shown",
+            "Money",
+            "flat_amount",
+            kind="formula",
+        )
+        + _derived(
+            NET_CITATION, NET_CLAUSE, "staff_note_kept", "Judgment", FLAG, "formula"
+        )
+    )
+
+
+def _net(name, inputs, outputs):
+    return _case(NET_PREFIX, name, inputs, outputs)
+
+
+SIDE_CASES = [
+    _net("noted", {FLAG: True}, {"staff_note_kept": "holds"}),
+    _net("not_noted", {FLAG: False}, {"staff_note_kept": "not_holds"}),
+]
+NET_CASES = [
+    # One-sided output and one-sided input: nothing both cases assert reads
+    # the extra input, and the extra output is asserted by one case only.
+    _net(
+        "at_minimum",
+        {TOGGLE: 40.01, FLAG: True},
+        {TARGET: 150, "flat_amount_shown": 150},
+    ),
+    _net("below_minimum", {TOGGLE: 40}, {TARGET: 0}),
+    *SIDE_CASES,
+]
+
+
+def _net_checks(cases, module=None):
+    return _checks(
+        _net_module() if module is None else module,
+        cases,
+        citation=NET_CITATION,
+        source=NET_SOURCE,
+    )
+
+
+def test_minimum_pair_binds_through_the_clause_comparison():
+    assert PAIR not in _net_checks(NET_CASES)
+
+
+def test_minimum_pair_needs_the_new_route(monkeypatch):
+    """Mutant proof: without the route, the main refusal returns."""
+
+    monkeypatch.setattr(sc, "_clause_comparison_witness", lambda *a, **k: False)
+    assert PAIR in _net_checks(NET_CASES)
+
+
+def test_minimum_pair_with_one_side_dropped_is_refused():
+    assert PAIR in _net_checks([c for c in NET_CASES if c["name"] != "below_minimum"])
+
+
+def test_pair_toggling_an_unread_input_is_refused():
+    cases = [
+        _net("flag_on", {TOGGLE: 40.01, FLAG: True}, {TARGET: 150}),
+        _net("flag_off", {TOGGLE: 40.01, FLAG: False}, {TARGET: 150}),
+        *SIDE_CASES,
+    ]
+    assert PAIR in _net_checks(cases)
+
+
+def test_pair_with_equal_target_values_is_refused():
+    cases = [
+        _net("above", {TOGGLE: 41}, {TARGET: 150}),
+        _net("at_minimum", {TOGGLE: 40.01}, {TARGET: 150}),
+        *SIDE_CASES,
+    ]
+    assert PAIR in _net_checks(cases)
+
+
+def test_pair_with_a_disagreeing_side_output_is_refused():
+    cases = [
+        # The side output does not read the toggled input, yet it changes.
+        _net(
+            "at_minimum",
+            {TOGGLE: 40.01, FLAG: True},
+            {TARGET: 150, "staff_note_kept": "holds"},
+        ),
+        _net(
+            "below_minimum",
+            {TOGGLE: 40, FLAG: True},
+            {TARGET: 0, "staff_note_kept": "not_holds"},
+        ),
+        *SIDE_CASES,
+    ]
+    assert PAIR in _net_checks(cases)
+
+
+def test_one_sided_input_read_by_a_shared_output_is_refused():
+    cases = [
+        _net(
+            "at_minimum",
+            {TOGGLE: 40.01, FLAG: True},
+            {TARGET: 150, "staff_note_kept": "holds"},
+        ),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 0, "staff_note_kept": "holds"}),
+        *SIDE_CASES,
+    ]
+    assert PAIR in _net_checks(cases)
+
+
+def test_rule_that_does_not_own_the_clause_is_refused():
+    module = _net_module(target_excerpt=NET_LEAD)
+    assert PAIR in _net_checks(NET_CASES, module=module)
+
+
+# --- Shape 2: "When C, E" encoded as "not C or E" ------------------------
+
+LIMIT_CITATION = "us-az/manual/des/faa5/synthetic-sites/block-1"
+LIMIT_PREFIX = "us-az:policies/des/faa5/synthetic-sites/block-1"
+SITES = "sites_with_listed_charges"
+GRANTS = "allowances_requested"
+OTHER = "charges_reviewed"
+
+
+def _limit_source(clause):
+    return f"Allowance limits.\n\nNOTE {clause}\n"
+
+
+def _limit_module(clause, *, site_mark, grant_limit, guard=SITES):
+    return (
+        _header(LIMIT_CITATION)
+        + _inputs((SITES, "Count"), (GRANTS, "Count"), (OTHER, "Boolean"))
+        + "rules:\n"
+        + _parameter(LIMIT_CITATION, clause, "site_mark", site_mark, "Count")
+        + _parameter(LIMIT_CITATION, clause, "grant_limit", grant_limit, "Count")
+        + _derived(
+            LIMIT_CITATION,
+            clause,
+            "allowance_request_within_limit",
+            "Judgment",
+            f"{guard} <= site_mark\nor {GRANTS} <= grant_limit",
+        )
+    )
+
+
+def _limit(name, sites, grants, holds, **extra):
+    inputs = {SITES: sites, GRANTS: grants, **extra}
+    return _case(
+        LIMIT_PREFIX,
+        name,
+        inputs,
+        {"allowance_request_within_limit": "holds" if holds else "not_holds"},
+    )
+
+
+DISTINCT = (
+    "When charges are listed for more than two sites in the same month, "
+    "at most one allowance is allowed."
+)
+SAME_NUMBER = (
+    "When charges are listed for more than one site in the same month, "
+    "only one allowance is allowed."
+)
+
+
+def _limit_cases(threshold):
+    return [
+        _limit("at_mark", threshold, 2, True),
+        _limit("past_mark", threshold + 1, 2, False),
+        _limit("past_mark_one_grant", threshold + 1, 1, True),
+    ]
+
+
+@pytest.mark.parametrize(("clause", "threshold"), [(DISTINCT, 2), (SAME_NUMBER, 1)])
+def test_implication_pair_meets_the_enable_requirement(clause, threshold):
+    module = _limit_module(clause, site_mark=threshold, grant_limit=1)
+    assert PAIR not in _checks(
+        module,
+        _limit_cases(threshold),
+        citation=LIMIT_CITATION,
+        source=_limit_source(clause),
+    )
+
+
+@pytest.mark.parametrize(("clause", "threshold"), [(DISTINCT, 2), (SAME_NUMBER, 1)])
+def test_implication_pair_needs_the_new_route(monkeypatch, clause, threshold):
+    monkeypatch.setattr(sc, "_clause_implication_enables", lambda *a, **k: False)
+    module = _limit_module(clause, site_mark=threshold, grant_limit=1)
+    assert PAIR in _checks(
+        module,
+        _limit_cases(threshold),
+        citation=LIMIT_CITATION,
+        source=_limit_source(clause),
+    )
+
+
+@pytest.mark.parametrize(("clause", "threshold"), [(DISTINCT, 2), (SAME_NUMBER, 1)])
+def test_implication_limit_toggle_alone_does_not_cover_the_condition(clause, threshold):
+    """Only the limit input is toggled; the site condition has no pair."""
+
+    module = _limit_module(clause, site_mark=threshold, grant_limit=1)
+    cases = [
+        _limit("past_mark", threshold + 1, 2, False),
+        _limit("past_mark_one_grant", threshold + 1, 1, True),
+    ]
+    assert PAIR in _checks(
+        module, cases, citation=LIMIT_CITATION, source=_limit_source(clause)
+    )
+
+
+def test_implication_pair_toggling_an_unread_input_is_refused():
+    module = _limit_module(DISTINCT, site_mark=2, grant_limit=1)
+    cases = [
+        _limit("reviewed", 3, 2, False, **{OTHER: True}),
+        _limit("not_reviewed", 3, 2, False, **{OTHER: False}),
+        _limit("past_mark_one_grant", 3, 1, True, **{OTHER: True}),
+    ]
+    assert PAIR in _checks(
+        module, cases, citation=LIMIT_CITATION, source=_limit_source(DISTINCT)
+    )
+
+
+def test_implication_with_the_limit_inside_the_condition_is_refused():
+    """``eligible when sites > 2 and requests <= 1`` written as ``not C or E``
+    is a wrong rule: the limit's number lies in the condition, not the effect."""
+
+    clause = (
+        "A household is allowed the allowance when charges are listed for more "
+        "than two sites and at most one allowance is requested."
+    )
+    module = _limit_module(clause, site_mark=2, grant_limit=1)
+    assert PAIR in _checks(
+        module,
+        _limit_cases(2),
+        citation=LIMIT_CITATION,
+        source=_limit_source(clause),
+    )

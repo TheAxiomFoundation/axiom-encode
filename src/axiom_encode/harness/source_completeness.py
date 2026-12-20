@@ -463,6 +463,9 @@ class _ExceptionWitness:
     case_pair_identity: tuple[int, ...] = ()
     calendar_attainment_age: int | None = None
     maximum_transitions: tuple[tuple[str, str, str], ...] = ()
+    # A pair proven only by `_structural_case_pair_toggle_key`. It binds a
+    # source condition through `_clause_comparison_witness` alone.
+    relaxed_pair: bool = False
 
 
 @dataclass(frozen=True)
@@ -31783,13 +31786,17 @@ def _companion_test_issues(
                 else ""
             )
             recognized_pair_feedback = ""
-            if toggled_exception_selectors:
+            shape_pair_witnesses = {
+                witness
+                for witness in toggled_exception_selectors
+                if not witness.relaxed_pair
+            }
+            if shape_pair_witnesses:
                 recognized_pairs = {
-                    witness.case_pair_identity
-                    for witness in toggled_exception_selectors
+                    witness.case_pair_identity for witness in shape_pair_witnesses
                 }
                 recognized_pair_feedback = (
-                    f" The evaluator recognized {len(toggled_exception_selectors)} "
+                    f" The evaluator recognized {len(shape_pair_witnesses)} "
                     "directional formula-toggle witnesses from "
                     f"{len(recognized_pairs)} distinct case pairs, but these do not "
                     "cover every listed source condition. Check affected rule/path, "
@@ -45751,7 +45758,11 @@ def _unwitnessed_exception_branches(
             | existing_witnesses(
                 certified_replacement,
                 branch,
-                toggled_exception_selectors,
+                {
+                    witness
+                    for witness in toggled_exception_selectors
+                    if not witness.relaxed_pair
+                },
                 principal_rules=principal_rules,
                 asserted_by_rule=asserted_by_rule,
             )
@@ -47769,6 +47780,12 @@ def _exception_witnesses_for_branch(
         _source_has_greater_alternative_condition(branch.text)
     ):
         return set()
+    # Pairs proven only by the module's reads bind through the clause-owned
+    # comparison route below, never through the name or cue routes.
+    candidate_selectors = toggled_exception_selectors
+    toggled_exception_selectors = {
+        witness for witness in toggled_exception_selectors if not witness.relaxed_pair
+    }
     affecting_rules = {
         rule_name
         for rule_name, paths in principal_rule_paths.items()
@@ -47859,11 +47876,34 @@ def _exception_witnesses_for_branch(
             )
         ):
             residence_witnesses.add(witness)
+    clause_comparison_witnesses = (
+        set()
+        if _source_has_greater_alternative_condition(branch.text)
+        else {
+            witness
+            for witness in candidate_selectors - residence_candidates
+            if witness.rule_name in affecting_rules
+            and _clause_comparison_witness(
+                branch,
+                witness,
+                requirement=requirement,
+                condition_text=condition_text,
+                numeric_interval=numeric_interval,
+                rule=principal_rules[witness.rule_name],
+                principal_rules=principal_rules,
+                asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
+                formula_environment=formula_environment or {},
+                corpus_citation_path=corpus_citation_path,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
+        }
+    )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
     return (
         equality_witnesses
         | residence_witnesses
+        | clause_comparison_witnesses
         | {
             witness
             for witness in toggled_exception_selectors
@@ -47953,6 +47993,318 @@ def _exception_witnesses_for_branch(
             )
         }
     )
+
+
+_CLAUSE_COMPARISON_OPERATORS: dict[type[ast.cmpop], Callable[[Any, Any], bool]] = {
+    ast.Gt: lambda left, right: left > right,
+    ast.GtE: lambda left, right: left >= right,
+    ast.Lt: lambda left, right: left < right,
+    ast.LtE: lambda left, right: left <= right,
+}
+
+
+def _selector_constant_comparisons(
+    expression: ast.AST,
+    selector_name: str,
+    *,
+    formula_environment: Mapping[str, Any],
+) -> tuple[tuple[ast.Compare, Callable[[float], bool], Decimal], ...]:
+    """Find ``selector <op> constant`` comparisons in one formula expression.
+
+    The constant side is a literal or a module parameter with one value. Each
+    result carries a predicate over the selector value. Chained, equality and
+    selector-to-selector comparisons are not returned.
+    """
+
+    found: list[tuple[ast.Compare, Callable[[float], bool], Decimal]] = []
+    for node in ast.walk(expression):
+        if (
+            not isinstance(node, ast.Compare)
+            or len(node.ops) != 1
+            or len(node.comparators) != 1
+            or type(node.ops[0]) not in _CLAUSE_COMPARISON_OPERATORS
+        ):
+            continue
+        operator = _CLAUSE_COMPARISON_OPERATORS[type(node.ops[0])]
+        left, right = node.left, node.comparators[0]
+        for selector_node, constant_node, selector_left in (
+            (left, right, True),
+            (right, left, False),
+        ):
+            if not (
+                isinstance(selector_node, ast.Name)
+                and selector_node.id == selector_name
+            ):
+                continue
+            values = _constant_node_values(
+                constant_node, formula_environment=formula_environment
+            )
+            if len(values) != 1:
+                continue
+            constant = next(iter(values))
+
+            def predicate(
+                value: float,
+                *,
+                operator: Callable[[Any, Any], bool] = operator,
+                constant: Decimal = constant,
+                selector_left: bool = selector_left,
+            ) -> bool:
+                number = Decimal(str(value))
+                return (
+                    operator(number, constant)
+                    if selector_left
+                    else operator(constant, number)
+                )
+
+            found.append((node, predicate, constant))
+    return tuple(found)
+
+
+def _source_stated_values(
+    text: str,
+    *,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> tuple[float, ...]:
+    values: list[float] = []
+    for occurrence in extract_numeric_occurrences(text):
+        values.append(float(occurrence.value))
+        values.extend(float(value) for value in occurrence.alternative_values)
+    return tuple(values)
+
+
+def _value_is_stated(value: Decimal, stated: Sequence[float]) -> bool:
+    return any(
+        math.isclose(float(value), number, rel_tol=0.0, abs_tol=1e-9)
+        for number in stated
+    )
+
+
+def _clause_comparison_witness(
+    branch: SourceStructureBranch,
+    witness: _ExceptionWitness,
+    *,
+    requirement: str,
+    condition_text: str,
+    numeric_interval: _NumericInterval | None,
+    rule: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+    asserted_cases: Sequence[dict[str, Any]],
+    formula_environment: Mapping[str, Any],
+    corpus_citation_path: str,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> bool:
+    """Bind a numeric pair to a source condition through the module's structure.
+
+    All of the following must hold:
+
+    - the pair has the shape `_structural_case_pair_toggle_key` proves (this
+      also holds every same-key pair to equal side outputs);
+    - the pair's rule owns the clause: one of its formula proof excerpts from
+      this source unit lies inside the clause and contains the whole condition
+      region;
+    - the rule's formula compares the toggled selector with a literal or
+      parameter whose value is a number stated in that excerpt, and the
+      comparison changes value between the two cases;
+    - orientation: when the condition region states an interval, the ordinary
+      value lies outside it and the exception value inside it. Without an
+      interval only a ``change`` requirement can be met;
+    - the effect meets the clause's requirement, or, for ``enable``, the rule
+      is the implication form (`_clause_implication_enables`).
+
+    The selector's name and the source's words play no part. A pair of any
+    shape is bound only here (`_ExceptionWitness.relaxed_pair`).
+    """
+
+    transition = witness.numeric_transition
+    if (
+        transition is None
+        or witness.calendar_attainment_age is not None
+        or any(relation == "==" for _, relation, _ in witness.relational_transitions)
+        or len(set(witness.case_pair_identity)) != 2
+    ):
+        return False
+    ordinary_value, exception_value = transition
+    if numeric_interval is not None:
+        if _interval_contains(numeric_interval, ordinary_value) or not (
+            _interval_contains(numeric_interval, exception_value)
+        ):
+            return False
+    elif requirement != "change":
+        return False
+    clause = _collapse_text(_strip_source_clause_marker(branch.text))
+    condition = _collapse_text(condition_text)
+    if not clause or not condition:
+        return False
+    citation = corpus_citation_path.strip("/").lower()
+    owned_excerpts = tuple(
+        collapsed
+        for excerpt_citation, excerpt in _rule_source_excerpts(rule)
+        if excerpt_citation.strip("/").lower() == citation
+        and (collapsed := _collapse_text(excerpt))
+        and collapsed in clause
+        and condition in collapsed
+    )
+    if not owned_excerpts:
+        return False
+    pair_cases = tuple(
+        case for case in asserted_cases if id(case) in witness.case_pair_identity
+    )
+    if len(pair_cases) != 2 or (
+        _structural_case_pair_toggle_key(
+            pair_cases[0],
+            pair_cases[1],
+            rule_name=witness.rule_name,
+            principal_rules=principal_rules,
+        )
+        is None
+    ):
+        return False
+    formulas = {
+        _source_exception_formula_text_for_case(rule, case) for case in pair_cases
+    }
+    if len(formulas) != 1:
+        return False
+    formula = next(iter(formulas))
+    if formula is None:
+        return False
+    case_environment = _formula_environment_for_case(
+        dict(formula_environment), pair_cases[0]
+    )
+    if case_environment != _formula_environment_for_case(
+        dict(formula_environment), pair_cases[1]
+    ):
+        return False
+    stated = tuple(
+        value
+        for excerpt in owned_excerpts
+        for value in _source_stated_values(
+            excerpt, extract_numeric_occurrences=extract_numeric_occurrences
+        )
+    )
+    expressions = _parsed_formula_expressions(formula)
+    if not any(
+        _value_is_stated(constant, stated)
+        and predicate(ordinary_value) != predicate(exception_value)
+        for expression in expressions
+        for _node, predicate, constant in _selector_constant_comparisons(
+            expression,
+            witness.selector_name,
+            formula_environment=case_environment,
+        )
+    ):
+        return False
+    if _exception_witness_satisfies_requirement(witness, requirement, rule=rule):
+        return True
+    return requirement == "enable" and _clause_implication_enables(
+        witness,
+        formula=formula,
+        clause=condition,
+        formula_environment=case_environment,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    )
+
+
+def _clause_implication_enables(
+    witness: _ExceptionWitness,
+    *,
+    formula: str,
+    clause: str,
+    formula_environment: Mapping[str, Any],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> bool:
+    """Read ``When C, E`` from a rule of the form ``not C or E``.
+
+    "When <condition>, only one allowance is allowed" enables a limit. A rule
+    that encodes it as ``count <= 1 or allowances <= 1`` is the implication
+    C -> E: activating C makes the output follow the limit E, so the output can
+    turn off. That is the enabled effect, not a blocking one. Required shape:
+
+    - the condition region (``clause``) is a preposed condition and its
+      effect (``When C, E``);
+    - the whole formula is one disjunction with no control flow;
+    - exactly one operand reads the selector. It is a comparison of the
+      selector with a number stated in C, true at the ordinary value and false
+      at the exception value (the negated condition);
+    - another operand compares a different name with a number stated in E
+      (the effect's own limit).
+
+    When the two numbers cannot be told apart (the guard's number is also
+    stated in E, or the limit's number also in C), the disjunction is
+    symmetric and structure cannot say which operand is the condition. The
+    selector must then also pass the source-selector relevance check on C
+    alone, which only narrows this route.
+    """
+
+    if _first_formula_branch_node(formula) is not None:
+        return False
+    effect = _described_output_clause(clause)
+    if not effect or effect == clause or not clause.endswith(effect):
+        return False
+    condition = clause[: len(clause) - len(effect)]
+    expressions = _parsed_formula_expressions(formula)
+    if len(expressions) != 1:
+        return False
+    expression = expressions[0]
+    if not isinstance(expression, ast.BoolOp) or not isinstance(expression.op, ast.Or):
+        return False
+    selector_name = witness.selector_name
+    if witness.numeric_transition is None:
+        return False
+    ordinary_value, exception_value = witness.numeric_transition
+    guards = [
+        operand
+        for operand in expression.values
+        if any(
+            isinstance(node, ast.Name) and node.id == selector_name
+            for node in ast.walk(operand)
+        )
+    ]
+    if len(guards) != 1:
+        return False
+    guard = guards[0]
+    condition_values = _source_stated_values(
+        condition, extract_numeric_occurrences=extract_numeric_occurrences
+    )
+    effect_values = _source_stated_values(
+        effect, extract_numeric_occurrences=extract_numeric_occurrences
+    )
+    guard_comparisons = _selector_constant_comparisons(
+        guard, selector_name, formula_environment=formula_environment
+    )
+    if not (
+        len(guard_comparisons) == 1
+        and guard_comparisons[0][0] is guard
+        and _value_is_stated(guard_comparisons[0][2], condition_values)
+        and guard_comparisons[0][1](ordinary_value)
+        and not guard_comparisons[0][1](exception_value)
+    ):
+        return False
+    guard_constant = guard_comparisons[0][2]
+    limit_constants = [
+        constant
+        for operand in expression.values
+        if operand is not guard
+        for node in ast.walk(operand)
+        if isinstance(node, ast.Compare)
+        for name in {
+            side.id
+            for side in (node.left, *node.comparators)
+            if isinstance(side, ast.Name)
+        }
+        - {selector_name}
+        for _node, _predicate, constant in _selector_constant_comparisons(
+            node, name, formula_environment=formula_environment
+        )
+        if _node is node and _value_is_stated(constant, effect_values)
+    ]
+    if not limit_constants:
+        return False
+    if _value_is_stated(guard_constant, effect_values) or any(
+        _value_is_stated(constant, condition_values) for constant in limit_constants
+    ):
+        return _source_exception_selector_is_relevant(condition, selector_name)
+    return True
 
 
 def _selector_targets_numeric_condition(
@@ -50390,6 +50742,8 @@ def _composed_numeric_dependency_witnesses(
                     dependency_witness.relational_transitions,
                     witness.case_pair_identity,
                     maximum_transitions=dependency_witness.maximum_transitions,
+                    relaxed_pair=witness.relaxed_pair
+                    or dependency_witness.relaxed_pair,
                 )
             )
     return composed
@@ -50445,11 +50799,8 @@ def _numeric_selector_pair_witnesses(
         selector_names = _rule_numeric_selector_names(rule)
         for left_index, left_case in enumerate(asserted_by_rule.get(rule_name, ())):
             for right_case in asserted_by_rule[rule_name][left_index + 1 :]:
-                if (
-                    _normalized_case_period(left_case)
-                    != _normalized_case_period(right_case)
-                    or not _cases_differ_by_one_input(left_case, right_case)
-                    or not _cases_have_same_output_keys(left_case, right_case)
+                if _normalized_case_period(left_case) != _normalized_case_period(
+                    right_case
                 ):
                     continue
                 left_inputs = left_case.get("input")
@@ -50459,14 +50810,32 @@ def _numeric_selector_pair_witnesses(
                     dict,
                 ):
                     continue
-                changed_key = next(
-                    key
-                    for key in left_inputs
-                    if not _formula_runtime_values_equal(
-                        left_inputs[key],
-                        right_inputs[key],
+                relaxed_pair = False
+                if _cases_differ_by_one_input(
+                    left_case, right_case
+                ) and _cases_have_same_output_keys(left_case, right_case):
+                    changed_key = next(
+                        key
+                        for key in left_inputs
+                        if not _formula_runtime_values_equal(
+                            left_inputs[key],
+                            right_inputs[key],
+                        )
                     )
-                )
+                elif not allow_judgment_bridges and (
+                    structural_key := _structural_case_pair_toggle_key(
+                        left_case,
+                        right_case,
+                        rule_name=rule_name,
+                        principal_rules=principal_rules,
+                    )
+                ):
+                    # Only the clause-owned comparison route can bind this
+                    # pair (`_clause_comparison_witness`).
+                    changed_key = structural_key
+                    relaxed_pair = True
+                else:
+                    continue
                 left_value = left_inputs[changed_key]
                 right_value = right_inputs[changed_key]
                 if (
@@ -50738,6 +51107,7 @@ def _numeric_selector_pair_witnesses(
                                 relational_transitions,
                                 _case_pair_identity(left_case, right_case),
                                 maximum_transitions=maximum_transitions,
+                                relaxed_pair=relaxed_pair,
                             )
                         )
     return witnesses
@@ -51329,6 +51699,114 @@ def _cases_have_same_output_keys(
         and isinstance(right_outputs, dict)
         and set(left_outputs) == set(right_outputs)
     )
+
+
+def _rule_transitive_read_names(
+    rule_name: str,
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> set[str]:
+    """Every identifier a local rule reads, through local derived rules."""
+
+    read: set[str] = set()
+    pending = [rule_name]
+    visited: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        rule = principal_rules.get(name)
+        if rule is None:
+            continue
+        for identifier in _FORMULA_IDENTIFIER.findall(_rule_formula_text(rule)):
+            read.add(identifier)
+            if identifier in principal_rules and identifier not in visited:
+                pending.append(identifier)
+    return read
+
+
+def _input_key_module(key: object) -> str:
+    return str(key).rsplit("#", 1)[0] if "#" in str(key) else ""
+
+
+def _structural_case_pair_toggle_key(
+    left_case: dict[str, Any],
+    right_case: dict[str, Any],
+    *,
+    rule_name: str,
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> str | None:
+    """Return the one toggled input of a pair proven by the module's reads.
+
+    A pair asserts the target output in both cases and changes the value of
+    exactly one stated input that the target rule reads (directly or through
+    local derived rules). Two relaxations of the shape rule are allowed, each
+    proven by the module's dependency structure:
+
+    - an input stated in only one of the two cases is allowed when it belongs
+      to the toggled input's module and neither the target rule nor any other
+      output asserted by both cases reads it;
+    - an output asserted by only one case is ignored, and an output asserted by
+      both cases must keep its value unless its local rule reads the toggled
+      input. An output of an unknown (imported) rule must keep its value.
+
+    Any other shape returns ``None``.
+    """
+
+    left_inputs = left_case.get("input")
+    right_inputs = right_case.get("input")
+    left_outputs = left_case.get("output")
+    right_outputs = right_case.get("output")
+    if not all(
+        isinstance(value, dict)
+        for value in (left_inputs, right_inputs, left_outputs, right_outputs)
+    ):
+        return None
+    changed = [
+        key
+        for key in left_inputs.keys() & right_inputs.keys()
+        if not _formula_runtime_values_equal(left_inputs[key], right_inputs[key])
+    ]
+    if len(changed) != 1:
+        return None
+    toggled_key = changed[0]
+    target_reads = _rule_transitive_read_names(rule_name, principal_rules)
+    toggled_names = _input_key_names(toggled_key)
+    if not toggled_names & target_reads:
+        return None
+    left_by_name = {str(key).rsplit("#", 1)[-1]: key for key in left_outputs}
+    right_by_name = {str(key).rsplit("#", 1)[-1]: key for key in right_outputs}
+    if rule_name not in left_by_name or rule_name not in right_by_name:
+        return None
+    shared_names = (left_by_name.keys() & right_by_name.keys()) - {rule_name}
+    shared_reads: set[str] = set()
+    for name in shared_names:
+        left_value = left_outputs[left_by_name[name]]
+        right_value = right_outputs[right_by_name[name]]
+        if name not in principal_rules:
+            if not _same_formula_value(left_value, right_value):
+                return None
+            # An imported output's reads are unknown: no one-sided input.
+            shared_reads.add("*")
+            continue
+        reads = _rule_transitive_read_names(name, principal_rules)
+        shared_reads.update(reads)
+        if not _same_formula_value(left_value, right_value) and not (
+            toggled_names & reads
+        ):
+            return None
+    one_sided = left_inputs.keys() ^ right_inputs.keys()
+    toggled_module = _input_key_module(toggled_key)
+    for key in one_sided:
+        names = _input_key_names(key)
+        if (
+            "*" in shared_reads
+            or _input_key_module(key) != toggled_module
+            or names & target_reads
+            or names & shared_reads
+        ):
+            return None
+    return str(toggled_key)
 
 
 def _exception_effect_is_zero(value: Any) -> bool:
