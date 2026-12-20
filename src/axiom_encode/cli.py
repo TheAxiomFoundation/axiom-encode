@@ -724,7 +724,7 @@ from .validation_waiver_result_store import (
     site_packages_sha256,
     trust_roots_sha256,
     write_result_store,
-    writer_identity_issue,
+    writer_run_issue,
 )
 from .validation_waiver_scope import (
     WaiverAuditScope,
@@ -6667,7 +6667,7 @@ def _write_validation_waiver_result_store(
     if report.get("scope") != "full" or not report.get("success"):
         skip("the audit was not a green full audit")
         return
-    identity = writer_identity_issue(os.environ)
+    identity = writer_run_issue(os.environ)
     if identity is not None:
         skip(identity)
         return

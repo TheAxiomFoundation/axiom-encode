@@ -452,7 +452,11 @@ checked at use and never stored.
    the audit's parent process read for every waiver (its shared segment),
    and of the inputs that the scope model reads for every waiver: the
    ledger, `.axiom/toolchain.toml` and the Git identity files, also when no
-   trace saw them;
+   trace saw them. Validation reads the origin and worktree through Git,
+   and a global, system or included configuration can change both, so
+   those are keyed too: the global files under fixed slot names, the
+   system files and include targets outside the checkout by their sorted
+   digests only. An opened directory is keyed by its state;
 3. the state of each path that W's validation tested for existence, and the
    entries of each directory that it listed, the sibling, child and section
    scans included;
@@ -475,9 +479,12 @@ A missing input makes the key unavailable, and the waiver is audited live.
 `actions/checkout` writes Git metadata differently for a push on main and a
 merge group of the same tree. The key holds `.git/HEAD` as one token when it
 names a branch or a commit, and `.git/config` without `extraheader` lines and
-`[branch "..."]` sections. Validation reads these files, but no waiver
-outcome depends on the branch name, the commit id or the credential. A
-configuration with an `includeIf "onbranch:..."` keeps `.git/HEAD` raw.
+`[branch "..."]` sections, and every Git configuration file without
+`extraheader` lines, with each include `path` as one token (`actions/checkout`
+can keep its credentials in an included file of a random name). Validation
+reads these files, but no waiver outcome depends on the branch name, the
+commit id or the credential. A configuration with an `includeIf
+"onbranch:..."` keeps `.git/HEAD` raw.
 
 The key reuses the selector's read-set model of the same checkout, so the
 selection and the key see one closure.

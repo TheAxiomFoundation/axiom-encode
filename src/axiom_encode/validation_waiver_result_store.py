@@ -193,6 +193,32 @@ _HEAD_RE = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64}|ref: refs/heads/[^\0\n]+)\
 _EXTRAHEADER_RE = re.compile(rb"^[ \t]*extraheader[ \t]*=", re.IGNORECASE)
 _SECTION_RE = re.compile(rb"^[ \t]*\[")
 _BRANCH_SECTION_RE = re.compile(rb'^[ \t]*\[branch[ \t]+"[^"\n]*"\][ \t]*$')
+_INCLUDE_SECTION_RE = re.compile(rb"^[ \t]*\[include(?:if)?\b", re.IGNORECASE)
+_PATH_RE = re.compile(rb"^[ \t]*path[ \t]*=", re.IGNORECASE)
+_GIT_CONFIG_LABELS = {".git/config", ".git/config.worktree"}
+
+
+def _git_config_bytes(raw: bytes) -> bytes:
+    """A Git configuration file without what differs between checkouts.
+
+    Drops ``extraheader`` credential lines and ``[branch "..."]`` sections,
+    and holds each include ``path`` as one token: ``actions/checkout`` can
+    keep its credentials in a separate file of a random name, included from
+    ``.git/config``. The included files' own bytes are in the key.
+    """
+
+    kept: list[bytes] = []
+    in_branch = in_include = False
+    for line in raw.splitlines(keepends=True):
+        if _SECTION_RE.match(line):
+            in_branch = bool(_BRANCH_SECTION_RE.match(line.rstrip(b"\r\n")))
+            in_include = bool(_INCLUDE_SECTION_RE.match(line))
+        if in_branch or _EXTRAHEADER_RE.match(line):
+            continue
+        if in_include and _PATH_RE.match(line):
+            line = b"\tpath = <include>\n"
+        kept.append(line)
+    return b"".join(kept)
 
 
 def _git_metadata_bytes(relative: str, raw: bytes, *, keep_head: bool = False) -> bytes:
@@ -214,23 +240,17 @@ def _git_metadata_bytes(relative: str, raw: bytes, *, keep_head: bool = False) -
 
     if relative == ".git/HEAD":
         return b"HEAD\n" if not keep_head and _HEAD_RE.fullmatch(raw) else raw
-    if relative == ".git/config":
-        kept: list[bytes] = []
-        in_branch = False
-        for line in raw.splitlines(keepends=True):
-            if _SECTION_RE.match(line):
-                in_branch = bool(_BRANCH_SECTION_RE.match(line.rstrip(b"\r\n")))
-            if in_branch or _EXTRAHEADER_RE.match(line):
-                continue
-            kept.append(line)
-        return b"".join(kept)
+    if relative in _GIT_CONFIG_LABELS:
+        return _git_config_bytes(raw)
     return raw
 
 
 def _file_digest(path: Path, relative: str = "") -> str:
     state = _path_state(path)
-    if state == "absent":
-        return "absent"
+    if state in {"absent", "directory"}:
+        # Opening a directory reads no bytes; its entries are keyed only
+        # where validation lists it.
+        return state
     if state != "file":
         raise ResultKeyUnavailable(f"opened path is not a regular file: {path}")
     keep_head = False
@@ -324,34 +344,69 @@ def _place_label(root: Path, dependency_roots: Sequence[Path], path: Path) -> st
     raise ResultKeyUnavailable("an import closure file is outside every known root")
 
 
-def _shared_dependency_material(root: Path, paths: Sequence[Path]) -> dict[str, str]:
+def _global_git_configs() -> dict[str, str]:
+    """The global Git configuration files, by fixed slot label.
+
+    The same candidates as the scope's Git identity inputs.
+    """
+
+    home = Path(os.environ.get("HOME", str(Path.home()))).expanduser()
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME", str(home / ".config"))).expanduser()
+    return {
+        os.path.abspath(home / ".gitconfig"): "global:.gitconfig",
+        os.path.abspath(xdg / "git" / "config"): "global:git/config",
+    }
+
+
+def _shared_dependency_material(root: Path, paths: Sequence[Path]) -> dict[str, Any]:
     """The state of the inputs every waiver's validation reads.
 
     These are the ledger, ``.axiom/toolchain.toml`` and the Git identity
-    files, read by the scope's static model whether or not the trace saw
-    them. A Git marker of a parent directory is named by its depth above the
-    checkout, never by local path.
+    inputs, read by the scope's static model whether or not the trace saw
+    them. Validation reads the checkout's origin and worktree through Git,
+    and a global, system or included configuration can change both (for
+    example ``url.<base>.insteadOf``), so their bytes are keyed too. No
+    label is a local path: a file in the checkout is named by its path
+    there, a Git marker of a parent directory by its depth, a global
+    configuration by its slot, and the other files outside the checkout
+    (system configurations, include targets) only by the sorted list of
+    their digests, so a random include file name keys the same.
     """
 
-    material: dict[str, str] = {}
+    root = Path(os.path.abspath(root))
+    global_configs = _global_git_configs()
+    material: dict[str, Any] = {}
+    outside: list[str] = []
     for path in sorted({Path(os.path.abspath(value)) for value in paths}):
+        state = _path_state(path)
+        if state == "other":
+            raise ResultKeyUnavailable("a shared validation input is not plain")
         try:
             label = path.relative_to(root).as_posix()
         except ValueError:
-            depth = len(root.parts) - len(path.parent.parts)
-            if (
-                path.name != ".git"
-                or depth < 1
-                or root.parents[depth - 1] != path.parent
-            ):
-                raise ResultKeyUnavailable(
-                    "a shared validation input is outside the checkout"
-                ) from None
-            label = "../" * depth + ".git"
-        state = _path_state(path)
-        if state == "other":
-            raise ResultKeyUnavailable(f"shared validation input is not plain: {label}")
-        material[label] = _file_digest(path, label) if state == "file" else state
+            label = None
+        if label is not None:
+            material[label] = _file_digest(path, label)
+            continue
+        depth = len(root.parts) - len(path.parent.parts)
+        if (
+            path.name == ".git"
+            and 1 <= depth
+            and root.parents[depth - 1] == path.parent
+        ):
+            material["../" * depth + ".git"] = state
+            continue
+        digest = (
+            hashlib.sha256(_git_config_bytes(path.read_bytes())).hexdigest()
+            if state == "file"
+            else state
+        )
+        slot = global_configs.get(str(path))
+        if slot is not None:
+            material[slot] = digest
+        else:
+            outside.append(digest)
+    material["outside"] = sorted(outside)
     return material
 
 
@@ -542,6 +597,21 @@ def writer_identity_issue(environ: Mapping[str, str]) -> str | None:
     return None
 
 
+def writer_run_issue(environ: Mapping[str, str]) -> str | None:
+    """Why this run may not write the store: identity, run id, head, repository."""
+
+    issue = writer_identity_issue(environ)
+    if issue is None and not _RUN_ID_RE.fullmatch(str(environ.get("GITHUB_RUN_ID"))):
+        issue = "GITHUB_RUN_ID is not a run id"
+    if issue is None and not _COMMIT_RE.fullmatch(str(environ.get("GITHUB_SHA"))):
+        issue = "GITHUB_SHA is not a commit"
+    if issue is None and not _REPOSITORY_RE.fullmatch(
+        str(environ.get("GITHUB_REPOSITORY"))
+    ):
+        issue = "GITHUB_REPOSITORY is not a repository"
+    return issue
+
+
 def _record_name(path: str) -> str:
     return hashlib.sha256(path.encode("utf-8")).hexdigest() + ".json"
 
@@ -565,15 +635,7 @@ def write_result_store(
     that run through the API and passes the same two values.
     """
 
-    issue = writer_identity_issue(environ)
-    if issue is None and not _RUN_ID_RE.fullmatch(str(environ.get("GITHUB_RUN_ID"))):
-        issue = "GITHUB_RUN_ID is not a run id"
-    if issue is None and not _COMMIT_RE.fullmatch(str(environ.get("GITHUB_SHA"))):
-        issue = "GITHUB_SHA is not a commit"
-    if issue is None and not _REPOSITORY_RE.fullmatch(
-        str(environ.get("GITHUB_REPOSITORY"))
-    ):
-        issue = "GITHUB_REPOSITORY is not a repository"
+    issue = writer_run_issue(environ)
     if issue is not None:
         raise ValueError(f"result store writer is not permitted: {issue}")
     directory = Path(directory)

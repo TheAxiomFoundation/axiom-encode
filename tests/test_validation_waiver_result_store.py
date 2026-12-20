@@ -352,8 +352,9 @@ def test_the_shared_dependencies_name_no_local_path(root: Path):
     assert material[".axiom/toolchain.toml"] != "absent"
     assert all(str(root.parent) not in label for label in material)
     assert "../.git" in material
-    with pytest.raises(store.ResultKeyUnavailable, match="outside the checkout"):
-        store._shared_dependency_material(root, [root.parent / "elsewhere"])
+    # Another file outside the checkout is keyed by its digest alone.
+    other = store._shared_dependency_material(root, [root.parent / "elsewhere"])
+    assert other == {"outside": ["absent"]}
 
 
 def test_the_selectors_read_sets_are_reused(root: Path, monkeypatch):
@@ -390,6 +391,63 @@ def test_the_selectors_read_sets_are_reused(root: Path, monkeypatch):
         read_sets=scope._ReadSets(other, ()),
     )
     assert len(calls) == 2
+    # Read sets of other dependency roots are not reused.
+    dependency = (root.parent / "deps" / "rulespec-us").resolve()
+    _write(dependency, "us/statutes/1.yaml", _rules(("federal_rate", "0.1")))
+    result_keys(
+        root,
+        waivers={WAIVED: ("active", entry_material(_entry()), TRACE)},
+        context=_context(),
+        shared_trace=SHARED,
+        read_sets=scope._ReadSets(root, (dependency,)),
+    )
+    assert len(calls) == 4
+
+
+# The scans whose listings the key holds, and those it leaves to other parts.
+@pytest.mark.parametrize(
+    ("scan", "keyed"),
+    [
+        ("sibling", True),
+        ("child", True),
+        ("section", True),
+        # Admission rejects any symlink: no waiver outcome depends on entries.
+        ("admission", False),
+        # The index's own listings are keyed by the index lookups.
+        ("index", False),
+    ],
+)
+def test_a_scan_listing_is_keyed_only_for_its_scan(root: Path, scan, keyed):
+    _write(root, "us/statutes/26/1.yaml", _rules(("far_rate", "0.1")))
+    trace = dict(TRACE, listed_modeled={scan: ["us/statutes/26"]})
+    before = _key(root, trace=trace)
+    (root / "us" / "statutes" / "26" / "notes.txt").write_text("x\n")
+
+    after = _key(root, trace=trace)
+
+    assert before[0] == after[0] == "key"
+    assert (before != after) is keyed
+
+
+# A directory that validation opened (no bytes) is keyed by its state.
+def test_an_opened_directory_is_keyed_by_its_state(root: Path):
+    trace = dict(TRACE, opened=[*TRACE["opened"], ".axiom"])
+    status, _value = _key(root, trace=trace)
+
+    assert status == "key"
+    assert store._file_digest(root / ".axiom", ".axiom") == "directory"
+
+
+def test_only_an_ancestor_git_marker_is_named_by_depth(root: Path, tmp_path):
+    ancestor = root.parent / ".git"
+    stranger = tmp_path / "elsewhere" / ".git"
+    stranger.mkdir(parents=True)
+
+    material = store._shared_dependency_material(root, [ancestor, stranger])
+
+    assert material["../.git"] == "absent"
+    assert material["outside"] == ["directory"]
+    assert not any("elsewhere" in label for label in material)
 
 
 def test_onbranch_configuration_keeps_the_raw_head(tmp_path):
@@ -1051,6 +1109,20 @@ def test_a_shared_unhooked_existence_test_writes_no_store(
     assert not directory.exists()
 
 
+# A run without its repository skips the write after a green audit.
+def test_a_run_without_its_repository_writes_no_store(
+    keyed_repo, capsys, tmp_path, monkeypatch
+):
+    environ = {k: v for k, v in PERMITTED.items() if k != "GITHUB_REPOSITORY"}
+
+    directory, code, _report, _executed = _write_store(
+        keyed_repo, capsys, tmp_path, monkeypatch, environ=environ
+    )
+
+    assert code == 0
+    assert not directory.exists()
+
+
 def test_the_writer_refuses_a_claimed_commit_that_is_not_the_running_code(
     keyed_repo, capsys, tmp_path, monkeypatch
 ):
@@ -1130,3 +1202,120 @@ def test_a_claimed_commit_that_is_not_running_leaves_no_key(
     assert context.verifier_commit is None
     monkeypatch.setattr(cli, "running_verifier_commit", lambda: COMMIT_A)
     assert cli._result_key_context(args, root).verifier_commit == COMMIT_A
+
+
+# A real Git checkout: the Git identity inputs include the global and system
+# configurations, outside the checkout.
+
+
+def _git(root: Path, *arguments: str) -> None:
+    import subprocess
+
+    subprocess.run(
+        ["git", "-C", str(root), *arguments], check=True, capture_output=True
+    )
+
+
+_ORIGIN = "https://github.com/TheAxiomFoundation/rulespec-us"
+
+
+def _actions_checkout(
+    root: Path, home: Path, temp: Path, *, branch: str, token: str, run: str
+) -> None:
+    """The Git files that actions/checkout leaves for one run of one tree."""
+
+    head = f"ref: refs/heads/{branch}\n" if branch else "e" * 40 + "\n"
+    (root / ".git" / "HEAD").write_text(head)
+    credentials = temp / f"git-credentials-{run}.config"
+    credentials.write_text(
+        f'[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic {token}\n'
+    )
+    for stale in temp.glob("git-credentials-*.config"):
+        if stale != credentials:
+            stale.unlink()
+    config = (
+        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n"
+        "\tbare = false\n\tlogallrefupdates = true\n"
+        f'[remote "origin"]\n\turl = {_ORIGIN}\n'
+        "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        f'[includeIf "gitdir:{root}/.git"]\n\tpath = {credentials}\n'
+        f'[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic {token}\n'
+    )
+    if branch:
+        config += (
+            f'[branch "{branch}"]\n\tremote = origin\n\tmerge = refs/heads/{branch}\n'
+        )
+    (root / ".git" / "config").write_text(config)
+    (home / ".gitconfig").write_text(
+        f"[safe]\n\tdirectory = {root}\n"
+        f'[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic {token}\n'
+    )
+
+
+@pytest.fixture
+def git_root(root: Path, tmp_path: Path, monkeypatch) -> tuple[Path, Path, Path]:
+    home = tmp_path / "home"
+    home.mkdir()
+    temp = tmp_path / "runner-temp"
+    temp.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_SYSTEM", raising=False)
+    _git(root, "init", "-q")
+    return root, home, temp
+
+
+def test_a_real_git_checkout_has_a_key(git_root):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+
+    status, value = _key(root)
+
+    assert status == "key", value
+    from axiom_encode.validation_waiver_scope import _ReadSets
+
+    paths = sorted(_ReadSets(root, ()).shared_dependencies())
+    material = store._shared_dependency_material(root, paths)
+    assert material["global:.gitconfig"] != "absent"
+    assert ".git/config" in material and ".git/HEAD" in material
+    assert len(material["outside"]) >= 1  # the included credentials file
+    assert all(str(root.parent) not in label for label in material)
+
+
+def test_push_and_merge_group_checkouts_of_one_tree_have_the_same_key(git_root):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    push = _key(root)
+    queue = "gh-readonly-queue/main/pr-12-" + "e" * 40
+    _actions_checkout(root, home, temp, branch=queue, token="two", run="2")
+    merge_group = _key(root)
+    _actions_checkout(root, home, temp, branch="", token="three", run="3")
+    detached = _key(root)
+
+    assert push[0] == "key"
+    assert push == merge_group == detached
+
+
+# Known-bad: a global configuration can rewrite the origin.
+def test_a_changed_global_git_config_changes_the_key(git_root):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    before = _key(root)
+    with (home / ".gitconfig").open("a") as config:
+        config.write(
+            '[url "https://example.invalid/"]\n\tinsteadOf = https://github.com/\n'
+        )
+
+    assert before != _key(root)
+
+
+# Known-bad: an included configuration file outside the checkout.
+def test_a_changed_included_git_config_changes_the_key(git_root):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    before = _key(root)
+    with next(temp.glob("git-credentials-*.config")).open("a") as config:
+        config.write("[core]\n\tworktree = /elsewhere\n")
+
+    assert before != _key(root)
