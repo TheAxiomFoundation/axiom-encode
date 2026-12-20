@@ -1,3 +1,106 @@
+## 0.2.2477
+
+- Tell the encoder a CFR unit's own section is never a deferral dependency (prompt, CFR units only) (#2712)
+
+## 0.2.2476
+
+- Replacement lane slice 4: review context and binding schema of a reviewed replacement (inactive) (#2700)
+
+## 0.2.2475
+
+- Re-stamp each checkout once per ProgramSpec ownership discovery and memoize its parse facts (#2699)
+- Activation readiness tests and activation document for the replacement lane (no switch change) (#2702)
+
+## 0.2.2474
+
+- Fail programs assemble --check on ambiguous slot producers (#2703)
+
+## 0.2.2473
+
+- Add the EncodeBench reference set: frozen units, eval-only runner, ledger row per runtime (#2687)
+
+## 0.2.2472
+
+- Add programs slots: federal slots as an encoder input and a validator rule (#2674)
+
+## 0.2.2471
+
+- Let a waived importer consume its exact owner-approved pending record (#2694)
+
+## 0.2.2470
+
+- Bridge an asserted judgment as a boolean in the dependency environment (#2388)
+- Name the CPython build behind each startup-marker finding (#2381)
+
+## 0.2.2469
+
+- Ask for a Count input, not a fact predicate, for a positive count threshold (#2669)
+
+## 0.2.2468
+
+- Add programs assemble --check: the fail-closed regeneration check (#2686)
+- Program checklist: read-only scorecard with reachable vs provision-backed rules (stacked on #2667) (#2668)
+- Read the preflight and review-record admission with the job token; the rest stays anonymous (#2675)
+- Read a two-step method, a labeled income table caption and a trailing rounding direction structurally (#2676)
+
+## 0.2.2467
+
+- Witness count_where count boundaries from member-set cases (#2671)
+
+## 0.2.2466
+
+- Add read-only programs assemble: program file from a slot map, with an unread-module report (#2672)
+
+## 0.2.2465
+
+- Accept a stale proof pin that the cascade only re-keyed in the migration finding gate (#2679)
+- Name each failed run-binding field; the preflight re-reads a stale run object (bounded) (#2670)
+
+## 0.2.2464
+
+- Mint per-step App tokens for signing, switched by AXIOM_SIGNING_APP_CLIENT_ID (#2666)
+- Delivery measurement: dimensions, landed events, projection with no-date rules, backtest (read-only) (#2667)
+- Let a verifier restate activate an exact owner-approved pending record (#2662)
+
+## 0.2.2463
+
+- Report verifier drift on stored RuleSpec for each encoder PR (report only) (#2664)
+- Release the whole running header line of the Virginia SNAP manual from numeric recall (#2640)
+- Let the trusted git wrapper run the attestation carry's reads, and fail when the carry cannot inspect an enabled switch (#2660)
+- Read the verifier mode in shapes the trusted git wrapper accepts, and fail closed (#2659)
+
+## 0.2.2462
+
+- Check a number of a migrated plural module against the unit its own rule cites (#2635)
+
+## 0.2.2461
+
+- Carry the waiver ledger transition inside a metadata-only migration (#2601)
+- Read the queue dispatcher run with the workflow token (#2653)
+
+## 0.2.2460
+
+- Release the notes of a fully parsed New Jersey History block from numeric recall (#2639)
+- Prove a version bump pull request from its commits and run its full suite only in the merge queue (#2654)
+- Admit a declared difference of a split rename pair (inactive) (#2613)
+- Measure five growth tests as work, not wall-clock seconds (#2643)
+- Release the labels of numbered lists flattened into running text from numeric recall (#2638)
+- Stop flagging Senate bill names as Supabase keys in local run sync (#2651)
+- Prepare signed encoding workflows for the planned signing key change (#2648)
+- Build the frozen list of manifests signed before a signing key change (#2646)
+
+## 0.2.2459
+
+- Cache formula tokens and keep stack exhaustion out of the branch cache (#2633)
+- Admit a metadata-only migration of a module without a generator owner (#2600)
+- Support publishable and secret Supabase keys alongside legacy JWTs (#2637)
+- Report direct reads across entities in a compiled program (rulespec-us#2335) (#2625)
+- Time the year-label scaling test with the collector off, best of five (#2634)
+
+## 0.2.2458
+
+- Read a prohibition's condition from its own clause (#2584)
+
 ## 0.2.2457
 
 - Read a year label with its own initialism as a period label (#2610)

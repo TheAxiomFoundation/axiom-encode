@@ -4,6 +4,7 @@ import base64
 import copy
 import hashlib
 import inspect
+import json
 from dataclasses import replace
 
 import pytest
@@ -2536,3 +2537,543 @@ def test_the_budget_of_a_read_on_another_thread_is_not_logged(api, monkeypatch, 
     verify_reviewed_pr(SELECTOR, fetch=fetch)
     assert len(world.requests) == 13
     assert _budget_lines(capsys.readouterr().err) == []
+
+
+# --- Which reads send a credential (docs/reviewed-pr-promotion.md) ----------
+#
+# Only the preflight and the review-record reader may pass the job's read-only
+# token; the root provisioner, the revalidations and the publication recheck
+# read through the default reader and send no ``Authorization`` header, also
+# when the step variable is set in the process environment.
+
+TOKEN = "ghs_" + "T" * 36
+
+
+class _HeaderWorld:
+    """The real ``github_json`` over a fake connection that keeps each header.
+
+    ``token_headers`` are the headers of every answer to a read with the
+    token; ``anonymous`` holds, in order, the headers (or the error) of each
+    anonymous read of the run object; other anonymous reads have none.
+    """
+
+    def __init__(self, api, monkeypatch, *, token_headers=None, anonymous=()):
+        self.api = api
+        self.requests: list[tuple[str, str | None]] = []
+        self.token_headers = token_headers
+        self.anonymous = list(anonymous)
+        self.sleeps: list[float] = []
+        monkeypatch.setattr(admission_module.time, "sleep", self.sleeps.append)
+        monkeypatch.setattr(admission_module, "_jitter_seconds", lambda: 0.0)
+        monkeypatch.setattr(
+            admission_module.urllib.request, "build_opener", lambda *handlers: self
+        )
+        monkeypatch.setattr(admission_module._reset_waits, "started", 0)
+        monkeypatch.setattr(admission_module._reset_waits, "thread", None)
+        monkeypatch.setattr(admission_module._reset_waits, "waited", 0.0)
+        monkeypatch.setattr(admission_module._reset_waits, "run_rereads", 0)
+
+    def open(self, request, timeout):
+        path = request.full_url.removeprefix("https://api.github.com")
+        authorization = request.get_header("Authorization")
+        self.requests.append((path, authorization))
+        payload = json.dumps(self.api[path]).encode()
+        answer_headers = self.token_headers if authorization else None
+        if authorization is None and path == RUN and self.anonymous:
+            answer_headers = self.anonymous.pop(0)
+            if isinstance(answer_headers, BaseException):
+                raise answer_headers
+
+        class Answer:
+            status = 200
+            headers = answer_headers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, limit):
+                return payload[:limit]
+
+        return Answer()
+
+    def headers(self):
+        return {header for _path, header in self.requests}
+
+
+def test_the_default_reader_sends_no_credential_even_with_the_variable_set(
+    api, monkeypatch
+):
+    monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", TOKEN)
+    world = _HeaderWorld(api, monkeypatch)
+    admission = verify_reviewed_pr(SELECTOR)
+    assert len(world.requests) == 13 and world.headers() == {None}
+    revalidate_admission(admission)
+    assert len(world.requests) == 17 and world.headers() == {None}
+
+
+def test_the_root_provisioner_sends_no_credential(api, monkeypatch, tmp_path):
+    """The provisioner loads the exported module by path and reads with its
+    default reader: no header, whatever the environment holds."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(
+        "_token_test_provisioner", root / "scripts/provision_verification_supervisor.py"
+    )
+    provisioner = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, provisioner)
+    spec.loader.exec_module(provisioner)
+    monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", TOKEN)
+    world = _HeaderWorld(api, monkeypatch)
+    selector = tmp_path / "selector.json"
+    selector.write_text(json.dumps(SELECTOR.__dict__))
+    result = provisioner._verify_reviewed_pr_selector(
+        root / "src/axiom_encode", selector, "e" * 40
+    )
+    assert result["workflow_commit"] == "e" * 40
+    assert len(world.requests) == 13 and world.headers() == {None}
+
+
+def test_the_preflight_token_goes_on_every_admission_read(api, monkeypatch):
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(SELECTOR, read_token=TOKEN)
+    assert len(world.requests) == 13
+    assert world.headers() == {f"Bearer {TOKEN}"}
+
+
+def test_the_preflight_reserve_reads_the_anonymous_budget_once(api, monkeypatch):
+    """With a token the reserve is decided by one more read, anonymous, of
+    the run object, after the admission passed."""
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(
+        SELECTOR, read_token=TOKEN, may_wait_for_reset=True, reserve_reads=25
+    )
+    assert len(world.requests) == 14
+    assert {header for _path, header in world.requests[:13]} == {f"Bearer {TOKEN}"}
+    assert world.requests[13] == (RUN, None)
+
+
+def test_a_refused_admission_takes_no_budget_read(api, monkeypatch):
+    api[RUN]["head_branch"] = "feature"
+    world = _HeaderWorld(api, monkeypatch)
+    with pytest.raises(AdmissionError, match="live central main signing run"):
+        verify_reviewed_pr(
+            SELECTOR, read_token=TOKEN, may_wait_for_reset=True, reserve_reads=25
+        )
+    assert world.requests == [(RUN, f"Bearer {TOKEN}")]
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_no_token_reads_exactly_as_before(api, monkeypatch, empty):
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(SELECTOR, may_wait_for_reset=True, reserve_reads=25)
+    before = list(world.requests)
+    world.requests.clear()
+    verify_reviewed_pr(
+        SELECTOR, read_token=empty, may_wait_for_reset=True, reserve_reads=25
+    )
+    assert world.requests == before and world.headers() == {None}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["short", "ghs_" + "T" * 30 + " x", "ghs_" + "T" * 30 + "\n", "T" * 256, 12345],
+    ids=["short", "space", "newline", "long", "not-text"],
+)
+def test_a_value_that_is_not_a_token_is_refused_without_repeating_it(
+    api, monkeypatch, bad
+):
+    world = _HeaderWorld(api, monkeypatch)
+    with pytest.raises(AdmissionError) as raised:
+        verify_reviewed_pr(SELECTOR, read_token=bad)
+    assert str(bad) not in str(raised.value) and world.requests == []
+    with pytest.raises(AdmissionError):
+        admission_module.github_json_single_read(RUN, token=bad)
+    assert world.requests == []
+
+
+def test_a_token_needs_the_default_reader(api):
+    with pytest.raises(AdmissionError, match="default GitHub reader"):
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__, read_token=TOKEN)
+
+
+def test_the_single_read_sends_the_token_only_when_given(api, monkeypatch):
+    world = _HeaderWorld(api, monkeypatch)
+    admission_module.github_json_single_read(PR)
+    admission_module.github_json_single_read(PR, token=TOKEN)
+    assert world.requests == [(PR, None), (PR, f"Bearer {TOKEN}")]
+
+
+def test_the_admission_module_never_reads_the_environment():
+    source = inspect.getsource(admission_module)
+    assert "os.environ" not in source and "getenv" not in source
+    assert "\nimport os" not in source
+
+
+def _budget(remaining, reset_in):
+    import time as real_time
+
+    return {
+        "X-RateLimit-Remaining": str(remaining),
+        "X-RateLimit-Reset": str(int(real_time.time()) + reset_in),
+    }
+
+
+def _waiting_preflight(api, monkeypatch, world_args):
+    monkeypatch.setattr(admission_module, "_decision_open", False)
+    monkeypatch.setattr(admission_module, "_may_wait_for_reset", False)
+    world = _HeaderWorld(api, monkeypatch, **world_args)
+    verify_reviewed_pr(
+        SELECTOR, read_token=TOKEN, may_wait_for_reset=True, reserve_reads=25
+    )
+    return world
+
+
+def _pass(count=1):
+    return ([f"Bearer {TOKEN}"] * 13 + [None]) * count
+
+
+def test_the_reserve_follows_the_anonymous_budget_not_the_token_budget(
+    api, monkeypatch
+):
+    """A full token budget with a low anonymous budget waits for the stated
+    reset once, then reads the whole admission again."""
+    world = _waiting_preflight(
+        api,
+        monkeypatch,
+        {
+            "token_headers": _budget(900, 600),
+            "anonymous": [_budget(5, 600), _budget(60, 4200)],
+        },
+    )
+    assert [header for _path, header in world.requests] == _pass(2)
+    assert len(world.sleeps) == 1 and 600 <= world.sleeps[0] <= 615
+
+
+def test_a_low_token_budget_with_a_full_anonymous_budget_does_not_wait(
+    api, monkeypatch
+):
+    world = _waiting_preflight(
+        api,
+        monkeypatch,
+        {"token_headers": _budget(5, 600), "anonymous": [_budget(900, 600)]},
+    )
+    assert [header for _path, header in world.requests] == _pass(1)
+    assert world.sleeps == []
+
+
+def test_a_used_up_anonymous_budget_on_the_budget_read_restarts_the_admission(
+    api, monkeypatch
+):
+    """The budget read meets the primary limit: the preflight waits for the
+    reset and reads all of the admission again, with the token."""
+    import email.message
+    import io
+    import urllib.error
+
+    headers = email.message.Message()
+    for name, value in _budget(0, 1200).items():
+        headers[name] = value
+    limit = urllib.error.HTTPError(
+        "https://api.github.com" + RUN,
+        403,
+        "rate limit exceeded",
+        headers,
+        io.BytesIO(b'{"message": "API rate limit exceeded"}'),
+    )
+    world = _waiting_preflight(
+        api,
+        monkeypatch,
+        {"token_headers": _budget(900, 600), "anonymous": [limit, _budget(60, 600)]},
+    )
+    assert [header for _path, header in world.requests] == _pass(2)
+    assert len(world.sleeps) == 1 and 1200 <= world.sleeps[0] <= 1215
+
+
+# --- The run binding names each failed field; the preflight re-reads a run
+# object that is not yet complete, within a bound (#run-binding). ---
+
+
+@pytest.fixture
+def preflight(monkeypatch):
+    """A process that has not re-read a run object; sleeps are recorded."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(admission_module._reset_waits, "run_rereads", 0)
+    monkeypatch.setattr(admission_module.time, "sleep", sleeps.append)
+    monkeypatch.setattr(admission_module, "_jitter_seconds", lambda: 0.0)
+    return sleeps
+
+
+def _run_reads(api, runs):
+    """A fetch whose n-th read of the run answers ``runs[n]`` (the last repeats)."""
+    log: list[str] = []
+
+    def fetch(path):
+        log.append(path)
+        if path == RUN:
+            index = min(log.count(RUN), len(runs)) - 1
+            return copy.deepcopy(runs[index])
+        return api[path]
+
+    return fetch, log
+
+
+def _with(run, **changes):
+    changed = copy.deepcopy(run)
+    for name, value in changes.items():
+        if value is _ABSENT:
+            changed.pop(name, None)
+        else:
+            changed[name] = value
+    return changed
+
+
+_ABSENT = object()
+
+
+def test_the_refusal_names_each_failed_field_with_expected_and_observed(api):
+    api[RUN]["head_branch"] = "feature"
+    api[RUN]["status"] = "completed"
+    api[RUN]["triggering_actor"]["login"] = "someone-else"
+    with pytest.raises(AdmissionError) as raised:
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    message = str(raised.value)
+    assert message.startswith(
+        "admission is not bound to the live central main signing run: "
+    )
+    assert "head_branch expected 'main', observed 'feature'" in message
+    assert "status expected 'in_progress', observed 'completed'" in message
+    assert (
+        "triggering_actor.login expected 'PavelMakarchuk', observed 'someone-else'"
+        in message
+    )
+    assert message.endswith("(run object read 1 time)")
+    for passing in ("id ", "event ", "path ", "head_sha "):
+        assert passing not in message.split(": ", 1)[1]
+
+
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"head_branch": "feature"}, "head_branch expected 'main'"),
+        ({"path": ".github/workflows/other.yml"}, "path expected"),
+        ({"event": "push"}, "event expected 'workflow_dispatch'"),
+        ({"id": 99999}, "id expected '12345', observed 99999"),
+        ({"status": "completed"}, "observed 'completed'"),
+        ({"status": "cancelled"}, "observed 'cancelled'"),
+        ({"status": []}, "status expected 'in_progress', observed []"),
+        ({"status": {}}, "status expected 'in_progress', observed {}"),
+        ({"status": "IN_PROGRESS"}, "observed 'IN_PROGRESS'"),
+        ({"head_sha": "E" * 40}, "head_sha expected 40 lowercase hex"),
+        ({"head_sha": int("1" * 40)}, "head_sha expected 40 lowercase hex"),
+        ({"triggering_actor": "PavelMakarchuk"}, "triggering_actor expected an object"),
+        ({"triggering_actor": []}, "triggering_actor expected an object"),
+        (
+            {"triggering_actor": {**PAVEL, "login": "someone-else", "type": "User"}},
+            "triggering_actor.login expected 'PavelMakarchuk'",
+        ),
+        # A stale-looking field next to a present mismatch refuses at once too.
+        ({"status": "queued", "head_branch": "feature"}, "head_branch expected"),
+        ({"triggering_actor": None, "event": "push"}, "event expected"),
+    ],
+    ids=str,
+)
+def test_a_present_mismatch_refuses_at_once_even_in_the_preflight(
+    api, preflight, changes, named
+):
+    fetch, log = _run_reads(api, [_with(api[RUN], **changes)])
+    with pytest.raises(AdmissionError, match="live central main signing run") as raised:
+        verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    assert named in str(raised.value)
+    assert log == [RUN] and preflight == []
+    assert admission_module._reset_waits.run_rereads == 0
+
+
+def test_a_stale_then_complete_run_object_passes_in_the_preflight(api, preflight):
+    good = api[RUN]
+    fetch, log = _run_reads(
+        api,
+        [
+            # A stale read with another head commit: nothing of it is kept.
+            _with(good, status="queued", head_sha="a" * 40),
+            _with(good, triggering_actor=None, head_sha=_ABSENT),
+            good,
+        ],
+    )
+    result = verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    assert result["record"]["base_sha"] == BASE
+    assert result["workflow_commit"] == good["head_sha"] == "e" * 40
+    assert preflight == [2.0, 4.0]
+    # Only the run object is read again, before any other read of the pass.
+    assert log[:3] == [RUN, RUN, RUN] and RUN not in log[3:]
+    assert admission_module._reset_waits.run_rereads == 2
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        {"status": "requested"},
+        {"status": "pending"},
+        {"status": "waiting"},
+        {"status": _ABSENT},
+        {"id": None},
+        {"event": _ABSENT},
+        {"path": None},
+        {"head_branch": None},
+        {"head_sha": None},
+        {"triggering_actor": _ABSENT},
+        {"triggering_actor": {"id": 110687043, "type": "User"}},
+    ],
+    ids=str,
+)
+def test_each_stale_kind_is_read_again_in_the_preflight(api, preflight, stale):
+    fetch, log = _run_reads(api, [_with(api[RUN], **stale), api[RUN]])
+    verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    assert log.count(RUN) == 2 and preflight == [2.0]
+
+
+def test_a_run_never_in_progress_refuses_after_the_bound(api, preflight):
+    fetch, log = _run_reads(api, [_with(api[RUN], status="queued")])
+    with pytest.raises(AdmissionError) as raised:
+        verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    message = str(raised.value)
+    assert "status expected 'in_progress', observed 'queued'" in message
+    assert "(run object read 4 times in this pass" in message
+    assert log == [RUN] * 4 and preflight == [2.0, 4.0, 8.0]
+
+
+def test_the_bound_is_per_process(api, preflight):
+    fetch, _log = _run_reads(api, [_with(api[RUN], status="queued")])
+    with pytest.raises(AdmissionError):
+        verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    fetch, log = _run_reads(api, [_with(api[RUN], status="queued"), api[RUN]])
+    with pytest.raises(
+        AdmissionError,
+        match=r"read 1 time in this pass; re-reads used in this process: 3 of 3\)",
+    ):
+        verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    assert log == [RUN] and preflight == [2.0, 4.0, 8.0]
+
+
+def test_only_the_preflight_reads_a_stale_run_object_again(api, preflight):
+    fetch, log = _run_reads(api, [_with(api[RUN], status="queued"), api[RUN]])
+    with pytest.raises(
+        AdmissionError, match=r"observed 'queued' \(run object read 1 time\)$"
+    ):
+        verify_reviewed_pr(SELECTOR, fetch=fetch)
+    assert log == [RUN] and preflight == []
+
+
+def test_the_rereads_stay_well_under_a_minute():
+    assert admission_module._RUN_REREAD_MAX_READS == 3
+    worst = sum(
+        admission_module._RETRY_BASE_BACKOFF_SECONDS * 2**n
+        + admission_module._RETRY_MAX_JITTER_SECONDS
+        for n in range(admission_module._RUN_REREAD_MAX_READS)
+    )
+    assert worst == 17.0
+
+
+def test_observed_values_are_log_safe_and_short(api):
+    api[RUN]["head_branch"] = "x\x1b[31m" + "y" * 200
+    with pytest.raises(AdmissionError) as raised:
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    message = str(raised.value)
+    assert "\x1b" not in message
+    observed = message.split("head_branch expected 'main', observed ", 1)[1]
+    assert len(observed.split(" (run object", 1)[0]) == 80
+
+
+def _limit_error(path):
+    """A primary-limit answer whose reset is far beyond every bound."""
+    import email.message
+    import io
+    import time as real_time
+    import urllib.error
+
+    headers = email.message.Message()
+    headers["X-RateLimit-Limit"] = "60"
+    headers["X-RateLimit-Remaining"] = "0"
+    headers["X-RateLimit-Reset"] = str(int(real_time.time()) + 27 * 60 + 4000)
+    return urllib.error.HTTPError(
+        "https://api.github.com" + path,
+        403,
+        "rate limit exceeded",
+        headers,
+        io.BytesIO(b'{"message": "API rate limit exceeded for 203.0.113.7."}'),
+    )
+
+
+@pytest.mark.parametrize("preflight_mode", [True, False], ids=["preflight", "other"])
+def test_a_rate_limit_answer_is_never_reported_as_not_bound(
+    api, preflight, monkeypatch, capsys, preflight_mode
+):
+    """A used-up anonymous budget on the run read fails as an HTTP 403, with
+    its rate-limit log line; it is never an admission refusal of the run."""
+    import urllib.error
+
+    opened = []
+
+    class Opener:
+        def open(self, request, timeout):
+            opened.append(request.full_url)
+            raise _limit_error(request.full_url.removeprefix("https://api.github.com"))
+
+    monkeypatch.setattr(
+        admission_module.urllib.request, "build_opener", lambda *a: Opener()
+    )
+    monkeypatch.setattr(admission_module._reset_waits, "started", 0)
+    monkeypatch.setattr(admission_module._reset_waits, "thread", None)
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        verify_reviewed_pr(SELECTOR, may_wait_for_reset=preflight_mode)
+    assert not isinstance(raised.value, AdmissionError)
+    assert raised.value.code == 403
+    assert opened == ["https://api.github.com" + RUN]
+    err = capsys.readouterr().err
+    assert "HTTP 403 for " + RUN in err and "x-ratelimit-remaining=0" in err
+    assert "not bound" not in err and preflight == []
+
+
+def test_a_reread_must_fit_the_process_short_sleep_bound(api, preflight, monkeypatch):
+    """Re-reads share the 900 seconds of short sleeps with the retries."""
+    monkeypatch.setattr(admission_module._reset_waits, "waited", 899.0)
+    fetch, log = _run_reads(api, [_with(api[RUN], status="queued"), api[RUN]])
+    with pytest.raises(AdmissionError, match="observed 'queued'"):
+        verify_reviewed_pr(SELECTOR, fetch=fetch, may_wait_for_reset=True)
+    assert log == [RUN] and preflight == []
+    # Started re-reads count high against the bound of the short retries too.
+    monkeypatch.setattr(admission_module._reset_waits, "waited", 0.0)
+    monkeypatch.setattr(admission_module._reset_waits, "run_rereads", 2)
+    assert admission_module._short_sleep_seconds() == 2.0 + 1.0 + 4.0 + 1.0
+
+
+def test_the_preflight_rereads_a_stale_run_object_with_its_token(
+    api, monkeypatch, preflight
+):
+    """A preflight that reads with the job's token re-reads a run object that
+    is not yet in progress with the same token; only its budget read is
+    anonymous."""
+    stale = copy.deepcopy(api[RUN])
+    stale["status"] = "queued"
+    answers = [stale]
+
+    class Api(dict):
+        def __getitem__(self, path):
+            if path == RUN and answers:
+                return answers.pop(0)
+            return dict.__getitem__(self, path)
+
+    world = _HeaderWorld(Api(api), monkeypatch)
+    monkeypatch.setattr(admission_module.time, "sleep", preflight.append)
+    verify_reviewed_pr(
+        SELECTOR, read_token=TOKEN, may_wait_for_reset=True, reserve_reads=25
+    )
+    assert preflight == [2.0]
+    assert world.requests[:2] == [(RUN, f"Bearer {TOKEN}")] * 2
+    assert len(world.requests) == 15 and world.requests[-1] == (RUN, None)
+    assert {header for _path, header in world.requests[:14]} == {f"Bearer {TOKEN}"}
