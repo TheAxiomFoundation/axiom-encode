@@ -1,0 +1,242 @@
+# EncodeBench AZ SNAP slots v0 — encoder A/B for the federal-slot prompt
+# section and the `Federal slot fill mismatch` validator rule.
+#
+# PROPOSAL, NOT RUN. Measures, gates nothing (all rates 0.0).
+# Arm A: encoder at the base of the slots change. Arm B: encoder with it.
+# Same model, same units, 3 repetitions per arm, mode repo-augmented (the
+# `encode` default, the only mode with the slot section), on a RuleSpec tree
+# where every case's existing target module is removed, so neither arm sees
+# the landed answer.
+#
+# Cases: the 24 Arizona FAA5 units whose landed rules are on another entity or
+# period than the federal slot (entity class), the 11 units that state a part
+# of one slot (part class), and 7 controls. Expectation, stated before the
+# run: entity class: more rules named as the slot on the slot's entity, or a
+# per-payment/per-person rule under another name, never a slot name on the
+# wrong entity (the validator refuses it); part class: no rule takes the slot
+# name; controls: no change.
+#
+# Read each newly clean module's rules into substantive / staff duty /
+# worked example / other before any merge decision.
+name: EncodeBench AZ SNAP slots v0
+runners:
+  - sol=codex:gpt-6.1-sol
+mode: repo-augmented
+gates:
+  min_cases: 42
+  min_success_rate: 0.0
+  min_compile_pass_rate: 0.0
+  min_ci_pass_rate: 0.0
+  min_zero_ungrounded_rate: 0.0
+  min_generalist_review_pass_rate: 0.0
+cases:
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_dependent_care_expense_block_4"
+    corpus_citation_path: "us-az/manual/des/faa5/dependent-care-expense/block-4"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_disqualified_na_participant_s_effect_on_the_na_block_2"
+    corpus_citation_path: "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-2"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_categorical_eligibility_block_3"
+    corpus_citation_path: "us-az/manual/des/faa5/na-categorical-eligibility/block-3"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_child_support_expense_block_2"
+    corpus_citation_path: "us-az/manual/des/faa5/na-child-support-expense/block-2"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_child_support_expense_block_3"
+    corpus_citation_path: "us-az/manual/des/faa5/na-child-support-expense/block-3"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_3"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-3"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_4"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-4"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_5"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-5"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_7"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-7"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_8"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-8"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_9"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-9"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_10"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-10"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_11"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-11"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_12"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-12"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_3"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-3"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_7"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-7"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_10"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-10"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_13"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-13"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_15"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-15"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_9"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-9"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_10"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-10"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_11"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-11"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_12"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-12"
+    require_complete_source_unit: true
+  # entity class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_14"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-14"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_6"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-6"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_8"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-8"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_11"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-11"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_12"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-12"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_14"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-14"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_16"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-16"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_5"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-5"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_6"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-6"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_7"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-7"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_13"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-13"
+    require_complete_source_unit: true
+  # part class
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_15"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-15"
+    require_complete_source_unit: true
+  # positive control: name mismatch only; the prompt names its slot
+  - kind: source
+    name: "us_az_manual_des_faa5_na_eligibility_and_benefit_determination_block_8"
+    corpus_citation_path: "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-8"
+    require_complete_source_unit: true
+  # control: read today through an alias
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_2"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-2"
+    require_complete_source_unit: true
+  # control: read today, fills no slot by name
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_2"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-2"
+    require_complete_source_unit: true
+  # control: read today through a cross-entity read
+  - kind: source
+    name: "us_az_manual_des_faa5_dependent_care_expense_block_3"
+    corpus_citation_path: "us-az/manual/des/faa5/dependent-care-expense/block-3"
+    require_complete_source_unit: true
+  # control: staff duty, no slot in the prompt
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_16"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-16"
+    require_complete_source_unit: true
+  # control: staff duty, no slot in the prompt
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_17"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-17"
+    require_complete_source_unit: true
+  # control: staff duty, no slot in the prompt
+  - kind: source
+    name: "us_az_manual_des_faa5_dependent_care_expense_block_6"
+    corpus_citation_path: "us-az/manual/des/faa5/dependent-care-expense/block-6"
+    require_complete_source_unit: true

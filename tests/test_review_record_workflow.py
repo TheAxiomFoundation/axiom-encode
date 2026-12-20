@@ -235,8 +235,14 @@ def test_one_parsed_value_gates_the_reader_step_and_the_promotion():
         reader["if"] == "${{ steps.review_record_switch.outputs.required == 'true' }}"
     )
     assert "contains(" not in WORKFLOW.read_text().split(READ_STEP)[1].split("run:")[0]
-    # No token, no key, no secret: the read is anonymous.
-    assert set(reader["env"]) == {"DISPATCH_JSON", "RULESPEC_CHECKOUT"}
+    # No key and no secret: only the job's read-only workflow token, for the
+    # one read (docs/reviewed-pr-promotion.md, "Which reads send a credential").
+    assert set(reader["env"]) == {
+        "DISPATCH_JSON",
+        "RULESPEC_CHECKOUT",
+        "AXIOM_ADMISSION_READ_TOKEN",
+    }
+    assert reader["env"]["AXIOM_ADMISSION_READ_TOKEN"] == "${{ github.token }}"
     assert "secrets." not in json.dumps(reader) + json.dumps(switch)
     assert "read_promotion_review_records.py read" in reader["run"]
     assert "continue-on-error" not in reader and "continue-on-error" not in switch
