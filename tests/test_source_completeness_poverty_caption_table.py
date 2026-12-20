@@ -26,6 +26,7 @@ They are not policy text and not encoder outputs.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from datetime import date
 from decimal import Decimal
@@ -661,4 +662,26 @@ def test_other_table_heads_and_subtitles_are_not_recognized():
     assert sc._captioned_poverty_income_tables(two + _flat_table()) == ()
     assert sc._captioned_poverty_income_tables(
         f"{CAPTION}\n\n(First note)\n\nEffective 10/01/2025\n\n" + _flat_table()
+    )
+
+
+def test_branch_under_a_computation_chapeau_stays_refused(monkeypatch):
+    # Capture the released call, then give the same branch an enclosing
+    # computation chapeau: the release must not apply.
+    release = sc._formula_branch_is_bound_income_table_caption
+    calls = []
+
+    def capture(branch, **kwargs):
+        result = release(branch, **kwargs)
+        calls.append((branch, kwargs, result))
+        return result
+
+    monkeypatch.setattr(sc, "_formula_branch_is_bound_income_table_caption", capture)
+    assert UNWITNESSED not in _checks(_module(), _cases(), _source())
+    released = [(branch, kwargs) for branch, kwargs, result in calls if result]
+    assert released
+    branch, kwargs = released[0]
+    chapeau = (0, 1, "Multiply the standard by the unit size:")
+    assert not release(
+        dataclasses.replace(branch, computation_chapeaux=(chapeau,)), **kwargs
     )
