@@ -73,6 +73,7 @@ from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
 )
+from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
     MANUAL_CONTENTS_HEADINGS,
     MANUAL_SECTION_CAPTIONS,
@@ -8939,6 +8940,11 @@ def analyze_complete_source_unit(
                     issues=(*analysis.issues, *empty_claim_issues),
                     non_computational=non_computational,
                 )
+            list_issues = list_lead_in_join_issues(
+                payload, source_text, corpus_citation_path=corpus_citation_path
+            )
+            if list_issues:
+                analysis = replace(analysis, issues=(*analysis.issues, *list_issues))
             if start_date_evidence is None:
                 return analysis
             start_issues = date_silent_start_issues(
