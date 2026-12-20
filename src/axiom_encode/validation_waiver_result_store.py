@@ -68,13 +68,20 @@ RESULT_KEY_SCHEMA = "axiom-encode/validation-waiver-result-key/v1"
 class WriterIdentity:
     events: tuple[str, ...]
     ref: str
+    # The ref must be protected (``GITHUB_REF_PROTECTED == "true"``).
+    protected_ref: bool
+    # The canonical owner: a fork's push or schedule runs execute in the fork.
+    repository_owner: str
 
 
-# The owner's pending decision is exactly this constant. Recommendation: only
-# green full audits of `push` or `schedule` runs on protected main write the
-# store. A pull_request or merge_group run never writes: code of the pull
-# request can run in those jobs.
-RESULT_STORE_WRITER = WriterIdentity(events=("push", "schedule"), ref="refs/heads/main")
+# Owner decision 2026-12-20: only green full audits from push or schedule runs
+# on protected main write the store.
+RESULT_STORE_WRITER = WriterIdentity(
+    events=("push", "schedule"),
+    ref="refs/heads/main",
+    protected_ref=True,
+    repository_owner="TheAxiomFoundation",
+)
 
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -628,12 +635,21 @@ def entry_unexpired(entry: Any, today: date) -> bool:
 def writer_identity_issue(environ: Mapping[str, str]) -> str | None:
     """Why this process may not write the store, or ``None`` when it may."""
 
+    writer = RESULT_STORE_WRITER
     event = environ.get("GITHUB_EVENT_NAME")
     ref = environ.get("GITHUB_REF")
-    if event not in RESULT_STORE_WRITER.events:
-        return f"event {event!r} is not one of {list(RESULT_STORE_WRITER.events)}"
-    if ref != RESULT_STORE_WRITER.ref:
-        return f"ref {ref!r} is not {RESULT_STORE_WRITER.ref}"
+    if event not in writer.events:
+        return f"event {event!r} is not one of {list(writer.events)}"
+    if ref != writer.ref:
+        return f"ref {ref!r} is not {writer.ref}"
+    if writer.protected_ref and environ.get("GITHUB_REF_PROTECTED") != "true":
+        return f"ref {ref!r} is not protected"
+    owner = environ.get("GITHUB_REPOSITORY_OWNER")
+    if owner != writer.repository_owner:
+        return f"repository owner {owner!r} is not {writer.repository_owner}"
+    repository = str(environ.get("GITHUB_REPOSITORY"))
+    if repository.partition("/")[0] != writer.repository_owner:
+        return f"repository {repository!r} is not owned by {writer.repository_owner}"
     return None
 
 
@@ -691,6 +707,8 @@ def write_result_store(
             "sha": environ.get("GITHUB_SHA"),
             "run_id": environ.get("GITHUB_RUN_ID"),
             "repository": environ.get("GITHUB_REPOSITORY"),
+            "repository_owner": environ.get("GITHUB_REPOSITORY_OWNER"),
+            "ref_protected": environ.get("GITHUB_REF_PROTECTED"),
             "workflow_ref": environ.get("GITHUB_WORKFLOW_REF"),
         },
         "verifier_commit": verifier_commit,
@@ -729,12 +747,23 @@ def open_result_store(
 ) -> ResultStore:
     """Return the store, or raise ``ValueError`` when it cannot be trusted.
 
-    The writer identity in the metadata is self-attested: any process can set
-    ``GITHUB_EVENT_NAME=push`` and ``GITHUB_REF=refs/heads/main``. Trust
-    comes from the caller, which looked the run up through the GitHub API
-    before it downloaded the store and passes the verified run id and head
-    commit. The metadata must name exactly that run and commit, in the
-    repository of the reading run.
+    The metadata's writer fields must satisfy ``RESULT_STORE_WRITER`` (event,
+    ref, protected ref, canonical owner), but they are self-attested: any
+    process can set ``GITHUB_EVENT_NAME=push`` and ``GITHUB_REF=refs/heads/
+    main``. Trust comes from the caller. Before it downloads the store and
+    passes ``--trusted-run-id``, the caller looks the run up through the
+    GitHub API and checks that:
+
+    - the run's ``event`` is ``push`` or ``schedule``;
+    - its ``head_branch`` is ``main``;
+    - its ``repository.full_name`` equals the reading repository;
+    - its ``head_repository.full_name`` equals that repository too, so the
+      run is not from a fork;
+    - its ``conclusion`` is ``success``;
+    - its ``head_sha`` equals ``--trusted-head-sha``.
+
+    The metadata must name exactly that run and commit, in the repository of
+    the reading run.
     """
 
     if not isinstance(trusted_repository, str) or not _REPOSITORY_RE.fullmatch(
@@ -773,6 +802,9 @@ def open_result_store(
         {
             "GITHUB_EVENT_NAME": writer.get("event"),
             "GITHUB_REF": writer.get("ref"),
+            "GITHUB_REF_PROTECTED": writer.get("ref_protected"),
+            "GITHUB_REPOSITORY_OWNER": writer.get("repository_owner"),
+            "GITHUB_REPOSITORY": writer.get("repository"),
         }
     )
     if issue is not None:

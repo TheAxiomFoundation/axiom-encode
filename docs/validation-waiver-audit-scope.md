@@ -417,13 +417,17 @@ The store can only add live audits; it never removes a selected waiver.
 `--write-result-store DIR` writes `metadata.json` and one
 `{path, key, result, trace}` record per waiver. It writes only when the
 audit ran in full, the audit is green, every waiver ran in its own traced
-worker, and the run is a permitted writer. The permitted writer is one
-constant, `RESULT_STORE_WRITER` in
+worker, and the run is a permitted writer. Owner decision 2026-12-20: only
+green full audits from push or schedule runs on protected main write the
+store. The rule is one constant, `RESULT_STORE_WRITER` in
 `src/axiom_encode/validation_waiver_result_store.py`: the event
-`GITHUB_EVENT_NAME` is `push` or `schedule` and the ref `GITHUB_REF` is
-`refs/heads/main`. A `pull_request` or `merge_group` run never writes,
-because code of the pull request can run in those jobs. The owner decides
-this constant before any workflow passes the option.
+`GITHUB_EVENT_NAME` is `push` or `schedule`, the ref `GITHUB_REF` is
+`refs/heads/main`, `GITHUB_REF_PROTECTED` is `true`, and both
+`GITHUB_REPOSITORY_OWNER` and the owner part of `GITHUB_REPOSITORY` are
+`TheAxiomFoundation` (a fork's push and schedule runs execute in the fork).
+A `pull_request`, `merge_group` or `workflow_dispatch` run never writes,
+because code that is not on protected main can run in those jobs. The
+reader refuses a store whose recorded writer fields break the constant.
 
 `--read-result-store DIR` (with `--scope incremental`) reads the metadata
 first. The writer identity in the metadata is self-attested: any process can

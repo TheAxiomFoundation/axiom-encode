@@ -63,13 +63,43 @@ IMPORTED = "us/statutes/7/2016/b.yaml"
 TODAY = date(2026, 12, 19)
 RUN_ID = "4242"
 HEAD_SHA = "c" * 40
-REPOSITORY = "example/rulespec-us"
+REPOSITORY = "TheAxiomFoundation/rulespec-us"
 PERMITTED = {
     "GITHUB_EVENT_NAME": "push",
     "GITHUB_REF": "refs/heads/main",
+    "GITHUB_REF_PROTECTED": "true",
     "GITHUB_RUN_ID": RUN_ID,
     "GITHUB_SHA": HEAD_SHA,
     "GITHUB_REPOSITORY": REPOSITORY,
+    "GITHUB_REPOSITORY_OWNER": "TheAxiomFoundation",
+}
+# Owner decision 2026-12-20: each writer that the rule refuses.
+REFUSED_WRITERS = {
+    "pull_request": dict(
+        PERMITTED, GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/1/merge"
+    ),
+    "merge_group": dict(
+        PERMITTED,
+        GITHUB_EVENT_NAME="merge_group",
+        GITHUB_REF="refs/heads/gh-readonly-queue/main/pr-1-" + "e" * 40,
+    ),
+    "workflow_dispatch on main": dict(PERMITTED, GITHUB_EVENT_NAME="workflow_dispatch"),
+    "fork": dict(
+        PERMITTED,
+        GITHUB_REPOSITORY="someone/rulespec-us",
+        GITHUB_REPOSITORY_OWNER="someone",
+    ),
+    "fork owner with the canonical repository name": dict(
+        PERMITTED, GITHUB_REPOSITORY_OWNER="someone"
+    ),
+    "canonical owner with a fork repository": dict(
+        PERMITTED, GITHUB_REPOSITORY="someone/rulespec-us"
+    ),
+    "push to a non-main ref": dict(PERMITTED, GITHUB_REF="refs/heads/feature"),
+    "main without protection": {
+        k: v for k, v in PERMITTED.items() if k != "GITHUB_REF_PROTECTED"
+    },
+    "main marked unprotected": dict(PERMITTED, GITHUB_REF_PROTECTED="false"),
 }
 # The command's options; the reader's repository comes from its environment.
 TRUSTED = {"trusted_run_id": RUN_ID, "trusted_head_sha": HEAD_SHA}
@@ -625,6 +655,40 @@ def _stored(tmp_path: Path, root: Path, environ, *, key=None, success=True):
 def test_the_writer_identity_is_one_constant():
     assert RESULT_STORE_WRITER.events == ("push", "schedule")
     assert RESULT_STORE_WRITER.ref == "refs/heads/main"
+    assert RESULT_STORE_WRITER.protected_ref is True
+    assert RESULT_STORE_WRITER.repository_owner == "TheAxiomFoundation"
+
+
+@pytest.mark.parametrize("writer", sorted(REFUSED_WRITERS))
+def test_the_rule_refuses_each_other_writer(writer):
+    assert store.writer_identity_issue(REFUSED_WRITERS[writer]) is not None
+
+
+@pytest.mark.parametrize("event", ["push", "schedule"])
+def test_the_rule_permits_push_and_schedule_on_protected_main(event):
+    assert store.writer_identity_issue(dict(PERMITTED, GITHUB_EVENT_NAME=event)) is None
+
+
+# Known-bad: a store whose recorded writer fields break the rule.
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ref_protected", "false"),
+        ("ref_protected", None),
+        ("repository_owner", "someone"),
+        ("repository", "someone/rulespec-us"),
+    ],
+)
+def test_a_store_whose_writer_breaks_the_rule_is_never_read(
+    tmp_path, root, field, value
+):
+    directory, _key_value = _stored(tmp_path, root, PERMITTED)
+    metadata = json.loads((directory / "metadata.json").read_text())
+    metadata["writer"][field] = value
+    (directory / "metadata.json").write_text(json.dumps(metadata))
+
+    with pytest.raises(ValueError, match="not written by a permitted writer"):
+        open_result_store(directory, **OPEN)
 
 
 @pytest.mark.parametrize("event", ["push", "schedule"])
@@ -882,16 +946,23 @@ def _write_store(repo, capsys, tmp_path, monkeypatch, *, environ=PERMITTED, **kw
     return directory, code, report, executed
 
 
+@pytest.mark.parametrize("event", ["push", "schedule"])
 def test_a_green_full_audit_on_main_writes_one_record_per_waiver(
-    keyed_repo, capsys, tmp_path, monkeypatch
+    keyed_repo, capsys, tmp_path, monkeypatch, event
 ):
     directory, code, report, _executed = _write_store(
-        keyed_repo, capsys, tmp_path, monkeypatch
+        keyed_repo,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        environ=dict(PERMITTED, GITHUB_EVENT_NAME=event),
     )
 
     assert code == 0 and report["success"]
     metadata = json.loads((directory / "metadata.json").read_text())
-    assert metadata["writer"]["event"] == "push"
+    assert metadata["writer"]["event"] == event
+    assert metadata["writer"]["ref_protected"] == "true"
+    assert metadata["writer"]["repository_owner"] == "TheAxiomFoundation"
     assert metadata["waivers"] == len(keyed_repo.paths)
     records = [
         json.loads(path.read_text()) for path in (directory / "waivers").iterdir()
@@ -914,6 +985,41 @@ def test_a_pull_request_or_merge_group_run_writes_no_store(
 
     assert code == 0
     assert not directory.exists()
+
+
+@pytest.mark.parametrize("writer", sorted(REFUSED_WRITERS))
+def test_a_refused_writer_writes_no_store_after_a_green_audit(
+    keyed_repo, capsys, tmp_path, monkeypatch, writer
+):
+    for name in REFUSED_WRITERS[writer]:
+        monkeypatch.delenv(name, raising=False)
+    directory, code, report, _executed = _write_store(
+        keyed_repo, capsys, tmp_path, monkeypatch, environ=REFUSED_WRITERS[writer]
+    )
+
+    assert code == 0 and report["success"]
+    assert not directory.exists()
+
+
+# Known-bad: a partial audit, at the report gate (the argument check that
+# --write-result-store requires --scope full is tested below).
+def test_an_incremental_report_writes_no_store(root, tmp_path, monkeypatch, capsys):
+    for name, value in PERMITTED.items():
+        monkeypatch.setenv(name, value)
+    directory = tmp_path / "store"
+
+    cli._write_validation_waiver_result_store(
+        None,
+        root,
+        directory,
+        report={"scope": "incremental", "success": True, "results": []},
+        segments=({}, {}),
+        head=None,
+        base=None,
+    )
+
+    assert not directory.exists()
+    assert "not a green full audit" in capsys.readouterr().err
 
 
 def test_a_failing_full_audit_writes_no_store(

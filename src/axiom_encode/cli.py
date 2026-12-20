@@ -2510,8 +2510,9 @@ def main():
         type=Path,
         help=(
             "Report only, with --scope full: when the audit is green and this "
-            "run is a permitted writer (RESULT_STORE_WRITER: GITHUB_EVENT_NAME "
-            "and GITHUB_REF), write {key, result, trace} per waiver to this "
+            "run is a permitted writer (RESULT_STORE_WRITER: a push or schedule "
+            "run on protected main of the canonical owner), write "
+            "{key, result, trace} per waiver to this "
             "directory. Needs the result key inputs below"
         ),
     )
