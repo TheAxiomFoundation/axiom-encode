@@ -1,3 +1,7 @@
+## 0.2.2481
+
+- Do not force the full waiver audit for repository paths that no audit reads (incremental scope, trace-checked) (#2622)
+
 ## 0.2.2480
 
 - Release a percent-of-poverty caption over an income table the candidate encodes (#2719)
