@@ -53,8 +53,8 @@ for that shape only. Then two more forms are read, and nothing else changes:
   of a top-level ``and``.
 * Another operand may itself count members:
   ``count_where(S, Q) OP Y`` with ``Q`` a Person rule of the form above that
-  shares no rule with ``P`` (otherwise it is a second bound on the same
-  count), and
+  shares no rule and reads no member input with ``P`` (otherwise it can be
+  a second bound on the same count), and
   ``Y`` either ``len(S)`` or a number that is not the source number. ``S``
   may be the counted relation ``R``. The witness evaluates that operand in
   each case of the pair from the members' inputs; it must give the neutral
@@ -805,10 +805,13 @@ def witnesses(
             continue
         if any(
             set(term.predicate.expressions) & set(predicate.expressions)
+            or term.predicate.inputs & predicate.inputs
             for term in count_terms_to_evaluate
         ):
-            # An evaluated operand that counts by the same rule puts a second
-            # bound on the same count; that is not an independent alternative.
+            # An evaluated operand that counts by the same rule, or by a rule
+            # that reads any of the same member inputs (a renamed copy
+            # included), can put a second bound on the same count; that is
+            # not an independent alternative.
             continue
         timed_rules = [
             rule,

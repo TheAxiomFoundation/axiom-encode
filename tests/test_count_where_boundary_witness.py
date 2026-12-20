@@ -774,10 +774,14 @@ RESIDENT_RULE = "person_is_resident"
 ALL_RESIDENTS = f"count_where({R}, {RESIDENT_RULE}) == len({R})"
 
 
+SENIOR_COPY = "person_is_senior"
+
+
 def _count_of_one_checks(sentence, count_formula, cases, extra_rules=""):
     content = (
         _module(count_formula, declare="person_is_long_term_resident")
         + _derived(RESIDENT_RULE, "Person", "person_is_long_term_resident")
+        + _derived(SENIOR_COPY, "Person", PERSON_FORMULA)
         + extra_rules
     ).replace(SENTENCE, sentence)
     return _checks(content, cases, source=f"Asset limits.\n\n{sentence}\n")
@@ -919,6 +923,77 @@ def test_an_ordinal_in_a_name_is_not_a_second_count_of_one():
                 _household("two", [_member(60), _member(61)], True),
             ],
         ),
+        # A renamed copy of the counted rule (it reads the same member input)
+        # puts a second bound on the same count.
+        (
+            "renamed_rule_second_bound_len",
+            MORE_THAN_ONE,
+            f"count_where({R}, {PERSON_RULE}) > 1 "
+            f"and count_where({R}, {SENIOR_COPY}) < len({R})",
+            PERSON_CASES
+            + [
+                _household("one", [_member(60), _member(30)], False),
+                _household("two", [_member(60), _member(61), _member(30)], True),
+            ],
+        ),
+        (
+            "renamed_rule_second_bound_number",
+            MORE_THAN_ONE,
+            f"count_where({R}, {PERSON_RULE}) > 1 "
+            f"and count_where({R}, {SENIOR_COPY}) <= 5",
+            PERSON_CASES
+            + [
+                _household("one", [_member(60), _member(30)], False),
+                _household("two", [_member(60), _member(61)], True),
+            ],
+        ),
+        # "no more than one" / "not more than one" is a ceiling, not this
+        # shape: the "or" form is not read.
+        (
+            "no_more_than_one",
+            MORE_THAN_ONE.replace("more than one", "no more than one"),
+            f"count_where({R}, {PERSON_RULE}) <= 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], True, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], False, household_flag=False
+                ),
+            ],
+        ),
+        (
+            "not_more_than_one",
+            MORE_THAN_ONE.replace("more than one", "not more than one"),
+            f"count_where({R}, {PERSON_RULE}) <= 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], True, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], False, household_flag=False
+                ),
+            ],
+        ),
+        # "at least one of the following" selects; it is not this shape.
+        (
+            "at_least_one_of_the_following",
+            "A household that meets at least one of the following conditions "
+            "qualifies for the higher asset limit: a member is age 60 or older; "
+            "a household flag.",
+            f"count_where({R}, {PERSON_RULE}) >= 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "none", [_member(59), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "one", [_member(60), _member(30)], True, household_flag=False
+                ),
+            ],
+        ),
         # A negated operand: the side of the count is not read.
         (
             "negated_operand",
@@ -988,3 +1063,74 @@ def test_an_ordinal_in_a_name_is_not_a_second_count_of_one():
 )
 def test_count_of_one_twins_stay_refused(label, sentence, count_formula, cases):
     assert BOUNDARY in _count_of_one_checks(sentence, count_formula, cases), label
+
+
+def test_one_third_is_not_a_count_of_one():
+    from types import SimpleNamespace
+
+    text = "more than one-third of its members"
+    start = text.index("one-third")
+    boundary = SimpleNamespace(
+        value=1.0,
+        start=start,
+        end=start + len("one-third"),
+        raw="one-third",
+        has_rate_context=False,
+    )
+    assert sc._is_count_of_one_threshold(SimpleNamespace(text=text), boundary) is False
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a household with more than one member", True),
+        ("a household with at least one member", True),
+        ("a household with no more than one member", False),
+        ("a household with not more than one member", False),
+        ("a household meets at least one of the following", False),
+        ("a household with one member", False),
+    ],
+)
+def test_count_of_one_shape(text, expected):
+    from types import SimpleNamespace
+
+    start = text.index("one")
+    boundary = SimpleNamespace(
+        value=1.0, start=start, end=start + 3, raw="one", has_rate_context=False
+    )
+    assert sc._is_count_of_one_threshold(SimpleNamespace(text=text), boundary) is (
+        expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("sentence", "minimum", "cases"),
+    [
+        # An ordinal beside a count of one does not hide a second cardinal one.
+        (
+            "A household with at least one member who is age 60 or older and in "
+            "the Seniors First program, and one adult who signs the application, "
+            "qualifies for the higher asset limit.",
+            1,
+            PERSON_CASES + NONE_ONE,
+        ),
+        # The ordinal discount is for a count of one only: "Second" still
+        # makes a count of two ambiguous.
+        (
+            "A household with at least two members who are age 60 or older and in "
+            "the Seniors Second program qualifies for the higher asset limit.",
+            2,
+            PERSON_CASES
+            + [
+                _household("one", [_member(60), _member(30)], False),
+                _household("two", [_member(60), _member(61)], True),
+            ],
+        ),
+    ],
+)
+def test_ordinal_discount_twins_stay_refused(sentence, minimum, cases):
+    content = _module(f"count_where({R}, {PERSON_RULE}) >= {minimum}").replace(
+        SENTENCE, sentence
+    )
+    checks = _checks(content, cases, source=f"Asset limits.\n\n{sentence}\n")
+    assert BOUNDARY in checks

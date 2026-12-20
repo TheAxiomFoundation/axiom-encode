@@ -52107,6 +52107,7 @@ _ORDINAL_NUMERAL = re.compile(
 _COUNT_OF_ONE_COMPARATOR = re.compile(
     r"\b(?:more\s+than|at\s+least)\s+$", flags=re.IGNORECASE
 )
+_NEGATING_WORD_BEFORE = re.compile(r"\b(?:no|not)\s+$", flags=re.IGNORECASE)
 
 
 def _is_count_of_one_threshold(
@@ -52115,9 +52116,10 @@ def _is_count_of_one_threshold(
     """The boundary is a count of one: "more than one X" or "at least one X".
 
     The number is the cardinal `one` (or `1`) at its own position in the
-    branch text, right after `more than` or `at least` and right before a
-    word. Anything else, a position that does not map back to the branch
-    text included, is not this shape.
+    branch text, right after `more than` or `at least` (with no negating
+    `no` / `not` in front) and right before a word other than `of`.
+    Anything else, a position that does not map back to the branch text
+    included, is not this shape.
     """
 
     if float(boundary.value) != 1.0 or boundary.has_rate_context:
@@ -52128,9 +52130,14 @@ def _is_count_of_one_threshold(
         return False
     if text[start:end].lower() not in {"one", "1"} or text[start:end] != boundary.raw:
         return False
+    comparator = _COUNT_OF_ONE_COMPARATOR.search(text, 0, start)
     return bool(
-        _COUNT_OF_ONE_COMPARATOR.search(text[max(0, start - 40) : start])
-        and re.match(r"\s+[A-Za-z]", text[end : end + 2])
+        comparator
+        # A negating `no` / `not` in front turns the floor into a ceiling
+        # ("no more than one"); that is not this shape.
+        and not _NEGATING_WORD_BEFORE.search(text, 0, comparator.start())
+        # A noun follows; "one of the following" selects, it does not count.
+        and re.match(r"\s+(?!of\b)[A-Za-z]", text[end : end + 5], re.IGNORECASE)
     )
 
 
