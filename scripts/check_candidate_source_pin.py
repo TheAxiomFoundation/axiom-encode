@@ -65,9 +65,12 @@ def dispatched_source_bundle(environment) -> str:
     no raw input; the SOURCE_BUNDLE_JSON variable is the local fallback.
     """
 
-    path = environment.get("ATOMIC_SOURCE_JSON_FILE")
-    if path:
-        expected = environment.get("ATOMIC_SOURCE_JSON_SHA256", "")
+    path = environment.get("ATOMIC_SOURCE_JSON_FILE") or ""
+    expected = environment.get("ATOMIC_SOURCE_JSON_SHA256") or ""
+    if path or expected:
+        # The workflow always sets both; one without the other is refused.
+        if not path:
+            raise ValueError("expanded source bundle sha256 is set without its file")
         if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
             raise ValueError("expanded source bundle sha256 is missing or malformed")
         with open(path, "rb") as handle:

@@ -60,12 +60,20 @@ class CompactInputError(ValueError):
     """The compact form is malformed; the run must stop."""
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    payload = dict(pairs)
+    if len(payload) != len(pairs):
+        raise CompactInputError("compact source bundle repeats a key")
+    return payload
+
+
 def _compact_payload(raw: bytes) -> dict | None:
     """Return the compact object, or None when the input is a plain input.
 
-    An input that names the compact schema anywhere must be exactly one
-    compact object: a plan or wrapper that embeds a compact form (both forms
-    in one input) is refused, not passed through.
+    An input whose text contains the compact schema name (unescaped) must
+    be exactly one compact object: a plan or wrapper that embeds a compact
+    form (both forms in one input) is refused, not passed through. A name
+    hidden by JSON escapes passes as plain text, and no consumer expands it.
     """
 
     try:
@@ -77,8 +85,12 @@ def _compact_payload(raw: bytes) -> dict | None:
     if COMPACT_SCHEMA_PREFIX not in text:
         return None
     try:
-        payload = json.loads(text)
-    except ValueError:
+        payload = json.loads(text, object_pairs_hook=_unique_keys)
+    except RecursionError:
+        raise CompactInputError("compact source bundle is nested too deeply") from None
+    except ValueError as error:
+        if isinstance(error, CompactInputError):
+            raise
         raise CompactInputError("compact source bundle is not JSON") from None
     if not isinstance(payload, dict) or payload.get("schema") != COMPACT_SCHEMA:
         raise CompactInputError(

@@ -45,7 +45,12 @@ def read_dispatched_source_bundle(
     """Return the verified expanded input, or the legacy variable when no file is set."""
 
     env = os.environ if environment is None else environment
-    path = env.get(FILE_VARIABLE)
-    if path:
-        return read_verified_source_bundle_file(path, env.get(SHA256_VARIABLE, ""))
+    path = env.get(FILE_VARIABLE) or ""
+    expected = env.get(SHA256_VARIABLE) or ""
+    if path or expected:
+        # The workflow always sets both; one without the other is refused
+        # instead of falling back to the legacy variable.
+        if not path:
+            raise ValueError("expanded source bundle sha256 is set without its file")
+        return read_verified_source_bundle_file(path, expected)
     return env.get(legacy_variable, default)

@@ -9,6 +9,7 @@ recorded sha256.
 from __future__ import annotations
 
 import base64
+import contextlib
 import gzip
 import hashlib
 import json
@@ -18,6 +19,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import textwrap
 import tracemalloc
 import zlib
 from functools import lru_cache
@@ -36,6 +39,7 @@ from axiom_encode.retired_source_metadata_workflow import (
     EXCLUSIVE_ARRAY_INPUTS,
     EXCLUSIVE_INPUTS,
 )
+from tests.environment_assertions import hides_environment, unset_variable
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "expand_source_bundle_input.py"
@@ -217,7 +221,8 @@ def test_main_subprocess_with_env_bytes_writes_exact_bytes(tmp_path: Path) -> No
 
 
 def test_main_refuses_without_raw_variable(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delitem(os.environb, RAW, raising=False)
+    if RAW.decode() in os.environ:
+        unset_variable(monkeypatch, RAW.decode())
     out = tmp_path / "expanded.json"
     assert expand_mod.main(["--out", str(out)]) == 1
     assert not out.exists()
@@ -292,6 +297,25 @@ def test_refuses_missing_key(key: str, tmp_path: Path, monkeypatch) -> None:
 def test_refuses_extra_key(tmp_path: Path, monkeypatch) -> None:
     raw = _compact_raw(_plan_bytes(), comment="extra")
     _refused(raw, "must contain exactly", tmp_path, monkeypatch)
+
+
+def test_refuses_repeated_key(tmp_path: Path, monkeypatch) -> None:
+    good = json.loads(_compact_raw(_plan_bytes()))
+    raw = (
+        '{"schema": %s, "sha256": %s, "sha256": %s, "gzip_base64": %s}'
+        % (
+            json.dumps(good["schema"]),
+            json.dumps("0" * 64),
+            json.dumps(good["sha256"]),
+            json.dumps(good["gzip_base64"]),
+        )
+    ).encode()
+    _refused(raw, "repeats a key", tmp_path, monkeypatch)
+
+
+def test_refuses_deep_nesting_without_traceback(tmp_path: Path, monkeypatch) -> None:
+    raw = ("[" * 200000 + json.dumps(COMPACT_SCHEMA) + "]" * 200000).encode()
+    _refused(raw, "nested too deeply", tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -643,6 +667,7 @@ def test_main_never_prints_payload(variant: str, tmp_path, monkeypatch, capsys):
 # 6. the three readers of the expanded file
 
 
+@hides_environment
 def _src_reader(env):
     return dsb.read_dispatched_source_bundle(env)
 
@@ -721,6 +746,19 @@ def test_reader_without_file_falls_back_to_legacy(reader, legacy, default) -> No
     assert reader({legacy: READER_TEXT}) == READER_TEXT
     assert reader({"ATOMIC_SOURCE_JSON_FILE": "", legacy: "[]"}) == "[]"
     assert reader({}) == default
+
+
+@pytest.mark.parametrize("reader, legacy, default", READERS)
+def test_reader_refuses_sha256_without_file(reader, legacy, default, tmp_path):
+    # The workflow always sets both variables; a sha256 without its file must
+    # not fall back to the legacy variable.
+    _, digest = _reader_file(tmp_path)
+    for path in ("", None):
+        env = {"ATOMIC_SOURCE_JSON_SHA256": digest, legacy: READER_TEXT}
+        if path is not None:
+            env["ATOMIC_SOURCE_JSON_FILE"] = path
+        with pytest.raises(ValueError, match="set without its file"):
+            reader(env)
 
 
 def test_src_reader_keyword_fallbacks() -> None:
@@ -922,6 +960,91 @@ def test_workflow_raw_input_reaches_only_the_expansion_steps() -> None:
             "RAW_SOURCE_BUNDLE_JSON": "${{ inputs.source_bundle_json }}"
         }
         assert step["id"] == "source_bundle_input"
+
+
+# Steps that see the raw dispatch inputs another way (all inputs as one
+# value, or the event file). Each ignores a compact input, which is only ever
+# a migration plan, so the file readers stay the one source of the bundle.
+RAW_INPUT_READERS = {
+    ("dispatch_record", "Write dispatch record"): "records the inputs as sent",
+    ("encode", "Preflight live reviewed PR promotion"): (
+        "a migration plan is not a promotion request"
+    ),
+    ("encode", "Decide the review record switch"): (
+        "a migration plan is not a promotion request"
+    ),
+    ("encode", "Read candidate review records"): (
+        "a migration plan is not a promotion request"
+    ),
+    ("encode", "Validate producer guidance transport mode"): (
+        "guidance needs review_finding, which a migration refuses"
+    ),
+    ("encode", "Package exact generated changes"): "runs only for non-migration lanes",
+}
+
+
+def test_workflow_lists_every_other_raw_input_reader() -> None:
+    readers = set()
+    for job_name, _, step in _all_steps():
+        text = json.dumps(step)
+        if any(
+            needle in text
+            for needle in (
+                "toJSON(inputs)",
+                "GITHUB_EVENT_PATH",
+                "github.event.inputs",
+                "inputs[",
+                "inputs.get(",
+            )
+        ):
+            readers.add((job_name, step.get("name")))
+    assert readers == set(RAW_INPUT_READERS)
+
+
+def test_failure_diagnostics_record_the_verified_input() -> None:
+    step = next(
+        step
+        for _, _, step in _all_steps()
+        if step.get("name") == "Package failed re-encode diagnostics"
+    )
+    run = step["run"]
+    assert '"atomic_source_input": dispatched_source_input(),' in run
+    body = run[run.index("def dispatched_source_input():") :]
+    body = body[: body.index("def recorded_repair_selection():")]
+    assert "read_bytes()" in body and "read_text" not in body
+    assert "hashlib.sha256(data).hexdigest() != expected" in body
+    namespace = {"hashlib": hashlib, "os": os, "Path": Path}
+    exec(textwrap.dedent(body), namespace)  # noqa: S102 - the step's own code
+    read = namespace["dispatched_source_input"]
+    tmp = Path(tempfile.mkdtemp())
+    data = '{"a":"\u00e9"}\r\n\n '.encode()
+    (tmp / "in.json").write_bytes(data)
+    good = {
+        "ATOMIC_SOURCE_JSON_FILE": str(tmp / "in.json"),
+        "ATOMIC_SOURCE_JSON_SHA256": hashlib.sha256(data).hexdigest(),
+    }
+    with _patched_environ(good):
+        assert read().encode() == data
+    with _patched_environ({**good, "ATOMIC_SOURCE_JSON_SHA256": "0" * 64}):
+        with pytest.raises(SystemExit, match="differs"):
+            read()
+    with _patched_environ({"ATOMIC_SOURCE_JSON_FILE": ""}):
+        assert read() == "[]"
+    with _patched_environ({**good, "ATOMIC_SOURCE_JSON_FILE": str(tmp / "no")}):
+        assert read() == "[]"
+
+
+@contextlib.contextmanager
+def _patched_environ(values: dict[str, str]):
+    saved = dict(os.environ)
+    os.environ.pop("ATOMIC_SOURCE_JSON_FILE", None)
+    os.environ.pop("ATOMIC_SOURCE_JSON_SHA256", None)
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 def test_workflow_has_no_raw_source_variables() -> None:
