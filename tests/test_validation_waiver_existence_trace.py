@@ -1147,6 +1147,9 @@ def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
     # Known-bad: untracked (not ignored) bytecode, which no ignore rule covers.
     untracked = "?? src/axiom_encode/__pycache__/x.pyc\n"
     assert existence.running_verifier_commit() is None
+    # Known-bad: bytecode in a cache directory nested in a cache directory.
+    untracked = "!! src/axiom_encode/__pycache__/__pycache__/x.pyc\n"
+    assert existence.running_verifier_commit() is None
     # Known-bad: an ignored file that can run (a legacy .pyc beside no source).
     untracked = "!! src/axiom_encode/stale.pyc\n"
     assert existence.running_verifier_commit() is None
