@@ -1,3 +1,7 @@
+## 0.2.2477
+
+- Tell the encoder a CFR unit's own section is never a deferral dependency (prompt, CFR units only) (#2712)
+
 ## 0.2.2476
 
 - Replacement lane slice 4: review context and binding schema of a reviewed replacement (inactive) (#2700)
