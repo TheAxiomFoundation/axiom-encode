@@ -1,3 +1,7 @@
+## 0.2.2484
+
+- Select a waiver for an added path by what its validation tested (shadow only) (#2710)
+
 ## 0.2.2483
 
 - Select a waiver for a searched module only by place or by a shared rule (#2627)
