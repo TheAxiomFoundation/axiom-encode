@@ -912,8 +912,12 @@ complete comparison, so the verdict it changes is `agree`,
 `incremental_extra` or already `incremental_missed`. A refused store reuses nothing, so it gives no miss and is not
 unsafe. A store decision that fails, is stopped at the deadline, or has no
 complete comparison to check against gives `store.error` and changes nothing
-else. The reuse rate of a period is the sum of `would_reuse` over the sum of
-`unselected`. The record schema stays `v1`: the block is an addition, and a
+else. One timing differs from a real incremental audit: the shadow computes
+the keys after the full audit ran, the incremental audit before it runs. The
+audit's workers do not write into the checkout, so the key inputs are the
+same; a worker that did write there would show reuse that a real
+incremental run might not make. The reuse rate of a period is the sum of
+`would_reuse` over the sum of `unselected`. The record schema stays `v1`: the block is an addition, and a
 collector that does not know it ignores it. With the store the shadow adds
 at most two deadlines to the audit's time.
 

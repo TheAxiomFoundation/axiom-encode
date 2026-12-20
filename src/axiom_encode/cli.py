@@ -6683,11 +6683,17 @@ def _result_store_decisions(
         )
         if refusal is None:
             record = store.record(path)
-            if record is None or record.get("key") != value:
+            result = record.get("result") if record is not None else None
+            if (
+                record is None
+                or record.get("key") != value
+                or not isinstance(result, Mapping)
+                or result.get("success") is not True
+            ):
                 # The record changed after reuse_issue read it.
                 refusal = "result store record changed while it was read"
             else:
-                reused[path] = record.get("result")
+                reused[path] = result
         if refusal is not None:
             live[path] = refusal
     return live, reused, None

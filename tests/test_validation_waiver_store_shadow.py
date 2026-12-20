@@ -29,6 +29,7 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import cli
+from axiom_encode.validation_waiver_result_store import _record_name
 from axiom_encode.validation_waiver_scope import WaiverAuditScope
 from axiom_encode.validation_waiver_shadow import (
     VERDICT_AGREE,
@@ -836,3 +837,37 @@ def test_a_full_audit_with_a_store_and_no_shadow_is_refused(
 
     with pytest.raises(ValueError, match="--incremental-shadow-report"):
         _run_audit(audit_repo, capsys, execution_inputs=arguments)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [None, {"key": "sha256:" + "f" * 64}, {"result": {"success": False}}],
+    ids=["removed", "other key", "not green"],
+)
+def test_a_record_that_changes_after_the_reuse_check_is_audited_live(
+    keyed_repo, capsys, tmp_path, monkeypatch, changed
+):
+    directory = _green_store(keyed_repo, capsys, tmp_path, monkeypatch)
+    original = cli.reuse_issue
+
+    def issue_then_change(store, path, **kwargs):
+        answer = original(store, path, **kwargs)
+        record_path = store.directory / "waivers" / _record_name(path)
+        if changed is None:
+            record_path.unlink()
+        else:
+            record = json.loads(record_path.read_text())
+            record.update(changed)
+            record_path.write_text(json.dumps(record))
+        return answer
+
+    with patch.object(cli, "reuse_issue", issue_then_change):
+        code, _out, report, _record = _shadow(
+            keyed_repo, capsys, tmp_path, store=directory, scope="incremental"
+        )
+
+    assert code == 0
+    assert report["result_store"]["reused"] == []
+    assert report["selection_reasons"][keyed_repo.paths[0]] == [
+        "result store cannot vouch: result store record changed while it was read"
+    ]
