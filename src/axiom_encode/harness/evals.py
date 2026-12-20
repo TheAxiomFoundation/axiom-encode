@@ -9445,15 +9445,17 @@ _CFR_OWN_SECTION_DEFERRAL_RULE = """\
   local `input:` whose name keeps the paragraph pointer (for example
   `allotment_under_paragraph_e_1`), and encode the branch. When a branch makes
   an exception for such a paragraph (`except`, `unless`, `subject to`), import
-  that paragraph's export as a guard when the context lists one; otherwise
-  encode the general rule that the branch states as an output whose name ends
-  in `_before_paragraph_<markers>_limit` (for paragraph (e)(1):
-  `household_is_eligible_before_paragraph_e_1_limit`), which marks the
-  exception as not yet applied, and do not defer it. For such a paragraph this
-  rule replaces every other rule in this prompt that says to defer the
-  affected output or the module on a cross-reference, not to model a
-  cross-referenced value as a local input, to stop with a missing-upstream
-  request, or not to emit a formula that ignores a carve-out, including
+  that paragraph's export as a guard when the context lists one. Otherwise
+  emit two outputs: the general rule that the branch states, named with the
+  suffix `_before_paragraph_<markers>_limit`, and the branch's output as that
+  rule guarded by a local Boolean input whose name keeps the paragraph pointer
+  (for paragraph (h): `household_may_appeal_before_paragraph_h_limit and not
+  household_appeal_barred_as_provided_in_paragraph_h`), with companion tests
+  that toggle that input; do not defer it. For such a paragraph this rule
+  replaces every other rule in this prompt that says to defer the affected
+  output or the module on a cross-reference, not to model a cross-referenced
+  value as a local input, to stop with a missing-upstream request, or not to
+  emit a formula that ignores a carve-out, including
   deferral ground (1) of the branch coverage plan. Never
   defer the whole unit because it refers to such a paragraph. For example, a 7
   CFR 273.10(a) unit that says `as calculated in paragraph (e)(1) of this

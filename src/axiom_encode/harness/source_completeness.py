@@ -2625,11 +2625,12 @@ not repeat the dependency in that missing object or append a relative clause."""
 
 # A refused reason of a CFR paragraph unit that defers on another paragraph of
 # the unit's own section: `paragraph (h) of this section`, or a closed-grammar
-# CFR citation of the unit's title, part and section, inside a dependency frame
-# (`until ... is encoded`, or `depends on` to the end of its sentence). A
-# reference to the unit's own paragraph or to one of its branches, in any of
-# these forms, is the branch citation that a repeal or runtime-gap reason
-# needs, not a dependency. A section unit holds its paragraphs itself.
+# CFR citation of the unit's title, part and section, as the direct object of a
+# dependency frame (`until <it> is encoded`, `depends on <it>` to the end of
+# the clause). A reference to the unit's own paragraph, one of its branches or
+# one of its ancestors is not "another paragraph"; a reference anywhere else in
+# the reason (a runtime gap, a relative clause) is not the dependency. A
+# section unit holds its paragraphs itself.
 _OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
     r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
     r"(?:\s*(?:,|,?\s*and|,?\s*or|through|[-\u2013])\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
@@ -2637,11 +2638,17 @@ _OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
     flags=re.IGNORECASE,
 )
 _PARAGRAPH_CHAIN = re.compile(r"(?:\(\s*[A-Za-z0-9]+\s*\))+")
-_DEPENDENCY_FRAME = re.compile(
-    r"\buntil\b(?:[^.;]|(?<=\d)\.(?=\d)|(?<=\b[A-Z])\.)*?\b(?:is|are)\s+encoded\b"
-    r"|\bdepends?\s+on\b(?:[^.;]|(?<=\d)\.(?=\d)|(?<=\b[A-Z])\.)*",
-    flags=re.IGNORECASE,
+_DEPENDENCY_OBJECT_START = re.compile(
+    r"(?:\buntil|\bdepends?\s+on)\s+$", flags=re.IGNORECASE
 )
+# A list or range tail of a CFR citation: `7 CFR 273.10(e) through (g)`.
+_DEPENDENCY_LIST_TAIL = (
+    r"(?:\s*(?:,|,?\s*and|,?\s*or|through|[-\u2013])\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
+)
+_UNTIL_OBJECT_END = re.compile(
+    _DEPENDENCY_LIST_TAIL + r"\s+(?:is|are)\s+encoded\b", flags=re.IGNORECASE
+)
+_DEPENDS_OBJECT_END = re.compile(_DEPENDENCY_LIST_TAIL + r"\s*(?:[.;,)]|$)")
 _OWN_SECTION_DEPENDENCY_HINT = (
     "\nThis `reason` defers on another paragraph of the unit's own CFR "
     "section, which is not a dependency to defer on. When the branch uses an "
@@ -2650,10 +2657,11 @@ _OWN_SECTION_DEPENDENCY_HINT = (
     "local input whose name keeps the paragraph pointer (for example "
     "`..._under_paragraph_e_1`), and encode the branch. For an `except`, "
     "`unless` or `subject to` reference to that paragraph, import its export as "
-    "a guard when the context lists one; otherwise encode the general rule, "
-    "without a deferral, as an output whose name ends in "
-    "`_before_paragraph_<markers>_limit` (for example "
-    "`..._before_paragraph_e_1_limit`)."
+    "a guard when the context lists one; otherwise emit the general rule as an "
+    "output named with the suffix `_before_paragraph_<markers>_limit` and the "
+    "branch's output as that rule guarded by a local Boolean input whose name "
+    "keeps the paragraph pointer, with companion tests that toggle that input, "
+    "and do not defer it."
 )
 
 
@@ -2669,30 +2677,35 @@ def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) ->
     if not unit_fragments:
         return False
 
-    def outside_unit(fragments: tuple[str, ...]) -> bool:
-        return bool(fragments) and fragments[: len(unit_fragments)] != unit_fragments
+    def another_paragraph(fragments: tuple[str, ...]) -> bool:
+        fragments = tuple(fragment.lower() for fragment in fragments)
+        if not fragments:
+            return False
+        shorter = min(len(fragments), len(unit_fragments))
+        return fragments[:shorter] != unit_fragments[:shorter]
 
-    frames = [match.span() for match in _DEPENDENCY_FRAME.finditer(reason)]
-
-    def in_frame(start: int, end: int) -> bool:
-        return any(low <= start and end <= high for low, high in frames)
+    def direct_object(start: int, end: int) -> bool:
+        frame = _DEPENDENCY_OBJECT_START.search(reason[:start])
+        if frame is None:
+            return False
+        rest = reason[end:]
+        if frame.group(0).lower().startswith("until"):
+            return _UNTIL_OBJECT_END.match(rest) is not None
+        return _DEPENDS_OBJECT_END.match(rest) is not None
 
     for match in _OWN_SECTION_PARAGRAPH_REFERENCE.finditer(reason):
-        if not in_frame(*match.span()):
+        if not direct_object(*match.span()):
             continue
         chains = [
-            tuple(
-                label.lower()
-                for label in re.findall(r"\(\s*([A-Za-z0-9]+)\s*\)", chain.group(0))
-            )
+            tuple(re.findall(r"\(\s*([A-Za-z0-9]+)\s*\)", chain.group(0)))
             for chain in _PARAGRAPH_CHAIN.finditer(match.group(0))
         ]
-        if any(outside_unit(chain) for chain in chains):
+        if any(another_paragraph(chain) for chain in chains):
             return True
     return any(
         citation.identity == cfr_unit
-        and outside_unit(citation.fragments)
-        and in_frame(*citation.match.span())
+        and another_paragraph(citation.fragments)
+        and direct_object(*citation.match.span())
         for citation in _cfr_dependency_citations(reason, unit_title=cfr_unit[0])
     )
 

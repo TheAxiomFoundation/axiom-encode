@@ -9,6 +9,8 @@ refused exactly as on main.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from axiom_encode.harness import evals
@@ -71,10 +73,14 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         "and encode the branch.",
         "When a branch makes an exception for such a paragraph (`except`, "
         "`unless`, `subject to`), import that paragraph's export as a guard when "
-        "the context lists one; otherwise encode the general rule that the branch "
-        "states as an output whose name ends in `_before_paragraph_<markers>_limit` "
-        "(for paragraph (e)(1): `household_is_eligible_before_paragraph_e_1_limit`), "
-        "which marks the exception as not yet applied, and do not defer it.",
+        "the context lists one.",
+        "Otherwise emit two outputs: the general rule that the branch states, named "
+        "with the suffix `_before_paragraph_<markers>_limit`, and the branch's output "
+        "as that rule guarded by a local Boolean input whose name keeps the "
+        "paragraph pointer (for paragraph (h): "
+        "`household_may_appeal_before_paragraph_h_limit and not "
+        "household_appeal_barred_as_provided_in_paragraph_h`), with companion tests "
+        "that toggle that input; do not defer it.",
         "For such a paragraph this rule replaces every other rule in this prompt "
         "that says to defer the affected output or the module on a "
         "cross-reference, not to model a cross-referenced value as a local input, "
@@ -276,9 +282,49 @@ def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
             "section is encoded.",
         ),
         (
-            "a frame that only overlaps the reference",
+            "an own-section reference inside a runtime-gap reason",
             UNIT,
-            "Cannot be computed until paragraph (e is encoded) of this section.",
+            "us/regulation/7/999/10(a)(2) depends on a hearing-notice workflow that "
+            "the runtime lacks, within the time limits of paragraph (g) of this "
+            "section.",
+        ),
+        (
+            "a runtime gap whose `depends on` object only starts with the paragraph",
+            UNIT,
+            "The branch depends on paragraph (e) of this section's notice workflow, "
+            "which the runtime lacks.",
+        ),
+        (
+            "an external dependency applied by an own-section paragraph",
+            UNIT,
+            "The branch depends on 7 CFR 999.9(d)(6), as applied by paragraph (e) of "
+            "this section.",
+        ),
+        (
+            "an own-section paragraph in a relative clause of the until object",
+            UNIT,
+            "Cannot be computed until 7 CFR 999.9(d), which paragraph (e) of this "
+            "section cites, is encoded.",
+        ),
+        (
+            "the parent paragraph of a deep unit",
+            "us/regulation/7/999/10/a/1",
+            "Cannot be computed until paragraph (a) of this section is encoded.",
+        ),
+        (
+            "the parent paragraph of a deep unit as a citation",
+            "us/regulation/7/999/10/a/1",
+            "Cannot be computed until 7 CFR 999.10(a) is encoded.",
+        ),
+        (
+            "a deep statute unit",
+            "us/statute/26/32/a/1",
+            "Cannot be computed until paragraph (2) of this section is encoded.",
+        ),
+        (
+            "a deep state regulation unit",
+            "us-tn/regulation/1240/1/1/a/1",
+            "Cannot be computed until paragraph (b) of this section is encoded.",
         ),
         (
             "a section unit, which holds its paragraphs",
@@ -336,33 +382,109 @@ def test_a_sibling_under_the_same_top_paragraph_gets_the_rule():
     )
 
 
-def test_the_rules_exception_output_passes_the_same_section_import_check(tmp_path):
-    from axiom_encode.harness.validator_pipeline import (
-        find_missing_same_section_subsection_import_issues,
-    )
+def _exception_unit_issues(tmp_path, rules, cases):
+    from axiom_encode.harness import validator_pipeline as vp
 
-    section = tmp_path / "regulations/7-cfr/999/10"
+    unit = "us/regulation/7/999/10/a"
+    source = "(2) Except as provided in paragraph (h) of this section, a household may appeal."
+    repo = (tmp_path / "rulespec-us" / "us").resolve()
+    section = repo / "regulations/7-cfr/999/10"
     section.mkdir(parents=True)
-    (section / "e.yaml").write_text("format: rulespec/v1\nrules: []\n")
-    summary = (
-        "Except as provided in paragraph (e) of this section, a household is eligible."
+    # The excepting sibling exists in the repository but lists no export.
+    (section / "h.yaml").write_text("format: rulespec/v1\nrules: []\n")
+    body = "".join(
+        f"  - name: {name}\n    kind: derived\n    entity: Household\n"
+        "    dtype: Judgment\n    period: Month\n"
+        f"    source: {unit}(2)\n    versions:\n"
+        f"      - effective_from: '2008-10-01'\n        formula: {json.dumps(formula)}\n"
+        for name, formula in rules
     )
+    module = (
+        f"format: rulespec/v1\nmodule:\n  summary: {json.dumps(source)}\n"
+        f"  source_verification:\n    corpus_citation_path: {unit}\nrules:\n{body}"
+    )
+    rules_file = section / "a.yaml"
+    rules_file.write_text(module)
+    pipeline = vp.ValidatorPipeline(
+        repo,
+        repo,
+        local_corpus_release=None,
+        enable_oracles=False,
+        require_complete_source_unit=True,
+    )
+    complete = pipeline._complete_source_unit_issues(
+        module,
+        validation_source_texts={unit: source},
+        test_cases=cases,
+        rules_file=rules_file,
+        proof_source_texts={unit: source},
+    )
+    same_section = vp.find_missing_same_section_subsection_import_issues(
+        module.replace(
+            f"  source_verification:\n    corpus_citation_path: {unit}\n", ""
+        ),
+        rules_file=rules_file,
+        policy_repo_path=repo,
+    )
+    return [str(issue) for issue in complete], same_section
 
-    def module(name: str) -> str:
-        return (
-            "format: rulespec/v1\nmodule:\n"
-            f'  summary: "{summary}"\n'
-            f'rules:\n- name: {name}\n  kind: derived\n  versions:\n  - formula: "true"\n'
-        )
 
-    def issues(name: str) -> list[str]:
-        return find_missing_same_section_subsection_import_issues(
-            module(name), rules_file=section / "a.yaml", policy_repo_path=tmp_path
-        )
+def _case(name, inputs, outputs):
+    prefix = "us:regulations/7-cfr/999/10/a#"
+    return {
+        "name": name,
+        "period": "2024-01",
+        "input": {prefix + "input." + key: value for key, value in inputs.items()},
+        "output": {prefix + key: value for key, value in outputs.items()},
+    }
 
-    # The plain general rule fails the check; the rule's marked name passes it.
-    assert issues("household_is_eligible")
-    assert issues("household_is_eligible_before_paragraph_e_limit") == []
+
+def test_the_rules_exception_shape_passes_the_complete_source_and_import_checks(
+    tmp_path,
+):
+    limit = "household_may_appeal_before_paragraph_h_limit"
+    guard = "household_appeal_barred_as_provided_in_paragraph_h"
+    rules = [
+        (limit, "household_requested_appeal"),
+        ("household_may_appeal", f"{limit} and not {guard}"),
+    ]
+    cases = [
+        _case(
+            "not barred",
+            {"household_requested_appeal": True, guard: False},
+            {limit: "holds", "household_may_appeal": "holds"},
+        ),
+        _case(
+            "barred",
+            {"household_requested_appeal": True, guard: True},
+            {limit: "holds", "household_may_appeal": "not_holds"},
+        ),
+        _case(
+            "no request",
+            {"household_requested_appeal": False, guard: False},
+            {limit: "not_holds", "household_may_appeal": "not_holds"},
+        ),
+    ]
+    assert _exception_unit_issues(tmp_path, rules, cases) == ([], [])
+
+
+def test_a_pre_limit_output_alone_fails_the_exception_pair_check(tmp_path):
+    limit = "household_may_appeal_before_paragraph_h_limit"
+    cases = [
+        _case("request", {"household_requested_appeal": True}, {limit: "holds"}),
+        _case(
+            "no request", {"household_requested_appeal": False}, {limit: "not_holds"}
+        ),
+    ]
+    complete, same_section = _exception_unit_issues(
+        tmp_path, [(limit, "household_requested_appeal")], cases
+    )
+    assert same_section == []
+    assert any(
+        "Source-stated exceptions or applicability conditions require paired "
+        "positive/blocking" in issue
+        for issue in complete
+    ), complete
 
 
 @pytest.mark.parametrize(("path", "branch_is_read"), [((), True), (("9",), False)])
