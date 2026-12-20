@@ -246,6 +246,142 @@ def apply_read_trace(
     return updated
 
 
+# At most this many distinct reasons are named in a store block; the rest are
+# counted under "other". A reason is cut to this many characters.
+_STORE_REASONS_LIMIT = 20
+STORE_REASON_CHARS = 200
+
+
+def _store_reasons(reasons: Iterable[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for reason in reasons:
+        text = str(reason)[:STORE_REASON_CHARS]
+        counts[text] = counts.get(text, 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    named = dict(ranked[:_STORE_REASONS_LIMIT])
+    other = sum(count for _reason, count in ranked[_STORE_REASONS_LIMIT:])
+    if other:
+        named["other"] = named.get("other", 0) + other
+    return named
+
+
+def _reuse_difference(stored: object, live: object) -> str | None:
+    """Why the full audit's result of a waiver is not its stored result."""
+
+    if not isinstance(stored, Mapping):
+        return "the stored result is not an object"
+    if stored.get("success") is not True:
+        return "the stored result is not green"
+    if not isinstance(live, Mapping):
+        return "the full audit has no result for it"
+    if live.get("success") is not True:
+        return "the full audit flagged it"
+    for name in ("kind", "passed", "fingerprint"):
+        if name not in stored or live.get(name) != stored.get(name):
+            return (
+                f"{name} differs: stored {stored.get(name)!r}, full audit "
+                f"{live.get(name)!r}"
+            )
+    return None
+
+
+def apply_store_check(
+    record: Mapping[str, Any],
+    *,
+    full_report: object,
+    unselected: Iterable[str],
+    check: Mapping[str, Any] | None = None,
+    error: str | None = None,
+) -> dict[str, Any]:
+    """Add the result store's decision for the unselected waivers to a record.
+
+    ``check`` is the store decision, made as ``--scope incremental
+    --read-result-store`` makes it: ``audited_live`` maps each waiver that the
+    store cannot vouch for to the reason, ``would_reuse`` maps each waiver it
+    would reuse to the stored result, and ``store_refusal`` says why the store
+    was not opened. The full audit of the same leg still ran every waiver, so
+    a reused result can be checked: a would-reuse waiver that the full audit
+    flags, or whose kind, pass state or fingerprint differs from the stored
+    result, is listed in ``reused_but_live_differs`` and makes the verdict
+    ``incremental_missed``. An ``inconclusive`` record passed in stays
+    inconclusive (the command adds the block only after a complete
+    comparison).
+
+    A refused store reuses nothing, so it gives no miss and is not unsafe. A
+    store decision that could not be made (``error``, a malformed ``check``)
+    is recorded in ``store.error`` and changes nothing else.
+    """
+
+    unselected_paths = sorted(set(unselected))
+    store: dict[str, Any] = {
+        "unselected": len(unselected_paths),
+        "would_reuse": 0,
+        "audited_live": {"count": 0, "reasons": {}},
+        "store_refusal": None,
+        "reused_but_live_differs": [],
+    }
+    updated = dict(record)
+    updated["store"] = store
+    try:
+        if error is not None:
+            raise ShadowInputError(error)
+        if check is None:
+            raise ShadowInputError("the store decision was not made")
+        if not isinstance(check, Mapping):
+            raise ShadowInputError("the store decision is not an object")
+        live = check.get("audited_live")
+        reuse = check.get("would_reuse")
+        refusal = check.get("store_refusal")
+        if not isinstance(live, Mapping) or not all(
+            isinstance(path, str) and isinstance(why, str) for path, why in live.items()
+        ):
+            raise ShadowInputError("store audited_live is not a map of reasons")
+        if not isinstance(reuse, Mapping) or not all(
+            isinstance(path, str) for path in reuse
+        ):
+            raise ShadowInputError("store would_reuse is not a map of results")
+        if refusal is not None and not isinstance(refusal, str):
+            raise ShadowInputError("store_refusal is not a string")
+        if set(live) & set(reuse):
+            raise ShadowInputError("a waiver is both reused and audited live")
+        if set(live) | set(reuse) != set(unselected_paths):
+            raise ShadowInputError(
+                "the store decision does not cover exactly the unselected waivers"
+            )
+        if refusal is not None and reuse:
+            raise ShadowInputError("a refused store reused a waiver")
+        if not isinstance(full_report, Mapping) or not isinstance(
+            full_report.get("results"), list
+        ):
+            raise ShadowInputError("full report has no results")
+        results: dict[str, Mapping[str, Any]] = {}
+        for result in full_report["results"]:
+            if isinstance(result, Mapping) and isinstance(result.get("path"), str):
+                results[result["path"]] = result
+    except ShadowInputError as exc:
+        store["error"] = str(exc)
+        return updated
+
+    differs = []
+    for path in sorted(reuse):
+        why = _reuse_difference(reuse[path], results.get(path))
+        if why is not None:
+            differs.append({"path": path, "why": why})
+    store["would_reuse"] = len(reuse)
+    store["audited_live"] = {
+        "count": len(live),
+        "reasons": _store_reasons(live.values()),
+    }
+    store["store_refusal"] = (
+        refusal[:STORE_REASON_CHARS] if refusal is not None else None
+    )
+    store["reused_but_live_differs"] = differs
+    if differs and updated.get("verdict") != VERDICT_INCONCLUSIVE:
+        updated["verdict"] = VERDICT_MISSED
+        updated["unsafe"] = True
+    return updated
+
+
 def shadow_summary_line(record: Mapping[str, Any]) -> str:
     """One line for a log or a job summary."""
 
@@ -270,6 +406,22 @@ def shadow_summary_line(record: Mapping[str, Any]) -> str:
         parts.append(f"missed {len(missed)}, first {missed[0]}")
     if extra:
         parts.append(f"extra {len(extra)}, first {extra[0]}")
+    store = record.get("store")
+    if isinstance(store, Mapping):
+        if store.get("error") is not None:
+            parts.append(f"result store: not decided ({store['error']})")
+        elif store.get("store_refusal") is not None:
+            parts.append(f"result store refused: {store['store_refusal']}")
+        else:
+            parts.append(
+                f"result store would reuse {store.get('would_reuse')} of "
+                f"{store.get('unselected')} unselected"
+            )
+        differs = store.get("reused_but_live_differs") or []
+        if differs:
+            first = differs[0]
+            name = first.get("path") if isinstance(first, Mapping) else first
+            parts.append(f"reused but live differs {len(differs)}, first {name}")
     errors = record.get("errors") or []
     if errors:
         parts.append(f"error: {errors[0]}")
