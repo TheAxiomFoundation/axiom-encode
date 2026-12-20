@@ -59,7 +59,10 @@ for that shape only. Then two more forms are read, and nothing else changes:
   may be the counted relation ``R``. The witness evaluates that operand in
   each case of the pair from the members' inputs; it must give the neutral
   value of the top-level operator (false for ``or``, true for ``and``) in
-  both cases, so the count comparison alone decides the output.
+  both cases, so the count comparison alone decides the output. Every case
+  that asserts ``Q`` must agree with that evaluation. The input rule
+  compares input names only: a differently named input with the same
+  meaning is not detected.
 
 The comparison with the source number must still be the only one.
 
@@ -532,6 +535,29 @@ def _predicate_witnessed(
     return seen == {True, False}
 
 
+def _asserted_cases_agree(
+    predicate: _Predicate,
+    cases: Sequence[Mapping[str, Any]],
+    key_names: Callable[[object], set[str]],
+) -> bool:
+    """Every case that asserts ``predicate`` agrees with its evaluation."""
+
+    for case in cases:
+        has, value = _output_value(case, predicate.name)
+        truth = _as_truth(value) if has else None
+        if truth is None:
+            return False
+        try:
+            evaluated = predicate.evaluate(
+                _member_values(case.get("input"), predicate.inputs, key_names)
+            )
+        except _Unresolved:
+            return False
+        if evaluated != truth:
+            return False
+    return True
+
+
 def _threshold_number(
     threshold: ast.expr,
     rules: Mapping[str, Mapping[str, Any]],
@@ -838,6 +864,15 @@ def witnesses(
         if not all(in_effect(case) for case in predicate_cases):
             continue
         if not _predicate_witnessed(predicate, predicate_cases, key_names):
+            continue
+        if not all(
+            _asserted_cases_agree(
+                term.predicate,
+                asserted_by_rule.get(term.predicate.name, ()),
+                key_names,
+            )
+            for term in count_terms_to_evaluate
+        ):
             continue
         rest = _rest_names_and_numbers(rest_terms, principal_rules, rules, parse)
         if rest is None:

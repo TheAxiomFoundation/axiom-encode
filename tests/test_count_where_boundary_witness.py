@@ -994,6 +994,71 @@ def test_an_ordinal_in_a_name_is_not_a_second_count_of_one():
                 ),
             ],
         ),
+        # A negation or exception cue earlier in the clause turns the side of
+        # the count around: not this shape.
+        (
+            "neither_nor_more_than_one",
+            "A household with neither a household flag nor more than one member "
+            "who is age 60 or older qualifies for the higher asset limit.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
+        (
+            "unless_more_than_one",
+            "A household qualifies for the higher asset limit unless it has more "
+            "than one member who is age 60 or older, or a household flag.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
+        # A run of spaces before "of the following" does not hide the "of".
+        (
+            "spaced_one_of_the_following",
+            "A household that meets at least one    of the following conditions "
+            "qualifies for the higher asset limit: a member is age 60 or older; "
+            "a household flag.",
+            f"count_where({R}, {PERSON_RULE}) >= 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "none", [_member(59), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "one", [_member(60), _member(30)], True, household_flag=False
+                ),
+            ],
+        ),
+        # The other member count's own asserted cases contradict the
+        # witness's evaluation of it.
+        (
+            "other_member_count_cases_disagree",
+            ALL_OR_AT_LEAST_ONE,
+            f"{ALL_RESIDENTS} or count_where({R}, {PERSON_RULE}) >= 1",
+            ALL_OR_AT_LEAST_ONE_CASES
+            + [
+                {
+                    "name": "resident_misasserted",
+                    "period": "2026-08",
+                    "input": {f"{PREFIX}#input.person_is_long_term_resident": True},
+                    "output": {f"{PREFIX}#{RESIDENT_RULE}": "not_holds"},
+                }
+            ],
+        ),
         # A negated operand: the side of the count is not read.
         (
             "negated_operand",
@@ -1089,6 +1154,11 @@ def test_one_third_is_not_a_count_of_one():
         ("a household with not more than one member", False),
         ("a household meets at least one of the following", False),
         ("a household with one member", False),
+        ("neither a flag nor more than one member", False),
+        ("it does not qualify unless it has more than one member", False),
+        ("a household that doesn't have more than one member", False),
+        ("at least one    of the following", False),
+        ("no flag. A household with more than one member", True),
     ],
 )
 def test_count_of_one_shape(text, expected):

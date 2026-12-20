@@ -52107,7 +52107,16 @@ _ORDINAL_NUMERAL = re.compile(
 _COUNT_OF_ONE_COMPARATOR = re.compile(
     r"\b(?:more\s+than|at\s+least)\s+$", flags=re.IGNORECASE
 )
-_NEGATING_WORD_BEFORE = re.compile(r"\b(?:no|not)\s+$", flags=re.IGNORECASE)
+# Narrows the count-of-one shape only (strict direction): a negation or
+# exception cue earlier in the same clause can turn the side of the count
+# around ("no more than one", "neither ... nor more than one", "unless it has
+# more than one").
+_NEGATION_OR_EXCEPTION_CUE = re.compile(
+    r"\b(?:no|not|nor|neither|never|none|unless|except|without)\b|n't\b",
+    flags=re.IGNORECASE,
+)
+_CLAUSE_BOUNDARY = re.compile(r"(?<!\d)\.(?!\d)|[;:\n]")
+_COUNTED_NOUN_AFTER = re.compile(r"\s+(?!of\b)[A-Za-z]", flags=re.IGNORECASE)
 
 
 def _is_count_of_one_threshold(
@@ -52116,8 +52125,11 @@ def _is_count_of_one_threshold(
     """The boundary is a count of one: "more than one X" or "at least one X".
 
     The number is the cardinal `one` (or `1`) at its own position in the
-    branch text, right after `more than` or `at least` (with no negating
-    `no` / `not` in front) and right before a word other than `of`.
+    branch text, right after `more than` or `at least` (with no negation
+    or exception cue earlier in the same clause) and right before a word
+    other than `of`. A duration ("more than one month") can match; that is
+    harmless, because the only route this shape opens is a `count_where`
+    over relation members.
     Anything else, a position that does not map back to the branch text
     included, is not this shape.
     """
@@ -52131,13 +52143,19 @@ def _is_count_of_one_threshold(
     if text[start:end].lower() not in {"one", "1"} or text[start:end] != boundary.raw:
         return False
     comparator = _COUNT_OF_ONE_COMPARATOR.search(text, 0, start)
+    if comparator is None:
+        return False
+    clause_start = max(
+        (
+            match.end()
+            for match in _CLAUSE_BOUNDARY.finditer(text, 0, comparator.start())
+        ),
+        default=0,
+    )
     return bool(
-        comparator
-        # A negating `no` / `not` in front turns the floor into a ceiling
-        # ("no more than one"); that is not this shape.
-        and not _NEGATING_WORD_BEFORE.search(text, 0, comparator.start())
+        not _NEGATION_OR_EXCEPTION_CUE.search(text, clause_start, comparator.start())
         # A noun follows; "one of the following" selects, it does not count.
-        and re.match(r"\s+(?!of\b)[A-Za-z]", text[end : end + 5], re.IGNORECASE)
+        and _COUNTED_NOUN_AFTER.match(text, end)
     )
 
 
