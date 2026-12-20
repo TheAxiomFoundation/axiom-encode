@@ -1,3 +1,7 @@
+## 0.2.2476
+
+- Replacement lane slice 4: review context and binding schema of a reviewed replacement (inactive) (#2700)
+
 ## 0.2.2475
 
 - Re-stamp each checkout once per ProgramSpec ownership discovery and memoize its parse facts (#2699)
