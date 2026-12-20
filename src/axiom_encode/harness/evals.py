@@ -9430,6 +9430,69 @@ class _CitedCfrSectionGroup:
         return f"{self.title} CFR {self.part}.{self.section}"
 
 
+# Rendered only for a federal CFR paragraph unit, inside the complete-source
+# deferral rules. In the CFR-deferral A/B of 2026-12-19, 60 of 156 refused
+# deferral entries named a paragraph of the unit's own section, which the
+# validator never accepts as a dependency. A section unit holds its
+# paragraphs itself and gets no rule.
+_CFR_OWN_SECTION_DEFERRAL_RULE = """\
+  In this U.S. regulation paragraph unit, another paragraph of the unit's own
+  section outside this unit (`paragraph (e)(1) of this section`, or a `§`/CFR
+  citation with the unit's own title, part and section; not this paragraph,
+  its branches or the paragraphs that contain it) is not a dependency to defer
+  on: the completeness validator never accepts it as one. When a branch uses
+  an amount or determination from such a paragraph, import that paragraph's
+  export when the context lists one; otherwise declare that amount or
+  determination as a local `input:` whose name keeps the paragraph pointer
+  (for example `allotment_under_paragraph_e_1`), and encode the branch. When a
+  branch makes an exception for such a paragraph (`except`, `unless`, `subject
+  to`), import that paragraph's export as a guard when the context lists one.
+  Otherwise, for each paragraph that the exception cites, emit the general
+  rule that the branch states as an output named with the suffix
+  `_before_paragraph_<markers>_limit`, and emit the branch's output as that
+  rule guarded by one local Boolean input for each cited paragraph, named
+  after the source's own exception words and keeping that paragraph's pointer
+  (for `except as provided in paragraph (h)`:
+  `household_may_appeal_before_paragraph_h_limit and not
+  household_appeal_barred_as_provided_in_paragraph_h`), with companion tests
+  that toggle each input; do not defer it. Where `except`, `unless` or
+  `subject to` comes before the citation of such a paragraph in the same
+  sentence or clause, and the branch uses an amount or determination from that
+  paragraph without an import, also emit a derived output named with the
+  suffix for that paragraph whose formula is the local input (for example
+  `allotment_before_paragraph_e_1_limit` with formula
+  `allotment_under_paragraph_e_1`). For such
+  a paragraph this rule replaces every other rule in this prompt that says to
+  defer the affected output or the module on a cross-reference, not to model a
+  cross-referenced value as a local input, to stop with a missing-upstream
+  request, or not to emit a formula that ignores a carve-out, including
+  deferral ground (1) of the branch coverage plan. Never defer the whole unit
+  because it refers to such a paragraph. For example, a 7 CFR 273.10(a) unit
+  that says `as calculated in paragraph (e)(1) of this section` imports the
+  273.10(e)(1) export or declares that amount as an input. A repeal or
+  runtime-gap deferral whose `reason` cites the branch itself is not affected.
+"""
+
+
+def _cfr_own_section_deferral_rule(corpus_citation_path: str | None) -> str:
+    """Return the own-section deferral rule for a CFR paragraph unit, else ``""``."""
+
+    if (
+        not corpus_citation_path
+        or _us_cfr_unit_section_key(corpus_citation_path) is None
+    ):
+        return ""
+    try:
+        citation_path = _corpus_resolver.normalize_corpus_identifier(
+            corpus_citation_path
+        )
+    except (_corpus_resolver.CorpusResolutionError, ValueError):
+        return ""
+    if len(citation_path.split("/")) <= 5:
+        return ""
+    return _CFR_OWN_SECTION_DEFERRAL_RULE
+
+
 def _us_cfr_unit_section_key(citation: str) -> tuple[str, str, str] | None:
     """Return (title, part, section) when the unit is a US CFR provision."""
     try:
@@ -15459,7 +15522,9 @@ Complete-source-unit mode is enabled for this request:
   the unit's own path (here `us/regulation/7/273/10`). Follow the citation
   with the concrete missing input or runtime capability; do not infer a
   citation beyond the supplied source.
-  Never guess a blocker target.
+"""
+            + _cfr_own_section_deferral_rule(corpus_citation_path)
+            + """  Never guess a blocker target.
 """
             + _format_branch_coverage_plan(
                 deferral_anchor,

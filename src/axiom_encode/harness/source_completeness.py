@@ -2623,6 +2623,116 @@ for those <source-stated modifiers> rates is supplied in the available context`;
 not repeat the dependency in that missing object or append a relative clause."""
 
 
+# A refused reason of a CFR paragraph unit that defers on another paragraph of
+# the unit's own section: `paragraph (h) of this section`, or a closed-grammar
+# CFR citation of the unit's title, part and section, as the direct object of a
+# dependency frame (`until <it> is encoded`, `depends on <it>` to the end of
+# the clause, a comma or a closing parenthesis). A reference to the unit's own
+# paragraph, one of its branches or one of its ancestors is not "another
+# paragraph"; a reference that is not that direct object (inside a runtime-gap
+# description or a relative clause) is not the dependency. A section unit
+# holds its paragraphs itself.
+# One list or range item after a paragraph chain: `, (c)`, `, and (c)`, ` and (c)`,
+# ` through (g)`, `-(iii)`. Each separator form starts differently, so a failed
+# match backtracks in linear time (an `\s*` before an `\s*and` was exponential).
+_LIST_ITEM = (
+    r"(?:(?:\s*,\s*(?:(?:and|or|through)\s*)?|\s+(?:and|or|through)\s*|\s*[-\u2013]\s*)"
+    r"(?:\(\s*[A-Za-z0-9]+\s*\))+)"
+)
+_OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
+    r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
+    + _LIST_ITEM
+    + r"*\s+of\s+this\s+section\b",
+    flags=re.IGNORECASE,
+)
+_PARAGRAPH_CHAIN = re.compile(r"(?:\(\s*[A-Za-z0-9]+\s*\))+")
+_DEPENDENCY_OBJECT_START = re.compile(
+    r"(?:\buntil|\bdepends?\s+on)\s+$", flags=re.IGNORECASE
+)
+# A list or range tail of a CFR citation: `7 CFR 273.10(e) through (g)`.
+_DEPENDENCY_LIST_TAIL = _LIST_ITEM + "*"
+_UNTIL_OBJECT_END = re.compile(
+    _DEPENDENCY_LIST_TAIL + r"\s+(?:is|are)\s+encoded\b", flags=re.IGNORECASE
+)
+_DEPENDS_OBJECT_END = re.compile(_DEPENDENCY_LIST_TAIL + r"\s*(?:[.;,)]|$)")
+_OWN_SECTION_DEPENDENCY_HINT = (
+    "\nThis `reason` defers on another paragraph of the unit's own CFR "
+    "section, which is not a dependency to defer on. When the branch uses an "
+    "amount or determination from that paragraph, import its export when the "
+    "context lists one; otherwise declare that amount or determination as a "
+    "local input whose name keeps the paragraph pointer (for example "
+    "`..._under_paragraph_e_1`), and encode the branch. For an `except`, "
+    "`unless` or `subject to` reference to that paragraph, import its export as "
+    "a guard when the context lists one; otherwise, for each cited paragraph, "
+    "emit the general rule as an output named with the suffix "
+    "`_before_paragraph_<markers>_limit`, and emit the branch's output as that "
+    "rule guarded by one local Boolean input for each cited paragraph, whose "
+    "name keeps that paragraph's pointer, with companion tests that toggle each "
+    "input, and do not defer it. Where `except`, `unless` or `subject to` comes "
+    "before the citation in the same sentence or clause, a local input for an "
+    "amount or determination from that paragraph also gets a derived output "
+    "named with the suffix for that paragraph whose formula is the input."
+)
+
+
+def _marker_kind(label: str) -> str:
+    if label.isdigit():
+        return "digit"
+    return "upper" if label.isupper() else "lower"
+
+
+def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) -> bool:
+    """Whether a CFR paragraph unit's ``reason`` defers on another own paragraph."""
+
+    cfr_unit = _cfr_unit_identity(corpus_citation_path)
+    if cfr_unit is None or not reason:
+        return False
+    unit_fragments = tuple(
+        part.lower() for part in corpus_citation_path.strip("/").split("/")[5:]
+    )
+    if not unit_fragments:
+        return False
+
+    def another_paragraph(fragments: tuple[str, ...]) -> bool:
+        fragments = tuple(fragment.lower() for fragment in fragments)
+        if not fragments:
+            return False
+        shorter = min(len(fragments), len(unit_fragments))
+        return fragments[:shorter] != unit_fragments[:shorter]
+
+    def direct_object(start: int, end: int) -> bool:
+        frame = _DEPENDENCY_OBJECT_START.search(reason[:start])
+        if frame is None:
+            return False
+        rest = reason[end:]
+        if frame.group(0).lower().startswith("until"):
+            return _UNTIL_OBJECT_END.match(rest) is not None
+        return _DEPENDS_OBJECT_END.match(rest) is not None
+
+    for match in _OWN_SECTION_PARAGRAPH_REFERENCE.finditer(reason):
+        if not direct_object(*match.span()):
+            continue
+        chains: list[tuple[str, ...]] = []
+        for chain in _PARAGRAPH_CHAIN.finditer(match.group(0)):
+            labels = tuple(re.findall(r"\(\s*([A-Za-z0-9]+)\s*\)", chain.group(0)))
+            # A shorter list or range item whose first marker has the kind of
+            # the marker at that level continues the chain before it:
+            # `paragraphs (a)(1) and (2)` names (a)(2); `(a)(1) and (b)` names (b).
+            if chains and len(labels) < len(chains[-1]):
+                level = len(chains[-1]) - len(labels)
+                if _marker_kind(labels[0]) == _marker_kind(chains[-1][level]):
+                    labels = chains[-1][:level] + labels
+            chains.append(labels)
+        if any(another_paragraph(chain) for chain in chains):
+            return True
+    return any(
+        citation.identity == cfr_unit
+        and another_paragraph(citation.fragments)
+        and direct_object(*citation.match.span())
+        for citation in _cfr_dependency_citations(reason, unit_title=cfr_unit[0])
+    )
+
+
 _RECOGNIZED_DEFERRAL_CITATION_HINT = (
     "\nThe current-source branch citation in `reason` is already "
     "recognized; correct the bounded dependency, runtime-gap, or repeal "
@@ -2636,8 +2746,13 @@ def _imprecise_deferral_retry_shape(
     path: tuple[str, ...],
     reason: str = "",
     branch_is_read: bool = True,
+    own_section_hint: bool = False,
 ) -> str:
     """Render branch-specific retry guidance without inventing source facts.
+
+    ``own_section_hint`` (the `reason-imprecise` caller only) appends the
+    own-section rule when a CFR reason defers on another paragraph of the
+    unit's own section (`_reason_defers_on_own_cfr_section`).
 
     ``branch_is_read=False`` marks a path that the source reader did not find.
     The two hints that give a citation "required in `reason`" for the branch
@@ -2718,6 +2833,10 @@ def _imprecise_deferral_retry_shape(
         if _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
         else _IMPRECISE_DEFERRAL_RETRY_EXAMPLE
     )
+    if own_section_hint and _reason_defers_on_own_cfr_section(
+        reason, corpus_citation_path
+    ):
+        branch_hint += _OWN_SECTION_DEPENDENCY_HINT
     shape = _IMPRECISE_DEFERRAL_RETRY_SHAPE.replace("{example}", example)
     return f"{shape}{branch_hint}"
 
@@ -12034,6 +12153,7 @@ def _deferred_coverage(
                     # A citation "required in `reason`" would mislead for a
                     # branch the reader did not find.
                     branch_is_read=not unread_branch_note,
+                    own_section_hint=True,
                 )
             issues.append(
                 ValidationIssue(
