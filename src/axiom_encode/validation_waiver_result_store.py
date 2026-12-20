@@ -190,117 +190,113 @@ def _path_state(path: Path) -> str:
 
 
 _HEAD_RE = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64}|ref: refs/heads/[^\0\n]+)\n?")
-_EXTRAHEADER_RE = re.compile(rb"^[ \t]*extraheader[ \t]*=", re.IGNORECASE)
-_SECTION_RE = re.compile(rb"^[ \t]*\[")
-_BRANCH_SECTION_RE = re.compile(rb'^[ \t]*\[branch[ \t]+"[^"\n]*"\][ \t]*$')
-_INCLUDE_SECTION_RE = re.compile(rb"^[ \t]*\[include(?:if)?\b", re.IGNORECASE)
-_PATH_RE = re.compile(rb"^[ \t]*path[ \t]*=", re.IGNORECASE)
-_GIT_CONFIG_LABELS = {".git/config", ".git/config.worktree"}
+_GIT_CONFIG_NAMES = {"config", "config.worktree"}
 
 
-_INCLUDE_DEPTH = 10  # Git's own limit on nested includes
+def _is_git_config_file(path: PurePosixPath | Path) -> bool:
+    """A Git configuration file of a Git directory, keyed by Git's own listing."""
+
+    return path.name in _GIT_CONFIG_NAMES and ".git" in path.parts[:-1]
 
 
-def _logical_lines(raw: bytes) -> list[bytes]:
-    """Physical lines joined where a backslash continues one onto the next."""
+def _git_config_material(root: Path) -> dict[str, Any]:
+    """The checkout's effective Git configuration, as Git itself lists it.
 
-    lines: list[bytes] = []
-    pending = b""
-    for line in raw.splitlines(keepends=True):
-        pending += line
-        if not line.rstrip(b"\r\n").endswith(b"\\"):
-            lines.append(pending)
-            pending = b""
-    if pending:
-        lines.append(pending)
-    return lines
-
-
-def _include_token(base: Path | None, line: bytes, depth: int) -> bytes:
-    """One include ``path`` as the digest of the file it names, in place.
-
-    The token keeps Git's load order: swapping the contents of two included
-    files changes the including file's bytes as the key holds them.
+    ``git config --list --includes --show-origin --show-scope`` gives every
+    entry that Git loads, in load order, with its scope and origin; Git does
+    the parsing (comments, continued values, conditional includes). The key
+    holds the entries without what differs between a push run on main and a
+    merge-group run of the same tree, and that validation does not use:
+    ``http.*.extraheader`` credentials, ``branch.*`` entries (the checked-out
+    branch) and ``safe.directory``. Each origin is named by its scope and
+    its place in the load order, never by path, and an include's ``path``
+    value is one token, so an included credentials file of a random name
+    keys the same; the entries that it loads stay, in place. The raw bytes
+    of the origin files are not keyed: they hold the credential and branch
+    lines, and the entries are what Git reads from them.
     """
 
-    if base is None:
-        return b"\tpath = <include>\n"
-    from axiom_encode.repo_routing import _git_config_file_path
+    import subprocess
 
     try:
-        value = line.split(b"=", 1)[1].decode("utf-8").strip()
-    except (IndexError, UnicodeDecodeError):
-        raise ResultKeyUnavailable("a Git include path is not text") from None
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1]
-    target = _git_config_file_path(str(base), value)
-    if target is None:
-        raise ResultKeyUnavailable("a Git include path cannot be resolved")
-    if depth >= _INCLUDE_DEPTH:
-        raise ResultKeyUnavailable("Git includes nest too deep")
-    state = _path_state(target)
-    if state == "file":
-        digest = hashlib.sha256(
-            _git_config_bytes(target.read_bytes(), base=target.parent, depth=depth + 1)
-        ).hexdigest()
-    elif state in {"absent", "directory"}:
-        digest = state
-    else:
-        raise ResultKeyUnavailable("a Git include target is not plain")
-    return b"\tpath = <include " + digest.encode("ascii") + b">\n"
-
-
-def _git_config_bytes(raw: bytes, *, base: Path | None = None, depth: int = 0) -> bytes:
-    """A Git configuration file without what differs between checkouts.
-
-    Drops ``extraheader`` credential lines and ``[branch "..."]`` sections,
-    and holds each include ``path`` as the digest of the file it names
-    (resolved from ``base``, the directory of this file): ``actions/checkout``
-    can keep its credentials in a separate file of a random name, included
-    from ``.git/config``. Lines continued with a backslash are one line.
-    """
-
-    kept: list[bytes] = []
-    in_branch = in_include = False
-    for line in _logical_lines(raw):
-        if _SECTION_RE.match(line):
-            in_branch = bool(_BRANCH_SECTION_RE.match(line.rstrip(b"\r\n")))
-            in_include = bool(_INCLUDE_SECTION_RE.match(line))
-        if in_branch or _EXTRAHEADER_RE.match(line):
+        completed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "config",
+                "--list",
+                "--includes",
+                "--show-origin",
+                "--show-scope",
+                "-z",
+            ],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ResultKeyUnavailable(
+            f"Git configuration cannot be listed: {exc}"
+        ) from exc
+    if completed.returncode != 0:
+        raise ResultKeyUnavailable("Git configuration cannot be listed")
+    fields = completed.stdout.split(b"\0")
+    if fields and fields[-1] == b"":
+        fields.pop()
+    if len(fields) % 3:
+        raise ResultKeyUnavailable("Git configuration listing is malformed")
+    labels: dict[tuple[bytes, bytes], str] = {}
+    counts: dict[bytes, int] = {}
+    entries: list[list[str | None]] = []
+    keep_head = False
+    for scope, origin, setting in zip(fields[::3], fields[1::3], fields[2::3]):
+        name, separator, raw_value = setting.partition(b"\n")
+        key = name.decode("utf-8", "backslashreplace")
+        lowered = key.lower()
+        if lowered.startswith("includeif.onbranch:"):
+            keep_head = True
+        if (
+            lowered.startswith("branch.")
+            or lowered == "safe.directory"
+            or (lowered.startswith("http.") and lowered.endswith(".extraheader"))
+        ):
             continue
-        if in_include and _PATH_RE.match(line):
-            line = _include_token(base, line, depth)
-        kept.append(line)
-    return b"".join(kept)
+        if (scope, origin) not in labels:
+            labels[(scope, origin)] = f"{scope.decode('ascii', 'replace')}-" + str(
+                counts.setdefault(scope, 0)
+            )
+            counts[scope] += 1
+        value: str | None = (
+            raw_value.decode("utf-8", "backslashreplace") if separator else None
+        )
+        if lowered == "include.path" or (
+            lowered.startswith("includeif.") and lowered.endswith(".path")
+        ):
+            value = "<include>"
+        entries.append([labels[(scope, origin)], key, value])
+    return {"entries": entries, "keep_head": keep_head}
 
 
-def _git_metadata_bytes(
-    relative: str, raw: bytes, *, keep_head: bool = False, base: Path | None = None
-) -> bytes:
+def _git_metadata_bytes(relative: str, raw: bytes, *, keep_head: bool = False) -> bytes:
     """Bytes of a Git metadata file as the key holds them.
 
     The same tree checks out differently in a push run on main and in a
     later merge-group run: ``actions/checkout`` writes ``HEAD`` as
     ``ref: refs/heads/main`` in one and ``ref: refs/heads/gh-readonly-queue/
-    ...`` in the other (or a detached object id), adds a ``[branch "..."]``
-    section for that branch to ``.git/config``, and writes an
-    ``extraheader`` credential line there for fetches. Validation uses none
-    of them: waiver fingerprints hold no branch name or commit id, and
-    validation fetches nothing. The key therefore holds ``HEAD`` as one
-    token when it names a branch or a commit, and ``.git/config`` without
-    ``extraheader`` lines and ``[branch]`` sections. Every other byte stays.
-    ``keep_head`` keeps ``HEAD`` raw: a configuration with an
-    ``includeIf "onbranch:..."`` reads other files by branch name.
+    ...`` in the other (or a detached object id). Validation does not use
+    it: waiver fingerprints hold no branch name or commit id. The key holds
+    ``HEAD`` as one token when it names a branch or a commit, unless
+    ``keep_head``: a configuration with an ``includeIf "onbranch:..."``
+    loads other entries by branch name.
     """
 
     if relative == ".git/HEAD":
         return b"HEAD\n" if not keep_head and _HEAD_RE.fullmatch(raw) else raw
-    if relative in _GIT_CONFIG_LABELS:
-        return _git_config_bytes(raw, base=base)
     return raw
 
 
-def _file_digest(path: Path, relative: str = "") -> str:
+def _file_digest(path: Path, relative: str = "", *, keep_head: bool = False) -> str:
     state = _path_state(path)
     if state in {"absent", "directory"}:
         # Opening a directory reads no bytes; its entries are keyed only
@@ -308,17 +304,10 @@ def _file_digest(path: Path, relative: str = "") -> str:
         return state
     if state != "file":
         raise ResultKeyUnavailable(f"opened path is not a regular file: {path}")
-    keep_head = False
-    if relative == ".git/HEAD":
-        config = Path(path).parent / "config"
-        keep_head = (
-            _path_state(config) == "file"
-            and b"onbranch:" in config.read_bytes().lower()
-        )
+    if relative and _is_git_config_file(PurePosixPath(relative)):
+        return "git configuration"
     return hashlib.sha256(
-        _git_metadata_bytes(
-            relative, path.read_bytes(), keep_head=keep_head, base=Path(path).parent
-        )
+        _git_metadata_bytes(relative, path.read_bytes(), keep_head=keep_head)
     ).hexdigest()
 
 
@@ -347,7 +336,9 @@ def _relative_paths(values: object, *, label: str) -> list[str]:
     return sorted(set(paths))
 
 
-def _trace_material(root: Path, trace: Mapping[str, Any], *, label: str) -> dict:
+def _trace_material(
+    root: Path, trace: Mapping[str, Any], *, label: str, keep_head: bool = False
+) -> dict:
     """The current state of what one trace segment read: bytes, states, entries."""
 
     if not isinstance(trace, Mapping):
@@ -374,7 +365,7 @@ def _trace_material(root: Path, trace: Mapping[str, Any], *, label: str) -> dict
         listed.update(_relative_paths(modeled.get(scan, []), label=scan))
     return {
         "opened": {
-            relative: _file_digest(root / relative, relative)
+            relative: _file_digest(root / relative, relative, keep_head=keep_head)
             for relative in opened
             if relative not in index_only
         },
@@ -401,40 +392,43 @@ def _place_label(root: Path, dependency_roots: Sequence[Path], path: Path) -> st
     raise ResultKeyUnavailable("an import closure file is outside every known root")
 
 
-def _global_git_configs() -> dict[str, str]:
-    """The global Git configuration files, by fixed slot label.
-
-    The same candidates as the scope's Git identity inputs.
-    """
+def _global_git_configs() -> set[str]:
+    """The global Git configuration files: the scope's Git identity inputs."""
 
     home = Path(os.environ.get("HOME", str(Path.home()))).expanduser()
     xdg = Path(os.environ.get("XDG_CONFIG_HOME", str(home / ".config"))).expanduser()
     return {
-        os.path.abspath(home / ".gitconfig"): "global:.gitconfig",
-        os.path.abspath(xdg / "git" / "config"): "global:git/config",
+        os.path.abspath(home / ".gitconfig"),
+        os.path.abspath(xdg / "git" / "config"),
     }
 
 
-def _shared_dependency_material(root: Path, paths: Sequence[Path]) -> dict[str, Any]:
+def _shared_dependency_material(
+    root: Path,
+    paths: Sequence[Path],
+    *,
+    config_inputs: Sequence[Path] = (),
+    keep_head: bool = False,
+) -> dict[str, Any]:
     """The state of the inputs every waiver's validation reads.
 
     These are the ledger, ``.axiom/toolchain.toml`` and the Git identity
     inputs, read by the scope's static model whether or not the trace saw
-    them. Validation reads the checkout's origin and worktree through Git,
-    and a global, system or included configuration can change both (for
-    example ``url.<base>.insteadOf``), so their bytes are keyed too. No
+    them. The Git configuration files among them (``config_inputs``, the
+    global files and each Git directory's ``config``) are keyed by Git's
+    own listing of the entries (``_git_config_material``), not by bytes. No
     label is a local path: a file in the checkout is named by its path
-    there, a Git marker of a parent directory by its depth, a global
-    configuration by its slot, and the other files outside the checkout
-    (system configurations, include targets) only by the sorted list of
-    their digests, so a random include file name keys the same.
+    there, a Git marker of a parent directory by its depth, and any other
+    file outside the checkout only by the sorted list of digests.
     """
 
     root = Path(os.path.abspath(root))
-    global_configs = _global_git_configs()
+    configs = _global_git_configs() | {os.path.abspath(path) for path in config_inputs}
     material: dict[str, Any] = {}
     outside: list[str] = []
     for path in sorted({Path(os.path.abspath(value)) for value in paths}):
+        if str(path) in configs or _is_git_config_file(path):
+            continue
         state = _path_state(path)
         if state == "other":
             raise ResultKeyUnavailable("a shared validation input is not plain")
@@ -443,7 +437,7 @@ def _shared_dependency_material(root: Path, paths: Sequence[Path]) -> dict[str, 
         except ValueError:
             label = None
         if label is not None:
-            material[label] = _file_digest(path, label)
+            material[label] = _file_digest(path, label, keep_head=keep_head)
             continue
         depth = len(root.parts) - len(path.parent.parts)
         if (
@@ -453,18 +447,9 @@ def _shared_dependency_material(root: Path, paths: Sequence[Path]) -> dict[str, 
         ):
             material["../" * depth + ".git"] = state
             continue
-        digest = (
-            hashlib.sha256(
-                _git_config_bytes(path.read_bytes(), base=path.parent)
-            ).hexdigest()
-            if state == "file"
-            else state
+        outside.append(
+            hashlib.sha256(path.read_bytes()).hexdigest() if state == "file" else state
         )
-        slot = global_configs.get(str(path))
-        if slot is not None:
-            material[slot] = digest
-        else:
-            outside.append(digest)
     material["outside"] = sorted(outside)
     return material
 
@@ -549,6 +534,7 @@ def waiver_result_key(
     composition_sha256: str | None,
     closure: Mapping[str, str] | None = None,
     shared: Mapping[str, Any] | None = None,
+    keep_head: bool = False,
 ) -> str:
     """Return ``key(W)``, or raise ``ResultKeyUnavailable``."""
 
@@ -559,7 +545,7 @@ def waiver_result_key(
         raise ResultKeyUnavailable("the import closure was not established")
     if shared is None:
         raise ResultKeyUnavailable("the shared segment was not given")
-    read = _trace_material(root, trace, label="waiver")
+    read = _trace_material(root, trace, label="waiver", keep_head=keep_head)
     module = root / path
     if _path_state(module) != "file":
         raise ResultKeyUnavailable(f"waived module is not a regular file: {path}")
@@ -865,8 +851,7 @@ def result_keys(
         context.checked()
         if shared_trace is None:
             raise ResultKeyUnavailable("the shared segment was not recorded")
-        shared = _trace_material(root, shared_trace, label="shared")
-    except (OSError, ResultKeyUnavailable) as exc:
+    except ResultKeyUnavailable as exc:
         return {path: ("unavailable", str(exc)) for path in waivers}
     places: dict[str, tuple[tuple[Path, ...], bool]] = {}
     closures: dict[str, dict[str, str]] = {}
@@ -880,10 +865,22 @@ def result_keys(
                 == _normalize_rulespec_dependency_roots(dependency_roots)
                 else _ReadSets(root, dependency_roots)
             )
+            git_config = (
+                _git_config_material(root)
+                if reader.git_boundary is not None
+                else {"entries": None, "keep_head": False}
+            )
+            keep_head = bool(git_config["keep_head"])
             shared = {
-                **shared,
+                **_trace_material(
+                    root, shared_trace, label="shared", keep_head=keep_head
+                ),
+                "git_config": git_config["entries"],
                 "dependencies": _shared_dependency_material(
-                    root, sorted(reader.shared_dependencies())
+                    root,
+                    sorted(reader.shared_dependencies()),
+                    config_inputs=reader.git_config_inputs,
+                    keep_head=keep_head,
                 ),
             }
         except (OSError, ValueError, _GitProbeError) as exc:
@@ -928,6 +925,7 @@ def result_keys(
                     composition_sha256=composition_sha256 if composition else None,
                     closure=closures[path],
                     shared=shared,
+                    keep_head=keep_head,
                 ),
             )
         except (OSError, ResultKeyUnavailable) as exc:

@@ -451,28 +451,16 @@ def test_only_an_ancestor_git_marker_is_named_by_depth(tmp_path):
     assert material["outside"] == ["directory"]
 
 
-def test_onbranch_configuration_keeps_the_raw_head(tmp_path):
-    root = tmp_path / "checkout"
-    _write(root, ".git/config", '[includeIf "onbranch:main"]\n\tpath = x\n')
-    _write(root, ".git/HEAD", "ref: refs/heads/main\n")
-    main = _git_material(root)
-    _write(root, ".git/HEAD", "ref: refs/heads/other\n")
-
-    assert main != _git_material(root)
-
-
-def test_git_head_object_id_and_checkout_credentials_are_not_in_the_key():
+def test_git_head_object_id_and_branch_are_not_in_the_key():
     head = store._git_metadata_bytes
     assert head(".git/HEAD", b"a" * 40 + b"\n") == head(".git/HEAD", b"b" * 40)
     assert head(".git/HEAD", b"ref: refs/heads/main\n") == head(
         ".git/HEAD", b"ref: refs/heads/other\n"
     )
     assert head(".git/HEAD", b"ref: refs/tags/v1\n") != head(".git/HEAD", b"a" * 40)
-    config = b'[core]\n\tbare = false\n[http "https://github.com/"]\n'
-    assert head(".git/config", config + b"\textraheader = AUTHORIZATION: x\n") == (
-        head(".git/config", config + b"\tExtraHeader = AUTHORIZATION: y\n")
+    assert head(".git/HEAD", b"ref: refs/heads/main\n", keep_head=True) != head(
+        ".git/HEAD", b"ref: refs/heads/other\n", keep_head=True
     )
-    assert head(".git/config", config) != head(".git/config", config + b"[a]\n")
 
 
 def _rulespec_executable_index_for_roots(paths: list[Path]) -> None:
@@ -610,63 +598,6 @@ def test_a_composition_key_covers_every_yaml_file(root: Path):
     assert store.waiver_result_key(**base, composition_sha256="1" * 64) != (
         store.waiver_result_key(**base, composition_sha256="2" * 64)
     )
-
-
-# The Git metadata files that actions/checkout writes, in a push run on main
-# and in a merge-group run of the same tree.
-_CONFIG = (
-    "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"
-    "\tlogallrefupdates = true\n"
-    '[remote "origin"]\n\turl = https://github.com/example/rulespec-us\n'
-    "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
-    "[gc]\n\tauto = 0\n"
-    '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic {token}\n'
-    '[branch "{branch}"]\n\tremote = origin\n\tmerge = refs/heads/{branch}\n'
-)
-
-
-def _checkout_git(root: Path, branch: str, token: str) -> None:
-    _write(root, ".git/HEAD", f"ref: refs/heads/{branch}\n")
-    _write(root, ".git/config", _CONFIG.format(branch=branch, token=token))
-
-
-_GIT_TRACE = dict(SHARED, opened=[".git/HEAD", ".git/config"])
-
-
-def _git_material(root: Path) -> dict:
-    return store._trace_material(root, _GIT_TRACE, label="shared")
-
-
-def test_a_push_checkout_and_a_merge_group_checkout_have_the_same_key(tmp_path):
-    root = tmp_path / "checkout"
-    _checkout_git(root, "main", "one")
-    push = _git_material(root)
-    _checkout_git(root, "gh-readonly-queue/main/pr-12-" + "e" * 40, "two")
-    merge_group = _git_material(root)
-    _write(root, ".git/HEAD", "f" * 40 + "\n")
-    detached = _git_material(root)
-
-    assert push == merge_group == detached
-
-
-def test_other_git_metadata_still_changes_the_key(tmp_path):
-    root = tmp_path / "checkout"
-    _checkout_git(root, "main", "one")
-    before = _git_material(root)
-    _write(
-        root,
-        ".git/config",
-        _CONFIG.format(branch="main", token="one").replace(
-            "example/rulespec-us", "other/rulespec-us"
-        ),
-    )
-    remote = _git_material(root)
-    _write(root, ".git/HEAD", "ref: refs/tags/v1\n")
-
-    assert before != remote != _git_material(root) != before
-
-
-# The store: writer identity and reuse.
 
 
 def _stored(tmp_path: Path, root: Path, environ, *, key=None, success=True):
@@ -1276,12 +1207,23 @@ def test_a_real_git_checkout_has_a_key(git_root):
     assert status == "key", value
     from axiom_encode.validation_waiver_scope import _ReadSets
 
-    paths = sorted(_ReadSets(root, ()).shared_dependencies())
-    material = store._shared_dependency_material(root, paths)
-    assert material["global:.gitconfig"] != "absent"
-    assert ".git/config" in material and ".git/HEAD" in material
-    assert len(material["outside"]) >= 1  # the included credentials file
+    reader = _ReadSets(root, ())
+    material = store._shared_dependency_material(
+        root,
+        sorted(reader.shared_dependencies()),
+        config_inputs=reader.git_config_inputs,
+    )
+    # Git configuration files are keyed by Git's listing, not by bytes.
+    assert ".git/config" not in material and ".git/HEAD" in material
+    assert material["outside"] == []
     assert all(str(root.parent) not in label for label in material)
+    config = store._git_config_material(root)
+    keys = [key for _label, key, _value in config["entries"]]
+    assert "remote.origin.url" in keys
+    assert not any(key.lower().endswith(".extraheader") for key in keys)
+    assert not any(key.startswith("branch.") or key == "safe.directory" for key in keys)
+    labels = {label for label, _key, _value in config["entries"]}
+    assert all(str(root.parent) not in label for label in labels)
 
 
 def test_push_and_merge_group_checkouts_of_one_tree_have_the_same_key(git_root):
@@ -1375,13 +1317,84 @@ def test_the_writer_skips_waivers_whose_git_probe_fails(
     assert not list((directory / "waivers").iterdir())
 
 
-# Known-bad: a backslash continues a value onto an extraheader-looking line.
-def test_a_continued_line_is_not_taken_for_a_credential():
-    config = b'[remote "origin"]\n\turl = https://github.com/a \\\n\textraheader = {}\n'
-    one = store._git_config_bytes(config.replace(b"{}", b"x"))
-    two = store._git_config_bytes(config.replace(b"{}", b"y"))
+# Known-bad: Git's value parser, not a hand parser, decides which file an
+# include names: an inline or trailing comment, a continued value, a key on
+# the section line. Swapping the two targets' contents swaps the origin.
+@pytest.mark.parametrize(
+    "includes",
+    [
+        "[include]\n\tpath = {a} ; x\n\tpath = {b}\n",
+        "[include]\n\tpath = {a}#x\n\tpath = {b}\n",
+        "[include]\n\tpath = \\\n{a}\n\tpath = {b}\n",
+        "[include] path = {a}\n[include] path = {b}\n",
+    ],
+)
+def test_swapped_includes_change_the_key_however_git_spells_them(git_root, includes):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    first, second = temp / "a.config", temp / "b.config"
+    with (root / ".git" / "config").open("a") as config:
+        config.write(includes.format(a=first, b=second))
+    origin = '[remote "origin"]\n\turl = https://github.com/TheAxiomFoundation/{}\n'
+    first.write_text(origin.format("rulespec-us"))
+    second.write_text(origin.format("rulespec-zz"))
+    before = _key(root)
+    first.write_text(origin.format("rulespec-zz"))
+    second.write_text(origin.format("rulespec-us"))
+    after = _key(root)
 
-    assert one != two
-    assert store._git_config_bytes(b"[http]\n\textraheader = a \\\n\tb\n") == (
-        b"[http]\n"
-    )
+    assert before[0] == after[0] == "key"
+    assert before != after
+
+
+# Known-bad: an onbranch include in any configuration file loads entries by
+# branch name, so the branch in HEAD stays in the key.
+@pytest.mark.parametrize("where", ["local", "included", "global"])
+def test_an_onbranch_include_keeps_the_raw_head(git_root, where):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    onbranch = '[includeIf "onbranch:main"]\n\tpath = branch.config\n'
+    target = {
+        "local": root / ".git" / "config",
+        "included": next(temp.glob("git-credentials-*.config")),
+        "global": home / ".gitconfig",
+    }[where]
+    with target.open("a") as config:
+        config.write(onbranch)
+    on_main = _key(root, trace=dict(TRACE, opened=[*TRACE["opened"], ".git/HEAD"]))
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/other\n")
+    on_other = _key(root, trace=dict(TRACE, opened=[*TRACE["opened"], ".git/HEAD"]))
+
+    assert on_main[0] == on_other[0] == "key"
+    assert on_main != on_other
+
+
+# Known-bad: a configuration that includes itself; Git refuses the cycle.
+def test_a_self_including_git_config_makes_the_key_unavailable(git_root):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    with (root / ".git" / "config").open("a") as config:
+        config.write("[include]\n\tpath = config\n")
+
+    status, _reason = _key(root)
+
+    assert status == "unavailable"
+    # Git refuses the cycle (include depth); so does the checkout probe.
+    with pytest.raises(store.ResultKeyUnavailable, match="Git configuration"):
+        store._git_config_material(root)
+
+
+# Known-bad: a Git probe error for one waiver's read set is not a crash.
+def test_a_git_probe_error_for_one_waiver_leaves_its_key_unavailable(root, monkeypatch):
+    from axiom_encode import validation_waiver_scope as scope
+    from axiom_encode.repo_routing import _GitProbeError
+
+    def probe_fails(self, path):
+        raise _GitProbeError("Git identity could not be checked")
+
+    monkeypatch.setattr(scope._ReadSets, "waiver", probe_fails)
+
+    status, reason = _key(root)
+
+    assert status == "unavailable"
+    assert "read set unknown" in reason
