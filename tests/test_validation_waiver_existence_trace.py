@@ -1144,6 +1144,9 @@ def test_the_running_commit_of_a_source_checkout_is_its_clean_head(
     # Bytecode that the interpreter caches as it imports is expected.
     untracked = "!! src/axiom_encode/__pycache__/cli.cpython-313.pyc\n"
     assert existence.running_verifier_commit() == COMMIT
+    # Known-bad: untracked (not ignored) bytecode, which no ignore rule covers.
+    untracked = "?? src/axiom_encode/__pycache__/x.pyc\n"
+    assert existence.running_verifier_commit() is None
     # Known-bad: an ignored file that can run (a legacy .pyc beside no source).
     untracked = "!! src/axiom_encode/stale.pyc\n"
     assert existence.running_verifier_commit() is None
