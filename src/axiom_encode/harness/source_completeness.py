@@ -3806,7 +3806,7 @@ _JURISDICTION_SET_SIBLING_ROW = re.compile(
 _JURISDICTION_SET_TITLE_CAPTION = re.compile(r"\s+Household[ \t]+Size\s+")
 # A jurisdiction partition in prose: `the 48 States` as one conjunct of a
 # coordinated list of named jurisdictions that also names Alaska and Hawaii as
-# their own conjuncts (`for the 48 States and the District of Columbia, for
+# their own whole conjuncts (`for the 48 States and the District of Columbia, for
 # Alaska, and for Hawaii`; `for the 48 States and D.C., Alaska, Guam, Hawaii,
 # and the U.S. Virgin Islands`). The 50 States less the two States the list
 # names is 48: the number is the size of a set that the sibling names already
@@ -3819,7 +3819,8 @@ _JURISDICTION_SET_TITLE_CAPTION = re.compile(r"\s+Household[ \t]+Size\s+")
 _JURISDICTION_PARTITION_HEAD = re.compile(
     r"(?<![\w.,$])[Tt]he[ \t]+(?P<number>48)[ \t]+States\b"
 )
-# The word directly before `the 48 States`, read with its whole extent.
+# The lower-case word directly before `the 48 States` (usually a preposition),
+# read with its whole extent.
 _JURISDICTION_PARTITION_LEAD_WORD = re.compile(r"(?<![\w.])(?P<word>[a-z]+)[ \t]+\Z")
 _JURISDICTION_PARTITION_SEPARATOR = re.compile(
     r"[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+"
@@ -3828,6 +3829,10 @@ _JURISDICTION_PARTITION_CONJUNCT = re.compile(
     r"(?:(?!the\b)(?P<preposition>[a-z]+)[ \t]+)?(?:the[ \t]+)?"
     r"(?P<name>Alaska\b|Hawaii\b|Guam\b|District[ \t]+of[ \t]+Columbia\b|"
     r"D\.[ \t]?C\.|DC\b|(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands\b)"
+    # The name is the whole conjunct: a separator or the end of the list
+    # follows (`Alaska Native villages`, `Hawaii County`, `Hawaii's` are other
+    # nouns).
+    r"(?=[ \t]*(?:,|[.;:)\]]|\Z)|[ \t]+and[ \t])"
 )
 _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
     r"\bWAC[ \t]+\d+-\d+-\d+[A-Za-z]?"
@@ -22223,9 +22228,9 @@ def _jurisdiction_partition_numeric_recall_spans(
 ) -> Iterable[tuple[int, int]]:
     """Prove `the 48 States` is one part of a list that names Alaska and Hawaii.
 
-    A conjunct may repeat only the preposition that introduces `the 48
-    States` (`for the 48 States ..., for Alaska, and for Hawaii`); without
-    one, no conjunct may carry a preposition.
+    A conjunct may repeat only the word that introduces `the 48 States`
+    (`for the 48 States ..., for Alaska, and for Hawaii`); without one, no
+    conjunct may carry a leading word. Any other leading word ends the list.
     """
 
     for head in _JURISDICTION_PARTITION_HEAD.finditer(source_text):

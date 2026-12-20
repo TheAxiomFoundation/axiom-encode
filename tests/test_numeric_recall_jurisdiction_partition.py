@@ -99,7 +99,7 @@ def test_273_9_a_3_does_not_demand_the_48():
         "The amounts remain unchanged for the 48 States and DC, Hawaii, Alaska, "
         "Guam and the Virgin Islands.",
         "in the 48 States, in Alaska and in Hawaii",
-        "The 48 States, Alaska, and Hawaii use the same table.",
+        "The 48 States, Alaska, and Hawaii.",
     ),
 )
 def test_partition_48_is_masked(source):
@@ -121,6 +121,7 @@ def test_partition_48_is_masked(source):
         "to $217 a month for the 48 States and D.C. The amounts in Alaska and "
         "Hawaii differ.",
         "for the 48 States and DC. Alaska and Hawaii have their own table.",
+        "for the 48 States and DC. Alaska and Hawaii, by contrast, differ.",
         "for the 48 States and D.C. with the exception of Alaska and Hawaii",
         "for the 48 States, except Alaska and Hawaii",
         "for the 48 States and Puerto Rico, Alaska, and Hawaii",
@@ -140,6 +141,22 @@ def test_partition_48_is_masked(source):
         "for the 48 States' share, Alaska, and Hawaii",
         "for the 48 States, Alaskan and Hawaiian tribes",
         "for the 48 States, Hawaii, and Alaskan tribes",
+        # A sibling name that only starts a longer noun phrase.
+        "for the 48 States, Hawaii, and Alaska Native villages",
+        "for the 48 States, Alaska, and Hawaii County",
+        "for the 48 States, Alaska, and Hawaii residents",
+        "for the 48 States, Alaska, and Hawaii's share",
+        # The last sibling must end the list; a following word is not proof.
+        "The 48 States, Alaska, and Hawaii use the same table.",
+        "for the 48 States and DC, for rural Alaska, and for rural Hawaii",
+        # Another coordinator, or another leading word inside the list.
+        "for the 48 States or Alaska or Hawaii",
+        "for the 48 States or DC, Alaska, or Hawaii",
+        "for the 48 States, for Alaska, in Guam, and for Hawaii",
+        # A leading word that only ends in the preposition.
+        "afor the 48 States, for Alaska, and for Hawaii",
+        "Xfor the 48 States, for Alaska, and for Hawaii",
+        "2for the 48 States, for Alaska, and for Hawaii",
         # `the` only as a whole word.
         "for lathe 48 States, Alaska, and Hawaii",
         # Not definite.
