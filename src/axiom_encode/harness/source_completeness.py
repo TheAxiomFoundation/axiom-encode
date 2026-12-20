@@ -47265,6 +47265,10 @@ def _exception_witnesses_for_branch(
         for witness in string_candidates
         if witness.rule_name in affecting_rules
         and numeric_interval is None
+        and not (
+            requirement == "change"
+            and _string_claim_has_negative_effect(branch.text, condition_text)
+        )
         and _string_selector_witness_matches_source(
             condition_text,
             witness,
@@ -49469,30 +49473,40 @@ def _formula_string_literal_comparisons(text: str, name: str) -> set[str]:
 
 
 def _formula_selector_used_only_in_equality(text: str, name: str) -> bool:
-    """Every read of ``name`` in ``text`` is a ``name == "literal"`` comparison."""
+    """Every read of ``name`` in ``text`` is a plain ``name == "literal"``.
 
-    reads = len(
-        re.findall(
-            r"(?<![A-Za-z0-9_.])" + re.escape(name) + r"(?![A-Za-z0-9_])",
-            _mask_formula_strings(text),
-        )
-    )
-    quoted = r"(?:\"[^\"\\]*\"|'[^'\\]*')"
-    comparisons = len(
-        re.findall(
-            r"(?<![A-Za-z0-9_.])"
-            + re.escape(name)
-            + r"\s*==\s*"
-            + quoted
-            + r"|"
-            + quoted
-            + r"\s*==\s*"
-            + re.escape(name)
-            + r"(?![A-Za-z0-9_(.])",
-            text,
-        )
-    )
-    return reads == comparisons
+    The text must parse as one expression. Each read is one operand of a
+    single ``==`` whose other operand is a string literal, and every enclosing
+    node is ``and`` / ``or``: a comparison under ``not``, inside a call or in
+    any other expression could invert or hide the literal.
+    """
+
+    expression = _parse_formula_expression(text)
+    if expression is None:
+        return False
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(expression):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    for node in ast.walk(expression):
+        if not (isinstance(node, ast.Name) and node.id == name):
+            continue
+        compare = parents.get(node)
+        if not (
+            isinstance(compare, ast.Compare)
+            and len(compare.ops) == 1
+            and isinstance(compare.ops[0], ast.Eq)
+        ):
+            return False
+        other = compare.comparators[0] if compare.left is node else compare.left
+        if not (isinstance(other, ast.Constant) and isinstance(other.value, str)):
+            return False
+        ancestor = parents.get(compare)
+        while ancestor is not None:
+            if not isinstance(ancestor, ast.BoolOp):
+                return False
+            ancestor = parents.get(ancestor)
+    return True
 
 
 def _string_selector_pair_witnesses(
@@ -49611,6 +49625,17 @@ def _string_selector_pair_witnesses(
                             for text in texts
                         )
                     )
+                # Every version formula is one expression in which the input
+                # is read only by plain equality, so no other literal (under
+                # ``not`` or off the executed path) can join the list.
+                equality_only = equality_only and all(
+                    isinstance(version, dict)
+                    and isinstance(version.get("formula"), str)
+                    and _formula_selector_used_only_in_equality(
+                        version["formula"], selector_name
+                    )
+                    for version in rule.get("versions") or [None]
+                )
                 if not equality_only or compared.count(True) != 1:
                     continue
                 if compared[0]:
@@ -49676,6 +49701,11 @@ _STRING_LITERAL_NEGATION_WORDS = frozenset(
     | {"instead", "excepted", "aside", "beyond", "outside", "rather"}
 )
 _STRING_LIST_SEPARATORS = frozenset({",", "or", "and"})
+# Inside the list only commas and ``or``: ``A, B, and C`` is a conjunction.
+_STRING_LIST_INTERIOR_SEPARATORS = frozenset({",", "or"})
+_STRING_LIST_EXAMPLE_LEADS = frozenset(
+    {"such", "including", "include", "includes", "example", "instance", "like"}
+)
 _STRING_CLAUSE_END_TOKENS = frozenset({".", ";", ":"})
 _STRING_SELECTOR_VALUE_CARRIER_TOKENS = frozenset(
     {"reason", "type", "code", "category", "status", "kind", "value", "name"}
@@ -49691,6 +49721,36 @@ _SOURCE_NUMBER_WORDS = re.compile(
     r"semimonthly|bimonthly|annual|annually|several|few|many|multiple)\b",
     flags=re.IGNORECASE,
 )
+
+
+_STRING_CLAIM_NEGATIVE_EFFECT = re.compile(
+    r"n't\b|\b(?:not|no|never|none|nor|neither|cannot|without|unless|except\w*|"
+    r"exclud\w*|disregard\w*|ignor\w*|den(?:y|ies|ied)|ineligible|"
+    r"disqualif\w*|reduc\w*|withh[eo]ld\w*|prohibit\w*|forbid\w*|"
+    r"terminat\w*|los[et]s?|offset\w*|subtract\w*)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _string_claim_has_negative_effect(branch_text: str, condition_text: str) -> bool:
+    """Read a negation or negative effect in the clause outside the condition.
+
+    Under a "change" requirement the String path takes the stated literal as
+    the non-blocking side. A claim such as "is not included if" or "are
+    disregarded if" inverts that, so such a clause (or one whose condition
+    region cannot be located) is refused.
+    """
+
+    clause = _collapse_text(_strip_source_clause_marker(branch_text))
+    condition = _collapse_text(condition_text)
+    index = clause.find(condition) if condition else -1
+    if index < 0:
+        return True
+    claim = clause[:index] + " " + clause[index + len(condition) :]
+    return bool(
+        _STRING_CLAIM_NEGATIVE_EFFECT.search(claim)
+        or tuple(_source_negative_effect_matches(claim))
+    )
 
 
 def _string_literal_words(literal: str) -> list[str]:
@@ -49744,13 +49804,15 @@ def _string_literal_list_region(
     """Return the coordinated list that the compared literals tile exactly.
 
     Every compared literal (two or more) is stated, and the tokens from the
-    first to the last word of all their occurrences are literal words, commas,
-    ``or`` and ``and`` only. The list is the end of its clause (only ``.``,
-    ``;`` or ``:`` follow), it does not start right after a separator (so it
-    is the whole list, not its tail), and no negation word precedes it.
+    first to the last word of all their occurrences are literal words, commas
+    and ``or`` only. The list is the end of its clause (only ``.``, ``;`` or
+    ``:`` follow), it does not start right after a separator (so it is the
+    whole list, not its tail), no negation word is among the three words
+    before it, and it is not an example list. A condition with a quotation
+    mark is refused.
     """
 
-    if len(literals) < 2:
+    if len(literals) < 2 or re.search(r"[\"\u201c\u201d\u00ab\u00bb]", condition_text):
         return None
     tokens = _string_condition_tokens(condition_text)
     covered: set[int] = set()
@@ -49763,7 +49825,7 @@ def _string_literal_list_region(
             covered.update(occurrence)
     first, last = min(covered), max(covered)
     if any(
-        index not in covered and tokens[index] not in _STRING_LIST_SEPARATORS
+        index not in covered and tokens[index] not in _STRING_LIST_INTERIOR_SEPARATORS
         for index in range(first, last + 1)
     ):
         return None
@@ -49771,7 +49833,17 @@ def _string_literal_list_region(
         return None
     if first == 0 or tokens[first - 1] in _STRING_LIST_SEPARATORS:
         return None
+    # Only the three words before the list: a negation farther back in the
+    # condition is not seen here (a known limit; the name link below must
+    # still come from the list's own conjunct).
     if set(tokens[max(0, first - 3) : first]) & _STRING_LITERAL_NEGATION_WORDS:
+        return None
+    lead = tokens[max(0, first - 4) : first]
+    # An example list ("such as", "including", "for example", "e.g.") does
+    # not enumerate the values.
+    if set(lead) & _STRING_LIST_EXAMPLE_LEADS or any(
+        lead[index : index + 3] == ["e", ".", "g"] for index in range(len(lead))
+    ):
         return None
     return first, last
 
@@ -49787,14 +49859,17 @@ def _string_selector_name_is_relevant(
 
     At least one distinctive name token, other than a generic value carrier
     such as ``reason`` or ``type`` and other than a literal word, must match a
-    condition word outside the coordinated list of compared literals.
+    condition word of the list's own conjunct, before the list.
     """
 
     tokens = _string_condition_tokens(condition_text)
+    # The list's own conjunct: back from the list to the nearest ``and``,
+    # ``;`` or ``,``. A word of another conjunct cannot link the name.
+    start = region[0]
+    while start > 0 and tokens[start - 1] not in {"and", ";", ","}:
+        start -= 1
     remaining = " ".join(
-        token
-        for index, token in enumerate(tokens)
-        if not region[0] <= index <= region[1] and token not in literal_words
+        token for token in tokens[start : region[0]] if token not in literal_words
     )
     selector_tokens = _source_selector_distinctive_tokens(
         _normalized_selector_name(selector_name)

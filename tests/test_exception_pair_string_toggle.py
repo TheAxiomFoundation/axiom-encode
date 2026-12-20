@@ -543,3 +543,60 @@ def test_ordinary_value_stated_outside_the_list_is_not_a_witness():
     source = SOURCE.replace("household because", "household after a vacation because")
     (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
     assert finding.found == "1 condition(s) unpaired"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        SOURCE.replace("dwelling if", "dwelling do not count if"),
+        SOURCE.replace("dwelling if", "dwelling are disregarded if"),
+        SOURCE.replace("dwelling if", "dwelling cannot be included if"),
+    ],
+    ids=["do-not-count", "disregarded", "cannot-be-included"],
+)
+def test_negative_claim_under_a_change_requirement_is_not_a_witness(source):
+    # Known-bad twins: the claim outside the condition inverts the polarity
+    # that the String path assumes for a "change" requirement.
+    (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_comparison_under_not_is_not_a_plain_equality():
+    # Known-bad twin: a stated list item is negated with ``not (... == ...)``
+    # but still counts toward the list.
+    formula = (
+        'pays_housing_costs and (temporary_absence_reason == "military service'
+        ' away from home" or temporary_absence_reason == "hospital care")'
+        ' and not (temporary_absence_reason == "flood damage")'
+    )
+    cases = [
+        _case("hospital", "hospital care", True),
+        _case("vacation", "vacation", False),
+        _case("no_costs", "hospital care", False, pays=False),
+    ]
+    (finding,) = _pair_findings(cases, formula=formula)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # The name link word is in another conjunct.
+        "(C) The housing costs for the dwelling if temporarily left by the "
+        "household and the landlord is away because of military service away "
+        "from home, hospital care, or flood damage.",
+        # A quoted list.
+        "(C) The housing costs for the dwelling if temporarily left by the "
+        'household with the stated cause "military service away from home, '
+        'hospital care, or flood damage".',
+        # "A, B, and C" is a conjunction, not a choice.
+        SOURCE.replace("or flood damage", "and flood damage"),
+        # An example list does not enumerate the values.
+        SOURCE.replace("because of", "for causes such as"),
+        SOURCE.replace("because of", "for causes including"),
+    ],
+    ids=["other-conjunct", "quoted", "and-list", "such-as", "including"],
+)
+def test_list_that_is_not_the_conditions_own_choice_is_not_a_witness(source):
+    (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
+    assert finding.found == "1 condition(s) unpaired"
