@@ -219,12 +219,28 @@ def test_literal_words_must_be_in_order_and_close_together():
     assert sc._string_literal_source_span("if it is on", "on") is None
 
 
-def test_formula_string_comparisons_read_only_equality_on_the_input():
-    text = (
-        'reason == "a b" or "c" == reason or other_reason == "d" '
-        'or reason != "e" or reason.x == "f"'
-    )
-    assert sc._formula_string_literal_comparisons(text, "reason") == {"a b", "c"}
+def test_string_choice_is_one_or_of_bare_equalities_under_and_only():
+    choice = sc._formula_string_selector_choice
+    assert choice('ok and (reason == "a b" or "c" == reason) and x', "reason") == {
+        "a b",
+        "c",
+    }
+    assert choice('reason == "a" or reason == "b"  # or reason == "c"', "reason") == {
+        "a",
+        "b",
+    }
+    for text in (
+        'reason == "a" or reason != "b"',
+        'reason == "a" or reason.x == "b"',
+        'reason == "a" or other_reason == "b"',
+        'reason == "a" or (reason == "b" and flag)',
+        'not (reason == "a" or reason == "b")',
+        'ok or (reason == "a" or reason == "b")',
+        '(reason == "a" or reason == "b") and reason == "c"',
+        'reason == "a" or reason == "a"',
+        "reason == (",
+    ):
+        assert choice(text, "reason") is None, text
 
 
 def test_string_toggle_of_a_rule_that_does_not_quote_the_condition_is_not_a_witness():
@@ -599,4 +615,151 @@ def test_comparison_under_not_is_not_a_plain_equality():
 )
 def test_list_that_is_not_the_conditions_own_choice_is_not_a_witness(source):
     (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+LIVE_CASES = [
+    _case("military", "military service away from home", True),
+    _case("hospital", "hospital care", True),
+    VACATION,
+    _case("no_costs", "military service away from home", False, pays=False),
+]
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        # A listed item that is only commented out.
+        FORMULA.replace(
+            '  or temporary_absence_reason == "flood damage"\n',
+            '  # or temporary_absence_reason == "flood damage"\n',
+        ),
+        # K1: a dead literal.
+        FORMULA.replace(
+            '  or temporary_absence_reason == "flood damage"\n',
+            '  or (temporary_absence_reason == "flood damage" and False)\n',
+        ),
+        # K2: one literal needs an extra condition that the source does not state.
+        FORMULA.replace(
+            '  or temporary_absence_reason == "flood damage"\n',
+            '  or (temporary_absence_reason == "flood damage" and pays_housing_costs)\n',
+        ),
+        # K2c: only one literal is live.
+        FORMULA.replace(
+            '  temporary_absence_reason == "military service away from home"\n',
+            '  (temporary_absence_reason == "military service away from home"'
+            " and False)\n",
+        ).replace(
+            '  or temporary_absence_reason == "flood damage"\n',
+            '  or (temporary_absence_reason == "flood damage" and False)\n',
+        ),
+        # One literal names two list items.
+        FORMULA.replace(
+            '  or temporary_absence_reason == "hospital care"\n'
+            '  or temporary_absence_reason == "flood damage"\n',
+            '  or temporary_absence_reason == "hospital care or flood damage"\n',
+        ),
+    ],
+    ids=["commented", "K1-dead", "K2-guarded", "K2c-one-live", "combined-literal"],
+)
+def test_literal_that_is_not_one_live_list_item_is_not_a_witness(formula):
+    cases = LIVE_CASES
+    if 'military service away from home"\n' not in formula:
+        cases = [
+            _case("hospital", "hospital care", True),
+            VACATION,
+            _case("no_costs", "hospital care", False, pays=False),
+        ]
+    (finding,) = _pair_findings(cases, formula=formula)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_versions_with_different_choices_are_not_a_witness():
+    # Known-bad twin: the current version drops a listed item that only an
+    # earlier version compares.
+    module = yaml.safe_load(_module())
+    versions = module["rules"][0]["versions"]
+    versions[0]["formula"] = FORMULA.replace(
+        '  or temporary_absence_reason == "flood damage"\n', ""
+    )
+    versions.append(
+        {
+            "effective_from": "2010-01-01",
+            "effective_to": "2024-12-31",
+            "formula": 'pays_housing_costs and temporary_absence_reason == "flood damage"',
+        }
+    )
+    analysis = sc.analyze_complete_source_unit(
+        yaml.safe_dump(module, sort_keys=False),
+        SOURCE,
+        corpus_citation_path=CITATION,
+        test_cases=LIVE_CASES,
+        extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
+        extract_numeric_grounding_occurrences=vp.extract_typed_numeric_occurrences_from_text,
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    assert [
+        issue
+        for issue in analysis.issues
+        if isinstance(issue, ValidationIssue)
+        and issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+    ]
+
+
+def test_distributed_modifier_items_are_one_item_each():
+    tokens = sc._string_condition_tokens(
+        "because of work or study away from home, illness, or loss caused by "
+        "a storm or fire"
+    )
+    literals = {
+        "work away from home",
+        "study away from home",
+        "illness",
+        "loss caused by a storm",
+        "loss caused by fire",
+    }
+    words = {literal: sc._string_literal_words(literal) for literal in literals}
+    for literal in literals:
+        others = [words[other] for other in literals if other != literal]
+        for occurrence in sc._string_literal_occurrences(tokens, literal):
+            assert sc._string_literal_occurrence_is_one_item(
+                tokens, occurrence, others
+            ), literal
+    # Without the partner literal the gap is a second item, not a shared head.
+    (occurrence,) = sc._string_literal_occurrences(tokens, "work away from home")
+    assert not sc._string_literal_occurrence_is_one_item(
+        tokens, occurrence, [words["illness"]]
+    )
+
+
+def test_literal_that_spans_a_comma_is_not_one_list_item():
+    # Known-bad twin: one literal covers two comma-separated items.
+    formula = FORMULA.replace(
+        '  temporary_absence_reason == "military service away from home"\n'
+        '  or temporary_absence_reason == "hospital care"\n',
+        '  temporary_absence_reason == "military service away from home hospital care"\n',
+    )
+    cases = [
+        _case("flood", "flood damage", True),
+        VACATION,
+        _case("no_costs", "flood damage", False, pays=False),
+    ]
+    (finding,) = _pair_findings(cases, formula=formula)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_literal_with_or_in_its_words_is_not_one_list_item():
+    # Known-bad twin: an enum-style literal joins the last two items.
+    source = SOURCE.replace(
+        "hospital care, or flood damage", "hospital care or flood damage"
+    )
+    formula = FORMULA.replace(
+        '  or temporary_absence_reason == "hospital care"\n'
+        '  or temporary_absence_reason == "flood damage"\n',
+        '  or temporary_absence_reason == "hospital_care_or_flood_damage"\n',
+    )
+    (finding,) = _pair_findings(
+        LIVE_CASES[:1] + LIVE_CASES[2:], source=source, formula=formula
+    )
     assert finding.found == "1 condition(s) unpaired"

@@ -49449,64 +49449,92 @@ def _toggled_formula_boolean_selectors(
     return toggled
 
 
-def _formula_string_literal_comparisons(text: str, name: str) -> set[str]:
-    """Return literals that ``text`` compares to ``name`` with ``==``."""
+def _bare_string_equality_literal(node: ast.AST, name: str) -> str | None:
+    """Return ``"x"`` when ``node`` is exactly ``name == "x"`` or ``"x" == name``."""
 
-    quoted = r"(?:\"(?P<{0}d>[^\"\\]*)\"|'(?P<{0}s>[^'\\]*)')"
-    pattern = re.compile(
-        r"(?<![A-Za-z0-9_.])"
-        + re.escape(name)
-        + r"\s*==\s*"
-        + quoted.format("r")
-        + r"|"
-        + quoted.format("l")
-        + r"\s*==\s*"
-        + re.escape(name)
-        + r"(?![A-Za-z0-9_(.])"
-    )
-    literals: set[str] = set()
-    for match in pattern.finditer(text):
-        for group in ("rd", "rs", "ld", "ls"):
-            if match.group(group) is not None:
-                literals.add(match.group(group))
-    return literals
+    if not (
+        isinstance(node, ast.Compare)
+        and len(node.ops) == 1
+        and isinstance(node.ops[0], ast.Eq)
+    ):
+        return None
+    for read, other in (
+        (node.left, node.comparators[0]),
+        (node.comparators[0], node.left),
+    ):
+        if (
+            isinstance(read, ast.Name)
+            and read.id == name
+            and isinstance(other, ast.Constant)
+            and isinstance(other.value, str)
+        ):
+            return other.value
+    return None
 
 
-def _formula_selector_used_only_in_equality(text: str, name: str) -> bool:
-    """Every read of ``name`` in ``text`` is a plain ``name == "literal"``.
+def _formula_string_selector_choice(text: str, name: str) -> frozenset[str] | None:
+    """Return the literals of the one choice that reads ``name`` in a formula.
 
-    The text must parse as one expression. Each read is one operand of a
-    single ``==`` whose other operand is a string literal, and every enclosing
-    node is ``and`` / ``or``: a comparison under ``not``, inside a call or in
-    any other expression could invert or hide the literal.
+    Exact positive shape on the parsed expression (comments are not code):
+    every read of ``name`` is an operand of ONE ``or`` node, every operand of
+    that node is a bare ``name == "literal"`` with a distinct literal, and only
+    ``and`` nodes lie between that node and the root. Then each literal
+    decides the formula in the same way, so none is dead or guarded by an
+    extra condition. Any other shape, or a formula that does not parse,
+    returns ``None``.
     """
 
     expression = _parse_formula_expression(text)
     if expression is None:
-        return False
+        return None
     parents: dict[ast.AST, ast.AST] = {}
     for node in ast.walk(expression):
         for child in ast.iter_child_nodes(node):
             parents[child] = node
-    for node in ast.walk(expression):
-        if not (isinstance(node, ast.Name) and node.id == name):
-            continue
-        compare = parents.get(node)
-        if not (
-            isinstance(compare, ast.Compare)
-            and len(compare.ops) == 1
-            and isinstance(compare.ops[0], ast.Eq)
-        ):
-            return False
-        other = compare.comparators[0] if compare.left is node else compare.left
-        if not (isinstance(other, ast.Constant) and isinstance(other.value, str)):
-            return False
-        ancestor = parents.get(compare)
-        while ancestor is not None:
-            if not isinstance(ancestor, ast.BoolOp):
-                return False
-            ancestor = parents.get(ancestor)
-    return True
+    reads = [
+        node
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Name) and node.id == name
+    ]
+    if not reads:
+        return None
+    choice = parents.get(parents.get(reads[0]))
+    if not (isinstance(choice, ast.BoolOp) and isinstance(choice.op, ast.Or)):
+        return None
+    literals = [
+        _bare_string_equality_literal(operand, name) for operand in choice.values
+    ]
+    if (
+        any(literal is None for literal in literals)
+        or len(literals) != len(reads)
+        or len(set(literals)) != len(literals)
+    ):
+        return None
+    ancestor = parents.get(choice)
+    while ancestor is not None:
+        if not (isinstance(ancestor, ast.BoolOp) and isinstance(ancestor.op, ast.And)):
+            return None
+        ancestor = parents.get(ancestor)
+    return frozenset(literal for literal in literals if literal is not None)
+
+
+def _rule_string_selector_choice(
+    rule: Mapping[str, Any], name: str
+) -> frozenset[str] | None:
+    """The same exact String choice in every version formula of the rule."""
+
+    versions = rule.get("versions")
+    if not isinstance(versions, list) or not versions:
+        return None
+    choices = {
+        _formula_string_selector_choice(version["formula"], name)
+        if isinstance(version, dict) and isinstance(version.get("formula"), str)
+        else None
+        for version in versions
+    }
+    if len(choices) != 1:
+        return None
+    return next(iter(choices))
 
 
 def _string_selector_pair_witnesses(
@@ -49603,40 +49631,14 @@ def _string_selector_pair_witnesses(
                     if other_name != rule_name
                 ):
                     continue
-                compared = []
-                equality_only = True
-                for execution, value in zip(records, (left_value, right_value)):
-                    texts = [
-                        selector
-                        for step in execution.trace
-                        for selector in step.selectors
-                    ]
-                    texts.append(execution.leaf)
-                    # A ``!=``, ``in`` or any other read of the input on the
-                    # executed path could decide the pair instead of the literal.
-                    equality_only = equality_only and all(
-                        _formula_selector_used_only_in_equality(text, selector_name)
-                        for text in texts
-                    )
-                    compared.append(
-                        any(
-                            value
-                            in _formula_string_literal_comparisons(text, selector_name)
-                            for text in texts
-                        )
-                    )
-                # Every version formula is one expression in which the input
-                # is read only by plain equality, so no other literal (under
-                # ``not`` or off the executed path) can join the list.
-                equality_only = equality_only and all(
-                    isinstance(version, dict)
-                    and isinstance(version.get("formula"), str)
-                    and _formula_selector_used_only_in_equality(
-                        version["formula"], selector_name
-                    )
-                    for version in rule.get("versions") or [None]
-                )
-                if not equality_only or compared.count(True) != 1:
+                # Every version formula reads the input only through one
+                # exact choice of bare ``==`` literals (no ``!=``, ``not``,
+                # dead or guarded literal), and exactly one value is listed.
+                literals = _rule_string_selector_choice(rule, selector_name)
+                if literals is None:
+                    continue
+                compared = [left_value in literals, right_value in literals]
+                if compared.count(True) != 1:
                     continue
                 if compared[0]:
                     exception_case, ordinary_case = left_case, right_case
@@ -49798,6 +49800,43 @@ def _string_literal_source_span(text: str, literal: str) -> tuple[int, int] | No
     return (occurrences[0][0], occurrences[0][-1]) if occurrences else None
 
 
+def _string_literal_occurrence_is_one_item(
+    tokens: Sequence[str],
+    occurrence: tuple[int, ...],
+    other_literal_words: Sequence[list[str]],
+) -> bool:
+    """One literal occurrence names one list item, with a shared head or tail.
+
+    A contiguous occurrence is one item. An occurrence with a gap is allowed
+    only as a distributed modifier: the gap is one block with exactly one
+    ``or`` and no other separator, and another compared literal is the
+    occurrence's head plus the gap before ``or`` (``abandonment caused by`` +
+    ``a natural disaster``) or the gap after ``or`` plus the occurrence's tail
+    (``training`` + ``away from home``).
+    """
+
+    span = range(occurrence[0], occurrence[-1] + 1)
+    gap = [index for index in span if index not in occurrence]
+    if not gap:
+        return True
+    if gap != list(range(gap[0], gap[-1] + 1)):
+        return False
+    gap_tokens = [tokens[index] for index in gap]
+    if gap_tokens.count("or") != 1 or any(
+        token in _STRING_LIST_SEPARATORS or token in _STRING_CLAUSE_END_TOKENS
+        for token in gap_tokens
+        if token != "or"
+    ):
+        return False
+    split = gap_tokens.index("or")
+    head = list(tokens[occurrence[0] : gap[0]])
+    tail = list(tokens[gap[-1] + 1 : occurrence[-1] + 1])
+    return any(
+        words in (head + gap_tokens[:split], gap_tokens[split + 1 :] + tail)
+        for words in other_literal_words
+    )
+
+
 def _string_literal_list_region(
     condition_text: str, literals: set[str]
 ) -> tuple[int, int] | None:
@@ -49805,7 +49844,10 @@ def _string_literal_list_region(
 
     Every compared literal (two or more) is stated, and the tokens from the
     first to the last word of all their occurrences are literal words, commas
-    and ``or`` only. The list is the end of its clause (only ``.``, ``;`` or
+    and ``or`` only. Each literal names one list item (its words hold no
+    ``or`` / ``and`` and an occurrence crosses no separator except a
+    distributed ``or``, see ``_string_literal_occurrence_is_one_item``). The
+    list is the end of its clause (only ``.``, ``;`` or
     ``:`` follow), it does not start right after a separator (so it is the
     whole list, not its tail), no negation word is among the three words
     before it, and it is not an example list. A condition with a quotation
@@ -49816,12 +49858,20 @@ def _string_literal_list_region(
         return None
     tokens = _string_condition_tokens(condition_text)
     covered: set[int] = set()
+    word_lists = {literal: _string_literal_words(literal) for literal in literals}
     for literal in literals:
-        words = set(_string_literal_words(literal))
+        words = set(word_lists[literal])
         occurrences = _string_literal_occurrences(tokens, literal)
-        if not occurrences or words & _STRING_LITERAL_NEGATION_WORDS:
+        if (
+            not occurrences
+            or words & _STRING_LITERAL_NEGATION_WORDS
+            or words & {"or", "and"}
+        ):
             return None
+        others = [word_lists[other] for other in literals if other != literal]
         for occurrence in occurrences:
+            if not _string_literal_occurrence_is_one_item(tokens, occurrence, others):
+                return None
             covered.update(occurrence)
     first, last = min(covered), max(covered)
     if any(
@@ -49922,12 +49972,14 @@ def _string_selector_witness_matches_source(
     ):
         return False
     ordinary_value, exception_value = witness.string_transition
-    literals = _formula_string_literal_comparisons(
-        _rule_formula_text(dict(rule)), witness.selector_name
-    )
-    if exception_value not in literals or ordinary_value in literals:
+    literals = _rule_string_selector_choice(rule, witness.selector_name)
+    if (
+        literals is None
+        or exception_value not in literals
+        or ordinary_value in literals
+    ):
         return False
-    region = _string_literal_list_region(condition_text, literals)
+    region = _string_literal_list_region(condition_text, set(literals))
     if region is None or _string_literal_occurrences(
         _string_condition_tokens(condition_text), ordinary_value
     ):
