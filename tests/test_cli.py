@@ -14977,6 +14977,7 @@ rules:
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert run.outcome["status"] == "pre_encode_blocked"
         assert run.outcome["operator_note"]["sentence"] == sentence
+        assert run.outcome["operator_note"]["used_in_prompt"] is False
 
     def test_encode_without_operator_note_keeps_call_and_record_unchanged(
         self, tmp_path
@@ -14990,7 +14991,9 @@ rules:
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert "operator_note" not in run.outcome
 
-    def test_encode_operator_note_reaches_every_retry_and_no_validator(self, tmp_path):
+    def test_encode_operator_note_reaches_every_retry_and_no_overlay_validation(
+        self, tmp_path
+    ):
         note_path, sentence = self._write_operator_note(tmp_path, "26 USC 1(j)(2)")
         args = self._make_args(
             tmp_path,

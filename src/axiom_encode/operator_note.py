@@ -46,6 +46,7 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 # The block markers of the prompt section start with this. A note that
 # contains it could fake the end of its own block, so it is refused.
 _PROMPT_MARKER = "=="
+_BLOCK_TITLE = "untrusted reviewer finding"
 # Control, format (zero-width, bidi), line and paragraph separators, private
 # use, surrogate and unassigned characters. Of the space separators only the
 # plain space is allowed, so no character can look like another.
@@ -102,7 +103,8 @@ def _single_line_text(value: object, *, field: str, max_chars: int) -> str:
                 f"operator note {field} contains a control, format or "
                 "non-plain space character"
             )
-    if _PROMPT_MARKER in value:
+    folded = unicodedata.normalize("NFKC", value)
+    if _PROMPT_MARKER in folded or _BLOCK_TITLE in folded.casefold():
         raise ValueError(f"operator note {field} contains a prompt block marker")
     return value
 
@@ -113,13 +115,24 @@ def _identifier(value: object, *, field: str) -> str:
     return value
 
 
+def _refuse_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    # json.loads keeps the last duplicate; a reader of the file sees the first.
+    keys = [key for key, _value in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("operator note has a duplicate key")
+    return dict(pairs)
+
+
 def parse_operator_note(raw: bytes, *, citation: str) -> OperatorNote:
     """Validate the bytes of one note file against the encode citation."""
 
     if len(raw) > OPERATOR_NOTE_MAX_FILE_BYTES:
         raise ValueError("operator note file is too large")
     try:
-        payload = json.loads(raw.decode("utf-8", errors="strict"))
+        payload = json.loads(
+            raw.decode("utf-8", errors="strict"),
+            object_pairs_hook=_refuse_duplicate_keys,
+        )
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("operator note is not valid UTF-8 JSON") from exc
     if not isinstance(payload, dict) or set(payload) != OPERATOR_NOTE_FIELDS:
@@ -221,9 +234,9 @@ def format_operator_note_prompt_section(note: OperatorNote | None) -> str:
     return f"""
 Reviewer finding on an earlier candidate of this unit (operator note `{note.note_id}`):
 - An independent reviewer read an earlier candidate of this source unit
-  against the source text and recorded the finding below. That earlier
-  candidate is not shown in this prompt. The finding is not legal authority
-  and it is not part of `./source.txt`.
+  against the source text and recorded the finding below. The earlier
+  candidate that this finding is about is not shown in this prompt. The
+  finding is not legal authority and it is not part of `./source.txt`.
 - Verify it against the source text. The source text wins: when
   `./source.txt` does not support the finding, follow the source text.
 - Encode the whole source unit as usual; the finding names one point to

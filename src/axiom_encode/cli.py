@@ -46816,7 +46816,11 @@ def _record_pre_encode_gate_block(
         }
     )
     if operator_note is not None:
-        outcome["operator_note"] = operator_note.run_record()
+        # No prompt was built, so the note never reached a model.
+        outcome["operator_note"] = {
+            **operator_note.run_record(),
+            "used_in_prompt": False,
+        }
     mark_replacement_trial_outcome(args, outcome)
     db_path = getattr(args, "db", DEFAULT_DB)
     run = EncodingRun(

@@ -14757,6 +14757,16 @@ def _build_rulespec_eval_prompt(
     source_text = workspace.source_text_file.read_text()
     if operator_note is not None:
         require_source_anchor_in_source(operator_note, source_text)
+        # A note is for a fresh attempt: no earlier module of this target
+        # may be shown next to it.
+        if any(
+            item.kind in {"existing_target", "existing_target_test_context"}
+            for item in context_files
+        ):
+            raise ValueError(
+                "an operator note is for a fresh attempt; the existing target "
+                "module is in the context (use a checkout without it)"
+            )
     if not include_corpus_context_injection and any(
         document.metadata.get("commencement_date")
         for document in workspace.amendment_documents
