@@ -175,6 +175,30 @@ def test_a_stored_result_without_its_fields_is_a_difference(stored):
     ]
 
 
+def test_a_stored_result_without_fields_differs_from_a_deleted_module():
+    # A removed waiver whose module is deleted has no pass state or
+    # fingerprint in the full audit; a stored result without them is no match.
+    check = _check(reuse=PATHS)
+    check["would_reuse"]["a.yaml"] = {"success": True, "kind": "removed"}
+    deleted = {
+        "path": "a.yaml",
+        "kind": "removed",
+        "success": True,
+        "module_deleted": True,
+    }
+
+    record = apply_store_check(
+        _agree_record(),
+        full_report=_full(deleted, *(_live(path) for path in PATHS[1:])),
+        unselected=PATHS,
+        check=check,
+    )
+
+    assert record["verdict"] == VERDICT_MISSED
+    (entry,) = record["store"]["reused_but_live_differs"]
+    assert entry["why"].startswith("passed differs")
+
+
 def test_a_difference_overrides_an_extra_verdict_but_not_an_inconclusive_one():
     full = _full(*(_live(path) for path in PATHS[1:]))
     extra = apply_store_check(
