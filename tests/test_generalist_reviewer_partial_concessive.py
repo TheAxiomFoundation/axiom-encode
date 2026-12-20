@@ -3,12 +3,14 @@
 from axiom_encode.harness.validator_pipeline import GENERALIST_REVIEWER_PROMPT
 
 ITEM = (
-    "13. **Partial and concessive effects**: When the source removes only part "
-    "of an amount (for example, the share that is reimbursed or paid by another "
-    "party), the encoding must subtract that part, not zero or keep the whole "
-    "amount. When the source extends a rule to a case where a fact is waived or "
-    'absent (for example, an "even when" or "even though" clause), the encoding '
-    "must not still require that fact for that case.\n"
+    "13. **Partial and concessive effects**: When the encoding computes an amount "
+    "that the source reduces only in part (for example, by the share that is "
+    "reimbursed or paid by another party), apply the effect to that part alone "
+    "(for example, subtract it or take the remaining amount as an input); do not "
+    "zero or keep the whole amount. When the source extends a rule to a case where "
+    'a fact is waived or absent (for example, an "even when" or "even though" '
+    "clause), the encoding must not still require that fact for that case; an "
+    "encoding that does not read that fact meets this.\n"
 )
 
 
