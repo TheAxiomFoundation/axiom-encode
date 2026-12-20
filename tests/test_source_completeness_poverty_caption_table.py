@@ -468,3 +468,73 @@ def test_other_computation_beside_the_caption_stays_refused():
     )
     assert sc._captioned_poverty_income_tables(source)
     assert UNWITNESSED in _checks(_module(), _cases(), source)
+
+
+def test_a_bare_rate_line_or_a_changed_table_head_is_not_a_caption_run():
+    # A rate with no income noun over a table is an operation on the table.
+    bare = _source(caption="130% of the Federal Poverty Level")
+    assert sc._captioned_poverty_income_tables(bare) == ()
+    # A later table of the run with another head is another table.
+    other_head = _flat_table((1000, 1400, 1800, 2200), 380).replace(
+        "Maximum Monthly Income", "Maximum Net Monthly Income"
+    )
+    changed = _source() + "\n\nEffective 10/01/2024\n\n" + other_head
+    assert sc._captioned_poverty_income_tables(changed) == ()
+
+
+def test_a_period_label_that_only_ends_a_period_has_no_start():
+    header = "Household Size | 1 | 2 | 3 | Each Additional Member"
+    source = (
+        "100% of Federal Poverty Level (FPL) monthly income\n\n"
+        f"{header} Until 9/30/25 | $1,010 | $1,320 | $1,630 | $310"
+    )
+    (table,) = sc._captioned_poverty_income_tables(source)
+    assert table.rows == (_row((1010, 1320, 1630), 310, None),)
+
+
+def test_rows_of_two_captions_never_merge_into_one_table():
+    earlier = (1000, 1400, 1800, 2200)
+    source = (
+        _source()
+        + "\n\nSynthetic Elderly Income Standard (165% of the Federal Poverty Level)"
+        "\n\nEffective 10/01/2024\n\n" + _flat_table(earlier, EXTRA)
+    )
+    earlier_values = "\n".join(
+        f"          {size}: {amount}" for size, amount in enumerate(earlier, 1)
+    )
+    merged = _module().replace(
+        "    versions:\n      - effective_from: '2025-10-01'\n        values:",
+        "    versions:\n      - effective_from: '2024-10-01'\n        values:\n"
+        f"{earlier_values}\n      - effective_from: '2025-10-01'\n        values:",
+        1,
+    )
+    # The additional amount also carries both start dates.
+    merged = merged.replace(
+        f"formula: |-\n          {EXTRA}\n",
+        f"formula: |-\n          {EXTRA}\n      - effective_from: '2024-10-01'\n"
+        f"        formula: |-\n          {EXTRA}\n",
+        1,
+    )
+    assert merged.count("2024-10-01") == 2
+    assert UNWITNESSED in _checks(merged, _cases(), source)
+
+
+def test_a_wrong_asserted_value_stays_refused():
+    cases = _cases()
+    cases[1]["output"][f"{PREFIX}#maximum_monthly_income"] = 1501
+    assert UNWITNESSED in _checks(_module(), cases, _source())
+
+
+def test_the_size_must_be_the_count_input_that_indexes_the_table():
+    # The table is indexed by another input.
+    other_index = _module().replace(
+        "indexed_by: unit_size", "indexed_by: poverty_guideline"
+    )
+    assert UNWITNESSED in _checks(other_index, _cases(), _source())
+    # The size input is not a Count.
+    not_count = _module().replace(
+        "  - name: unit_size\n    entity: Household\n    dtype: Count",
+        "  - name: unit_size\n    entity: Household\n    dtype: Money",
+    )
+    assert "dtype: Money" in not_count.split("rules:")[0]
+    assert UNWITNESSED in _checks(not_count, _cases(), _source())

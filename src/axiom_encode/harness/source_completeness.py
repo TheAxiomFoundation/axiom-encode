@@ -8120,12 +8120,12 @@ _POVERTY_CAPTION_LINES = (
         r"(?:Income|Standards?|Limits?|Guidelines?|Amounts?)[ \t]+"
         rf"\((?P<phrase>{_POVERTY_CAPTION_PHRASE})\)"
     ),
-    # A heading that is the rate and at most three income nouns: `100% of
+    # A heading that is the rate and one to three income nouns: `100% of
     # Federal Poverty Level (FPL) monthly income`.
     re.compile(
         rf"(?P<phrase>{_POVERTY_CAPTION_PHRASE})"
         r"(?:[ \t]+(?i:monthly|annual|gross|net|income|limits?|standards?|"
-        r"amounts?)){0,3}"
+        r"amounts?)){1,3}"
     ),
     # A lead-in whose parenthetical rate describes the amounts it caps: `The
     # maximum gross monthly income (185% of the current FPL) of ... may not
@@ -8177,10 +8177,20 @@ def _income_table_amount(text: str) -> Decimal:
     return Decimal(text.lstrip("$").replace(",", ""))
 
 
-def _income_table_date(text: str) -> date | None:
-    """The first `M/D/YY` or `M/D/YYYY` date of the text, as a calendar date."""
+def _income_table_date(text: str, *, range_start: bool = False) -> date | None:
+    """The first `M/D/YY` or `M/D/YYYY` date of the text, as a calendar date.
+
+    With `range_start`, the date must open a range (`1/12/22 - 6/30/22`,
+    `1/13/26 -`); a label that only ends a period (`Until 9/30/25`) has none.
+    """
 
     match = re.search(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])", text)
+    if (
+        match is not None
+        and range_start
+        and not re.match(r"[ \t]*[-\u2013]", text[match.end() :])
+    ):
+        return None
     if match is None:
         return None
     month, day, year = (int(part) for part in match.groups())
@@ -8200,7 +8210,7 @@ def _consecutive_sizes(sizes: Sequence[str]) -> bool:
 
 def _size_income_table_rows(
     line: str, *, effective: date | None
-) -> tuple[_IncomeTableRow, ...]:
+) -> tuple[str, tuple[_IncomeTableRow, ...]]:
     """Rows of one complete size-indexed income table that fills the line.
 
     A one-line table starts at the `Effective <date>` that governs it; a row of
@@ -8210,14 +8220,18 @@ def _size_income_table_rows(
     flattened = _FLATTENED_SIZE_INCOME_TABLE.fullmatch(line)
     if flattened is not None:
         head = flattened.group("head")
-        if not (re.search(r"\bSize\b", head) and re.search(r"\bIncome\b", head)):
-            return ()
+        if not (
+            re.search(r"\bSize\b", head)
+            and re.search(r"\bIncome\b", head)
+            and re.search(r"\b(?:Maximum|Standards?|Limits?)\b", head)
+        ):
+            return "", ()
         cells = re.findall(
             rf"(\d{{1,2}})[ \t]+({_INCOME_TABLE_AMOUNT})", flattened.group("rows")
         )
         if not _consecutive_sizes([size for size, _amount in cells]):
-            return ()
-        return (
+            return "", ()
+        return head, (
             _IncomeTableRow(
                 tuple(_income_table_amount(amount) for _size, amount in cells),
                 _income_table_amount(flattened.group("extra")),
@@ -8226,10 +8240,10 @@ def _size_income_table_rows(
         )
     head = _PIPE_SIZE_INCOME_TABLE_HEAD.match(line)
     if head is None:
-        return ()
+        return "", ()
     sizes = re.findall(r"\d{1,2}", head.group("sizes"))
     if not _consecutive_sizes(sizes):
-        return ()
+        return "", ()
     # Each row: a period label with a digit, then one amount per size and the
     # additional-member amount. The rows must fill the rest of the line.
     row = re.compile(
@@ -8241,18 +8255,20 @@ def _size_income_table_rows(
     while position < len(line):
         match = row.match(line, position)
         if match is None:
-            return ()
+            return "", ()
         amounts = tuple(
             _income_table_amount(amount)
             for amount in re.findall(_INCOME_TABLE_AMOUNT, match.group("cells"))
         )
         rows.append(
             _IncomeTableRow(
-                amounts[:-1], amounts[-1], _income_table_date(match.group("label"))
+                amounts[:-1],
+                amounts[-1],
+                _income_table_date(match.group("label"), range_start=True),
             )
         )
         position = match.end()
-    return tuple(rows)
+    return head.group(0), tuple(rows)
 
 
 def _captioned_poverty_income_tables(
@@ -8296,6 +8312,7 @@ def _captioned_poverty_income_tables(
             else None
         )
         rows: list[_IncomeTableRow] = []
+        heads: set[str] = set()
         subtitle_allowed = True
         for _line_start, following in lines[index + 1 :]:
             if not following:
@@ -8310,8 +8327,13 @@ def _captioned_poverty_income_tables(
             ):
                 subtitle_allowed = False
                 continue
-            table_rows = _size_income_table_rows(following, effective=effective)
+            head, table_rows = _size_income_table_rows(following, effective=effective)
             if not table_rows:
+                break
+            # Every table of one run has the same head.
+            heads.add(" ".join(head.split()).casefold())
+            if len(heads) > 1:
+                rows = []
                 break
             rows.extend(table_rows)
             # Each later table needs its own `Effective <date>` line.
@@ -8413,18 +8435,20 @@ def _formula_branch_is_bound_income_table_caption(
     parameter_rules: Mapping[str, Mapping[str, Any]],
     principal_rules: Mapping[str, Mapping[str, Any]],
     asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
 ) -> bool:
     """Whether the branch's only computation is a caption the candidate encodes.
 
     The structure is positive throughout.
 
-    1. A percent-of-poverty caption labels complete size-indexed income tables
-       directly under it (`_captioned_poverty_income_tables`); every row has a
-       start date; with the caption phrases blanked, the branch states no
-       computation.
+    1. Exactly one percent-of-poverty caption labels complete size-indexed
+       income tables with one head directly under it
+       (`_captioned_poverty_income_tables`); every row has a start date; with
+       the caption phrase blanked, the branch states no computation.
     2. One local derived rule computes the limit, and each of its versions is
        exactly the lookup `if S <= N: T[S] else: T[N] + (S - N) * E`
-       (`_SIZE_TABLE_LOOKUP_FORMULA`). S is not a rule, N is the table's largest
+       (`_SIZE_TABLE_LOOKUP_FORMULA`). S is the declared Count input that T is
+       `indexed_by`, N is the table's largest
        size (a literal or a parameter with only that value), T and E are
        parameters. Every other local derived rule is only that rule's name.
     3. T and E are exactly the published rows: for each row, a T version that
@@ -8443,7 +8467,8 @@ def _formula_branch_is_bound_income_table_caption(
     if branch.computation_chapeaux:
         return False
     tables = _captioned_poverty_income_tables(branch.text)
-    if not tables:
+    # Rows of different captions never merge into one time series.
+    if len(tables) != 1:
         return False
     masked = list(branch.text)
     for table in tables:
@@ -8499,6 +8524,13 @@ def _formula_branch_is_bound_income_table_caption(
         or size in principal_rules
         or table_name not in parameter_rules
         or extra_name not in parameter_rules
+    ):
+        return False
+    # S is the declared Count input that indexes the table.
+    if (
+        str((input_declarations.get(size) or {}).get("dtype") or "").strip().lower()
+        != "count"
+        or str(parameter_rules[table_name].get("indexed_by") or "").strip() != size
     ):
         return False
     if largest_name.isdigit():
@@ -30613,6 +30645,7 @@ def _companion_test_issues(
                 parameter_rules=parameter_rules,
                 principal_rules=principal_rules,
                 asserted_by_rule=asserted_by_rule,
+                input_declarations=input_declarations or {},
             )
         ),
         execution_evidence=execution_evidence,
