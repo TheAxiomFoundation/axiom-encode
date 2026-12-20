@@ -34537,6 +34537,9 @@ def _selected_principal_formula_has_exact_source_proof(
     )
 
 
+_IMPORTED_JUDGMENT_PIN_LIMIT = 4
+
+
 def _with_resolved_imported_judgments(
     leaf: str,
     rule: dict[str, Any],
@@ -34551,9 +34554,10 @@ def _with_resolved_imported_judgments(
     (`harness/imported_judgment_resolution.py`). The values are used only
     when every such name resolves, the leaf evaluated with them gives the
     value that the case asserts for this rule, and the assertion pins each
-    value: with that one value negated, the leaf gives another value. So the
-    engine-checked assertion fixes the Judgment, and the provider evaluation
-    is a cross-check of it. Otherwise the environment is returned unchanged,
+    values: every other truth assignment of these names gives the leaf another
+    value (at most ``_IMPORTED_JUDGMENT_PIN_LIMIT`` names). So the
+    engine-checked assertion fixes the Judgments, and the provider evaluation
+    is a cross-check of them. Otherwise the environment is returned unchanged,
     and the temporal witness stays as strict as before.
     """
 
@@ -34574,7 +34578,11 @@ def _with_resolved_imported_judgments(
         and node.id not in {"true", "false"}
         and node.id not in evaluation_environment
     }
-    if not missing or not missing <= providers.keys():
+    if (
+        not missing
+        or len(missing) > _IMPORTED_JUDGMENT_PIN_LIMIT
+        or not missing <= providers.keys()
+    ):
         return evaluation_environment
     resolved = dict(evaluation_environment)
     for name in sorted(missing):
@@ -34591,13 +34599,15 @@ def _with_resolved_imported_judgments(
         or not _asserted_formula_runtime_values_equal(rule, leaf_value, asserted)
     ):
         return evaluation_environment
-    for name in missing:
-        flipped_value = _evaluate_condition_expression(
-            expression, {**resolved, name: not resolved[name]}
-        )
+    names = sorted(missing)
+    for assignment in itertools.product((True, False), repeat=len(names)):
+        other = dict(zip(names, assignment))
+        if all(other[name] == resolved[name] for name in names):
+            continue
+        other_value = _evaluate_condition_expression(expression, {**resolved, **other})
         if (
-            flipped_value is _UNRESOLVED_CONDITION_VALUE
-            or _asserted_formula_runtime_values_equal(rule, flipped_value, asserted)
+            other_value is _UNRESOLVED_CONDITION_VALUE
+            or _asserted_formula_runtime_values_equal(rule, other_value, asserted)
         ):
             return evaluation_environment
     return resolved

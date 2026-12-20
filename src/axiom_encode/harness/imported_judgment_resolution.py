@@ -298,6 +298,45 @@ def _case_values(
     return root, relations
 
 
+def _replace_call_spans(expression: ast.expr, calls: Mapping[int, str]) -> str | None:
+    """Write each resolved call's placeholder over its span in the parsed text.
+
+    The rest of the formula keeps its exact characters (parentheses, decimal
+    lexemes, quotes), so the RuleSpec evaluator reads the authored text.
+    """
+
+    source = getattr(expression, "_rulespec_source_text", None)
+    if not isinstance(source, str):
+        return None
+    lines = source.splitlines(keepends=True)
+
+    def offset(line: int | None, column: int | None) -> int | None:
+        if line is None or column is None or not 0 < line <= len(lines):
+            return None
+        try:
+            prefix = lines[line - 1].encode()[:column].decode()
+        except UnicodeDecodeError:
+            return None
+        return sum(len(text) for text in lines[: line - 1]) + len(prefix)
+
+    spans: list[tuple[int, int, str]] = []
+    for node in ast.walk(expression):
+        if id(node) not in calls:
+            continue
+        start = offset(node.lineno, node.col_offset)
+        end = offset(node.end_lineno, node.end_col_offset)
+        if start is None or end is None or end <= start:
+            return None
+        spans.append((start, end, calls[id(node)]))
+    spans.sort()
+    if any(left[1] > right[0] for left, right in zip(spans, spans[1:])):
+        return None
+    text = source
+    for start, end, placeholder in reversed(spans):
+        text = text[:start] + placeholder + text[end:]
+    return text
+
+
 def resolve_imported_judgment(
     provider: ImportedJudgmentProvider, case: Mapping[str, Any]
 ) -> bool | None:
@@ -403,15 +442,9 @@ def resolve_imported_judgment(
                     node.id, values, rows, depth + 1, visiting | {name}
                 )
 
-        class _ResolvedCalls(ast.NodeTransformer):
-            def visit_Call(self, node: ast.Call) -> ast.AST:
-                if id(node) in calls:
-                    return ast.copy_location(ast.Name(calls[id(node)]), node)
-                return self.generic_visit(node)
-
-        resolved_text = (
-            ast.unparse(_ResolvedCalls().visit(expression)) if calls else text
-        )
+        resolved_text = _replace_call_spans(expression, calls) if calls else text
+        if resolved_text is None:
+            raise _Unresolved
         value = _evaluate_rulespec_formula(resolved_text, environment=environment)
         if value is _UNRESOLVED_CONDITION_VALUE:
             raise _Unresolved

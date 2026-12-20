@@ -765,3 +765,36 @@ _LIMIT_HEAD = "  - name: income_limit\n    kind: derived\n    entity: Household\
 )
 def test_derived_limit_shapes_outside_the_rule_stay_refused(label, content):
     assert BOUNDARY in _limit_checks(content, _limit_cases()), label
+
+
+def test_parenthesized_provider_text_is_kept_when_calls_are_resolved():
+    provider = _provider(
+        "not (count_where(member_of_household, member_receives_cash_aid) == 0)"
+    )
+    case = _rate_case("c", "2026-03", 1500, False, True, rows=[_row(True)])
+    assert _resolve(provider, case) is True
+    case = _rate_case("c", "2026-03", 1500, False, True, rows=[_row(False)])
+    assert _resolve(provider, case) is False
+
+
+def test_two_imported_judgments_must_be_pinned_jointly():
+    second = "other_test_met"
+    leaf = f"({EXPORT} and {second}) or (not {EXPORT} and not {second} and true)"
+    environment = {}
+    rule = {"name": "expanded_test_met", "dtype": "Judgment"}
+    case = {"output": {f"{RATE_PREFIX}#expanded_test_met": "holds"}}
+    providers = {EXPORT: object(), second: object()}
+    original_scope = sc.scoped_imported_judgment_providers
+    original_resolve = sc.resolve_imported_judgment
+    try:
+        sc.scoped_imported_judgment_providers = lambda: providers
+        sc.resolve_imported_judgment = lambda provider, case: False
+        assert (
+            sc._with_resolved_imported_judgments(
+                leaf, rule, case=case, evaluation_environment=environment
+            )
+            is environment
+        )
+    finally:
+        sc.scoped_imported_judgment_providers = original_scope
+        sc.resolve_imported_judgment = original_resolve
