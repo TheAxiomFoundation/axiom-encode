@@ -198,30 +198,85 @@ _PATH_RE = re.compile(rb"^[ \t]*path[ \t]*=", re.IGNORECASE)
 _GIT_CONFIG_LABELS = {".git/config", ".git/config.worktree"}
 
 
-def _git_config_bytes(raw: bytes) -> bytes:
+_INCLUDE_DEPTH = 10  # Git's own limit on nested includes
+
+
+def _logical_lines(raw: bytes) -> list[bytes]:
+    """Physical lines joined where a backslash continues one onto the next."""
+
+    lines: list[bytes] = []
+    pending = b""
+    for line in raw.splitlines(keepends=True):
+        pending += line
+        if not line.rstrip(b"\r\n").endswith(b"\\"):
+            lines.append(pending)
+            pending = b""
+    if pending:
+        lines.append(pending)
+    return lines
+
+
+def _include_token(base: Path | None, line: bytes, depth: int) -> bytes:
+    """One include ``path`` as the digest of the file it names, in place.
+
+    The token keeps Git's load order: swapping the contents of two included
+    files changes the including file's bytes as the key holds them.
+    """
+
+    if base is None:
+        return b"\tpath = <include>\n"
+    from axiom_encode.repo_routing import _git_config_file_path
+
+    try:
+        value = line.split(b"=", 1)[1].decode("utf-8").strip()
+    except (IndexError, UnicodeDecodeError):
+        raise ResultKeyUnavailable("a Git include path is not text") from None
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        value = value[1:-1]
+    target = _git_config_file_path(str(base), value)
+    if target is None:
+        raise ResultKeyUnavailable("a Git include path cannot be resolved")
+    if depth >= _INCLUDE_DEPTH:
+        raise ResultKeyUnavailable("Git includes nest too deep")
+    state = _path_state(target)
+    if state == "file":
+        digest = hashlib.sha256(
+            _git_config_bytes(target.read_bytes(), base=target.parent, depth=depth + 1)
+        ).hexdigest()
+    elif state in {"absent", "directory"}:
+        digest = state
+    else:
+        raise ResultKeyUnavailable("a Git include target is not plain")
+    return b"\tpath = <include " + digest.encode("ascii") + b">\n"
+
+
+def _git_config_bytes(raw: bytes, *, base: Path | None = None, depth: int = 0) -> bytes:
     """A Git configuration file without what differs between checkouts.
 
     Drops ``extraheader`` credential lines and ``[branch "..."]`` sections,
-    and holds each include ``path`` as one token: ``actions/checkout`` can
-    keep its credentials in a separate file of a random name, included from
-    ``.git/config``. The included files' own bytes are in the key.
+    and holds each include ``path`` as the digest of the file it names
+    (resolved from ``base``, the directory of this file): ``actions/checkout``
+    can keep its credentials in a separate file of a random name, included
+    from ``.git/config``. Lines continued with a backslash are one line.
     """
 
     kept: list[bytes] = []
     in_branch = in_include = False
-    for line in raw.splitlines(keepends=True):
+    for line in _logical_lines(raw):
         if _SECTION_RE.match(line):
             in_branch = bool(_BRANCH_SECTION_RE.match(line.rstrip(b"\r\n")))
             in_include = bool(_INCLUDE_SECTION_RE.match(line))
         if in_branch or _EXTRAHEADER_RE.match(line):
             continue
         if in_include and _PATH_RE.match(line):
-            line = b"\tpath = <include>\n"
+            line = _include_token(base, line, depth)
         kept.append(line)
     return b"".join(kept)
 
 
-def _git_metadata_bytes(relative: str, raw: bytes, *, keep_head: bool = False) -> bytes:
+def _git_metadata_bytes(
+    relative: str, raw: bytes, *, keep_head: bool = False, base: Path | None = None
+) -> bytes:
     """Bytes of a Git metadata file as the key holds them.
 
     The same tree checks out differently in a push run on main and in a
@@ -241,7 +296,7 @@ def _git_metadata_bytes(relative: str, raw: bytes, *, keep_head: bool = False) -
     if relative == ".git/HEAD":
         return b"HEAD\n" if not keep_head and _HEAD_RE.fullmatch(raw) else raw
     if relative in _GIT_CONFIG_LABELS:
-        return _git_config_bytes(raw)
+        return _git_config_bytes(raw, base=base)
     return raw
 
 
@@ -261,7 +316,9 @@ def _file_digest(path: Path, relative: str = "") -> str:
             and b"onbranch:" in config.read_bytes().lower()
         )
     return hashlib.sha256(
-        _git_metadata_bytes(relative, path.read_bytes(), keep_head=keep_head)
+        _git_metadata_bytes(
+            relative, path.read_bytes(), keep_head=keep_head, base=Path(path).parent
+        )
     ).hexdigest()
 
 
@@ -397,7 +454,9 @@ def _shared_dependency_material(root: Path, paths: Sequence[Path]) -> dict[str, 
             material["../" * depth + ".git"] = state
             continue
         digest = (
-            hashlib.sha256(_git_config_bytes(path.read_bytes())).hexdigest()
+            hashlib.sha256(
+                _git_config_bytes(path.read_bytes(), base=path.parent)
+            ).hexdigest()
             if state == "file"
             else state
         )
@@ -794,7 +853,7 @@ def result_keys(
     from axiom_encode.harness.validator_pipeline import (
         _rulespec_resolution_cache_scope,
     )
-    from axiom_encode.repo_routing import _rulespec_routing_cache_scope
+    from axiom_encode.repo_routing import _GitProbeError, _rulespec_routing_cache_scope
     from axiom_encode.validation_waiver_scope import (
         _normalize_rulespec_dependency_roots,
         _ReadSets,
@@ -827,7 +886,7 @@ def result_keys(
                     root, sorted(reader.shared_dependencies())
                 ),
             }
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, _GitProbeError) as exc:
             reason = f"shared validation inputs unknown: {exc}"
             return {path: ("unavailable", reason) for path in waivers}
         for path in sorted(waivers):
@@ -840,7 +899,7 @@ def result_keys(
                     dependency_roots,
                     [module, companion, *reader.closure(module, content_root)],
                 )
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, _GitProbeError) as exc:
                 answers[path] = ("unavailable", f"read set unknown: {exc}")
                 continue
             places[path] = (tuple(sorted(search_roots)), composition)

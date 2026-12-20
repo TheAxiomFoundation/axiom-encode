@@ -1320,3 +1320,68 @@ def test_a_changed_included_git_config_changes_the_key(git_root):
         config.write("[core]\n\tworktree = /elsewhere\n")
 
     assert before != _key(root)
+
+
+# Known-bad: Git loads includes in order, and the last origin wins. Swapping
+# the contents of two included files changes the effective origin.
+def test_swapped_included_git_configs_change_the_key(git_root):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    first, second = temp / "a.config", temp / "b.config"
+    with (root / ".git" / "config").open("a") as config:
+        config.write(f"[include]\n\tpath = {first}\n\tpath = {second}\n")
+    origin = '[remote "origin"]\n\turl = https://github.com/TheAxiomFoundation/{}\n'
+    first.write_text(origin.format("rulespec-us"))
+    second.write_text(origin.format("rulespec-zz"))
+    before = _key(root)
+    first.write_text(origin.format("rulespec-zz"))
+    second.write_text(origin.format("rulespec-us"))
+    after = _key(root)
+
+    assert before[0] == after[0] == "key"
+    assert before != after
+
+
+# Known-bad: a Git probe error (a custom global configuration) is not a crash.
+def test_a_git_probe_error_makes_every_key_unavailable(git_root, monkeypatch):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / ".gitconfig"))
+
+    status, reason = _key(root)
+
+    assert status == "unavailable"
+    assert "Custom Git configuration" in reason
+
+
+def test_the_writer_skips_waivers_whose_git_probe_fails(
+    keyed_repo, capsys, tmp_path, monkeypatch
+):
+    from axiom_encode import validation_waiver_scope as scope
+    from axiom_encode.repo_routing import _GitProbeError
+
+    def probe_fails(self):
+        raise _GitProbeError("Custom Git configuration environment observed")
+
+    monkeypatch.setattr(scope._ReadSets, "shared_dependencies", probe_fails)
+    directory = tmp_path / "store"
+    for name, value in PERMITTED.items():
+        monkeypatch.setenv(name, value)
+    inputs = dict(_key_inputs(tmp_path), write_result_store=directory)
+
+    code, report, _executed = _audit(keyed_repo, capsys, inputs)
+
+    assert code == 0 and report["success"]
+    assert not list((directory / "waivers").iterdir())
+
+
+# Known-bad: a backslash continues a value onto an extraheader-looking line.
+def test_a_continued_line_is_not_taken_for_a_credential():
+    config = b'[remote "origin"]\n\turl = https://github.com/a \\\n\textraheader = {}\n'
+    one = store._git_config_bytes(config.replace(b"{}", b"x"))
+    two = store._git_config_bytes(config.replace(b"{}", b"y"))
+
+    assert one != two
+    assert store._git_config_bytes(b"[http]\n\textraheader = a \\\n\tb\n") == (
+        b"[http]\n"
+    )

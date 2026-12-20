@@ -480,8 +480,11 @@ A missing input makes the key unavailable, and the waiver is audited live.
 merge group of the same tree. The key holds `.git/HEAD` as one token when it
 names a branch or a commit, and `.git/config` without `extraheader` lines and
 `[branch "..."]` sections, and every Git configuration file without
-`extraheader` lines, with each include `path` as one token (`actions/checkout`
-can keep its credentials in an included file of a random name). Validation
+`extraheader` lines (a value continued with a backslash is one line), with
+each include `path` replaced, in place, by the digest of the file it names.
+`actions/checkout` can keep its credentials in an included file of a random
+name, and Git's load order decides which value wins. A Git probe error
+(for example `GIT_CONFIG_GLOBAL` set) makes every key unavailable. Validation
 reads these files, but no waiver outcome depends on the branch name, the
 commit id or the credential. A configuration with an `includeIf
 "onbranch:..."` keeps `.git/HEAD` raw.
