@@ -82,6 +82,7 @@ INPUT_ENTITIES = {
     "person_years_resident": ("Person", "Integer"),
     "household_flag": ("Household", "Boolean"),
     "household_size": ("Household", "Integer"),
+    "person_is_long_term_resident": ("Person", "Boolean"),
 }
 
 
@@ -765,3 +766,225 @@ OTHER = "us-az:policies/des/faa5/synthetic-other/block-1"
 def test_count_where_round_three_repros_stay_refused(label, content, cases):
     checks = _checks(content, cases)
     assert checks & {BOUNDARY, PAIR}, label
+
+
+# A count of one ("more than one member", "at least one member") that is one
+# alternative of a wider condition.
+RESIDENT_RULE = "person_is_resident"
+ALL_RESIDENTS = f"count_where({R}, {RESIDENT_RULE}) == len({R})"
+
+
+def _count_of_one_checks(sentence, count_formula, cases, extra_rules=""):
+    content = (
+        _module(count_formula, declare="person_is_long_term_resident")
+        + _derived(RESIDENT_RULE, "Person", "person_is_long_term_resident")
+        + extra_rules
+    ).replace(SENTENCE, sentence)
+    return _checks(content, cases, source=f"Asset limits.\n\n{sentence}\n")
+
+
+def _resident(age, resident):
+    return _member(age, person_is_long_term_resident=resident)
+
+
+MORE_THAN_ONE = (
+    "A household with more than one member who is age 60 or older, or with a "
+    "household flag, qualifies for the higher asset limit."
+)
+ALL_OR_AT_LEAST_ONE = (
+    "A household in which all members are long-term residents, or in which at "
+    "least one member is age 60 or older, qualifies for the higher asset limit."
+)
+ALL_OR_AT_LEAST_ONE_CASES = PERSON_CASES + [
+    _household("none", [_resident(30, True), _resident(59, False)], False),
+    _household("one", [_resident(30, True), _resident(60, False)], True),
+]
+
+
+def test_more_than_one_member_in_an_or_condition_is_witnessed():
+    cases = PERSON_CASES + [
+        _household("one", [_member(60), _member(30)], False, household_flag=False),
+        _household("two", [_member(60), _member(61)], True, household_flag=False),
+    ]
+    checks = _count_of_one_checks(
+        MORE_THAN_ONE, f"count_where({R}, {PERSON_RULE}) > 1 or household_flag", cases
+    )
+    assert BOUNDARY not in checks
+
+
+def test_at_least_one_member_beside_an_evaluated_member_count_is_witnessed():
+    """The other operand counts members too; it is false in both cases."""
+
+    checks = _count_of_one_checks(
+        ALL_OR_AT_LEAST_ONE,
+        f"{ALL_RESIDENTS} or count_where({R}, {PERSON_RULE}) >= 1",
+        ALL_OR_AT_LEAST_ONE_CASES,
+    )
+    assert BOUNDARY not in checks
+
+
+def test_an_ordinal_in_a_name_is_not_a_second_count_of_one():
+    sentence = (
+        "A household with at least one member who is age 60 or older and in the "
+        "Seniors First program qualifies for the higher asset limit."
+    )
+    content = _module().replace(SENTENCE, sentence)
+    checks = _checks(
+        content, PERSON_CASES + NONE_ONE, source=f"Asset limits.\n\n{sentence}\n"
+    )
+    assert BOUNDARY not in checks
+
+
+@pytest.mark.parametrize(
+    ("label", "sentence", "count_formula", "cases"),
+    [
+        # The cases never put the count at one.
+        (
+            "never_at_one",
+            MORE_THAN_ONE,
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+                _household(
+                    "three",
+                    [_member(60), _member(61), _member(62)],
+                    True,
+                    household_flag=False,
+                ),
+            ],
+        ),
+        # The cases never cross one: both are at zero or one.
+        (
+            "never_across_one",
+            MORE_THAN_ONE,
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "none", [_member(59), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+            ],
+        ),
+        # "more than one" encoded as "at least one".
+        (
+            "wrong_operator_in_or",
+            MORE_THAN_ONE,
+            f"count_where({R}, {PERSON_RULE}) >= 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "none", [_member(59), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "one", [_member(60), _member(30)], True, household_flag=False
+                ),
+            ],
+        ),
+        # The other member count is true in the case at one: it, not the
+        # count comparison, decides that output.
+        (
+            "other_member_count_not_neutral",
+            ALL_OR_AT_LEAST_ONE,
+            f"{ALL_RESIDENTS} or count_where({R}, {PERSON_RULE}) >= 1",
+            PERSON_CASES
+            + [
+                _household("none", [_resident(30, True), _resident(59, False)], False),
+                _household("one", [_resident(30, True), _resident(60, True)], True),
+            ],
+        ),
+        # Two member counts compare with the source number: which one the
+        # boundary names is open.
+        (
+            "two_counts_at_the_source_number",
+            ALL_OR_AT_LEAST_ONE,
+            f"count_where({R}, {RESIDENT_RULE}) >= 1 "
+            f"or count_where({R}, {PERSON_RULE}) >= 1",
+            ALL_OR_AT_LEAST_ONE_CASES,
+        ),
+        # A second bound on the same count is not an independent operand.
+        (
+            "same_rule_second_bound",
+            MORE_THAN_ONE,
+            f"count_where({R}, {PERSON_RULE}) > 1 "
+            f"and count_where({R}, {PERSON_RULE}) <= 5",
+            PERSON_CASES
+            + [
+                _household("one", [_member(60), _member(30)], False),
+                _household("two", [_member(60), _member(61)], True),
+            ],
+        ),
+        # A negated operand: the side of the count is not read.
+        (
+            "negated_operand",
+            MORE_THAN_ONE,
+            f"count_where({R}, {PERSON_RULE}) > 1 or not household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=True
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=True
+                ),
+            ],
+        ),
+        # No count term: "one member" read as a yes/no fact.
+        (
+            "no_count_term",
+            MORE_THAN_ONE,
+            "household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=True
+                ),
+            ],
+        ),
+        # The "or" form is read for a count of one only: a count of two
+        # stays as on main.
+        (
+            "count_of_two_in_or",
+            MORE_THAN_ONE.replace("more than one", "more than two"),
+            f"count_where({R}, {PERSON_RULE}) > 2 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "two", [_member(60), _member(61)], False, household_flag=False
+                ),
+                _household(
+                    "three",
+                    [_member(60), _member(61), _member(62)],
+                    True,
+                    household_flag=False,
+                ),
+            ],
+        ),
+        # "one" that is not a count of one ("one-third") gets no "or" form.
+        (
+            "one_third_is_not_a_count",
+            "A household with more than one-third of its members age 60 or older, "
+            "or with a household flag, qualifies for the higher asset limit.",
+            f"count_where({R}, {PERSON_RULE}) > 1 or household_flag",
+            PERSON_CASES
+            + [
+                _household(
+                    "one", [_member(60), _member(30)], False, household_flag=False
+                ),
+                _household(
+                    "two", [_member(60), _member(61)], True, household_flag=False
+                ),
+            ],
+        ),
+    ],
+)
+def test_count_of_one_twins_stay_refused(label, sentence, count_formula, cases):
+    assert BOUNDARY in _count_of_one_checks(sentence, count_formula, cases), label

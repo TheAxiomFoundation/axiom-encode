@@ -30438,18 +30438,31 @@ def _companion_test_issues(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                 )
             )
+            count_of_one = _is_count_of_one_threshold(branch, boundary)
+            same_value_readings = [
+                occurrence
+                for occurrence in extract_numeric_occurrences(branch.text)
+                if float(occurrence.value) == float(boundary.value)
+            ]
             if count_where_witnesses(
                 float(boundary.value),
                 count_source[0],
                 source_polarity=count_source[1],
                 boundary_value_is_unique=(
-                    sum(
-                        1
-                        for occurrence in extract_numeric_occurrences(branch.text)
-                        if float(occurrence.value) == float(boundary.value)
+                    len(same_value_readings) == 1
+                    # For a count of one, an ordinal reading ("First" in a
+                    # program name) is not a second statement of the number.
+                    or (
+                        count_of_one
+                        and sum(
+                            1
+                            for occurrence in same_value_readings
+                            if not _ORDINAL_NUMERAL.fullmatch(occurrence.raw.strip())
+                        )
+                        == 1
                     )
-                    == 1
                 ),
+                compound=count_of_one,
                 declared_input_names=frozenset(declared_input_names),
                 covering_rule_names=tuple(
                     sorted(_rules_covering_branch(branch, principal_rule_paths))
@@ -52083,6 +52096,42 @@ def _balanced_call_operands(text: str, function_name: str) -> Iterable[str]:
             cursor += 1
         if depth == 0:
             yield text[open_index + 1 : cursor - 1]
+
+
+_ORDINAL_NUMERAL = re.compile(
+    rf"\d+(?:st|nd|rd|th)|"
+    rf"(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s]+)?"
+    rf"(?:first|{_ENGLISH_ORDINAL_WORD})",
+    flags=re.IGNORECASE,
+)
+_COUNT_OF_ONE_COMPARATOR = re.compile(
+    r"\b(?:more\s+than|at\s+least)\s+$", flags=re.IGNORECASE
+)
+
+
+def _is_count_of_one_threshold(
+    branch: SourceStructureBranch, boundary: NumericOccurrenceLike
+) -> bool:
+    """The boundary is a count of one: "more than one X" or "at least one X".
+
+    The number is the cardinal `one` (or `1`) at its own position in the
+    branch text, right after `more than` or `at least` and right before a
+    word. Anything else, a position that does not map back to the branch
+    text included, is not this shape.
+    """
+
+    if float(boundary.value) != 1.0 or boundary.has_rate_context:
+        return False
+    text = branch.text or ""
+    start, end = boundary.start, boundary.end
+    if not (0 <= start < end <= len(text)):
+        return False
+    if text[start:end].lower() not in {"one", "1"} or text[start:end] != boundary.raw:
+        return False
+    return bool(
+        _COUNT_OF_ONE_COMPARATOR.search(text[max(0, start - 40) : start])
+        and re.match(r"\s+[A-Za-z]", text[end : end + 2])
+    )
 
 
 def _source_boundary_obligations(
