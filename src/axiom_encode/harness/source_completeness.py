@@ -8464,9 +8464,11 @@ def _formula_branch_is_bound_income_table_caption(
        period a row governs must equal the amount computed from the parsed
        source row, and at least one such case has a tabulated size and one a
        size above N.
-    5. A Rate parameter, or a parameter whose value equals a caption rate, is
-       allowed only when the captions state exactly one rate and the parameter
-       has only that rate as its value. No formula can read it (2).
+    5. The local rules are only T, E, N, the lookup rule, its aliases and
+       at most the caption's single stated rate as a parameter. Any rule (local
+       or imported) with a rate dtype, or a value equal to a caption rate, is
+       allowed only when the captions state exactly one rate and the rule has
+       only that rate as its value. No formula can read it (2).
     """
 
     if branch.computation_chapeaux:
@@ -8544,17 +8546,14 @@ def _formula_branch_is_bound_income_table_caption(
     ):
         return False
     # Only T is a table (its versions must equal the rows, 3); every other
-    # formula is a numeric literal, or only the lookup rule's name in another
-    # local derived rule.
-    for name, rule in rules.items():
-        if name in {output, table_name}:
+    # parameter, local or imported, is a numeric literal. Other local rules
+    # are only aliases of the lookup (5).
+    for name, rule in parameter_rules.items():
+        if name == table_name:
             continue
         for version in _rule_version_mappings(rule):
             formula = re.sub(r"\s+", "", str(version.get("formula") or ""))
-            if not (
-                re.fullmatch(r"-?\d+(?:\.\d+)?", formula)
-                or (name in principal_rules and formula == output)
-            ):
+            if not re.fullmatch(r"-?\d+(?:\.\d+)?", formula):
                 return False
     if (
         size in parameter_rules
@@ -8624,9 +8623,29 @@ def _formula_branch_is_bound_income_table_caption(
     if not (tabulated_witness and above_witness):
         return False
 
-    # 5. A rate parameter only as the caption's single stated rate.
+    # 5. No other local rule; a rate only as the caption's single stated rate.
     rates = {rate for table in tables for rate in table.rates}
-    for name, rule in parameter_rules.items():
+    caption_rate = {next(iter(rates)) / 100} if len(rates) == 1 else None
+    for name, rule in local_rules.items():
+        if name in {output, table_name, extra_name, largest_name}:
+            continue
+        formulas = {
+            re.sub(r"\s+", "", str(version.get("formula") or ""))
+            for version in _rule_version_mappings(rule)
+        }
+        if name in principal_rules and formulas == {output}:
+            continue
+        if (
+            str(rule.get("kind") or "").strip().lower() == "parameter"
+            and {
+                _rule_version_scalar(version)
+                for version in _rule_version_mappings(rule)
+            }
+            == caption_rate
+        ):
+            continue
+        return False
+    for name, rule in rules.items():
         values = {
             _rule_version_scalar(version) for version in _rule_version_mappings(rule)
         }
@@ -8640,7 +8659,7 @@ def _formula_branch_is_bound_income_table_caption(
         )
         if not rate_like or name in {table_name, extra_name, largest_name}:
             continue
-        if len(rates) != 1 or values != {next(iter(rates)) / 100}:
+        if values != caption_rate:
             return False
     return True
 

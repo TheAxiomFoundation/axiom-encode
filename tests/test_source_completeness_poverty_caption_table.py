@@ -327,8 +327,10 @@ def test_caption_over_a_table_the_candidate_encodes_is_released():
     )
     # The same lookup with the additional amount written first.
     swapped = (
-        "if unit_size <= 4: income_standard_table[unit_size] else: "
-        "income_standard_table[4] + additional_participant_amount * (unit_size - 4)"
+        "if unit_size <= largest_tabulated_unit_size: "
+        "income_standard_table[unit_size] else: "
+        "income_standard_table[largest_tabulated_unit_size] + "
+        "additional_participant_amount * (unit_size - largest_tabulated_unit_size)"
     )
     assert UNWITNESSED not in _checks(
         _module(limit_formula=swapped), _cases(), _source()
@@ -753,10 +755,34 @@ def test_rules_with_computed_formulas_stay_refused():
     ):
         module = _module(extra_rules=_limit_reader(kind, formula, dtype))
         assert UNWITNESSED in _checks(module, _cases(), _source()), (kind, formula)
-    # A literal parameter and a derived alias of the limit stay released.
-    for kind, formula in (("parameter", "250"), ("derived", "maximum_monthly_income")):
-        module = _module(extra_rules=_limit_reader(kind, formula))
-        assert UNWITNESSED not in _checks(module, _cases(), _source()), (kind, formula)
+    # A derived alias of the limit stays released.
+    module = _module(extra_rules=_limit_reader("derived", "maximum_monthly_income"))
+    assert UNWITNESSED not in _checks(module, _cases(), _source())
+
+
+def test_local_rules_beyond_the_lookup_and_the_caption_rate_stay_refused():
+    # An unread literal parameter, a derived Rate rule, a Decimal parameter
+    # with another rate, and a derived literal.
+    for kind, formula, dtype in (
+        ("parameter", "250", "Money"),
+        ("derived", "1.35", "Rate"),
+        ("derived", "1.65", "Rate"),
+        ("derived", "0.35", "Rate"),
+        ("parameter", "1.35", "Decimal"),
+        ("derived", "250", "Money"),
+    ):
+        reader = _limit_reader(kind, formula, dtype)
+        for extra_rules in (reader, UNREAD_RATE + reader):
+            module = _module(extra_rules=extra_rules)
+            assert UNWITNESSED in _checks(module, _cases(), _source()), (
+                kind,
+                formula,
+                dtype,
+            )
+    # The caption's single rate as a parameter stays released.
+    assert UNWITNESSED not in _checks(
+        _module(extra_rules=UNREAD_RATE), _cases(), _source()
+    )
 
 
 def test_more_than_one_lookup_rule_stays_refused():
@@ -977,3 +1003,80 @@ def test_duplicate_row_dates_with_matching_versions_stay_refused(monkeypatch):
             "asserted_by_rule": {"maximum_monthly_income": cases},
         },
     )
+
+
+def test_imported_parameters_outside_the_literal_rate_forms_stay_refused(
+    monkeypatch,
+):
+    # Parameters that only the import brings in: the local-rule check does
+    # not see them.
+    release, branch, kwargs = _released_call(monkeypatch)
+
+    def version(formula):
+        return {"effective_from": "2025-10-01", "formula": formula}
+
+    imported = {
+        "empty versions": {"kind": "parameter", "versions": []},
+        "no start": {"kind": "parameter", "versions": [{"formula": "250"}]},
+        "computed": {
+            "kind": "parameter",
+            "versions": [version("poverty_guideline * 1.3")],
+        },
+        "names the limit": {
+            "kind": "parameter",
+            "versions": [version("maximum_monthly_income")],
+        },
+        "rate dtype, other rate": {
+            "kind": "parameter",
+            "dtype": "Rate",
+            "versions": [version("1.35")],
+        },
+        "caption rate in points": {
+            "kind": "parameter",
+            "dtype": "Decimal",
+            "versions": [version("130")],
+        },
+    }
+    for label, rule in imported.items():
+        parameters = {**kwargs["parameter_rules"], "imported_value": rule}
+        assert not release(branch, **{**kwargs, "parameter_rules": parameters}), label
+    # An imported literal and the caption's own rate stay released.
+    for formula, dtype in (("250", "Money"), ("1.30", "Rate")):
+        rule = {"kind": "parameter", "dtype": dtype, "versions": [version(formula)]}
+        parameters = {**kwargs["parameter_rules"], "imported_value": rule}
+        assert release(branch, **{**kwargs, "parameter_rules": parameters}), formula
+
+
+def test_literal_largest_size_must_be_the_largest_tabulated_size(monkeypatch):
+    release, branch, kwargs = _released_call(monkeypatch)
+    lookup = kwargs["principal_rules"]["maximum_monthly_income"]
+    for largest, released in (("4", True), ("3", False)):
+        rule = {
+            **lookup,
+            "versions": [
+                {
+                    **version,
+                    "formula": str(version["formula"]).replace(
+                        "largest_tabulated_unit_size", largest
+                    ),
+                }
+                for version in lookup["versions"]
+            ],
+        }
+        rules = {
+            "principal_rules": {"maximum_monthly_income": rule},
+            "local_rules": {
+                **{
+                    name: value
+                    for name, value in kwargs["local_rules"].items()
+                    if name != "largest_tabulated_unit_size"
+                },
+                "maximum_monthly_income": rule,
+            },
+            "parameter_rules": {
+                name: value
+                for name, value in kwargs["parameter_rules"].items()
+                if name != "largest_tabulated_unit_size"
+            },
+        }
+        assert release(branch, **{**kwargs, **rules}) is released, largest
