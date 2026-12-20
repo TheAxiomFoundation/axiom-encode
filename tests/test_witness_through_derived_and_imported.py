@@ -16,6 +16,7 @@ policy text and not encoder outputs.
 
 from __future__ import annotations
 
+import ast
 import functools
 import hashlib
 
@@ -798,3 +799,18 @@ def test_two_imported_judgments_must_be_pinned_jointly():
     finally:
         sc.scoped_imported_judgment_providers = original_scope
         sc.resolve_imported_judgment = original_resolve
+
+
+def test_call_spans_in_text_with_other_line_separators_stay_open():
+    from axiom_encode.harness.imported_judgment_resolution import _replace_call_spans
+
+    expression = sc._parse_formula_expression(
+        "flag_a\x0cand household_income_value_long_name >= 1\n  and len(r) > 0"
+    )
+    calls = {
+        id(node): "resolved_call_0"
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Call)
+    }
+    assert calls
+    assert _replace_call_spans(expression, calls) is None

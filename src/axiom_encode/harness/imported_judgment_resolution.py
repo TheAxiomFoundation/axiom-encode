@@ -54,6 +54,16 @@ from .imported_export_evidence import ResolvedImportedExport
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MAX_DEPTH = 16
 _MAX_ROWS = 64
+_OTHER_LINE_SEPARATORS = (
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x85",
+    "\u2028",
+    "\u2029",
+)
 PLAIN_RULE_FIELDS = frozenset(
     {
         "name",
@@ -306,7 +316,11 @@ def _replace_call_spans(expression: ast.expr, calls: Mapping[int, str]) -> str |
     """
 
     source = getattr(expression, "_rulespec_source_text", None)
-    if not isinstance(source, str):
+    # `ast` positions count only `\n`, `\r\n` and `\r` as line breaks, while
+    # `str.splitlines` also breaks at other separators; such text stays open.
+    if not isinstance(source, str) or any(
+        separator in source for separator in _OTHER_LINE_SEPARATORS
+    ):
         return None
     lines = source.splitlines(keepends=True)
 
