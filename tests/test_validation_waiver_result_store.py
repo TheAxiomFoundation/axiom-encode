@@ -112,6 +112,12 @@ REFUSED_WRITERS = {
         GITHUB_REPOSITORY_OWNER="theaxiomfoundation",
         GITHUB_REPOSITORY="theaxiomfoundation/rulespec-us",
     ),
+    "owner variable in lowercase": dict(
+        PERMITTED, GITHUB_REPOSITORY_OWNER="theaxiomfoundation"
+    ),
+    "repository owner part in lowercase": dict(
+        PERMITTED, GITHUB_REPOSITORY="theaxiomfoundation/rulespec-us"
+    ),
     "repository without a name": dict(
         PERMITTED, GITHUB_REPOSITORY="TheAxiomFoundation"
     ),
