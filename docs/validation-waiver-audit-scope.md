@@ -392,8 +392,14 @@ largest real file needs about 190,000; the pinned composer takes about 1.5 to
 do not bound the parse: a 16 MiB file of one list of short scalars took the
 pinned composer 74 s and 5.2 GiB. It needs the file's base version too: a file that the
 composer refused at the base made every composition fail there, and repairing
-it changes every composition's result. `programs/**` and the composer
-executable are not classified: a change of either forces the full audit.
+it changes every composition's result. The base versions of the changed
+files are held to the same three bounds, summed over the change set: base
+versions that the composer could load only past a bound (or its timeout)
+failed every composition at the base. The selector's own parse stops at the
+event bound that is left, before anything is constructed, and a file past the
+byte bound is not parsed; the file then selects every composition.
+`programs/**` and the composer executable are not classified: a change of
+either forces the full audit.
 
 A file that the composer itself would read for a scope target
 (`rulespec-us/statutes/1.yaml` for `us:statutes/1`) would make it follow

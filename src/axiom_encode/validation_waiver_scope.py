@@ -1359,6 +1359,12 @@ def select_validation_waiver_scope(
     composer_bytes = 0
     composer_events = 0
     composer_work = 0
+    # The same bounds over the base versions of those files: the composer
+    # loaded them at the base, and a base load that failed or timed out
+    # failed every composition there.
+    base_bytes = 0
+    base_events = 0
+    base_work = 0
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
         if any(
@@ -1485,18 +1491,47 @@ def select_validation_waiver_scope(
                     )
                 else:
                     earlier = base_content(changed)
-                    if earlier is not None and len(earlier) > COMPOSER_FILE_BYTES_LIMIT:
-                        # As at the head: nothing is concluded from it.
-                        composer_load_changes[changed] = (
-                            "composer loaded a base version over "
-                            f"{COMPOSER_FILE_BYTES_LIMIT} bytes of changed file"
-                        )
-                    elif earlier is not None and not composer_loads(
-                        earlier, event_budget=COMPOSER_EVENT_LIMIT
-                    ):
-                        composer_load_changes[changed] = (
-                            "composer could not load the base version of changed file"
-                        )
+                    if earlier is not None:
+                        # As at the head, and within the bounds left for the
+                        # base versions of the change set.
+                        base_bytes += len(earlier)
+                        base_payload, events_read = None, 0
+                        if (
+                            base_bytes <= COMPOSER_FILE_BYTES_LIMIT
+                            and base_events <= COMPOSER_EVENT_LIMIT
+                        ):
+                            base_payload, events_read = _composer_payload(
+                                earlier,
+                                event_budget=COMPOSER_EVENT_LIMIT - base_events,
+                            )
+                        base_events += events_read
+                        if base_payload is not None:
+                            base_work += composer_index_work(base_payload)
+                        if len(earlier) > COMPOSER_FILE_BYTES_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer loaded a base version over "
+                                f"{COMPOSER_FILE_BYTES_LIMIT} bytes of changed file"
+                            )
+                        elif base_bytes > COMPOSER_FILE_BYTES_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer loaded base versions of changed files "
+                                f"of over {COMPOSER_FILE_BYTES_LIMIT} bytes in all"
+                            )
+                        elif base_events > COMPOSER_EVENT_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer parsed base versions of changed files "
+                                f"of over {COMPOSER_EVENT_LIMIT} YAML events in all"
+                            )
+                        elif base_payload is None:
+                            composer_load_changes[changed] = (
+                                "composer could not load the base version of "
+                                "changed file"
+                            )
+                        elif base_work > COMPOSER_INDEX_WORK_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer index work of the base versions of "
+                                f"changed files is over {COMPOSER_INDEX_WORK_LIMIT}"
+                            )
         except (OSError, ValueError, yaml.YAMLError) as exc:
             if kind in {"module", "companion", "manifest"}:
                 return full(f"could not classify changed {kind} {changed}: {exc}")
