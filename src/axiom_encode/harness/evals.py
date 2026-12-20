@@ -9450,14 +9450,18 @@ _CFR_OWN_SECTION_DEFERRAL_RULE = """\
   Otherwise, for each paragraph that the exception cites, emit the general
   rule that the branch states as an output named with the suffix
   `_before_paragraph_<markers>_limit`, and emit the branch's output as that
-  rule guarded by one local Boolean input for each cited paragraph, whose name
-  keeps that paragraph's pointer (for paragraph (h):
+  rule guarded by one local Boolean input for each cited paragraph, named
+  after the source's own exception words and keeping that paragraph's pointer
+  (for `except as provided in paragraph (h)`:
   `household_may_appeal_before_paragraph_h_limit and not
   household_appeal_barred_as_provided_in_paragraph_h`), with companion tests
-  that toggle each input; do not defer it. In a sentence that begins with
-  `except`, `unless` or `subject to`, a paragraph whose amount the branch uses
-  without an import also gets such an output: the local input, named with the
-  suffix for that paragraph (`allotment_before_paragraph_e_1_limit`). For such
+  that toggle each input; do not defer it. Where `except`, `unless` or
+  `subject to` comes before the citation of such a paragraph in the same
+  sentence or clause, and the branch uses an amount or determination from that
+  paragraph without an import, also emit a derived output named with the
+  suffix for that paragraph whose formula is the local input (for example
+  `allotment_before_paragraph_e_1_limit` with formula
+  `allotment_under_paragraph_e_1`). For such
   a paragraph this rule replaces every other rule in this prompt that says to
   defer the affected output or the module on a cross-reference, not to model a
   cross-referenced value as a local input, to stop with a missing-upstream

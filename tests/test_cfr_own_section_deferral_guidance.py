@@ -78,15 +78,18 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         "Otherwise, for each paragraph that the exception cites, emit the general "
         "rule that the branch states as an output named with the suffix "
         "`_before_paragraph_<markers>_limit`, and emit the branch's output as that "
-        "rule guarded by one local Boolean input for each cited paragraph, whose "
-        "name keeps that paragraph's pointer (for paragraph (h): "
+        "rule guarded by one local Boolean input for each cited paragraph, named "
+        "after the source's own exception words and keeping that paragraph's "
+        "pointer (for `except as provided in paragraph (h)`: "
         "`household_may_appeal_before_paragraph_h_limit and not "
         "household_appeal_barred_as_provided_in_paragraph_h`), with companion tests "
         "that toggle each input; do not defer it.",
-        "In a sentence that begins with `except`, `unless` or `subject to`, a "
-        "paragraph whose amount the branch uses without an import also gets such "
-        "an output: the local input, named with the suffix for that paragraph "
-        "(`allotment_before_paragraph_e_1_limit`).",
+        "Where `except`, `unless` or `subject to` comes before the citation of such "
+        "a paragraph in the same sentence or clause, and the branch uses an amount "
+        "or determination from that paragraph without an import, also emit a "
+        "derived output named with the suffix for that paragraph whose formula is "
+        "the local input (for example `allotment_before_paragraph_e_1_limit` with "
+        "formula `allotment_under_paragraph_e_1`).",
         "For such a paragraph this rule replaces every other rule in this prompt "
         "that says to defer the affected output or the module on a "
         "cross-reference, not to model a cross-referenced value as a local input, "
@@ -162,6 +165,9 @@ def test_default_prompt_has_no_rule(tmp_path):
         "Cannot be computed until 7 CFR 999.10(e) through (g) is encoded.",
         "The amount depends on paragraph (e)(1) of this section, which is not encoded",
         "The amount depends on paragraph (e)(1) of this section",
+        "(The amount depends on paragraph (e)(1) of this section)",
+        "Cannot be computed until paragraphs (a)(1) and (b) of this section are "
+        "encoded.",
         "Cannot be computed until paragraph (e)(1)(i)\u2013(iii) of this section "
         "is encoded.",
     ],
@@ -324,6 +330,18 @@ def test_retry_text_names_the_rule_for_an_own_section_reason(reason):
             "the parent paragraph of a deep unit as a citation",
             "us/regulation/7/999/10/a/1",
             "Cannot be computed until 7 CFR 999.10(a) is encoded.",
+        ),
+        (
+            "a bare list item that continues the unit's own chain",
+            UNIT,
+            "Cannot be computed until paragraphs (a)(1) and (2) of this section are "
+            "encoded.",
+        ),
+        (
+            "a bare range item that continues the unit's own chain",
+            "us/regulation/7/999/10/e/1",
+            "Cannot be computed until paragraph (e)(1)(i)-(iii) of this section is "
+            "encoded.",
         ),
         (
             "a deep statute unit",
@@ -577,6 +595,47 @@ def test_the_rules_amount_in_an_exception_sentence_passes(tmp_path):
         tmp_path / "plain", without, plain_cases, source=source, siblings=("h", "e/1")
     )
     assert same_section
+
+
+def test_the_rules_determination_after_a_mid_sentence_unless_passes(tmp_path):
+    determination = "household_meets_requirements_under_paragraph_e_1"
+    named = "household_may_appeal_before_paragraph_e_1_limit"
+    source = (
+        "(2) A household may appeal, unless it fails to meet the requirements of "
+        "paragraph (e)(1) of this section."
+    )
+    cases = [
+        _case(
+            "meets",
+            {determination: True},
+            {named: "holds", "household_may_appeal": "holds"},
+        ),
+        _case(
+            "fails",
+            {determination: False},
+            {named: "not_holds", "household_may_appeal": "not_holds"},
+        ),
+    ]
+    rules = [(named, determination), ("household_may_appeal", named)]
+    assert (
+        _exception_unit_issues(
+            tmp_path / "named", rules, cases, source=source, siblings=("e/1",)
+        )[1]
+        == []
+    )
+    # Without the derived pre-limit output the same-section check refuses it.
+    plain = [
+        {**case, "output": {"us:regulations/7-cfr/999/10/a#household_may_appeal": v}}
+        for case in cases
+        for v in [case["output"]["us:regulations/7-cfr/999/10/a#household_may_appeal"]]
+    ]
+    assert _exception_unit_issues(
+        tmp_path / "plain",
+        [("household_may_appeal", determination)],
+        plain,
+        source=source,
+        siblings=("e/1",),
+    )[1]
 
 
 def test_a_pre_limit_output_alone_fails_the_exception_pair_check(tmp_path):

@@ -2663,8 +2663,17 @@ _OWN_SECTION_DEPENDENCY_HINT = (
     "`_before_paragraph_<markers>_limit`, and emit the branch's output as that "
     "rule guarded by one local Boolean input for each cited paragraph, whose "
     "name keeps that paragraph's pointer, with companion tests that toggle each "
-    "input, and do not defer it."
+    "input, and do not defer it. Where `except`, `unless` or `subject to` comes "
+    "before the citation in the same sentence or clause, a local input for an "
+    "amount or determination from that paragraph also gets a derived output "
+    "named with the suffix for that paragraph whose formula is the input."
 )
+
+
+def _marker_kind(label: str) -> str:
+    if label.isdigit():
+        return "digit"
+    return "upper" if label.isupper() else "lower"
 
 
 def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) -> bool:
@@ -2698,10 +2707,17 @@ def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) ->
     for match in _OWN_SECTION_PARAGRAPH_REFERENCE.finditer(reason):
         if not direct_object(*match.span()):
             continue
-        chains = [
-            tuple(re.findall(r"\(\s*([A-Za-z0-9]+)\s*\)", chain.group(0)))
-            for chain in _PARAGRAPH_CHAIN.finditer(match.group(0))
-        ]
+        chains: list[tuple[str, ...]] = []
+        for chain in _PARAGRAPH_CHAIN.finditer(match.group(0)):
+            labels = tuple(re.findall(r"\(\s*([A-Za-z0-9]+)\s*\)", chain.group(0)))
+            # A shorter list or range item whose first marker has the kind of
+            # the marker at that level continues the chain before it:
+            # `paragraphs (a)(1) and (2)` names (a)(2); `(a)(1) and (b)` names (b).
+            if chains and len(labels) < len(chains[-1]):
+                level = len(chains[-1]) - len(labels)
+                if _marker_kind(labels[0]) == _marker_kind(chains[-1][level]):
+                    labels = chains[-1][:level] + labels
+            chains.append(labels)
         if any(another_paragraph(chain) for chain in chains):
             return True
     return any(
