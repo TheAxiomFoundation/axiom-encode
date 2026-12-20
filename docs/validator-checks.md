@@ -524,9 +524,10 @@ that cites the lead-in. The check refuses two shapes:
   item rules are values, not conditions, and are left out of the split.
 - `unread-gate`: a derived Judgment that no rule reads and that is not a
   declared or deferred output cites the lead-in, and cites no text after the
-  last item (it may cite items); an item rule is not joined and cites an item
-  that the gate does not cite. It does not fire when the loose item rules read one rule that cites
-  the paragraph of the lead-in, per item as above. A count or an amount item
+  last item (it may cite items); an item rule is not joined, and it cites an
+  item that the gate does not cite or nothing reads it (proof citations alone
+  do not apply the lead-in). It does not fire when the loose item rules read
+  one rule that cites the paragraph of the lead-in, per item as above. A count or an amount item
   rule on another entity than the gate is not loose: it may take the gate's
   result as an aggregated input (a sum over members), which is not a formula
   read that this check sees. Any other item rule on another entity (a
@@ -537,7 +538,7 @@ A repeated excerpt, a parameter's excerpt and the pieces of an excerpt with an
 ellipsis (also a leading or trailing one) count only toward a join. An excerpt
 that the source prints more than 20 times is skipped, and its rule is read
 like one with an unlocated excerpt. A gate with an excerpt that is not located,
-or one that also cites text after the lead-in, is not read as a gate, because
+or one that also cites text after the last item, is not read as a gate, because
 the local reading may not reach all of its items.
 
 ## Keys the rules engine does not read

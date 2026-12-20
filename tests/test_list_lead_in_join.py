@@ -858,9 +858,31 @@ def test_a_gate_that_also_cites_one_item_leaves_the_others_loose():
         "billed_apart",
     )
     assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
-    # The item rule on the item that the gate cites is not loose; with only
-    # that item rule left, the gate governs what it cites.
-    assert _forms(_payload(gate, CHOICE_ITEMS[0]), CHOICE_SOURCE) == []
+    # Proof citations alone do not apply the lead-in: an unread item rule on
+    # the item that the gate cites stays loose.
+    assert _forms(_payload(gate, CHOICE_ITEMS[0]), CHOICE_SOURCE) == ["unread-gate"]
+    # When a rule reads that item rule (or it is an output), it is not loose.
+    reader = _rule("allowance_paid", [], "full_allowance")
+    assert _forms(_payload(gate, CHOICE_ITEMS[0], reader), CHOICE_SOURCE) == []
+    payload = _payload(gate, CHOICE_ITEMS[0])
+    payload["module"]["outputs"] = ["full_allowance"]
+    assert _forms(payload, CHOICE_SOURCE) == []
+
+
+def test_a_gate_that_cites_every_item_beside_unread_item_rules_is_refused():
+    # The gate cites the lead-in and all items, but its formula reads none of
+    # the item rules, and nothing reads them.
+    gate = _rule(
+        "allowance_choice_applies",
+        [
+            "Groups billed apart get one of the following allowances:",
+            "Full allowance when a heating cost is paid",
+            "Part allowance when two other costs are paid",
+            "Phone allowance when only a phone cost is paid",
+        ],
+        "billed_apart",
+    )
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
 
 
 def test_a_value_item_does_not_hide_a_split_of_conditions():

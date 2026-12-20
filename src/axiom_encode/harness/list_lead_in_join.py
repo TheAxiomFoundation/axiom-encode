@@ -19,7 +19,9 @@ shapes break that join (gap note "computed but unread", form A2c and A1):
     A derived Judgment that no rule reads and that is not a declared or
     deferred output cites the lead-in and no text after the last item. An
     item rule has no read path to or from any rule that cites the lead-in,
-    and it cites an item that the gate does not cite. The gate is computed
+    and it cites an item that the gate does not cite or no rule reads it and
+    it is not an output (proof citations alone do not apply the lead-in).
+    The gate is computed
     but governs at least one item that it does not reach. A count or an
     amount on another entity than the gate is exempt: it may take the
     gate's result as an aggregated input.
@@ -278,6 +280,11 @@ def _item_run(
     are siblings, also after an item that ends with a colon. Anything else
     ends the run. An item ends at a section heading printed inside its
     text.
+
+    Limit: each colon block is read as a lead-in with its own run, so a
+    source of many colon items that alternate marker kinds reads in time
+    quadratic in the number of blocks (the runs overlap). Corpus sources do
+    not show it; a full landed scan takes about half a minute.
     """
 
     items: list[list[int]] = []
@@ -295,6 +302,8 @@ def _item_run(
             # A continuation paragraph: unmarked, not a lead-in, and followed
             # (after more such paragraphs or annotations) by the next
             # enumerated sibling of the run.
+            if not items or run_ordinal is None:
+                break
             ahead = index - 1
             while (
                 ahead < len(blocks)
@@ -305,9 +314,7 @@ def _item_run(
             ):
                 ahead += 1
             if (
-                items
-                and run_ordinal is not None
-                and ahead < len(blocks)
+                ahead < len(blocks)
                 and ahead > index - 1
                 and blocks[ahead].marker is not None
                 and (run_kind, run_ordinal + 1) in blocks[ahead].marker.candidates
@@ -759,8 +766,12 @@ def list_lead_in_join_issues(
                 loose = sorted(
                     name
                     for name in unjoined
-                    # The gate itself encodes the items it cites.
-                    if not item_rules[name] <= own
+                    # An item rule on items that the gate also cites is not
+                    # loose only when a rule reads it or it is an output:
+                    # proof citations alone do not apply the lead-in.
+                    if not (
+                        item_rules[name] <= own and (name in readers or name in outputs)
+                    )
                     # A count or an amount on another entity than the gate may
                     # take the gate's result as an aggregated input (a sum
                     # over members), which is not a formula read that this
