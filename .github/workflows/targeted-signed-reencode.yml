@@ -2185,13 +2185,6 @@ jobs:
           test "$(stat -c '%u' /opt)" = "0"
           test -z "$(find /opt -maxdepth 0 -perm /022)"
           sudo rm -rf /opt/axiom-verification
-          # Exactly the parse step's output, read with the same comparison as
-          # the program-engine steps' conditions.
-          test "$PROGRAM_ENGINE_ENABLED" = "true" || test "$PROGRAM_ENGINE_ENABLED" = "false"
-          program_engine_args=()
-          if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then
-            program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
-          fi
           reviewed_pr_args=()
           # A reviewed replacement passes its own selector instead of the
           # new-module selector, and needs the program engine.
@@ -2201,6 +2194,13 @@ jobs:
             reviewed_pr_args+=(--reviewed-replacement-selector "$RUNNER_TEMP/reviewed-replacement-selector.json")
           elif [ "$LIVE_PR_ADMISSION" = "true" ]; then
             reviewed_pr_args+=(--reviewed-pr-selector "$RUNNER_TEMP/reviewed-pr-selector.json")
+          fi
+          # Exactly the parse step's output, read with the same comparison as
+          # the program-engine steps' conditions.
+          test "$PROGRAM_ENGINE_ENABLED" = "true" || test "$PROGRAM_ENGINE_ENABLED" = "false"
+          program_engine_args=()
+          if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then
+            program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
           fi
           retired_apply_flags="$(sudo .venv/bin/python -I scripts/install_retired_apply_inventory.py \
             "$RETIRED_APPLY_COMMIT" "$RETIRED_APPLY_SHA256" "$RETIRED_APPLY_ROOTS" "$TRUST_APPLY_ROOT")"

@@ -908,7 +908,7 @@ def test_the_preflight_names_a_separate_replacement_selector():
 def provision_fragment() -> str:
     run = step("Provision protected signing supervisor")["run"]
     start = run.index("          reviewed_pr_args=()".strip())
-    end = run.index("retired_apply_flags=", start)
+    end = run.index("# Exactly the parse step's output")
     return run[start:end]
 
 
