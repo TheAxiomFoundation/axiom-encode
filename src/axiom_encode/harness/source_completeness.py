@@ -8097,6 +8097,310 @@ def _without_precomputed_income_table_percentage_captions(
     return "".join(masked)
 
 
+# The same descriptive caption in the generic layouts of state manuals and
+# regulations: a percent-of-poverty rate that labels a complete table of
+# independently published income amounts. Unlike the fixed FNS layouts above,
+# these layouts are generic, so the caption is released only for the
+# formula-branch witness demand and only when the candidate encodes every
+# table row as parameter values (see `_formula_branch_is_bound_income_table_caption`).
+_POVERTY_CAPTION_RATE = r"\d{1,3}(?:\.\d+)?[ \t]*(?:%|percent)"
+_POVERTY_CAPTION_PHRASE = (
+    rf"(?i:{_POVERTY_CAPTION_RATE}(?:[ \t]+or[ \t]+{_POVERTY_CAPTION_RATE})?"
+    r"[ \t]+of[ \t]+(?:the[ \t]+)?(?:current[ \t]+)?"
+    r"(?:(?:federal[ \t]+)?poverty[ \t]+(?:level|guidelines?|income[ \t]+"
+    r"guidelines?)(?:[ \t]+\(FPL\))?|FPL))"
+)
+# A caption is one whole line in one of three label positions.
+_POVERTY_CAPTION_LINES = (
+    # A title-case heading with the rate in parentheses: `Gross Monthly
+    # Income Eligibility Standard (130% of the Federal Poverty Level)`.
+    re.compile(
+        rf"(?:[A-Z][A-Za-z-]*[ \t]+){{1,8}}\((?P<phrase>{_POVERTY_CAPTION_PHRASE})\)"
+    ),
+    # A heading that is the rate and at most three income nouns: `100% of
+    # Federal Poverty Level (FPL) monthly income`.
+    re.compile(
+        rf"(?P<phrase>{_POVERTY_CAPTION_PHRASE})"
+        r"(?:[ \t]+(?i:monthly|annual|gross|net|income|limits?|standards?|"
+        r"amounts?)){0,3}"
+    ),
+    # A lead-in whose parenthetical rate describes the amounts it hands to the
+    # table: `The maximum gross monthly income (185% of the current FPL) of
+    # ... may not exceed the following amounts:`.
+    re.compile(
+        rf"The(?:[ \t]+[A-Za-z-]+){{1,6}}[ \t]+\((?P<phrase>{_POVERTY_CAPTION_PHRASE})\)"
+        r"(?:[ \t]+[A-Za-z-]+){1,12}[ \t]+the[ \t]+following[ \t]+amounts:"
+    ),
+)
+_INCOME_TABLE_AMOUNT = r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
+# `NA Budgetary Unit Size Maximum Gross Monthly Income 1 $1696 2 $2292 ...
+# 8 $5867 Each Additional Participant, add $596`: one table on one line.
+_FLATTENED_SIZE_INCOME_TABLE = re.compile(
+    r"(?P<head>[A-Z][A-Za-z]*(?:[ \t]+[A-Za-z]+){2,12}?)"
+    rf"(?P<rows>(?:[ \t]+\d{{1,2}}[ \t]+{_INCOME_TABLE_AMOUNT})+)"
+    r"[ \t]+Each[ \t]+Additional[ \t]+(?:Participant|Member|Person),?[ \t]+add"
+    rf"[ \t]+(?P<extra>{_INCOME_TABLE_AMOUNT})"
+)
+# `Household Size | 1 | ... | 8 | Each Additional Member <period> | $a | ...`:
+# a pipe table whose header and dated rows are flattened onto one line.
+_PIPE_SIZE_INCOME_TABLE_HEAD = re.compile(
+    r"[A-Z][A-Za-z]*(?:[ \t]+[A-Za-z]+){0,4}?[ \t]+Size"
+    r"(?P<sizes>(?:[ \t]*\|[ \t]*\d{1,2})+)[ \t]*\|[ \t]*Each[ \t]+Additional"
+    r"[ \t]+(?:Member|Person|Participant)"
+)
+_INCOME_TABLE_EFFECTIVE_LINE = re.compile(r"Effective[ \t]+\d{1,2}/\d{1,2}/\d{4}")
+
+
+@dataclass(frozen=True)
+class _CaptionedIncomeTable:
+    """A percent-of-poverty caption and the complete table rows under it."""
+
+    caption: tuple[int, int]
+    rates: tuple[Decimal, ...]
+    rows: tuple[tuple[tuple[Decimal, ...], Decimal], ...]
+
+
+def _income_table_amount(text: str) -> Decimal:
+    return Decimal(text.lstrip("$").replace(",", ""))
+
+
+def _consecutive_sizes(sizes: Sequence[str]) -> bool:
+    return len(sizes) >= 2 and [int(size) for size in sizes] == list(
+        range(1, len(sizes) + 1)
+    )
+
+
+def _size_income_table_rows(
+    line: str,
+) -> tuple[tuple[tuple[Decimal, ...], Decimal], ...]:
+    """Rows of one complete size-indexed income table that fills the line."""
+
+    flattened = _FLATTENED_SIZE_INCOME_TABLE.fullmatch(line)
+    if flattened is not None:
+        head = flattened.group("head")
+        if not (re.search(r"\bSize\b", head) and re.search(r"\bIncome\b", head)):
+            return ()
+        cells = re.findall(
+            rf"(\d{{1,2}})[ \t]+({_INCOME_TABLE_AMOUNT})", flattened.group("rows")
+        )
+        if not _consecutive_sizes([size for size, _amount in cells]):
+            return ()
+        return (
+            (
+                tuple(_income_table_amount(amount) for _size, amount in cells),
+                _income_table_amount(flattened.group("extra")),
+            ),
+        )
+    head = _PIPE_SIZE_INCOME_TABLE_HEAD.match(line)
+    if head is None:
+        return ()
+    sizes = re.findall(r"\d{1,2}", head.group("sizes"))
+    if not _consecutive_sizes(sizes):
+        return ()
+    # Each row: a period label with a digit, then one amount per size and the
+    # additional-member amount. The rows must fill the rest of the line.
+    row = re.compile(
+        r"[ \t]*(?P<label>[^|$\s][^|$\n]*?\d[^|$\n]*?)[ \t]*"
+        rf"(?P<cells>(?:\|[ \t]*{_INCOME_TABLE_AMOUNT}[ \t]*){{{len(sizes) + 1}}})"
+    )
+    rows: list[tuple[tuple[Decimal, ...], Decimal]] = []
+    position = head.end()
+    while position < len(line):
+        match = row.match(line, position)
+        if match is None:
+            return ()
+        amounts = tuple(
+            _income_table_amount(amount)
+            for amount in re.findall(_INCOME_TABLE_AMOUNT, match.group("cells"))
+        )
+        rows.append((amounts[:-1], amounts[-1]))
+        position = match.end()
+    return tuple(rows)
+
+
+def _captioned_poverty_income_tables(
+    text: str,
+) -> tuple[_CaptionedIncomeTable, ...]:
+    """Find each caption line directly over complete size-indexed income tables.
+
+    Between the caption and its first table stand only blank lines, at most one
+    parenthetical subtitle and `Effective <date>` lines; later tables of the
+    same run follow their own `Effective <date>` line. A caption with no
+    complete table directly under it is not recognized.
+    """
+
+    lines: list[tuple[int, str]] = []
+    offset = 0
+    for raw in text.split("\n"):
+        stripped = raw.strip()
+        lines.append((offset + len(raw) - len(raw.lstrip()), stripped))
+        offset += len(raw) + 1
+    found: list[_CaptionedIncomeTable] = []
+    for index, (start, line) in enumerate(lines):
+        caption = next(
+            (
+                match
+                for pattern in _POVERTY_CAPTION_LINES
+                if (match := pattern.fullmatch(line)) is not None
+            ),
+            None,
+        )
+        if caption is None:
+            continue
+        rows: list[tuple[tuple[Decimal, ...], Decimal]] = []
+        subtitle_allowed = True
+        for _line_start, following in lines[index + 1 :]:
+            if not following or _INCOME_TABLE_EFFECTIVE_LINE.fullmatch(following):
+                continue
+            if (
+                subtitle_allowed
+                and not rows
+                and re.fullmatch(r"\([^()\n]{1,160}\)", following)
+            ):
+                subtitle_allowed = False
+                continue
+            table_rows = _size_income_table_rows(following)
+            if not table_rows:
+                break
+            rows.extend(table_rows)
+        if not rows:
+            continue
+        phrase_start, phrase_end = caption.span("phrase")
+        found.append(
+            _CaptionedIncomeTable(
+                (start + phrase_start, start + phrase_end),
+                tuple(
+                    Decimal(rate)
+                    for rate in re.findall(
+                        r"\d{1,3}(?:\.\d+)?", caption.group("phrase")
+                    )
+                ),
+                tuple(rows),
+            )
+        )
+    return tuple(found)
+
+
+def _rule_version_mappings(rule: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
+    versions = rule.get("versions")
+    if not isinstance(versions, list):
+        return ()
+    return tuple(version for version in versions if isinstance(version, Mapping))
+
+
+def _rule_version_scalar(version: Mapping[str, Any]) -> Decimal | None:
+    for key in ("formula", "value"):
+        value = version.get(key)
+        if isinstance(value, bool) or value is None:
+            continue
+        text = str(value).strip()
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+            return Decimal(text)
+    return None
+
+
+def _rule_version_size_table(version: Mapping[str, Any]) -> tuple[Decimal, ...]:
+    values = version.get("values")
+    if not isinstance(values, Mapping) or not values:
+        return ()
+    table: dict[int, Decimal] = {}
+    for key, value in values.items():
+        if isinstance(value, bool) or not re.fullmatch(r"\d{1,2}", str(key)):
+            return ()
+        text = str(value).strip()
+        if not re.fullmatch(r"\d+(?:\.\d+)?", text):
+            return ()
+        table[int(str(key))] = Decimal(text)
+    if sorted(table) != list(range(1, len(table) + 1)):
+        return ()
+    return tuple(table[size] for size in range(1, len(table) + 1))
+
+
+def _formula_branch_is_bound_income_table_caption(
+    branch: SourceStructureBranch,
+    *,
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+    principal_rules: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Whether the branch's only computation is a caption the candidate encodes.
+
+    The positive structure has three parts. (1) A percent-of-poverty caption
+    labels complete size-indexed income tables directly under it
+    (`_captioned_poverty_income_tables`), and with those caption phrases blanked
+    the branch states no computation. (2) Every table row is a parameter
+    version whose size values equal the row's amounts exactly, the row's
+    additional-member amount is a parameter value, and a local derived rule
+    reads one of those table parameters. (3) No local derived formula operates
+    on the rate: no `%`, no fractional literal, no literal equal to a caption
+    rate (as a percent or a ratio), and no read of a Rate rule or of a rule
+    whose value equals a caption rate. A candidate that computes the limit from
+    the percent keeps the ordinary witness demand.
+    """
+
+    if branch.computation_chapeaux:
+        return False
+    tables = _captioned_poverty_income_tables(branch.text)
+    if not tables:
+        return False
+    masked = list(branch.text)
+    for table in tables:
+        start, end = table.caption
+        masked[start:end] = " " * (end - start)
+    if source_states_explicit_computation("".join(masked)):
+        return False
+    derived_formulas = tuple(
+        str(version.get("formula") or "")
+        for rule in principal_rules.values()
+        for version in _rule_version_mappings(rule)
+    )
+
+    def read_by_derived(name: str) -> bool:
+        reference = re.compile(rf"(?<![\w.]){re.escape(name)}(?![\w])")
+        return any(reference.search(formula) for formula in derived_formulas)
+
+    rates = {rate for table in tables for rate in table.rates}
+    rate_values = rates | {rate / 100 for rate in rates}
+    for formula in derived_formulas:
+        if "%" in formula:
+            return False
+        for literal in re.finditer(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", formula):
+            value = Decimal(literal.group(0))
+            if value != value.to_integral_value() or value in rate_values:
+                return False
+    for name, rule in {**parameter_rules, **principal_rules}.items():
+        rate_rule = str(rule.get("dtype") or "").strip().lower() in {
+            "rate",
+            "percent",
+            "percentage",
+        } or any(
+            _rule_version_scalar(version) in rate_values
+            for version in _rule_version_mappings(rule)
+        )
+        if rate_rule and read_by_derived(name):
+            return False
+    table_rules: set[str] = set()
+    for table in tables:
+        for amounts, extra in table.rows:
+            encoding = {
+                name
+                for name, rule in parameter_rules.items()
+                if any(
+                    _rule_version_size_table(version) == amounts
+                    for version in _rule_version_mappings(rule)
+                )
+            }
+            if not encoding:
+                return False
+            if not any(
+                _rule_version_scalar(version) == extra
+                for rule in parameter_rules.values()
+                for version in _rule_version_mappings(rule)
+            ):
+                return False
+            table_rules.update(encoding)
+    return any(read_by_derived(name) for name in table_rules)
+
+
 def _imperative_arithmetic_operand_is_numeric(operand: str) -> bool:
     """Admit quantities and exact row references, never identifier numbers."""
 
@@ -30128,6 +30432,14 @@ def _companion_test_issues(
             if branch not in student_formula_branches
             and branch not in child_formula_branches
             and branch not in retirement_formula_branches
+            # A percent-of-poverty caption over a table the candidate encodes
+            # as parameter values describes those amounts; no case can execute
+            # the caption rate, because no formula may operate on it.
+            and not _formula_branch_is_bound_income_table_caption(
+                branch,
+                parameter_rules=parameter_rules,
+                principal_rules=principal_rules,
+            )
         ),
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
