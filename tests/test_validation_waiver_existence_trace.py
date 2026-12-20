@@ -374,7 +374,12 @@ def test_the_real_admission_walk_is_a_modeled_listing(root: Path):
 # Known-bad: code imported during a trace tests os capabilities by identity
 # (`os.stat in os.supports_dir_fd`); the hooks must keep those answers.
 def test_the_probe_hooks_keep_the_os_capability_answers(root: Path):
-    names = ("supports_dir_fd", "supports_fd", "supports_follow_symlinks")
+    names = (
+        "supports_dir_fd",
+        "supports_fd",
+        "supports_follow_symlinks",
+        "supports_effective_ids",
+    )
     functions = ("stat", "lstat", "access")
     read_trace.start(root, probes=True)
     try:
