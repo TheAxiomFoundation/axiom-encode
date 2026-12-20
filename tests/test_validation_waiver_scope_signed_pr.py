@@ -252,11 +252,15 @@ def test_manifest_alone_selects_exactly_what_its_module_selects(tmp_path: Path):
     )
 
     assert by_manifest.scope == by_module.scope == "incremental"
-    assert by_manifest.paths == by_module.paths == (module, peer, importer)
+    # Without the base revision a changed module is searched by every waiver
+    # of its jurisdiction. A manifest alone leaves the module's rules as they
+    # were, and this module has no executable rule that the placement index
+    # could match (tests/test_validation_waiver_scope_rule_lookup.py).
+    assert by_module.paths == (module, peer, importer)
+    assert by_manifest.paths == (module, importer)
     label = f"{module} (applied manifest {manifest})"
     assert by_manifest.reasons == {
         module: [f"module changed: {label}"],
-        peer: [f"validation searches changed module: {label}"],
         importer: [f"validation reads changed path: {label}"],
     }
 

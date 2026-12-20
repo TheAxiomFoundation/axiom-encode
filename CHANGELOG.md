@@ -1,3 +1,7 @@
+## 0.2.2483
+
+- Select a waiver for a searched module only by place or by a shared rule (#2627)
+
 ## 0.2.2482
 
 - Audit a composition waiver again only when its composed program can change (#2623)
