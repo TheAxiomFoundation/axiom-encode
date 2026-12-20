@@ -9,9 +9,10 @@ deleting or introducing a module cannot evade selection.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -128,6 +129,48 @@ _APPLIED_MANIFEST_PARTS = (".axiom", "encoding-manifests")
 _SHARED_SURFACE_PARTS = frozenset({".axiom", ".github", RULESPEC_COMPOSITION_SPEC_ROOT})
 
 
+# Repository paths that no waiver audit reads: neither the validator nor the
+# companion run opens them for any module. Each entry is a claim about the
+# validator, and each is checked against an executed trace of the real audit
+# reader: `tests/test_validation_waiver_read_set_live_trace.py` fails when the
+# reader opens a path of one of these classes, and the incremental shadow
+# record names every such path that a hosted audit opened
+# (`validation_waiver_read_trace`). A path of no class stays unclassified and
+# forces the full audit. The composer is not traced and scans YAML files of the
+# whole checkout, so a changed YAML file of these classes still selects every
+# composition waiver.
+AUDIT_UNREAD_ROOT_FILES = frozenset(
+    {
+        "LICENSE",
+        "known-missing-money-atoms.yaml",
+        "known-source-conflicts.yaml",
+        "oracle-coverage-pending.yaml",
+    }
+)
+AUDIT_UNREAD_TREES = frozenset({"bulk", "tests"})
+_YAML_SUFFIXES = frozenset({".yaml", ".yml"})
+
+
+def audit_unread_class(path: str) -> str | None:
+    """Return the unread class of a repository-relative path, or ``None``."""
+
+    parts = PurePosixPath(path).parts
+    if len(parts) == 1 and parts[0] in AUDIT_UNREAD_ROOT_FILES:
+        return f"root file {parts[0]}"
+    if len(parts) > 1 and parts[0] in AUDIT_UNREAD_TREES:
+        return f"tree {parts[0]}/"
+    return None
+
+
+def audit_unread_paths_read(opened: Iterable[str]) -> list[str]:
+    """Return the opened paths that the scope claims no audit reads.
+
+    A non-empty answer disproves the claim for that path's class.
+    """
+
+    return sorted(path for path in set(opened) if audit_unread_class(path) is not None)
+
+
 def _applied_manifest_module(path: str) -> str | None:
     """Return the module a signed apply manifest path belongs to, if exact.
 
@@ -186,10 +229,161 @@ def _changed_path_kind(path: str) -> str | None:
         # Documentation in a jurisdiction could create an otherwise absent
         # content directory and change missing-target resolution diagnostics.
         inert_location = len(parts) == 1 or parts[0] == "docs"
-        return (
-            "inert" if inert_location and PurePosixPath(path).suffix == ".md" else None
-        )
+        if inert_location and PurePosixPath(path).suffix == ".md":
+            return "inert"
+        # A path of a class that no audit reads. Unlike inert text it is still
+        # matched against every read set, and its YAML selects compositions.
+        return "unread" if audit_unread_class(path) is not None else None
     return kind
+
+
+_YAML_NAME_ENDINGS = (".yaml", ".yml")
+
+
+def git_tree_id(tree: Path) -> str:
+    """Return the Git (SHA-1) tree id of the files under a directory.
+
+    Regular files, their executable bit and symbolic links are read as Git
+    stores them. A directory that holds no file has no entry, as in Git.
+    An entry named `.git` directly in the directory is not part of the tree:
+    Git never stores one, so a checkout has the tree id of its commit when
+    its files are the committed bytes.
+    """
+
+    def blob(data: bytes) -> bytes:
+        return hashlib.sha1(  # noqa: S324 - Git's own object id
+            b"blob %d\0" % len(data) + data, usedforsecurity=False
+        ).digest()
+
+    def walk(directory: Path, top: bool = False) -> bytes | None:
+        entries: list[tuple[bytes, bytes, bytes, bytes]] = []
+        with os.scandir(directory) as scan:
+            children = list(scan)
+        for child in children:
+            if top and child.name == ".git":
+                continue
+            name = os.fsencode(child.name)
+            mode = os.lstat(child.path).st_mode
+            if stat.S_ISLNK(mode):
+                entries.append(
+                    (name, name, b"120000", blob(os.fsencode(os.readlink(child.path))))
+                )
+            elif stat.S_ISDIR(mode):
+                digest = walk(Path(child.path))
+                if digest is not None:
+                    entries.append((name + b"/", name, b"40000", digest))
+            elif stat.S_ISREG(mode):
+                file_mode = b"100755" if mode & 0o100 else b"100644"
+                entries.append(
+                    (name, name, file_mode, blob(Path(child.path).read_bytes()))
+                )
+            else:
+                raise ValueError(f"not a file, a link or a directory: {child.path}")
+        if not entries:
+            return None
+        body = b"".join(
+            mode + b" " + name + b"\0" + digest
+            for _key, name, mode, digest in sorted(entries)
+        )
+        return hashlib.sha1(  # noqa: S324 - Git's own object id
+            b"tree %d\0" % len(body) + body, usedforsecurity=False
+        ).digest()
+
+    digest = walk(Path(tree), True)
+    if digest is None:
+        digest = hashlib.sha1(b"tree 0\0", usedforsecurity=False).digest()  # noqa: S324
+    return digest.hex()
+
+
+def protected_base_tree_reader(
+    tree: Path,
+    *,
+    ledger: bytes,
+    waiver_path: str = DEFAULT_WAIVER_PATH,
+    tree_id: str | None = None,
+    root: Path | None = None,
+) -> Callable[[str], bytes | None]:
+    """Return a reader of the files of the protected base revision.
+
+    ``tree`` is a complete checkout of the revision that the changed paths
+    are relative to. What is enforced:
+
+    - the tree is not the audited checkout ``root``, is not inside it and
+      does not hold it;
+    - with ``tree_id``, the Git tree id of the directory is that id (the
+      caller takes it from the base commit, so a tree of another revision is
+      refused);
+    - the tree's waiver ledger is, byte for byte, the protected base ledger.
+
+    Without ``tree_id`` only the ledger binds the tree to the base. The
+    reader returns a file's bytes, or ``None`` when the base has no path
+    with exactly this spelling. It refuses a symbolic link and anything that
+    is not a regular file.
+    """
+
+    tree = Path(os.path.abspath(tree))
+    if tree.is_symlink() or not tree.is_dir():
+        raise ValueError(f"protected base tree is not a directory: {tree}")
+    if root is not None:
+        real_tree = Path(os.path.realpath(tree))
+        real_root = Path(os.path.realpath(root))
+        if (
+            real_tree == real_root
+            or real_root in real_tree.parents
+            or real_tree in real_root.parents
+        ):
+            raise ValueError(
+                f"protected base tree is not separate from the audited checkout: {tree}"
+            )
+    if tree_id is not None and git_tree_id(tree) != tree_id:
+        raise ValueError(
+            f"protected base tree does not have the Git tree id {tree_id}: {tree}"
+        )
+    names: dict[Path, frozenset[str]] = {}
+
+    def read(relative: str) -> bytes | None:
+        parts = PurePosixPath(relative).parts
+        if (
+            not parts
+            or PurePosixPath(relative).as_posix() != relative
+            or PurePosixPath(relative).is_absolute()
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"protected base path is not canonical: {relative}")
+        current = tree
+        for index, part in enumerate(parts):
+            # On a filesystem that folds case or normalizes names, another
+            # spelling opens the same file. Only the stored name counts.
+            if current not in names:
+                try:
+                    names[current] = frozenset(os.listdir(current))
+                except (FileNotFoundError, NotADirectoryError):
+                    return None
+            if part not in names[current]:
+                return None
+            current = current / part
+            try:
+                # lstat: a symbolic link is neither a regular file nor a
+                # directory here, so it is refused below.
+                mode = os.lstat(current).st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                return None
+            last = index == len(parts) - 1
+            if not (stat.S_ISREG(mode) if last else stat.S_ISDIR(mode)):
+                if not last and stat.S_ISREG(mode):
+                    # A file where the head has a directory: no such path.
+                    return None
+                raise ValueError(
+                    f"protected base path is not a regular file: {relative}"
+                )
+        return current.read_bytes()
+
+    if read(waiver_path) != ledger:
+        raise ValueError(
+            "protected base tree does not hold the protected base ledger: "
+            f"{waiver_path}"
+        )
+    return read
 
 
 def _require_plain_changed_path(root: Path, relative: str) -> None:
@@ -322,6 +516,24 @@ class _ReadSets:
                 if not path.name.endswith(".test.yaml") and path.is_file()
             }
         return self.atomic_files[content_root]
+
+    def child_modules(self, module: Path) -> list[Path]:
+        """Return the modules below ``<module>/`` that validation parses.
+
+        The child-fragment check parses each of them and reads the exported
+        rule names of every module that a child imports (it drops the
+        import's prefix, see ``import_candidates``). So a child's imports are
+        inputs of the waived module. The walk from a child follows its whole closure, which
+        is more than the one hop the check reads.
+        """
+        child_root = module.with_suffix("")
+        if not child_root.is_dir():
+            return []
+        return sorted(
+            child
+            for child in child_root.rglob("*.yaml")
+            if not child.name.endswith(".test.yaml") and child.is_file()
+        )
 
     def key(self, path: Path) -> _AliasKey | None:
         """Return a dependency's comparison key, or None outside the checkout.
@@ -486,8 +698,9 @@ class _ReadSets:
     ) -> tuple[Path, ...]:
         """Return the import resolver's ordered candidates, present or not.
 
-        A jurisdiction-prefixed import routes only through candidate content
-        roots, which this reader resolves once per jurisdiction. An unprefixed
+        A jurisdiction-prefixed import routes through candidate content roots,
+        which this reader resolves once per jurisdiction, and also through the
+        unprefixed candidates that the static checks read. An unprefixed
         import depends on the importing file, so it keeps the validator's own
         candidate function.
         """
@@ -516,13 +729,29 @@ class _ReadSets:
             or normalized_path.parts[0] not in RULESPEC_ATOMIC_MODULE_ROOTS
         ):
             return ()
+        # Some static checks (the child-fragment check, transitive import
+        # cover) drop the prefix and resolve the path as an unprefixed import
+        # of the importing file. Keep those candidates too.
+        unprefixed = tuple(
+            _rulespec_import_file_candidates_static(
+                normalized,
+                rules_file=rules_file,
+                policy_repo_path=resolution_root,
+                rulespec_dependency_roots=self.dependency_roots,
+            )
+        )
         target_ref = _parse_rulespec_target(imported)
         if target_ref is None:
             return ()
-        return self.target_candidates(
+        routed = self.target_candidates(
             (target_ref.repo_name, target_ref.prefix, target_ref.relative_path),
             resolution_root,
         )
+        if not routed:
+            # No checkout holds the jurisdiction: the import stays
+            # unclassifiable, and its waiver is audited on every run.
+            return ()
+        return tuple(dict.fromkeys((*routed, *unprefixed)))
 
     def node(self, current: Path, content_root: Path) -> _Node:
         """Return one existing file's direct dependencies for one caller root."""
@@ -713,6 +942,8 @@ class _ReadSets:
                 dependencies.update(self.modules(upstream_root))
         if module.is_file():
             dependencies.update(self.closure(module, content_root))
+            for child in self.child_modules(module):
+                dependencies.update(self.closure(child, content_root))
             if companion.is_file():
                 # CI checks resolve absolute companion references against
                 # their source modules, including targets the module never
@@ -768,6 +999,9 @@ def _waiver_selection_reasons(
     starts = [module] if module.is_file() else []
     if starts and companion.is_file():
         starts.append(companion)
+    if starts:
+        # The child-fragment check reads what each child module imports.
+        starts.extend(reader.child_modules(module))
     # The walk also proves that every import of this waiver's closure can be
     # classified, whatever changed. The inputs every waiver reads (the ledger,
     # the toolchain file, Git identity files) need no comparison here: none of
@@ -797,6 +1031,12 @@ def _waiver_selection_reasons(
             )
         elif kind == "module" and ancestor_keys[matched] & search_keys:
             selected_reasons.append(f"validation searches changed module: {label}")
+        elif kind == "unread":
+            # No traced audit reads this path. The composer is not traced and
+            # scans the YAML files of the whole checkout, so a composition
+            # keeps the conservative answer for a YAML file.
+            if composition and PurePosixPath(matched).suffix.lower() in _YAML_SUFFIXES:
+                selected_reasons.append(f"composition scans changed YAML file: {label}")
         elif composition and not module_changed:
             # Only a companion can reach this point. A program scan can read
             # targets that no module of the waiver's own closure names, so
@@ -815,8 +1055,15 @@ def select_validation_waiver_scope(
     changed_paths: set[str],
     rulespec_dependency_roots: Sequence[Path] = (),
     shared_execution_inputs: Sequence[Path] = (),
+    base_content: Callable[[str], bytes | None] | None = None,
 ) -> WaiverAuditScope:
     """Select only when every changed path has a proven dependency class.
+
+    ``base_content`` returns the bytes that a repository path had at the
+    revision the changed paths are relative to, or ``None`` when the path did
+    not exist there. A path of an unread class narrows the audit only when
+    this proves that the path existed at the base: validation can test whether
+    a path exists without opening it, and an added path changes that answer.
 
     ``paths`` may be one partition of the ledger: each waiver is decided from
     its own read set and the changed paths, never from another waiver, so a
@@ -865,6 +1112,16 @@ def select_validation_waiver_scope(
     manifest_modules: dict[str, str] = {}
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
+        if any(
+            part.lower().endswith(_YAML_NAME_ENDINGS)
+            for part in PurePosixPath(changed).parts[:-1]
+        ):
+            # The composer and the validator list YAML files by name and
+            # then read each match. A directory with such a name is listed
+            # as a file and fails the read, whatever the changed file is.
+            return full(
+                f"changed path is below a directory named as a YAML file: {changed}"
+            )
         kind = _changed_path_kind(changed)
         if kind is None:
             return full(f"unclassified or shared validation input changed: {changed}")
@@ -890,6 +1147,19 @@ def select_validation_waiver_scope(
                 # A deleted path no longer proves which physical file its
                 # spelling denoted. Its old aliases may affect any waiver.
                 return full(f"could not establish changed path identity: {changed}")
+            if kind == "unread":
+                # No audit opens this path, but the read trace does not see
+                # an existence test. Only a path that existed before and
+                # exists now gives every such test its earlier answer.
+                if base_content is None:
+                    return full(
+                        "path of a class that no audit reads changed, and the "
+                        f"base revision was not given: {changed}"
+                    )
+                if base_content(changed) is None:
+                    return full(
+                        f"path of a class that no audit reads was added: {changed}"
+                    )
             if kind in {"companion", "manifest"}:
                 _require_plain_changed_path(root, module_relative)
                 if not (root / module_relative).is_file():
