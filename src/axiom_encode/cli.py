@@ -736,6 +736,7 @@ from .validation_waiver_shadow import (
     SHADOW_SCHEMA,
     append_shadow_summary,
     apply_read_trace,
+    apply_store_check,
     compare_incremental_shadow,
     remove_stale_shadow_record,
     same_output_path,
@@ -2522,7 +2523,10 @@ def main():
         help=(
             "With --scope incremental: audit live every waiver that the "
             "selection leaves out unless this store, written by a permitted "
-            "writer, holds a green result under the key computed now"
+            "writer, holds a green result under the key computed now. With "
+            "--scope full and --incremental-shadow-report: report only, add "
+            "that decision to the shadow record and check each reuse against "
+            "the full audit's result"
         ),
     )
     validation_waivers_audit_parser.add_argument(
@@ -6488,8 +6492,19 @@ def _check_result_store_arguments(args: argparse.Namespace, root: Path) -> None:
     scope = getattr(args, "scope", "full")
     if write is not None and scope != "full":
         raise ValueError("--write-result-store requires --scope full")
-    if read is not None and scope != "incremental":
-        raise ValueError("--read-result-store requires --scope incremental")
+    if (
+        read is not None
+        and scope != "incremental"
+        and (
+            scope != "full" or getattr(args, "incremental_shadow_report", None) is None
+        )
+    ):
+        # Under --scope full the store is read only by the report-only
+        # shadow, which never changes which waivers the full audit runs.
+        raise ValueError(
+            "--read-result-store requires --scope incremental, or --scope full "
+            "with --incremental-shadow-report"
+        )
     if write is not None:
         commit = getattr(args, "verifier_commit", None)
         if not isinstance(commit, str) or not _VERIFIER_COMMIT_RE.fullmatch(commit):
@@ -6600,8 +6615,30 @@ def _result_store_reuse(
 ) -> tuple[dict[str, str], list[str], str | None]:
     """Split the unselected waivers into live audits (with why) and reuses."""
 
+    live, reused, store_refusal = _result_store_decisions(
+        args, root, directory, unselected=unselected, kinds=kinds, head=head, base=base
+    )
+    return live, sorted(reused), store_refusal
+
+
+def _result_store_decisions(
+    args: argparse.Namespace,
+    root: Path,
+    directory: Path,
+    *,
+    unselected: Sequence[str],
+    kinds: Mapping[str, str],
+    head,
+    base,
+) -> tuple[dict[str, str], dict[str, Any], str | None]:
+    """The store decision of ``_result_store_reuse``, with each reused result.
+
+    The incremental audit and the report-only shadow both decide here, so the
+    shadow measures exactly the reuse that the incremental audit would make.
+    """
+
     if not unselected:
-        return {}, [], None
+        return {}, {}, None
     try:
         store = open_result_store(
             directory,
@@ -6610,7 +6647,7 @@ def _result_store_reuse(
             trusted_repository=os.environ.get("GITHUB_REPOSITORY"),
         )
     except ValueError as exc:
-        return {path: str(exc) for path in unselected}, [], str(exc)
+        return {path: str(exc) for path in unselected}, {}, str(exc)
     live: dict[str, str] = {}
     candidates: dict[str, tuple[str, Mapping[str, Any], Mapping[str, Any]]] = {}
     for path in unselected:
@@ -6633,7 +6670,7 @@ def _result_store_reuse(
         read_sets=getattr(args, "_validation_waiver_read_sets", None),
     )
     today = date.today()
-    reused: list[str] = []
+    reused: dict[str, Any] = {}
     for path in sorted(candidates):
         status, value = keys[path]
         refusal = (
@@ -6644,8 +6681,13 @@ def _result_store_reuse(
             )
         )
         if refusal is None:
-            reused.append(path)
-        else:
+            record = store.record(path)
+            if record is None or record.get("key") != value:
+                # The record changed after reuse_issue read it.
+                refusal = "result store record changed while it was read"
+            else:
+                reused[path] = record.get("result")
+        if refusal is not None:
             live[path] = refusal
     return live, reused, None
 
@@ -6937,7 +6979,9 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
 
     result_store_report: dict[str, Any] | None = None
     store_directory = getattr(args, "read_result_store", None)
-    if store_directory is not None:
+    # Under --scope full the store is read only by the report-only shadow,
+    # after the full audit has printed (`_shadow_store_check` below).
+    if store_directory is not None and requested_scope == "incremental":
         # The store only adds live audits: a waiver that the selection left
         # out keeps its earlier result only when the store vouches for it.
         live, reused, store_refusal = _result_store_reuse(
@@ -7198,12 +7242,29 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
         shadow_unavailable = "a verifier restate requires the full audit"
     else:
         shadow_unavailable = None
+
+    def _shadow_store_check(unselected: Sequence[str]) -> dict[str, Any]:
+        # Report-only: the store decision that `--scope incremental
+        # --read-result-store` would make for the waivers this selection
+        # leaves out. The full audit above already ran every one of them.
+        live, reused, refusal = _result_store_decisions(
+            args,
+            root,
+            Path(store_directory),
+            unselected=list(unselected),
+            kinds=owned_classified,
+            head=head,
+            base=base,
+        )
+        return {"audited_live": live, "would_reuse": reused, "store_refusal": refusal}
+
     _validation_waiver_incremental_shadow(
         args,
         full_report=report,
         select=lambda: _select_incremental(list(classified)),
         unavailable=shadow_unavailable,
         read_trace=read_trace,
+        store_check=_shadow_store_check if store_directory is not None else None,
     )
     return 0 if report["success"] else 1
 
@@ -7310,22 +7371,7 @@ def _waiver_shadow_deadline(args) -> float:
 def _waiver_shadow_selection(
     select: Callable[[], WaiverAuditScope], deadline: float
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Run the shadow selection in a child process with a hard deadline.
-
-    The selection is report-only and runs after the audit, inside the
-    process whose exit code gates. In a forked child it cannot change that
-    process: an exit, a crash or exhausted memory ends only the child, and a
-    child that is still running at the deadline is killed. Returns the
-    selection, or the reason there is none. Without ``os.fork`` the
-    selection runs in this process and only an ``Exception`` is contained.
-
-    The child is the leader of its own process group. The parent kills the
-    whole group before it waits, in every case, so a child that closed its
-    pipe and stayed alive, and a program the child started, do not outlive
-    the selection and cannot hold the parent. The child also sets an alarm
-    for itself that kills its group shortly after the deadline, for the case
-    that the audit process is killed first.
-    """
+    """Run the shadow selection in a child process with a hard deadline."""
 
     def run() -> dict[str, Any]:
         chosen = select()
@@ -7333,6 +7379,31 @@ def _waiver_shadow_selection(
         if chosen.fallback_reason is not None:
             selection["fallback_reason"] = chosen.fallback_reason
         return selection
+
+    return _waiver_shadow_child(run, deadline, what="incremental selection")
+
+
+def _waiver_shadow_child(
+    run: Callable[[], dict[str, Any]], deadline: float, *, what: str
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Run one report-only shadow step in a child process with a hard deadline.
+
+    The step (the selection, or the result store decision) is report-only
+    and runs after the audit, inside the process whose exit code gates. In a
+    forked child it cannot change that process: an exit, a crash or
+    exhausted memory ends only the child, and a child that is still running
+    at the deadline is killed. Returns the step's result, or the reason there
+    is none. Without ``os.fork`` the step runs in this process and only an
+    ``Exception`` is contained.
+
+    The child is the leader of its own process group. The parent kills the
+    whole group before it waits, in every case, so a child that closed its
+    pipe and stayed alive, and a program the child started, do not outlive
+    the step and cannot hold the parent. The child also sets an alarm
+    for itself that kills its group shortly after the deadline, for the case
+    that the audit process is killed first. ``what`` names the step in the
+    reasons it returns.
+    """
 
     if not hasattr(os, "fork"):
         try:
@@ -7369,7 +7440,7 @@ def _waiver_shadow_selection(
             signal.alarm(math.ceil(deadline) + _WAIVER_SHADOW_SELF_STOP_SECONDS)
             os.close(read_fd)
             try:
-                message: dict[str, Any] = {"selection": run()}
+                message: dict[str, Any] = {"result": run()}
             except BaseException as error:  # noqa: BLE001 - reported, not raised
                 message = {"error": f"{type(error).__name__}: {error}"}
             data = json.dumps(message).encode()
@@ -7416,20 +7487,17 @@ def _waiver_shadow_selection(
         with contextlib.suppress(OSError):
             os.waitpid(pid, 0)
     if oversized:
-        return None, "incremental selection result was too large and was stopped"
+        return None, f"{what} result was too large and was stopped"
     if timed_out:
-        return None, (
-            f"incremental selection exceeded the deadline of {deadline:g} s "
-            "and was stopped"
-        )
+        return None, (f"{what} exceeded the deadline of {deadline:g} s and was stopped")
     try:
         message = json.loads(b"".join(chunks))
     except ValueError:
-        return None, "incremental selection ended without a result"
-    if isinstance(message, dict) and isinstance(message.get("selection"), dict):
-        return message["selection"], None
+        return None, f"{what} ended without a result"
+    if isinstance(message, dict) and isinstance(message.get("result"), dict):
+        return message["result"], None
     error = message.get("error") if isinstance(message, dict) else None
-    return None, str(error or "incremental selection ended without a result")
+    return None, str(error or f"{what} ended without a result")
 
 
 def _validation_waiver_incremental_shadow(
@@ -7439,6 +7507,7 @@ def _validation_waiver_incremental_shadow(
     select: Callable[[], WaiverAuditScope] | None = None,
     unavailable: str | None = None,
     read_trace: frozenset[str] | None = None,
+    store_check: Callable[[Sequence[str]], dict[str, Any]] | None = None,
 ) -> None:
     """Write the report-only comparison of the incremental selection.
 
@@ -7457,6 +7526,7 @@ def _validation_waiver_incremental_shadow(
             select=select,
             unavailable=unavailable,
             read_trace=read_trace,
+            store_check=store_check,
         )
     except KeyboardInterrupt:
         raise
@@ -7468,6 +7538,68 @@ def _validation_waiver_incremental_shadow(
             )
 
 
+def _shadow_store_block(
+    args,
+    record: dict[str, Any],
+    *,
+    full_report: Mapping[str, Any] | None,
+    selection: Mapping[str, Any] | None,
+    store_check: Callable[[Sequence[str]], dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """Add the report-only result store decision for the unselected waivers.
+
+    It runs only after a complete comparison, in its own child process with
+    its own deadline, so a slow or failing store decision never loses the
+    comparison. Any failure is recorded in ``store.error``.
+    """
+
+    unselected: list[str] = []
+    try:
+        if "incremental" not in record or record.get("errors"):
+            return apply_store_check(
+                record,
+                full_report=full_report,
+                unselected=(),
+                error="no complete comparison to check the store against",
+            )
+        if store_check is None:
+            return apply_store_check(
+                record,
+                full_report=full_report,
+                unselected=(),
+                error="the store decision was not computed",
+            )
+        checked = {result["path"] for result in full_report["results"]}
+        unselected = sorted(checked - set(selection["paths"]))
+        if not unselected:
+            check: dict[str, Any] | None = {
+                "audited_live": {},
+                "would_reuse": {},
+                "store_refusal": None,
+            }
+            error = None
+        else:
+            check, error = _waiver_shadow_child(
+                lambda: store_check(unselected),
+                _waiver_shadow_deadline(args),
+                what="result store decision",
+            )
+        return apply_store_check(
+            record,
+            full_report=full_report,
+            unselected=unselected,
+            check=check,
+            error=error,
+        )
+    except Exception as error:
+        return apply_store_check(
+            record,
+            full_report=full_report,
+            unselected=unselected,
+            error=f"result store decision failed: {type(error).__name__}: {error}",
+        )
+
+
 def _write_validation_waiver_incremental_shadow(
     args,
     *,
@@ -7475,8 +7607,8 @@ def _write_validation_waiver_incremental_shadow(
     select: Callable[[], WaiverAuditScope] | None = None,
     unavailable: str | None = None,
     read_trace: frozenset[str] | None = None,
+    store_check: Callable[[Sequence[str]], dict[str, Any]] | None = None,
 ) -> None:
-
     record_path = getattr(args, "incremental_shadow_report", None)
     if record_path is None or getattr(args, "_validation_waiver_shadow_done", False):
         return
@@ -7507,6 +7639,14 @@ def _write_validation_waiver_incremental_shadow(
             unavailable in error for error in record["errors"]
         ):
             record["errors"].append(unavailable)
+        if getattr(args, "read_result_store", None) is not None:
+            record = _shadow_store_block(
+                args,
+                record,
+                full_report=full_report,
+                selection=selection,
+                store_check=store_check,
+            )
         if read_trace is not None:
             record = apply_read_trace(record, read_trace)
     except Exception as error:

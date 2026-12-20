@@ -429,8 +429,9 @@ A `pull_request`, `merge_group` or `workflow_dispatch` run never writes,
 because code that is not on protected main can run in those jobs. The
 reader refuses a store whose recorded writer fields break the constant.
 
-`--read-result-store DIR` (with `--scope incremental`) reads the metadata
-first. The writer identity in the metadata is self-attested: any process can
+`--read-result-store DIR` (with `--scope incremental`, or report only with
+`--scope full --incremental-shadow-report`, see "The result store in the
+shadow" below) reads the metadata first. The writer identity in the metadata is self-attested: any process can
 set `GITHUB_EVENT_NAME=push` and `GITHUB_REF=refs/heads/main`. The reader
 therefore also needs `--trusted-run-id` and `--trusted-head-sha`, and the
 metadata must name exactly that run and head commit, in the repository that
@@ -884,6 +885,36 @@ the shadow on, every file open of the audit and of its workers also resolves
 the path (about 60 microseconds for one open, measured on one machine). No
 hosted timing exists yet; `selection_seconds` in the record gives the first
 number, and the trace cost needs a comparison of leg times.
+
+### The result store in the shadow
+
+`--read-result-store DIR` with `--trusted-run-id` and `--trusted-head-sha`
+may be given to a `--scope full` audit only together with
+`--incremental-shadow-report`; without the shadow the option is refused. The
+full audit still runs every waiver, and its report and exit code are
+byte-identical with and without the three options. After the comparison,
+for the waivers that the selection leaves out, the shadow makes the decision
+that `--scope incremental --read-result-store` would make (the same code
+path), in a second child process with its own deadline, and adds a `store`
+block to the record:
+
+| Field | Meaning |
+|---|---|
+| `unselected` | the waivers the selection leaves out |
+| `would_reuse` | how many of them the store would reuse |
+| `audited_live` | `count` and `reasons` (reason text to count, the 20 most frequent, the rest under `other`) of those the store cannot vouch for |
+| `store_refusal` | why the store was not opened (writer, run id, head commit, repository, metadata), else `null` |
+| `reused_but_live_differs` | each would-reuse waiver (`path`, `why`) whose full-audit result on this leg is flagged, missing, or has another `kind`, `passed` or `fingerprint` than the stored result |
+
+Any `reused_but_live_differs` entry makes the verdict `incremental_missed`
+(an `inconclusive` record stays `inconclusive`): this is the miss detector
+for reuse. A refused store reuses nothing, so it gives no miss and is not
+unsafe. A store decision that fails, is stopped at the deadline, or has no
+complete comparison to check against gives `store.error` and changes nothing
+else. The reuse rate of a period is the sum of `would_reuse` over the sum of
+`unselected`. The record schema stays `v1`: the block is an addition, and a
+collector that does not know it ignores it. With the store the shadow adds
+at most two deadlines to the audit's time.
 
 `--incremental-shadow-summary` requires `--incremental-shadow-report` and a
 different file (by identity when both exist, otherwise by resolved path
