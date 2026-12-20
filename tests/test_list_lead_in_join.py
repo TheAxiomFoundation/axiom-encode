@@ -543,23 +543,31 @@ def test_another_lead_in_citer_that_reads_an_item_rule_applies_the_lead_in():
     assert _forms(_payload(CHOICE_GATE, other, *CHOICE_ITEMS), CHOICE_SOURCE) == []
 
 
-def test_no_read_path_is_asked_across_entities():
+def test_item_rules_on_another_entity_than_the_gate_are_not_loose():
+    # A group item may take a member gate's result as an aggregated input.
     gate = {**CHOICE_GATE, "entity": "Person"}
     assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+    # One item rule on the gate's entity is still loose.
+    items = [{**CHOICE_ITEMS[0], "entity": "Person"}, *CHOICE_ITEMS[1:]]
+    assert _forms(_payload(gate, *items), CHOICE_SOURCE) == ["unread-gate"]
 
 
-def test_a_gate_with_one_operand_per_item_in_one_chain_encodes_the_items():
-    gate = {
-        **CHOICE_GATE,
-        "versions": [
-            {
-                "effective_from": "2026-01-01",
-                "formula": "billed_apart and (pays_heating or pays_two_other_costs"
-                " or pays_only_phone)",
-            }
-        ],
-    }
-    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+def test_a_gate_that_encodes_items_inline_without_citing_them_is_refused():
+    # A gate that encodes the items must cite them; one that cites only the
+    # lead-in is unread and joined to nothing, however its formula nests.
+    for formula in (
+        "billed_apart and (pays_heating or pays_two_other_costs or pays_only_phone)",
+        "not in_shared_house and not in_foster_care and billed",
+        "billed and (not in_shared_house and not in_foster_care)",
+        "billed and not (in_shared_house or in_foster_care)",
+    ):
+        gate = {
+            **CHOICE_GATE,
+            "versions": [{"effective_from": "2026-01-01", "formula": formula}],
+        }
+        assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == [
+            "unread-gate"
+        ], formula
 
 
 def test_a_declared_or_deferred_output_is_not_an_unread_gate():
@@ -595,12 +603,23 @@ def test_a_parameter_excerpt_only_joins():
     assert _forms(_payload(gate, parameter, *CHOICE_ITEMS), CHOICE_SOURCE) == []
     # Parameters that cite the items of a conjunctive list are not item rules.
     params = [
-        _rule(f"p{index}", [excerpt], "1", dtype="Count", kind="parameter")
+        _rule(f"p{index}", [excerpt], "1", kind="parameter")
         for index, excerpt in enumerate(
             ["Deny the part month", "Approve the later months"]
         )
     ]
-    assert _forms(_payload(*params, CHOICE_GATE), CASES_SOURCE) == []
+    others = [_rule(f"other_{n}", [], "x") for n in range(2)]
+    assert _forms(_payload(*params, *others), CASES_SOURCE) == []
+    # The same citations by derived rules are a split.
+    derived = [
+        {
+            **rule,
+            "kind": "derived",
+            "versions": [{"effective_from": "2026-01-01", "formula": "x"}],
+        }
+        for rule in params
+    ]
+    assert _forms(_payload(*derived, *others), CASES_SOURCE) == ["split"]
 
 
 def test_a_gate_with_an_excerpt_that_is_not_located_is_not_a_gate():
@@ -661,21 +680,6 @@ def test_a_bullet_lead_in_keeps_its_bullet_items():
 """
     (only,) = read_source_lists(source.strip())
     assert len(only.items) == 2
-
-
-def test_a_gate_chain_that_only_encodes_the_lead_in_condition_is_refused():
-    # The chain has as many operands as there are items, but no operand of
-    # the gate lies outside it, so it encodes the lead-in's own condition.
-    gate = {
-        **CHOICE_GATE,
-        "versions": [
-            {
-                "effective_from": "2026-01-01",
-                "formula": "not in_shared_house and not in_foster_care and billed",
-            }
-        ],
-    }
-    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
 
 
 def test_an_item_with_one_reader_of_the_paragraph_rule_is_joined():
@@ -746,3 +750,58 @@ Report the following:
 (d) A fourth duty.
 """
     assert read_source_lists(source.strip()) == ()
+
+
+def test_a_second_lead_in_citer_that_reads_no_item_rule_does_not_apply_it():
+    # It reads only a parameter on an item and a constant item rule.
+    parameter = _rule(
+        "heating_cost_floor",
+        ["Full allowance when a heating cost is paid"],
+        "1",
+        dtype="Count",
+        kind="parameter",
+    )
+    constant = _rule(
+        "phone_allowance_barred",
+        ["Phone allowance when only a phone cost is paid"],
+        "false",
+    )
+    other = _rule(
+        "allowance_choice_known",
+        ["Groups billed apart get one of the following allowances:"],
+        "heating_cost_floor > 0 and not phone_allowance_barred",
+    )
+    payload = _payload(CHOICE_GATE, other, parameter, constant, *CHOICE_ITEMS[:2])
+    assert _forms(payload, CHOICE_SOURCE) == ["unread-gate"]
+
+
+def test_a_gate_that_is_not_a_judgment_is_not_a_gate():
+    gate = {**CHOICE_GATE, "dtype": "Money"}
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+
+
+def test_a_rule_with_an_excerpt_printed_too_often_is_not_a_gate():
+    # The repeated line lies before the lead-in, so the gate cites nothing
+    # after it; the rule may cite any of the places, so it is not a gate.
+    source = "Billed apart.\n\n" * 21 + CHOICE_SOURCE.strip()
+    gate = _rule(
+        "allowance_choice_applies",
+        ["Billed apart.", "Groups billed apart get one of the following allowances:"],
+        "billed_apart",
+    )
+    assert _forms(_payload(gate, *CHOICE_ITEMS), source) == []
+    # Printed fewer times, it is read as a gate.
+    source = "Billed apart.\n\n" * 2 + CHOICE_SOURCE.strip()
+    assert _forms(_payload(gate, *CHOICE_ITEMS), source) == ["unread-gate"]
+
+
+def test_a_leading_or_trailing_ellipsis_piece_only_joins():
+    for excerpts in (
+        ["... Deny the part month", "... Approve the later months"],
+        ["Deny the part month ...", "Approve the later months …"],
+    ):
+        payload = _payload(
+            _rule("denied", [excerpts[0]], "only_part_month"),
+            _rule("approved", [excerpts[1]], "later_ok"),
+        )
+        assert _forms(payload, CASES_SOURCE) == [], excerpts

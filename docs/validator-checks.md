@@ -517,14 +517,18 @@ reads something; a rule with a constant formula is not an item rule.
   declared or deferred output cites the lead-in, and neither it nor a rule it
   reads cites an item; an item rule on the same entity that does not cite the
   lead-in cites an item. It does not fire when another rule that cites the
-  lead-in reads an item rule, when the gate's formula reads an operand for
-  each item in one and/or chain beside the lead-in's own condition, or when
-  the loose item rules read one rule that cites the paragraph of the lead-in
-  in the same way.
+  lead-in reads an item rule, or when the loose item rules read one rule
+  that cites the paragraph of the lead-in in the same way. An item rule on
+  another entity than the gate is not loose: it may take the gate's result
+  as an aggregated input (a count or a sum over members), which is not a
+  formula read that this check sees. A gate that encodes the items itself
+  must cite them.
 
 A refusal rests only on excerpts of derived rules that the source prints once.
 A repeated excerpt, a parameter's excerpt and the pieces of an excerpt with an
-ellipsis count only toward a join. A gate with an excerpt that is not located,
+ellipsis (also a leading or trailing one) count only toward a join. An excerpt
+that the source prints more than 20 times is skipped, and its rule is read
+like one with an unlocated excerpt. A gate with an excerpt that is not located,
 or one that also cites text after the lead-in, is not read as a gate, because
 the local reading may not reach all of its items.
 

@@ -77,7 +77,7 @@ CHECK_LIST_LEAD_IN_UNJOINED = declare_check(
 )
 
 _DERIVED_KINDS = frozenset({"derived", "derived_relation"})
-# An excerpt printed more often than this is not located at every place.
+# An excerpt printed more often than this is skipped (read as unlocated).
 _MAX_OCCURRENCES = 20
 
 # A list item marker at the start of a line: a bullet, or an enumeration in
@@ -414,13 +414,15 @@ def _overlaps(spans: Sequence[tuple[int, int]], target: tuple[int, int]) -> bool
 
 def _excerpt_spans(
     source_text: str, excerpt: str
-) -> tuple[tuple[tuple[int, int], ...], ...]:
-    """The source spans of one excerpt, as proof validation locates it.
+) -> tuple[tuple[tuple[tuple[int, int], ...], ...], bool]:
+    """The source spans of one excerpt, as proof validation locates it, and
+    whether the excerpt was located only by its pieces.
 
     An excerpt that the source does not print as written is read as its
-    pieces between ellipses (older modules quote that way); each piece is
-    located on its own, and the excerpt is located only when every piece is.
-    An excerpt that is not located returns nothing.
+    pieces between ellipses (older modules quote that way, also with a
+    leading or trailing ellipsis); each piece is located on its own, and the
+    excerpt is located only when every piece is. An excerpt that is not
+    located returns no spans.
     """
 
     found = _source_proof_evidence_spans(
@@ -429,18 +431,17 @@ def _excerpt_spans(
         source_text=source_text, evidence_text=excerpt
     )
     if found:
-        return (found,)
-    # Pieces between ellipses: more than one tuple is returned, and the caller
-    # counts them toward a join only.
+        return (found,), False
+    # Pieces between ellipses: the caller counts them toward a join only.
     pieces = [piece.strip() for piece in re.split(r"\.\.\.|…", excerpt)]
     located = tuple(
         _source_proof_evidence_spans(source_text=source_text, evidence_text=piece)
         for piece in pieces
         if piece
     )
-    if len(pieces) < 2 or not all(located):
-        return ()
-    return located
+    if len(pieces) < 2 or not located or not all(located):
+        return (), True
+    return located, True
 
 
 def _item_citations(
@@ -472,68 +473,6 @@ def _is_constant(rule: Mapping[str, Any]) -> bool:
 
     texts = list(_formula_texts(rule))
     return bool(texts) and not any(_operands(text) for text in texts)
-
-
-def _split_top(text: str, word: str) -> list[str]:
-    """Split ``text`` at ``word`` outside parentheses and strings."""
-
-    parts: list[str] = []
-    depth, start, index, quote = 0, 0, 0, ""
-    pattern = re.compile(rf"\b{word}\b")
-    while index < len(text):
-        char = text[index]
-        if quote:
-            if char == "\\":
-                index += 1
-            elif char == quote:
-                quote = ""
-        elif char in "\"'":
-            quote = char
-        elif char in "([{":
-            depth += 1
-        elif char in ")]}":
-            depth -= 1
-        elif depth == 0 and (match := pattern.match(text, index)):
-            if index == 0 or not (text[index - 1].isalnum() or text[index - 1] == "_"):
-                parts.append(text[start:index])
-                start = index = match.end()
-                continue
-        index += 1
-    parts.append(text[start:])
-    return [part.strip() for part in parts]
-
-
-def _chains(text: str, depth: int = 0) -> list[tuple[int, frozenset[str]]]:
-    """Each and/or chain of a formula: its operands that read a name, counted,
-    and the names that the chain reads."""
-
-    text = re.sub(r"#[^\n]*", " ", text).strip()
-    while text.startswith("not "):
-        text = text[4:].strip()
-    if depth > 40 or not text:
-        return []
-    for word in ("or", "and"):
-        parts = _split_top(text, word)
-        if len(parts) > 1:
-            names = frozenset().union(*(_operands(part) for part in parts))
-            own = sum(1 for part in parts if _operands(part))
-            nested = [c for part in parts for c in _chains(part, depth + 1)]
-            return [(own, names), *nested]
-    if text.startswith("(") and text.endswith(")"):
-        return _chains(text[1:-1], depth + 1)
-    return []
-
-
-def _encodes_items_inline(rule: Mapping[str, Any], item_count: int) -> bool:
-    """A formula that reads the lead-in's own condition and, in one and/or
-    chain apart from it, an operand for each item."""
-
-    for text in _formula_texts(rule):
-        reads = _operands(text)
-        for count, names in _chains(text):
-            if count >= item_count and reads - names:
-                return True
-    return False
 
 
 def _is_unread_gate(
@@ -632,13 +571,15 @@ def list_lead_in_join_issues(
         located: set[tuple[int, int]] = set()
         unique: set[tuple[int, int]] = set()
         for excerpt in _excerpts(rule, citation):
-            pieces = _excerpt_spans(source_text, excerpt)
-            if not pieces:
+            pieces, by_pieces = _excerpt_spans(source_text, excerpt)
+            # An excerpt printed too often is skipped: the rule may cite any
+            # of those places, so it is read like an unlocated one.
+            if not pieces or any(len(found) > _MAX_OCCURRENCES for found in pieces):
                 unlocated.add(name)
+                continue
             for found in pieces:
-                if len(found) <= _MAX_OCCURRENCES:
-                    located.update(found)
-                if len(pieces) == 1 and len(found) == 1:
+                located.update(found)
+                if not by_pieces and len(found) == 1:
                     unique.update(found)
         spans_any[name] = tuple(sorted(located))
         spans_unique[name] = tuple(sorted(unique)) if name in derived else ()
@@ -720,7 +661,7 @@ def list_lead_in_join_issues(
             ) and not shared_paragraph_rule(item_rules):
                 form = "split"
                 detail = (
-                    "the lead-in states that all of the items hold, but the items "
+                    "the lead-in states that all of the items apply, but the items "
                     f"are encoded in {len(item_rules)} rules "
                     f"({', '.join(f'`{n}`' for n in sorted(item_rules))}) that no "
                     "rule reads together, and "
@@ -744,13 +685,9 @@ def list_lead_in_join_issues(
                 # Another rule that cites the lead-in and reads an item rule
                 # applies the lead-in to the items.
                 if any(
-                    other != gate and closure(other) & set(item_any)
+                    other != gate and closure(other) & set(item_rules)
                     for other in lead_citers
                 ):
-                    continue
-                # The gate encodes the items itself: beside the lead-in's own
-                # condition, one and/or chain reads an operand per item.
-                if _encodes_items_inline(named[gate], len(source_list.items)):
                     continue
                 # The gate is unread and neither it nor a rule it reads cites
                 # an item, so no item rule has a read path to or from it.
@@ -759,7 +696,10 @@ def list_lead_in_join_issues(
                     for name in item_rules
                     # An item rule that cites the lead-in applies it itself.
                     if name not in lead_citers
-                    # No read path is possible across entities.
+                    # An item rule on another entity than the gate may take the
+                    # gate's result as an aggregated input (a count or a sum
+                    # over members), which is not a formula read that this
+                    # check sees; only item rules on the gate's entity count.
                     and not (
                         entity(name) and entity(gate) and entity(name) != entity(gate)
                     )
