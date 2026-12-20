@@ -8247,14 +8247,14 @@ def _size_income_table_rows(
     # Each row: a period label with a digit, then one amount per size and the
     # additional-member amount. The rows must fill the rest of the line.
     row = re.compile(
-        r"[ \t]*(?P<label>[^|$\s][^|$\n]*?\d[^|$\n]*?)[ \t]*"
+        r"[ \t]*(?P<label>[^|$\s][^|$\n]*?)[ \t]*"
         rf"(?P<cells>(?:\|[ \t]*{_INCOME_TABLE_AMOUNT}[ \t]*){{{len(sizes) + 1}}})"
     )
     rows: list[_IncomeTableRow] = []
     position = head.end()
     while position < len(line):
         match = row.match(line, position)
-        if match is None:
+        if match is None or not re.search(r"\d", match.group("label")):
             return "", ()
         amounts = tuple(
             _income_table_amount(amount)
@@ -8488,6 +8488,14 @@ def _formula_branch_is_bound_income_table_caption(
     if any(len(row.amounts) != largest for row in rows):
         return False
 
+    # Every derived rule states its formulas as `versions`; a rule-level
+    # formula is not read here, so it is refused rather than skipped.
+    if any(
+        not _rule_version_mappings(rule) or "formula" in rule
+        for rule in principal_rules.values()
+    ):
+        return False
+
     # 2. The single lookup rule.
     lookups: dict[str, tuple[str, str, str, str]] = {}
     for name, rule in principal_rules.items():
@@ -8564,7 +8572,9 @@ def _formula_branch_is_bound_income_table_caption(
             case_start = date.fromisoformat(period)
         except ValueError:
             continue
-        governing = [row for row in rows if row.start <= case_start]
+        governing = [
+            row for row in rows if row.start is not None and row.start <= case_start
+        ]
         members = _case_named_value(case.get("input"), f"input.{size}")
         asserted = _case_named_value(case.get("output"), output)
         if not governing or members is None or asserted is None:

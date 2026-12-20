@@ -43,7 +43,8 @@ UNWITNESSED = "complete-source-unit:tests/formula-branch-unwitnessed"
 CITATION = "us-az/manual/des/faa6/synthetic-income-standard/block-1"
 PREFIX = "us-az:policies/des/faa6/synthetic-income-standard/block-1"
 
-AMOUNTS = (1100, 1500, 1900, 2300)
+# Not linear in the size, so a wrong largest size or table width shows.
+AMOUNTS = (1100, 1500, 1900, 2350)
 EXTRA = 400
 CAPTION = "Synthetic Monthly Income Standard (130% of the Federal Poverty Level)"
 
@@ -344,7 +345,7 @@ def test_operative_rate_without_a_table_stays_refused():
 def test_caption_whose_table_the_candidate_does_not_encode_stays_refused():
     # One size amount differs from the published row. The witnessed sizes 1
     # and 5 are right, so only the binding of the table refuses it.
-    wrong = (1100, 1500, 1950, 2300)
+    wrong = (1100, 1500, 1950, 2350)
     witnessed = [_cases()[0], _cases()[-1]]
     assert UNWITNESSED in _checks(_module(amounts=wrong), witnessed, _source())
 
@@ -538,3 +539,126 @@ def test_the_size_must_be_the_count_input_that_indexes_the_table():
     )
     assert "dtype: Money" in not_count.split("rules:")[0]
     assert UNWITNESSED in _checks(not_count, _cases(), _source())
+
+
+RULE_LEVEL_READER = """  - name: income_eligible
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: synthetic income standard
+    effective_from: '2025-10-01'
+    formula: |-
+      poverty_guideline >= maximum_monthly_income
+"""
+
+
+def test_twin_reader_rule_level_formula():
+    # The reader of the limit with its formula at rule level, not in versions.
+    cases = _cases()
+    for case in cases:
+        case["output"][f"{PREFIX}#income_eligible"] = False
+    assert UNWITNESSED in _checks(
+        _module(extra_rules=RULE_LEVEL_READER), cases, _source()
+    )
+
+
+def test_rate_reader_rule_level():
+    # A rule-level formula that reads the allowed caption rate parameter.
+    rate_rule = (
+        UNREAD_RATE
+        + """  - name: rate_limit
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    source: synthetic income standard
+    effective_from: '2025-10-01'
+    formula: |-
+      poverty_guideline * poverty_level_ratio
+"""
+    )
+    cases = _cases()
+    for case in cases:
+        case["output"][f"{PREFIX}#rate_limit"] = 1300
+    assert UNWITNESSED in _checks(_module(extra_rules=rate_rule), cases, _source())
+
+
+def _two_dated_tables(later_amounts, *, later_start="10/01/2026"):
+    source = (
+        _source()
+        + f"\n\nEffective {later_start}\n\n"
+        + _flat_table(later_amounts, EXTRA)
+    )
+    month, day, year = later_start.split("/")
+    iso = f"{year}-{month}-{day}"
+    values = "\n".join(
+        f"          {size}: {amount}" for size, amount in enumerate(later_amounts, 1)
+    )
+    module = _module().replace(
+        "    versions:\n      - effective_from: '2025-10-01'\n        values:",
+        f"    versions:\n      - effective_from: '{iso}'\n        values:\n"
+        f"{values}\n      - effective_from: '2025-10-01'\n        values:",
+        1,
+    )
+    module = module.replace(
+        f"formula: |-\n          {EXTRA}\n",
+        f"formula: |-\n          {EXTRA}\n      - effective_from: '{iso}'\n"
+        f"        formula: |-\n          {EXTRA}\n",
+        1,
+    )
+    return source, module
+
+
+def test_twin_unequal_widths_nonlinear():
+    # The later table has five sizes; the lookup keeps the largest size 4.
+    later = (1150, 1550, 1950, 2400, 2800)
+    source, module = _two_dated_tables(later)
+    assert len(sc._captioned_poverty_income_tables(source)[0].rows) == 2
+    late = {
+        "name": "later_size_1",
+        "period": "2026-11",
+        "input": {f"{PREFIX}#input.unit_size": 1},
+        "output": {f"{PREFIX}#maximum_monthly_income": 1150},
+    }
+    assert UNWITNESSED in _checks(module, [*_cases(), late], source)
+    # The same run with equal widths is released.
+    source, module = _two_dated_tables((1150, 1550, 1950, 2400))
+    assert UNWITNESSED not in _checks(module, [*_cases(), late], source)
+
+
+def test_duplicate_row_dates_stay_refused():
+    source, module = _two_dated_tables(
+        (1150, 1550, 1950, 2400), later_start="10/01/2025"
+    )
+    assert UNWITNESSED in _checks(module, _cases(), source)
+
+
+def test_twin_N_parameter_wrong():
+    module = _module().replace(
+        "formula: |-\n          4\n", "formula: |-\n          3\n", 1
+    )
+    assert "          3\n" in module
+    assert UNWITNESSED in _checks(module, _cases(), _source())
+
+
+def test_undated_rows_with_undated_versions_stay_refused():
+    undated = f"{CAPTION}\n\n{_flat_table()}"
+    module = _module().replace("- effective_from: '2025-10-01'\n        ", "- ")
+    assert "effective_from" not in module
+    assert UNWITNESSED in _checks(module, _cases(), undated)
+
+
+def test_other_table_heads_and_subtitles_are_not_recognized():
+    # A one-line table head without Income.
+    allotment = _flat_table().replace(
+        "Maximum Monthly Income", "Maximum Monthly Allotment"
+    )
+    assert sc._captioned_poverty_income_tables(_source(table=allotment)) == ()
+    # Two parenthetical subtitles.
+    two = f"{CAPTION}\n\n(First note)\n\n(Second note)\n\nEffective 10/01/2025\n\n"
+    assert sc._captioned_poverty_income_tables(two + _flat_table()) == ()
+    assert sc._captioned_poverty_income_tables(
+        f"{CAPTION}\n\n(First note)\n\nEffective 10/01/2025\n\n" + _flat_table()
+    )
