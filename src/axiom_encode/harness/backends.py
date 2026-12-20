@@ -22,6 +22,7 @@ from typing import Any, List, Optional
 
 from axiom_encode.codex_cli import (
     codex_sandbox_args,
+    codex_sandbox_executable,
     resolve_codex_cli,
     with_codex_model_availability_hint,
 )
@@ -447,7 +448,7 @@ class CodexCLIBackend(EncoderBackend):
     ) -> tuple[str, int]:
         """Run codex exec with writes confined to the output directory."""
         execution_root = writable_dir.resolve()
-        codex_executable = resolve_codex_cli()
+        codex_executable = codex_sandbox_executable(resolve_codex_cli())
         environment = scrub_attestation_signing_keys()
         # The scrubbed environment has no CODEX_HOME, so Codex uses
         # $HOME/.codex; the profile denies the home that Codex will use.

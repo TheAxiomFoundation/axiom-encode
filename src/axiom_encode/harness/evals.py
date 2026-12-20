@@ -46,6 +46,7 @@ from axiom_encode.codex_cli import (
     codex_auth_error,
     codex_auth_secrets,
     codex_sandbox_args,
+    codex_sandbox_executable,
     redact_codex_auth_secrets,
     resolve_codex_cli,
     stop_codex_process,
@@ -7783,6 +7784,10 @@ def prepare_eval_workspace(
             manifest_payload["context_budget"] = manifest_budget_record
         return json.dumps(manifest_payload, indent=2, sort_keys=True)
 
+    # The Codex sandbox lets the model read this workspace's parent (for
+    # `ls -la`) and denies only "withheld-context" in it by name
+    # (codex_eval_sandbox_args). Put nothing else here that the model must
+    # not read, or deny it there too.
     withheld_context_root = workspace_root.parent / "withheld-context"
     context_files, withheld_context_files, context_budget_record = (
         _enforce_eval_context_budget(
@@ -20252,7 +20257,7 @@ def _run_codex_prompt_eval(
         last_message_file.unlink()
 
     cmd = [
-        resolve_codex_cli(),
+        codex_sandbox_executable(resolve_codex_cli()),
         "exec",
         "--json",
         "--skip-git-repo-check",

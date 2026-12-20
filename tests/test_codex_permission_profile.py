@@ -16,6 +16,7 @@ profile holds under `codex exec`, which drops it when the mode comes from
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import threading
@@ -120,6 +121,37 @@ def test_the_codex_executable_folder_stays_readable(tmp_path, home):
         )
     )
     assert table[_real(tools)] == "read"
+
+
+def test_a_codex_executable_in_the_home_root_does_not_reopen_home(tmp_path, home):
+    codex = home / "codex"
+    codex.write_text("")
+    _mode, table = _parse(
+        codex_cli.codex_sandbox_args(
+            "read-only",
+            tmp_path,
+            codex_home=tmp_path / "ch",
+            codex_executable=str(codex),
+        )
+    )
+    assert table[_real(home)] == "none"
+
+
+def test_sandbox_executable_resolves_links_outside_the_trusted_runtime(
+    tmp_path, monkeypatch
+):
+    real = tmp_path / "pkg" / "v1" / "codex"
+    real.parent.mkdir(parents=True)
+    real.write_text("")
+    (tmp_path / "pkg" / "current").symlink_to(real.parent)
+    link = tmp_path / "bin" / "codex"
+    link.parent.mkdir()
+    link.symlink_to(tmp_path / "pkg" / "current" / "codex")
+    monkeypatch.delenv("AXIOM_ENCODE_TRUSTED_RUNTIME", raising=False)
+    assert codex_cli.codex_sandbox_executable(str(link)) == os.path.realpath(real)
+    monkeypatch.setenv("AXIOM_ENCODE_TRUSTED_RUNTIME", "1")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "supervisor-home"))
+    assert codex_cli.codex_sandbox_executable(str(link)) == str(link)
 
 
 def test_profile_never_denies_the_root_or_the_work_folder(tmp_path, monkeypatch):
@@ -416,3 +448,54 @@ def test_real_backend_encode_writes_only_the_work_folder(tmp_path, home, monkeyp
     assert "beside=1" in output and not (home / "beside.txt").exists()
     assert "git=1" in output and not (work / ".git" / "hook").exists()
     assert "login=1" in output and "not-a-real-credential" not in output
+
+
+@_needs_real_codex
+def test_real_backend_encode_starts_a_codex_linked_from_the_home_folder(
+    tmp_path, home, monkeypatch
+):
+    """A local Codex such as ~/.local/bin/codex -> ~/.codex/packages/current/...
+
+    Codex starts itself again inside the sandbox; started by the link, a
+    denied hop of the link stops the whole session."""
+    package = home / ".codex" / "packages" / "v1"
+    package.mkdir(parents=True)
+    shutil.copy2(_REAL_CODEX, package / "codex")
+    (home / ".codex" / "packages" / "current").symlink_to(package)
+    link = home / ".local" / "bin" / "codex"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(home / ".codex" / "packages" / "current" / "codex")
+    work = home / "out"
+    work.mkdir()
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    (tmp_path / "env-home").mkdir()
+    monkeypatch.delenv("AXIOM_ENCODE_TRUSTED_RUNTIME", raising=False)
+    monkeypatch.setattr(
+        backends,
+        "scrub_attestation_signing_keys",
+        lambda: {
+            "HOME": str(tmp_path / "env-home"),
+            "LANG": "C.UTF-8",
+            "PATH": "/usr/bin:/bin",
+        },
+    )
+    monkeypatch.setattr(backends, "resolve_codex_cli", lambda: str(link))
+    mock = _MockResponses("echo rule > rule.yaml; echo work=$?")
+    real_run = subprocess.run
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(argv[0])
+        return real_run([argv[0], *_with_mock_provider(argv, mock)[1:]], **kwargs)
+
+    monkeypatch.setattr(backends.subprocess, "run", run)
+    try:
+        result = backends.CodexCLIBackend()._run_codex_exec(
+            "Encode.", "test-model", 120, work
+        )
+    finally:
+        mock.close()
+
+    assert seen == [os.path.realpath(package / "codex")]
+    assert "work=0" in "\n".join(mock.outputs), result[0][-800:]
+    assert (work / "rule.yaml").read_text() == "rule\n"

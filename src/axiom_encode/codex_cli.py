@@ -120,6 +120,22 @@ def _real_and_literal(path: Path | str) -> list[str]:
     return [literal] if real == literal else [literal, real]
 
 
+def codex_sandbox_executable(executable: str) -> str:
+    """The Codex path to start when its commands run under the profile.
+
+    Codex starts itself again inside the sandbox (to read AGENTS.md and for
+    ``apply_patch``). A link inside the home folder, such as
+    ``~/.local/bin/codex`` into ``~/.codex/packages/.../current``, then fails
+    to start, because a hop of the link is denied. Outside the trusted runtime
+    the link is resolved first; the trusted runtime starts its hash-verified
+    binary by the exact path it bound.
+    """
+    if os.getenv("AXIOM_ENCODE_TRUSTED_RUNTIME") == "1" and os.getenv("CODEX_HOME"):
+        return executable
+    located = executable if os.path.isabs(executable) else shutil.which(executable)
+    return os.path.realpath(located) if located else executable
+
+
 def _executable_folder(executable: str | None) -> list[Path]:
     if not executable:
         return []
@@ -167,6 +183,16 @@ def codex_sandbox_args(
             *keep_readable,
         )
         for candidate in _real_and_literal(path)
+    ]
+    # A kept folder that holds the home folder would reopen all of it.
+    homes = _real_and_literal(account_home())
+    keep = [
+        candidate
+        for candidate in keep
+        if not any(
+            home == candidate or home.startswith(candidate.rstrip(os.sep) + os.sep)
+            for home in homes
+        )
     ]
     entries: dict[str, str] = {":root": "read"}
     if writable:
