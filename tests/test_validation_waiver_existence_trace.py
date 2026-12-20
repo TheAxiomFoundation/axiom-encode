@@ -371,6 +371,28 @@ def test_the_real_admission_walk_is_a_modeled_listing(root: Path):
     assert "us/statutes/7" in segment["listed_modeled"]["admission"]
 
 
+# Known-bad: code imported during a trace tests os capabilities by identity
+# (`os.stat in os.supports_dir_fd`); the hooks must keep those answers.
+def test_the_probe_hooks_keep_the_os_capability_answers(root: Path):
+    names = ("supports_dir_fd", "supports_fd", "supports_follow_symlinks")
+    functions = ("stat", "lstat", "access")
+    read_trace.start(root, probes=True)
+    try:
+        during = {
+            (name, function): getattr(os, function) in getattr(os, name)
+            for name in names
+            for function in functions
+        }
+    finally:
+        read_trace.stop()
+    for (name, function), answer in during.items():
+        original = getattr(os, function)
+        while hasattr(original, "__wrapped__"):
+            original = original.__wrapped__
+        assert answer == (original in getattr(os, name)), (name, function)
+    assert during[("supports_dir_fd", "stat")] == (os.stat in os.supports_dir_fd)
+
+
 def test_a_frozen_standard_library_frame_is_skipped():
     assert read_trace._standard_library("<frozen os>")
     assert not read_trace._standard_library(validator_pipeline.__file__)

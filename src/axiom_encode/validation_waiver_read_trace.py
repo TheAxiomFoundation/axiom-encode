@@ -410,6 +410,29 @@ def _glob_hook(original, recursive: bool):
     return glob
 
 
+_CAPABILITY_SETS = (
+    "supports_dir_fd",
+    "supports_fd",
+    "supports_follow_symlinks",
+    "supports_effective_ids",
+)
+
+
+def _same_capabilities(original, hook):
+    """Give a hook the original's entries in ``os.supports_*``.
+
+    Code tests a capability by identity (``os.stat in os.supports_dir_fd``),
+    often once at import. A hook missing from those sets would make code
+    imported during a trace take another branch than without the trace.
+    """
+
+    for name in _CAPABILITY_SETS:
+        capabilities = getattr(os, name, None)
+        if isinstance(capabilities, set) and original in capabilities:
+            capabilities.add(hook)
+    return hook
+
+
 def _install_probes() -> None:
     """Install the existence hooks once per process. They record only while a
     probing trace is active; otherwise each calls straight through."""
@@ -417,15 +440,15 @@ def _install_probes() -> None:
     global _probes_installed
     if _probes_installed:
         return
-    os.stat = _stat_hook(os.stat)
-    os.lstat = _stat_hook(os.lstat)
+    os.stat = _same_capabilities(os.stat, _stat_hook(os.stat))
+    os.lstat = _same_capabilities(os.lstat, _stat_hook(os.lstat))
     for name in ("exists", "lexists", "isfile", "isdir"):
         setattr(posixpath, name, _test_hook(getattr(posixpath, name)))
     for name in ("exists", "is_file", "is_dir"):
         setattr(pathlib.Path, name, _test_hook(getattr(pathlib.Path, name)))
     pathlib.Path.glob = _glob_hook(pathlib.Path.glob, recursive=False)
     pathlib.Path.rglob = _glob_hook(pathlib.Path.rglob, recursive=True)
-    os.access = _unhooked_hook(os.access, "os.access")
+    os.access = _same_capabilities(os.access, _unhooked_hook(os.access, "os.access"))
     os.fwalk = _unhooked_hook(os.fwalk, "os.fwalk")
     _probes_installed = True
 
