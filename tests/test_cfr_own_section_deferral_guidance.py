@@ -10,6 +10,7 @@ refused exactly as on main.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -395,6 +396,24 @@ def test_own_section_deferral_stays_refused_and_gets_the_rule():
     assert covered == set()
     assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
     assert HINT in issues[0]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Cannot be computed until paragraphs (b)"
+        + " and (c)" * 40
+        + " of section 273.9 are encoded.",
+        "Cannot be computed until 7 CFR 999.10(b)"
+        + " and (c)" * 40
+        + " are available.",
+        "The amount depends on paragraphs (b)" + " or (c)" * 40 + " of part 273.",
+    ],
+)
+def test_long_lists_are_read_in_linear_time(reason):
+    started = time.perf_counter()
+    assert not sc._reason_defers_on_own_cfr_section(reason, UNIT)
+    assert time.perf_counter() - started < 1.0
 
 
 def test_a_sibling_under_the_same_top_paragraph_gets_the_rule():

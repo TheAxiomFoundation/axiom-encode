@@ -2632,10 +2632,17 @@ not repeat the dependency in that missing object or append a relative clause."""
 # paragraph"; a reference that is not that direct object (inside a runtime-gap
 # description or a relative clause) is not the dependency. A section unit
 # holds its paragraphs itself.
+# One list or range item after a paragraph chain: `, (c)`, `, and (c)`, ` and (c)`,
+# ` through (g)`, `-(iii)`. Each separator form starts differently, so a failed
+# match backtracks in linear time (an `\s*` before an `\s*and` was exponential).
+_LIST_ITEM = (
+    r"(?:(?:\s*,\s*(?:(?:and|or|through)\s*)?|\s+(?:and|or|through)\s*|\s*[-\u2013]\s*)"
+    r"(?:\(\s*[A-Za-z0-9]+\s*\))+)"
+)
 _OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
     r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
-    r"(?:\s*(?:,|,?\s*and|,?\s*or|through|[-\u2013])\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
-    r"\s+of\s+this\s+section\b",
+    + _LIST_ITEM
+    + r"*\s+of\s+this\s+section\b",
     flags=re.IGNORECASE,
 )
 _PARAGRAPH_CHAIN = re.compile(r"(?:\(\s*[A-Za-z0-9]+\s*\))+")
@@ -2643,9 +2650,7 @@ _DEPENDENCY_OBJECT_START = re.compile(
     r"(?:\buntil|\bdepends?\s+on)\s+$", flags=re.IGNORECASE
 )
 # A list or range tail of a CFR citation: `7 CFR 273.10(e) through (g)`.
-_DEPENDENCY_LIST_TAIL = (
-    r"(?:\s*(?:,|,?\s*and|,?\s*or|through|[-\u2013])\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
-)
+_DEPENDENCY_LIST_TAIL = _LIST_ITEM + "*"
 _UNTIL_OBJECT_END = re.compile(
     _DEPENDENCY_LIST_TAIL + r"\s+(?:is|are)\s+encoded\b", flags=re.IGNORECASE
 )
