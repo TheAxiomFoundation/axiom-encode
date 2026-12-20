@@ -665,9 +665,8 @@ def test_other_table_heads_and_subtitles_are_not_recognized():
     )
 
 
-def test_branch_under_a_computation_chapeau_stays_refused(monkeypatch):
-    # Capture the released call, then give the same branch an enclosing
-    # computation chapeau: the release must not apply.
+def _released_call(monkeypatch):
+    """The release function and the arguments of its released call."""
     release = sc._formula_branch_is_bound_income_table_caption
     calls = []
 
@@ -681,7 +680,164 @@ def test_branch_under_a_computation_chapeau_stays_refused(monkeypatch):
     released = [(branch, kwargs) for branch, kwargs, result in calls if result]
     assert released
     branch, kwargs = released[0]
+    assert release(branch, **kwargs)
+    return release, branch, kwargs
+
+
+def test_branch_under_a_computation_chapeau_stays_refused(monkeypatch):
+    release, branch, kwargs = _released_call(monkeypatch)
     chapeau = (0, 1, "Multiply the standard by the unit size:")
     assert not release(
         dataclasses.replace(branch, computation_chapeaux=(chapeau,)), **kwargs
+    )
+
+
+def test_size_that_is_also_a_rule_stays_refused(monkeypatch):
+    release, branch, kwargs = _released_call(monkeypatch)
+    rule = kwargs["parameter_rules"]["additional_participant_amount"]
+    for key in ("parameter_rules", "principal_rules"):
+        rules = {**kwargs[key], "unit_size": rule}
+        assert not release(branch, **{**kwargs, key: rules})
+
+
+def test_case_size_that_is_not_a_positive_whole_count_stays_refused(monkeypatch):
+    release, branch, kwargs = _released_call(monkeypatch)
+    for members, asserted in ((0, AMOUNTS[-1]), ("1.5", AMOUNTS[0])):
+        case = {
+            "period": "2025-11",
+            "input": {f"{PREFIX}#input.unit_size": members},
+            "output": {f"{PREFIX}#maximum_monthly_income": asserted},
+        }
+        asserted_by_rule = {
+            name: [*cases, case] for name, cases in kwargs["asserted_by_rule"].items()
+        }
+        assert not release(branch, **{**kwargs, "asserted_by_rule": asserted_by_rule})
+
+
+def test_release_needs_the_local_rules(monkeypatch):
+    release, branch, kwargs = _released_call(monkeypatch)
+    assert not release(branch, **{**kwargs, "local_rules": None})
+
+
+def _limit_reader(kind: str, formula: str, dtype: str = "Money") -> str:
+    entity = "" if kind == "parameter" else "    entity: Household\n"
+    return f"""  - name: income_reader
+    kind: {kind}
+{entity}    dtype: {dtype}
+    period: Month
+    source: synthetic income standard
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          {formula}
+"""
+
+
+def test_rules_with_computed_formulas_stay_refused():
+    # Parameter and relation formulas that read the limit or apply a rate.
+    for kind, formula, dtype in (
+        ("parameter", "poverty_guideline * 1.35", "Money"),
+        ("parameter", "poverty_guideline * 1.3", "Money"),
+        ("parameter", "maximum_monthly_income * 1.3", "Money"),
+        ("parameter", "poverty_guideline <= maximum_monthly_income * 1.3", "Judgment"),
+        (
+            "source_relation",
+            "poverty_guideline >= maximum_monthly_income * 1.3",
+            "Judgment",
+        ),
+        (
+            "data_relation",
+            "poverty_guideline >= maximum_monthly_income * 1.3",
+            "Judgment",
+        ),
+    ):
+        module = _module(extra_rules=_limit_reader(kind, formula, dtype))
+        assert UNWITNESSED in _checks(module, _cases(), _source()), (kind, formula)
+    # A literal parameter and a derived alias of the limit stay released.
+    for kind, formula in (("parameter", "250"), ("derived", "maximum_monthly_income")):
+        module = _module(extra_rules=_limit_reader(kind, formula))
+        assert UNWITNESSED not in _checks(module, _cases(), _source()), (kind, formula)
+
+
+def test_more_than_one_lookup_rule_stays_refused():
+    second = _limit_reader(
+        "derived",
+        "if unit_size <= 4: income_standard_table[unit_size] else: "
+        "income_standard_table[4] + (unit_size - 4) * additional_participant_amount",
+    )
+    assert UNWITNESSED in _checks(_module(extra_rules=second), _cases(), _source())
+
+
+START = "      - effective_from: '2025-10-01'\n"
+
+
+def _after_last_start(module: str, line: str) -> str:
+    # The last version start in the module is the lookup rule's.
+    index = module.rindex(START) + len(START)
+    return module[:index] + line + module[index:]
+
+
+def test_end_dates_and_other_version_forms_stay_refused():
+    end = "        effective_to: '2025-11-30'\n"
+    module = _module()
+    extra_version = START + f"        formula: |-\n          {EXTRA}\n"
+    variants = {
+        "table end": module.replace(
+            START + "        values:", START + end + "        values:", 1
+        ),
+        "extra end": module.replace(
+            extra_version, START + end + f"        formula: |-\n          {EXTRA}\n", 1
+        ),
+        "lookup end": _after_last_start(module, end),
+        "lookup to": _after_last_start(module, "        to: '2025-11-30'\n"),
+        "from alias": module.replace(
+            START + "        values:", "      - from: '2025-10-01'\n        values:", 1
+        ),
+        "lookup starts on no row date": module[: module.rindex(START)]
+        + START.replace("2025-10-01", "2025-11-01")
+        + module[module.rindex(START) + len(START) :],
+        "rule-level start": module.replace(
+            "    versions:\n", "    effective_from: '2025-10-01'\n    versions:\n", 1
+        ),
+    }
+    for name, variant in variants.items():
+        assert variant != module, name
+        assert UNWITNESSED in _checks(variant, _cases(), _source()), name
+
+
+def test_parameter_holding_the_caption_rate_in_percent_points_stays_refused():
+    # Not a Rate dtype, but its value is the caption rate.
+    points = _parameter(
+        "poverty_points", "Decimal", "        formula: |-\n          130"
+    )
+    assert UNWITNESSED in _checks(_module(extra_rules=points), _cases(), _source())
+
+
+def test_a_later_table_without_its_own_effective_line_has_no_start():
+    source = _source() + "\n\n" + _flat_table((1150, 1550, 1950, 2400), EXTRA)
+    (table,) = sc._captioned_poverty_income_tables(source)
+    assert [row.start for row in table.rows] == [date(2025, 10, 1), None]
+
+
+def test_rule_versions_without_a_start_or_with_two_forms_stay_refused(monkeypatch):
+    release, branch, kwargs = _released_call(monkeypatch)
+    local = kwargs["local_rules"]
+    literal = {"kind": "parameter", "versions": [{"formula": "250"}]}
+    no_versions = {"kind": "parameter", "versions": []}
+    for rule in (literal, no_versions):
+        assert not release(
+            branch, **{**kwargs, "local_rules": {**local, "other_amount": rule}}
+        )
+    table = dict(local["income_standard_table"])
+    table["versions"] = [{**version, "formula": "0"} for version in table["versions"]]
+    assert not release(
+        branch,
+        **{
+            **kwargs,
+            "local_rules": {**local, "income_standard_table": table},
+            "parameter_rules": {
+                **kwargs["parameter_rules"],
+                "income_standard_table": table,
+            },
+        },
     )

@@ -8436,6 +8436,7 @@ def _formula_branch_is_bound_income_table_caption(
     principal_rules: Mapping[str, Mapping[str, Any]],
     asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
     input_declarations: Mapping[str, Mapping[str, Any]],
+    local_rules: Mapping[str, Mapping[str, Any]] | None,
 ) -> bool:
     """Whether the branch's only computation is a caption the candidate encodes.
 
@@ -8447,10 +8448,14 @@ def _formula_branch_is_bound_income_table_caption(
        the caption phrase blanked, the branch states no computation.
     2. One local derived rule computes the limit, and each of its versions is
        exactly the lookup `if S <= N: T[S] else: T[N] + (S - N) * E`
-       (`_SIZE_TABLE_LOOKUP_FORMULA`). S is the declared Count input that T is
-       `indexed_by`, N is the table's largest
+       (`_SIZE_TABLE_LOOKUP_FORMULA`) and starts on a row date. S is the
+       declared Count input that T is `indexed_by`, N is the table's largest
        size (a literal or a parameter with only that value), T and E are
-       parameters. Every other local derived rule is only that rule's name.
+       parameters. Every local rule and every parameter states its formulas
+       and values only as `versions` with `effective_from` and one `formula`
+       or `values` (no rule-level formula and no end date). Only T has
+       `values`; every other formula is a numeric literal, or, for another
+       local derived rule, only the lookup rule's name.
     3. T and E are exactly the published rows: for each row, a T version that
        starts on the row's date with the row's size amounts, and an E version
        that starts on that date with the row's additional amount; no other T or
@@ -8480,21 +8485,33 @@ def _formula_branch_is_bound_income_table_caption(
         {row for table in tables for row in table.rows},
         key=lambda row: row.start or date.min,
     )
-    if any(row.start is None for row in rows) or len(
-        {row.start for row in rows}
-    ) != len(rows):
+    # An undated row matches no table version: every version has a start.
+    if len({row.start for row in rows}) != len(rows):
         return False
     largest = len(rows[0].amounts)
     if any(len(row.amounts) != largest for row in rows):
         return False
 
-    # Every derived rule states its formulas as `versions`; a rule-level
-    # formula is not read here, so it is refused rather than skipped.
-    if any(
-        not _rule_version_mappings(rule) or "formula" in rule
-        for rule in principal_rules.values()
-    ):
+    # Every rule states its formulas as `versions` with a start and one
+    # formula or table, no rule-level formula and no end date.
+    if local_rules is None:
         return False
+    rules = {**parameter_rules, **local_rules}
+    for rule in rules.values():
+        versions = rule.get("versions")
+        if (
+            {"formula", "effective_from", "effective_to", "from", "to"} & set(rule)
+            or not isinstance(versions, list)
+            or not versions
+            or any(
+                not isinstance(version, Mapping)
+                or set(version) - {"effective_from", "formula", "values"}
+                or ("formula" in version) == ("values" in version)
+                or _rule_version_start(version) is None
+                for version in versions
+            )
+        ):
+            return False
 
     # 2. The single lookup rule.
     lookups: dict[str, tuple[str, str, str, str]] = {}
@@ -8520,13 +8537,25 @@ def _formula_branch_is_bound_income_table_caption(
     if len(lookups) != 1:
         return False
     ((output, (size, largest_name, table_name, extra_name)),) = lookups.items()
+    row_starts = {row.start for row in rows}
     if any(
-        re.sub(r"\s+", "", str(version.get("formula") or "")) != output
-        for name, rule in principal_rules.items()
-        if name != output
-        for version in _rule_version_mappings(rule)
+        _rule_version_start(version) not in row_starts
+        for version in _rule_version_mappings(principal_rules[output])
     ):
         return False
+    # Only T is a table (its versions must equal the rows, 3); every other
+    # formula is a numeric literal, or only the lookup rule's name in another
+    # local derived rule.
+    for name, rule in rules.items():
+        if name in {output, table_name}:
+            continue
+        for version in _rule_version_mappings(rule):
+            formula = re.sub(r"\s+", "", str(version.get("formula") or ""))
+            if not (
+                re.fullmatch(r"-?\d+(?:\.\d+)?", formula)
+                or (name in principal_rules and formula == output)
+            ):
+                return False
     if (
         size in parameter_rules
         or size in principal_rules
@@ -10255,6 +10284,7 @@ def _analyze_rulespec_payload(
                         if str(rule.get("kind") or "").strip().lower() == "parameter"
                     },
                 },
+                local_rules=named_rules,
                 principal_rule_paths=principal_rule_paths,
                 principal_formula_clause_rules=principal_formula_clause_rules,
                 formula_branches=formula_branches,
@@ -30488,6 +30518,7 @@ def _companion_test_issues(
     floor_source_context: Mapping[str, str | None] | None = None,
     local_floor_source_context: Mapping[str, str | None] | None = None,
     referral_context: Any = None,
+    local_rules: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
 
@@ -30656,6 +30687,7 @@ def _companion_test_issues(
                 principal_rules=principal_rules,
                 asserted_by_rule=asserted_by_rule,
                 input_declarations=input_declarations or {},
+                local_rules=local_rules,
             )
         ),
         execution_evidence=execution_evidence,
