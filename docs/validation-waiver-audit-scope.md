@@ -39,6 +39,7 @@ the full audit.
 | companion | `<module>.test.yaml` next to an existing `rulespec/v1` module | selects the waivers that read it |
 | manifest | `.axiom/encoding-manifests/<module path>.json`, where `<module path>.yaml` is a module path and that module exists as a `rulespec/v1` file | selects exactly what a change of that module selects |
 | inert | `*.md` at the repository root or under `docs/` | selects nothing |
+| unread | a path of a class that no audit reads (see "Paths that no audit reads") | if the path existed at the base: selects no atomic waiver, and a YAML file selects every composition waiver; otherwise full audit |
 | anything else | see below | full audit |
 
 A signed encoder pull request adds a module, its companion and its applied
@@ -76,6 +77,91 @@ Two guards do not depend on the changed-path list being right:
   ledgers themselves, their parsed records and their bytes. An unreadable
   ledger file counts as a difference.
 
+### Paths that no audit reads
+
+Some repository files change in most landings and are read by no waiver
+audit: neither the validator nor the companion run opens them for any module.
+The scope names their classes in `validation_waiver_scope.py`:
+
+- the root files `LICENSE`, `oracle-coverage-pending.yaml`,
+  `known-source-conflicts.yaml` and `known-missing-money-atoms.yaml`;
+- every path under the top-level trees `tests/` and `bulk/`.
+
+A changed path of such a class does not force the full audit when the audit
+is given the base revision (`--protected-base-tree`) and the path existed
+there. An added path of such a class forces the full audit, and so does every
+path of such a class when the base revision is not given. The reason is the
+limit of the traces below: they record a file that is opened, not a test of
+whether a path exists. A path that existed before and exists now gives every
+such test its earlier answer; an added path does not.
+
+`--protected-base-tree` names a complete checkout of the revision that the
+changed paths are relative to, and `--protected-base-tree-id` gives the Git
+(SHA-1) tree id of that revision. The audit refuses:
+
+- a tree without a tree id of 40 hexadecimal digits;
+- a directory whose Git tree id is not that id (files, executable bits and
+  symbolic links as Git stores them). An entry named `.git` directly in the
+  directory is not counted, so both forms work: a tree written from the
+  objects of the revision with no `.git` (what the shared workflow writes),
+  and a checkout of the revision whose files are the committed bytes. A
+  checkout that a line-ending rule or a filter changed has another id and is
+  refused;
+- a tree that is the audited checkout, is inside it, or holds it. The head
+  checkout given as its own base would make every added path "exist at the
+  base";
+- a tree whose `known-validation-gaps.yaml` is not, byte for byte, the
+  `--protected-base` file;
+- a symbolic link or a non-regular file at a path it reads there.
+
+The tree id binds the directory to the revision that the caller names. The
+audit does not check that this revision is the base of the changed paths:
+that is the caller's statement, as the changed paths are. A path "existed at
+the base" only with its exact spelling: on a filesystem that folds case,
+another spelling is absent. No workflow passes the options yet.
+
+A changed path below a directory whose name ends in `.yaml` or `.yml` (any
+case) forces the full audit, whatever its class. The composer and the
+validator list YAML files by name and read each match; a directory with such
+a name is listed as a file and fails that read for every program.
+
+A changed path that existed at the base is still
+matched against every waiver's read set, so a waiver whose closure names it is
+selected. A YAML file of such a class selects every composition waiver: the
+composer scans the YAML files of the whole checkout and is not traced.
+
+A class is a claim about the validator, so it is not accepted on its wording.
+Two executed traces check it:
+
+- **In encoder CI.** The live read trace (see "Evidence that unselected
+  waivers do not change") builds one file of every class from the scope's own
+  constants, runs the real reader with the real engine for every module of its
+  repository, and fails when the reader opens one of them. Two control cases
+  must report: a class that the reader does read, and a reader that opens a
+  file of a class.
+- **On the audited tree, for every record.** With
+  `--incremental-shadow-report`, the audit records each repository path that
+  the parent process and its workers open while they execute the partition's
+  modules and the isolated rechecks. The shadow record holds
+  `read_trace.paths` (the count) and `read_trace.unread_paths_read`. An opened
+  path of an unread class makes the record `inconclusive` and unsafe.
+
+Limits of both traces: the engine child process and the composer are not
+traced; a path that is only examined with `stat` or tested for existence, and
+a directory that is only listed, are not recorded. A listing and an existence
+test read names and file types, and those change only when a path is added,
+deleted or replaced by another file type. The scope forces the full audit for
+each of these: an added path of an unread class, a deleted path, a symbolic
+link, and a path that is not a regular file. What stays unproven is a
+validator that reads the size or the modification time of such a path without
+opening it; no code of the validator does that today.
+
+Everything else stays unclassified. A new file at the repository root, a new
+top-level tree, the same file names inside a jurisdiction or under `docs/`, and
+anything under `.axiom/`, `.github/` or `programs/` force the full audit. So do
+a deleted path of an unread class, a symbolic link or hard link at one, and one
+inside a configured execution input.
+
 The rules that held before still hold: the waiver ledger, `.github/**`,
 `programs/**`, a deleted path of any kind, a symlinked or hard-linked changed
 path, a module of another country, a path inside the configured corpus, engine
@@ -92,7 +178,11 @@ counts as its module.
 2. Validation reads the changed path: it is in the transitive closure of the
    waived module and its companion over imports and canonical targets. The
    closure keeps every candidate path of every target, present or absent, so a
-   target that is added or deleted is covered.
+   target that is added or deleted is covered. The modules below `<module>/`
+   are starts of that walk too: the child-fragment check reads the exported
+   rule names of every module that a child imports. Some static checks drop
+   a jurisdiction prefix and resolve the path as an unprefixed import, so
+   the walk keeps those candidates for a prefixed import as well.
 3. Validation searches the changed module: the changed module is in the
    waiver's own jurisdiction or in an ancestor jurisdiction. The validator's
    placement check indexes every module of those jurisdictions.
@@ -162,6 +252,9 @@ the real engine, records each file the validator process opens and each
 directory it lists under the repository, and requires them to be inside the
 read set. A validator change that reads a file by a new route fails encoder
 CI. Two control cases add such a route and require the check to report it.
+The same repository holds one file of every unread class; the test, and a
+second pass under the audit's own tracer (`validation_waiver_read_trace`),
+require that the reader opens none of them.
 Limits: the engine child process is not traced, a path that is only examined
 with `stat` is not recorded, and no composition is exercised. The older replay
 of recorded traces (`tests/test_validation_waiver_read_set_trace.py`) is
@@ -366,6 +459,12 @@ also an `inconclusive` one written after the audit raised, holds `partition`
 top level is `--root` itself; otherwise `null`), `GITHUB_SHA` when set, and the SHA-256 of the protected base
 ledger and of the changed-path file.
 
+A record of an audit that executed its modules also holds `read_trace`: the
+number of repository paths the audit opened, and `unread_paths_read`, the
+opened paths of a class that the scope claims no audit reads. When that list
+is not empty the verdict is `inconclusive` and the record is unsafe, whatever
+the comparison said. The trace runs only with this option.
+
 A run that is interrupted or killed (for example by a step timeout) writes no
 record, and the option does not catch an interrupt to change the exit code. So
 a collector must require exactly one record per partition, with the expected
@@ -384,6 +483,18 @@ temporary file created exclusively in the same directory, then renamed. When
 the write fails, a record of this schema left at the path by an earlier run
 is removed, and no other file. A workflow should still use a fresh path per
 run, for example under `$RUNNER_TEMP`.
+The selection of the shadow runs after the audit, in a child process, with a
+hard deadline (`--incremental-shadow-deadline-seconds`, default 120, at most
+600). An exit request, a crash or exhausted memory ends only the child, and a
+child that still runs at the deadline is killed; each gives an `inconclusive`
+record. The rest of the shadow contains every failure except a keyboard
+interrupt. So the shadow cannot change the audit's exit code, and it adds at
+most the deadline to the audit's time. The read trace is a second cost: with
+the shadow on, every file open of the audit and of its workers also resolves
+the path (about 60 microseconds for one open, measured on one machine). No
+hosted timing exists yet; `selection_seconds` in the record gives the first
+number, and the trace cost needs a comparison of leg times.
+
 `--incremental-shadow-summary` requires `--incremental-shadow-report` and a
 different file (by identity when both exist, otherwise by resolved path
 without case).

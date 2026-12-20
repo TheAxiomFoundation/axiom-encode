@@ -25,7 +25,9 @@ import json
 import math
 import os
 import re
+import select as select_module
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -33,6 +35,7 @@ import tempfile
 import time
 import traceback
 import unicodedata
+import warnings
 from base64 import b64decode, b64encode
 from binascii import Error as BinasciiError
 from calendar import monthrange
@@ -122,6 +125,7 @@ from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
+from . import validation_waiver_read_trace as _waiver_read_trace
 from . import validation_waivers as _validation_waivers
 from . import version_provenance as _version_provenance
 from .checks import (
@@ -731,10 +735,15 @@ from .toolchain import (
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
-from .validation_waiver_scope import WaiverAuditScope, select_validation_waiver_scope
+from .validation_waiver_scope import (
+    WaiverAuditScope,
+    protected_base_tree_reader,
+    select_validation_waiver_scope,
+)
 from .validation_waiver_shadow import (
     SHADOW_SCHEMA,
     append_shadow_summary,
+    apply_read_trace,
     compare_incremental_shadow,
     remove_stale_shadow_record,
     same_output_path,
@@ -2433,6 +2442,25 @@ def main():
         help="File containing one repository-relative changed path per line",
     )
     validation_waivers_audit_parser.add_argument(
+        "--protected-base-tree",
+        type=Path,
+        help=(
+            "Complete checkout of the protected base revision, whose waiver "
+            "file is the --protected-base file. Only the incremental "
+            "selection reads it: with it, a changed path of a class that no "
+            "audit reads does not force the full audit when the path existed "
+            "at the base"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--protected-base-tree-id",
+        help=(
+            "Git (SHA-1) tree id of the protected base revision. Required "
+            "with --protected-base-tree: a directory with another tree id is "
+            "refused"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
         "--scope",
         choices=("full", "incremental"),
         default="full",
@@ -2453,6 +2481,17 @@ def main():
         help=(
             "With --incremental-shadow-report: also append one Markdown line "
             "here, for example $GITHUB_STEP_SUMMARY"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--incremental-shadow-deadline-seconds",
+        type=float,
+        default=_WAIVER_SHADOW_DEADLINE_SECONDS,
+        help=(
+            "With --incremental-shadow-report: stop the shadow selection "
+            "after this many seconds and record it as inconclusive "
+            f"(default {_WAIVER_SHADOW_DEADLINE_SECONDS:g}, at most "
+            f"{_WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS:g})"
         ),
     )
     validation_waivers_audit_parser.add_argument(
@@ -5880,6 +5919,8 @@ class _WaiverAuditTaskResult:
     rows: list[dict[str, Any]]
     stderr: str
     error: Exception | None = None
+    # Repository paths this task opened; empty unless a read trace is active.
+    opened: frozenset[str] = frozenset()
 
 
 def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
@@ -5899,8 +5940,12 @@ def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
         # Returning the exception preserves its type/message, while the note
         # retains the worker traceback that a normal failed Future would carry.
         error.add_note(traceback.format_exc())
-        return _WaiverAuditTaskResult([], output.getvalue(), error)
-    return _WaiverAuditTaskResult(rows, output.getvalue())
+        return _WaiverAuditTaskResult(
+            [], output.getvalue(), error, opened=_waiver_read_trace.drain()
+        )
+    return _WaiverAuditTaskResult(
+        rows, output.getvalue(), opened=_waiver_read_trace.drain()
+    )
 
 
 def _wait_for_waiver_tasks(
@@ -6010,7 +6055,9 @@ def _fingerprint_validation_waiver_modules_parallel(
 
     results: list[dict[str, Any]] = []
     failures: list[tuple[tuple[int, int], Exception]] = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=workers, **_waiver_read_trace.pool_arguments()
+    ) as pool:
         unstarted = iter(start_order)
         in_flight: dict[concurrent.futures.Future, str] = {}
 
@@ -6063,6 +6110,7 @@ def _fingerprint_validation_waiver_modules_parallel(
                 progress.finish(path)
                 try:
                     task = future.result()
+                    _waiver_read_trace.merge(task.opened)
                 except Exception as error:
                     failures.append((failure_rank(path), error))
                     continue
@@ -6340,6 +6388,18 @@ def _validation_waiver_ledger_differs(
         return True
 
 
+def _protected_base_tree_id(args: argparse.Namespace) -> str:
+    """Return the tree id that must come with --protected-base-tree."""
+
+    value = getattr(args, "protected_base_tree_id", None)
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError(
+            "--protected-base-tree needs --protected-base-tree-id, the Git "
+            "tree id of the protected base revision (40 hexadecimal digits)"
+        )
+    return value
+
+
 def _audit_migration_waiver_transition_issues(
     root: Path,
     *,
@@ -6437,6 +6497,15 @@ def _audit_migration_waiver_transition_issues(
 
 
 def _cmd_validation_waivers_audit(args) -> int:
+    try:
+        return _cmd_validation_waivers_audit_traced(args)
+    finally:
+        # A read trace is active only between the start of execution and the
+        # end of the isolated rechecks. Never leave one active after a raise.
+        _waiver_read_trace.stop()
+
+
+def _cmd_validation_waivers_audit_traced(args) -> int:
     if hasattr(args, "_validation_waiver_audit_selection"):
         del args._validation_waiver_audit_selection
     if hasattr(args, "_validation_waiver_shadow_done"):
@@ -6576,10 +6645,22 @@ def _cmd_validation_waivers_audit(args) -> int:
         # Select within this job's own partition only. Each waiver is decided
         # from its own read set, so the partition's selection is its share of
         # the whole ledger's selection, at a cost that follows the partition.
+        base_tree = getattr(args, "protected_base_tree", None)
         selection = select_validation_waiver_scope(
             list(owned),
             root=root,
             changed_paths=changed_paths,
+            base_content=(
+                protected_base_tree_reader(
+                    Path(base_tree),
+                    ledger=Path(protected_base_path).read_bytes(),
+                    waiver_path=waiver_path,
+                    tree_id=_protected_base_tree_id(args),
+                    root=root,
+                )
+                if isinstance(base_tree, (str, Path))
+                else None
+            ),
             rulespec_dependency_roots=_rulespec_dependency_roots_from_args(args),
             shared_execution_inputs=tuple(
                 Path(value)
@@ -6657,6 +6738,11 @@ def _cmd_validation_waivers_audit(args) -> int:
         f"validation-waivers audit plan: {owner_text}; {len(classified)} "
         f"selected, {len(executable_paths)} to execute"
     )
+    # Report-only: with the shadow record requested, record which repository
+    # paths the audit opens, so the record can name any path that the scope
+    # claims no audit reads. The trace changes no module's execution.
+    if getattr(args, "incremental_shadow_report", None) is not None:
+        _waiver_read_trace.start(root)
     executed = (
         _fingerprint_validation_waiver_modules_parallel(
             executable_paths,
@@ -6732,6 +6818,10 @@ def _cmd_validation_waivers_audit(args) -> int:
         for result in rechecked:
             result["isolated_recheck"] = True
             executed_by_path[result["path"]] = result
+
+    # The trace ends here, before the report and before the shadow's own
+    # selector reads the checkout.
+    read_trace = _waiver_read_trace.stop() if _waiver_read_trace.active() else None
 
     results: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -6841,6 +6931,7 @@ def _cmd_validation_waivers_audit(args) -> int:
         full_report=report,
         select=lambda: _select_incremental(list(classified)),
         unavailable=shadow_unavailable,
+        read_trace=read_trace,
     )
     return 0 if report["success"] else 1
 
@@ -6849,6 +6940,7 @@ def _cmd_validation_waivers_audit(args) -> int:
 # shadow outputs. The shadow never writes to, or inside, any of them.
 _VALIDATION_WAIVER_AUDIT_PATH_INPUTS = (
     "protected_base",
+    "protected_base_tree",
     "changed_paths",
     "corpus_path",
     "axiom_rules_path",
@@ -6918,22 +7010,197 @@ def _validation_waiver_shadow_binding(args) -> dict[str, Any]:
     }
 
 
+_WAIVER_SHADOW_DEADLINE_SECONDS = 120.0
+_WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS = 600.0
+# A selection result is a list of ledger paths. More than this is not one.
+_WAIVER_SHADOW_RESULT_BYTES_LIMIT = 16 * 1024 * 1024
+# The child stops itself this long after the deadline when its parent did
+# not stop it (the audit process itself was killed).
+_WAIVER_SHADOW_SELF_STOP_SECONDS = 5
+
+
+def _waiver_shadow_deadline(args) -> float:
+    """Return the shadow selection deadline: positive, finite, bounded."""
+
+    value = getattr(args, "incremental_shadow_deadline_seconds", None)
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return _WAIVER_SHADOW_DEADLINE_SECONDS
+    if not 0 < seconds <= _WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS:
+        return _WAIVER_SHADOW_DEADLINE_SECONDS
+    return seconds
+
+
+def _waiver_shadow_selection(
+    select: Callable[[], WaiverAuditScope], deadline: float
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Run the shadow selection in a child process with a hard deadline.
+
+    The selection is report-only and runs after the audit, inside the
+    process whose exit code gates. In a forked child it cannot change that
+    process: an exit, a crash or exhausted memory ends only the child, and a
+    child that is still running at the deadline is killed. Returns the
+    selection, or the reason there is none. Without ``os.fork`` the
+    selection runs in this process and only an ``Exception`` is contained.
+
+    The child is the leader of its own process group. The parent kills the
+    whole group before it waits, in every case, so a child that closed its
+    pipe and stayed alive, and a program the child started, do not outlive
+    the selection and cannot hold the parent. The child also sets an alarm
+    for itself that kills its group shortly after the deadline, for the case
+    that the audit process is killed first.
+    """
+
+    def run() -> dict[str, Any]:
+        chosen = select()
+        selection: dict[str, Any] = {"scope": chosen.scope, "paths": list(chosen.paths)}
+        if chosen.fallback_reason is not None:
+            selection["fallback_reason"] = chosen.fallback_reason
+        return selection
+
+    if not hasattr(os, "fork"):
+        try:
+            return run(), None
+        except Exception as error:
+            return None, f"{type(error).__name__}: {error}"
+    for stream in (sys.stdout, sys.stderr):
+        # Buffered text must not be written a second time by the child.
+        with contextlib.suppress(Exception):
+            stream.flush()
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        # The audit's worker pool can leave threads. A child that stops on a
+        # lock of one of them is killed at the deadline.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:
+        # The child: no cleanup handler of the parent may run here, and
+        # nothing may be written to the parent's streams.
+        code = 1
+        try:
+            with contextlib.suppress(OSError):
+                os.setsid()
+
+            def stop_group(_signal: int, _frame: object) -> None:
+                # Only a group that this child leads. When no own group
+                # could be made, the group is the audit's: stop only itself.
+                if os.getpgrp() == os.getpid():
+                    with contextlib.suppress(OSError):
+                        os.killpg(os.getpgrp(), signal.SIGKILL)
+                os._exit(1)
+
+            signal.signal(signal.SIGALRM, stop_group)
+            signal.alarm(math.ceil(deadline) + _WAIVER_SHADOW_SELF_STOP_SECONDS)
+            os.close(read_fd)
+            try:
+                message: dict[str, Any] = {"selection": run()}
+            except BaseException as error:  # noqa: BLE001 - reported, not raised
+                message = {"error": f"{type(error).__name__}: {error}"}
+            data = json.dumps(message).encode()
+            while data:
+                data = data[os.write(write_fd, data) :]
+            code = 0
+        finally:
+            os._exit(code)
+    os.close(write_fd)
+    with contextlib.suppress(OSError):
+        # The same group whichever process is scheduled first.
+        os.setpgid(pid, pid)
+    chunks: list[bytes] = []
+    received = 0
+    oversized = False
+    timed_out = False
+    end = time.monotonic() + deadline
+    try:
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            ready, _, _ = select_module.select([read_fd], [], [], remaining)
+            if not ready:
+                timed_out = True
+                break
+            chunk = os.read(read_fd, 1 << 16)
+            if not chunk:
+                break
+            received += len(chunk)
+            if received > _WAIVER_SHADOW_RESULT_BYTES_LIMIT:
+                oversized = True
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(read_fd)
+        # Always, also after a complete result: the end of the pipe does not
+        # show that the child or a program it started has ended.
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.waitpid(pid, 0)
+    if oversized:
+        return None, "incremental selection result was too large and was stopped"
+    if timed_out:
+        return None, (
+            f"incremental selection exceeded the deadline of {deadline:g} s "
+            "and was stopped"
+        )
+    try:
+        message = json.loads(b"".join(chunks))
+    except ValueError:
+        return None, "incremental selection ended without a result"
+    if isinstance(message, dict) and isinstance(message.get("selection"), dict):
+        return message["selection"], None
+    error = message.get("error") if isinstance(message, dict) else None
+    return None, str(error or "incremental selection ended without a result")
+
+
 def _validation_waiver_incremental_shadow(
     args,
     *,
     full_report: dict[str, Any] | None,
     select: Callable[[], WaiverAuditScope] | None = None,
     unavailable: str | None = None,
+    read_trace: frozenset[str] | None = None,
 ) -> None:
     """Write the report-only comparison of the incremental selection.
 
-    It runs only when `--incremental-shadow-report` is given. It never raises
-    an `Exception` and never changes the audit's exit code: every failure
-    becomes an `inconclusive` record, or, if the record cannot be written,
-    diagnostic lines. An interrupt or a kill leaves no record; a collector
-    must treat a missing record as unsafe.
+    It runs only when `--incremental-shadow-report` is given. It never
+    changes the audit's exit code and never raises, except for a keyboard
+    interrupt: every other failure, an exit request included, becomes an
+    `inconclusive` record or diagnostic lines. The selection runs in a child
+    process with a hard deadline. An interrupt or a kill of the audit leaves
+    no record; a collector must treat a missing record as unsafe.
     """
 
+    try:
+        _write_validation_waiver_incremental_shadow(
+            args,
+            full_report=full_report,
+            select=select,
+            unavailable=unavailable,
+            read_trace=read_trace,
+        )
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:  # noqa: BLE001 - report-only, never gates
+        with contextlib.suppress(BaseException):
+            _waiver_partition.write_audit_line(
+                "validation-waivers incremental shadow failed and wrote no "
+                f"record: {type(error).__name__}: {error}"
+            )
+
+
+def _write_validation_waiver_incremental_shadow(
+    args,
+    *,
+    full_report: dict[str, Any] | None,
+    select: Callable[[], WaiverAuditScope] | None = None,
+    unavailable: str | None = None,
+    read_trace: frozenset[str] | None = None,
+) -> None:
     record_path = getattr(args, "incremental_shadow_report", None)
     if record_path is None or getattr(args, "_validation_waiver_shadow_done", False):
         return
@@ -6948,13 +7215,9 @@ def _validation_waiver_incremental_shadow(
             selection_error = "incremental selection was not computed"
         if selection_error is None and select is not None:
             started = time.monotonic()
-            try:
-                chosen = select()
-                selection = {"scope": chosen.scope, "paths": list(chosen.paths)}
-                if chosen.fallback_reason is not None:
-                    selection["fallback_reason"] = chosen.fallback_reason
-            except Exception as error:
-                selection_error = f"{type(error).__name__}: {error}"
+            selection, selection_error = _waiver_shadow_selection(
+                select, _waiver_shadow_deadline(args)
+            )
             seconds = time.monotonic() - started
         record = compare_incremental_shadow(
             full_report=full_report,
@@ -6968,6 +7231,8 @@ def _validation_waiver_incremental_shadow(
             unavailable in error for error in record["errors"]
         ):
             record["errors"].append(unavailable)
+        if read_trace is not None:
+            record = apply_read_trace(record, read_trace)
     except Exception as error:
         record = {
             "schema": SHADOW_SCHEMA,
