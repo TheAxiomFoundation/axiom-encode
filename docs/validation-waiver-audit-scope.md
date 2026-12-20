@@ -837,7 +837,7 @@ shows as a difference in the record, not as a second run. The record (schema
 | Verdict | Meaning | `unsafe` |
 |---|---|---|
 | `agree` | Every waiver the full audit flags is selected | false |
-| `incremental_missed` | The full audit flags a waiver that the incremental audit would not: the incremental gate would pass what the full gate fails. `missed` lists them | true |
+| `incremental_missed` | The full audit flags a waiver that the incremental audit would not: the incremental gate would pass what the full gate fails. `missed` lists them; for a reuse miss (see "The result store in the shadow") `store.reused_but_live_differs` lists them | true |
 | `incremental_extra` | The incremental audit flags a waiver that the full audit does not (only possible with a separate incremental report) | false |
 | `inconclusive` | No comparison: the selection raised, the full audit did not finish or failed before its results (ledger transition, systemic discrepancy), the run used `--scope incremental` or `--verifier-restate`, or an input was malformed | true |
 
@@ -900,7 +900,7 @@ block to the record:
 
 | Field | Meaning |
 |---|---|
-| `unselected` | the waivers the selection leaves out |
+| `unselected` | how many waivers the selection leaves out |
 | `would_reuse` | how many of them the store would reuse |
 | `audited_live` | `count` and `reasons` (reason text, cut to 200 characters, to count; the 20 most frequent, the rest under `other`) of those the store cannot vouch for |
 | `store_refusal` | why the store was not opened (writer, run id, head commit, repository, metadata), cut to 200 characters, else `null` |
