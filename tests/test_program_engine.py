@@ -721,7 +721,7 @@ def _program_engine_block_start(lines: list[str]) -> int:
     """
     check = 'test "$PROGRAM_ENGINE_ENABLED" = "true" || test'
     starts = [i for i, line in enumerate(lines) if line.strip().startswith(check)]
-    assert len(starts) == 1
+    assert len(starts) == 1, starts
     return starts[0]
 
 
