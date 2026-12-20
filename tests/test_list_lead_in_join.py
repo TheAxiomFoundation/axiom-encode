@@ -559,6 +559,9 @@ def test_amount_items_on_another_entity_than_the_gate_are_not_loose():
     assert _forms(_payload(gate, *amounts), CHOICE_SOURCE) == []
     # A condition item on another entity still needs a read path.
     assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
+    # A date item on another entity still needs a read path.
+    dates = [{**rule, "dtype": "Date"} for rule in CHOICE_ITEMS]
+    assert _forms(_payload(gate, *dates), CHOICE_SOURCE) == ["unread-gate"]
     # An amount item on the gate's entity is loose.
     same = [{**amounts[0], "entity": "Person"}, *amounts[1:]]
     assert _forms(_payload(gate, *same), CHOICE_SOURCE) == ["unread-gate"]
@@ -845,7 +848,7 @@ def test_a_gate_that_reads_one_item_rule_leaves_the_others_loose():
     assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
 
 
-def test_a_gate_whose_own_excerpt_cites_an_item_is_not_a_gate():
+def test_a_gate_that_also_cites_one_item_leaves_the_others_loose():
     gate = _rule(
         "allowance_choice_applies",
         [
@@ -854,7 +857,10 @@ def test_a_gate_whose_own_excerpt_cites_an_item_is_not_a_gate():
         ],
         "billed_apart",
     )
-    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == []
+    assert _forms(_payload(gate, *CHOICE_ITEMS), CHOICE_SOURCE) == ["unread-gate"]
+    # The item rule on the item that the gate cites is not loose; with only
+    # that item rule left, the gate governs what it cites.
+    assert _forms(_payload(gate, CHOICE_ITEMS[0]), CHOICE_SOURCE) == []
 
 
 def test_a_value_item_does_not_hide_a_split_of_conditions():
@@ -878,7 +884,7 @@ def test_condition_rules_on_one_item_are_no_split():
     assert _forms(payload, CASES_SOURCE) == []
 
 
-def test_an_item_that_ends_with_a_colon_ends_the_run():
+def test_an_item_that_ends_with_a_colon_does_not_end_the_run():
     source = """
 A card shows one of the following codes:
 
@@ -890,10 +896,10 @@ A card shows one of the following codes:
 
 ● A passport
 """
-    # The run ends after the item that is a new lead-in; that lead-in has no
-    # items of its own, because the same bullet follows it.
+    # The inner lead-in has no items of its own, because the same bullet
+    # follows it; the outer run keeps all four bullets.
     (first,) = read_source_lists(source.strip())
-    assert len(first.items) == 2
+    assert len(first.items) == 4
     # A nested list of another marker kind stays inside its item.
     source = """
 A card shows one of the following codes:
@@ -908,3 +914,30 @@ A card shows one of the following codes:
 """
     outer = read_source_lists(source.strip())[0]
     assert len(outer.items) == 2
+
+
+def test_an_enumerated_item_that_ends_with_a_colon_keeps_its_siblings():
+    source = """
+Use one of the following methods:
+
+(1) The first method, when one of these is appropriate:
+
+(2) The second method.
+"""
+    lists = read_source_lists(source.strip())
+    assert len(lists[0].items) == 2
+
+
+def test_an_item_ends_at_a_section_heading_inside_its_text():
+    source = (
+        "1111.2222 Duties (XY) Duties include the following:\n\n"
+        "1. give the papers; 2. sign the forms. 1111.2223.01 Next Part (XY) "
+        "The next part says other things."
+    )
+    (only,) = read_source_lists(source)
+    item = source[only.items[0][0] : only.items[0][1]]
+    assert item.endswith("sign the forms.")
+    # A rule that cites the next part does not cite the item.
+    gate = _rule("duties_apply", ["Duties include the following:"], "x")
+    next_part = _rule("next_part_rule", ["The next part says other things."], "y")
+    assert _forms(_payload(gate, next_part), source) == []

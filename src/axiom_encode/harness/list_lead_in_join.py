@@ -17,11 +17,12 @@ shapes break that join (gap note "computed but unread", form A2c and A1):
 
 ``unread-gate`` (A1)
     A derived Judgment that no rule reads and that is not a declared or
-    deferred output cites the lead-in, and its own excerpts cite no item.
-    An item rule has no read path to or from any rule that cites the
-    lead-in. The gate is computed but governs at least one item that it
-    does not reach. A count or an amount on another entity than the gate is
-    exempt: it may take the gate's result as an aggregated input.
+    deferred output cites the lead-in and no text after the last item. An
+    item rule has no read path to or from any rule that cites the lead-in,
+    and it cites an item that the gate does not cite. The gate is computed
+    but governs at least one item that it does not reach. A count or an
+    amount on another entity than the gate is exempt: it may take the
+    gate's result as an aggregated input.
 
 An item rule is a derived rule that cites an item by an excerpt the source
 prints once and that reads something (a rule with a constant formula is
@@ -62,8 +63,8 @@ CHECK_LIST_LEAD_IN_UNJOINED = declare_check(
         "lead-in, or a rule reads every condition item together. Refused "
         "shapes: a lead-in that says all, each or both of the following, "
         "whose condition items are split over two or more Judgment rules that "
-        "nothing joins; and an unread derived Judgment that cites only a "
-        "lead-in while an item rule has no read path to or from any rule that "
+        "nothing joins; and an unread derived Judgment that cites a lead-in "
+        "while an item rule has no read path to or from any rule that "
         "cites the lead-in."
     ),
     why=(
@@ -84,6 +85,8 @@ CHECK_LIST_LEAD_IN_UNJOINED = declare_check(
 )
 
 _DERIVED_KINDS = frozenset({"derived", "derived_relation"})
+# Amount dtypes: a count or an amount may aggregate a member result.
+_AMOUNT_DTYPES = frozenset({"Money", "Count", "Integer", "Decimal", "Rate"})
 # An excerpt printed more often than this is skipped (read as unlocated).
 _MAX_OCCURRENCES = 20
 
@@ -225,7 +228,7 @@ def _lead_in_start(source_text: str, block: _Block) -> int:
         if match.end() >= len(body):
             break
         head = body[: match.start() + 1].rstrip("\"'”’)]")
-        if _ABBREVIATION_TAIL.search(head):
+        if _ABBREVIATION_TAIL.search(head, max(0, len(head) - 40)):
             continue
         start = match.end()
     return block.body_start + start
@@ -240,28 +243,40 @@ def _is_annotation(source_text: str, block: _Block) -> bool:
     )
 
 
+# A manual section number (four digits, a period, four digits, an optional
+# period and two digits) followed by a capitalized title, inside running
+# text: a corpus row may print the next sections after the last item.
+_SECTION_HEADING = re.compile(r"(?<!\S)\d{4}\.\d{4}(?:\.\d{2})?\s+[A-Z]")
+
+
+def _section_heading_end(source_text: str, start: int, end: int) -> int:
+    """The end of an item: the first section heading inside it, or ``end``."""
+
+    match = _SECTION_HEADING.search(source_text, start, end)
+    if match is None or match.start() == start:
+        return end
+    return len(source_text[: match.start()].rstrip())
+
+
 def _item_run(
     source_text: str, blocks: Sequence[_Block], lead_index: int
 ) -> tuple[tuple[int, int], ...]:
     """The marked items directly under the block at ``lead_index``.
 
     The first item opens a sequence (ordinal 1, or a bullet) and is not the
-    next sibling of a marked lead-in (for a bullet lead-in, the same bullet). The run keeps the kind of its first
-    marker. A sibling has that kind and a later ordinal; a marker of another
-    kind that opens its own sequence (ordinal 1, or a bullet) or continues
-    the nested sequence belongs to the current item. After an item that ends
-    with a colon (a new lead-in), a sibling marker ends the run. An
-    annotation block is skipped. Anything else ends the run.
+    next sibling of a marked lead-in (for a bullet lead-in, the same
+    bullet). The run keeps the kind of its first marker. A sibling has that
+    kind and a later ordinal; a marker of another kind that opens its own
+    sequence (ordinal 1, or a bullet) or continues the nested sequence
+    belongs to the current item. An annotation block is skipped. Anything
+    else ends the run. An item ends at a section heading printed inside its
+    text.
     """
 
     items: list[list[int]] = []
     run_kind: str | None = None
     run_ordinal: int | None = None
     nested: tuple[str, int | None] | None = None
-    # An item that is itself a lead-in (it ends with a colon) introduces its
-    # own list: a following marker of the run's kind starts that list, so
-    # the run ends there; a marker of another kind is nested as usual.
-    opens_list = False
     lead = blocks[lead_index].marker
     for block in blocks[lead_index + 1 :]:
         if block.marker is None:
@@ -290,7 +305,6 @@ def _item_run(
                 break
             run_kind, run_ordinal = choice
             items.append([block.body_start, block.end])
-            opens_list = _ends_with_colon(source_text[block.body_start : block.end])
             continue
         # A sibling has the run's kind and a later ordinal (a source may skip
         # a letter); the next ordinal is preferred when a label has two
@@ -310,12 +324,9 @@ def _item_run(
             siblings[0] if siblings else None,
         )
         if sibling is not None:
-            if opens_list:
-                break
             run_ordinal = sibling[1]
             nested = None
             items.append([block.body_start, block.end])
-            opens_list = _ends_with_colon(source_text[block.body_start : block.end])
             continue
         inner = next(
             (
@@ -337,9 +348,10 @@ def _item_run(
         if inner is None:
             break
         nested = inner
-        opens_list = False
         items[-1][1] = block.end
-    return tuple((start, end) for start, end in items)
+    return tuple(
+        (start, _section_heading_end(source_text, start, end)) for start, end in items
+    )
 
 
 def read_source_lists(source_text: str) -> tuple[SourceList, ...]:
@@ -509,11 +521,11 @@ def _is_unread_gate(
     spans_any: Sequence[tuple[int, int]],
     spans_unique: Sequence[tuple[int, int]],
 ) -> bool:
-    """A derived Judgment that cites only the lead-in and that nothing reads.
+    """A derived Judgment that cites the lead-in and that nothing reads.
 
     It cites the lead-in by an excerpt the source prints once and cites no
-    text after the lead-in, so its own excerpts cite no item (a rule it
-    reads may) and no text that the local reading did not reach.
+    text after the last item, so it cites no text that the local reading
+    did not reach. It may also cite items.
     """
 
     return (
@@ -521,7 +533,7 @@ def _is_unread_gate(
         and name not in readers
         and name not in outputs
         and _overlaps(spans_unique, source_list.lead_in)
-        and all(start < source_list.lead_in[1] for start, _ in spans_any)
+        and all(start < source_list.items[-1][1] for start, _ in spans_any)
     )
 
 
@@ -710,19 +722,22 @@ def list_lead_in_join_issues(
                     continue
                 # An item rule is loose when it has no read path to or from
                 # any rule that cites the lead-in (the gate included).
+                own = item_any.get(gate, frozenset())
                 loose = sorted(
                     name
                     for name in unjoined
+                    # The gate itself encodes the items it cites.
+                    if not item_rules[name] <= own
                     # A count or an amount on another entity than the gate may
                     # take the gate's result as an aggregated input (a sum
                     # over members), which is not a formula read that this
-                    # check sees. A condition item on another entity still
-                    # needs a read path.
-                    if not (
+                    # check sees. Any other item rule on another entity (a
+                    # condition, a date, a text) still needs a read path.
+                    and not (
                         entity(name)
                         and entity(gate)
                         and entity(name) != entity(gate)
-                        and dtype(name) != "Judgment"
+                        and dtype(name) in _AMOUNT_DTYPES
                     )
                 )
                 if loose and shared_paragraph_rule(loose):

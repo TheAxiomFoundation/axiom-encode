@@ -246,7 +246,7 @@
       "fix": "Encode one rule that applies the lead-in to its items: it reads the item rules, or the item rules read it, and its proof cites the lead-in. Do not leave the lead-in gate unread, and do not split a conjunctive list into rules that nothing combines.",
       "gate": "ci",
       "id": "complete-source-unit:list/lead-in-unjoined",
-      "requires": "When the source introduces a run of marked items with a lead-in that ends with a colon, each item rule is joined to the lead-in: it cites the lead-in, it has a read path to or from a rule that cites the lead-in, or a rule reads every condition item together. Refused shapes: a lead-in that says all, each or both of the following, whose condition items are split over two or more Judgment rules that nothing joins; and an unread derived Judgment that cites only a lead-in while an item rule has no read path to or from any rule that cites the lead-in.",
+      "requires": "When the source introduces a run of marked items with a lead-in that ends with a colon, each item rule is joined to the lead-in: it cites the lead-in, it has a read path to or from a rule that cites the lead-in, or a rule reads every condition item together. Refused shapes: a lead-in that says all, each or both of the following, whose condition items are split over two or more Judgment rules that nothing joins; and an unread derived Judgment that cites a lead-in while an item rule has no read path to or from any rule that cites the lead-in.",
       "severity": "important",
       "site": "axiom_encode/harness/list_lead_in_join.py:list_lead_in_join_issues",
       "title": "A source list's lead-in is not joined to its items",

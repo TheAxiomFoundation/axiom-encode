@@ -501,8 +501,10 @@ in the current item; a `NOTE` block between items is skipped; anything else
 ends the run. The run opens with an item that starts a sequence (ordinal 1,
 or a bullet); a marked lead-in followed by its own next sibling, such as
 `(3) ...:` then `(4)`, or a bullet lead-in followed by the same bullet, has
-no items. After an item that ends with a colon (a new lead-in), a marker of
-the run's kind ends the run.
+no items. An item ends at a section heading printed inside its text (a
+section number such as `1111.2222` or `1111.2222.01` followed by a
+capitalized title), because a corpus row may print the next sections after
+the last item.
 
 A rule cites a lead-in or an item when one of its proof excerpts lies on that
 text in the source. An item rule is a derived rule that cites an item and
@@ -517,14 +519,14 @@ that cites the lead-in. The check refuses two shapes:
   item, by a condition rule that cites that item. Count, money, date and text
   item rules are values, not conditions, and are left out of the split.
 - `unread-gate`: a derived Judgment that no rule reads and that is not a
-  declared or deferred output cites the lead-in, and cites no text after it
-  (so its own excerpts cite no item; a rule it reads may); an item rule is not
-  joined. It does not fire when the loose item rules read one rule that cites
+  declared or deferred output cites the lead-in, and cites no text after the
+  last item (it may cite items); an item rule is not joined and cites an item
+  that the gate does not cite. It does not fire when the loose item rules read one rule that cites
   the paragraph of the lead-in, per item as above. A count or an amount item
   rule on another entity than the gate is not loose: it may take the gate's
   result as an aggregated input (a sum over members), which is not a formula
-  read that this check sees. A condition item rule on another entity is still
-  loose.
+  read that this check sees. Any other item rule on another entity (a
+  condition, a date, a text) is still loose.
 
 A refusal rests only on excerpts of derived rules that the source prints once.
 A repeated excerpt, a parameter's excerpt and the pieces of an excerpt with an
