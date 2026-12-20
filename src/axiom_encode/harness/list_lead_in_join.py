@@ -258,6 +258,11 @@ def _section_heading_end(source_text: str, start: int, end: int) -> int:
     return len(source_text[: match.start()].rstrip())
 
 
+# A bullet item that ends with a "following ...:" lead introduces bullets of
+# its own; the same quantifier phrase as the lead-in of a list.
+_FOLLOWING_LEAD = re.compile(r"\bfollowing\b[^.;:]*:\s*$")
+
+
 def _item_run(
     source_text: str, blocks: Sequence[_Block], lead_index: int
 ) -> tuple[tuple[int, int], ...]:
@@ -268,19 +273,49 @@ def _item_run(
     bullet). The run keeps the kind of its first marker. A sibling has that
     kind and a later ordinal; a marker of another kind that opens its own
     sequence (ordinal 1, or a bullet) or continues the nested sequence
-    belongs to the current item. An annotation block is skipped. Anything
-    else ends the run. An item ends at a section heading printed inside its
-    text.
+    belongs to the current item. An annotation block is skipped. An
+    unmarked paragraph followed by the next enumerated sibling continues
+    the item before it. In a bullet run, after an item that ends with a
+    "following ...:" lead, the same bullet starts that item's own list and
+    ends the run. Anything else ends the run. An item ends at a section
+    heading printed inside its text.
     """
 
     items: list[list[int]] = []
     run_kind: str | None = None
     run_ordinal: int | None = None
     nested: tuple[str, int | None] | None = None
+    opens_list = False
     lead = blocks[lead_index].marker
-    for block in blocks[lead_index + 1 :]:
+    index = lead_index + 1
+    while index < len(blocks):
+        block = blocks[index]
+        index += 1
         if block.marker is None:
             if _is_annotation(source_text, block):
+                continue
+            # A continuation paragraph: unmarked, not a lead-in, and followed
+            # (after more such paragraphs or annotations) by the next
+            # enumerated sibling of the run.
+            ahead = index - 1
+            while (
+                ahead < len(blocks)
+                and blocks[ahead].marker is None
+                and not _ends_with_colon(
+                    source_text[blocks[ahead].body_start : blocks[ahead].end]
+                )
+            ):
+                ahead += 1
+            if (
+                items
+                and run_ordinal is not None
+                and ahead < len(blocks)
+                and ahead > index - 1
+                and blocks[ahead].marker is not None
+                and (run_kind, run_ordinal + 1) in blocks[ahead].marker.candidates
+            ):
+                items[-1][1] = blocks[ahead - 1].end
+                index = ahead
                 continue
             break
         candidates = block.marker.candidates
@@ -305,6 +340,7 @@ def _item_run(
                 break
             run_kind, run_ordinal = choice
             items.append([block.body_start, block.end])
+            opens_list = _opens_bullet_list(source_text, block, run_ordinal)
             continue
         # A sibling has the run's kind and a later ordinal (a source may skip
         # a letter); the next ordinal is preferred when a label has two
@@ -324,9 +360,12 @@ def _item_run(
             siblings[0] if siblings else None,
         )
         if sibling is not None:
+            if opens_list:
+                break
             run_ordinal = sibling[1]
             nested = None
             items.append([block.body_start, block.end])
+            opens_list = _opens_bullet_list(source_text, block, run_ordinal)
             continue
         inner = next(
             (
@@ -348,10 +387,18 @@ def _item_run(
         if inner is None:
             break
         nested = inner
+        opens_list = False
         items[-1][1] = block.end
     return tuple(
         (start, _section_heading_end(source_text, start, end)) for start, end in items
     )
+
+
+def _opens_bullet_list(source_text: str, block: _Block, ordinal: int | None) -> bool:
+    """A bullet item (no ordinal) whose text ends with a "following ...:" lead."""
+
+    text = source_text[block.body_start : block.end].rstrip()
+    return ordinal is None and _FOLLOWING_LEAD.search(text) is not None
 
 
 def read_source_lists(source_text: str) -> tuple[SourceList, ...]:

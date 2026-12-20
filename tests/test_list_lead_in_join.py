@@ -413,9 +413,9 @@ def test_a_lead_in_printed_twice_is_not_evidence_of_a_gate():
     assert _forms(payload, source) == []
 
 
-def test_a_gate_that_also_cites_text_after_the_lead_in_is_not_a_gate():
-    # The unmarked paragraph ends the local run before item C; the gate's own
-    # excerpt after the lead-in keeps it out.
+def test_a_gate_that_also_cites_text_after_the_last_item_is_not_a_gate():
+    # The unmarked paragraph is not followed by the next letter, so it ends
+    # the local run after item B; the gate's excerpt after it keeps it out.
     source = """
 The sponsor's income is not counted for the following people:
 
@@ -425,7 +425,7 @@ B. People sponsored by a body.
 
 The rule for the next people lasts a year.
 
-C. People who were harmed.
+D. People who were harmed.
 """
     payload = _payload(
         _rule(
@@ -884,7 +884,7 @@ def test_condition_rules_on_one_item_are_no_split():
     assert _forms(payload, CASES_SOURCE) == []
 
 
-def test_an_item_that_ends_with_a_colon_does_not_end_the_run():
+def test_a_bullet_item_that_ends_with_a_following_lead_ends_the_run():
     source = """
 A card shows one of the following codes:
 
@@ -896,10 +896,10 @@ A card shows one of the following codes:
 
 ● A passport
 """
-    # The inner lead-in has no items of its own, because the same bullet
-    # follows it; the outer run keeps all four bullets.
+    # The bullet item that ends with a "following ...:" lead starts its own
+    # bullets, so the outer run ends after it.
     (first,) = read_source_lists(source.strip())
-    assert len(first.items) == 4
+    assert len(first.items) == 2
     # A nested list of another marker kind stays inside its item.
     source = """
 A card shows one of the following codes:
@@ -920,7 +920,7 @@ def test_an_enumerated_item_that_ends_with_a_colon_keeps_its_siblings():
     source = """
 Use one of the following methods:
 
-(1) The first method, when one of these is appropriate:
+(1) The first method, when one of the following is appropriate:
 
 (2) The second method.
 """
@@ -941,3 +941,62 @@ def test_an_item_ends_at_a_section_heading_inside_its_text():
     gate = _rule("duties_apply", ["Duties include the following:"], "x")
     next_part = _rule("next_part_rule", ["The next part says other things."], "y")
     assert _forms(_payload(gate, next_part), source) == []
+
+
+def test_a_bullet_item_that_ends_with_another_colon_keeps_its_siblings():
+    source = """
+A card shows one of the following codes:
+
+● Code one, as here:
+
+● Code two
+"""
+    (only,) = read_source_lists(source.strip())
+    assert len(only.items) == 2
+
+
+def test_a_continuation_paragraph_belongs_to_the_item_before_it():
+    source = """
+The sponsor's income is not counted for the following people:
+
+A. People in the sponsor's group;
+
+B. People sponsored by a body.
+
+The rule for the next people lasts a year.
+
+C. People who were harmed.
+"""
+    (only,) = read_source_lists(source.strip())
+    assert len(only.items) == 3
+    assert source.strip()[only.items[1][0] : only.items[1][1]].endswith("a year.")
+    # A gate that cites the lead-in and item C leaves items A and B loose.
+    payload = _payload(
+        _rule(
+            "harmed_exclusion",
+            [
+                "The sponsor's income is not counted for the following people:",
+                "People who were harmed.",
+            ],
+            "was_harmed",
+        ),
+        _rule("group_exclusion", ["People in the sponsor's group;"], "a"),
+        _rule("body_exclusion", ["People sponsored by a body."], "b"),
+    )
+    assert _forms(payload, source) == ["unread-gate"]
+
+
+def test_a_paragraph_that_is_a_lead_in_is_no_continuation():
+    source = """
+Use the following steps:
+
+1. Ask.
+
+2. Check.
+
+Then use the following steps:
+
+3. Decide.
+"""
+    first = read_source_lists(source.strip())[0]
+    assert len(first.items) == 2
