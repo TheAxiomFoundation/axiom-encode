@@ -29,9 +29,12 @@ prints once and that reads something (a rule with a constant formula is
 not an item rule).
 
 Both shapes are read from layout and from the rule graph: the colon, the item
-markers, proof excerpt positions in the source, and formula reads. The only
-words read are the closed quantifier "all/each/both of the following" of the
-``split`` lead-in; it narrows the refusal to lists that state a conjunction.
+markers, proof excerpt positions in the source, and formula reads. The
+source words read are the closed quantifier "all/each/both of the following"
+of the ``split`` lead-in, which narrows the refusal to lists that state a
+conjunction, and the block label ``NOTE``, which marks an annotation between
+items. A section heading inside an item is read by its number pattern (four
+digits, a period, four digits) and a capital letter, not by words.
 The list is read locally, from its lead-in to the end of its item run; the
 rest of the unit is not parsed.
 """
@@ -258,11 +261,6 @@ def _section_heading_end(source_text: str, start: int, end: int) -> int:
     return len(source_text[: match.start()].rstrip())
 
 
-# A bullet item that ends with a "following ...:" lead introduces bullets of
-# its own; the same quantifier phrase as the lead-in of a list.
-_FOLLOWING_LEAD = re.compile(r"\bfollowing\b[^.;:]*:\s*$")
-
-
 def _item_run(
     source_text: str, blocks: Sequence[_Block], lead_index: int
 ) -> tuple[tuple[int, int], ...]:
@@ -274,18 +272,18 @@ def _item_run(
     kind and a later ordinal; a marker of another kind that opens its own
     sequence (ordinal 1, or a bullet) or continues the nested sequence
     belongs to the current item. An annotation block is skipped. An
-    unmarked paragraph followed by the next enumerated sibling continues
-    the item before it. In a bullet run, after an item that ends with a
-    "following ...:" lead, the same bullet starts that item's own list and
-    ends the run. Anything else ends the run. An item ends at a section
-    heading printed inside its text.
+    unmarked paragraph that is not a lead-in and is followed by the next
+    enumerated sibling (the exact next ordinal; a skipped letter gets no
+    continuation) continues the item before it. Bullets of the same glyph
+    are siblings, also after an item that ends with a colon. Anything else
+    ends the run. An item ends at a section heading printed inside its
+    text.
     """
 
     items: list[list[int]] = []
     run_kind: str | None = None
     run_ordinal: int | None = None
     nested: tuple[str, int | None] | None = None
-    opens_list = False
     lead = blocks[lead_index].marker
     index = lead_index + 1
     while index < len(blocks):
@@ -340,7 +338,6 @@ def _item_run(
                 break
             run_kind, run_ordinal = choice
             items.append([block.body_start, block.end])
-            opens_list = _opens_bullet_list(source_text, block, run_ordinal)
             continue
         # A sibling has the run's kind and a later ordinal (a source may skip
         # a letter); the next ordinal is preferred when a label has two
@@ -360,12 +357,9 @@ def _item_run(
             siblings[0] if siblings else None,
         )
         if sibling is not None:
-            if opens_list:
-                break
             run_ordinal = sibling[1]
             nested = None
             items.append([block.body_start, block.end])
-            opens_list = _opens_bullet_list(source_text, block, run_ordinal)
             continue
         inner = next(
             (
@@ -387,18 +381,10 @@ def _item_run(
         if inner is None:
             break
         nested = inner
-        opens_list = False
         items[-1][1] = block.end
     return tuple(
         (start, _section_heading_end(source_text, start, end)) for start, end in items
     )
-
-
-def _opens_bullet_list(source_text: str, block: _Block, ordinal: int | None) -> bool:
-    """A bullet item (no ordinal) whose text ends with a "following ...:" lead."""
-
-    text = source_text[block.body_start : block.end].rstrip()
-    return ordinal is None and _FOLLOWING_LEAD.search(text) is not None
 
 
 def read_source_lists(source_text: str) -> tuple[SourceList, ...]:

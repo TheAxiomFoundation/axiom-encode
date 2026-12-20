@@ -884,7 +884,7 @@ def test_condition_rules_on_one_item_are_no_split():
     assert _forms(payload, CASES_SOURCE) == []
 
 
-def test_a_bullet_item_that_ends_with_a_following_lead_ends_the_run():
+def test_same_glyph_bullets_after_a_colon_item_stay_siblings():
     source = """
 A card shows one of the following codes:
 
@@ -896,10 +896,10 @@ A card shows one of the following codes:
 
 ● A passport
 """
-    # The bullet item that ends with a "following ...:" lead starts its own
-    # bullets, so the outer run ends after it.
+    # Layout does not show where a list under the colon item would end, so
+    # the same bullets stay siblings of the outer run.
     (first,) = read_source_lists(source.strip())
-    assert len(first.items) == 2
+    assert len(first.items) == 4
     # A nested list of another marker kind stays inside its item.
     source = """
 A card shows one of the following codes:
@@ -1000,3 +1000,42 @@ Then use the following steps:
 """
     first = read_source_lists(source.strip())[0]
     assert len(first.items) == 2
+
+
+def test_a_gate_with_a_loose_item_before_a_colon_bullet_item_is_refused():
+    source = """
+Proof of status includes one of the following:
+
+● A green form
+
+● A blue form with one of the following codes:
+
+● Code one
+
+● Code two
+
+● A red form
+"""
+    gate = _rule(
+        "status_proof_listed",
+        ["Proof of status includes one of the following:", "A red form"],
+        "has_red_form",
+    )
+    loose = _rule("green_form_proof", ["A green form"], "has_green_form")
+    assert _forms(_payload(gate, loose), source) == ["unread-gate"]
+
+
+def test_a_skipped_letter_gets_no_continuation():
+    source = """
+Count the following people:
+
+A. People in the group;
+
+B. People sponsored by a body.
+
+The rule lasts a year.
+
+D. People who were harmed.
+"""
+    (only,) = read_source_lists(source.strip())
+    assert len(only.items) == 2

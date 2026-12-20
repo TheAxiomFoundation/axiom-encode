@@ -498,10 +498,11 @@ the run of marked items (a bullet, or an enumeration such as `(1)`, `(a)`,
 `(i)` or `1.`) directly under it. An item has the run's marker kind and a
 later ordinal; a marker of another kind that opens its own sequence is nested
 in the current item; a `NOTE` block between items is skipped; an unmarked
-paragraph that is not a lead-in and is followed by the next enumerated
-sibling continues the item before it; in a bullet run, an item that ends
-with a "following ...:" lead starts bullets of its own, so the next same
-bullet ends the run; anything else ends the run. The run opens with an item that starts a sequence (ordinal 1,
+paragraph that is not a lead-in and is followed by the exact next
+enumerated sibling continues the item before it (after a skipped letter it
+does not); bullets of the same glyph are siblings, also after an item that
+ends with a colon; anything else ends the run. The source words read are the
+quantifier "all/each/both of the following" and the `NOTE` label. The run opens with an item that starts a sequence (ordinal 1,
 or a bullet); a marked lead-in followed by its own next sibling, such as
 `(3) ...:` then `(4)`, or a bullet lead-in followed by the same bullet, has
 no items. An item ends at a section heading printed inside its text (a
