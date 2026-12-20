@@ -443,7 +443,8 @@ def test_rounding_of_a_strict_operand_is_strict(kind):
 
 
 def test_count_related_reads_each_where_strictly():
-    where = {"kind": "input", "name": "qualifies"}
+    # A judgment predicate as the compiler writes it: a derived Person rule.
+    where = {"kind": "derived", "name": "qualifies"}
     assert compiled_program_has_strict_input_reads(_rule_with(_count(where)))
     assert compiled_program_has_strict_input_reads(_rule_with(_count(None)))
     # Known-bad twins: a defaulted predicate, a missing `where` key, a bad slot,
@@ -563,16 +564,24 @@ def count_declaration():
 
 
 @pytest.mark.parametrize(
-    "row,error",
+    "rows,expected,error",
     [
         # `medical` is read only on the adult arm, which a child never reaches.
-        ({"is_child": True}, False),
+        ([{"is_child": True}], "holds", False),
         # Known-bad twin: the first-read fact of the row is absent.
-        ({"is_adult": True, "medical": False}, True),
+        ([{"is_adult": True, "medical": False}], "holds", True),
+        # Known-bad twin: a later row is not skipped once an earlier row holds.
+        ([{"is_child": True}, {"is_adult": True}], "holds", True),
+        # An empty relation counts 0; the engine reads an omitted relation the
+        # same way, so the case is decided by its asserted output.
+        ([], "not_holds", False),
+        (None, "not_holds", False),
+        # Known-bad twin: an omitted relation cannot assert a positive count.
+        (None, "holds", "mismatch"),
     ],
 )
 def test_count_where_program_executes_sparse_rows(
-    tmp_path, real_engine, monkeypatch, row, error
+    tmp_path, real_engine, monkeypatch, rows, expected, error
 ):
     target = "us:policies/example/count_rows"
     root = tmp_path / "rulespec-us"
@@ -582,16 +591,25 @@ def test_count_where_program_executes_sparse_rows(
     case = {
         "name": "sparse_row",
         "period": "2026-01",
-        "input": {
+        "input": {}
+        if rows is None
+        else {
             f"{target}#relation.members": [
                 {f"{target}#input.{name}": value for name, value in row.items()}
+                for row in rows
             ]
         },
-        "output": {f"{target}#any_qualifies": "holds"},
+        "output": {f"{target}#any_qualifies": expected},
     }
     module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
     result, calls = _ci_with_spy(root, module, real_engine, monkeypatch)
     assert calls == [[case]]
     assert not any("Test input assignment missing:" in i for i in result.issues)
     runtime_errors = [i for i in result.issues if "missing input" in i.lower()]
-    assert bool(runtime_errors) == error
+    case_failures = [i for i in result.issues if "`sparse_row`" in i]
+    if error == "mismatch":
+        assert not runtime_errors
+        assert case_failures
+    else:
+        assert bool(runtime_errors) == error
+        assert bool(case_failures) == error
