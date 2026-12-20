@@ -841,3 +841,139 @@ def test_rule_versions_without_a_start_or_with_two_forms_stay_refused(monkeypatc
             },
         },
     )
+
+
+def test_table_heads_and_labels_outside_the_layouts_are_not_recognized():
+    # A one-line head without Size, or without Maximum, Standard or Limit.
+    for old, new in (("Unit Size", "Unit Count"), ("Maximum Monthly", "Monthly")):
+        table = _flat_table().replace(old, new)
+        assert table != _flat_table()
+        assert sc._captioned_poverty_income_tables(_source(table=table)) == ()
+    # A pipe head whose sizes skip one, and a pipe row label with no digit.
+    caption = "100% of Federal Poverty Level (FPL) monthly income"
+    row = " Period A 1/1/25 - | $1,010 | $1,320 | $1,630 | $310"
+    for header, rows in (
+        ("Household Size | 1 | 2 | 4 | Each Additional Member", row),
+        (
+            "Household Size | 1 | 2 | 3 | Each Additional Member",
+            " Current | $1,010 | $1,320 | $1,630 | $310",
+        ),
+    ):
+        source = f"{caption}\n\n{header}{rows}"
+        assert sc._captioned_poverty_income_tables(source) == ()
+    assert sc._captioned_poverty_income_tables(
+        f"{caption}\n\nHousehold Size | 1 | 2 | 3 | Each Additional Member{row}"
+    )
+
+
+def test_a_subtitle_after_a_table_ends_the_run():
+    later = _flat_table((1150, 1550, 1950, 2400), EXTRA)
+    source = _source() + "\n\n(Synthetic note)\n\nEffective 10/01/2026\n\n" + later
+    (table,) = sc._captioned_poverty_income_tables(source)
+    assert table.rows == _decimal_rows()
+
+
+def test_a_lead_in_with_another_verb_is_not_a_caption():
+    lead_in = (
+        "Effective 10/01/2025\n\nThe maximum monthly income (130% of the current "
+        "FPL) of synthetic units may not reduce the following amounts:\n\n"
+    )
+    assert sc._captioned_poverty_income_tables(lead_in + _flat_table()) == ()
+
+
+def test_lookup_table_and_rule_level_forms_stay_refused():
+    # A later lookup version that applies a rate instead of the lookup.
+    source, module = _two_dated_tables((1150, 1550, 1950, 2400))
+    lookup = module.rindex("        formula: |-\n          if unit_size")
+    after = module.index("\n", module.index("else:", lookup)) + 1
+    rate_version = (
+        "      - effective_from: '2026-10-01'\n"
+        "        formula: |-\n          poverty_guideline * 1.3\n"
+    )
+    assert UNWITNESSED in _checks(
+        module[:after] + rate_version + module[after:], _cases(), source
+    )
+    # An extra table version with amounts that no source row has.
+    invented = "\n".join(
+        f"          {size}: {amount}"
+        for size, amount in enumerate((9000, 9100, 9200, 9300), 1)
+    )
+    extra_table = _module().replace(
+        "    versions:\n" + START + "        values:",
+        "    versions:\n      - effective_from: '2026-10-01'\n        values:\n"
+        f"{invented}\n" + START + "        values:",
+        1,
+    )
+    # The additional amount starting on a date that no row has.
+    extra_version = START + f"        formula: |-\n          {EXTRA}\n"
+    early_extra = _module().replace(
+        extra_version, extra_version.replace("2025-10-01", "2023-10-01"), 1
+    )
+    variants = [extra_table, early_extra]
+    # Rule-level end dates, the `from` alias and a rule-level formula.
+    for line in (
+        "    effective_to: '2025-11-30'\n",
+        "    to: '2025-11-30'\n",
+        "    from: '2025-10-01'\n",
+        "    formula: '0'\n",
+    ):
+        variants.append(
+            _module().replace(
+                "  - name: income_standard_table\n",
+                "  - name: income_standard_table\n" + line,
+                1,
+            )
+        )
+    for variant in variants:
+        assert variant != _module()
+        assert UNWITNESSED in _checks(variant, _cases(), _source())
+
+
+def test_parameter_or_relation_that_only_names_the_limit_stays_refused():
+    for kind, dtype in (("parameter", "Money"), ("source_relation", "Money")):
+        module = _module(
+            extra_rules=_limit_reader(kind, "maximum_monthly_income", dtype)
+        )
+        assert UNWITNESSED in _checks(module, _cases(), _source()), kind
+
+
+def test_table_or_additional_amount_that_is_not_a_parameter_stays_refused(
+    monkeypatch,
+):
+    release, branch, kwargs = _released_call(monkeypatch)
+    for name in ("income_standard_table", "additional_participant_amount"):
+        parameters = {
+            key: rule for key, rule in kwargs["parameter_rules"].items() if key != name
+        }
+        assert not release(branch, **{**kwargs, "parameter_rules": parameters})
+
+
+def test_duplicate_row_dates_with_matching_versions_stay_refused(monkeypatch):
+    # Two tables with one start date; the versions match both rows and the
+    # witnesses avoid the size where they differ.
+    release, branch, kwargs = _released_call(monkeypatch)
+    later = (AMOUNTS[0], AMOUNTS[1] + 10, *AMOUNTS[2:])
+    source = _source() + "\n\nEffective 10/01/2025\n\n" + _flat_table(later, EXTRA)
+    assert len(sc._captioned_poverty_income_tables(source)[0].rows) == 2
+    table = dict(kwargs["parameter_rules"]["income_standard_table"])
+    (version,) = table["versions"]
+    table["versions"] = [
+        version,
+        {**version, "values": dict(zip(range(1, 5), later, strict=True))},
+    ]
+    rules = {"income_standard_table": table}
+    cases = [
+        case
+        for case in kwargs["asserted_by_rule"]["maximum_monthly_income"]
+        if case["input"][f"{PREFIX}#input.unit_size"] in {1, 5}
+    ]
+    assert len(cases) == 2
+    assert not release(
+        dataclasses.replace(branch, text=source),
+        **{
+            **kwargs,
+            "parameter_rules": {**kwargs["parameter_rules"], **rules},
+            "local_rules": {**kwargs["local_rules"], **rules},
+            "asserted_by_rule": {"maximum_monthly_income": cases},
+        },
+    )
