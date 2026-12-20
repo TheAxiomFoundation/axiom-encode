@@ -3603,7 +3603,9 @@ def complete_source_numeric_recall_occurrences(
     )
     if rulespec_content is not None:
         label_discharges = label_discharges + requirement_reference_discharges(
-            source_text, rulespec_content
+            source_text,
+            rulespec_content,
+            corpus_citation_path=corpus_citation_path,
         )
     exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
@@ -10584,7 +10586,9 @@ def _analyze_rulespec_payload(
     label_discharges = structural_label_discharges(
         source_text,
         corpus_citation_path=corpus_citation_path,
-    ) + requirement_reference_discharges(source_text, content)
+    ) + requirement_reference_discharges(
+        source_text, content, corpus_citation_path=corpus_citation_path
+    )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:
         undischarged = []

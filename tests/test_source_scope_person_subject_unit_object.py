@@ -19,7 +19,8 @@ import yaml
 from axiom_encode.harness import validator_pipeline as v
 
 
-def document(excerpt: str, entity: str = "Person") -> str:
+def document(excerpt: str | list[str], entity: str = "Person") -> str:
+    excerpts = [excerpt] if isinstance(excerpt, str) else excerpt
     return yaml.safe_dump(
         {
             "format": "rulespec/v1",
@@ -37,8 +38,9 @@ def document(excerpt: str, entity: str = "Person") -> str:
                                 {
                                     "path": "versions[0].formula",
                                     "kind": "formula",
-                                    "source": {"excerpt": excerpt},
+                                    "source": {"excerpt": text},
                                 }
+                                for text in excerpts
                             ]
                         }
                     },
@@ -48,7 +50,7 @@ def document(excerpt: str, entity: str = "Person") -> str:
     )
 
 
-def refused(text: str, entity: str = "Person") -> bool:
+def refused(text: str | list[str], entity: str = "Person") -> bool:
     return any(
         "Source scope mismatch" in issue
         for issue in v.find_source_scope_consistency_issues(document(text, entity))
@@ -71,7 +73,8 @@ RELEASED = (
 
 @pytest.mark.parametrize("text", RELEASED)
 def test_person_subject_left_out_of_a_unit_object_is_not_unit_scoped(text):
-    assert v._classify_source_scope(text) is None
+    # The text keeps its unit reading; only the Person rule is released.
+    assert v._classify_source_scope(text) == "unit"
     assert not refused(text)
 
 
@@ -80,7 +83,7 @@ def test_without_the_rule_the_released_sentences_are_refused(text):
     # Mutant proof: the structural rule alone releases these sentences.
     with patch.object(
         v,
-        "_unit_reading_rests_on_person_subject_sentences",
+        "_person_rule_unit_scope_rests_on_person_subject_sentences",
         return_value=False,
     ):
         assert refused(text)
@@ -113,6 +116,20 @@ def test_without_the_rule_the_released_sentences_are_refused(text):
         "Income of sanctioned\nparticipants is counted in the budgetary unit income.",
         "Sanctioned participants are not included when determining the "
         "budgetary unit\nbenefit if the household income exceeds the standard.",
+        # A clause joined by "and" without a comma is no frame of the object.
+        "Ineligible members are excluded from the household and the household "
+        "is not eligible.",
+        "Sanctioned participants are not included when determining the "
+        "budgetary unit benefit and the household is ineligible.",
+        "Ineligible members are excluded from the household size and household "
+        "income determines eligibility.",
+        "Recipients are included in the household and household eligibility is tested.",
+        "Applicants are excluded from the household benefit and its allotment "
+        "is reduced.",
+        "Members are excluded from the household size in determining household "
+        "eligibility the household income is counted.",
+        # A list marker before the subject is no sentence start (strict).
+        "(a) Sanctioned members are excluded from the household benefit.",
         # Another sentence still supplies the unit reading.
         "Sanctioned participants are not included when determining the "
         "budgetary unit size. The budgetary unit is eligible when its income "
@@ -139,3 +156,74 @@ def test_a_person_reading_is_kept():
     )
     assert v._classify_source_scope(text) == "person"
     assert refused(text, entity="Household")
+
+
+def test_two_frames_joined_by_a_conjunction_are_released():
+    text = (
+        "Sanctioned members are excluded from the household benefit and from "
+        "the household allotment."
+    )
+    assert not refused(text)
+
+
+@pytest.mark.parametrize(
+    ("excerpts", "entity"),
+    [
+        # Before and after: a person and a unit text are mixed for a unit rule.
+        (
+            [
+                "Sanctioned participants are not included when determining "
+                "the household benefit.",
+                "Each member is ineligible when sanctioned.",
+            ],
+            "Household",
+        ),
+        # Before and after: two unit entities are no clear entity.
+        (
+            [
+                "Ineligible members are not counted in determining the tax unit "
+                "income.",
+                "The household income test applies to the household.",
+            ],
+            "TaxUnit",
+        ),
+    ],
+)
+def test_unit_rules_gain_no_refusal(excerpts, entity):
+    assert not refused(excerpts, entity=entity)
+
+
+@pytest.mark.parametrize(
+    ("text", "entity"),
+    [
+        (
+            "Ineligible members are not counted in determining the tax unit income.",
+            "SPMUnit",
+        ),
+        (
+            "Ineligible members are not counted in determining the family income.",
+            "Household",
+        ),
+    ],
+)
+def test_the_unit_to_unit_check_is_unchanged(text, entity):
+    assert refused(text, entity=entity)
+
+
+def test_a_person_rule_with_one_released_and_one_unit_excerpt_is_refused():
+    assert refused(
+        [
+            RELEASED[0],
+            "The household is ineligible for the benefit.",
+        ]
+    )
+
+
+def test_long_coordinations_do_not_backtrack():
+    import time
+
+    for tail in (" and from the household" * 40 + ",", " and in x" * 40 + " :"):
+        text = "Members are excluded from the household" + tail
+        start = time.perf_counter()
+        v._person_subject_unit_object_sentence_spans(text)
+        assert time.perf_counter() - start < 0.5

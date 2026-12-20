@@ -12,12 +12,18 @@ of these hold (``RULE_REQUIREMENT_REFERENCE``):
    and the head noun is ``requirement`` or ``requirements``. The modifiers are
    plain words, none of them a function word, so the phrase is one noun phrase.
 2. No operative arithmetic in the sentence: the sentence that holds the phrase
-   (bounded by sentence punctuation, a blank line or the text bounds) holds no
-   other number, as digits or as a number word.
-3. The module names the phrase: a rule or input name, or a string literal of a
-   formula, whose tokens hold the number (digits or the same number word), the
-   compound word directly after it, and later the head noun, with only the
-   phrase's own modifiers between them.
+   holds no other number, as digits or as a number word. The sentence ends at
+   `!`, `?`, `;`, a blank line, the text bounds, or a period that a capital
+   letter follows and no abbreviation (`Sec.`, `U.S.C.`) precedes; a doubtful
+   period does not end it, so the window only grows.
+3. The module names the phrase as a value: an input name, or a string literal
+   of a formula (a status or reason value), whose tokens hold the number
+   (digits or the same number word), the compound word directly after it, and
+   later the head noun, with only the phrase's own modifiers between them. A
+   rule name does not count: a rule may compute the requirement, and then the
+   number is operative.
+
+The rule reads US units only, as the structural label rules do.
 
 Only the number of a phrase that passes all three is discharged; the same
 value elsewhere in the unit keeps its demand. "within 5 years", "five years
@@ -34,6 +40,7 @@ import yaml
 from .numeric_recall_structural_labels import (
     RULE_REQUIREMENT_REFERENCE,
     StructuralLabelDischarge,
+    _is_us,
 )
 
 _NUMBER_WORDS = {
@@ -86,7 +93,25 @@ _ANY_NUMBER_PATTERN = re.compile(
     rf"\d|\b(?:{_NUMBER_WORD})\b",
     flags=re.IGNORECASE,
 )
-_SENTENCE_END_PATTERN = re.compile(r"[.!?;](?=\s|\Z)|\n[ \t]*\n")
+_SENTENCE_END_PATTERN = re.compile(
+    r"[!?;](?=\s|\Z)|\n[ \t]*\n|[.](?=[ \t]*\Z|\s+[\"“‘'(●•]?[A-Z])"
+)
+# The word before a period: a capitalized word of up to four letters (`Sec.`,
+# `Pub.`, `L.`) or a dotted initialism (`U.S.C.`) is an abbreviation, and its
+# period does not end the sentence.
+_WORD_BEFORE_PERIOD_PATTERN = re.compile(r"([A-Za-z][A-Za-z.]*)\.\Z")
+
+
+def _ends_sentence(text: str, match: re.Match[str]) -> bool:
+    if match.group() != ".":
+        return True
+    word = _WORD_BEFORE_PERIOD_PATTERN.search(text, 0, match.end())
+    if word is None:
+        return True
+    token = word.group(1)
+    return "." not in token and not (token[0].isupper() and len(token) <= 4)
+
+
 _STRING_LITERAL_PATTERN = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'")
 _TOKEN_PATTERN = re.compile(r"[a-z]+|\d+")
 
@@ -101,13 +126,16 @@ def _number_value(token: str) -> int | None:
 def _sentence_span(text: str, start: int, end: int) -> tuple[int, int]:
     sentence_start = 0
     for match in _SENTENCE_END_PATTERN.finditer(text, 0, start):
-        sentence_start = match.end()
-    following = _SENTENCE_END_PATTERN.search(text, end)
-    return sentence_start, following.start() if following else len(text)
+        if _ends_sentence(text, match):
+            sentence_start = match.end()
+    for match in _SENTENCE_END_PATTERN.finditer(text, end):
+        if _ends_sentence(text, match):
+            return sentence_start, match.start()
+    return sentence_start, len(text)
 
 
 def _module_name_token_sequences(content: str) -> list[list[str]]:
-    """Token lists of every rule and input name and formula string literal."""
+    """Token lists of every input name and formula string literal."""
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, ValueError):
@@ -123,7 +151,7 @@ def _module_name_token_sequences(content: str) -> list[list[str]]:
             if not isinstance(entry, dict):
                 continue
             name = entry.get("name")
-            if isinstance(name, str):
+            if section == "inputs" and isinstance(name, str):
                 texts.append(name)
             versions = entry.get("versions")
             if not isinstance(versions, list):
@@ -166,9 +194,13 @@ def _module_names_reference(
 def requirement_reference_discharges(
     source_text: str,
     content: str,
+    *,
+    corpus_citation_path: str,
 ) -> tuple[StructuralLabelDischarge, ...]:
     """Discharges of numbers in module-named requirement references."""
 
+    if not _is_us(corpus_citation_path):
+        return ()
     matches = list(_REQUIREMENT_REFERENCE_PATTERN.finditer(source_text))
     if not matches:
         return ()

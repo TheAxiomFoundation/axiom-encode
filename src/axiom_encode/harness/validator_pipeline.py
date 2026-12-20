@@ -25348,11 +25348,16 @@ _PERSON_EFFECT_OBJECT_FRAME = (
     r"(?:determining|computing|calculating|assigning|counting|establishing)"
     r"|in|from|toward|towards)"
 )
-# A word of the object's noun phrase: any word but one that opens a clause, so
-# a condition ("if the household income exceeds ...") never sits in the object.
+# A word of the object's noun phrase. These exclusions only narrow the match:
+# a word that opens a clause ("if the household income exceeds ..."), a
+# conjunction (it may only join two frames, so "... and the household is
+# ineligible" never sits in the object, and each split point is unique), and
+# a copula, auxiliary or modal verb (a finite clause is no noun phrase).
 _PERSON_EFFECT_OBJECT_WORD = (
     r"(?!(?:if|unless|when|whenever|where|whose|who|whom|which|that|provided|"
-    r"except|because|while|whether|until|but|so|as|after|before|once)\b)"
+    r"except|because|while|whether|until|but|so|as|after|before|once|"
+    r"and|or|nor|is|are|was|were|be|been|being|am|has|have|had|does|do|did|"
+    r"must|shall|should|may|might|will|would|can|could)\b)"
     r"[A-Za-z0-9$][\w’'$-]*"
 )
 _PERSON_EFFECT_OBJECT_PHRASE = (
@@ -25409,6 +25414,36 @@ def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
     return (
         _UNIT_SCOPE_SOURCE_PATTERN.search(masked) is None
         and _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(masked) is None
+    )
+
+
+def _person_rule_unit_scope_rests_on_person_subject_sentences(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> bool:
+    """Whether each unit-scoped text of a Person rule is only a left-out object.
+
+    The texts are the ones `_rule_source_scope` classifies. Only the unit
+    reading of a `Person` rule is released here, so no other entity's check
+    and no combination of several texts changes.
+    """
+    source_texts = _rule_proof_source_excerpts(rule) or (
+        [fallback_source_text] if fallback_source_text else []
+    )
+    unit_texts = [
+        text
+        for text in source_texts
+        if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
+    ]
+    return bool(unit_texts) and all(
+        _unit_reading_rests_on_person_subject_sentences(
+            _mask_person_resource_type_description(
+                _mask_family_expense_table_instruction(
+                    _mask_household_filing_statuses(text)
+                )
+            )
+        )
+        for text in unit_texts
     )
 
 
@@ -25619,12 +25654,6 @@ def _classify_source_scope(text: str) -> str | None:
     if _person_noun_qualified_by_only_unit_noun_opens_text(classification_text):
         return None
     if person_scoped == unit_scoped:
-        return None
-    if not person_scoped and _unit_reading_rests_on_person_subject_sentences(
-        classification_text
-    ):
-        # The only unit reading is the object that a person subject is left
-        # out of: the sentence states a person-level effect on a unit count.
         return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
 
@@ -25979,6 +26008,12 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
                 fallback_source_text=source_text,
                 unit_relation_aggregate_helper_names=unit_relation_aggregate_helper_names,
             ):
+                continue
+            if _person_rule_unit_scope_rests_on_person_subject_sentences(
+                rule, source_text
+            ):
+                # The only unit reading is the object that a person subject
+                # is left out of: a person-level effect on a unit count.
                 continue
             if source_unit_entity is not None:
                 issues.append(

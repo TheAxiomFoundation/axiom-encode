@@ -49,7 +49,12 @@ REFERENCE = (
 )
 
 
-def module(*literals: str, scalars: tuple[float, ...] = ()) -> str:
+def module(
+    *literals: str,
+    scalars: tuple[float, ...] = (),
+    extra_rules: tuple[dict, ...] = (),
+    input_names: tuple[str, ...] = (),
+) -> str:
     condition = " or ".join(f'status == "{literal}"' for literal in literals)
     rules = [
         {
@@ -67,28 +72,32 @@ def module(*literals: str, scalars: tuple[float, ...] = ()) -> str:
         {"name": f"supplied_{index}", "versions": [{"formula": value}]}
         for index, value in enumerate(scalars)
     )
+    rules.extend(extra_rules)
     return yaml.safe_dump(
         {
             "format": "rulespec/v1",
             "module": {},
             "inputs": [
                 {
-                    "name": "status",
+                    "name": name,
                     "entity": "Person",
-                    "dtype": "String",
+                    "dtype": "String" if name == "status" else "Judgment",
                     "period": "Month",
                 }
+                for name in ("status", *input_names)
             ],
             "rules": rules,
         }
     )
 
 
-def analysis(source: str, content: str, profile: str = "legacy"):
+def analysis(
+    source: str, content: str, profile: str = "legacy", citation: str = MANUAL
+):
     return sc.analyze_complete_source_unit(
         content,
         source,
-        corpus_citation_path=MANUAL,
+        corpus_citation_path=citation,
         test_cases=[],
         extract_numeric_occurrences=functools.partial(
             extract_typed_numeric_inventory_occurrences_from_text, profile=profile
@@ -101,11 +110,13 @@ def analysis(source: str, content: str, profile: str = "legacy"):
     )
 
 
-def demanded(source: str, content: str, profile: str = "legacy") -> set[float]:
+def demanded(
+    source: str, content: str, profile: str = "legacy", citation: str = MANUAL
+) -> set[float]:
     prefix = "[complete-source-unit:numeric-recall] Authoritative corpus numeric value "
     return {
         float(issue[len(prefix) :].split(" ", 1)[0])
-        for issue in analysis(source, content, profile).issues
+        for issue in analysis(source, content, profile, citation).issues
         if issue.startswith(prefix)
     }
 
@@ -135,6 +146,11 @@ RELEASED = (
             "Permanent residents who are not meeting the seven-year residency "
             "requirement"
         ),
+    ),
+    # A Judgment input that takes the requirement as one value.
+    (
+        REFERENCE,
+        module(input_names=("meets_seven_year_residency_requirement",)),
     ),
     # Digits in the source, a number word in the module, and the reverse.
     (REFERENCE.replace("seven-year", "7-year"), module(STATUS)),
@@ -221,6 +237,37 @@ def test_without_the_rule_the_number_is_demanded(source, content):
         # A word between the compound and the head that the phrase lacks.
         (REFERENCE, module("resident_not_meeting_seven_year_work_requirement"), {7.0}),
         (REFERENCE, module(), {7.0}),
+        # A rule that carries the name computes the requirement: its number
+        # is operative, so a rule name never names the phrase.
+        (
+            "Residents who are not meeting the seven-year residency requirement "
+            "are ineligible for benefits.",
+            module(
+                extra_rules=(
+                    {
+                        "name": "meets_seven_year_residency_requirement",
+                        "kind": "derived",
+                        "entity": "Person",
+                        "dtype": "Judgment",
+                        "period": "Month",
+                        "versions": [
+                            {
+                                "effective_from": "2026-01-01",
+                                "formula": "years_resident >= required_years",
+                            }
+                        ],
+                    },
+                )
+            ),
+            {7.0},
+        ),
+        # An abbreviation period does not end the sentence.
+        (
+            "Residents not meeting the seven-year residency requirement under "
+            "Sec. 402 are prorated.",
+            module(STATUS),
+            {7.0},  # recall reads 402 as a section locator
+        ),
         # A function word joins two phrases.
         (
             REFERENCE.replace(
@@ -243,7 +290,9 @@ def test_a_named_scalar_still_covers_the_number():
 
 
 def test_discharge_spans_only_the_number():
-    (discharge,) = requirement_reference_discharges(REFERENCE, module(STATUS))
+    (discharge,) = requirement_reference_discharges(
+        REFERENCE, module(STATUS), corpus_citation_path=MANUAL
+    )
     assert REFERENCE[slice(*discharge.span)] == "seven"
     assert (
         REFERENCE[slice(*discharge.matched)] == "the seven-year residency requirement"
@@ -251,7 +300,12 @@ def test_discharge_spans_only_the_number():
 
 
 def test_unparsable_module_discharges_nothing():
-    assert requirement_reference_discharges(REFERENCE, "rules: [") == ()
+    assert (
+        requirement_reference_discharges(
+            REFERENCE, "rules: [", corpus_citation_path=MANUAL
+        )
+        == ()
+    )
 
 
 def _eval_metrics(tmp_path: Path, source_text: str, literal: str):
@@ -317,3 +371,25 @@ def test_eval_occurrence_count_keeps_an_unnamed_reference(tmp_path):
         issue.startswith("Source numeric value 7 appears 1 time(s)")
         for issue in metrics.numeric_occurrence_issues
     )
+
+
+def test_non_us_units_are_not_read():
+    content = module(STATUS)
+    citation = "nz/regulation/agency/sanctions/2"
+    assert demanded(
+        REFERENCE.replace("seven-year", "7-year"), content, citation=citation
+    ) == {7.0}
+    assert (
+        requirement_reference_discharges(
+            REFERENCE, content, corpus_citation_path=citation
+        )
+        == ()
+    )
+
+
+def test_a_percent_compound_keeps_its_demand():
+    source = (
+        "Households not meeting the 130-percent gross income requirement are refused."
+    )
+    content = module("household_not_meeting_130_percent_gross_income_requirement")
+    assert demanded(source, content) == {1.3}
