@@ -540,6 +540,7 @@ from .live_run_telemetry import (
     telemetry_blocked_for_tests,
 )
 from .numeric_equality import rulespec_numeric_values_equal
+from .operator_note import OperatorNote, load_operator_note
 from .oracles.policyengine.pending import (
     PendingDeclarationError,
     apply_pending_to_report,
@@ -4200,6 +4201,17 @@ def main():
             "Bounded citation- and path-bound review contract whose exact "
             "deferred-output pairs the generated YAML must contain after decoding "
             "before apply"
+        ),
+    )
+    encode_parser.add_argument(
+        "--operator-note",
+        type=Path,
+        default=None,
+        help=(
+            "Reviewed operator note (JSON, schema axiom-encode/operator-note/v1): "
+            "one verified finding on an earlier candidate of this citation, "
+            "shown to the model as a separate block that the source text "
+            "overrides; refused with --repair-candidate-root"
         ),
     )
     encode_parser.add_argument(
@@ -42550,6 +42562,38 @@ def _load_initial_validation_retry_feedback(args: Any) -> tuple[str, ...]:
     )
 
 
+def _load_encode_operator_note(args: Any) -> OperatorNote | None:
+    """Load the optional reviewed operator note; fail closed on any mismatch.
+
+    The note is for a fresh attempt: it is refused with a repair candidate
+    (which shows the earlier candidate itself) and with producer guidance.
+    """
+
+    raw_path = getattr(args, "operator_note", None)
+    # argparse gives a Path or None; programmatic callers that predate the
+    # option (and test doubles) carry no note.
+    if not isinstance(raw_path, (str, os.PathLike)):
+        return None
+    if any(
+        getattr(args, field, None)
+        for field in (
+            "repair_candidate_root",
+            "repair_candidate_path",
+            "repair_candidate_rulespec_sha256",
+            "repair_candidate_tests_sha256",
+            "repair_candidate_tests_only",
+            "producer_review_guidance_ref",
+        )
+    ):
+        raise ValueError(
+            "encode --operator-note is for a fresh attempt and cannot be "
+            "combined with a repair candidate or producer guidance"
+        )
+    return load_operator_note(
+        raw_path, citation=str(getattr(args, "citation", "") or "")
+    )
+
+
 def _validate_tests_only_repair_contract(
     args: Any,
     candidate: ValidationRetryCandidate | None,
@@ -46337,6 +46381,14 @@ def _run_encode_attempts_with_retries(
         if raw_emit_destination is not None
         else None
     )
+    # Before the repair loaders: a note with a repair candidate is refused
+    # as such, not as an incomplete repair request.
+    operator_note = _load_encode_operator_note(args)
+    if operator_note is not None:
+        print(
+            f"  operator_note={operator_note.note_id} "
+            f"sentence_sha256={operator_note.sentence_sha256}"
+        )
     initial_retry_candidate = _load_initial_validation_retry_candidate(args)
     initial_retry_feedback = _load_initial_validation_retry_feedback(args)
     _validate_tests_only_repair_contract(args, initial_retry_candidate)
@@ -46386,6 +46438,7 @@ def _run_encode_attempts_with_retries(
             apply_signing_broker=apply_signing_broker,
             resolved_policy_checkout_path=resolved_policy_checkout_path,
             prepared_source=None if failed_attempts else prepared_source,
+            **({"operator_note": operator_note} if operator_note is not None else {}),
         )
         loop_timer.mark(PHASE_RETRY_HANDOFF)
         next_model = None
@@ -46507,6 +46560,9 @@ def _run_encode_attempts_with_retries(
             }
         if pre_encode_gate is not None and pre_encode_gate.findings:
             outcome["pre_encode_gate"] = pre_encode_gate.to_dict()
+        if operator_note is not None:
+            # Absent without a note, so a plain run records what it did before.
+            outcome["operator_note"] = operator_note.run_record()
         db_path = getattr(args, "db", DEFAULT_DB)
         logged_run = execution.logged_run
         if logged_run is None:
@@ -46945,6 +47001,7 @@ def _run_encode_attempt(
     apply_signing_broker: SigningBroker | None = None,
     resolved_policy_checkout_path: Path | None = None,
     prepared_source: _PreparedEncodeSource | None = None,
+    operator_note: OperatorNote | None = None,
 ) -> _EncodeAttemptExecution:
     """Run one generation through the existing standalone and apply gates."""
     if getattr(args, "apply", False) is True and not apply_signing_broker:
@@ -47268,6 +47325,7 @@ def _run_encode_attempt(
         # A candidate that is not applied here is promoted later as it stands,
         # so it is bound before validation. --apply keeps its own stamp.
         bind_source_verification=getattr(args, "apply", False) is not True,
+        **({"operator_note": operator_note} if operator_note is not None else {}),
     )
 
     result = results[0]
