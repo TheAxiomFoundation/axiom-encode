@@ -376,20 +376,102 @@ def _formula_file(identifiers: int, *, rules: int = 1, prefix: str = "v") -> str
     return "rules:\n" + body
 
 
-def test_a_small_file_of_many_nodes_selects_every_composition(tmp_path: Path):
+def test_a_small_file_of_many_nodes_selects_every_composition(
+    tmp_path: Path, monkeypatch
+):
     # Bytes do not bound the composer's parse: one list of short scalars
-    # costs far more time and memory than long lines of the same size.
+    # costs far more time and memory than long lines of the same size. The
+    # selector stops its own parse at the event budget and never constructs
+    # such a file.
     root = tmp_path / "rulespec-us"
     _repository(root)
     changed = "oracle-coverage-pending.yaml"
-    (root / changed).write_bytes(
-        b"x: [" + b",".join([b"a"] * scope.COMPOSER_EVENT_LIMIT) + b"]\n"
-    )
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", 1_000)
+    (root / changed).write_bytes(b"x: [" + b",".join([b"a"] * 1_000) + b"]\n")
+    constructed: list[str] = []
+    real_safe_load = yaml.safe_load
+
+    def counting_safe_load(text):
+        constructed.append(text[:20])
+        return real_safe_load(text)
+
+    monkeypatch.setattr(scope.yaml, "safe_load", counting_safe_load)
 
     selection = _select(root, {changed}, base=lambda path: b"pending: []\n")
 
     assert set(selection.paths) == {COMPOSITION, TARIFF}
-    assert selection.reasons[TARIFF][0].startswith("composer parses changed files")
+    assert selection.reasons[TARIFF][0].startswith(
+        "composer parses changed files of over 1000 YAML events"
+    )
+    assert not any(text.startswith("x: [") for text in constructed)
+
+
+def test_the_event_budget_stops_the_parse_before_construction(monkeypatch):
+    def refuse(text):
+        raise AssertionError("safe_load must not run over the event budget")
+
+    monkeypatch.setattr(scope.yaml, "safe_load", refuse)
+    raw = b"x: [" + b",".join([b"a"] * 100) + b"]\n"
+
+    payload, events = scope._composer_payload(raw, event_budget=50)
+
+    assert payload is None
+    assert events == 51
+    assert not composer_loads(raw, event_budget=50)
+
+
+def test_the_event_budget_is_exact():
+    raw = b"x: [a, b]\n"
+    events = scope._composer_payload(raw)[1]
+
+    assert scope._composer_payload(raw, event_budget=events)[0] == {"x": ["a", "b"]}
+    assert scope._composer_payload(raw, event_budget=events - 1)[0] is None
+
+
+def test_a_file_after_the_byte_bound_is_not_parsed(tmp_path: Path, monkeypatch):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    first, second = "tests/fixtures/one.yaml", "tests/fixtures/two.yaml"
+    (root / "tests/fixtures").mkdir(parents=True)
+    (root / first).write_text("a: 1\n", encoding="utf-8")
+    (root / second).write_text("b: 2\n", encoding="utf-8")
+    monkeypatch.setattr(scope, "COMPOSER_FILE_BYTES_LIMIT", 7)
+    parsed: list[bytes] = []
+    real_payload = scope._composer_payload
+
+    def recording_payload(raw, **kwargs):
+        parsed.append(raw)
+        return real_payload(raw, **kwargs)
+
+    monkeypatch.setattr(scope, "_composer_payload", recording_payload)
+
+    selection = _select(root, {first, second}, base=lambda path: b"x: 0\n")
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert b"b: 2\n" not in parsed
+    assert selection.reasons[TARIFF][0].startswith(
+        "composer loads changed files of over 7 bytes in all"
+    )
+
+
+def test_a_base_version_over_the_event_budget_selects_every_composition(
+    tmp_path: Path, monkeypatch
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "oracle-coverage-pending.yaml"
+    (root / changed).write_text("pending: []\n", encoding="utf-8")
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", 100)
+    big_base = b"x: [" + b",".join([b"a"] * 200) + b"]\n"
+
+    selection = _select(root, {changed}, base=lambda path: big_base)
+    small = _select(root, {changed}, base=lambda path: b"pending: [a]\n")
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert selection.reasons[TARIFF][0].startswith(
+        "composer could not load the base version of changed file"
+    )
+    assert small.paths == ()
 
 
 def test_composer_index_work_bounds_the_composers_quadratic_cost():

@@ -301,13 +301,19 @@ def composer_reads(path: str) -> bool:
     )
 
 
-def composer_loads(raw: bytes) -> bool:
-    """Tell whether the composer's corpus load accepts these file bytes."""
+def composer_loads(raw: bytes, *, event_budget: int | None = None) -> bool:
+    """Tell whether the composer's corpus load accepts these file bytes.
 
-    return _composer_payload(raw)[0] is not None
+    With ``event_budget``, a file of more YAML events than that is a refusal,
+    decided before the file is constructed.
+    """
+
+    return _composer_payload(raw, event_budget=event_budget)[0] is not None
 
 
-def _composer_payload(raw: bytes) -> tuple[dict | None, int]:
+def _composer_payload(
+    raw: bytes, *, event_budget: int | None = None
+) -> tuple[dict | None, int]:
     """Return the payload when the composer's corpus load accepts the bytes.
 
     The composer loads every ``*.yaml`` and ``*.yml`` file of the checkout
@@ -327,6 +333,10 @@ def _composer_payload(raw: bytes) -> tuple[dict | None, int]:
     alias: an alias repeats a value without its bytes, so neither the size
     nor the composer's work is bounded by the file.
 
+    With ``event_budget``, the parse stops after one event more than the
+    budget, before ``safe_load`` constructs anything: the file is then a
+    refusal, and the time and memory spent on it stay bounded by the budget.
+
     Also returns the number of YAML events read (0 when none was read).
     """
 
@@ -339,6 +349,8 @@ def _composer_payload(raw: bytes) -> tuple[dict | None, int]:
         # PyYAML produces the event stream without recursion.
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
             events += 1
+            if event_budget is not None and events > event_budget:
+                return None, events
             if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
                 return None, events
             if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
@@ -1779,11 +1791,18 @@ def select_validation_waiver_scope(
                 # The composer loads this file itself, whatever its class.
                 head_bytes = (root / changed).read_bytes()
                 composer_bytes += len(head_bytes)
-                head_payload, head_events = (
-                    _composer_payload(head_bytes)
-                    if len(head_bytes) <= COMPOSER_FILE_BYTES_LIMIT
-                    else (None, 0)
-                )
+                head_payload, head_events = None, 0
+                if (
+                    composer_bytes <= COMPOSER_FILE_BYTES_LIMIT
+                    and composer_events <= COMPOSER_EVENT_LIMIT
+                ):
+                    # Parse only within the bounds that are left: a file over
+                    # them selects every composition whatever it holds, so it
+                    # is not parsed, or its parse stops at the event budget.
+                    head_payload, head_events = _composer_payload(
+                        head_bytes,
+                        event_budget=COMPOSER_EVENT_LIMIT - composer_events,
+                    )
                 composer_events += head_events
                 if head_payload is not None:
                     composer_work += composer_index_work(head_payload)
@@ -1794,10 +1813,6 @@ def select_validation_waiver_scope(
                         "composer loads a changed file over "
                         f"{COMPOSER_FILE_BYTES_LIMIT} bytes"
                     )
-                elif head_payload is None:
-                    composer_load_changes[changed] = (
-                        "composer cannot load changed file as a corpus file"
-                    )
                 elif composer_bytes > COMPOSER_FILE_BYTES_LIMIT:
                     composer_load_changes[changed] = (
                         "composer loads changed files of over "
@@ -1807,6 +1822,10 @@ def select_validation_waiver_scope(
                     composer_load_changes[changed] = (
                         "composer parses changed files of over "
                         f"{COMPOSER_EVENT_LIMIT} YAML events in all"
+                    )
+                elif head_payload is None:
+                    composer_load_changes[changed] = (
+                        "composer cannot load changed file as a corpus file"
                     )
                 elif composer_work > COMPOSER_INDEX_WORK_LIMIT:
                     composer_load_changes[changed] = (
@@ -1826,7 +1845,9 @@ def select_validation_waiver_scope(
                             "composer loaded a base version over "
                             f"{COMPOSER_FILE_BYTES_LIMIT} bytes of changed file"
                         )
-                    elif earlier is not None and not composer_loads(earlier):
+                    elif earlier is not None and not composer_loads(
+                        earlier, event_budget=COMPOSER_EVENT_LIMIT
+                    ):
                         composer_load_changes[changed] = (
                             "composer could not load the base version of changed file"
                         )
