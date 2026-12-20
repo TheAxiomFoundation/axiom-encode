@@ -9,12 +9,16 @@ a formula branch that no case can execute, so a candidate that encodes the
 table as parameter values was refused.
 
 The caption is released for this check only by a positive structure: the
-caption line sits directly over complete size-indexed income tables, the branch
-states no other computation, every table row is a candidate parameter version
-with exactly the row's amounts, and no candidate formula operates on the rate.
-The known-bad twins stay refused: the same rate in an operative sentence with
-no table, a caption whose table the candidate does not encode, and a candidate
-that computes the limit from the rate.
+caption line sits directly over complete dated size-indexed income tables, the
+branch states no other computation, one derived rule is exactly the table
+lookup `if S <= N: T[S] else: T[N] + (S - N) * E`, T and E are exactly the
+published rows with their start dates, the asserted cases equal the amounts
+computed from the source rows for a tabulated size and a size above N, and a
+rate parameter appears only as the caption's single stated rate. The
+known-bad twins stay refused: the same rate in an operative sentence, a table
+the candidate encodes wrongly or with the wrong start date, any other formula
+shape (a rate, an unread additional amount, a shifted size), a second table
+that is not read, a missing witness, and a rate the caption does not state.
 
 The source lines, amounts and candidates below are synthetic and test-made.
 They are not policy text and not encoder outputs.
@@ -23,6 +27,7 @@ They are not policy text and not encoder outputs.
 from __future__ import annotations
 
 import functools
+from datetime import date
 from decimal import Decimal
 
 from axiom_encode.harness import source_completeness as sc
@@ -56,8 +61,14 @@ def _source(caption: str = CAPTION, table: str | None = None) -> str:
     return f"Previous Years\n\n{caption}\n\nEffective 10/01/2025\n\n{table}"
 
 
-def _decimal_rows(amounts=AMOUNTS, extra=EXTRA):
-    return ((tuple(Decimal(amount) for amount in amounts), Decimal(extra)),)
+def _row(amounts, extra, start):
+    return sc._IncomeTableRow(
+        tuple(Decimal(amount) for amount in amounts), Decimal(extra), start
+    )
+
+
+def _decimal_rows(amounts=AMOUNTS, extra=EXTRA, start=date(2025, 10, 1)):
+    return (_row(amounts, extra, start),)
 
 
 # --- The source structure -----------------------------------------------------
@@ -85,8 +96,8 @@ def test_rate_heading_over_a_pipe_table_is_recognized():
     (table,) = sc._captioned_poverty_income_tables(source)
     assert table.rates == (Decimal(100), Decimal(120))
     assert table.rows == (
-        ((Decimal(1010), Decimal(1320), Decimal(1630)), Decimal(310)),
-        ((Decimal(1040), Decimal(1360), Decimal(1680)), Decimal(320)),
+        _row((1010, 1320, 1630), 310, date(2025, 1, 1)),
+        _row((1040, 1360, 1680), 320, date(2026, 1, 1)),
     )
 
 
@@ -112,6 +123,23 @@ def test_operative_or_detached_rates_are_not_captions():
     )
     assert sc._captioned_poverty_income_tables(detached) == ()
     assert sc._captioned_poverty_income_tables(CAPTION) == ()
+    # A heading that does not end in an income noun, and a lead-in that does
+    # not cap the following amounts.
+    operative_heading = (
+        "Ineligible If Gross Income Exceeds (130% of the Federal Poverty Level)"
+    )
+    assert sc._captioned_poverty_income_tables(_source(caption=operative_heading)) == ()
+    lead_in = (
+        "The maximum monthly income (130% of the current FPL) of synthetic "
+        "units is computed from the following amounts:"
+    )
+    assert sc._captioned_poverty_income_tables(_source(caption=lead_in)) == ()
+
+
+def test_a_table_without_its_own_effective_date_has_no_start():
+    source = f"{CAPTION}\n\n{_flat_table()}"
+    (table,) = sc._captioned_poverty_income_tables(source)
+    assert table.rows == _decimal_rows(start=None)
 
 
 def test_incomplete_tables_are_not_recognized():
@@ -160,6 +188,7 @@ def _parameter(
 def _module(
     *,
     amounts=AMOUNTS,
+    extra=EXTRA,
     limit_formula: str | None = None,
     extra_rules: str = "",
 ) -> str:
@@ -211,7 +240,7 @@ rules:
         + _parameter(
             "additional_participant_amount",
             "Money\n    unit: USD",
-            f"        formula: |-\n          {EXTRA}",
+            f"        formula: |-\n          {extra}",
             f"Each Additional Participant, add ${EXTRA}",
         )
         + _parameter(
@@ -294,6 +323,14 @@ def test_caption_over_a_table_the_candidate_encodes_is_released():
     assert UNWITNESSED not in _checks(
         _module(extra_rules=UNREAD_RATE), _cases(), _source()
     )
+    # The same lookup with the additional amount written first.
+    swapped = (
+        "if unit_size <= 4: income_standard_table[unit_size] else: "
+        "income_standard_table[4] + additional_participant_amount * (unit_size - 4)"
+    )
+    assert UNWITNESSED not in _checks(
+        _module(limit_formula=swapped), _cases(), _source()
+    )
 
 
 def test_operative_rate_without_a_table_stays_refused():
@@ -305,31 +342,122 @@ def test_operative_rate_without_a_table_stays_refused():
 
 
 def test_caption_whose_table_the_candidate_does_not_encode_stays_refused():
-    # One size amount differs from the published row.
+    # One size amount differs from the published row. The witnessed sizes 1
+    # and 5 are right, so only the binding of the table refuses it.
     wrong = (1100, 1500, 1950, 2300)
-    assert UNWITNESSED in _checks(_module(amounts=wrong), _cases(wrong), _source())
+    witnessed = [_cases()[0], _cases()[-1]]
+    assert UNWITNESSED in _checks(_module(amounts=wrong), witnessed, _source())
 
 
-def test_candidate_that_computes_the_limit_from_the_rate_stays_refused():
-    # Each candidate reads the encoded table and also operates on a rate, so
-    # only the rate condition refuses it.
-    above_table = (
-        "if unit_size <= largest_tabulated_unit_size: "
-        "income_standard_table[unit_size] else: "
+def test_table_version_with_another_start_date_stays_refused():
+    # Only the table's version moves; the additional amount keeps its date.
+    moved = _module().replace(
+        "effective_from: '2025-10-01'", "effective_from: '2023-10-01'", 1
     )
-    # A wrong rate written into the formula.
-    literal = _module(limit_formula=above_table + "poverty_guideline * 1.35")
-    assert UNWITNESSED in _checks(literal, _cases()[:-1], _source())
-    # The caption rate itself as an integer percent.
-    percent = _module(limit_formula=above_table + "poverty_guideline * 130 / 100")
-    assert UNWITNESSED in _checks(percent, _cases()[:-1], _source())
-    # A wrong rate through a Rate parameter that the formula reads.
+    assert UNWITNESSED in _checks(moved, _cases(), _source())
+    # A table with no date of its own cannot be bound to a version.
+    undated = f"{CAPTION}\n\n{_flat_table()}"
+    assert UNWITNESSED in _checks(_module(), _cases(), undated)
+
+
+ABOVE_TABLE = "if unit_size <= largest_tabulated_unit_size: income_standard_table[unit_size] else: "
+
+
+def test_candidate_that_computes_the_limit_from_a_rate_stays_refused():
     rate = _parameter("poverty_rate", "Rate", "        formula: |-\n          1.35")
-    via_parameter = _module(
-        limit_formula=above_table + "poverty_guideline * poverty_rate",
-        extra_rules=rate,
+    for formula, extra_rules in (
+        ("poverty_guideline * 1.35", ""),
+        ("poverty_guideline * 165 / 100", ""),
+        ("poverty_guideline * 13 / 10", ""),
+        ("poverty_guideline * poverty_rate", rate),
+        # A rate read from an input.
+        ("poverty_guideline * unit_size", ""),
+    ):
+        module = _module(limit_formula=ABOVE_TABLE + formula, extra_rules=extra_rules)
+        assert UNWITNESSED in _checks(module, _cases(), _source()), formula
+
+
+def test_any_other_lookup_shape_stays_refused():
+    for formula in (
+        # The additional amount is never read.
+        ABOVE_TABLE + "income_standard_table[largest_tabulated_unit_size]",
+        # Off by one member above the table.
+        ABOVE_TABLE + "income_standard_table[largest_tabulated_unit_size] + "
+        "(unit_size - largest_tabulated_unit_size + 1) * additional_participant_amount",
+        # A shifted size lookup.
+        "if unit_size <= largest_tabulated_unit_size: "
+        "income_standard_table[unit_size + 1] else: "
+        "income_standard_table[largest_tabulated_unit_size] + "
+        "(unit_size - largest_tabulated_unit_size) * additional_participant_amount",
+        # A wrong largest size.
+        "if unit_size <= 3: income_standard_table[unit_size] else: "
+        "income_standard_table[3] + (unit_size - 3) * additional_participant_amount",
+    ):
+        assert UNWITNESSED in _checks(
+            _module(limit_formula=formula), _cases(), _source()
+        ), formula
+
+
+def test_unread_amounts_do_not_bind_the_table():
+    # The read additional amount is wrong; an unread parameter holds the
+    # published amount.
+    spare = _parameter(
+        "spare_amount", "Money", f"        formula: |-\n          {EXTRA}"
     )
-    assert UNWITNESSED in _checks(via_parameter, _cases()[:-1], _source())
+    assert UNWITNESSED in _checks(
+        _module(extra=450, extra_rules=spare), _cases(), _source()
+    )
+    # A second captioned table is encoded but never read.
+    second_amounts = (1400, 1900, 2400, 2900)
+    source = (
+        _source()
+        + "\n\nSynthetic Elderly Income Standard (165% of the Federal Poverty Level)"
+        "\n\nEffective 10/01/2025\n\n" + _flat_table(second_amounts, 500)
+    )
+    values = "\n".join(f"          {s}: {a}" for s, a in enumerate(second_amounts, 1))
+    unread = _parameter(
+        "elderly_income_standard_table",
+        "Money\n    unit: USD\n    indexed_by: unit_size",
+        f"        values:\n{values}",
+    ) + _parameter(
+        "elderly_additional_amount", "Money", "        formula: |-\n          500"
+    )
+    assert UNWITNESSED in _checks(_module(extra_rules=unread), _cases(), source)
+
+
+def test_another_rule_that_reads_the_limit_stays_refused():
+    eligible = """  - name: income_eligible
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: synthetic income standard
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          poverty_guideline >= maximum_monthly_income
+"""
+    assert UNWITNESSED in _checks(_module(extra_rules=eligible), _cases(), _source())
+
+
+def test_lookup_without_both_witnesses_stays_refused():
+    # No case above the largest tabulated size.
+    assert UNWITNESSED in _checks(_module(), _cases()[:-1], _source())
+    # No tabulated size.
+    assert UNWITNESSED in _checks(_module(), _cases()[-1:], _source())
+
+
+def test_rate_parameter_the_caption_does_not_state_stays_refused():
+    # A wrong single rate, unread.
+    wrong = UNREAD_RATE.replace("1.30", "1.35")
+    assert UNWITNESSED in _checks(_module(extra_rules=wrong), _cases(), _source())
+    # A caption with two rates and an unread rate parameter for one of them.
+    two_rates = _source(
+        caption="Synthetic Monthly Income Standard "
+        "(130% or 165% of the Federal Poverty Level)"
+    )
+    assert UNWITNESSED not in _checks(_module(), _cases(), two_rates)
+    assert UNWITNESSED in _checks(_module(extra_rules=UNREAD_RATE), _cases(), two_rates)
 
 
 def test_other_computation_beside_the_caption_stays_refused():
