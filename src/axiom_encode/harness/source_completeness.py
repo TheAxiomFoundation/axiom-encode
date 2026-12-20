@@ -70,6 +70,7 @@ from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
+    PLAIN_RULE_FIELDS,
     imported_judgment_scope,
     resolve_imported_judgment,
     scoped_imported_judgment_providers,
@@ -34548,9 +34549,12 @@ def _with_resolved_imported_judgments(
     Each imported Judgment that the leaf reads and the environment lacks is
     evaluated from its provider and this case's own inputs and relation rows
     (`harness/imported_judgment_resolution.py`). The values are used only
-    when every such name resolves and the leaf, evaluated with them, gives
-    the value that the case asserts for this rule. Otherwise the environment
-    is returned unchanged, and the temporal witness stays as strict as before.
+    when every such name resolves, the leaf evaluated with them gives the
+    value that the case asserts for this rule, and the assertion pins each
+    value: with that one value negated, the leaf gives another value. So the
+    engine-checked assertion fixes the Judgment, and the provider evaluation
+    is a cross-check of it. Otherwise the environment is returned unchanged,
+    and the temporal witness stays as strict as before.
     """
 
     providers = scoped_imported_judgment_providers()
@@ -34559,10 +34563,16 @@ def _with_resolved_imported_judgments(
     expression = _parse_formula_expression(leaf)
     if expression is None:
         return evaluation_environment
+    function_names = {
+        id(node.func) for node in ast.walk(expression) if isinstance(node, ast.Call)
+    }
     missing = {
         node.id
         for node in ast.walk(expression)
-        if isinstance(node, ast.Name) and node.id not in evaluation_environment
+        if isinstance(node, ast.Name)
+        and id(node) not in function_names
+        and node.id not in {"true", "false"}
+        and node.id not in evaluation_environment
     }
     if not missing or not missing <= providers.keys():
         return evaluation_environment
@@ -34581,6 +34591,15 @@ def _with_resolved_imported_judgments(
         or not _asserted_formula_runtime_values_equal(rule, leaf_value, asserted)
     ):
         return evaluation_environment
+    for name in missing:
+        flipped_value = _evaluate_condition_expression(
+            expression, {**resolved, name: not resolved[name]}
+        )
+        if (
+            flipped_value is _UNRESOLVED_CONDITION_VALUE
+            or _asserted_formula_runtime_values_equal(rule, flipped_value, asserted)
+        ):
+            return evaluation_environment
     return resolved
 
 
@@ -40869,18 +40888,24 @@ def _derived_percent_of_base_executions(
     comparison, so the limit's body is written in place of its name and the
     inline evidence runs unchanged on the result. All of these must hold:
 
-    * ``limit`` is a name the leaf compares, a local ``derived`` rule other
-      than the controller, on the controller's entity and period;
+    * ``limit`` is a name the leaf compares, a local ``derived`` ``Money``
+      rule other than the controller, on the controller's entity and period,
+      with only plain declaration fields (no ``rounding``, ``default`` or
+      other field that changes its value);
     * every version of ``limit`` has the same formula, and that formula is
-      exactly one multiplication of two operands (no call, condition, sum or
-      further factor); the operands are checked by the inline evidence (one is
-      a case input that is the source's percentage base, the other evaluates
-      to the source rate and reads no input);
-    * the body evaluates for this case, and when the case's dependency
-      environment holds a value for ``limit`` (an asserted value), it is equal.
+      exactly ``A * B`` where each of ``A`` and ``B`` is a name or a numeric
+      literal; the operands are checked by the inline evidence (one is a case
+      input that is the source's percentage base, the other evaluates to the
+      source rate and reads no input);
+    * the body evaluates for this case, and the case's dependency environment
+      holds the same value for ``limit`` (the cases assert it; without that
+      value the controller does not execute, so nothing is witnessed).
 
     Only one level is followed: a limit whose body names another rule stays
     unbound. Anything else yields nothing, and the boundary stays missing.
+    The rewritten leaf is not an authored comparison, so the held-Judgment
+    comparison replay (``comparison_replay``) cannot map it back; a module
+    whose boundary needs that replay stays as strict as on main.
     """
 
     expression = _parse_formula_expression(execution.leaf)
@@ -40900,6 +40925,8 @@ def _derived_percent_of_base_executions(
             name == controller_name
             or not isinstance(limit_rule, dict)
             or str(limit_rule.get("kind") or "").strip().lower() != "derived"
+            or limit_rule.get("dtype") != "Money"
+            or not set(limit_rule) <= PLAIN_RULE_FIELDS
             or any(
                 limit_rule.get(field) != controller_rule.get(field)
                 for field in ("entity", "period")
@@ -40921,11 +40948,13 @@ def _derived_percent_of_base_executions(
         if (
             not isinstance(body, ast.BinOp)
             or not isinstance(body.op, ast.Mult)
-            or isinstance(body.left, ast.BinOp)
-            or isinstance(body.right, ast.BinOp)
-            or any(
-                isinstance(node, (ast.Call, ast.IfExp, ast.BoolOp, ast.Compare))
-                for node in ast.walk(body)
+            or not all(
+                isinstance(operand, ast.Name)
+                or (
+                    isinstance(operand, ast.Constant)
+                    and type(operand.value) in (int, float)
+                )
+                for operand in (body.left, body.right)
             )
             or name
             in {node.id for node in ast.walk(body) if isinstance(node, ast.Name)}
@@ -40939,10 +40968,9 @@ def _derived_percent_of_base_executions(
         )
         if body_value is None:
             continue
-        if name in dependency_environment:
-            held_value = _rulespec_runtime_decimal(dependency_environment[name])
-            if held_value is None or held_value != body_value:
-                continue
+        held_value = _rulespec_runtime_decimal(dependency_environment.get(name))
+        if held_value is None or held_value != body_value:
+            continue
 
         class _WriteLimitInPlace(ast.NodeTransformer):
             def visit_Name(self, node: ast.Name) -> ast.AST:

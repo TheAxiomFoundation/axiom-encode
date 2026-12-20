@@ -615,3 +615,153 @@ def test_resolution_reads_a_member_rule_from_the_row_only():
     root_only = _rate_case("c", "2026-03", 1500, False, True, rows=[_row(True)])
     root_only["input"][f"{PROVIDER_MODULE}#input.member_is_excluded"] = False
     assert _resolve(provider, root_only) is None
+
+
+_ROOT_PROVIDER = _provider("household_income * 1.1 <= 110")
+
+
+def _root_case(name, period, income, household_income, holds):
+    case = _rate_case(name, period, income, False, holds, rows=False)
+    case["input"][f"{PROVIDER_MODULE}#input.household_income"] = household_income
+    return case
+
+
+def test_assertion_that_does_not_pin_the_judgment_stays_refused():
+    # `A or J` with A true at the case point: the asserted value holds for
+    # either value of J, so the case cannot show that the rate matters.
+    consumer = _consumer(
+        _ROOT_PROVIDER,
+        "gross_income <= gross_income_limit_rate * poverty_guideline\n"
+        f"          or {EXPORT}",
+    )
+    cases = [_root_case("inside_either_way", "2026-03", 1400, 100, True)]
+    assert BRANCH in _rate_checks(consumer, cases, (_binding(_ROOT_PROVIDER),))
+
+
+def test_provider_is_evaluated_with_decimal_arithmetic():
+    case = _root_case("c", "2026-03", 1500, 100, True)
+    assert _resolve(_ROOT_PROVIDER, case) is True
+
+
+def test_provider_export_version_follows_the_case_period():
+    provider = _ROOT_PROVIDER.replace(
+        "  - effective_from: '0001-01-01'\n    formula: household_income * 1.1 <= 110\n",
+        "  - effective_from: '0001-01-01'\n    formula: household_income <= 50\n"
+        "  - effective_from: '2026-03-01'\n    formula: household_income <= 150\n",
+    )
+    assert provider != _ROOT_PROVIDER
+    assert _resolve(provider, _root_case("new", "2026-03", 1, 100, True)) is True
+    assert _resolve(provider, _root_case("old", "2026-02", 1, 100, True)) is False
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        _ROOT_PROVIDER.replace(
+            "  period: Month\n", "  period: Month\n  rounding: floor\n"
+        ),
+        _ROOT_PROVIDER.replace(
+            "  period: Month\n", "  period: Month\n  default: true\n"
+        ),
+        _provider("household_income <= income_cap").replace(
+            "- name: basic_test_met",
+            """- name: income_cap
+  kind: parameter
+  dtype: Money
+  versions:
+  - effective_from: '0001-01-01'
+    formula: 150
+- name: basic_test_met""",
+        ),
+        _provider("household_income <= 150").replace(
+            "module:\n  summary: synthetic\n", "module:\n  kind: composition\n"
+        ),
+    ],
+    ids=["rounding", "default", "reads_a_parameter", "module_kind"],
+)
+def test_provider_shapes_outside_the_rule_stay_unresolved(provider):
+    assert _resolve(provider, _root_case("c", "2026-03", 1, 100, True)) in (
+        None,
+        "unbound",
+    )
+
+
+def test_case_keys_are_read_only_under_the_canonical_target():
+    payload = yaml.safe_load(_consumer())
+    unprefixed = IMPORT_URI.split(":", 1)[1]
+    bound = imported_judgment_providers(
+        payload,
+        (_binding(import_uri=unprefixed, consumer_imports=(unprefixed,)),),
+    )
+    assert bound[EXPORT].module_keys == frozenset({PROVIDER_MODULE})
+    as_written_only = imported_judgment_providers(
+        payload, (_binding(canonical_target=unprefixed),)
+    )
+    assert EXPORT not in as_written_only
+
+
+def test_outside_the_analysis_scope_nothing_is_resolved():
+    environment = {"gross_income": 1500, "poverty_guideline": 1000}
+    rule = {"name": "expanded_test_met", "dtype": "Judgment"}
+    assert (
+        sc._with_resolved_imported_judgments(
+            f"gross_income <= 1.5 * poverty_guideline and not {EXPORT}",
+            rule,
+            case=RATE_CASES[0],
+            evaluation_environment=environment,
+        )
+        is environment
+    )
+
+
+def _limit_variant(old: str, new: str) -> str:
+    content = _limit_module()
+    assert content.count(old) == 1, old
+    return content.replace(old, new)
+
+
+_LIMIT_HEAD = "  - name: income_limit\n    kind: derived\n    entity: Household\n"
+
+
+@pytest.mark.parametrize(
+    ("label", "content"),
+    [
+        (
+            "limit_on_another_entity",
+            _limit_variant(_LIMIT_HEAD, _LIMIT_HEAD.replace("Household", "Person")),
+        ),
+        (
+            "limit_is_a_parameter",
+            _limit_variant(_LIMIT_HEAD, _LIMIT_HEAD.replace("derived", "parameter")),
+        ),
+        (
+            "limit_not_money",
+            _limit_variant(
+                _LIMIT_HEAD + "    dtype: Money\n",
+                _LIMIT_HEAD + "    dtype: Integer\n",
+            ),
+        ),
+        (
+            "limit_with_rounding",
+            _limit_variant(
+                _LIMIT_HEAD + "    dtype: Money\n",
+                _LIMIT_HEAD + "    dtype: Money\n    rounding: floor\n",
+            ),
+        ),
+        (
+            "limit_versions_differ",
+            _limit_variant(
+                f"        formula: |-\n          {DERIVED_BODY}\n",
+                f"        formula: |-\n          {DERIVED_BODY}\n"
+                "      - effective_from: '2027-01-01'\n"
+                "        formula: |-\n          poverty_guideline * 2\n",
+            ),
+        ),
+        (
+            "limit_operand_is_negated",
+            _limit_module(limit_body="poverty_guideline * -income_limit_rate"),
+        ),
+    ],
+)
+def test_derived_limit_shapes_outside_the_rule_stay_refused(label, content):
+    assert BOUNDARY in _limit_checks(content, _limit_cases()), label

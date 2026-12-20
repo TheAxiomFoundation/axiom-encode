@@ -13,22 +13,27 @@ these must hold, or the name stays unresolved and the gate stays strict:
   (target, output and ``sha256`` digest), the resolver returned exactly those
   bytes (the same resolver that compile uses), and the consumer imports the
   export once.
-* The provider is a plain ``rulespec/v1`` module with no imports of its own,
-  and the export is a ``derived`` ``Judgment``.
-* Every formula on the export's path is one expression (no ``if``/``match``
-  statement) for the case period. Its names are provider rules or provider
-  inputs. The only calls are ``count_where(R, P)`` and ``len(R)``, where ``R``
-  is a ``data_relation`` rule of the provider and ``P`` is a provider input or
-  provider rule. Other calls are evaluated by the existing condition
-  evaluator, or stay unresolved.
-* Every value comes from the case itself, under the provider's own module
-  key: ``<provider>#input.<name>`` for the root, and the rows of
+* The provider is a plain ``rulespec/v1`` module: no ``module.kind``, no
+  imports of its own. The export is a ``derived`` ``Judgment``.
+* Every rule on the export's path is a ``derived`` rule with only the fields
+  in ``PLAIN_RULE_FIELDS`` (no ``rounding``, ``default``, ``indexed_by`` or other
+  field the local evaluator does not model) and the export's ``period``. Its
+  formula for the case period is one expression (no ``if``/``match``
+  statement), evaluated by the decimal-faithful RuleSpec evaluator. Its names
+  are provider rules or provider inputs; a provider parameter stays
+  unresolved. ``count_where(R, P)`` and ``len(R)`` are read when ``R`` is a
+  ``data_relation`` rule of the provider and ``P`` is a provider input or
+  provider rule; other calls go to the evaluator as they are.
+* Every value comes from the case itself, under the provider's canonical
+  module key: ``<provider>#input.<name>`` for the root, and the rows of
   ``<provider>#relation.<R>`` for each member. A name missing from the case is
-  unresolved (no defaults). A member is evaluated only from its own row.
+  unresolved (no defaults). A member is evaluated only from its own row. A
+  truth value is a YAML Boolean or ``holds``/``not_holds``.
 
-The caller must also check that the consumer formula, with the resolved
-value, gives the value the case asserts for the consumer rule. This module
-never evaluates a provider for any other check.
+The caller must also check, for each case, that the assertion of the consumer
+rule pins the value: the consumer leaf with the resolved value gives the
+asserted value, and with the opposite value it does not. This module never
+evaluates a provider for any other check.
 """
 
 from __future__ import annotations
@@ -49,6 +54,23 @@ from .imported_export_evidence import ResolvedImportedExport
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MAX_DEPTH = 16
 _MAX_ROWS = 64
+PLAIN_RULE_FIELDS = frozenset(
+    {
+        "name",
+        "kind",
+        "entity",
+        "dtype",
+        "period",
+        "unit",
+        "source",
+        "metadata",
+        "versions",
+        "description",
+        "label",
+        "note",
+    }
+)
+_VERSION_FIELDS = frozenset({"effective_from", "effective_to", "formula"})
 
 
 class _Unresolved(Exception):
@@ -119,7 +141,7 @@ def _provider_for_binding(
     ):
         return None
     module = provider.get("module", {})
-    if not isinstance(module, dict) or module.get("kind") == "composition":
+    if not isinstance(module, dict) or "kind" in module:
         return None
     declared = provider.get("rules")
     if not isinstance(declared, list):
@@ -146,13 +168,12 @@ def _provider_for_binding(
         or export.get("dtype") != "Judgment"
     ):
         return None
-    module_keys = frozenset(
-        target.rpartition("#")[0]
-        for target in (binding.import_uri, binding.canonical_target)
-        if target and target.rpartition("#")[0]
-    )
-    if not module_keys:
+    # Case keys are read only under the canonical target the resolver
+    # computed (`prefix:path`), never under an import string as written.
+    canonical_module = (binding.canonical_target or "").rpartition("#")[0]
+    if ":" not in canonical_module:
         return None
+    module_keys = frozenset({canonical_module})
     return ImportedJudgmentProvider(
         export_name=name,
         module_keys=module_keys,
@@ -208,14 +229,22 @@ def scoped_imported_judgment_providers() -> Mapping[str, ImportedJudgmentProvide
     return _PROVIDERS.get()
 
 
+def _truth(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if value == "holds":
+        return True
+    if value == "not_holds":
+        return False
+    return None
+
+
 def _case_values(
     provider: ImportedJudgmentProvider, case: Mapping[str, Any]
 ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
-    from .source_completeness import _boolean_value
-
     def normalized(value: Any) -> Any:
-        boolean = _boolean_value(value)
-        return boolean if boolean is not None else value
+        truth = _truth(value)
+        return truth if truth is not None else value
 
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -276,8 +305,7 @@ def resolve_imported_judgment(
 
     from .source_completeness import (
         _UNRESOLVED_CONDITION_VALUE,
-        _boolean_value,
-        _evaluate_condition_expression,
+        _evaluate_rulespec_formula,
         _parse_formula_expression,
         _rule_formula_text_for_case,
     )
@@ -286,6 +314,9 @@ def resolve_imported_judgment(
         root, relations = _case_values(provider, case)
     except _Unresolved:
         return None
+    export_period = provider.rules[provider.export_name].get("period")
+    reserved = set(provider.rules) | provider.relations | set(root)
+    reserved.update(name for rows in relations.values() for row in rows for name in row)
 
     def evaluate(
         name: str,
@@ -299,17 +330,31 @@ def resolve_imported_judgment(
             if name in provider.relations or name not in values:
                 raise _Unresolved
             return values[name]
-        if depth > _MAX_DEPTH or name in visiting or rule.get("kind") != "derived":
+        versions = rule.get("versions")
+        if (
+            depth > _MAX_DEPTH
+            or name in visiting
+            or rule.get("kind") != "derived"
+            or not set(rule) <= PLAIN_RULE_FIELDS
+            or rule.get("period") != export_period
+            or not isinstance(versions, list)
+            or not all(
+                isinstance(version, dict) and set(version) <= _VERSION_FIELDS
+                for version in versions
+            )
+        ):
             raise _Unresolved
         text = _rule_formula_text_for_case(dict(rule), dict(case))
         expression = _parse_formula_expression(text) if text is not None else None
         if expression is None:
             raise _Unresolved
-        calls: dict[int, Any] = {}
-        call_arguments: set[int] = set()
+        environment: dict[str, Any] = {}
+        calls: dict[int, str] = {}
+        skipped: set[int] = set()
         for node in ast.walk(expression):
             if not isinstance(node, ast.Call):
                 continue
+            skipped.add(id(node.func))
             function = node.func.id if isinstance(node.func, ast.Name) else None
             if function not in {"count_where", "len"}:
                 continue
@@ -325,14 +370,13 @@ def resolve_imported_judgment(
                 raise _Unresolved
             members = rows[arguments[0].id]
             if function == "len":
-                calls[id(node)] = len(members)
+                result = len(members)
             else:
-                predicate = arguments[1].id
-                count = 0
+                result = 0
                 for member in members:
-                    held = _boolean_value(
+                    held = _truth(
                         evaluate(
-                            predicate,
+                            arguments[1].id,
                             member,
                             None,
                             depth + 1,
@@ -341,15 +385,17 @@ def resolve_imported_judgment(
                     )
                     if held is None:
                         raise _Unresolved
-                    count += int(held)
-                calls[id(node)] = count
-            call_arguments.update(id(argument) for argument in arguments)
-            call_arguments.add(id(node.func))
-        environment: dict[str, Any] = {}
+                    result += int(held)
+            placeholder = f"resolved_call_{len(calls)}"
+            while placeholder in reserved:
+                placeholder += "_"
+            calls[id(node)] = placeholder
+            environment[placeholder] = result
+            skipped.update(id(argument) for argument in arguments)
         for node in ast.walk(expression):
             if (
                 isinstance(node, ast.Name)
-                and id(node) not in call_arguments
+                and id(node) not in skipped
                 and node.id not in {"true", "false"}
                 and node.id not in environment
             ):
@@ -360,12 +406,13 @@ def resolve_imported_judgment(
         class _ResolvedCalls(ast.NodeTransformer):
             def visit_Call(self, node: ast.Call) -> ast.AST:
                 if id(node) in calls:
-                    return ast.copy_location(ast.Constant(calls[id(node)]), node)
+                    return ast.copy_location(ast.Name(calls[id(node)]), node)
                 return self.generic_visit(node)
 
-        value = _evaluate_condition_expression(
-            _ResolvedCalls().visit(expression), environment
+        resolved_text = (
+            ast.unparse(_ResolvedCalls().visit(expression)) if calls else text
         )
+        value = _evaluate_rulespec_formula(resolved_text, environment=environment)
         if value is _UNRESOLVED_CONDITION_VALUE:
             raise _Unresolved
         return value
@@ -374,4 +421,4 @@ def resolve_imported_judgment(
         value = evaluate(provider.export_name, root, relations, 0, frozenset())
     except (_Unresolved, RecursionError):
         return None
-    return _boolean_value(value)
+    return _truth(value)
