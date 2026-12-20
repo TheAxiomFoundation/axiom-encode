@@ -4211,7 +4211,8 @@ def main():
             "Reviewed operator note (JSON, schema axiom-encode/operator-note/v1): "
             "one verified finding on an earlier candidate of this citation, "
             "shown to the model as a separate block that the source text "
-            "overrides; refused with --repair-candidate-root"
+            "overrides. Its citation must equal the encode citation argument "
+            "exactly; refused with a repair candidate or replacement target"
         ),
     )
     encode_parser.add_argument(
@@ -42566,7 +42567,8 @@ def _load_encode_operator_note(args: Any) -> OperatorNote | None:
     """Load the optional reviewed operator note; fail closed on any mismatch.
 
     The note is for a fresh attempt: it is refused with a repair candidate
-    (which shows the earlier candidate itself) and with producer guidance.
+    or a replacement target (both show an earlier module to the model) and
+    with producer guidance.
     """
 
     raw_path = getattr(args, "operator_note", None)
@@ -42582,12 +42584,16 @@ def _load_encode_operator_note(args: Any) -> OperatorNote | None:
             "repair_candidate_rulespec_sha256",
             "repair_candidate_tests_sha256",
             "repair_candidate_tests_only",
+            "preserve_repair_companion",
+            "replace_rulespec_path",
+            "replace_legacy_rulespec_path",
             "producer_review_guidance_ref",
         )
     ):
         raise ValueError(
             "encode --operator-note is for a fresh attempt and cannot be "
-            "combined with a repair candidate or producer guidance"
+            "combined with a repair candidate, a replacement target or "
+            "producer guidance"
         )
     return load_operator_note(
         raw_path, citation=str(getattr(args, "citation", "") or "")
@@ -46423,6 +46429,11 @@ def _run_encode_attempts_with_retries(
                 pre_encode_gate,
                 model=current_model,
                 live_run=live_run,
+                **(
+                    {"operator_note": operator_note}
+                    if operator_note is not None
+                    else {}
+                ),
             )
 
     while True:
@@ -46779,6 +46790,7 @@ def _record_pre_encode_gate_block(
     *,
     model: str,
     live_run: LiveRunTelemetry,
+    operator_note: OperatorNote | None = None,
 ) -> NoReturn:
     """Record a run the pre-encode gate stopped, then exit non-zero.
 
@@ -46803,6 +46815,8 @@ def _record_pre_encode_gate_block(
             "pre_encode_gate": gate.to_dict(),
         }
     )
+    if operator_note is not None:
+        outcome["operator_note"] = operator_note.run_record()
     mark_replacement_trial_outcome(args, outcome)
     db_path = getattr(args, "db", DEFAULT_DB)
     run = EncodingRun(

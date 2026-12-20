@@ -14962,6 +14962,22 @@ rules:
         )
         assert "operator_note=note-test-1" in capsys.readouterr().out
 
+    def test_encode_pre_encode_block_records_the_operator_note(self, tmp_path):
+        note_path, sentence = self._write_operator_note(tmp_path, "26 USC 1(j)(2)")
+        args = self._make_args(tmp_path, corpus_body=".", operator_note=note_path)
+
+        with (
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+
+        model_call.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "pre_encode_blocked"
+        assert run.outcome["operator_note"]["sentence"] == sentence
+
     def test_encode_without_operator_note_keeps_call_and_record_unchanged(
         self, tmp_path
     ):
@@ -14974,6 +14990,36 @@ rules:
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert "operator_note" not in run.outcome
 
+    def test_encode_operator_note_reaches_every_retry_and_no_validator(self, tmp_path):
+        note_path, sentence = self._write_operator_note(tmp_path, "26 USC 1(j)(2)")
+        args = self._make_args(
+            tmp_path,
+            model=None,
+            apply=True,
+            sync=False,
+            escalation_enabled=True,
+            operator_note=note_path,
+        )
+
+        exit_code, generated, _validated, mock_run, mock_validate, _apply = (
+            self._run_validator_escalation_case(args, [False, True])
+        )
+
+        assert exit_code == 0
+        assert len(generated) == 2
+        notes = [made.kwargs["operator_note"] for made in mock_run.call_args_list]
+        # One note object, read once, reaches the retry too.
+        assert notes[0] is notes[1]
+        assert notes[0].sentence == sentence
+        # The retry shows this run's rejected candidate, never as a repair seed.
+        assert mock_run.call_args_list[1].kwargs["accept_valid_retry_candidate"] is (
+            False
+        )
+        for validation in mock_validate.call_args_list:
+            assert sentence not in repr(validation.args) + repr(validation.kwargs)
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["operator_note"]["sentence"] == sentence
+
     @pytest.mark.parametrize(
         ("note_citation", "extra", "message"),
         [
@@ -14981,6 +15027,11 @@ rules:
             (
                 "26 USC 1(j)(2)",
                 {"repair_candidate_root": Path("/nonexistent")},
+                "fresh attempt",
+            ),
+            (
+                "26 USC 1(j)(2)",
+                {"replace_rulespec_path": Path("us/statutes/26/1/j/2.yaml")},
                 "fresh attempt",
             ),
         ],

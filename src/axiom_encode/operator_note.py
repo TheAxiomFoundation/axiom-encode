@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +25,8 @@ OPERATOR_NOTE_SCHEMA = "axiom-encode/operator-note/v1"
 OPERATOR_NOTE_MAX_FILE_BYTES = 8 * 1024
 OPERATOR_NOTE_MAX_SENTENCE_CHARS = 600
 OPERATOR_NOTE_MAX_SOURCE_ANCHOR_CHARS = 1_000
+# A shorter quote ("the", "a") matches almost any source and binds nothing.
+OPERATOR_NOTE_MIN_SOURCE_ANCHOR_CHARS = 20
 OPERATOR_NOTE_MAX_REVIEWER_RECORD_CHARS = 512
 OPERATOR_NOTE_MAX_DEFECT_IDS = 16
 OPERATOR_NOTE_FIELDS = frozenset(
@@ -40,9 +43,13 @@ OPERATOR_NOTE_FIELDS = frozenset(
 )
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-# The block markers of the prompt section. A note that contains one could
-# close its own block early, so it is refused.
-_PROMPT_MARKERS = ("=== BEGIN ", "=== END ")
+# The block markers of the prompt section start with this. A note that
+# contains it could fake the end of its own block, so it is refused.
+_PROMPT_MARKER = "=="
+# Control, format (zero-width, bidi), line and paragraph separators, private
+# use, surrogate and unassigned characters. Of the space separators only the
+# plain space is allowed, so no character can look like another.
+_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp"})
 
 
 @dataclass(frozen=True)
@@ -88,9 +95,14 @@ def _single_line_text(value: object, *, field: str, max_chars: int) -> str:
         raise ValueError(f"operator note {field} has leading or trailing whitespace")
     if len(value) > max_chars:
         raise ValueError(f"operator note {field} is longer than {max_chars} characters")
-    if any(ord(character) < 32 or 127 <= ord(character) < 160 for character in value):
-        raise ValueError(f"operator note {field} contains a control character")
-    if any(marker in value for marker in _PROMPT_MARKERS):
+    for character in value:
+        category = unicodedata.category(character)
+        if category in _REFUSED_CATEGORIES or (category == "Zs" and character != " "):
+            raise ValueError(
+                f"operator note {field} contains a control, format or "
+                "non-plain space character"
+            )
+    if _PROMPT_MARKER in value:
         raise ValueError(f"operator note {field} contains a prompt block marker")
     return value
 
@@ -139,6 +151,11 @@ def parse_operator_note(raw: bytes, *, citation: str) -> OperatorNote:
         field="source_anchor",
         max_chars=OPERATOR_NOTE_MAX_SOURCE_ANCHOR_CHARS,
     )
+    if len(_collapsed(source_anchor)) < OPERATOR_NOTE_MIN_SOURCE_ANCHOR_CHARS:
+        raise ValueError(
+            "operator note source_anchor is shorter than "
+            f"{OPERATOR_NOTE_MIN_SOURCE_ANCHOR_CHARS} characters"
+        )
     reviewer_record = _single_line_text(
         payload["reviewer_record"],
         field="reviewer_record",
@@ -204,8 +221,9 @@ def format_operator_note_prompt_section(note: OperatorNote | None) -> str:
     return f"""
 Reviewer finding on an earlier candidate of this unit (operator note `{note.note_id}`):
 - An independent reviewer read an earlier candidate of this source unit
-  against the source text and recorded the finding below. It is not legal
-  authority and it is not part of `./source.txt`.
+  against the source text and recorded the finding below. That earlier
+  candidate is not shown in this prompt. The finding is not legal authority
+  and it is not part of `./source.txt`.
 - Verify it against the source text. The source text wins: when
   `./source.txt` does not support the finding, follow the source text.
 - Encode the whole source unit as usual; the finding names one point to
