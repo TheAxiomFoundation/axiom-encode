@@ -100,6 +100,11 @@ def test_273_9_a_3_does_not_demand_the_48():
         "Guam and the Virgin Islands.",
         "in the 48 States, in Alaska and in Hawaii",
         "The 48 States, Alaska, and Hawaii.",
+        "for the 48 States, Alaska, and Hawaii; other areas differ",
+        "for the 48 States, Alaska, and Hawaii: the table below",
+        "(for the 48 States, Alaska, and Hawaii)",
+        "[for the 48 States, Alaska, and Hawaii]",
+        "for the 48 States and DC, the U.S. Virgin Islands, Alaska, and Hawaii.",
     ),
 )
 def test_partition_48_is_masked(source):
@@ -121,7 +126,7 @@ def test_partition_48_is_masked(source):
         "to $217 a month for the 48 States and D.C. The amounts in Alaska and "
         "Hawaii differ.",
         "for the 48 States and DC. Alaska and Hawaii have their own table.",
-        "for the 48 States and DC. Alaska and Hawaii, by contrast, differ.",
+        "for the 48 States and DC. Alaska and Hawaii.",
         "for the 48 States and D.C. with the exception of Alaska and Hawaii",
         "for the 48 States, except Alaska and Hawaii",
         "for the 48 States and Puerto Rico, Alaska, and Hawaii",
@@ -152,6 +157,17 @@ def test_partition_48_is_masked(source):
         # Another coordinator, or another leading word inside the list.
         "for the 48 States or Alaska or Hawaii",
         "for the 48 States or DC, Alaska, or Hawaii",
+        "for the 48 States, Alaska, and Hawaii or Guam",
+        # The list does not end after the last sibling.
+        "for the 48 States, Alaska, Hawaii and Guam residents.",
+        "for the 48 States, Alaska, Hawaii and Puerto Rico.",
+        "for the 48 States, Alaska, Hawaii, and Puerto Rico residents.",
+        "for the 48 States and D.C., Alaska, Guam, Hawaii, and the U.S. Virgins "
+        "Islands.",
+        # `the` after a comma, a currency sign or a period is no definite head.
+        ",the 48 States, Alaska, and Hawaii.",
+        "$the 48 States, Alaska, and Hawaii.",
+        "e.g.for the 48 States, for Alaska, and for Hawaii.",
         "for the 48 States, for Alaska, in Guam, and for Hawaii",
         # A leading word that only ends in the preposition.
         "afor the 48 States, for Alaska, and for Hawaii",

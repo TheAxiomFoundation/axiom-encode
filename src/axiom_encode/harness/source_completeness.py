@@ -3829,11 +3829,14 @@ _JURISDICTION_PARTITION_CONJUNCT = re.compile(
     r"(?:(?!the\b)(?P<preposition>[a-z]+)[ \t]+)?(?:the[ \t]+)?"
     r"(?P<name>Alaska\b|Hawaii\b|Guam\b|District[ \t]+of[ \t]+Columbia\b|"
     r"D\.[ \t]?C\.|DC\b|(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands\b)"
-    # The name is the whole conjunct: a separator or the end of the list
-    # follows (`Alaska Native villages`, `Hawaii County`, `Hawaii's` are other
-    # nouns).
-    r"(?=[ \t]*(?:,|[.;:)\]]|\Z)|[ \t]+and[ \t])"
 )
+# Each name is a whole conjunct: a separator follows it (the loop goes on) or
+# the list ends after it, at a full stop, `;`, `:`, a closing bracket or the
+# text end. `Alaska Native villages`, `Hawaii County`, `Hawaii's share`,
+# `Hawaii and Guam residents` and `Hawaii, and Puerto Rico` (a comma before an
+# element that is not a listed jurisdiction) end neither way, so their 48
+# keeps its demand.
+_JURISDICTION_PARTITION_LIST_END = re.compile(r"[ \t]*(?:[.;:)\]]|\Z)")
 _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
     r"\bWAC[ \t]+\d+-\d+-\d+[A-Za-z]?"
     r"(?:[ \t]*(?:,|and|or|through|to)[ \t]*\d+-\d+-\d+[A-Za-z]?)*"
@@ -22254,7 +22257,9 @@ def _jurisdiction_partition_numeric_recall_spans(
                 break
             names.add(conjunct.group("name"))
             position = conjunct.end()
-        if {"Alaska", "Hawaii"} <= names:
+        if {"Alaska", "Hawaii"} <= names and _JURISDICTION_PARTITION_LIST_END.match(
+            source_text, position
+        ):
             yield head.span("number")
 
 
