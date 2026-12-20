@@ -26,6 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode import validation_waiver_scope as scope
 from axiom_encode.harness import validator_pipeline
@@ -755,3 +756,134 @@ def test_a_test_ending_in_another_case_is_a_module_to_the_index_and_the_scope(
     # The index skips only the exact ending `.test.yaml`.
     assert len(_real_placement_issues(root, STATE)) == 1
     assert selection.paths == (STATE,)
+
+
+# The federal slot check: a fifth read of far modules. For a state module
+# in a directory that a program's state scope holds, the validator derives
+# the program's federal slots from the federal scope's import closure and
+# refuses a state rule that takes a slot's name on another entity or period.
+SLOT_READER = "us/statutes/7/2014/e/6.yaml"
+SLOT_OTHER = "us/statutes/7/2014/e/7.yaml"
+SLOT_PROGRAM = "programs/us-az/snap/fy-2026.yaml"
+
+
+def _slot_rule(name: str, formula: str, period: str = "Month") -> dict:
+    return {
+        "name": name,
+        "kind": "derived",
+        "dtype": "Money",
+        "entity": "Household",
+        "period": period,
+        "unit": "USD",
+        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
+    }
+
+
+def _slot_module(*rules: dict) -> str:
+    return yaml.safe_dump(
+        {"format": "rulespec/v1", "rules": list(rules)}, sort_keys=False
+    )
+
+
+def _slot_repository(root: Path, *, reader_period: str = "Month") -> None:
+    _write(
+        root,
+        STATE,
+        _slot_module(_slot_rule("snap_excess_shelter_costs", "100")),
+    )
+    _write(root, STATE_OTHER, _rules(("ca_rate", "0.1")))
+    _write(root, FEDERAL, _rules(("net_income_limit", "0.5")))
+    _write(root, FEDERAL_FAR, _rules(("earned_income_rate", "0.34")))
+    _write(
+        root,
+        SLOT_READER,
+        _slot_module(
+            _slot_rule(
+                "snap_shelter_deduction",
+                "max(0, snap_excess_shelter_costs)",
+                reader_period,
+            )
+        ),
+    )
+    _write(root, SLOT_OTHER, _slot_module(_slot_rule("federal_unrelated", "1")))
+    _write(
+        root,
+        SLOT_PROGRAM,
+        yaml.safe_dump(
+            {
+                "program": "us-az/snap",
+                "period": "2026-01",
+                "outputs": ["snap_shelter_deduction"],
+                "scope": {
+                    "federal": ["statutes/7/2014/e/6"],
+                    "state": ["policies/des/faa5/income/standard"],
+                },
+            },
+            sort_keys=False,
+        ),
+    )
+
+
+def _real_slot_issues(root: Path, relative: str) -> list:
+    from axiom_encode import program_slots
+
+    program_slots._CACHE.clear()
+    rules_file = (root / relative).resolve()
+    return validator_pipeline.find_program_slot_fill_issues(
+        rules_file.read_text(encoding="utf-8"), rules_file, root
+    )
+
+
+def test_a_federal_module_that_the_slot_check_reads_selects_the_state_waiver(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _slot_repository(root)
+    assert _real_slot_issues(root, STATE) == []
+    earlier = (root / SLOT_READER).read_bytes()
+    _slot_repository(root, reader_period="Year")
+    # The real check now refuses the state rule: the waived result changes.
+    assert len(_real_slot_issues(root, STATE)) == 1
+
+    selection = _select(root, {SLOT_READER}, base=lambda path: earlier)
+
+    assert STATE in selection.paths
+    assert selection.reasons[STATE] == [
+        f"federal slot check reads changed module: {SLOT_READER}"
+    ]
+    # No other waiver reads the reader module.
+    assert set(selection.paths) == {STATE}
+
+
+def test_a_federal_module_outside_every_slot_closure_does_not_select(
+    tmp_path: Path,
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _slot_repository(root)
+    earlier = (root / SLOT_OTHER).read_bytes()
+    _write(root, SLOT_OTHER, _slot_module(_slot_rule("federal_unrelated", "2")))
+
+    selection = _select(root, {SLOT_OTHER}, base=lambda path: earlier)
+
+    assert selection.scope == "incremental"
+    assert selection.paths == ()
+
+
+def test_slot_reads_that_cannot_be_established_select_every_changed_module(
+    tmp_path: Path, monkeypatch
+):
+    root = (tmp_path / "rulespec-us").resolve()
+    _slot_repository(root)
+    earlier = (root / SLOT_OTHER).read_bytes()
+    _write(root, SLOT_OTHER, _slot_module(_slot_rule("federal_unrelated", "2")))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("stand-in for a slot derivation error")
+
+    monkeypatch.setattr(scope, "program_slots", broken)
+    selection = _select(root, {SLOT_OTHER}, base=lambda path: earlier)
+
+    assert set(selection.paths) == {STATE}
+    assert selection.reasons[STATE][0].startswith(
+        "federal slot reads of the waived module could not be established"
+    )

@@ -40,6 +40,11 @@ from axiom_encode.harness.validator_pipeline import (
     _rulespec_resolution_cache_scope,
     _safe_load_unique_keys,
 )
+from axiom_encode.program_slots import (
+    checkout_and_target,
+    program_slots,
+    programs_for_target,
+)
 from axiom_encode.repo_routing import (
     _canonical_country_checkout_name,
     _git_config_input_paths,
@@ -766,6 +771,8 @@ class _ReadSets:
         self._keys: dict[Path, _AliasKey | None] = {}
         self._program_scope_keys: dict[Path, frozenset[_AliasKey] | None] = {}
         self._executable_facts: dict[Path, frozenset[tuple[str, str]] | None] = {}
+        self._slot_keys: dict[Path, frozenset[_AliasKey] | None] = {}
+        self._program_slot_files: dict[tuple[Path, str], frozenset[str]] = {}
 
     def relative(self, path: Path) -> str | None:
         # Do not resolve an absent target through a different path. The same
@@ -1177,6 +1184,56 @@ class _ReadSets:
             )
         return self._executable_facts[module]
 
+    def slot_keys(self, module: Path) -> frozenset[_AliasKey] | None:
+        """Return the keys of every file the federal slot check reads, once.
+
+        The validator's federal slot check (``find_program_slot_fill_issues``)
+        takes each program whose state scope holds a module in the waived
+        module's directory, and derives that program's federal slots from the
+        program file and the federal scope's import closure. Those modules are
+        neither in the waived module's import closure nor found by a
+        directory scan, and a slot name is by definition one that no federal
+        rule defines, so the placement pairs never match them. The files are
+        those the derivation looks up, missing ones included; a change of one
+        of them selects the waiver. An added file at a looked-up path changes
+        the answer too; an added module already selects every waiver of its
+        search roots, and here any looked-up path matches.
+
+        ``None`` means that the files cannot be established; the caller must
+        then treat every changed module as read.
+        """
+
+        if module not in self._slot_keys:
+            self._slot_keys[module] = self._established_slot_keys(module)
+        return self._slot_keys[module]
+
+    def _established_slot_keys(self, module: Path) -> frozenset[_AliasKey] | None:
+        try:
+            located = checkout_and_target(self.root, module)
+            if located is None:
+                return frozenset()
+            checkout, target_rel = located
+            keys: set[_AliasKey] = set()
+            for program in programs_for_target(checkout, target_rel):
+                cache_key = (checkout, program)
+                if cache_key not in self._program_slot_files:
+                    # The validator skips a program whose slots it cannot
+                    # derive; a change can then turn a skip into an issue.
+                    # Here that raises, and every changed module selects.
+                    self._program_slot_files[cache_key] = frozenset(
+                        relative
+                        for relative, _digest in program_slots(
+                            checkout, program, with_state=False
+                        ).files
+                    )
+                keys.update(
+                    self.aliases.key(checkout / relative)
+                    for relative in self._program_slot_files[cache_key]
+                )
+            return frozenset(keys)
+        except Exception:  # noqa: BLE001 - unknown reads select every change
+            return None
+
     def program_scope_keys(self, content_root: Path) -> frozenset[_AliasKey] | None:
         """Return the keys of every file a ProgramSpec scope reaches, once per root.
 
@@ -1404,6 +1461,8 @@ def _waiver_selection_reasons(
             selected_reasons.append(f"companion changed: {label}")
         elif keys & read_keys:
             selected_reasons.append(f"validation reads changed path: {label}")
+        elif kind == "module" and (reason := _slot_reason(reader, module, keys)):
+            selected_reasons.append(f"{reason}: {label}")
         elif (
             kind == "module"
             and ancestor_keys[matched] & search_keys
@@ -1473,6 +1532,22 @@ def _changed_module_facts(
     return now | before
 
 
+def _slot_reason(
+    reader: _ReadSets, module: Path, keys: frozenset[_AliasKey]
+) -> str | None:
+    """Return why the federal slot check of a waived module reads a changed module."""
+
+    slot_keys = reader.slot_keys(module)
+    if slot_keys is None:
+        return (
+            "federal slot reads of the waived module could not be established; "
+            "validation reads changed module"
+        )
+    if keys & slot_keys:
+        return "federal slot check reads changed module"
+    return None
+
+
 def _search_reason(
     reader: _ReadSets,
     module: Path,
@@ -1484,10 +1559,11 @@ def _search_reason(
     """Return why a changed module of a search root affects one waiver.
 
     The changed module is in the waiver's own jurisdiction or in an ancestor
-    jurisdiction. The validator reads it for the waived module in four ways:
-    the sibling scan, the two child fragment scans, the same-section scan,
-    and the upstream placement index. The first three are decided by where
-    the changed module is. The index compares only (name, signature) pairs.
+    jurisdiction. The validator reads it for the waived module in four ways
+    here: the sibling scan, the two child fragment scans, the same-section
+    scan, and the upstream placement index. The first three are decided by
+    where the changed module is. The index compares only (name, signature)
+    pairs. The fifth read, the federal slot check, is ``_slot_reason``.
     """
 
     if sibling or below:

@@ -245,7 +245,8 @@ module forces the full audit.
 ## Search rule
 
 The validator reads the other modules of a waived module's search roots (its
-own jurisdiction and each ancestor jurisdiction) in four directory scans:
+own jurisdiction and each ancestor jurisdiction) in four directory scans, and
+in the federal slot check (below):
 
 | Scan | Reads | What it uses of a module |
 | --- | --- | --- |
@@ -289,6 +290,27 @@ recursion, before anything is constructed. The waived module's own pairs
 follow the same rule: a waived module that is not plain is selected for every
 changed module of its search roots.
 
+### The federal slot check (a fifth read)
+
+The validator's federal slot check (`find_program_slot_fill_issues`) reads
+far modules in another way. For a waived state module, it takes each program
+whose state scope holds a module in the waived module's directory, and derives
+that program's federal slots from the program file and the import closure of
+the federal scope. It refuses a state rule that takes a slot's name on another
+entity or period, and the issue names the federal reader. Those federal
+modules are not in the waived module's read set and are not found by a
+directory scan, and the placement pairs never match them: a slot is a name
+that federal rules read and no federal rule defines.
+
+The scope selects the waiver for a changed module that is one of the files
+this derivation looks up (with the validator's own `program_slots`, missing
+targets included), in any jurisdiction. When the derivation raises, every
+changed module selects the waiver: the validator skips such a program, and a
+change can turn the skip into an issue. A change of a program file is under
+`programs/` and forces the full audit. Review of the merged head found this
+read; before, a changed federal reader that only the slot check reads
+selected no state waiver.
+
 The scope keeps the earlier, wider rule (every waiver below the changed
 module's jurisdiction) when:
 
@@ -315,11 +337,18 @@ Evidence:
   that is not beside, below or in a section key and shares no pair changes
   the real same-section check of a waived module (`206.30` normalized to
   section `206`), and is selected; the same path changed, not added, is not.
+  A federal reader that only the slot check reads changes its period: the
+  real slot check refuses the waived state module, and the scope selects that
+  waiver and no other; a federal module outside every slot closure selects
+  nothing; a slot derivation that raises selects the waiver.
 - `tests/test_validation_waiver_rule_lookup_live_trace.py` (real engine): the
   call stack of every file that a real fingerprint opens. A module outside
   the waived module's read set (its closure and the closures of its child
   modules) is opened only by the four scans: by the index only inside the
-  search roots, and by another scan only in its place. A child fragment
+  search roots, and by another scan only in its place. The fixture has no
+  `programs/` directory, so the federal slot check opens nothing there; that
+  read is covered by the slot tests of the rule-lookup file, which run the
+  validator's own check. A child fragment
   imports a module outside every place, and a read set without the child
   modules' imports is reported.
 - `tests/test_validation_waiver_incremental_invariant.py` (real engine): for
