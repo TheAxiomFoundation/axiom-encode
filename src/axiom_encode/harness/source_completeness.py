@@ -2627,10 +2627,11 @@ not repeat the dependency in that missing object or append a relative clause."""
 # the unit's own section: `paragraph (h) of this section`, or a closed-grammar
 # CFR citation of the unit's title, part and section, as the direct object of a
 # dependency frame (`until <it> is encoded`, `depends on <it>` to the end of
-# the clause). A reference to the unit's own paragraph, one of its branches or
-# one of its ancestors is not "another paragraph"; a reference anywhere else in
-# the reason (a runtime gap, a relative clause) is not the dependency. A
-# section unit holds its paragraphs itself.
+# the clause, a comma or a closing parenthesis). A reference to the unit's own
+# paragraph, one of its branches or one of its ancestors is not "another
+# paragraph"; a reference that is not that direct object (inside a runtime-gap
+# description or a relative clause) is not the dependency. A section unit
+# holds its paragraphs itself.
 _OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
     r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
     r"(?:\s*(?:,|,?\s*and|,?\s*or|through|[-\u2013])\s*(?:\(\s*[A-Za-z0-9]+\s*\))+)*"
@@ -2657,11 +2658,12 @@ _OWN_SECTION_DEPENDENCY_HINT = (
     "local input whose name keeps the paragraph pointer (for example "
     "`..._under_paragraph_e_1`), and encode the branch. For an `except`, "
     "`unless` or `subject to` reference to that paragraph, import its export as "
-    "a guard when the context lists one; otherwise emit the general rule as an "
-    "output named with the suffix `_before_paragraph_<markers>_limit` and the "
-    "branch's output as that rule guarded by a local Boolean input whose name "
-    "keeps the paragraph pointer, with companion tests that toggle that input, "
-    "and do not defer it."
+    "a guard when the context lists one; otherwise, for each cited paragraph, "
+    "emit the general rule as an output named with the suffix "
+    "`_before_paragraph_<markers>_limit`, and emit the branch's output as that "
+    "rule guarded by one local Boolean input for each cited paragraph, whose "
+    "name keeps that paragraph's pointer, with companion tests that toggle each "
+    "input, and do not defer it."
 )
 
 

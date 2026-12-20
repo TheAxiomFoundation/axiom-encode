@@ -9437,31 +9437,36 @@ class _CitedCfrSectionGroup:
 # paragraphs itself and gets no rule.
 _CFR_OWN_SECTION_DEFERRAL_RULE = """\
   In this U.S. regulation paragraph unit, another paragraph of the unit's own
-  section (`paragraph (e)(1) of this section`, or a `§`/CFR citation with the
-  unit's own title, part and section) is not a dependency to defer on: the
-  completeness validator never accepts it as one. When a branch uses an amount
-  or determination from such a paragraph, import that paragraph's export when
-  the context lists one; otherwise declare that amount or determination as a
-  local `input:` whose name keeps the paragraph pointer (for example
-  `allotment_under_paragraph_e_1`), and encode the branch. When a branch makes
-  an exception for such a paragraph (`except`, `unless`, `subject to`), import
-  that paragraph's export as a guard when the context lists one. Otherwise
-  emit two outputs: the general rule that the branch states, named with the
-  suffix `_before_paragraph_<markers>_limit`, and the branch's output as that
-  rule guarded by a local Boolean input whose name keeps the paragraph pointer
-  (for paragraph (h): `household_may_appeal_before_paragraph_h_limit and not
+  section outside this unit (`paragraph (e)(1) of this section`, or a `§`/CFR
+  citation with the unit's own title, part and section; not this paragraph,
+  its branches or the paragraphs that contain it) is not a dependency to defer
+  on: the completeness validator never accepts it as one. When a branch uses
+  an amount or determination from such a paragraph, import that paragraph's
+  export when the context lists one; otherwise declare that amount or
+  determination as a local `input:` whose name keeps the paragraph pointer
+  (for example `allotment_under_paragraph_e_1`), and encode the branch. When a
+  branch makes an exception for such a paragraph (`except`, `unless`, `subject
+  to`), import that paragraph's export as a guard when the context lists one.
+  Otherwise, for each paragraph that the exception cites, emit the general
+  rule that the branch states as an output named with the suffix
+  `_before_paragraph_<markers>_limit`, and emit the branch's output as that
+  rule guarded by one local Boolean input for each cited paragraph, whose name
+  keeps that paragraph's pointer (for paragraph (h):
+  `household_may_appeal_before_paragraph_h_limit and not
   household_appeal_barred_as_provided_in_paragraph_h`), with companion tests
-  that toggle that input; do not defer it. For such a paragraph this rule
-  replaces every other rule in this prompt that says to defer the affected
-  output or the module on a cross-reference, not to model a cross-referenced
-  value as a local input, to stop with a missing-upstream request, or not to
-  emit a formula that ignores a carve-out, including
-  deferral ground (1) of the branch coverage plan. Never
-  defer the whole unit because it refers to such a paragraph. For example, a 7
-  CFR 273.10(a) unit that says `as calculated in paragraph (e)(1) of this
-  section` imports the 273.10(e)(1) export or declares that amount as an
-  input. A repeal or runtime-gap deferral whose `reason` cites the branch itself
-  is not affected.
+  that toggle each input; do not defer it. In a sentence that begins with
+  `except`, `unless` or `subject to`, a paragraph whose amount the branch uses
+  without an import also gets such an output: the local input, named with the
+  suffix for that paragraph (`allotment_before_paragraph_e_1_limit`). For such
+  a paragraph this rule replaces every other rule in this prompt that says to
+  defer the affected output or the module on a cross-reference, not to model a
+  cross-referenced value as a local input, to stop with a missing-upstream
+  request, or not to emit a formula that ignores a carve-out, including
+  deferral ground (1) of the branch coverage plan. Never defer the whole unit
+  because it refers to such a paragraph. For example, a 7 CFR 273.10(a) unit
+  that says `as calculated in paragraph (e)(1) of this section` imports the
+  273.10(e)(1) export or declares that amount as an input. A repeal or
+  runtime-gap deferral whose `reason` cites the branch itself is not affected.
 """
 
 

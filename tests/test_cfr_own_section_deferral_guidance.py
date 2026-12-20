@@ -64,9 +64,10 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
     assert normalized.count(RULE) == 1
     for sentence in (
         "In this U.S. regulation paragraph unit, another paragraph of the unit's "
-        "own section (`paragraph (e)(1) of this section`, or a `§`/CFR citation "
-        "with the unit's own title, part and section) is not a dependency to "
-        "defer on: the completeness validator never accepts it as one.",
+        "own section outside this unit (`paragraph (e)(1) of this section`, or a "
+        "`§`/CFR citation with the unit's own title, part and section; not this "
+        "paragraph, its branches or the paragraphs that contain it) is not a "
+        "dependency to defer on: the completeness validator never accepts it as one.",
         "import that paragraph's export when the context lists one; otherwise "
         "declare that amount or determination as a local `input:` whose name "
         "keeps the paragraph pointer (for example `allotment_under_paragraph_e_1`), "
@@ -74,13 +75,18 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         "When a branch makes an exception for such a paragraph (`except`, "
         "`unless`, `subject to`), import that paragraph's export as a guard when "
         "the context lists one.",
-        "Otherwise emit two outputs: the general rule that the branch states, named "
-        "with the suffix `_before_paragraph_<markers>_limit`, and the branch's output "
-        "as that rule guarded by a local Boolean input whose name keeps the "
-        "paragraph pointer (for paragraph (h): "
+        "Otherwise, for each paragraph that the exception cites, emit the general "
+        "rule that the branch states as an output named with the suffix "
+        "`_before_paragraph_<markers>_limit`, and emit the branch's output as that "
+        "rule guarded by one local Boolean input for each cited paragraph, whose "
+        "name keeps that paragraph's pointer (for paragraph (h): "
         "`household_may_appeal_before_paragraph_h_limit and not "
         "household_appeal_barred_as_provided_in_paragraph_h`), with companion tests "
-        "that toggle that input; do not defer it.",
+        "that toggle each input; do not defer it.",
+        "In a sentence that begins with `except`, `unless` or `subject to`, a "
+        "paragraph whose amount the branch uses without an import also gets such "
+        "an output: the local input, named with the suffix for that paragraph "
+        "(`allotment_before_paragraph_e_1_limit`).",
         "For such a paragraph this rule replaces every other rule in this prompt "
         "that says to defer the affected output or the module on a "
         "cross-reference, not to model a cross-referenced value as a local input, "
@@ -153,6 +159,9 @@ def test_default_prompt_has_no_rule(tmp_path):
         "Cannot be computed until paragraphs (a)(1) and (e)(1) of this section "
         "are encoded.",
         "Cannot be computed until 7 C.F.R. 999.10(e)(1) is encoded.",
+        "Cannot be computed until 7 CFR 999.10(e) through (g) is encoded.",
+        "The amount depends on paragraph (e)(1) of this section, which is not encoded",
+        "The amount depends on paragraph (e)(1) of this section",
         "Cannot be computed until paragraph (e)(1)(i)\u2013(iii) of this section "
         "is encoded.",
     ],
@@ -382,20 +391,26 @@ def test_a_sibling_under_the_same_top_paragraph_gets_the_rule():
     )
 
 
-def _exception_unit_issues(tmp_path, rules, cases):
+def _exception_unit_issues(tmp_path, rules, cases, source=None, siblings=("h",)):
     from axiom_encode.harness import validator_pipeline as vp
 
     unit = "us/regulation/7/999/10/a"
-    source = "(2) Except as provided in paragraph (h) of this section, a household may appeal."
+    source = source or (
+        "(2) Except as provided in paragraph (h) of this section, a household may appeal."
+    )
     repo = (tmp_path / "rulespec-us" / "us").resolve()
     section = repo / "regulations/7-cfr/999/10"
     section.mkdir(parents=True)
-    # The excepting sibling exists in the repository but lists no export.
-    (section / "h.yaml").write_text("format: rulespec/v1\nrules: []\n")
+    # The cited siblings exist in the repository but list no export.
+    for sibling in siblings:
+        path = section / f"{sibling}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("format: rulespec/v1\nrules: []\n")
     body = "".join(
         f"  - name: {name}\n    kind: derived\n    entity: Household\n"
-        "    dtype: Judgment\n    period: Month\n"
-        f"    source: {unit}(2)\n    versions:\n"
+        f"    dtype: {'Money' if name.startswith('allotment') else 'Judgment'}\n"
+        "    period: Month\n"
+        f"    source: {unit}{source[: source.index(')') + 1]}\n    versions:\n"
         f"      - effective_from: '2008-10-01'\n        formula: {json.dumps(formula)}\n"
         for name, formula in rules
     )
@@ -466,6 +481,102 @@ def test_the_rules_exception_shape_passes_the_complete_source_and_import_checks(
         ),
     ]
     assert _exception_unit_issues(tmp_path, rules, cases) == ([], [])
+
+
+def test_the_rules_exception_shape_for_two_cited_paragraphs_passes(tmp_path):
+    limit_h = "household_may_appeal_before_paragraph_h_limit"
+    limit_i = "household_may_appeal_before_paragraph_i_limit"
+    guard_h = "household_appeal_barred_as_provided_in_paragraph_h"
+    guard_i = "household_appeal_barred_as_provided_in_paragraph_i"
+    rules = [
+        (limit_h, "household_requested_appeal"),
+        (limit_i, "household_requested_appeal"),
+        (
+            "household_may_appeal",
+            f"{limit_h} and {limit_i} and not {guard_h} and not {guard_i}",
+        ),
+    ]
+    requested = {"household_requested_appeal": True}
+    cases = [
+        _case(
+            "not barred",
+            {**requested, guard_h: False, guard_i: False},
+            {limit_h: "holds", limit_i: "holds", "household_may_appeal": "holds"},
+        ),
+        _case(
+            "barred by (h)",
+            {**requested, guard_h: True, guard_i: False},
+            {limit_h: "holds", limit_i: "holds", "household_may_appeal": "not_holds"},
+        ),
+        _case(
+            "barred by (i)",
+            {**requested, guard_h: False, guard_i: True},
+            {limit_h: "holds", limit_i: "holds", "household_may_appeal": "not_holds"},
+        ),
+        _case(
+            "no request",
+            {"household_requested_appeal": False, guard_h: False, guard_i: False},
+            {
+                limit_h: "not_holds",
+                limit_i: "not_holds",
+                "household_may_appeal": "not_holds",
+            },
+        ),
+    ]
+    source = (
+        "(2) Except as provided in paragraphs (h) and (i) of this section, a "
+        "household may appeal."
+    )
+    assert _exception_unit_issues(
+        tmp_path, rules, cases, source=source, siblings=("h", "i")
+    ) == ([], [])
+
+
+def test_the_rules_amount_in_an_exception_sentence_passes(tmp_path):
+    amount = "allotment_before_paragraph_e_1_limit"
+    limit = "allotment_before_paragraph_h_limit"
+    guard = "household_allotment_barred_as_provided_in_paragraph_h"
+    source = (
+        "(1) Except as provided in paragraph (h) of this section, the household's "
+        "allotment is the amount calculated in paragraph (e)(1) of this section."
+    )
+    cases = [
+        _case(
+            "not barred",
+            {"allotment_under_paragraph_e_1": 100, guard: False},
+            {amount: 100, limit: 100, "allotment": 100},
+        ),
+        _case(
+            "barred",
+            {"allotment_under_paragraph_e_1": 100, guard: True},
+            {amount: 100, limit: 100, "allotment": 0},
+        ),
+    ]
+    with_amount_name = [
+        (amount, "allotment_under_paragraph_e_1"),
+        (limit, amount),
+        ("allotment", f"if {guard}: 0 else: {limit}"),
+    ]
+    assert _exception_unit_issues(
+        tmp_path / "named",
+        with_amount_name,
+        cases,
+        source=source,
+        siblings=("h", "e/1"),
+    ) == ([], [])
+    # Without the amount's own pre-limit name the same-section check refuses it.
+    without = [
+        (limit, "allotment_under_paragraph_e_1"),
+        ("allotment", f"if {guard}: 0 else: {limit}"),
+    ]
+    plain_cases = [
+        {**case, "output": {k: v for k, v in case["output"].items() if amount not in k}}
+        for case in cases
+    ]
+    _complete, same_section = _exception_unit_issues(
+        tmp_path / "plain", without, plain_cases, source=source, siblings=("h", "e/1")
+    )
+    assert same_section
 
 
 def test_a_pre_limit_output_alone_fails_the_exception_pair_check(tmp_path):
