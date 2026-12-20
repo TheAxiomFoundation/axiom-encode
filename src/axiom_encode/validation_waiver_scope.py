@@ -40,6 +40,11 @@ from axiom_encode.harness.validator_pipeline import (
     _rulespec_resolution_cache_scope,
     _safe_load_unique_keys,
 )
+from axiom_encode.program_slots import (
+    checkout_and_target,
+    program_slots,
+    programs_for_target,
+)
 from axiom_encode.repo_routing import (
     _canonical_country_checkout_name,
     _git_config_input_paths,
@@ -252,10 +257,11 @@ def _changed_path_kind(path: str) -> str | None:
 
 
 # Up to this size, at the head and at the base, the scope decides with its
-# own parse whether the composer's load succeeds. The pinned composer was run
-# with a dense file of this size: the same composed program, about 10 s more
-# for one composer run and about 700 MiB of memory for the parse, against a
-# composer timeout of 300 s. Over this size nothing is concluded.
+# own parse whether the composer's load succeeds. Over this size nothing is
+# concluded. The bytes alone do not bound the composer's time and memory:
+# with the pinned composer a 16 MiB file of one list took 74 s and 5.2 GiB
+# (8.4 million scalars), against about 10 s and 700 MiB for a dense file of
+# long lines. `COMPOSER_EVENT_LIMIT` bounds the parse by YAML events.
 # `oracle-coverage-pending.yaml` of rulespec-us is about 2 MiB and changes in
 # most landings, so a limit below it selects every composition for most
 # landings.
@@ -267,6 +273,12 @@ COMPOSER_FILE_BYTES_LIMIT = 16 * 1024 * 1024
 # anything is constructed, the load is a refusal: every composition is then
 # selected. Real corpus files nest less than 20 levels.
 COMPOSER_DEPTH_LIMIT = 64
+
+# The YAML events (nodes) of all changed composer files of one change set.
+# The composer's parse time and memory grow with them. The largest real file
+# has about 200,000 events (`oracle-coverage-pending.yaml` about 126,000);
+# over this bound every composition is selected.
+COMPOSER_EVENT_LIMIT = 2_000_000
 
 # The composer's corpus index walks the formulas of every rule of every file,
 # and its cost grows with the product of a file's formula identifiers and its
@@ -296,13 +308,19 @@ def composer_reads(path: str) -> bool:
     )
 
 
-def composer_loads(raw: bytes) -> bool:
-    """Tell whether the composer's corpus load accepts these file bytes."""
+def composer_loads(raw: bytes, *, event_budget: int | None = None) -> bool:
+    """Tell whether the composer's corpus load accepts these file bytes.
 
-    return _composer_payload(raw) is not None
+    With ``event_budget``, a file of more YAML events than that is a refusal,
+    decided before the file is constructed.
+    """
+
+    return _composer_payload(raw, event_budget=event_budget)[0] is not None
 
 
-def _composer_payload(raw: bytes) -> dict | None:
+def _composer_payload(
+    raw: bytes, *, event_budget: int | None = None
+) -> tuple[dict | None, int]:
     """Return the payload when the composer's corpus load accepts the bytes.
 
     The composer loads every ``*.yaml`` and ``*.yml`` file of the checkout
@@ -321,38 +339,48 @@ def _composer_payload(raw: bytes) -> dict | None:
     parses run at different call depths. So is a file with an anchor or an
     alias: an alias repeats a value without its bytes, so neither the size
     nor the composer's work is bounded by the file.
+
+    With ``event_budget``, the parse stops after one event more than the
+    budget, before ``safe_load`` constructs anything: the file is then a
+    refusal, and the time and memory spent on it stay bounded by the budget.
+
+    Also returns the number of YAML events read (0 when none was read).
     """
 
+    events = 0
     if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
-        return None
+        return None, events
     try:
         text = raw.decode("utf-8")
         depth = 0
         # PyYAML produces the event stream without recursion.
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            events += 1
+            if event_budget is not None and events > event_budget:
+                return None, events
             if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-                return None
+                return None, events
             if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
                 depth += 1
                 if depth > COMPOSER_DEPTH_LIMIT:
-                    return None
+                    return None, events
             elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
                 depth -= 1
         payload = yaml.safe_load(text) or {}
     except Exception:  # noqa: BLE001 - every load failure is a refusal
-        return None
+        return None, events
     if not isinstance(payload, dict):
-        return None
+        return None, events
     imports = payload.get("imports") or ()
     if not isinstance(imports, (list, tuple)):
-        return None
+        return None, events
     for item in imports:
         if not isinstance(item, str):
-            return None
+            return None, events
         prefix, separator, path = item.strip().partition(":")
         if not separator or not prefix or not path.strip().strip("/"):
-            return None
-    return payload
+            return None, events
+    return payload, events
 
 
 def composer_index_work(payload: Mapping[str, Any]) -> int:
@@ -794,6 +822,9 @@ class _ReadSets:
         self._keys: dict[Path, _AliasKey | None] = {}
         self._program_scope_keys: dict[Path, frozenset[_AliasKey] | None] = {}
         self._executable_facts: dict[Path, frozenset[tuple[str, str]] | None] = {}
+        self._slot_keys: dict[Path, frozenset[_AliasKey] | None] = {}
+        self._program_slot_files: dict[tuple[Path, str], frozenset[str]] = {}
+        self._directory_programs: dict[tuple[Path, Path], tuple[str, ...]] = {}
 
     def relative(self, path: Path) -> str | None:
         # Do not resolve an absent target through a different path. The same
@@ -822,10 +853,10 @@ class _ReadSets:
     def child_modules(self, module: Path) -> list[Path]:
         """Return the modules below ``<module>/`` that validation parses.
 
-        The child-fragment check parses each of them and resolves its imports
-        to read the exported rule names of every module that a child imports,
-        wherever that module is. So a child's imports are inputs of the
-        waived module. The walk from a child follows its whole closure, which
+        The child-fragment check parses each of them and reads the exported
+        rule names of every module that a child imports (it drops the
+        import's prefix, see ``import_candidates``). So a child's imports are
+        inputs of the waived module. The walk from a child follows its whole closure, which
         is more than the one hop the check reads.
         """
         child_root = module.with_suffix("")
@@ -1000,8 +1031,9 @@ class _ReadSets:
     ) -> tuple[Path, ...]:
         """Return the import resolver's ordered candidates, present or not.
 
-        A jurisdiction-prefixed import routes only through candidate content
-        roots, which this reader resolves once per jurisdiction. An unprefixed
+        A jurisdiction-prefixed import routes through candidate content roots,
+        which this reader resolves once per jurisdiction, and also through the
+        unprefixed candidates that the static checks read. An unprefixed
         import depends on the importing file, so it keeps the validator's own
         candidate function.
         """
@@ -1030,13 +1062,29 @@ class _ReadSets:
             or normalized_path.parts[0] not in RULESPEC_ATOMIC_MODULE_ROOTS
         ):
             return ()
+        # Some static checks (the child-fragment check, transitive import
+        # cover) drop the prefix and resolve the path as an unprefixed import
+        # of the importing file. Keep those candidates too.
+        unprefixed = tuple(
+            _rulespec_import_file_candidates_static(
+                normalized,
+                rules_file=rules_file,
+                policy_repo_path=resolution_root,
+                rulespec_dependency_roots=self.dependency_roots,
+            )
+        )
         target_ref = _parse_rulespec_target(imported)
         if target_ref is None:
             return ()
-        return self.target_candidates(
+        routed = self.target_candidates(
             (target_ref.repo_name, target_ref.prefix, target_ref.relative_path),
             resolution_root,
         )
+        if not routed:
+            # No checkout holds the jurisdiction: the import stays
+            # unclassifiable, and its waiver is audited on every run.
+            return ()
+        return tuple(dict.fromkeys((*routed, *unprefixed)))
 
     def node(self, current: Path, content_root: Path) -> _Node:
         """Return one existing file's direct dependencies for one caller root."""
@@ -1187,6 +1235,62 @@ class _ReadSets:
                 else None
             )
         return self._executable_facts[module]
+
+    def slot_keys(self, module: Path) -> frozenset[_AliasKey] | None:
+        """Return the keys of every file the federal slot check reads, once.
+
+        The validator's federal slot check (``find_program_slot_fill_issues``)
+        takes each program whose state scope holds a module in the waived
+        module's directory, and derives that program's federal slots from the
+        program file and the federal scope's import closure. Those modules are
+        neither in the waived module's import closure nor found by a
+        directory scan, and a slot name is by definition one that no federal
+        rule defines, so the placement pairs never match them. The files are
+        those the derivation looks up, missing ones included; a change of one
+        of them selects the waiver. An added file at a looked-up path changes
+        the answer too; an added module already selects every waiver of its
+        search roots, and here any looked-up path matches.
+
+        ``None`` means that the files cannot be established; the caller must
+        then treat every changed module as read.
+        """
+
+        if module not in self._slot_keys:
+            self._slot_keys[module] = self._established_slot_keys(module)
+        return self._slot_keys[module]
+
+    def _established_slot_keys(self, module: Path) -> frozenset[_AliasKey] | None:
+        try:
+            located = checkout_and_target(self.root, module)
+            if located is None:
+                return frozenset()
+            checkout, target_rel = located
+            keys: set[_AliasKey] = set()
+            # The programs depend only on the waived module's directory.
+            directory = (checkout, target_rel.parent)
+            if directory not in self._directory_programs:
+                self._directory_programs[directory] = programs_for_target(
+                    checkout, target_rel
+                )
+            for program in self._directory_programs[directory]:
+                cache_key = (checkout, program)
+                if cache_key not in self._program_slot_files:
+                    # The validator skips a program whose slots it cannot
+                    # derive; a change can then turn a skip into an issue.
+                    # Here that raises, and every changed module selects.
+                    self._program_slot_files[cache_key] = frozenset(
+                        relative
+                        for relative, _digest in program_slots(
+                            checkout, program, with_state=False
+                        ).files
+                    )
+                keys.update(
+                    self.aliases.key(checkout / relative)
+                    for relative in self._program_slot_files[cache_key]
+                )
+            return frozenset(keys)
+        except Exception:  # noqa: BLE001 - unknown reads select every change
+            return None
 
     def program_scope_keys(self, content_root: Path) -> frozenset[_AliasKey] | None:
         """Return the keys of every file a ProgramSpec scope reaches, once per root.
@@ -1415,6 +1519,8 @@ def _waiver_selection_reasons(
             selected_reasons.append(f"companion changed: {label}")
         elif keys & read_keys:
             selected_reasons.append(f"validation reads changed path: {label}")
+        elif kind == "module" and (reason := _slot_reason(reader, module, keys)):
+            selected_reasons.append(f"{reason}: {label}")
         elif (
             kind == "module"
             and ancestor_keys[matched] & search_keys
@@ -1496,6 +1602,22 @@ def _changed_module_facts(
     return now | before
 
 
+def _slot_reason(
+    reader: _ReadSets, module: Path, keys: frozenset[_AliasKey]
+) -> str | None:
+    """Return why the federal slot check of a waived module reads a changed module."""
+
+    slot_keys = reader.slot_keys(module)
+    if slot_keys is None:
+        return (
+            "federal slot reads of the waived module could not be established; "
+            "validation reads changed module"
+        )
+    if keys & slot_keys:
+        return "federal slot check reads changed module"
+    return None
+
+
 def _search_reason(
     reader: _ReadSets,
     module: Path,
@@ -1507,10 +1629,11 @@ def _search_reason(
     """Return why a changed module of a search root affects one waiver.
 
     The changed module is in the waiver's own jurisdiction or in an ancestor
-    jurisdiction. The validator reads it for the waived module in four ways:
-    the sibling scan, the two child fragment scans, the same-section scan,
-    and the upstream placement index. The first three are decided by where
-    the changed module is. The index compares only (name, signature) pairs.
+    jurisdiction. The validator reads it for the waived module in four ways
+    here: the sibling scan, the two child fragment scans, the same-section
+    scan, and the upstream placement index. The first three are decided by
+    where the changed module is. The index compares only (name, signature)
+    pairs. The fifth read, the federal slot check, is ``_slot_reason``.
     """
 
     if sibling or below:
@@ -1638,7 +1761,14 @@ def select_validation_waiver_scope(
     # Over one change set: the composer loads and indexes all changed files in
     # one run, so the bounds hold for their sum.
     composer_bytes = 0
+    composer_events = 0
     composer_work = 0
+    # The same bounds over the base versions of those files: the composer
+    # loaded them at the base, and a base load that failed or timed out
+    # failed every composition there.
+    base_bytes = 0
+    base_events = 0
+    base_work = 0
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
         if any(
@@ -1753,11 +1883,19 @@ def select_validation_waiver_scope(
                 # The composer loads this file itself, whatever its class.
                 head_bytes = (root / changed).read_bytes()
                 composer_bytes += len(head_bytes)
-                head_payload = (
-                    _composer_payload(head_bytes)
-                    if len(head_bytes) <= COMPOSER_FILE_BYTES_LIMIT
-                    else None
-                )
+                head_payload, head_events = None, 0
+                if (
+                    composer_bytes <= COMPOSER_FILE_BYTES_LIMIT
+                    and composer_events <= COMPOSER_EVENT_LIMIT
+                ):
+                    # Parse only within the bounds that are left: a file over
+                    # them selects every composition whatever it holds, so it
+                    # is not parsed, or its parse stops at the event budget.
+                    head_payload, head_events = _composer_payload(
+                        head_bytes,
+                        event_budget=COMPOSER_EVENT_LIMIT - composer_events,
+                    )
+                composer_events += head_events
                 if head_payload is not None:
                     composer_work += composer_index_work(head_payload)
                 if len(head_bytes) > COMPOSER_FILE_BYTES_LIMIT:
@@ -1767,14 +1905,19 @@ def select_validation_waiver_scope(
                         "composer loads a changed file over "
                         f"{COMPOSER_FILE_BYTES_LIMIT} bytes"
                     )
-                elif head_payload is None:
-                    composer_load_changes[changed] = (
-                        "composer cannot load changed file as a corpus file"
-                    )
                 elif composer_bytes > COMPOSER_FILE_BYTES_LIMIT:
                     composer_load_changes[changed] = (
                         "composer loads changed files of over "
                         f"{COMPOSER_FILE_BYTES_LIMIT} bytes in all"
+                    )
+                elif composer_events > COMPOSER_EVENT_LIMIT:
+                    composer_load_changes[changed] = (
+                        "composer parses changed files of over "
+                        f"{COMPOSER_EVENT_LIMIT} YAML events in all"
+                    )
+                elif head_payload is None:
+                    composer_load_changes[changed] = (
+                        "composer cannot load changed file as a corpus file"
                     )
                 elif composer_work > COMPOSER_INDEX_WORK_LIMIT:
                     composer_load_changes[changed] = (
@@ -1788,16 +1931,47 @@ def select_validation_waiver_scope(
                     )
                 else:
                     earlier = base_content(changed)
-                    if earlier is not None and len(earlier) > COMPOSER_FILE_BYTES_LIMIT:
-                        # As at the head: nothing is concluded from it.
-                        composer_load_changes[changed] = (
-                            "composer loaded a base version over "
-                            f"{COMPOSER_FILE_BYTES_LIMIT} bytes of changed file"
-                        )
-                    elif earlier is not None and not composer_loads(earlier):
-                        composer_load_changes[changed] = (
-                            "composer could not load the base version of changed file"
-                        )
+                    if earlier is not None:
+                        # As at the head, and within the bounds left for the
+                        # base versions of the change set.
+                        base_bytes += len(earlier)
+                        base_payload, events_read = None, 0
+                        if (
+                            base_bytes <= COMPOSER_FILE_BYTES_LIMIT
+                            and base_events <= COMPOSER_EVENT_LIMIT
+                        ):
+                            base_payload, events_read = _composer_payload(
+                                earlier,
+                                event_budget=COMPOSER_EVENT_LIMIT - base_events,
+                            )
+                        base_events += events_read
+                        if base_payload is not None:
+                            base_work += composer_index_work(base_payload)
+                        if len(earlier) > COMPOSER_FILE_BYTES_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer loaded a base version over "
+                                f"{COMPOSER_FILE_BYTES_LIMIT} bytes of changed file"
+                            )
+                        elif base_bytes > COMPOSER_FILE_BYTES_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer loaded base versions of changed files "
+                                f"of over {COMPOSER_FILE_BYTES_LIMIT} bytes in all"
+                            )
+                        elif base_events > COMPOSER_EVENT_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer parsed base versions of changed files "
+                                f"of over {COMPOSER_EVENT_LIMIT} YAML events in all"
+                            )
+                        elif base_payload is None:
+                            composer_load_changes[changed] = (
+                                "composer could not load the base version of "
+                                "changed file"
+                            )
+                        elif base_work > COMPOSER_INDEX_WORK_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer index work of the base versions of "
+                                f"changed files is over {COMPOSER_INDEX_WORK_LIMIT}"
+                            )
         except (OSError, ValueError, yaml.YAMLError) as exc:
             if kind in {"module", "companion", "manifest"}:
                 return full(f"could not classify changed {kind} {changed}: {exc}")

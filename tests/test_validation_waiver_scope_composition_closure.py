@@ -376,6 +376,104 @@ def _formula_file(identifiers: int, *, rules: int = 1, prefix: str = "v") -> str
     return "rules:\n" + body
 
 
+def test_a_small_file_of_many_nodes_selects_every_composition(
+    tmp_path: Path, monkeypatch
+):
+    # Bytes do not bound the composer's parse: one list of short scalars
+    # costs far more time and memory than long lines of the same size. The
+    # selector stops its own parse at the event budget and never constructs
+    # such a file.
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "oracle-coverage-pending.yaml"
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", 1_000)
+    (root / changed).write_bytes(b"x: [" + b",".join([b"a"] * 1_000) + b"]\n")
+    constructed: list[str] = []
+    real_safe_load = yaml.safe_load
+
+    def counting_safe_load(text):
+        constructed.append(text[:20])
+        return real_safe_load(text)
+
+    monkeypatch.setattr(scope.yaml, "safe_load", counting_safe_load)
+
+    selection = _select(root, {changed}, base=lambda path: b"pending: []\n")
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert selection.reasons[TARIFF][0].startswith(
+        "composer parses changed files of over 1000 YAML events"
+    )
+    assert not any(text.startswith("x: [") for text in constructed)
+
+
+def test_the_event_budget_stops_the_parse_before_construction(monkeypatch):
+    def refuse(text):
+        raise AssertionError("safe_load must not run over the event budget")
+
+    monkeypatch.setattr(scope.yaml, "safe_load", refuse)
+    raw = b"x: [" + b",".join([b"a"] * 100) + b"]\n"
+
+    payload, events = scope._composer_payload(raw, event_budget=50)
+
+    assert payload is None
+    assert events == 51
+    assert not composer_loads(raw, event_budget=50)
+
+
+def test_the_event_budget_is_exact():
+    raw = b"x: [a, b]\n"
+    events = scope._composer_payload(raw)[1]
+
+    assert scope._composer_payload(raw, event_budget=events)[0] == {"x": ["a", "b"]}
+    assert scope._composer_payload(raw, event_budget=events - 1)[0] is None
+
+
+def test_a_file_after_the_byte_bound_is_not_parsed(tmp_path: Path, monkeypatch):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    first, second = "tests/fixtures/one.yaml", "tests/fixtures/two.yaml"
+    (root / "tests/fixtures").mkdir(parents=True)
+    (root / first).write_text("a: 1\n", encoding="utf-8")
+    (root / second).write_text("b: 2\n", encoding="utf-8")
+    monkeypatch.setattr(scope, "COMPOSER_FILE_BYTES_LIMIT", 7)
+    parsed: list[bytes] = []
+    real_payload = scope._composer_payload
+
+    def recording_payload(raw, **kwargs):
+        parsed.append(raw)
+        return real_payload(raw, **kwargs)
+
+    monkeypatch.setattr(scope, "_composer_payload", recording_payload)
+
+    selection = _select(root, {first, second}, base=lambda path: b"x: 0\n")
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert b"b: 2\n" not in parsed
+    assert selection.reasons[TARIFF][0].startswith(
+        "composer loads changed files of over 7 bytes in all"
+    )
+
+
+def test_a_base_version_over_the_event_budget_selects_every_composition(
+    tmp_path: Path, monkeypatch
+):
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    changed = "oracle-coverage-pending.yaml"
+    (root / changed).write_text("pending: []\n", encoding="utf-8")
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", 100)
+    big_base = b"x: [" + b",".join([b"a"] * 200) + b"]\n"
+
+    selection = _select(root, {changed}, base=lambda path: big_base)
+    small = _select(root, {changed}, base=lambda path: b"pending: [a]\n")
+
+    assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert selection.reasons[TARIFF][0].startswith(
+        "composer parsed base versions of changed files of over 100 YAML events"
+    )
+    assert small.paths == ()
+
+
 def test_composer_index_work_bounds_the_composers_quadratic_cost():
     # One rule with k unique identifiers: the composer checks each against
     # its list of the rule's identifiers and of the file's identifiers.
@@ -435,7 +533,29 @@ def test_the_composer_bounds_hold_for_all_changed_files_together(
     assert select({first}).paths == ()
     by_bytes = select({first, second})
 
+    monkeypatch.setattr(scope, "COMPOSER_FILE_BYTES_LIMIT", 16 * 1024 * 1024)
+    events = scope._composer_payload(_formula_file(30).encode())[1]
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", events + events // 2)
+    assert select({first}).paths == ()
+    constructed: list[str] = []
+    real_safe_load = yaml.safe_load
+
+    def counting_safe_load(text):
+        constructed.append(text)
+        return real_safe_load(text)
+
+    monkeypatch.setattr(scope.yaml, "safe_load", counting_safe_load)
+    by_events = select({first, second})
+    monkeypatch.setattr(scope.yaml, "safe_load", real_safe_load)
+    # The second file's parse stops at the budget that the first one left:
+    # one head file is constructed, not two.
+    assert constructed.count(_formula_file(30)) == 1
+
     assert set(by_work.paths) == set(by_bytes.paths) == {COMPOSITION, TARIFF}
+    assert set(by_events.paths) == {COMPOSITION, TARIFF}
+    assert by_events.reasons[TARIFF][0].startswith(
+        f"composer parses changed files of over {events + events // 2} YAML events"
+    )
     assert by_work.reasons[TARIFF][0].startswith("composer index work")
     assert by_bytes.reasons[TARIFF][0].startswith(
         f"composer loads changed files of over {size + size // 2} bytes in all"
@@ -979,13 +1099,17 @@ def test_the_composer_file_limit_is_sixteen_mebibytes():
 
 
 def test_real_composer_and_selector_agree_on_a_dense_file_at_the_size_limit(
-    real_composer: Path, tmp_path: Path
+    real_composer: Path, tmp_path: Path, monkeypatch
 ):
     # The limit is where the evidence ends. A dense file of exactly the
     # limit composes the same program, and the same file with a last line
     # that breaks the composer's load fails the composition. The scope must
     # read to that last line: a parse that stops early, or that is skipped
     # for a large file, misses it.
+    # This file has about 2.4 million YAML events, over the event bound
+    # (`test_a_small_file_of_many_nodes_selects_every_composition`). Lift that
+    # bound here: this test is about the byte limit and the last line.
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", 10**9)
     root = _composer_repository(tmp_path)
     (root / _LARGE).write_bytes(b"entries: []\n")
     base_tree = tmp_path / "base" / "rulespec-us"
@@ -1234,3 +1358,49 @@ def test_changed_composer_file_over_the_size_limit_selects_a_composition(
         "composer loads a changed file over "
         f"{scope.COMPOSER_FILE_BYTES_LIMIT} bytes: {changed}"
     ]
+
+
+def test_the_composer_bounds_hold_for_the_base_versions_together(
+    tmp_path: Path, monkeypatch
+):
+    # The composer loaded the base versions at the base. Base versions whose
+    # load together failed or timed out failed every composition there; a
+    # head that shrinks them changes every composition's result.
+    root = tmp_path / "rulespec-us"
+    _repository(root)
+    first, second = "tests/fixtures/one.yaml", "tests/fixtures/two.yaml"
+    (root / "tests/fixtures").mkdir(parents=True)
+    for changed in (first, second):
+        (root / changed).write_text("pending: []\n", encoding="utf-8")
+    heavy = _formula_file(30).encode()
+    one = composer_index_work(yaml.safe_load(heavy))
+    events = scope._composer_payload(heavy)[1]
+    size = len(heavy)
+
+    def select(changed):
+        return _select(root, changed, base=lambda path: heavy)
+
+    monkeypatch.setattr(scope, "COMPOSER_INDEX_WORK_LIMIT", one + one // 2)
+    assert select({first}).paths == ()
+    by_work = select({first, second})
+    monkeypatch.setattr(scope, "COMPOSER_INDEX_WORK_LIMIT", 10**12)
+    monkeypatch.setattr(scope, "COMPOSER_FILE_BYTES_LIMIT", size + size // 2)
+    assert select({first}).paths == ()
+    by_bytes = select({first, second})
+    monkeypatch.setattr(scope, "COMPOSER_FILE_BYTES_LIMIT", 16 * 1024 * 1024)
+    monkeypatch.setattr(scope, "COMPOSER_EVENT_LIMIT", events + events // 2)
+    assert select({first}).paths == ()
+    by_events = select({first, second})
+
+    for selection in (by_work, by_bytes, by_events):
+        assert set(selection.paths) == {COMPOSITION, TARIFF}
+    assert by_work.reasons[TARIFF][0].startswith(
+        "composer index work of the base versions of changed files"
+    )
+    assert by_bytes.reasons[TARIFF][0].startswith(
+        f"composer loaded base versions of changed files of over {size + size // 2}"
+    )
+    assert by_events.reasons[TARIFF][0].startswith(
+        "composer parsed base versions of changed files of over "
+        f"{events + events // 2} YAML events"
+    )

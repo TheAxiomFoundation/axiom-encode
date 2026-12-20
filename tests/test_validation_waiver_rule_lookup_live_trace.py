@@ -20,6 +20,11 @@ open only inside them. A child fragment imports a module outside every place
 of the location rule: the child-fragment check reads it, and the read set
 must hold it.
 
+The federal slot check is a fifth read: for a waived state module in a
+directory that a program's state scope holds, it derives the program's
+federal slots from the federal scope's import closure. A second fixture with
+a program checks that those opens are explained by the scope's slot rule.
+
 Limits: the engine child process is not traced; no fixture module is in a
 statute section four levels deep or has child fragments with exception lists,
 so those two scans are checked by place only when they run.
@@ -28,6 +33,7 @@ so those two scans are checked by place only when they run.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -49,7 +55,9 @@ _CHILD = frozenset(
     }
 )
 _SECTION = "_same_section_output_terms"
-_SCANS = frozenset({_INDEX, _SIBLING, _SECTION}) | _CHILD
+# The federal slot check's derivation, and its cache's digests of the files.
+_SLOT = frozenset({"program_slots", "load_closure", "_formula_texts"})
+_SCANS = frozenset({_INDEX, _SIBLING, _SECTION}) | _CHILD | _SLOT
 
 _CASE = live._CASE
 # Modules that are no sibling of a fixture module, are not below one and are
@@ -147,15 +155,20 @@ def _unexplained(root: Path, module: str, opens) -> list[tuple[str, list[str]]]:
     """Return the opens of search-root modules that the scope does not cover."""
 
     with _rulespec_routing_cache_scope(), _rulespec_resolution_cache_scope():
-        closure, upstream_roots, _composition = _ReadSets(root, ()).read_set(
+        reader = _ReadSets(root, ())
+        closure, upstream_roots, _composition = reader.read_set(
             module, include_index_files=False
         )
+        slot_keys = reader.slot_keys(root / module)
     search_names = {root_path.name for root_path in upstream_roots}
     waived = PurePosixPath(module)
     problems = []
     for opened, stack in opens:
         path = PurePosixPath(opened)
         if opened in closure or path.suffix != ".yaml" or opened.endswith(".test.yaml"):
+            continue
+        if path.parts[0] == "programs":
+            # A change under `programs/` forces the full audit.
             continue
         scans = stack & _SCANS
         if not scans:
@@ -175,6 +188,10 @@ def _unexplained(root: Path, module: str, opens) -> list[tuple[str, list[str]]]:
             or (_SIBLING in scans and sibling)
             or (scans & _CHILD and below)
             or (_SECTION in scans and section)
+            or (
+                scans & _SLOT
+                and (slot_keys is None or reader.key(root / opened) in slot_keys)
+            )
         )
         if not covered:
             problems.append((opened, sorted(scans)))
@@ -263,3 +280,61 @@ def test_a_new_route_to_a_search_root_module_is_reported(
 
     expected = ["no known scan"] if route == "new" else [_SIBLING]
     assert problems == [(_FAR[0], expected)]
+
+
+# The federal slot check reads this module for us-ca module 3, whose
+# directory the program's state scope holds. It is no sibling, not below a
+# waived module and in no section of one, and shares no placement pair.
+_SLOT_READER = "us/regulations/9/slot-reader.yaml"
+_SLOT_PROGRAM = "programs/us-ca/demo/fy-2026.yaml"
+
+
+@pytest.fixture(scope="module")
+def program_repository(repository, tmp_path_factory):
+    source, corpus, release, engine = repository
+    root = tmp_path_factory.mktemp("waiver-slot-trace") / "rulespec-us"
+    shutil.copytree(source, root, symlinks=True)
+    reader = invariant._far_payload(_CASE, "unrelated")
+    reader["rules"][1]["name"] = "slot_reader_total"
+    # `total_3` is defined by the state module only: a federal slot.
+    reader["rules"][1]["versions"][0]["formula"] = "amount_far + total_3"
+    invariant._write_yaml(root / _SLOT_READER, reader)
+    invariant._write_yaml(
+        root / _SLOT_PROGRAM,
+        {
+            "program": "us-ca/demo",
+            "period": "2026-01",
+            "outputs": ["slot_reader_total"],
+            "scope": {
+                "federal": ["regulations/9/slot-reader"],
+                "state": ["statutes/1/3"],
+            },
+        },
+    )
+    return root.resolve(), corpus, release, engine
+
+
+def test_federal_slot_reads_are_explained_by_the_slot_rule(program_repository):
+    root = program_repository[0]
+    module = _CASE.module_path(3)
+
+    opens = _fingerprint(program_repository, module)
+
+    reader_stacks = [stack for opened, stack in opens if opened == _SLOT_READER]
+    # The index reads the reader too (it is in a search root); the slot
+    # derivation opens it apart from the index.
+    assert any(stack & _SLOT and _INDEX not in stack for stack in reader_stacks)
+    assert _unexplained(root, module, opens) == []
+
+
+def test_a_slot_read_without_the_slot_rule_is_reported(program_repository, monkeypatch):
+    """Known-bad: the scope without its slot rule misses the reader."""
+
+    root = program_repository[0]
+    module = _CASE.module_path(3)
+    opens = _fingerprint(program_repository, module)
+    monkeypatch.setattr(_ReadSets, "slot_keys", lambda self, module: frozenset())
+
+    problems = _unexplained(root, module, opens)
+
+    assert [opened for opened, _scans in problems] == [_SLOT_READER]

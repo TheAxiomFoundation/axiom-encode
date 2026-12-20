@@ -21,6 +21,7 @@ import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from yaml.tokens import AliasToken, AnchorToken
 
+from .checks import ValidationIssue
 from .constants import RULESPEC_ATOMIC_MODULE_ROOTS
 from .corpus_resolver import (
     normalize_corpus_identifier,
@@ -28,14 +29,22 @@ from .corpus_resolver import (
 )
 from .harness.validator_pipeline import (
     _parse_rulespec_target,
+    evaluate_numeric_grounding_values_scoped,
     find_ungrounded_numeric_issues_scoped,
 )
+from .owner_checks import LEGACY_V1_OWNER_SHAPE_CHECK
 from .proof_hash_migration import (
     _proof_import_scalar_nodes,
     _ProofImportScan,
     _render_scalar,
     _resolve_base_bound_cascade,
 )
+from .validation_waiver_migration import (
+    WaiverTransition,
+    load_waiver_transition,
+    require_importers_reach_changed_files,
+)
+from .validation_waivers import ValidationWaiverError
 
 PLAN_SCHEMA: Final = "axiom-encode/retired-source-metadata-migration-plan/v1"
 RECEIPT_SCHEMA: Final = "axiom-encode/retired-source-metadata-migration-receipt/v1"
@@ -62,6 +71,10 @@ PLURAL_HISTORY_RATIONALE: Final = (
     "The removed plural corpus_citation_paths field listed these paths and "
     "the first listed path is the primary citation"
 )
+# Optional section of a v3 plan: the waiver ledger operations of the migrated
+# files (retire, reduce, consume). The receipt binds the plan, so it binds
+# each operation, both fingerprints, both outcomes and the removed findings.
+WAIVER_TRANSITION_KEY: Final = "waiver_transition"
 MIGRATION_TOOL: Final = "axiom-encode migrate-retired-source-metadata"
 RECEIPT_DIR: Final = Path(".axiom") / "retired-source-metadata-migrations"
 _GIT_OBJECT = re.compile(r"[0-9a-f]{40}")
@@ -76,7 +89,17 @@ _SHAPE_DECISION = (
 
 
 class RetiredSourceMetadataError(ValueError):
-    """A requested edit cannot be proved to be the admitted neutral migration."""
+    """A requested edit cannot be proved to be the admitted neutral migration.
+
+    ``issues`` holds the typed issues of a declared check that caused the
+    refusal, so a caller that reports the refusal can keep the check id.
+    """
+
+    def __init__(self, *args: object, issues: Sequence[object] = ()) -> None:
+        super().__init__(*args)
+        self.issues: tuple[ValidationIssue, ...] = tuple(
+            issue for issue in issues if isinstance(issue, ValidationIssue)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +144,106 @@ class RetiredSourceMetadataMigration:
     receipt_bytes: bytes
     receipt_sha256: str
     receipt_relative: Path
+
+
+LEGACY_OWNER_SCHEMA: Final = "axiom-encode/applied-rulespec/v1"
+OWNER_KIND_LEGACY: Final = "legacy"
+OWNER_KIND_ABSENT: Final = "absent"
+OWNER_KIND_MIGRATED: Final = "migrated"
+# No owner record at the canonical position; only stale records at old-layout
+# positions, which the migration deletes. Unlike ``legacy``, no record of this
+# kind is required to bind the current bytes of the module.
+OWNER_KIND_OLD_LAYOUT: Final = "old-layout"
+# Fields that state a lineage or a transaction of the signed v5 lane. A v1
+# manifest that carries one is not the plain historical owner this rule admits.
+_LEGACY_OWNER_FORBIDDEN_FIELDS: Final = (
+    "migrated_manifest",
+    "retired_manifest",
+    "replacement_manifest",
+    "retained_successor_manifest",
+    "prior_manifest",
+    "retired_source_metadata",
+    "reviewed_replacement_pin_refresh",
+    "legacy_migration",
+    "replacement",
+)
+
+
+def legacy_owner_manifest_issues(
+    raw: bytes, *, expected_files: Mapping[str, str] | None
+) -> tuple[dict[str, object] | None, list[str]]:
+    """Check one historical v1 owner as untrusted lineage; trust no field of it.
+
+    A v1 manifest carries an HMAC that the guard does not verify, so its tool,
+    backend and model fields prove nothing and are not read. The rule is
+    structural: strict JSON, the v1 label with the v1 signature shape, no
+    lineage field of the signed lane, and ``applied_files`` equal to the exact
+    base bytes of every file the migration manifest will cover
+    (``expected_files``; ``None`` skips only that last comparison).
+    """
+
+    def unique_object(pairs):
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    issues: list[str] = []
+
+    def refuse(message: str) -> None:
+        issues.append(ValidationIssue(message, check=LEGACY_V1_OWNER_SHAPE_CHECK))
+
+    try:
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    except (ValueError, UnicodeError, RecursionError):
+        refuse("legacy owner manifest is not strict JSON")
+        return None, issues
+    if not isinstance(payload, dict):
+        refuse("legacy owner manifest is not a JSON object")
+        return None, issues
+
+    if payload.get("schema_version") != LEGACY_OWNER_SCHEMA:
+        refuse("legacy owner manifest is not schema v1")
+    tool = payload.get("tool")
+    if not isinstance(tool, str) or not tool.strip():
+        refuse("legacy owner manifest names no tool")
+    signature = payload.get("signature")
+    if (
+        not isinstance(signature, dict)
+        or signature.get("algorithm") != "hmac-sha256"
+        or not isinstance(signature.get("key_id"), str)
+        or not isinstance(signature.get("value"), str)
+    ):
+        refuse("legacy owner manifest does not have the v1 signature shape")
+    if any(field in payload for field in _LEGACY_OWNER_FORBIDDEN_FIELDS):
+        refuse("legacy owner manifest claims signed-lane lineage")
+    entries = payload.get("applied_files")
+    actual: dict[str, str] = {}
+    if not isinstance(entries, list) or not entries:
+        refuse("legacy owner manifest applied_files is malformed")
+    else:
+        for index, entry in enumerate(entries):
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"path", "sha256"}
+                or not isinstance(entry.get("path"), str)
+                or not isinstance(entry.get("sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is None
+                or entry["path"] in actual
+            ):
+                refuse(f"legacy owner manifest applied_files[{index}] is malformed")
+                continue
+            actual[entry["path"]] = entry["sha256"]
+    # ``None``: a stale record at an old owner position. It is deleted, not
+    # carried, so it must have the v1 shape but need not bind current bytes.
+    if expected_files is not None and actual != dict(expected_files):
+        refuse(
+            "legacy owner manifest does not bind the exact base bytes of the "
+            "files it covers"
+        )
+    return (payload if not issues else None), issues
 
 
 def _sha256(raw: bytes) -> str:
@@ -189,16 +312,28 @@ def load_plan_bytes(raw: bytes) -> RetiredSourceMetadataPlan:
     """Parse exact-schema authority bound to a full RuleSpec base commit."""
 
     payload = _load_json(raw, label="migration plan", limit=1024 * 1024)
-    if not isinstance(payload, dict) or set(payload) != {
-        "schema_version",
-        "base_commit",
-        "modules",
-    }:
+    required = {"schema_version", "base_commit", "modules"}
+    if not isinstance(payload, dict) or set(payload) - {WAIVER_TRANSITION_KEY} != (
+        required
+    ):
         raise RetiredSourceMetadataError(
             "migration plan must contain exactly schema_version, base_commit, modules"
         )
     if payload["schema_version"] not in PLAN_SCHEMAS:
         raise RetiredSourceMetadataError("migration plan schema_version is unsupported")
+    if WAIVER_TRANSITION_KEY in payload:
+        # Only the v3 plan may carry the waiver ledger transition, and its
+        # exact schema and proofs are those of validation_waiver_migration.
+        if payload["schema_version"] != PLAN_SCHEMA_V3:
+            raise RetiredSourceMetadataError(
+                "only a v3 migration plan may carry waiver_transition"
+            )
+        try:
+            load_waiver_transition(payload[WAIVER_TRANSITION_KEY])
+        except ValidationWaiverError as exc:
+            raise RetiredSourceMetadataError(
+                f"migration plan waiver_transition is invalid: {exc}"
+            ) from exc
     base = payload["base_commit"]
     if not isinstance(base, str) or _GIT_OBJECT.fullmatch(base) is None:
         raise RetiredSourceMetadataError(
@@ -1086,8 +1221,14 @@ def require_no_new_numeric_finding(
     """Refuse a promoted primary that makes a rule's number ungrounded.
 
     A plural list let every listed unit ground the module's numbers. One
-    primary citation does not: a rule whose proof atom carries table cells and
-    no excerpt, for example, is grounded by the module's source text only. So
+    primary citation does not. The validator reads, for each number, the
+    module source (the primary) and the evidence of the proof atom at the
+    number's own path. For a module that this migration writes (the record
+    ``plural_citation_history``), an atom that cites a listed unit also gets
+    the text of that unit (owner decision of 2026-12-17), so a table on the
+    second listed page stays grounded when its own rule cites that page. A
+    number that only another listed unit states, or a rule with no atom at the
+    number's path, is not grounded. So
     the validator's own grounding check runs twice for each module whose
     primary a plural list gave: on the base bytes with the text of all listed
     units as the module source, and on the migrated bytes with the text of the
@@ -1208,6 +1349,199 @@ def finding_identity(
     return name, _sha256(canonical_json_bytes(payload))[:16]
 
 
+# The validator's finding for a number that its evidence does not state. The
+# validator has no typed check for it; a test pins this text against the
+# validator's own output.
+_NUMERIC_FINDING: Final = re.compile(
+    r"Ungrounded generated numeric literal: (?P<display>.+?) does not appear "
+    r"as a substantive numeric value in the source text\."
+)
+
+
+# The validator's finding for a proof import whose declared hash is not the
+# hash of the target module. The validator has no typed check for it; a test
+# pins this text against the validator's own output.
+_PROOF_IMPORT_HASH_FINDING: Final = re.compile(
+    r"Proof import hash mismatch: `(?P<rule>[^`]+)` proof atom (?P<atom>\d+) "
+    r"imports `(?P<target>[^`]+)` with `hash: (?P<declared>[^`]+)`, "
+    r"expected `(?P<expected>sha256:[0-9a-f]{64})`\."
+)
+_MASKED_TARGET_HASH: Final = "<target module hash>"
+CASCADE_REKEYED_REASON: Final = "cascade-rekeyed-stale-pin"
+
+
+def cascade_rekeyed_findings(
+    before: "Sequence[Mapping[str, object]]",
+    after: "Sequence[Mapping[str, object]]",
+    cascade_rewrites: "Sequence[Mapping[str, object]]",
+) -> list[Mapping[str, object]] | None:
+    """Return the base findings that the cascade only re-keyed, or ``None``.
+
+    A proof import that pins a target module at a hash that is already stale
+    on the base keeps that pin: the cascade rewrites only current pins. When
+    the migration changes the target module, the validator's finding for the
+    stale pin names the new hash of the target as the expected value. That is
+    the same finding with a new key. It is accepted only when all three hold:
+
+    1. the declared hash is unchanged: the finding text, with only the
+       expected hash masked, is byte-identical on both sides;
+    2. the expected hash moves exactly from the base hash to the replacement
+       hash of the one cascade pair that the migration's own receipt records
+       for the same target module (every rewrite of that module carries the
+       same pair);
+    3. with the expected hash masked, the base and after finding sets of the
+       module are the same multiset.
+
+    Anything else returns ``None``, and the caller refuses as before. The
+    result lists the base findings whose expected hash moved.
+    """
+
+    pairs: dict[str, set[tuple[object, object]]] = {}
+    for record in cascade_rewrites:
+        pairs.setdefault(str(record.get("target_path")), set()).add(
+            (record.get("base_target_hash"), record.get("replacement_hash"))
+        )
+
+    def keyed(findings):
+        groups: dict[tuple[str, str], list[tuple[str | None, str | None]]] = {}
+        for finding in findings:
+            message = str(finding.get("message"))
+            match = (
+                None
+                if finding.get("check")
+                else _PROOF_IMPORT_HASH_FINDING.fullmatch(message)
+            )
+            if match is None:
+                identity = finding_identity(finding)
+                groups.setdefault(identity, []).append((None, None))
+                continue
+            masked = (
+                message[: match.start("expected")]
+                + _MASKED_TARGET_HASH
+                + message[match.end("expected") :]
+            )
+            identity = finding_identity({**finding, "message": masked})
+            groups.setdefault(identity, []).append((match["target"], match["expected"]))
+        return groups
+
+    base_groups, after_groups = keyed(before), keyed(after)
+    if {key: len(value) for key, value in base_groups.items()} != {
+        key: len(value) for key, value in after_groups.items()
+    }:
+        return None
+    moved: set[tuple[str, str]] = set()
+    for key, base_items in base_groups.items():
+        after_items = after_groups[key]
+        if sorted(base_items, key=str) == sorted(after_items, key=str):
+            continue
+        target = base_items[0][0]
+        if target is None:
+            return None
+        reference = _parse_rulespec_target(target)
+        if reference is None:
+            return None
+        target_path = (Path(reference.prefix) / reference.relative_path).as_posix()
+        recorded = pairs.get(target_path, set())
+        if len(recorded) != 1:
+            return None
+        ((old, new),) = recorded
+        if not isinstance(old, str) or not isinstance(new, str) or old == new:
+            return None
+        if any(expected != old for _, expected in base_items) or any(
+            expected != new for _, expected in after_items
+        ):
+            return None
+        moved.add(key)
+    if not moved:
+        return None
+    result = []
+    for finding in before:
+        message = str(finding.get("message"))
+        match = (
+            None
+            if finding.get("check")
+            else _PROOF_IMPORT_HASH_FINDING.fullmatch(message)
+        )
+        if match is None:
+            continue
+        masked = (
+            message[: match.start("expected")]
+            + _MASKED_TARGET_HASH
+            + message[match.end("expected") :]
+        )
+        if finding_identity({**finding, "message": masked}) in moved:
+            result.append(finding)
+    return result
+
+
+def _has_evidence_atom_without_citation(content: bytes) -> bool:
+    """Say whether a proof atom carries evidence text and cites no unit."""
+
+    try:
+        payload = yaml.safe_load(content.decode("utf-8"))
+    except (UnicodeError, yaml.YAMLError):
+        return True
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    for rule in rules if isinstance(rules, list) else ():
+        metadata = rule.get("metadata") if isinstance(rule, dict) else None
+        proof = metadata.get("proof") if isinstance(metadata, dict) else None
+        if not isinstance(proof, dict) and isinstance(rule, dict):
+            proof = rule.get("proof")
+        atoms = proof.get("atoms") if isinstance(proof, dict) else None
+        for atom in atoms if isinstance(atoms, list) else ():
+            source = atom.get("source") if isinstance(atom, dict) else None
+            if not isinstance(source, dict):
+                continue
+            cited = source.get("corpus_citation_path")
+            if isinstance(cited, str) and cited.strip():
+                continue
+            if any(
+                isinstance(source.get(field), str) and source[field].strip()
+                for field in ("excerpt", "quote")
+            ) or isinstance(source.get("table"), dict):
+                return True
+    return False
+
+
+def own_unit_grounded_numbers(
+    after: bytes, *, listed_paths: "Sequence[str]", source_text
+) -> frozenset[str]:
+    """Return the numbers of a migrated module that their own units state.
+
+    A number is in the result only when the text of the unit that its own
+    rule cites, in the proof atom at the number's own path, states it. The
+    validator's grounding function decides that, as it does for a module with
+    one source; no module source text is given, so nothing but the rule's own
+    atom can ground a number. Only the listed units are read: an atom that
+    cites another unit, or a listed unit that the release does not hold, has no
+    text. A rule with no atom at the number's path grounds nothing. A number
+    that the module writes in several places is in the result only when every
+    place is grounded this way.
+
+    The validator accepts an excerpt, a quote or a table cell of an atom that
+    cites no unit as it is written, with no unit text to hold it to. Such an
+    atom states a number that no listed unit is known to state, so a module
+    that has one gets the empty result: the function cannot tell which
+    numbers that atom grounded.
+
+    Each number is named as the validator's finding names it (``0.20 (0.2)``).
+    ``source_text`` returns the release text of one citation path, or ``None``.
+    """
+
+    if _has_evidence_atom_without_citation(after):
+        return frozenset()
+    texts = {path: source_text(path) for path in listed_paths}
+    grounded: dict[str, bool] = {}
+    for _line, raw, value, is_grounded in evaluate_numeric_grounding_values_scoped(
+        after.decode("utf-8"),
+        module_source_text=None,
+        proof_source_texts=texts,
+    ):
+        display = raw if raw == f"{value:g}" else f"{raw} ({value:g})"
+        grounded[display] = grounded.get(display, True) and bool(is_grounded)
+    return frozenset(display for display, every in grounded.items() if every)
+
+
 def finding_changes(
     before: "Sequence[Mapping[str, object]]",
     after: "Sequence[Mapping[str, object]]",
@@ -1259,6 +1593,7 @@ def require_no_new_finding(
     migration: "RetiredSourceMetadataMigration",
     *,
     findings,
+    source_text=None,
 ) -> list[dict[str, object]]:
     """Refuse a migration that changes a validator finding of a changed module.
 
@@ -1276,8 +1611,9 @@ def require_no_new_finding(
 
     A gained finding refuses the whole plan. A finding that the migrated
     module no longer has refuses it too, unless the retired layout itself
-    explains it. Three explanations are accepted, each only on a primary and
-    each decided from the finding's own text, with no judgment:
+    explains it. Four explanations are accepted, each only on a primary and
+    each decided with no judgment (the first three from the finding's own
+    text, the fourth by the validator's grounding function):
 
     - ``retired-layout``: one of the two findings that the layout causes
       (``RETIRED_LAYOUT_FINDINGS``). The migration exists to remove them.
@@ -1291,6 +1627,14 @@ def require_no_new_finding(
       ``values`` entry, on a module whose ``values`` the migration removes.
       The parameter rule restates that entry (the v3 proof), and the numeric
       grounding check still reads the rule's own number.
+    - ``own-unit-grounding`` (owner decision of 2026-12-17): an "Ungrounded
+      generated numeric literal" finding on a module whose plural list the
+      migration removes, when the unit that the number's own rule cites states
+      the number (``own_unit_grounded_numbers``). On the base bytes the
+      validator reads no text for a plural list, so it reports the number; on
+      the migrated bytes it reads the cited unit. The explanation needs
+      ``source_text`` (the release text of one citation path, or ``None``);
+      without it no numeric finding is explained.
 
     Any other finding that goes is a validator result that one primary
     changed and nobody read: a check that the primary's text now satisfies or
@@ -1298,6 +1642,12 @@ def require_no_new_finding(
     so it needs the same reviewed decision. The accepted ones do not go
     unseen: every one is returned with its explanation, and the command
     prints the list.
+
+    One more case, only on a changed file that is no primary (owner decision
+    of 2026-12-18): a stale proof pin that the cascade keeps, whose finding
+    only names the target module's new hash (``cascade_rekeyed_findings``).
+    Its gained and gone findings are one finding with the reason
+    ``cascade-rekeyed-stale-pin``.
 
     No model, oracle or engine is called.
     """
@@ -1325,8 +1675,24 @@ def require_no_new_finding(
             and message.startswith(_REMOVED_VALUES_FINDING)
         ):
             return "removed-values"
+        listed = primary.get("removed_corpus_citation_paths")
+        numeric = _NUMERIC_FINDING.match(message)
+        if (
+            listed is not None
+            and source_text is not None
+            and record["check"] == "untyped"
+            and numeric is not None
+        ):
+            if path not in own_unit:
+                own_unit[path] = own_unit_grounded_numbers(
+                    after_bytes[path], listed_paths=listed, source_text=source_text
+                )
+            if numeric["display"] in own_unit[path]:
+                return "own-unit-grounding"
         return None
 
+    after_bytes = {item.path.as_posix(): item.after for item in migration.files}
+    own_unit: dict[str, frozenset[str]] = {}
     report: list[dict[str, object]] = []
     for item in sorted(migration.files, key=lambda item: item.path.as_posix()):
         path = item.path.as_posix()
@@ -1346,6 +1712,26 @@ def require_no_new_finding(
             ) from exc
         explained = [(record, explanation(path, record)) for record in removed]
         unexplained = [record for record, reason in explained if reason is None]
+        rekeyed = (
+            cascade_rekeyed_findings(
+                before, after, migration.receipt.get("cascade_rewrites") or ()
+            )
+            if (gained or unexplained) and path not in primaries
+            else None
+        )
+        if rekeyed is not None:
+            # A stale pin of an importer that the cascade does not rewrite:
+            # the same findings, keyed by the target module's new hash.
+            moved = {str(finding.get("message")) for finding in rekeyed}
+            explained = [
+                (
+                    record,
+                    CASCADE_REKEYED_REASON if record["message"] in moved else reason,
+                )
+                for record, reason in explained
+            ]
+            gained = []
+            unexplained = [record for record, reason in explained if reason is None]
         if gained or unexplained:
             changed = gained or unexplained
             raise RetiredSourceMetadataError(
@@ -1528,6 +1914,22 @@ def _leaves_first(
     return tuple(result)
 
 
+def plan_waiver_transition(
+    plan: RetiredSourceMetadataPlan,
+) -> WaiverTransition | None:
+    """Return the plan's parsed waiver ledger transition, if it carries one."""
+
+    raw = plan.payload.get(WAIVER_TRANSITION_KEY)
+    if raw is None:
+        return None
+    try:
+        return load_waiver_transition(raw)
+    except ValidationWaiverError as exc:
+        raise RetiredSourceMetadataError(
+            f"migration plan waiver_transition is invalid: {exc}"
+        ) from exc
+
+
 def build_migration(
     plan: RetiredSourceMetadataPlan,
     *,
@@ -1624,6 +2026,23 @@ def build_migration(
         MigrationFile(Path(path), base_files[path], final[path], path in rewritten)
         for path in ordered_paths
     )
+    transition = plan_waiver_transition(plan)
+    if transition is not None and not transition.changed_paths <= set(ordered_paths):
+        raise RetiredSourceMetadataError(
+            "waiver_transition names a path that the migration does not change: "
+            + ", ".join(sorted(transition.changed_paths - set(ordered_paths)))
+        )
+    if transition is not None and transition.importers:
+        # An importer keeps its bytes. The plan only names it: its import
+        # closure is read from the base tree, here and in every replay.
+        try:
+            require_importers_reach_changed_files(
+                transition, base_files=base_files, changed_paths=ordered_paths
+            )
+        except ValidationWaiverError as exc:
+            raise RetiredSourceMetadataError(
+                f"migration plan waiver_transition is invalid: {exc}"
+            ) from exc
     if prior_manifests is not None and set(prior_manifests) != set(ordered_paths):
         raise RetiredSourceMetadataError(
             "prior owners must cover every migrated file exactly"

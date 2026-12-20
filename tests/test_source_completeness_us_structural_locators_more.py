@@ -31,6 +31,7 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from axiom_encode.harness import numeric_recall_structural_labels
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
     extract_named_scalar_occurrences,
@@ -127,6 +128,12 @@ def _readings(source: str, citation: str) -> tuple[set[float], set[float]]:
 
 def _main(patch):
     patch.setattr(sc, "_us_structural_locator_spans_more", lambda text, **_: [])
+    # The inline list rule proves some of the same labels by another route.
+    patch.setattr(
+        numeric_recall_structural_labels,
+        "inline_list_ordinal_discharges",
+        lambda text, **_: (),
+    )
 
 
 def _main_readings(monkeypatch, source: str, citation: str):

@@ -319,11 +319,27 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      # The variable AXIOM_SIGNING_APP_CLIENT_ID in the snap-queue-finalization
+      # environment is the switch: not set, the pull request opens with
+      # AXIOM_REPO_TOKEN as before; set, it opens only with a token of the
+      # signing App, limited to this repository and pull-requests write, with
+      # no fallback (tests/test_signing_app_token.py).
+      - name: Create App token for open reviewed queue activation pull request
+        id: app_token_activation_pull_request
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+
       - name: Open reviewed queue activation pull request
         env:
           BRANCH: ${{ steps.activation.outputs.branch }}
           EXPECTED_HEAD_SHA: ${{ steps.activation.outputs.head_sha }}
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_activation_pull_request.outputs.token) || '' }}
           NEW_RULESPEC_REF: ${{ inputs.new_rulespec_ref }}
         run: |
           set -euo pipefail

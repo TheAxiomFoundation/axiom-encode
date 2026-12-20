@@ -169,6 +169,9 @@ def _assert_kept(switched_off, source, citation, kept) -> None:
 def test_every_rule_is_registered():
     assert set(labels.STRUCTURAL_LABEL_RULES) == {
         labels.RULE_LIST_ORDINAL,
+        labels.RULE_INLINE_LIST_ORDINAL,
+        labels.RULE_HISTORY_BLOCK,
+        labels.RULE_RUNNING_HEADER,
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_SECTION_LABEL,
         labels.RULE_DIGIT_JOINER,

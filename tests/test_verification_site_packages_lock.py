@@ -306,7 +306,37 @@ def _program_engine_commands(script: str, commands: list[Command]) -> list[Comma
     return commands
 
 
+def _expand_retired_apply_args(script: str) -> str:
+    """Model only the isolated installer's bounded output, before other arrays."""
+    expansion = '"${retired_apply_args[@]}"'
+    if (
+        script.count(expansion) != 1
+        or script.count("retired_apply_args") != 2
+        or script.count("retired_apply_flags") != 2
+    ):
+        return script
+    definition = [
+        'retired_apply_flags="$(sudo .venv/bin/python -I scripts/install_retired_apply_inventory.py '
+        '"$RETIRED_APPLY_COMMIT" "$RETIRED_APPLY_SHA256" "$RETIRED_APPLY_ROOTS" "$TRUST_APPLY_ROOT")"',
+        "IFS=' ' read -r -a retired_apply_args <<< \"$retired_apply_flags\"",
+    ]
+    lines = _logical_lines(script)
+    for index, line in enumerate(lines):
+        if (
+            index >= 2
+            and lines[index - 2 : index] == definition
+            and f'--retired-corpus-release-root "$TRUST_RETIRED_CORPUS_RELEASE_ROOT" {expansion} --git '
+            in line
+        ):
+            return script.replace(
+                expansion,
+                "--retired-apply-root synthetic --retired-apply-inventory /etc/axiom-retired-apply-inventory.json",
+            )
+    return script
+
+
 def _commands(name: str, job: str, script: str) -> list[Command]:
+    script = _expand_retired_apply_args(script)
     commands = _program_engine_commands(
         script, list(_script_commands(script, name, job))
     )
@@ -1748,6 +1778,27 @@ def test_a_provision_uses_the_value_its_parser_keeps():
 
     assert violations == []
     assert provisions == len(STAGING) + len(LOCKED_VENV_PROVISIONS)
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("-I scripts/install_retired_apply_inventory.py", "other.py"),
+        ("read -r -a retired_apply_args", "read -r -a other"),
+        ('"${retired_apply_args[@]}"', '"${retired_apply_args[*]}"'),
+        (
+            "retired_apply_flags=",
+            "retired_apply_args+=(--site-packages other)\nretired_apply_flags=",
+        ),
+    ],
+)
+def test_unrecognized_retired_apply_array_fails_closed(old, new):
+    workflows = _load_workflows()
+    step = _provision_step("bulk-encode.yml", workflows)
+    assert old in step["run"]
+    step["run"] = step["run"].replace(old, new)
+    violations, _ = _provision_violations(workflows)
+    assert any("provisioner refuses its arguments" in item for item in violations)
 
 
 def test_reviewed_selector_array_preserves_both_provision_argument_sets():

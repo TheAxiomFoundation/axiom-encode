@@ -181,7 +181,9 @@ counts as its module.
    closure keeps every candidate path of every target, present or absent, so a
    target that is added or deleted is covered. The modules below `<module>/`
    are starts of that walk too: the child-fragment check reads the exported
-   rule names of every module that a child imports, wherever it is.
+   rule names of every module that a child imports. Some static checks drop
+   a jurisdiction prefix and resolve the path as an unprefixed import, so
+   the walk keeps those candidates for a prefixed import as well.
 3. Validation searches the changed module: the changed module is in the
    waiver's own jurisdiction or in an ancestor jurisdiction, and one of these
    holds (see "Search rule"):
@@ -243,7 +245,8 @@ module forces the full audit.
 ## Search rule
 
 The validator reads the other modules of a waived module's search roots (its
-own jurisdiction and each ancestor jurisdiction) in four directory scans:
+own jurisdiction and each ancestor jurisdiction) in four directory scans, and
+in the federal slot check (below):
 
 | Scan | Reads | What it uses of a module |
 | --- | --- | --- |
@@ -287,6 +290,27 @@ recursion, before anything is constructed. The waived module's own pairs
 follow the same rule: a waived module that is not plain is selected for every
 changed module of its search roots.
 
+### The federal slot check (a fifth read)
+
+The validator's federal slot check (`find_program_slot_fill_issues`) reads
+far modules in another way. For a waived state module, it takes each program
+whose state scope holds a module in the waived module's directory, and derives
+that program's federal slots from the program file and the import closure of
+the federal scope. It refuses a state rule that takes a slot's name on another
+entity or period, and the issue names the federal reader. Those federal
+modules are not in the waived module's read set and are not found by a
+directory scan, and the placement pairs never match them: a slot is a name
+that federal rules read and no federal rule defines.
+
+The scope selects the waiver for a changed module that is one of the files
+this derivation looks up (with the validator's own `program_slots`, missing
+targets included), in any jurisdiction. When the derivation raises, every
+changed module selects the waiver: the validator skips such a program, and a
+change can turn the skip into an issue. A change of a program file is under
+`programs/` and forces the full audit. Review of the merged head found this
+read; before, a changed federal reader that only the slot check reads
+selected no state waiver.
+
 The scope keeps the earlier, wider rule (every waiver below the changed
 module's jurisdiction) when:
 
@@ -313,11 +337,19 @@ Evidence:
   that is not beside, below or in a section key and shares no pair changes
   the real same-section check of a waived module (`206.30` normalized to
   section `206`), and is selected; the same path changed, not added, is not.
+  A federal reader that only the slot check reads changes its period: the
+  real slot check refuses the waived state module, and the scope selects that
+  waiver and no other; a federal module outside every slot closure selects
+  nothing; a slot derivation that raises selects the waiver.
 - `tests/test_validation_waiver_rule_lookup_live_trace.py` (real engine): the
   call stack of every file that a real fingerprint opens. A module outside
   the waived module's read set (its closure and the closures of its child
   modules) is opened only by the four scans: by the index only inside the
-  search roots, and by another scan only in its place. A child fragment
+  search roots, and by another scan only in its place. A second fixture adds
+  a program whose state scope holds a waived module's directory: the federal
+  slot check opens the program's federal reader, and those opens are
+  explained only by the scope's slot rule (without it the reader is
+  reported). A child fragment
   imports a module outside every place, and a read set without the child
   modules' imports is reported.
 - `tests/test_validation_waiver_incremental_invariant.py` (real engine): for
@@ -569,13 +601,22 @@ The composer's corpus index walks the formulas of every rule of every file it
 loads, with a cost that grows with the product of a file's identifier
 occurrences and its unique identifiers. A file that loads can still take the
 composer past its timeout. The selector computes an upper bound of that work
-(`composer_index_work`) and of the bytes over all changed composer files of a
-change set. Over 200,000,000 units of work (the largest real file needs about
-190,000; the pinned composer takes about 1.5 to 3.5 ns for each unit) or over
-16 MiB in all, every composition is selected. It needs the file's base version too: a file that the
+(`composer_index_work`), and counts the bytes and the YAML events over all
+changed composer files of a change set. Over 200,000,000 units of work (the
+largest real file needs about 190,000; the pinned composer takes about 1.5 to
+3.5 ns for each unit), over 2,000,000 events (the largest real file has about
+200,000), or over 16 MiB in all, every composition is selected. Bytes alone
+do not bound the parse: a 16 MiB file of one list of short scalars took the
+pinned composer 74 s and 5.2 GiB. It needs the file's base version too: a file that the
 composer refused at the base made every composition fail there, and repairing
-it changes every composition's result. `programs/**` and the composer
-executable are not classified: a change of either forces the full audit.
+it changes every composition's result. The base versions of the changed
+files are held to the same three bounds, summed over the change set: base
+versions that the composer could load only past a bound (or its timeout)
+failed every composition at the base. The selector's own parse stops at the
+event bound that is left, before anything is constructed, and a file past the
+byte bound is not parsed; the file then selects every composition.
+`programs/**` and the composer executable are not classified: a change of
+either forces the full audit.
 
 A file that the composer itself would read for a scope target
 (`rulespec-us/statutes/1.yaml` for `us:statutes/1`) would make it follow
@@ -652,7 +693,8 @@ YAML file forces the full audit before any of them matters.
 The 16 MiB limit is where the evidence ends, not a size that costs nothing.
 The pinned composer was run on a dense 16 MiB file (list entries to the last
 line): it composes the same program, one composer run takes about 10 s more,
-and the parse needs about 700 MiB of memory. The composer's timeout is 300 s.
+and the parse needs about 700 MiB of memory. That holds for that shape only;
+the event bound above covers files of many small nodes. The composer's timeout is 300 s.
 A test at the limit puts a line that breaks the load at the very end of such
 a file: the composer fails and the scope selects the composition. The
 largest real file (`oracle-coverage-pending.yaml`) is about 2 MiB.

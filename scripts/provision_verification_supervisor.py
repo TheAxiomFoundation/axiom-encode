@@ -26,12 +26,12 @@ The static passes below make that outcome reachable and durable:
   removes any ``Modules`` entry, in any case, in the prefix root or a library
   directory, and any ``lib`` or ``lib64`` entry inside a library directory:
   some builds take the prefix root as the interpreter's directory, where
-  ``Modules/Setup.local`` marks a build tree, and CPython 3.14.0 starts its
-  prefix search in ``lib/``. The provisioned interpreter's own directory then
-  keeps only regular files, none named ``Modules``: a directory beside the
-  interpreter (``bin/lib``, ``bin/Lib``) or a ``bin/Modules`` directory moves the
-  stdlib that path configuration finds, and an interpreter at the prefix root
-  is refused. Neither the launcher's ``-I`` (site-enabled) start nor the
+  ``Modules/Setup.local`` marks a build tree. The CPython 3.14.0 macOS build
+  used for the #2370 checks starts its prefix search in ``lib/``. The
+  provisioned interpreter's own directory then keeps only regular files,
+  none named ``Modules``. This also covers builds that search beside the
+  interpreter, and an interpreter at the prefix root is refused.
+  Neither the launcher's ``-I`` (site-enabled) start nor the
   supervisor's ``-I -S`` start therefore meets any of these forms, and the
   supervisor refuses them again in the finished tree (in ``lib/`` and
   ``lib64/`` for the zip slot).
@@ -260,11 +260,11 @@ def _purge_path_configuration_markers(runtime: Path) -> None:
 
     Path configuration takes ``<directory>/Modules/Setup.local`` as the mark of
     a build tree in the directory it treats as the interpreter's, and then
-    moves sys.prefix to the build's configured prefix. macOS
-    builds that derive that directory from libpython's location (CPython
-    3.13.13 and 3.14.4, for example) take the prefix root, and some builds
-    (3.14.0) start their prefix search in libpython's own directory, where a
-    nested ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
+    moves sys.prefix to the build's configured prefix. macOS builds that
+    derive that directory from libpython's location can take the prefix root.
+    The CPython 3.14.0 macOS build used for the #2370 checks starts its
+    prefix search in libpython's own directory, where a nested
+    ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
     sys.prefix to ``lib/``. Remove every ``Modules`` entry, in any case, from
     the prefix root and from each library directory, and every ``lib`` or
     ``lib64`` entry from each library directory. The real ``Setup.local``
@@ -318,13 +318,11 @@ def _purge_startup_carriers(root: Path) -> None:
 def _purge_interpreter_directory(runtime: Path, interpreter: Path) -> None:
     """Keep only regular files, none named ``Modules``, beside the interpreter.
 
-    On Linux and on some macOS builds (CPython 3.13.9 and 3.14.0, for example),
-    path configuration searches for the stdlib landmark starting at the
-    interpreter's own directory, so a ``bin/lib/python3.X`` tree moves
-    sys.prefix to bin/, and it takes ``bin/Modules/Setup.local`` as the mark of
-    a build tree. Both act under ``-I -S``. A POSIX install keeps only
-    executables and scripts in bin/, and the supervisor refuses any other
-    entry there. An interpreter at the prefix root has lib/ beside it, so
+    Builds that search from ``bin/`` can use a ``bin/lib/python3.X`` tree to
+    set sys.prefix or read ``bin/Modules/Setup.local`` as a build-tree marker
+    under ``-I -S``. The supervisor refuses the marker in every directory
+    the search could read, on every platform, whichever directory a build
+    starts from. An interpreter at the prefix root has lib/ beside it, so
     refuse that layout rather than purge the runtime's own directories.
     ``Modules`` matches in any case, under ``str.casefold``.
     """
@@ -613,6 +611,34 @@ def _resolve_trusted_git(raw_git: Path) -> Path:
     return resolved
 
 
+# The global options of every Git read of the guard's corpus attestation
+# carry (cli._CARRY_GIT_CONFIG). The wrapper accepts exactly this prefix, all
+# constants, for the carry's own reads. The wrapper's own options already
+# turn off fsmonitor, hooks and attribute files; the stat settings, the
+# submodule and untracked-file settings are not among them, and the carry's
+# status and index reads need them, so the prefix is not redundant.
+_CARRY_GIT_CONFIG = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.checkStat=default",
+    "-c",
+    "core.trustctime=true",
+    "-c",
+    "core.ignoreStat=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+
+
 def _install_trusted_git_wrapper(
     tool_directory: Path, interpreter: Path, trusted_git: Path
 ) -> Path:
@@ -797,13 +823,28 @@ def snapshot_clone(options):
         "    if len(args) < 3:\n"
         "        refuse('trusted git wrapper requires a command after -C')\n"
         "    cursor = 2\n"
+        "# The guard's corpus attestation carry reads with settings of its own:\n"
+        "# exactly these global options, all constants, and nothing after them\n"
+        "# but a command. Only that prefix is accepted, and only with the\n"
+        "# carry's own read shapes (carry_options below).\n"
+        f"CARRY_CONFIG = {list(_CARRY_GIT_CONFIG)!r}\n"
+        "carry = False\n"
+        "if cursor == 2 and args[2:2 + len(CARRY_CONFIG)] == CARRY_CONFIG:\n"
+        "    carry = True\n"
+        "    cursor += len(CARRY_CONFIG)\n"
+        "carry_commands = {\n"
+        "    'cat-file', 'config', 'diff-tree', 'ls-files', 'ls-tree',\n"
+        "    'rev-parse', 'status',\n"
+        "}\n"
         "allowed = {\n"
         "    'add', 'cat-file', 'diff', 'for-each-ref', 'grep', 'log',\n"
         "    'ls-files', 'ls-tree', 'merge-base',\n"
         "    'remote', 'rev-list', 'rev-parse', 'show', 'show-ref', 'status',\n"
         "    'symbolic-ref', 'clone',\n"
         "}\n"
-        "if cursor >= len(args) or args[cursor] not in allowed:\n"
+        "if cursor >= len(args) or args[cursor] not in (\n"
+        "    carry_commands if carry else allowed\n"
+        "):\n"
         "    selected = args[cursor] if cursor < len(args) else '<missing>'\n"
         "    refuse(f'trusted git wrapper refused command: {selected}')\n"
         "command = args[cursor]\n"
@@ -823,7 +864,54 @@ def snapshot_clone(options):
         "        and not any(character in value for character in '*?[\\\\')\n"
         "        and all(part not in {'', '.', '..'} for part in value.split('/'))\n"
         "    )\n"
+        "def carry_options():\n"
+        "    full = r'[0-9a-f]{40}'\n"
+        "    if command == 'ls-tree':\n"
+        "        if len(options) == 6:\n"
+        "            return (\n"
+        "                options[:3] == ['-z', '-l', '--full-tree']\n"
+        "                and re.fullmatch(full, options[3]) is not None\n"
+        "                and options[4] == '--'\n"
+        "                and safe_path(options[5])\n"
+        "            )\n"
+        "        return (\n"
+        "            len(options) == 5\n"
+        "            and options[:2] == ['-z', '--full-tree']\n"
+        "            and re.fullmatch(full, options[2]) is not None\n"
+        "            and options[3] == '--'\n"
+        "            and options[4].endswith('/')\n"
+        "            and safe_path(options[4][:-1])\n"
+        "        )\n"
+        "    if command == 'cat-file':\n"
+        "        return (\n"
+        "            len(options) == 2\n"
+        "            and options[0] == 'blob'\n"
+        "            and re.fullmatch(full, options[1]) is not None\n"
+        "        )\n"
+        "    if command == 'diff-tree':\n"
+        "        return (\n"
+        "            len(options) == 8\n"
+        "            and options[:6] == [\n"
+        "                '-r', '-z', '--raw', '--no-renames', '--no-ext-diff',\n"
+        "                '--ignore-submodules=none',\n"
+        "            ]\n"
+        "            and all(re.fullmatch(full, value) is not None for value in options[6:])\n"
+        "        )\n"
+        "    if command == 'status':\n"
+        "        return options == [\n"
+        "            '--porcelain=v1', '-z', '--ignore-submodules=none',\n"
+        "            '--untracked-files=all',\n"
+        "        ]\n"
+        "    if command == 'ls-files':\n"
+        "        return options in (['-v', '-z'], ['--others', '-z', '--', '.'])\n"
+        "    if command == 'config':\n"
+        "        return options == ['--bool', '--default', 'false', 'core.sparseCheckout']\n"
+        "    if command == 'rev-parse':\n"
+        "        return options in (['--show-toplevel'], ['--verify', 'HEAD^{commit}'])\n"
+        "    return False\n"
         "def allowed_options():\n"
+        "    if carry:\n"
+        "        return carry_options()\n"
         "    if command == 'add':\n"
         "        repository = args[1] if args[:1] == ['-C'] else ''\n"
         "        return (\n"
