@@ -1,0 +1,5 @@
+(3) The income eligibility limits, as described in this paragraph, are revised each October 1 to reflect the annual adjustment to the Federal income poverty guidelines for the 48 States and the District of Columbia, for Alaska, and for Hawaii.
+
+(i) 130 percent of the annual income poverty guidelines shall be divided by 12 to determine the monthly gross income standards, rounding the results upwards as necessary. For households greater than eight persons, the increment in the Federal income poverty guidelines is multiplied by 130 percent, divided by 12, and the results rounded upward if necessary.
+
+(ii) The annual income poverty guidelines shall be divided by 12 to determine the monthly net income eligibility standards, rounding the results upward as necessary. For households greater than eight persons, the increment in the Federal income poverty guidelines is divided by 12, and the results rounded upward if necessary.

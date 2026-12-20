@@ -3804,6 +3804,31 @@ _JURISDICTION_SET_SIBLING_ROW = re.compile(
 # (`Maximum SNAP Allotments for 48 States and D.C. Household Size 48 States
 # and D.C. 1 $306 ...`).
 _JURISDICTION_SET_TITLE_CAPTION = re.compile(r"\s+Household[ \t]+Size\s+")
+# A jurisdiction partition in prose: `the 48 States` as one conjunct of a
+# coordinated list of named jurisdictions that also names Alaska and Hawaii as
+# their own conjuncts (`for the 48 States and the District of Columbia, for
+# Alaska, and for Hawaii`; `for the 48 States and D.C., Alaska, Guam, Hawaii,
+# and the U.S. Virgin Islands`). The 50 States less the two States the list
+# names is 48: the number is the size of a set that the sibling names already
+# identify, so it states no value of its own. `48` before any other noun
+# (`48 hours`, `48 percent`), a `48 States` phrase without both sibling
+# conjuncts (`The 48 States and DC must approve ...`, which can state an
+# operative count) and any other number (`the 47 States, Alaska and Hawaii`)
+# keep their demand. The span helper reads the conjuncts one by one and stops
+# at the first element that is not a listed jurisdiction.
+_JURISDICTION_PARTITION_HEAD = re.compile(
+    r"(?<![\w.,$])[Tt]he[ \t]+(?P<number>48)[ \t]+States\b"
+)
+# The word directly before `the 48 States`, read with its whole extent.
+_JURISDICTION_PARTITION_LEAD_WORD = re.compile(r"(?<![\w.])(?P<word>[a-z]+)[ \t]+\Z")
+_JURISDICTION_PARTITION_SEPARATOR = re.compile(
+    r"[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+"
+)
+_JURISDICTION_PARTITION_CONJUNCT = re.compile(
+    r"(?:(?!the\b)(?P<preposition>[a-z]+)[ \t]+)?(?:the[ \t]+)?"
+    r"(?P<name>Alaska\b|Hawaii\b|Guam\b|District[ \t]+of[ \t]+Columbia\b|"
+    r"D\.[ \t]?C\.|DC\b|(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands\b)"
+)
 _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
     r"\bWAC[ \t]+\d+-\d+-\d+[A-Za-z]?"
     r"(?:[ \t]*(?:,|and|or|through|to)[ \t]*\d+-\d+-\d+[A-Za-z]?)*"
@@ -22193,6 +22218,41 @@ def _english_subdivision_numeric_recall_spans(
                 yield label.start() + number.start(), label.start() + number.end()
 
 
+def _jurisdiction_partition_numeric_recall_spans(
+    source_text: str,
+) -> Iterable[tuple[int, int]]:
+    """Prove `the 48 States` is one part of a list that names Alaska and Hawaii.
+
+    A conjunct may repeat only the preposition that introduces `the 48
+    States` (`for the 48 States ..., for Alaska, and for Hawaii`); without
+    one, no conjunct may carry a preposition.
+    """
+
+    for head in _JURISDICTION_PARTITION_HEAD.finditer(source_text):
+        lead = _JURISDICTION_PARTITION_LEAD_WORD.search(
+            source_text, max(0, head.start() - 32), head.start()
+        )
+        lead_preposition = lead.group("word") if lead else None
+        position = head.end()
+        names: set[str] = set()
+        while True:
+            separator = _JURISDICTION_PARTITION_SEPARATOR.match(source_text, position)
+            if separator is None:
+                break
+            conjunct = _JURISDICTION_PARTITION_CONJUNCT.match(
+                source_text, separator.end()
+            )
+            if conjunct is None:
+                break
+            preposition = conjunct.group("preposition")
+            if preposition is not None and preposition != lead_preposition:
+                break
+            names.add(conjunct.group("name"))
+            position = conjunct.end()
+        if {"Alaska", "Hawaii"} <= names:
+            yield head.span("number")
+
+
 def _contiguous_states_numeric_recall_spans(
     source_text: str,
 ) -> Iterable[tuple[int, int]]:
@@ -22209,6 +22269,7 @@ def _contiguous_states_numeric_recall_spans(
             r"(?<!\w)the$", source_text[max(0, before - 4) : before], re.IGNORECASE
         ):
             yield identifier.span()
+    yield from _jurisdiction_partition_numeric_recall_spans(source_text)
     column_labels: set[int] = set()
     # The same geography as a table column label. Only the `Household Size`
     # column caption may precede it (text start, `the`, a currency, sign,

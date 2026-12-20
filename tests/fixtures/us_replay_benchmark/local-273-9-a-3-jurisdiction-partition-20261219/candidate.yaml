@@ -1,0 +1,173 @@
+format: rulespec/v1
+module:
+  summary: |-
+    The income eligibility limits, as described in this paragraph, are revised each October 1 to reflect the annual adjustment to the Federal income poverty guidelines for the 48 States and the District of Columbia, for Alaska, and for Hawaii.
+  source_verification:
+    corpus_citation_path: us/regulation/7/273/9/a/3
+    source_sha256: 324adffa30b8aade91bc261fb730d75c0a9162b687958a25fbaddfaa70788c8d
+  proof_validation:
+    required: true
+inputs:
+  - name: annual_income_poverty_guideline
+    entity: Household
+    dtype: Money
+    period: Month
+    description: Annual poverty guideline for the household's size and geographic schedule, applicable following the most recent October 1 revision.
+  - name: annual_poverty_guideline_increment
+    entity: Household
+    dtype: Money
+    period: Month
+    description: Annual additional-person poverty guideline increment for the household's geographic schedule, applicable following the most recent October 1 revision.
+  - name: household_size
+    entity: Household
+    dtype: Count
+    period: Month
+rules:
+  - name: gross_income_poverty_multiplier
+    kind: parameter
+    dtype: Rate
+    source: us/regulation/7/273/9(a)(3)(i)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: 130 percent of the annual income poverty guidelines shall be divided by 12 to determine the monthly gross income standards, rounding the results upwards as necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          1.30
+  - name: annual_to_monthly_divisor
+    kind: parameter
+    dtype: Integer
+    source: us/regulation/7/273/9(a)(3)(i)-(ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: The annual income poverty guidelines shall be divided by 12 to determine the monthly net income eligibility standards, rounding the results upward as necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          12
+  - name: additional_person_increment_size_threshold
+    kind: parameter
+    dtype: Count
+    source: us/regulation/7/273/9(a)(3)(i)-(ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: For households greater than eight persons, the increment in the Federal income poverty guidelines is divided by 12, and the results rounded upward if necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          8
+  - name: monthly_gross_income_standard
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    source: us/regulation/7/273/9(a)(3); us/regulation/7/273/9(a)(3)(i)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: The income eligibility limits, as described in this paragraph, are revised each October 1 to reflect the annual adjustment to the Federal income poverty guidelines for the 48 States and the District of Columbia, for Alaska, and for Hawaii.
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: 130 percent of the annual income poverty guidelines shall be divided by 12 to determine the monthly gross income standards, rounding the results upwards as necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          ceil(annual_income_poverty_guideline * gross_income_poverty_multiplier / annual_to_monthly_divisor)
+  - name: monthly_net_income_standard
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    source: us/regulation/7/273/9(a)(3); us/regulation/7/273/9(a)(3)(ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: The income eligibility limits, as described in this paragraph, are revised each October 1 to reflect the annual adjustment to the Federal income poverty guidelines for the 48 States and the District of Columbia, for Alaska, and for Hawaii.
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: The annual income poverty guidelines shall be divided by 12 to determine the monthly net income eligibility standards, rounding the results upward as necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          ceil(annual_income_poverty_guideline / annual_to_monthly_divisor)
+  - name: additional_person_increment_applies
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: us/regulation/7/273/9(a)(3)(i)-(ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: condition
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: For households greater than eight persons, the increment in the Federal income poverty guidelines is divided by 12, and the results rounded upward if necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          household_size > additional_person_increment_size_threshold
+  - name: monthly_gross_additional_person_increment
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    source: us/regulation/7/273/9(a)(3)(i)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: For households greater than eight persons, the increment in the Federal income poverty guidelines is multiplied by 130 percent, divided by 12, and the results rounded upward if necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          if additional_person_increment_applies: ceil(annual_poverty_guideline_increment * gross_income_poverty_multiplier / annual_to_monthly_divisor) else: 0
+  - name: monthly_net_additional_person_increment
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    source: us/regulation/7/273/9(a)(3)(ii)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/regulation/7/273/9/a/3
+              excerpt: For households greater than eight persons, the increment in the Federal income poverty guidelines is divided by 12, and the results rounded upward if necessary.
+    versions:
+      - effective_from: '0001-01-01'
+        formula: |-
+          if additional_person_increment_applies: ceil(annual_poverty_guideline_increment / annual_to_monthly_divisor) else: 0
