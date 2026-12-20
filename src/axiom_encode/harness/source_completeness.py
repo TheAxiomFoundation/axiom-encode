@@ -464,7 +464,7 @@ class _ExceptionWitness:
     maximum_transitions: tuple[tuple[str, str, str], ...] = ()
     # (ordinary value, exception value) of a direct String input toggle. The
     # exception value is a literal the executed formula compares the input to.
-    string_transition: tuple[str, str] = ()
+    string_transition: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -47271,9 +47271,11 @@ def _exception_witnesses_for_branch(
             rule=principal_rules[witness.rule_name],
             corpus_citation_path=corpus_citation_path,
         )
+        # Under "change", the stated literal must give the non-blocking
+        # output: the source names the values the condition is met for.
         and _exception_witness_satisfies_requirement(
             witness,
-            requirement,
+            "enable" if requirement == "change" else requirement,
             rule=principal_rules[witness.rule_name],
         )
     }
@@ -49455,7 +49457,7 @@ def _formula_string_literal_comparisons(text: str, name: str) -> set[str]:
         + quoted.format("l")
         + r"\s*==\s*"
         + re.escape(name)
-        + r"(?![A-Za-z0-9_(])"
+        + r"(?![A-Za-z0-9_(.])"
     )
     literals: set[str] = set()
     for match in pattern.finditer(text):
@@ -49463,6 +49465,33 @@ def _formula_string_literal_comparisons(text: str, name: str) -> set[str]:
             if match.group(group) is not None:
                 literals.add(match.group(group))
     return literals
+
+
+def _formula_selector_used_only_in_equality(text: str, name: str) -> bool:
+    """Every read of ``name`` in ``text`` is a ``name == "literal"`` comparison."""
+
+    reads = len(
+        re.findall(
+            r"(?<![A-Za-z0-9_.])" + re.escape(name) + r"(?![A-Za-z0-9_])",
+            _mask_formula_strings(text),
+        )
+    )
+    quoted = r"(?:\"[^\"\\]*\"|'[^'\\]*')"
+    comparisons = len(
+        re.findall(
+            r"(?<![A-Za-z0-9_.])"
+            + re.escape(name)
+            + r"\s*==\s*"
+            + quoted
+            + r"|"
+            + quoted
+            + r"\s*==\s*"
+            + re.escape(name)
+            + r"(?![A-Za-z0-9_(.])",
+            text,
+        )
+    )
+    return reads == comparisons
 
 
 def _string_selector_pair_witnesses(
@@ -49536,6 +49565,7 @@ def _string_selector_pair_witnesses(
                     continue
                 selector_name = next(iter(selector_names))
                 compared = []
+                equality_only = True
                 for execution, value in zip(records, (left_value, right_value)):
                     texts = [
                         selector
@@ -49543,6 +49573,12 @@ def _string_selector_pair_witnesses(
                         for selector in step.selectors
                     ]
                     texts.append(execution.leaf)
+                    # A ``!=``, ``in`` or any other read of the input on the
+                    # executed path could decide the pair instead of the literal.
+                    equality_only = equality_only and all(
+                        _formula_selector_used_only_in_equality(text, selector_name)
+                        for text in texts
+                    )
                     compared.append(
                         any(
                             value
@@ -49550,7 +49586,7 @@ def _string_selector_pair_witnesses(
                             for text in texts
                         )
                     )
-                if compared.count(True) != 1:
+                if not equality_only or compared.count(True) != 1:
                     continue
                 if compared[0]:
                     exception_case, ordinary_case = left_case, right_case
@@ -49620,28 +49656,81 @@ def _string_literal_source_span(text: str, literal: str) -> tuple[int, int] | No
     Returns the word-index span of the first such occurrence. A literal needs
     at least one alphabetic word of four or more letters, and the words may be
     separated by at most five other words in total (``employment ... away from
-    home`` in ``employment or training away from home``).
+    home`` in ``employment or training away from home``). An occurrence whose
+    skipped words include a negation word is refused (``temporarily not
+    occupied`` does not state ``temporarily occupied``).
     """
 
     words = re.findall(r"[a-z0-9]+", literal.lower())
     if not words or not any(len(word) >= 4 and word.isalpha() for word in words):
         return None
     text_words = re.findall(r"[a-z0-9]+", _collapse_text(text).lower())
+    limit = len(words) + 5
     for start, text_word in enumerate(text_words):
         if text_word != words[0]:
             continue
-        position = start
+        matched = [start]
         for word in words[1:]:
-            try:
-                position = text_words.index(word, position + 1)
-            except ValueError:
-                position = -1
+            window = text_words[matched[-1] + 1 : start + limit]
+            if word not in window:
                 break
-        if position < 0:
+            matched.append(matched[-1] + 1 + window.index(word))
+        if len(matched) != len(words):
             continue
-        if position - start + 1 - len(words) <= 5:
-            return start, position
+        skipped = {
+            text_words[index]
+            for index in range(start, matched[-1] + 1)
+            if index not in matched
+        }
+        if skipped & _STRING_LITERAL_NEGATION_WORDS:
+            return None
+        return start, matched[-1]
     return None
+
+
+_STRING_SELECTOR_VALUE_CARRIER_TOKENS = frozenset(
+    {"reason", "type", "code", "category", "status", "kind", "value", "name"}
+    | {"class", "label", "option", "choice"}
+)
+_SOURCE_NUMBER_WORDS = re.compile(
+    r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+    r"twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|"
+    r"thousand|million|half|percent|percentage|dozen)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _string_selector_name_is_relevant(
+    condition_text: str,
+    selector_name: str,
+    *,
+    literal_words: set[str],
+) -> bool:
+    """Link the input name to the condition through a word outside its values.
+
+    At least one distinctive name token, other than a generic value carrier
+    such as ``reason`` or ``type``, must match a condition word that is not a
+    word of any literal the formula compares the input to. A name that only
+    repeats a literal's words (``disaster_type == "natural disaster"``) or a
+    neutral name (``xyz_code``) is not linked.
+    """
+
+    words = re.findall(r"[a-z0-9]+", _collapse_text(condition_text).lower())
+    remaining = " ".join(word for word in words if word not in literal_words)
+    tokens = _source_selector_distinctive_tokens(
+        _normalized_selector_name(selector_name)
+    )
+    for token in tokens:
+        if token in _STRING_SELECTOR_VALUE_CARRIER_TOKENS or token in literal_words:
+            continue
+        adverbs = {f"{token}ly"}
+        if token.endswith("y"):
+            adverbs.add(f"{token[:-1]}ily")
+        if _source_selector_token_matches(
+            remaining, token, selector_tokens=tokens
+        ) or any(re.search(rf"\b{adverb}\b", remaining) for adverb in adverbs):
+            return True
+    return False
 
 
 def _string_selector_witness_matches_source(
@@ -49655,25 +49744,40 @@ def _string_selector_witness_matches_source(
 
     The witness rule's own formula proof must quote the whole condition, so
     the compared literal sits on the formula that implements this clause. The
-    exception value (a formula literal) must be stated in the condition with
-    no negation word just before it, and the ordinary value must not be stated
-    there, so the pair's orientation follows the source wording.
+    condition states no number, and the input name is linked to it by a word
+    outside the compared literals. The exception value (a formula literal)
+    must be stated in the condition with no negation word just before it or
+    inside it, and the ordinary value must not be stated there, so the pair's
+    orientation follows the source wording.
     """
 
     if len(witness.string_transition) != 2:
         return False
     condition = _collapse_text(condition_text).lower()
-    if not condition or not any(
+    if not condition or _SOURCE_NUMBER_WORDS.search(condition):
+        return False
+    if not any(
         citation_path == corpus_citation_path
         and condition in _collapse_text(excerpt).lower()
         for citation_path, excerpt in _rule_formula_source_excerpts(dict(rule))
+    ):
+        return False
+    literal_words = {
+        word
+        for literal in _formula_string_literal_comparisons(
+            _rule_formula_text(dict(rule)), witness.selector_name
+        )
+        for word in re.findall(r"[a-z0-9]+", literal.lower())
+    }
+    if not _string_selector_name_is_relevant(
+        condition_text, witness.selector_name, literal_words=literal_words
     ):
         return False
     ordinary_value, exception_value = witness.string_transition
     span = _string_literal_source_span(condition_text, exception_value)
     if span is None or _string_literal_source_span(condition_text, ordinary_value):
         return False
-    text_words = re.findall(r"[a-z0-9]+", _collapse_text(condition_text).lower())
+    text_words = re.findall(r"[a-z0-9]+", condition)
     preceding = text_words[max(0, span[0] - 3) : span[0]]
     return not set(preceding) & _STRING_LITERAL_NEGATION_WORDS
 

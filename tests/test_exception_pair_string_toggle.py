@@ -27,25 +27,27 @@ SOURCE = (
 FORMULA = (
     "pays_housing_costs\n"
     "and (\n"
-    '  absence_reason == "military service away from home"\n'
-    '  or absence_reason == "hospital care"\n'
-    '  or absence_reason == "flood damage"\n'
+    '  temporary_absence_reason == "military service away from home"\n'
+    '  or temporary_absence_reason == "hospital care"\n'
+    '  or temporary_absence_reason == "flood damage"\n'
     ")"
 )
 INPUTS = {
     "pays_housing_costs": "Boolean",
-    "absence_reason": "String",
+    "temporary_absence_reason": "String",
     "county_name": "String",
 }
 
 
-def _module(formula: str = FORMULA, source: str = SOURCE) -> str:
+def _module(
+    formula: str = FORMULA, source: str = SOURCE, inputs: dict | None = None
+) -> str:
     return yaml.safe_dump(
         {
             "format": "rulespec/v1",
             "inputs": [
                 {"name": name, "entity": "Household", "dtype": dtype, "period": "Month"}
-                for name, dtype in INPUTS.items()
+                for name, dtype in (inputs or INPUTS).items()
             ],
             "rules": [
                 {
@@ -87,7 +89,7 @@ def _case(
 ) -> dict[str, object]:
     inputs = {
         "pays_housing_costs": pays,
-        "absence_reason": reason,
+        "temporary_absence_reason": reason,
         "county_name": county,
     }
     return {
@@ -98,9 +100,15 @@ def _case(
     }
 
 
-def _pair_findings(cases: list, *, source: str = SOURCE, formula: str = FORMULA):
+def _pair_findings(
+    cases: list,
+    *,
+    source: str = SOURCE,
+    formula: str = FORMULA,
+    inputs: dict | None = None,
+):
     analysis = sc.analyze_complete_source_unit(
-        _module(formula, source),
+        _module(formula, source, inputs),
         source,
         corpus_citation_path=CITATION,
         test_cases=cases,
@@ -171,8 +179,8 @@ def test_toggle_of_a_string_input_the_formula_never_compares_is_not_a_witness():
 def test_ordinary_value_stated_in_the_condition_is_not_a_witness():
     # The formula omits a stated reason; the pair's orientation is ambiguous.
     formula = (
-        'pays_housing_costs and (absence_reason == "hospital care"'
-        ' or absence_reason == "military service away from home")'
+        'pays_housing_costs and (temporary_absence_reason == "hospital care"'
+        ' or temporary_absence_reason == "military service away from home")'
     )
     cases = [
         _case("hospital", "hospital care", True),
@@ -188,7 +196,7 @@ def test_negated_literal_in_the_condition_is_not_a_witness():
         "(C) The housing costs for the dwelling if temporarily left by the "
         "household for a reason other than vacation."
     )
-    formula = 'pays_housing_costs and not (absence_reason == "vacation")'
+    formula = 'pays_housing_costs and not (temporary_absence_reason == "vacation")'
     cases = [
         _case("hospital", "hospital care", True),
         _case("vacation", "vacation", False),
@@ -307,3 +315,85 @@ def test_string_toggle_of_a_rule_that_does_not_quote_the_condition_is_not_a_witn
         and issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
     )
     assert "helper's meals" in str(finding)
+
+
+NOT_EQUAL_FORMULA = (
+    'pays_housing_costs and (temporary_absence_reason == "hospital care"'
+    ' or temporary_absence_reason != "vacation")'
+)
+
+
+def test_not_equal_read_of_the_input_on_the_path_is_not_a_witness():
+    # Known-bad twin: the pair is decided by ``!= "vacation"``, not by the
+    # stated literal, although ``== "hospital care"`` is on the same path.
+    cases = [
+        _case("hospital", "hospital care", True),
+        _case("vacation", "vacation", False),
+        _case("no_costs", "hospital care", False, pays=False),
+    ]
+    (finding,) = _pair_findings(cases, formula=NOT_EQUAL_FORMULA)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_input_name_not_linked_to_the_condition_is_not_a_witness():
+    # Known-bad twins: a neutral name, and a name that only repeats a word of
+    # the compared literal. Neither encodes the absence the condition states.
+    for name in ("xyz_code", "flood_type"):
+        inputs = {
+            (name if key == "temporary_absence_reason" else key): dtype
+            for key, dtype in INPUTS.items()
+        }
+        cases = [
+            {
+                **case,
+                "input": {
+                    key.replace("temporary_absence_reason", name): value
+                    for key, value in case["input"].items()
+                },
+            }
+            for case in [*QUALIFYING, VACATION]
+        ]
+        formula = FORMULA.replace("temporary_absence_reason", name)
+        (finding,) = _pair_findings(cases, formula=formula, inputs=inputs)
+        assert finding.found == "1 condition(s) unpaired", name
+
+
+def test_negation_inside_the_literal_span_is_not_a_statement():
+    # Known-bad twin: "temporarily not occupied" does not state the literal
+    # "temporarily occupied", although its words occur in order.
+    source = "(C) The housing costs for the dwelling if the dwelling is temporarily not occupied."
+    formula = (
+        'pays_housing_costs and temporary_absence_reason == "temporarily occupied"'
+    )
+    cases = [
+        _case("occupied", "temporarily occupied", True),
+        _case("rented", "rented", False),
+        _case("no_costs", "temporarily occupied", False, pays=False),
+    ]
+    (finding,) = _pair_findings(cases, source=source, formula=formula)
+    assert finding.found == "1 condition(s) unpaired"
+    assert (
+        sc._string_literal_source_span(
+            "if the dwelling is temporarily not occupied", "temporarily occupied"
+        )
+        is None
+    )
+
+
+def test_condition_that_states_a_number_is_not_witnessed_by_a_string_toggle():
+    source = SOURCE.replace("hospital care,", "hospital care at one listed hospital,")
+    (finding,) = _pair_findings([*QUALIFYING, VACATION], source=source)
+    assert finding.found == "1 condition(s) unpaired"
+
+
+def test_stated_literal_that_blocks_under_a_change_requirement_is_not_a_witness():
+    # Known-bad twin: the formula negates the stated reason, so the stated
+    # literal gives the blocking output.
+    formula = 'pays_housing_costs and not (temporary_absence_reason == "hospital care")'
+    cases = [
+        _case("hospital", "hospital care", False),
+        _case("vacation", "vacation", True),
+        _case("no_costs", "vacation", False, pays=False),
+    ]
+    (finding,) = _pair_findings(cases, formula=formula)
+    assert finding.found == "1 condition(s) unpaired"
