@@ -291,6 +291,14 @@ def test_module_that_the_composer_refused_at_the_base_selects_every_composition(
 
     selection = _select(root, {changed}, base=lambda path: earlier)
 
+    if earlier in (b"format: [unclosed\n", b"\xff\xfe"):
+        # A base version that does not parse at all is not a plain module:
+        # the full audit, which holds every composition.
+        assert selection.scope == "full"
+        assert selection.fallback_reason.startswith(
+            "the base version of changed module "
+        )
+        return
     assert set(selection.paths) == {COMPOSITION, TARIFF}
     assert selection.reasons[COMPOSITION] == [
         f"composer could not load the base version of changed file: {changed}"
