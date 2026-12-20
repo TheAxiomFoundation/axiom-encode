@@ -47895,6 +47895,7 @@ def _exception_witnesses_for_branch(
                 numeric_interval=numeric_interval,
                 rule=principal_rules[witness.rule_name],
                 principal_rules=principal_rules,
+                input_declarations=input_declarations or {},
                 asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
                 formula_environment=formula_environment or {},
                 corpus_citation_path=corpus_citation_path,
@@ -48073,31 +48074,38 @@ _STATED_BOUND_BEFORE = (
         ">",
         r"(?:more|greater)\s+than|in\s+excess\s+of|exceeds?|exceeding|over|above",
     ),
-    (
-        ">=",
-        r"at\s+least|(?:no|not)\s+less\s+than|(?:a\s+)?minimum\s+of",
-    ),
+    (">=", r"at\s+least|(?:a\s+)?minimum\s+of"),
     ("<", r"(?:less|fewer)\s+than|under|below"),
-    (
-        "<=",
-        r"at\s+most|(?:no|not)\s+more\s+than|up\s+to|only|(?:a\s+)?maximum\s+of",
-    ),
+    ("<=", r"at\s+most|up\s+to|only|(?:a\s+)?maximum\s+of"),
 )
 _STATED_BOUND_AFTER = ((">=", r"or\s+more"), ("<=", r"or\s+(?:less|fewer)"))
+# A negation near a bounded number may reverse it ("does not exceed $145",
+# "not over $145"); such a number states no bound here.
+_STATED_BOUND_NEGATION = re.compile(
+    r"\b(?:not|no|never|nor|without|neither)\b|n['\u2019]t\b", flags=re.IGNORECASE
+)
+_StatedBound = tuple[float, str, bool]
 
 
 def _stated_bounds(
     text: str,
     *,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
-) -> tuple[tuple[float, str], ...]:
-    """Return ``(value, relation)`` for numbers a comparison phrase bounds."""
+) -> tuple[_StatedBound, ...]:
+    """Return ``(value, relation, is_dollar_amount)`` for numbers that a
+    comparison phrase bounds. A number with a negation in the words before it,
+    or with more than one phrase, states no bound."""
 
-    bounds: list[tuple[float, str]] = []
+    bounds: list[_StatedBound] = []
     for occurrence in extract_numeric_occurrences(text):
         values = (float(occurrence.value), *map(float, occurrence.alternative_values))
         before = text[max(0, occurrence.start - 48) : occurrence.start]
         after = text[occurrence.end : occurrence.end + 48]
+        if _STATED_BOUND_NEGATION.search(before[-32:]):
+            continue
+        is_dollar_amount = bool(re.search(r"\$\s*$", before)) or bool(
+            re.match(r"\s*dollars?\b", after, flags=re.IGNORECASE)
+        )
         relations = {
             relation
             for relation, pattern in _STATED_BOUND_BEFORE
@@ -48114,8 +48122,30 @@ def _stated_bounds(
         if len(relations) != 1:
             continue
         relation = next(iter(relations))
-        bounds.extend((value, relation) for value in values)
+        bounds.extend((value, relation, is_dollar_amount) for value in values)
     return tuple(bounds)
+
+
+_NON_MONEY_NUMERIC_DTYPES = frozenset(
+    {"integer", "int", "count", "decimal", "number", "float", "quantity"}
+)
+
+
+def _numeric_name_is_money(
+    name: str,
+    *,
+    input_declarations: Mapping[str, dict[str, Any]],
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> bool | None:
+    """True for a Money name, False for a plain number, None when unknown."""
+
+    declaration = input_declarations.get(name) or principal_rules.get(name) or {}
+    dtype = str(declaration.get("dtype") or "").strip().lower()
+    if dtype == "money":
+        return True
+    if dtype in _NON_MONEY_NUMERIC_DTYPES:
+        return False
+    return None
 
 
 _BOUND_PROBE = Decimal("0.0001")
@@ -48150,18 +48180,25 @@ def _predicate_keeps_bound(
 def _comparison_keeps_a_stated_bound(
     predicate: Callable[[float], bool],
     constant: Decimal,
-    bounds: Sequence[tuple[float, str]],
+    bounds: Sequence[_StatedBound],
     *,
+    is_money: bool | None,
     negated: bool = False,
 ) -> bool:
+    """The comparison is a stated bound: same number, same kind of number (a
+    dollar amount only for a Money name), and the same side kept."""
+
+    if is_money is None:
+        return False
     return any(
-        math.isclose(float(constant), value, rel_tol=0.0, abs_tol=1e-9)
+        is_dollar_amount == is_money
+        and math.isclose(float(constant), value, rel_tol=0.0, abs_tol=1e-9)
         and _predicate_keeps_bound(
             (lambda number: not predicate(number)) if negated else predicate,
             value,
             relation,
         )
-        for value, relation in bounds
+        for value, relation, is_dollar_amount in bounds
     )
 
 
@@ -48199,6 +48236,7 @@ def _clause_comparison_witness(
     numeric_interval: _NumericInterval | None,
     rule: dict[str, Any],
     principal_rules: Mapping[str, dict[str, Any]],
+    input_declarations: Mapping[str, dict[str, Any]],
     asserted_cases: Sequence[dict[str, Any]],
     formula_environment: Mapping[str, Any],
     corpus_citation_path: str,
@@ -48214,15 +48252,17 @@ def _clause_comparison_witness(
       version the cases use, from this source unit, lies inside the clause and
       contains the whole condition region;
     - an interval: the one the condition region states, else the one bound
-      that the condition region, or failing that the owned excerpt, states
-      with a comparison phrase; the ordinary value lies outside it and the
-      exception value inside it;
+      the condition region states with a comparison phrase; the ordinary value
+      lies outside it and the exception value inside it;
     - the formula compares the toggled selector with a literal or parameter
       whose value is that interval's bound, which the excerpt states with a
       comparison phrase ("more than $145", "at least $35.01");
+    - the bound and the selector are the same kind of number: a dollar amount
+      for a Money selector, a plain number for a count or other number;
     - polarity: that comparison keeps the stated bound in the source's
       direction, holds at the exception value and fails at the ordinary one,
-      and the effect meets the clause's requirement; or, for ``enable``, the
+      the exception side neither blocks nor zeroes the output, and the effect
+      meets the clause's requirement; or, for ``enable``, the
       rule is the implication form (`_clause_implication_enables`), whose
       guard is the negated comparison.
 
@@ -48275,8 +48315,8 @@ def _clause_comparison_witness(
     )
     if not owned_excerpts:
         return False
-    # Every other value (non-Boolean) rule that cites the same clause must be
-    # joined to the pair's rule through the module's reads; otherwise the
+    # Every other value (non-Boolean) rule that cites the clause, or a part of
+    # it, must be joined to the pair's rule through the module's reads; otherwise the
     # clause's computed effect may sit in a rule the condition never gates.
     # Sibling flags (for example a duty to verify) may stand apart.
     witness_reads = _rule_transitive_read_names(witness.rule_name, principal_rules)
@@ -48292,8 +48332,7 @@ def _clause_comparison_witness(
             continue
         if not any(
             (collapsed := _collapse_text(excerpt))
-            and collapsed in clause
-            and condition in collapsed
+            and (collapsed in clause or clause in collapsed)
             for excerpt_citation, excerpt in _rule_formula_source_excerpts(other_rule)
             if excerpt_citation.strip("/").lower() == citation
         ):
@@ -48313,26 +48352,30 @@ def _clause_comparison_witness(
             if occurrence is not None
         }
     else:
-        # No parsed interval: the condition region, else the owned excerpt,
-        # must bound exactly one number with a comparison phrase ("more than
-        # the $145 SMD amount", "at least $40.01 when ...").
-        stated_bound = None
-        for texts in ((condition,), owned_excerpts):
+        # No parsed interval: the condition region must bound exactly one
+        # number with a comparison phrase ("more than the $145 SMD amount").
+        # Failing that, the owned excerpt may ("at least $35.01 when using the
+        # SMD"), but such a number may be the effect's own cap, so the selector
+        # must also pass the source-selector relevance check on the clause.
+        # That word check only narrows.
+        found = set(
+            _stated_bounds(
+                condition, extract_numeric_occurrences=extract_numeric_occurrences
+            )
+        )
+        if not found and _source_exception_selector_is_relevant(
+            clause, witness.selector_name
+        ):
             found = {
                 bound
-                for text in texts
+                for excerpt in owned_excerpts
                 for bound in _stated_bounds(
-                    text, extract_numeric_occurrences=extract_numeric_occurrences
+                    excerpt, extract_numeric_occurrences=extract_numeric_occurrences
                 )
             }
-            if found:
-                if len(found) != 1:
-                    return False
-                stated_bound = next(iter(found))
-                break
-        if stated_bound is None:
+        if len(found) != 1:
             return False
-        value, relation = stated_bound
+        value, relation, _is_dollar_amount = next(iter(found))
         holds = _STATED_RELATION_HOLDS[relation]
         if holds(ordinary_value, value) or not holds(exception_value, value):
             return False
@@ -48352,30 +48395,60 @@ def _clause_comparison_witness(
         )
     )
     bounds = tuple(
-        (value, relation)
-        for value, relation in bounds
+        (value, relation, is_dollar_amount)
+        for value, relation, is_dollar_amount in bounds
         if any(
             math.isclose(value, bound, rel_tol=0.0, abs_tol=1e-9)
             for bound in interval_bounds
         )
     )
+    expressions = _parsed_formula_expressions(formula)
+    # A stated bound that the rule also returns as an amount ("up to $150")
+    # is the effect's number, not the condition's.
+    returned_values = {
+        float(number)
+        for expression in expressions
+        for node in _nodes_outside_comparisons(expression)
+        for number in _constant_node_values(node, formula_environment=case_environment)
+    }
+    bounds = tuple(
+        bound
+        for bound in bounds
+        if not any(
+            math.isclose(bound[0], number, rel_tol=0.0, abs_tol=1e-9)
+            for number in returned_values
+        )
+    )
     comparisons = tuple(
         (predicate, constant)
-        for expression in _parsed_formula_expressions(formula)
+        for expression in expressions
         for _node, predicate, constant in _selector_constant_comparisons(
             expression,
             witness.selector_name,
             formula_environment=case_environment,
         )
     )
+    selector_is_money = _numeric_name_is_money(
+        witness.selector_name,
+        input_declarations=input_declarations,
+        principal_rules=principal_rules,
+    )
     # Polarity from the rule body: the formula states the source's comparison
-    # in the source's direction, and it holds at the exception value only.
-    if any(
-        predicate(exception_value)
-        and not predicate(ordinary_value)
-        and _comparison_keeps_a_stated_bound(predicate, constant, bounds)
-        for predicate, constant in comparisons
-    ) and _exception_witness_satisfies_requirement(witness, requirement, rule=rule):
+    # in the source's direction, it holds at the exception value only, and the
+    # exception side carries the effect (it neither blocks nor zeroes).
+    if (
+        not witness.blocks
+        and not witness.zeroes
+        and any(
+            predicate(exception_value)
+            and not predicate(ordinary_value)
+            and _comparison_keeps_a_stated_bound(
+                predicate, constant, bounds, is_money=selector_is_money
+            )
+            for predicate, constant in comparisons
+        )
+        and _exception_witness_satisfies_requirement(witness, requirement, rule=rule)
+    ):
         return True
     return requirement == "enable" and _clause_implication_enables(
         witness,
@@ -48383,7 +48456,25 @@ def _clause_comparison_witness(
         clause=condition,
         formula_environment=case_environment,
         extract_numeric_occurrences=extract_numeric_occurrences,
+        is_money=lambda name: _numeric_name_is_money(
+            name,
+            input_declarations=input_declarations,
+            principal_rules=principal_rules,
+        ),
     )
+
+
+def _nodes_outside_comparisons(expression: ast.AST) -> Iterator[ast.AST]:
+    """Yield literal and name nodes that no comparison contains."""
+
+    pending: list[ast.AST] = [expression]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Compare):
+            continue
+        if isinstance(node, (ast.Constant, ast.Name)):
+            yield node
+        pending.extend(ast.iter_child_nodes(node))
 
 
 def _clause_implication_enables(
@@ -48393,6 +48484,7 @@ def _clause_implication_enables(
     clause: str,
     formula_environment: Mapping[str, Any],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
+    is_money: Callable[[str], bool | None],
 ) -> bool:
     """Read ``When C, E`` from a rule of the form ``not C or E``.
 
@@ -48461,6 +48553,7 @@ def _clause_implication_enables(
             _stated_bounds(
                 condition, extract_numeric_occurrences=extract_numeric_occurrences
             ),
+            is_money=is_money(selector_name),
             negated=True,
         )
     ):
@@ -48477,7 +48570,9 @@ def _clause_implication_enables(
     } - {selector_name}
     if not any(
         node is limit
-        and _comparison_keeps_a_stated_bound(predicate, constant, effect_bounds)
+        and _comparison_keeps_a_stated_bound(
+            predicate, constant, effect_bounds, is_money=is_money(name)
+        )
         for name in limit_names
         for node, predicate, constant in _selector_constant_comparisons(
             limit, name, formula_environment=formula_environment
@@ -51891,10 +51986,13 @@ def _rule_transitive_read_names(
 ) -> frozenset[str]:
     """Every identifier a local rule reads, through local derived rules."""
 
-    key = (rule_name, id(principal_rules))
-    cached = _TRANSITIVE_READ_CACHE.get(key)
-    if cached is not None and cached[0] is principal_rules:
-        return cached[1]
+    if _TRANSITIVE_READ_CACHE.get("rules") is not principal_rules:
+        _TRANSITIVE_READ_CACHE.clear()
+        _TRANSITIVE_READ_CACHE["rules"] = principal_rules
+        _TRANSITIVE_READ_CACHE["reads"] = {}
+    cached = _TRANSITIVE_READ_CACHE["reads"].get(rule_name)
+    if cached is not None:
+        return cached
     read: set[str] = set()
     pending = [rule_name]
     visited: set[str] = set()
@@ -51911,17 +52009,16 @@ def _rule_transitive_read_names(
             if identifier in principal_rules and identifier not in visited:
                 pending.append(identifier)
     result = frozenset(read)
-    if len(_TRANSITIVE_READ_CACHE) > 4096:
-        _TRANSITIVE_READ_CACHE.clear()
-    _TRANSITIVE_READ_CACHE[key] = (principal_rules, result)
+    _TRANSITIVE_READ_CACHE["reads"][rule_name] = result
     return result
 
 
-# Keyed by rule name and the identity of the rule mapping; the mapping itself
-# is held so a reused id() of a freed mapping never returns stale reads.
-_TRANSITIVE_READ_CACHE: dict[
-    tuple[str, int], tuple[Mapping[str, dict[str, Any]], frozenset[str]]
-] = {}
+# Reads of the rule mapping last asked about. Only that one mapping is held,
+# and it is compared by identity, so a new analysis starts a new cache. Rule
+# mappings are built once per analysis and are not changed afterwards. Reads
+# cover every version's formula; for a one-sided input that is the strict
+# side.
+_TRANSITIVE_READ_CACHE: dict[str, Any] = {}
 
 
 def _input_key_module(key: object) -> str:

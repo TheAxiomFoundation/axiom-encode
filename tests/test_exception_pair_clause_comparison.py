@@ -141,13 +141,14 @@ NET_CITATION = "us-az/manual/des/faa5/synthetic-outlay/block-1"
 NET_PREFIX = "us-az:policies/des/faa5/synthetic-outlay/block-1"
 NET_LEAD = "Staff confirm the outlays before allowing the following deduction:"
 NET_CLAUSE = "At least $40.01 when using the flat deduction."
-NET_SOURCE = f"Outlay deduction.\n\n{NET_LEAD}\n\n\u25cf {NET_CLAUSE}\n"
-TOGGLE = "confirmed_outlay_total"
+NET_NOTICE = "The flat amount is shown on the notice."
+NET_SOURCE = f"Outlay deduction.\n\n{NET_LEAD}\n\n\u25cf {NET_CLAUSE}\n\n{NET_NOTICE}\n"
+TOGGLE = "confirmed_outlays"
 FLAG = "staff_note_present"
 TARGET = "flat_deduction_available"
 
 
-def _net_module(target_excerpt=NET_CLAUSE, shown_excerpt=NET_LEAD):
+def _net_module(target_excerpt=NET_CLAUSE, shown_excerpt=NET_NOTICE):
     return (
         _header(NET_CITATION)
         + _inputs((TOGGLE, "Money"), (FLAG, "Boolean"))
@@ -342,6 +343,67 @@ def test_unjoined_value_rule_citing_the_clause_is_refused():
     the clause's effect may sit where the condition does not gate it."""
 
     module = _net_module(shown_excerpt=NET_CLAUSE)
+    assert PAIR in _net_checks(NET_CASES, module=module)
+
+
+def _net_variant_checks(clause, formula, cases, *, minimum=40.01):
+    module = _net_rule(formula).replace(NET_CLAUSE, clause)
+    module = module.replace("formula: '40.01'", f"formula: '{minimum}'")
+    return _checks(
+        module,
+        [*cases, *SIDE_CASES],
+        citation=NET_CITATION,
+        source=NET_SOURCE.replace(NET_CLAUSE, clause),
+    )
+
+
+def test_negated_bound_states_no_bound():
+    """ "Not over $145" keeps the low side; a rule that pays above it is wrong."""
+
+    clause = "Not over $145 when using the flat deduction."
+    formula = f"if {TOGGLE} > flat_minimum: flat_amount\n          else: 0"
+    cases = [
+        _net("above", {TOGGLE: 146, FLAG: True}, {TARGET: 150}),
+        _net("at_bound", {TOGGLE: 145}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(clause, formula, cases, minimum=145)
+
+
+def test_effect_amount_is_not_a_condition_bound():
+    """ "Up to $150" bounds the amount the rule returns, not the outlays."""
+
+    clause = "Up to $150 when the outlays are confirmed by staff."
+    formula = f"if {TOGGLE} <= flat_amount: flat_amount\n          else: 0"
+    cases = [
+        _net("at_amount", {TOGGLE: 150, FLAG: True}, {TARGET: 150}),
+        _net("above_amount", {TOGGLE: 151}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(clause, formula, cases)
+
+
+def test_exception_side_without_the_effect_is_refused():
+    """The comparison is right, but the amount is paid below the minimum."""
+
+    formula = f"if {TOGGLE} >= flat_minimum: 0\n          else: flat_amount"
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 0}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 150}),
+    ]
+    assert PAIR in _net_variant_checks(NET_CLAUSE, formula, cases)
+
+
+def test_plain_number_does_not_bound_a_money_input():
+    clause = "At least 40.01 sites when using the flat deduction."
+    formula = f"if {TOGGLE} >= flat_minimum: flat_amount\n          else: 0"
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 150}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(clause, formula, cases)
+
+
+def test_unjoined_value_rule_citing_part_of_the_clause_is_refused():
+    module = _net_module(shown_excerpt="At least $40.01")
     assert PAIR in _net_checks(NET_CASES, module=module)
 
 
