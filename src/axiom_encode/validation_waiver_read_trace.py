@@ -43,6 +43,7 @@ reference bound before the hooks were installed is not recorded.
 from __future__ import annotations
 
 import collections
+import contextlib
 import functools
 import multiprocessing
 import os
@@ -51,6 +52,7 @@ import posixpath
 import sys
 import sysconfig
 import threading
+from collections.abc import Iterator
 from typing import Any
 
 _VALIDATOR = "axiom_encode/harness/validator_pipeline.py"
@@ -178,13 +180,27 @@ def _record_opened(relative: str) -> None:
         _own_opened.add(relative)
 
 
-def record_open(raw: object) -> None:
-    """Record a file that code opens by directory descriptor.
+@contextlib.contextmanager
+def descriptor_read(raw: object) -> Iterator[None]:
+    """Record a file that the block opens component by component.
 
-    The ``open`` audit event names only the last component of such an open,
-    so the caller names the whole path, before the open, also when the file
-    turns out to be absent.
+    Each ``open`` audit event of a descriptor-relative open names one
+    component only, which the trace would place against the working
+    directory. The trace records the whole path, also when the file turns
+    out to be absent, and records no event inside the block.
     """
+
+    record_open(raw)
+    held = _busy()
+    _local.busy = True
+    try:
+        yield
+    finally:
+        _local.busy = held
+
+
+def record_open(raw: object) -> None:
+    """Record a whole path that code opens by directory descriptor."""
 
     if _root is None or _busy():
         return

@@ -4958,29 +4958,29 @@ def read_bounded_regular_file(
         ) from exc
     if not relative.parts:
         raise UnsafeCorpusPathError(f"{label} is not a file: {candidate}")
-    # The per-component opens below name only one component each, so a
-    # waiver audit's read trace is told the whole path here.
-    _waiver_read_trace.record_open(raw_candidate)
 
     base_flags = os.O_RDONLY | nofollow | getattr(os, "O_CLOEXEC", 0)
     nonblocking = getattr(os, "O_NONBLOCK", 0)
     descriptors: list[int] = []
     file_descriptor: int | None = None
     try:
-        parent_descriptor = os.open(raw_root, base_flags | directory)
-        descriptors.append(parent_descriptor)
-        for part in relative.parts[:-1]:
-            parent_descriptor = os.open(
-                part,
-                base_flags | directory,
+        # Each open below names one component only. A waiver audit's read
+        # trace records the whole path instead, and not the components.
+        with _waiver_read_trace.descriptor_read(raw_candidate):
+            parent_descriptor = os.open(raw_root, base_flags | directory)
+            descriptors.append(parent_descriptor)
+            for part in relative.parts[:-1]:
+                parent_descriptor = os.open(
+                    part,
+                    base_flags | directory,
+                    dir_fd=parent_descriptor,
+                )
+                descriptors.append(parent_descriptor)
+            file_descriptor = os.open(
+                relative.parts[-1],
+                base_flags | nonblocking,
                 dir_fd=parent_descriptor,
             )
-            descriptors.append(parent_descriptor)
-        file_descriptor = os.open(
-            relative.parts[-1],
-            base_flags | nonblocking,
-            dir_fd=parent_descriptor,
-        )
         file_stat = os.fstat(file_descriptor)
         if not stat.S_ISREG(file_stat.st_mode):
             raise UnsafeCorpusPathError(f"{label} is not a regular file: {candidate}")
