@@ -1347,6 +1347,26 @@ def test_swapped_includes_change_the_key_however_git_spells_them(git_root, inclu
     assert before != after
 
 
+# The scope reads which file each entry comes from (its Git inputs), so an
+# entry that moves to another file, in the same load order, changes the key.
+def test_the_origin_of_each_git_config_entry_is_in_the_key(git_root):
+    root, home, temp = git_root
+    _actions_checkout(root, home, temp, branch="main", token="one", run="1")
+    moved = temp / "moved.config"
+    moved.write_text("")
+    with (root / ".git" / "config").open("a") as config:
+        config.write(f"[include]\n\tpath = {moved}\n[core]\n\tabbrev = 12\n")
+    before = _key(root)
+    text = (root / ".git" / "config").read_text()
+    (root / ".git" / "config").write_text(text.replace("[core]\n\tabbrev = 12\n", ""))
+    moved.write_text("[core]\n\tabbrev = 12\n")
+
+    after = _key(root)
+
+    assert before[0] == after[0] == "key"
+    assert before != after
+
+
 # Known-bad: an onbranch include in any configuration file loads entries by
 # branch name, so the branch in HEAD stays in the key.
 @pytest.mark.parametrize("where", ["local", "included", "global"])
