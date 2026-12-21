@@ -1,3 +1,7 @@
+## 0.2.2485
+
+- Accept a compact, sha256-bound source_bundle_json and read it from one file (#2733)
+
 ## 0.2.2484
 
 - Select a waiver for an added path by what its validation tested (shadow only) (#2710)
