@@ -1901,6 +1901,23 @@ def test_the_bound_review_refuses_a_status_of_anything_else(tmp_path, defect):
         _bound_review_call(run, made, status)
 
 
+def test_a_provisioned_binding_refuses_a_review_made_in_the_writer(
+    tmp_path, monkeypatch
+):
+    """A run whose admission carries a binding has a trusted status that names
+    that review's digest; a new review in the writer (--require-review) is not
+    the one the status names, so it signs nothing."""
+    run = Writer(tmp_path, "no-owner")
+    made = _bound_review(run, tmp_path)
+    run.args.require_review = True
+    run.args.require_review_record = None
+    assert run.review_binding == made["binding"]
+    with pytest.raises(ValueError, match="verify it with --require-review-record"):
+        run.run(monkeypatch)
+    assert run.reviews == [] and run.verifications == 0
+    run.assert_untouched()
+
+
 @pytest.mark.parametrize("flags", ["both", "neither"])
 def test_exactly_one_review_form_is_required(tmp_path, monkeypatch, flags):
     run = Writer(tmp_path, "v1-manual")

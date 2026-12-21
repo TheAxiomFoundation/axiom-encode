@@ -10,7 +10,9 @@ It creates exactly one status on the exact head commit (context
 ``axiom/candidate-review``): ``success`` when every record passed, otherwise
 ``failure``. The description names the digest of the records; for a
 reviewed replacement (``--replacement-binding``, one record) the digest of
-the record and its replacement review binding. It refuses
+the record and its replacement review binding (a failed replacement review
+has no binding: publish it without ``--replacement-binding``, as a
+``failure`` status that uses the head's one review). It refuses
 when the head already has a trusted status, when a record is not for the
 bytes committed at the head, when the body shows other records, and when the
 ledger says that these bytes or this module were reviewed before

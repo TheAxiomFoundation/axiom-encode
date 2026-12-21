@@ -63,7 +63,8 @@ from .reviewed_pr_admission import (
 )
 
 SWITCHED_OFF: Final = "reviewed replacement run binding is switched off"
-ADMISSION_SCHEMA: Final = "axiom-encode/live-reviewed-replacement-admission/v1"
+# v2: the admission holds the trusted review status of the head.
+ADMISSION_SCHEMA: Final = "axiom-encode/live-reviewed-replacement-admission/v2"
 SELECTOR_FILE_SCHEMA: Final = "axiom-encode/reviewed-replacement-selector/v1"
 # The attestation key the writer reads, and its exact members.
 ATTESTATION_KEY: Final = "reviewed_replacement_admission"
@@ -391,7 +392,6 @@ def _trusted_review_status(
     the digest is the one of this review record and binding is the writer's
     check: the run binding does not read the record.
     """
-    from . import auto_promotion_gate as gate
     from . import candidate_review_status as crs
 
     statuses, complete = crs.read_statuses(fetch, repository, head)
@@ -399,12 +399,7 @@ def _trusted_review_status(
         raise AdmissionError(
             "the commit statuses of the candidate head were not completely read"
         )
-    trusted = [
-        status
-        for status in statuses
-        if status.context == gate.REVIEW_STATUS_CONTEXT
-        and gate._enrolled_publisher(status)
-    ]
+    trusted = crs.trusted_review_statuses(statuses)
     if not trusted:
         raise AdmissionError(
             "no review status by an enrolled publisher on the candidate head"

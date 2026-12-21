@@ -75,7 +75,8 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
     `review_status` of `reviewed_replacement_run`) and in
     `revalidate_replacement_run` (the writer's recheck right before it signs,
     and the publication recheck), and the digest comparison in
-    `cli._reviewed_replacement_bound_review`. Tests:
+    `cli._reviewed_replacement_bound_review` (a provisioned run, which always
+    carries the binding, refuses `--require-review`). Tests:
     `tests/test_reviewed_replacement_hosted.py` ("The trusted review status")
     and `tests/test_reviewed_replacement_promotion.py`.
     Owner-only steps that stay open: merge the status reader and publisher

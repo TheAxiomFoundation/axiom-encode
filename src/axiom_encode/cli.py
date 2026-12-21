@@ -13148,6 +13148,16 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         raise ValueError("reviewed candidate checkout does not match its exact ref")
 
     live, run_admission = _trusted_reviewed_replacement_admission(with_run=True)
+    # A provisioned run carries the replacement-review binding of a review
+    # made before the dispatch, and the trusted review status names that
+    # review's digest. Such a run verifies that review; it never makes a new
+    # one, whose digest no status can name (--require-review).
+    if runs_review and REPLACEMENT_REVIEW_BINDING_MEMBER in live:
+        raise ValueError(
+            "reviewed replacement admission carries a replacement-review "
+            "binding: verify it with --require-review-record; --require-review "
+            "would sign a review that the trusted review status does not name"
+        )
     selector_payload = live["selector"]
     if not isinstance(selector_payload, dict) or str(
         selector_payload.get("run_id")

@@ -1204,7 +1204,9 @@ code:
   exactly that one trusted status;
 - the writer refuses unless the description is `replacement-sha256:` and
   `candidate_review_status.replacement_review_digest` of the pull request
-  body record it admitted and the attested binding.
+  body record it admitted and the attested binding. A run whose admission
+  carries a binding refuses `--require-review` (a review made in the writer,
+  whose digest no status names); the provisioner always writes the binding.
 
 The publisher names that digest with
 `scripts/publish_candidate_review.py --replacement-binding`. Until a

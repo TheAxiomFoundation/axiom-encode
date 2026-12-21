@@ -138,6 +138,23 @@ def read_statuses(
     return tuple(statuses), False
 
 
+def trusted_review_statuses(
+    statuses: Sequence[gate.CommitStatus],
+) -> list[gate.CommitStatus]:
+    """The review statuses among ``statuses`` that an enrolled publisher made.
+
+    Every other status of the review context carries no weight: every
+    account with write access can create one.
+    """
+
+    return [
+        status
+        for status in statuses
+        if status.context == gate.REVIEW_STATUS_CONTEXT
+        and gate._enrolled_publisher(status)
+    ]
+
+
 def replacement_review_digest(record: object, binding: object) -> str:
     """The digest that a replacement's trusted review status names.
 
@@ -333,11 +350,7 @@ def plan_publication(
         raise PublishRefused("two units name the same module")
     if statuses_complete is not True:
         raise PublishRefused("the statuses of the head were not completely read")
-    if any(
-        status.context == gate.REVIEW_STATUS_CONTEXT
-        and gate._enrolled_publisher(status)
-        for status in statuses
-    ):
+    if trusted_review_statuses(statuses):
         raise PublishRefused(
             "the head already has a review status by an enrolled publisher"
         )
