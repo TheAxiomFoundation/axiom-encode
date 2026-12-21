@@ -16,8 +16,9 @@ a claimed legal commencement date: the calculation only rounds a date. It
 establishes no legal commencement, first corpus custody or text continuity,
 and the other supported dates can lie before it. A unit whose recorded
 publisher heading prints a month with a year, a full numeric date, or a year
-after a temporal label dates its own text: for it the floor is no support
-(:func:`heading_looks_dated`).
+after a temporal label (:func:`heading_looks_dated`), or states a start that
+is not the floor (:func:`heading_effective_date`), dates its own text: for it
+the floor is no support.
 
 The check is the narrow form of that rule, to keep false refusals low. It
 looks only at a unit that is all of: a corpus ``manual`` document, date-silent
@@ -512,11 +513,13 @@ _HEADING_MONTH_WORD = (
 )
 _HEADING_MONTH = rf"{_HEADING_MONTH_WORD}\b\.?"
 _TEMPORAL_LABEL = (
-    r"(?:\b(?:effective(?:\s+date)?|eff\b\.?|prior\s+to|before|after|through|"
+    r"(?:\b(?:effective(?:\s+dates?)?|eff\b\.?|prior\s+to|before|after|through|"
     r"thru|until|till|as\s+of|since|from|beginning|starting|ending|ended|"
-    r"expires?|revised|rev\b\.?|updated|amended|issued|dated)"
+    r"expires?|revised|revision|rev\b\.?|updated|amended|issued|dated)"
     r"|(?P<fiscal>\b(?:(?:federal|state)\s+)?fiscal\s+years?|\bcalendar\s+years?"
     r"|\bprogram\s+years?|(?<![A-Za-z])[FSC]?FY))"
+    # The label's own abbreviation may follow it: "Fiscal Year (FFY) 2025".
+    r"(?:\s*[(\[][A-Za-z]{1,5}[)\]])?"
     r"\s*[:\-]?\s*[(\[]?\s*(?:(?:on|in)\s+)?'?"
 )
 _LABEL_BEFORE = re.compile(rf"{_TEMPORAL_LABEL}$", re.IGNORECASE | re.ASCII)
@@ -525,14 +528,21 @@ _HEADING_DATED_WORDS = re.compile(
     "|".join(
         (
             # (a) a month name with a four-digit, split or apostrophe year
-            rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+(?:of\s+)?"
+            rf"{_HEADING_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?"
+            rf"(?:\s?-\s?\d{{1,2}}(?:st|nd|rd|th)?)?(?:,\s*|\s+)(?:of\s+)?"
             rf"{_SPLIT_YEAR}",
+            rf"{_HEADING_MONTH}(?:,\s*|\s*)(?:of\s+)?{_SPLIT_YEAR}",
             rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s*'\d{{2}}(?!\d)",
             rf"{_HEADING_MONTH}\s?[/\-]\s?(?:19|20)\d{{2}}(?!\d)",
             # (a) a month name with two digits that cannot be a day ("Dec/96",
-            # "December 96") or a four-digit year joined to it ("Oct2024")
-            rf"{_HEADING_MONTH}\s?[/\-]?\s?(?:3[2-9]|[4-9]\d)(?!\d)",
+            # "December 96") or a four-digit year joined to it ("Oct2024"),
+            # and a day, month name and year ("1-Oct-24", "01Oct2024")
+            rf"{_HEADING_MONTH}\s?[/\-]\s?(?:3[2-9]|[4-9]\d)(?!\d)",
+            r"\b(?:january|february|march|april|june|july|august|september|"
+            r"october|november|december)\s(?:3[2-9]|[4-9]\d)(?!\d)",
             rf"{_HEADING_MONTH_WORD}(?:19|20)\d{{2}}(?!\d)",
+            rf"(?<!\d)\d{{1,2}}(?P<dmy>-?){_HEADING_MONTH_WORD}\.?(?P=dmy)"
+            r"(?:(?:19|20)\d{2}|\d{2})(?!\d)",
             # (c) after a label: a month name and two digits, a split year
             rf"{_TEMPORAL_LABEL}(?:{_HEADING_MONTH}\s?[/\-]\s?\d{{2}}(?!\d)"
             r"|(?:19|20)\s\d{2}(?!\d))",
@@ -894,8 +904,7 @@ CHECK_START_UNSUPPORTED = declare_check(
         "`source_as_of`, the evidence floor (the first day of the first full "
         "calendar month on or after `source_as_of`; not when the unit's "
         "recorded publisher heading dates the text (a month with a year, a "
-        "full date, or a year after a temporal label) and does not state the "
-        "floor itself), "
+        "full date, a year after a temporal label, or another stated start), "
         "a date printed in the "
         "evidence text of an `effective_period` proof atom of the same rule, "
         "or the start date that the unit's recorded publisher heading "
@@ -1302,8 +1311,9 @@ def date_silent_start_issues(
             reason = (
                 "the unit's recorded publisher heading "
                 f"`{evidence.publisher_heading}` dates the unit's text (a "
-                "month with a year, a full date, or a year after a temporal "
-                f"label), so the evidence floor `{evidence.evidence_floor}` is "
+                "month with a year, a full date, a year after a temporal "
+                "label, or another stated start), so the evidence floor "
+                f"`{evidence.evidence_floor}` is "
                 "not support; it is not "
                 f"the corpus `source_as_of` `{evidence.source_as_of}` or the "
                 f"corpus `expression_date`, and {no_proof}"

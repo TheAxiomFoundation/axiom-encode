@@ -253,8 +253,9 @@ def render_date_silent_start_guidance(
     if evidence_floor is not None and floor_barred_by_heading:
         preference = (
             f"{printed} The unit's recorded publisher heading in the corpus "
-            "dates the unit's text (a month with a year, a full date, or a "
-            "year after a temporal label), so the evidence floor is not "
+            "dates the unit's text (a month with a year, a full date, a year "
+            "after a temporal label, or another stated start), so the "
+            "evidence floor is not "
             "support: without a printed date, use "
             + (
                 f"the corpus `expression_date` {chosen}."

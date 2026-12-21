@@ -101,6 +101,30 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Standards 10/2025-9/2026", True),
         ("Rates 10.1.2024-9.30.2025", True),
         ("Standards 2025-10-01/2026-09-30", True),
+        # A label's own abbreviation between the label and the year.
+        ("Income Standards for Federal Fiscal Year (FFY) 2025", True),
+        ("State Fiscal Year (SFY) 2025", True),
+        ("Effective (FFY) 2025", True),
+        # A month name and a year without a space after a comma or a period.
+        ("Effective October 1,2024", True),
+        ("October,2024", True),
+        ("Oct.2024 Rates", True),
+        # A day, a month name and a year; a day range.
+        ("Effective 1-Oct-24", True),
+        ("Revised 01Oct2024", True),
+        ("October 1-2, 2024", True),
+        # More labels: plural fiscal and calendar years, "Effective Dates",
+        # "Revision", "CFY", a label glued to its run.
+        ("Effective Dates 2024", True),
+        ("Revision 10-24", True),
+        ("CFY 2025", True),
+        ("Calendar Years 2024", True),
+        ("Program Years 2024", True),
+        ("Rev2024", True),
+        ("Rev10-24", True),
+        # An acronym or a modal before two digits is not a month.
+        ("SEP 50 Percent Rule", False),
+        ("Persons Who May 60 Days", False),
         # A fiscal-year range with two-digit years.
         ("FY24-25 Income Limits", True),
         ("SFY 24-25 Standards", True),
@@ -345,8 +369,9 @@ def test_dated_heading_bars_the_evidence_floor(heading):
     assert len(found) == 1
     message = str(found[0])
     assert (
-        "dates the unit's text (a month with a year, a full date, or a year "
-        "after a temporal label), so the evidence floor `2026-08-01` "
+        "dates the unit's text (a month with a year, a full date, a year "
+        "after a temporal label, or another stated start), so the evidence "
+        "floor `2026-08-01` "
         "is not support" in message
     )
     assert "the evidence floor `2026-08-01` (first day" not in message
@@ -436,8 +461,9 @@ def test_start_rule_does_not_offer_a_barred_floor():
     assert "the evidence floor `2026-08-01`" not in text
     assert (
         "The unit's recorded publisher heading in the corpus dates the unit's "
-        "text (a month with a year, a full date, or a year after a temporal "
-        "label), so the evidence floor is not support: without a "
+        "text (a month with a year, a full date, a year after a temporal "
+        "label, or another stated start), so the evidence floor is not "
+        "support: without a "
         "printed date, use the corpus `expression_date` `2026-07-21`." in text
     )
     unbarred = render_date_silent_start_guidance(

@@ -351,9 +351,10 @@ dates:
   such as `1900.3.3` or `06-38-04`, a bare year or year range without a
   temporal label such as `Act of 1990` or `Income Limits 2025`, or a month or
   day without a year), or states another start in the effective-label shape,
-  and does not state the floor itself: such a heading dates the unit's own text, and the
-  prompt then does not offer the floor (a `source_as_of` or `expression_date`
-  on the first of a month still supports that date as itself);
+  and does not state the floor itself: such a heading dates the unit's own
+  text, and the prompt then does not offer the floor (a `source_as_of` or
+  `expression_date` on the first of a month still supports that date as
+  itself);
 - a date that the evidence text of a proof atom of the same rule with
   `kind: effective_period` prints;
 - the start date that the unit's recorded publisher heading states in the
