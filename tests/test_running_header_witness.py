@@ -335,6 +335,14 @@ KEPT = [
         {page: f"300-{page}\n\nBody {page}." for page in range(1, 10)},
         id="designator-prefix-not-in-the-document-path",
     ),
+    pytest.param(
+        f"SAMPLE MANUAL Page 4 Revised March 2020\n\n{BODY}",
+        {
+            page: f"SAMPLE MANUAL Page {page} Revised March 2020\n\nBody."
+            for page in range(1, 10)
+        },
+        id="month-and-year-dated-header",
+    ),
 ]
 
 
@@ -666,6 +674,8 @@ def test_release_is_the_counter_total_and_path_numbers_only():
         pytest.param(
             "Standard utility allowance 451 - page {n}", 451.0, id="fixed-amount"
         ),
+        pytest.param("Limit 451 Rev. 2026-05-01 pg. {n}", 451.0, id="iso-date"),
+        pytest.param("Sample guide 451 p. {n}", 451.0, id="p-dot"),
     ],
 )
 def test_other_numbers_of_a_proven_line_keep_their_demand(line, kept):
@@ -796,3 +806,42 @@ def test_unreadable_bucket_is_read_once_and_proves_nothing(monkeypatch):
     assert provider(citation) is None
     assert provider(citation) is None
     assert calls == [1]
+
+
+def test_designator_prefix_must_be_the_documents_own_number():
+    document = "us-zz/regulation/rules-2024/chapter-500"
+    pages = {page: f"2024-{page}\n\nBody {page}." for page in range(1, 10)}
+    assert _readings(f"2024-4\n\n{BODY}", _page(document, 4), pages)[0] == []
+
+
+def _footer_unit(footer: str, page: int) -> str:
+    return f"Top {page}.\nSecond line.\nThird line.\n\n{DUTY}\n" + footer.format(n=page)
+
+
+def test_proven_footer_date_is_not_a_division():
+    footer = "Sample manual 10/24 Page {n}"
+    pages = {page: _footer_unit(footer, page) for page in range(1, 10)}
+    source = _footer_unit(footer, 4)
+    citation = _page(DATE_DOC, 4)
+    assert _arithmetic(source, citation, None)[0] is True
+    assert _arithmetic(source, citation, pages)[0] is False
+
+
+def test_footer_that_reads_as_arithmetic_keeps_its_reading():
+    """Numeric recall releases the counter; the arithmetic reading stays."""
+
+    footer = "Line 3 = line 1 - line 2   Page {n} of 9"
+    pages = {page: _footer_unit(footer, page) for page in range(1, 10)}
+    source = _footer_unit(footer, 4)
+    citation = _page(DATE_DOC, 4)
+    assert _released(source, citation, pages) == ["4", "9"]
+    assert _arithmetic(source, citation, None)[0] is True
+    assert _arithmetic(source, citation, pages)[0] is True
+
+
+def test_scope_reads_the_stripped_unit_like_numeric_recall():
+    source = f"\f{_title(4)}\n\n{BODY}\n"
+    with witness.document_pages_scope(_provider(TITLE_PAGES)):
+        assert _proven(source.strip(), _page(DOC, 4)) == [_title(4)]
+        with sc._proven_running_header_scope(_page(DOC, 4), source):
+            assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ((_title(4), "line"),)

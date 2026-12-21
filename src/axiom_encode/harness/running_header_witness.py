@@ -15,12 +15,13 @@ corpus release) and proves an *edge item* of the unit when all of these hold:
 1. The item is a whole line among the first `EDGE_LINES` or the last
    `EDGE_LINES` lines with text of the page (the top or the bottom edge; the
    two edges do not overlap). It has no ``$`` and no ``%``, no date with a
-   month name and no word "effective", and at most `MAX_ITEM_CHARS`
+   month name (``March 1, 2020``, ``March 2020``) and no word "effective", and at most `MAX_ITEM_CHARS`
    characters.
 2. Its *shape* is the item with one run of ASCII digits replaced by a slot.
    The slot reads as a page counter: a page word before it (``Page 4``), a
    page total after it (``4 of 9``), or a designator prefix that is a number
-   of the document's path before it (``500-4`` on the pages of
+   of the last segment of the document's path before it (``500-4`` on the
+   pages of
    ``.../chapter-500``). A number that only advances with the page (a table
    for household size N on page N) is no page counter.
 3. At least `MIN_SUPPORTING_PAGES` other pages of the document hold exactly
@@ -32,9 +33,10 @@ corpus release) and proves an *edge item* of the unit when all of these hold:
    occurrence).
 5. One proven item per edge. Two proven items at one edge prove neither.
 
-The proof releases only the page counter, the page total after it and the
-numbers of the document's own path (``900`` in ``ITEM 900 4 of 9`` on the
-pages of ``.../item-900``). Every other number of a proven item (a revision
+The proof releases only the page counter, the page total after it, the
+designator prefix before it, and a number of the document's path after its
+path word (``900`` in ``ITEM 900 4 of 9`` on the pages of ``.../item-900``);
+never a run of a numeric date. Every other number of a proven item (a revision
 date, an amount) keeps its demand. The arithmetic reading masks the whole
 item.
 
@@ -46,7 +48,7 @@ a whole line at that edge (the label printed alone). Only the token is
 proven; the rest of the line keeps its reading.
 
 A dated edge line (``Effective Date: March 1, 2020 Page 3``, ``Revised
-February 13, 2026``) proves nothing even with a page counter: its date can be
+February 13, 2026``, ``Rev. Mar 2020``) proves nothing even with a page counter: its date can be
 the start date of the rules on the page, so each of its numbers keeps its
 demand.
 
@@ -108,7 +110,8 @@ _MONTH = (
 )
 #: A date with a month name, or the word "effective": a dated edge line.
 _DATED = re.compile(
-    rf"\b{_MONTH}\.?[ \t]+[0-9]{{1,2}}(?:st|nd|rd|th)?,?[ \t]+[0-9]{{4}}\b"
+    rf"\b{_MONTH}\.?[ \t]+[0-9]{{1,2}}(?:st|nd|rd|th)?,?[ \t]+[0-9]{{2}}(?:[0-9]{{2}})?\b"
+    rf"|\b{_MONTH}\.?,?[ \t]+[0-9]{{4}}\b"
     rf"|\b[0-9]{{1,2}}[ \t]+{_MONTH}\.?,?[ \t]+[0-9]{{4}}\b"
     r"|\beffective\b",
     re.IGNORECASE,
@@ -139,9 +142,10 @@ class RunningHeaderItem:
     span: tuple[int, int]
     text: str
     #: Positions of the numbers the proof releases: the page counter, the page
-    #: total after it (``of 37``) and the numbers of the document's own path
-    #: (``900`` of ``.../item-900``). Every other number of the item keeps its
-    #: demand.
+    #: total after it (``of 37``), the designator prefix before it (``500-``)
+    #: and a number of the document's path after its path word (``ITEM 900``
+    #: on the pages of ``.../item-900``). Every other number of the item keeps
+    #: its demand.
     released: tuple[tuple[int, int], ...] = ()
 
 
@@ -290,6 +294,12 @@ def _shapes(text: str) -> list[tuple[str, int, int, int]]:
     return shapes
 
 
+def numeric_date_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Spans of the numeric dates (``5-1-2026``, ``10/24``) in ``text``."""
+
+    return tuple(match.span() for match in _NUMERIC_DATE.finditer(text))
+
+
 def _path_designators(document: str) -> frozenset[tuple[str, int]]:
     """(word, number) designators of a document path.
 
@@ -317,9 +327,9 @@ def _released_runs(
     """The runs a page counter at ``text[start:end]`` releases, or None.
 
     The slot must read as a page counter: a page word before it, a page
-    total after it, or a designator prefix that is a number of the document's
-    path (``500-`` on the pages of ``.../chapter-500``). A number that only
-    advances with the page (a table for household size N on page N) is no
+    total after it, or a designator prefix that is the number of the last
+    segment of the document's path (``500-`` on the pages of
+    ``.../chapter-500``). A number that only advances with the page (a table for household size N on page N) is no
     page counter, and no run of a numeric date is one.
 
     Released: the counter, the page total, the designator prefix, and a
@@ -327,7 +337,7 @@ def _released_runs(
     (``ITEM 900`` on the pages of ``.../item-900``).
     """
 
-    dates = [match.span() for match in _NUMERIC_DATE.finditer(text)]
+    dates = numeric_date_spans(text)
 
     def dated(span: tuple[int, int]) -> bool:
         return any(a <= span[0] and span[1] <= b for a, b in dates)
@@ -394,7 +404,11 @@ def _proven_items(
     if len(others) < MIN_SUPPORTING_PAGES:
         return ()
     own = _page_shapes(text)
-    path_numbers = frozenset(int(run) for run in _DIGIT_RUN.findall(document))
+    # A designator prefix must be the number of the document's last path
+    # segment (``500`` of ``.../chapter-500``, ``676`` of ``.../17/676``).
+    path_numbers = frozenset(
+        int(run) for run in _DIGIT_RUN.findall(document.rsplit("/", 1)[-1])
+    )
     designators = _path_designators(document)
     proven: dict[tuple[str, tuple[int, int]], RunningHeaderItem] = {}
     for item in _edge_items(text):

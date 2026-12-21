@@ -78,8 +78,12 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     pages of the same document in the bound corpus release
     (`running_header_witness`): an item at the top or the bottom edge of the
     page whose text is the same on at least four other pages except one page
-    counter that advances with the page. It covers the ``N of N`` counter of
-    the last page. The recorded grammar above stays; when both prove a
+    counter that advances with the page and reads as a page counter (a page
+    word before it, ``of N`` after it, or the document's own number as a
+    designator prefix). Only the counter, the page total, the designator
+    prefix and a document-path number after its path word are released;
+    dates and other numbers of the item keep their demand. It covers the
+    ``N of N`` counter of the last page. The recorded grammar above stays; when both prove a
     different line at the top edge, neither is proven.
 
 No rule is a list of words near which numbers are ignored: each matches the
@@ -956,8 +960,9 @@ def running_header_discharges(
     The recorded grammar (`RUNNING_HEADER_DOCUMENTS`) proves a top line and
     discharges the whole line. The sibling-page witness
     (`running_header_witness`) proves at most one item per page edge and
-    discharges only its page counter, the page total and the numbers of the
-    document's own path; `matched` is the whole item. A top line that the
+    discharges only its page counter, the page total, the designator prefix
+    and a document-path number after its path word; `matched` is the whole
+    item. A top line that the
     grammar proves and a different top item that the witness proves
     contradict each other: neither is proven. Units outside the US have none,
     as for every structural label rule.

@@ -104,6 +104,7 @@ from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
+    RULE_SIBLING_PAGE_HEADER,
     StructuralLabelDischarge,
     digit_joiner_records,
     discharge_covering,
@@ -127,7 +128,10 @@ from axiom_encode.harness.reviewed_alternative_lists import (
     ReviewedAlternativeList,
     reviewed_alternative_lists_for,
 )
-from axiom_encode.harness.running_header_witness import token_occurrences
+from axiom_encode.harness.running_header_witness import (
+    numeric_date_spans,
+    token_occurrences,
+)
 from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
@@ -9264,19 +9268,35 @@ def _proven_running_header_scope(
     The proof is numeric recall's running-header rules over the whole unit
     (`running_header_discharges`): the recorded grammar of a document's page
     line, or the sibling-page witness of `running_header_witness`. Each item's
-    text must also occur once in the unit. Without that proof nothing changes.
+    text must also occur once in the unit. A sibling-page item that reads as
+    arithmetic once its page counter runs and its numeric dates are blanked
+    (``Line 3 = line 1 - line 2 Page 4 of 9``) keeps its reading. Without that proof nothing
+    changes.
+
+    The proof reads the stripped unit text, as numeric recall does.
     """
 
+    unit_source_text = unit_source_text.strip()
     items: list[tuple[str, str]] = []
     if "\r" not in unit_source_text:
-        matched = {
-            discharge.matched
-            for discharge in running_header_discharges(
-                unit_source_text, corpus_citation_path=corpus_citation_path
-            )
-        }
-        for start, end in sorted(matched):
+        released: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        for discharge in running_header_discharges(
+            unit_source_text, corpus_citation_path=corpus_citation_path
+        ):
+            runs = released.setdefault(discharge.matched, [])
+            if discharge.rule == RULE_SIBLING_PAGE_HEADER:
+                runs.append(discharge.span)
+        for (start, end), runs in sorted(released.items()):
             text = unit_source_text[start:end]
+            if runs:
+                blanked = list(text)
+                for run_start, run_end in (
+                    *((a - start, b - start) for a, b in runs),
+                    *numeric_date_spans(text),
+                ):
+                    blanked[run_start:run_end] = " " * (run_end - run_start)
+                if _has_substantive_arithmetic_expression("".join(blanked)):
+                    continue
             line_start = unit_source_text.rfind("\n", 0, start) + 1
             line_end = unit_source_text.find("\n", end)
             line = unit_source_text[
