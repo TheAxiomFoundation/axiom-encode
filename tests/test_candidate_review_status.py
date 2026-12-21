@@ -293,6 +293,34 @@ BAD_PLANS = [
     ({"publisher": crs.Publisher(True, PUBLISHER, "User")}, "not an enrolled"),
     ({"units": []}, "holds 1 to"),
     ({"units": lambda: [committed(), committed()]}, "same module"),
+    (
+        {
+            "units": lambda: [
+                committed(),
+                crs.CommittedUnit(
+                    gate_cases.SECOND_CITATION,
+                    MODULE.replace("statutes", "Statutes"),
+                    gate_cases.MODULE_SHA,
+                    gate_cases.COMPANION_SHA,
+                ),
+            ]
+        },
+        "same module",
+    ),
+    (
+        {
+            "units": lambda: [
+                committed(),
+                crs.CommittedUnit(
+                    CITATION.replace("statute", "Statute"),
+                    gate_cases.SECOND,
+                    gate_cases.MODULE_SHA,
+                    gate_cases.COMPANION_SHA,
+                ),
+            ]
+        },
+        "same citation",
+    ),
     ({"statuses_complete": False}, "not completely read"),
     ({"statuses_complete": None}, "not completely read"),
     ({"statuses_complete": 1}, "not completely read"),
@@ -792,6 +820,36 @@ def test_the_script_refuses_another_head_and_still_counts_the_review(
     assert len(ledger["entries"]) == 1
 
 
+@pytest.mark.parametrize(
+    ("repository", "head", "reason"),
+    [
+        ("TheAxiomFoundation/rulespec-us-tn", None, "not a RuleSpec repository"),
+        (REPOSITORY, "abc1234", "not a full commit SHA"),
+    ],
+)
+def test_a_malformed_target_refuses_and_still_counts_the_review(
+    enrolled: None, tmp_path: Path, repository: str, head: str | None, reason: str
+) -> None:
+    repo, real_head = checkout(tmp_path)
+    record_file = tmp_path / "record.json"
+    record_file.write_text(json.dumps(record()), encoding="utf-8")
+    api = scripted_api(real_head)
+    with pytest.raises(crs.PublishRefused, match=reason):
+        script.publish(
+            new_ledger=True,
+            repository=repository,
+            pull_request=3556,
+            head=head or real_head,
+            repo=repo,
+            record_files=[record_file],
+            ledger_path=tmp_path / "ledger.json",
+            api=api,
+        )
+    assert api.calls == []
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1
+
+
 def test_a_refused_publication_does_not_allow_a_second_review_of_the_bytes(
     enrolled: None, tmp_path: Path
 ) -> None:
@@ -1283,6 +1341,26 @@ def test_a_chain_of_renames_stays_one_module(enrolled: None) -> None:
     last["reviewed"]["rulespec_sha256"] = "e" * 64
     with pytest.raises(crs.PublishRefused, match="needs a person"):
         crs._ledger_step(ledger, last)
+
+
+def test_a_new_path_with_the_citation_in_other_letter_case_stays_one_module(
+    enrolled: None,
+) -> None:
+    """The gate compares citations in any letter case; so does the cap."""
+
+    ledger = crs.empty_ledger()
+    for index in range(crs.MAX_REVIEWS_PER_MODULE):
+        stored = crs._ledger_entry(record(output=records.FAIL))
+        stored["module_sha256"] = f"{index}" * 64
+        ledger["entries"].append(stored)
+    renamed = record(
+        CITATION.replace("statute", "Statute"),
+        "us-ks/statutes/k296.yaml",
+        output=records.FAIL,
+    )
+    renamed["reviewed"]["rulespec_sha256"] = "e" * 64
+    with pytest.raises(crs.PublishRefused, match="needs a person"):
+        crs._ledger_step(ledger, renamed)
 
 
 @pytest.mark.parametrize("status", sorted(crr.STATUSES | {crr.STATUS_ERROR}))

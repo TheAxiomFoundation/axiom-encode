@@ -98,10 +98,6 @@ def publish(
     from axiom_encode import candidate_review_record as crr
     from axiom_encode import candidate_review_status as crs
 
-    if _REPOSITORY.fullmatch(repository) is None:
-        raise crs.PublishRefused("the repository is not a RuleSpec repository")
-    if _SHA.fullmatch(head) is None:
-        raise crs.PublishRefused("the head is not a full commit SHA")
     # Every record file that loads is counted below, also when another one
     # does not load: one unreadable file must not leave the others uncounted.
     records = []
@@ -134,8 +130,8 @@ def publish(
             else crs.load_ledger(ledger_path.read_text(encoding="utf-8"))
         )
         # Every review that was made counts, before any network read: the
-        # body may already show it, and a refusal below (an account or a
-        # candidate that cannot be read, a new head, a closed candidate, a
+        # body may already show it, and a refusal below (a malformed
+        # repository or head, an account or a candidate that cannot be read, a new head, a closed candidate, a
         # list that was not read) must not leave it uncounted. A run that
         # stops before this point is repeated with the same record files.
         counted = crs.count_reviews(ledger, records)
@@ -145,6 +141,10 @@ def publish(
             raise crs.PublishRefused(
                 "a record file could not be read: " + "; ".join(unreadable)
             )
+        if _REPOSITORY.fullmatch(repository) is None:
+            raise crs.PublishRefused("the repository is not a RuleSpec repository")
+        if _SHA.fullmatch(head) is None:
+            raise crs.PublishRefused("the head is not a full commit SHA")
         user = api("/user")
         if type(user) is not dict:
             raise crs.PublishRefused("the logged-in account could not be read")

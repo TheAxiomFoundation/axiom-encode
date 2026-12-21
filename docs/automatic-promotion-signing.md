@@ -95,8 +95,8 @@ The trusted review step (recommended form, "R2"):
    An author who changes one byte gets a new review, so the ledger also
    counts the different sets of bytes of one module and stops at three
    (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. One module
-   is the same path in any letter case or the same citation, so a renamed
-   file keeps its count. The same bytes may be reviewed again only when the
+   is the same path or the same citation, each in any letter case, so a
+   renamed file keeps its count. The same bytes may be reviewed again only when the
    stored review is from before the encoder version floor; such a review
    still counts toward the three. These are rules of the publisher
    (`candidate_review_status.plan_publication`), not of the gate. They stop
@@ -113,32 +113,32 @@ The trusted review step (recommended form, "R2"):
    reviews of one module as connected by a shared path or citation, also
    through a chain of renames that changes one of them at a time. Limit: a
    new path and a new citation together, with new bytes, start a new count
-   (the review then reads the source of another citation). The machine runs the publisher for every
-   review it makes; every record file that loads is counted, also when
+   (the review then reads the source of another citation). The machine runs
+   the publisher for every review it makes; every record file that loads is counted, also when
    another one does not, and a run that stopped before the count (the
    ledger could not be read) is repeated with the same record files.
    The status reader asks for 100 entries a page and takes a shorter page
    as the last one, as the signing admission does for its lists:
    completeness rests on GitHub serving the page size it was asked for.
 
-The publisher, on the review machine, for one head:
+   The publisher, on the review machine, for one head:
 
-```bash
-axiom-encode review-record create ...        # one record file for each unit
-axiom-encode review-record render ...        # the block for the pull request body
-python scripts/publish_candidate_review.py --repository TheAxiomFoundation/rulespec-us \
-  --pull-request <number> --head <head sha> --repo <checkout at the head> \
-  --ledger <ledger file outside every checkout> --record <record file>
-```
+   ```bash
+   axiom-encode review-record create ...        # one record file for each unit
+   axiom-encode review-record render ...        # the block for the pull request body
+   python scripts/publish_candidate_review.py --repository TheAxiomFoundation/rulespec-us \
+     --pull-request <number> --head <head sha> --repo <checkout at the head> \
+     --ledger <ledger file outside every checkout> --record <record file>
+   ```
 
-It refuses unless the logged-in account is enrolled (nobody is), the records
-are for the bytes committed at the head and from an encoder version at or
-above the floor, the body shows exactly these records and the head has no
-trusted status yet. The first run creates the ledger with `--new-ledger`; a
-later run with a ledger path that does not exist refuses. A failed review is published
-as `failure`, so that it stays on the head and in the ledger. The ledger is
-a plain file of the review machine: whoever can edit it can allow another
-review. It protects against a contributor, not against the machine's owner.
+   It refuses unless the logged-in account is enrolled (nobody is), the records
+   are for the bytes committed at the head and from an encoder version at or
+   above the floor, the body shows exactly these records and the head has no
+   trusted status yet. The first run creates the ledger with `--new-ledger`; a
+   later run with a ledger path that does not exist refuses. A failed review is
+   published as `failure`, so that it stays on the head and in the ledger. The ledger is
+   a plain file of the review machine: whoever can edit it can allow another
+   review. It protects against a contributor, not against the machine's owner.
 5. A floor, `REVIEW_MIN_ENCODER_VERSION`, refuses reviews older than the last
    change of the reviewer.
 

@@ -19,8 +19,8 @@ that was read. ``scripts/publish_candidate_review.py`` is the only caller.
 
 One review for one set of bytes, and a bounded number for one module: the
 ledger is the review machine's own record. The same bytes are not published
-with a second review, and one module (the same path in any letter case, or
-the same citation) gets at most ``MAX_REVIEWS_PER_MODULE`` different sets of
+with a second review, and one module (the same path or the same citation,
+each in any letter case) gets at most ``MAX_REVIEWS_PER_MODULE`` different sets of
 bytes published, so a contributor cannot repeat the review by changing a byte
 or by renaming the file until it passes. ``count_reviews`` enters every
 review the machine made before any other check, so a refusal afterwards does
@@ -206,19 +206,20 @@ def _same_bytes(entry: dict, other: dict) -> bool:
 def _module_group(entries: Sequence[dict], entry: dict) -> list[dict]:
     """The entries of ``entry``'s module, in ledger order.
 
-    Connected, not pairwise: an entry belongs when it shares a path (in any
-    letter case) or a citation with ``entry`` or with another entry of the
-    group. A chain of renames that changes the path and the citation one at
-    a time therefore stays one module.
+    Connected, not pairwise: an entry belongs when it shares a path or a
+    citation (each in any letter case, as the gate compares them) with
+    ``entry`` or with another entry of the group. A chain of renames that
+    changes the path and the citation one at a time therefore stays one
+    module.
     """
 
     paths = {entry["module_path"].lower()}
-    citations = {entry["citation"]}
+    citations = {entry["citation"].lower()}
     grew = True
     while grew:
         grew = False
         for item in entries:
-            path, citation = item["module_path"].lower(), item["citation"]
+            path, citation = item["module_path"].lower(), item["citation"].lower()
             if (path in paths or citation in citations) and not (
                 path in paths and citation in citations
             ):
@@ -228,7 +229,7 @@ def _module_group(entries: Sequence[dict], entry: dict) -> list[dict]:
     return [
         item
         for item in entries
-        if item["module_path"].lower() in paths or item["citation"] in citations
+        if item["module_path"].lower() in paths or item["citation"].lower() in citations
     ]
 
 
@@ -380,8 +381,12 @@ def plan_publication(
         )
     if not 1 <= len(units) <= gate.MAX_AUTO_UNITS:
         raise PublishRefused(f"a head holds 1 to {gate.MAX_AUTO_UNITS} units")
-    if len({unit.module_path for unit in units}) != len(units):
+    # Also by letter case, as the gate refuses them: a status for a head the
+    # gate always refuses would spend the head's one trusted status.
+    if len({str(unit.module_path).lower() for unit in units}) != len(units):
         raise PublishRefused("two units name the same module")
+    if len({str(unit.citation).lower() for unit in units}) != len(units):
+        raise PublishRefused("two units name the same citation")
     if statuses_complete is not True:
         raise PublishRefused("the statuses of the head were not completely read")
     if any(
