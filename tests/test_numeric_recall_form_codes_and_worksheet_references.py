@@ -344,6 +344,7 @@ def test_the_part_reference_rule_is_manual_only():
         "5600 Cox Road\n\nGlen Allen, VA 23060",
         "5600 Cox Road\nGlen Allen, VA 23060",
         "5600 Cox Road, Glen Allen, VA 23060",
+        "Please write to us.\n5600 Cox Road\nGlen Allen, VA 23060",
     ],
 )
 def test_a_street_address_with_its_city_line_is_released(address):
@@ -365,6 +366,12 @@ def test_a_street_address_with_its_city_line_is_released(address):
         "The deduction is 5600\nEligibility Center\nRichmond, VA 23219",
         "Maximum deduction 5600\nCustomer Service Center\n\nRichmond, VA 23219",
         "Deduct 5600 Service Center\nRichmond, VA 23219",
+        # A currency sign or code, a sign or an amount on the line above.
+        "$\n5600 Cox Road\nGlen Allen, VA 23060",
+        "USD\n5600 Cox Road\nGlen Allen, VA 23060",
+        "Pay −\n5600 Cox Road\nGlen Allen, VA 23060",
+        "The limit is $1,\n5600 Cox Road\nGlen Allen, VA 23060",
+        "The limit is 1.\n5600 Cox Road\nGlen Allen, VA 23060",
         # The street is not on the house number's line.
         "5600\nCox Road\nGlen Allen, VA 23060",
         # The number does not open its line in the source.

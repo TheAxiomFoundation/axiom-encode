@@ -22794,6 +22794,15 @@ def _us_street_address_line_spans(
     for match in _US_STREET_ADDRESS_LINE_NUMERIC_RECALL.finditer(text):
         if _us_street_address_or_amount(match) == match.group(0):
             continue
+        # A number wrapped from the line above (`$1,` then `500 Cox Road`, or
+        # a sign at the end of the line above) continues an amount.
+        before = text[: match.start("house")].rstrip()
+        if before and (
+            before[-1].isdigit()
+            or (before[-1] in ",." and before[-2:-1].isdigit())
+            or _us_locator_binding_character(before[-1])
+        ):
+            continue
         spans.extend(_digit_run_spans(text, *match.span()))
     return tuple(spans)
 
