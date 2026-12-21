@@ -9212,8 +9212,9 @@ def _without_proven_running_header_line(source_text: str) -> str:
     """Blank the proven header line with spaces before a text rewrite.
 
     `authoritative_numeric_recall_text` rewrites page labels, so the masker
-    after it would no longer find the header text. The line is whole, so
-    spaces join nothing across it.
+    after it would no longer find the header text. Spaces in place of a whole
+    line join an expression across it only inside parentheses; the topology
+    then reads more operations, which is stricter, not looser.
     """
 
     spans = _proven_running_header_line_spans(source_text)
