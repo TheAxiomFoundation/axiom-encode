@@ -125,12 +125,11 @@ class StartDateEvidence:
         """
 
         heading = self.publisher_heading
-        return (
-            heading is not None
-            and self.evidence_floor is not None
-            and heading_looks_dated(heading)
-            and heading_effective_date(heading) != self.evidence_floor
-        )
+        if heading is None or self.evidence_floor is None:
+            return False
+        stated = heading_effective_date(heading)
+        dated = stated is not None or heading_looks_dated(heading)
+        return dated and stated != self.evidence_floor
 
     @property
     def supported_corpus_dates(self) -> frozenset[date]:
@@ -533,7 +532,9 @@ _HEADING_DATED_WORDS = re.compile(
     ),
     re.IGNORECASE | re.ASCII,
 )
-_NUMBER_RUN = re.compile(r"\d+(?:[./\-]\d+)*")
+_NUMBER_RUN = re.compile(r"\d+(?:[./\-]\d+)*", re.ASCII)
+# The longest temporal label with its separators is shorter than this.
+_LABEL_WINDOW = 64
 _HEADING_DASHES = str.maketrans(
     {
         **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
@@ -593,7 +594,7 @@ def _run_is_date(parts: list[str], seps: list[str], label: str | None) -> bool:
     if not (_is_month(first) or _is_month(second)):
         return False
     if seps[0] == "/":
-        return len(third) in (2, 4)
+        return len(third) == 2 or _is_year(third)
     return _is_year(third) or (label is not None and len(third) == 2)
 
 
@@ -602,15 +603,23 @@ def _run_dated(run: str, label: str | None) -> bool:
     seps = re.findall(r"[./\-]", run)
     if _run_is_date(parts, seps, label):
         return True
-    # Two dates joined by "-" or "/" ("10/1/2025-9/30/2026") date the text.
-    return any(
-        sep != "."
-        and len(parts[: index + 1]) > 1
-        and len(parts[index + 1 :]) > 1
-        and _run_is_date(parts[: index + 1], seps[:index], label)
-        and _run_is_date(parts[index + 1 :], seps[index + 1 :], label)
-        for index, sep in enumerate(seps)
-    )
+    # A run that joins a full date to more numbers by "-" or "/"
+    # ("10/1-9/30/2026", "10/1/2025-9/30/2026", "10/2025-9/2026") prints that
+    # date: a full three-part date on one side, or a date on both sides.
+    for index, sep in enumerate(seps):
+        if sep == ".":
+            continue
+        left = (parts[: index + 1], seps[:index])
+        right = (parts[index + 1 :], seps[index + 1 :])
+        dates = [
+            len(side[0]) > 1 and _run_is_date(*side, label) for side in (left, right)
+        ]
+        full = [
+            len(side[0]) == 3 and dated for side, dated in zip((left, right), dates)
+        ]
+        if any(full) or all(dates):
+            return True
+    return False
 
 
 def heading_looks_dated(heading: str | None) -> bool:
@@ -631,10 +640,14 @@ def heading_looks_dated(heading: str | None) -> bool:
     if _HEADING_DATED_WORDS.search(text):
         return True
     for match in _NUMBER_RUN.finditer(text):
-        before = _LABEL_BEFORE.search(text[: match.start()])
+        start = match.start()
+        before = _LABEL_BEFORE.search(text[max(0, start - _LABEL_WINDOW) : start])
         label = None
         if before is not None:
             label = "fiscal" if before.group("fiscal") else "time"
+            # An apostrophe year after a label: "Revised '24".
+            if text[start - 1] == "'" and len(match.group()) == 2:
+                return True
         if _run_dated(match.group(), label):
             return True
     return False
@@ -867,8 +880,9 @@ CHECK_START_UNSUPPORTED = declare_check(
         "is the `0001-01-01` scaffold, the corpus `expression_date` or "
         "`source_as_of`, the evidence floor (the first day of the first full "
         "calendar month on or after `source_as_of`; not when the unit's "
-        "recorded publisher heading prints or looks to print a date and does "
-        "not state the floor itself), "
+        "recorded publisher heading dates the text (a month with a year, a "
+        "full date, or a year after a temporal label) and does not state the "
+        "floor itself), "
         "a date printed in the "
         "evidence text of an `effective_period` proof atom of the same rule, "
         "or the start date that the unit's recorded publisher heading "
@@ -1274,8 +1288,9 @@ def date_silent_start_issues(
         if evidence.floor_barred_by_heading and start == str(evidence.evidence_floor):
             reason = (
                 "the unit's recorded publisher heading "
-                f"`{evidence.publisher_heading}` prints or looks to print a "
-                f"date, so the evidence floor `{evidence.evidence_floor}` is "
+                f"`{evidence.publisher_heading}` dates the unit's text (a "
+                "month with a year, a full date, or a year after a temporal "
+                f"label), so the evidence floor `{evidence.evidence_floor}` is "
                 "not support; it is not "
                 f"the corpus `source_as_of` `{evidence.source_as_of}` or the "
                 f"corpus `expression_date`, and {no_proof}"

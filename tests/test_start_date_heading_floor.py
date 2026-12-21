@@ -101,6 +101,17 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Standards 10/2025-9/2026", True),
         ("Rates 10.1.2024-9.30.2025", True),
         ("Standards 2025-10-01/2026-09-30", True),
+        # A full date joined to a month and day.
+        ("Effective 10/1-9/30/2026", True),
+        ("Rates 1/1/2025-12/31", True),
+        ("Rates 9/30/2025-10/1", True),
+        # An apostrophe year after a label.
+        ("Revised '24", True),
+        ("Rev. \u201924 Standards", True),
+        # Without a label, two digits after "/" are a year only past 31.
+        ("Rates 12/32", True),
+        ("Rates 12/31", False),
+        ("Rates 10/1/3000", False),
         # A run right after an abbreviation period.
         ("Rev.10-24", True),
         ("Rev.10/2024", True),
@@ -314,13 +325,25 @@ def test_dated_heading_bars_the_evidence_floor(heading):
     assert len(found) == 1
     message = str(found[0])
     assert (
-        "prints or looks to print a date, so the evidence floor `2026-08-01` "
+        "dates the unit's text (a month with a year, a full date, or a year "
+        "after a temporal label), so the evidence floor `2026-08-01` "
         "is not support" in message
     )
     assert "the evidence floor `2026-08-01` (first day" not in message
     # The corpus snapshot dates and the scaffold still support a start.
     for start in (SNAPSHOT, SCAFFOLD_START):
         assert start_issues(start.isoformat(), evidence(heading)) == []
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Income Limits Effective 2025-7-1", "Effective 2024-1-1", "Effective: 2024-1-15"],
+)
+def test_a_heading_start_bars_the_floor_also_in_a_short_run(heading):
+    # The heading states a start that is not the floor: the floor yields even
+    # when the run alone is too short to read as a dated run.
+    assert evidence(heading).floor_barred_by_heading
+    assert len(start_issues(FLOOR.isoformat(), evidence(heading))) == 1
 
 
 def test_heading_start_still_supports_the_start_when_the_floor_is_barred():
@@ -392,8 +415,9 @@ def test_start_rule_does_not_offer_a_barred_floor():
     )
     assert "the evidence floor `2026-08-01`" not in text
     assert (
-        "The unit's recorded publisher heading in the corpus prints or looks "
-        "to print a date, so the evidence floor is not support: without a "
+        "The unit's recorded publisher heading in the corpus dates the unit's "
+        "text (a month with a year, a full date, or a year after a temporal "
+        "label), so the evidence floor is not support: without a "
         "printed date, use the corpus `expression_date` `2026-07-21`." in text
     )
     unbarred = render_date_silent_start_guidance(
