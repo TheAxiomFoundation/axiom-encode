@@ -81,12 +81,15 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     before the first footnote, and every footnote must have a marker; one other
     such integer (a household-size column, ``24.00 1 298.00 9 2,007.00``) voids
     the release. Each row with a marker (a run of amounts and bare integers on
-    one line) needs a row with the same number of amounts and no bare integer
-    (markers are sparse, so a marker is an extra cell and not a column; a
-    shorter total row proves nothing). Refusals only: a marker whose left
-    amount times it is the right amount (``45.00 2 90.00``, a rate, a count
-    and a total), and a footnote whose first three words hold a count or unit
-    word (``1 Person households ...``, ``1 Additional person adds ...``).
+    one line) needs a data row with the same number of amounts and no bare
+    integer (markers are sparse, so a marker is an extra cell and not a
+    column). A data row opens after a row key word with no digit that is no
+    total word (``Total``, ``Subtotal``, ``Sum``, ``Grand``); a total row or a
+    shorter row proves nothing. Refusals only: a marker whose left amount
+    times it is the right amount (``45.00 2 90.00``, a rate, a count and a
+    total), a footnote that opens with a number word (``1 One visit.``) and a
+    footnote whose first three words hold a count or unit word (``1 Person
+    households ...``, ``1 Additional person adds ...``).
     Only the markers and the paragraph labels are discharged; other numbers of
     the footnote text keep their demand.
 ``list-ordinal/sentence-enumeration``
@@ -1022,6 +1025,20 @@ def _line_tokens(text: str) -> Iterable[list[_TableToken]]:
         ]
 
 
+_TOTAL_ROW_KEY = re.compile(r"(?i:(?:sub)?totals?|sums?|grand)[:.]?")
+
+
+def _is_data_row_key(token: _TableToken | None) -> bool:
+    """A row key of a data row: a word with no digit that is no total word."""
+
+    return (
+        token is not None
+        and re.search(r"[^\W\d_]", token.text) is not None
+        and re.search(r"[0-9]", token.text) is None
+        and _TOTAL_ROW_KEY.fullmatch(token.text) is None
+    )
+
+
 def _amount_value(token: _TableToken) -> float:
     return float(token.text.lstrip("$").replace(",", ""))
 
@@ -1042,6 +1059,13 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
     # word (`1 Person households ...`, `1 Additional person adds ...`) counts,
     # it is no footnote.
     for match in definitions:
+        # A number word as the first word (`1 One visit.`, `2 Two or more
+        # visits.`) counts too.
+        if re.match(
+            r"[ \t]+(?i:one|two|three|four|five|six|seven|eight|nine)(?![A-Za-z])",
+            text[match.end("n") :],
+        ):
+            return ()
         for word in list(
             re.finditer(r"[ \t]+\S+", text[: match.end()][match.end("n") :])
         )[:3]:
@@ -1053,14 +1077,17 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
     first_definition = definitions[0].start("n")
     markers: list[tuple[_TableToken, _TableToken, _TableToken]] = []
     # Rows: maximal runs of amounts and bare integers on one line. The width
-    # of a row is its number of amounts. A row with a marker needs a row of
-    # the same width with no bare integer at all: the table has unmarked rows
-    # of that shape, so the integer is an extra cell, not a column. A shorter
-    # total or summary row proves nothing.
+    # of a row is its number of amounts. A row with a marker needs a data row
+    # of the same width with no bare integer at all: the table has unmarked
+    # rows of that shape, so the integer is an extra cell, not a column. A data
+    # row opens after its row key, a word that is no total word (`All`,
+    # `Blind`); a total, sum or summary row and a shorter row prove nothing.
     row_width: dict[tuple[int, int], int] = {}
     unmarked_widths: set[int] = set()
     for tokens in _line_tokens(text):
         row: list[_TableToken] = []
+        key: _TableToken | None = None
+        previous: _TableToken | None = None
         for token in [*tokens, None]:
             if (
                 token is not None
@@ -1070,14 +1097,18 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
                     or re.fullmatch(r"[0-9]+", token.text)
                 )
             ):
+                if not row:
+                    key = previous
                 row.append(token)
+                previous = token
                 continue
             width = sum(1 for item in row if _FOOTNOTE_AMOUNT.fullmatch(item.text))
             for item in row:
                 row_width[item.span] = width
-            if width >= 2 and width == len(row):
+            if width >= 2 and width == len(row) and _is_data_row_key(key):
                 unmarked_widths.add(width)
             row = []
+            previous = token
         for left, middle, right in zip(tokens, tokens[1:], tokens[2:]):
             if not (
                 re.fullmatch(r"[0-9]+", middle.text)

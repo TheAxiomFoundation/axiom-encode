@@ -196,7 +196,7 @@ def test_an_interleaved_key_column_voids_every_marker(readings):
     # 1 nor 2 is proven a marker.
     source = (
         "Size Need Size Limit 24.00 1 298.00 9 2,007.00 2 546.00 "
-        "Total 310.00 320.00 330.00 2,849.00"
+        "Max 310.00 320.00 330.00 2,849.00"
         "\n\n1 Not the base; the amount is the base less the offset."
         "\n\n2 Not the base; the amount is a cap."
     )
@@ -248,10 +248,10 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "\n\n1 Paid once a year.\n\n2 Paid twice a year.",
         # The same with an unmarked row: the product alone refuses.
         "Service Rate Units Total A 45.00 1 45.00 B 30.00 2 60.00 C 12.00 13.00"
-        "\n\n1 One visit.\n\n2 Two visits.",
+        "\n\n1 Office visit.\n\n2 Home visit.",
         # Every row has its integer: no unmarked row proves an extra cell.
         "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00"
-        "\n\n1 One visit.\n\n2 Two visits.",
+        "\n\n1 Office visit.\n\n2 Home visit.",
         # A total row is shorter than the marked rows: no unmarked row of
         # their width proves an extra cell.
         "Service Rate Units Discount Total A 45.00 1 0.00 45.00 "
@@ -259,6 +259,17 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "\n\n1 Office visit.\n\n2 Home visit.",
         "Service Rate Units Discount Total A 45.00 1 0.00 45.00 Total 0.00 45.00"
         "\n\n1 Office visit.",
+        # A total row of the marked rows' width is no data row.
+        "Size Need Size Limit 24.00 1 298.00 2 546.00 Total 310.00 320.00 2,849.00"
+        "\n\n1 Not the base; the amount is the base less the offset."
+        "\n\n2 Not the base; the amount is a cap.",
+        "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00 Total 75.00 120.00"
+        "\n\n1 One visit.\n\n2 Two visits.",
+        "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00 Total 75.00 120.00"
+        "\n\n1 Office visit.\n\n2 Home visit.",
+        # A row with no key word before it is no data row.
+        "45.00 1 50.00 B 30.00 2 70.00\n75.00 120.00"
+        "\n\n1 Office visit.\n\n2 Home visit.",
     ],
     ids=[
         "rate-units-total",
@@ -267,6 +278,10 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "every-row-marked",
         "short-total-row",
         "short-total-row-one-footnote",
+        "same-width-total-row",
+        "same-width-total-row-number-words",
+        "same-width-total-row-rates",
+        "keyless-row",
     ],
 )
 def test_a_count_column_is_no_marker(readings, source):
@@ -286,12 +301,15 @@ def test_a_count_column_is_no_marker(readings, source):
         TABLE + "\n\n1 Additional person adds $150.\n\n2 Additional people add $280.",
         TABLE
         + "\n\n1 Dependent households receive $291.\n\n2 Dependents receive $535.",
+        # A number word as the first word.
+        TABLE + "\n\n1 One visit is paid.\n\n2 Two or more visits are paid.",
     ],
     ids=[
         "household-sizes",
         "household-sizes-unmarked-row",
         "additional-person",
         "dependent-households",
+        "number-word",
     ],
 )
 def test_a_label_that_counts_is_no_footnote(readings, source):
@@ -383,8 +401,33 @@ def test_a_full_stop_after_a_section_label_ends_a_sentence():
             "Apply these steps: 1) ann reports the change. 2) Ben reports it.",
             {1.0, 2.0},
         ),
+        # One template: the items differ only in their numbers.
+        (
+            "Apply these steps: 1) Ann reports the change. 2) Ann reports the change.",
+            {1.0, 2.0},
+        ),
+        # A lead-in that names a quantity.
+        ("Household size: 1) The applicant. 2) The spouse.", {1.0, 2.0}),
+        # A member after an abbreviation.
+        (
+            "Apply these steps: 1) Ann reports the change. 2) Ben reads pp. "
+            "3) Bob reports.",
+            {1.0, 2.0, 3.0},
+        ),
+        # Label 1 after the end of a sentence, with no lead-in.
+        ("The office acts. 1) The applicant. 2) The spouse.", {1.0, 2.0}),
     ],
-    ids=["household-size-stop", "gap", "single", "count-series", "lower-case"],
+    ids=[
+        "household-size-stop",
+        "gap",
+        "single",
+        "count-series",
+        "lower-case",
+        "one-template",
+        "quantity-lead-in",
+        "abbreviation",
+        "first-in-sentence",
+    ],
 )
 def test_enumeration_look_alikes_keep_their_demand(readings, source, kept):
     _assert_kept(readings, source, REG, kept)
