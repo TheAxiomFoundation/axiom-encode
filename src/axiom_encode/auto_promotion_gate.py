@@ -55,8 +55,9 @@ REVIEW_MIN_ENCODER_VERSION: Final = "0.2.2435"
 
 # The most units of one automatic promotion. Not above the limit of one
 # signing run (``reviewed_pr_admission.MAX_PROMOTION_UNITS``); a test pins
-# that relation.
-MAX_AUTO_UNITS: Final[int] = 6
+# that relation. Five while the signing run reads GitHub anonymously: it
+# needs ``35 + 4k`` of 60 requests an hour, plus the status pages.
+MAX_AUTO_UNITS: Final[int] = 5
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -148,6 +149,7 @@ class Facts:
     # Entries in the RuleSpec merge queue.
     merge_queue_entries: object
     # Signing runs already started for ``head_sha`` by the automatic lane.
+    # A signing run that decides again counts the other runs, never itself.
     prior_dispatches: object
 
 
@@ -178,6 +180,20 @@ def _is_sha1(value: object) -> bool:
 
 def _is_sha256(value: object) -> bool:
     return _text(value) and _SHA256.fullmatch(value) is not None
+
+
+def _sequence(value: object) -> tuple | None:
+    """A copy of an exact ``list`` or ``tuple``, or ``None``.
+
+    Compared by identity: ``type(x) in (list, tuple)`` uses ``==`` on the
+    type, which a metaclass can answer as it likes. The copy is taken once,
+    and every rule reads only the copy, so a collection cannot show one set
+    of entries to a check and another to the use.
+    """
+
+    if type(value) is list or type(value) is tuple:
+        return tuple(value)
+    return None
 
 
 def _count(value: object) -> int | None:
@@ -288,14 +304,14 @@ def _main_reasons(facts: Facts) -> list[str]:
 
 
 def _units(facts: Facts) -> tuple[Unit, ...] | None:
-    units = facts.units
-    if type(units) not in (list, tuple):
+    units = _sequence(facts.units)
+    if units is None:
         return None
     if not 1 <= len(units) <= MAX_AUTO_UNITS:
         return None
     if not all(type(unit) is Unit for unit in units):
         return None
-    return tuple(units)
+    return units
 
 
 def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
@@ -314,9 +330,9 @@ def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
     # ignores case.
     if len({path.lower() for path in expected}) != 2 * len(units):
         return ["two units name the same file"]
-    files = facts.changed_files
+    files = _sequence(facts.changed_files)
     unread = ["the list of changed files was not completely read"]
-    if facts.changed_files_complete is not True or type(files) not in (list, tuple):
+    if facts.changed_files_complete is not True or files is None:
         return unread
     if not all(
         type(entry) is ChangedFile and _text(entry.path) and _text(entry.status)
@@ -413,9 +429,9 @@ def _enrolled_publisher(status: CommitStatus) -> bool:
 def _review_status_reasons(
     facts: Facts, records: Sequence[tuple[str, dict]] | None
 ) -> list[str]:
-    statuses = facts.statuses
+    statuses = _sequence(facts.statuses)
     unread = ["the commit statuses of the candidate head were not completely read"]
-    if facts.statuses_complete is not True or type(statuses) not in (list, tuple):
+    if facts.statuses_complete is not True or statuses is None:
         return unread
     if not all(type(status) is CommitStatus for status in statuses):
         return unread
