@@ -327,6 +327,13 @@ NOT_A_START_SHAPES = [
         "Rental Subsidies For Residents Of Texas (Effective 2/27/2000)",
         date(2000, 2, 27),
     ),
+    # A word between the label and the date, or text after the date.
+    ("Effective until October 1, 2025", date(2025, 10, 1)),
+    ("Effective through October 1, 2025", date(2025, 10, 1)),
+    ("Effective before October 1, 2025", date(2025, 10, 1)),
+    ("Effective Date: until October 1, 2025", date(2025, 10, 1)),
+    ("Effective October 1, 2025,", date(2025, 10, 1)),
+    ("Effective October 1, 2025;", date(2025, 10, 1)),
     # A label glued to a subject word, a digit or a letter outside ASCII.
     ("Policyeffective October 1, 2025", date(2025, 10, 1)),
     ("Policy Effective October \uff11, 2025", date(2025, 10, 1)),
@@ -338,7 +345,7 @@ NOT_A_START_SHAPES = [
     ("SFY 25 Rates Effective October 1, 2025", date(2025, 10, 1)),
     ("CY 25 Rates Effective January 1, 2025", date(2025, 1, 1)),
     ("FY'26 Rates Effective October 1, 2025", date(2025, 10, 1)),
-    # A soft hyphen or a homoglyph hides a cue word.
+    # A soft hyphen or a homoglyph in a word: no subject word.
     ("Re\u00adpealed Effective October 1, 2025", date(2025, 10, 1)),
     ("Termi\u200bnated effective October 1, 2025", date(2025, 10, 1)),
     ("R\u0435pealed Effective October 1, 2025", date(2025, 10, 1)),

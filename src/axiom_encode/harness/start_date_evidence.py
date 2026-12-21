@@ -57,10 +57,10 @@ right before the date, the date at the end, and before the label only a
 short subject of neutral words such as "Policy" or "Income Limits"
 (:func:`heading_effective_date`). A limit ("prior to", "before", "ended as
 of"), a revision or transmittal stamp, another date, or a date without the
-label states no start. The witness is structural and reads release-bound row fields only; it
-uses no word list, and every unproven case counts as no heading. Extractors
-also synthesize headings ("Page 12", a manifest title, a sheet name); those
-never count.
+label states no start. The witness is structural and reads release-bound row
+fields only; it uses no word list, and every unproven case counts as no
+heading. Extractors also synthesize headings ("Page 12", a manifest title, a
+sheet name); those never count.
 """
 
 from __future__ import annotations
