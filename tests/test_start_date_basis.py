@@ -2003,3 +2003,32 @@ def test_an_extracted_parameter_starts_where_its_source_version_starts(
         source_atom={"kind": "value"},
     )
     assert rule["versions"] == [{"effective_from": expected, "formula": "6"}]
+
+
+# --------------------------------------------------------------------------
+# Review round 4: date readers
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Effective the 15th day of March, 2026.",
+        "Amended effective 15th of March, 2026.",
+        "Effective 15 of March 2026.",
+        "Effective the 15th day of March 2026.",
+    ],
+)
+def test_a_day_first_date_with_of_prints_that_day_not_the_month(text):
+    assert not sde.text_prints_date(text, date(2026, 3, 1))
+    assert sde.text_prints_date(text, date(2026, 3, 15))
+    assert not sde.excerpt_prints_date(text, date(2026, 3, 1))
+    assert sde.excerpt_prints_date(text, date(2026, 3, 15))
+    # The unit text, end to end: no printed basis for the first of the month.
+    ev = evidence()
+    assert found(module("2026-03-01"), ev, text=text) == [(WITHOUT, "2026-03-01")]
+    assert found(module("2026-03-15"), ev, text=text) == []
+    # Cut from the front of an outside excerpt, the day-first form is dropped.
+    assert not sde.excerpt_prints_date(
+        "15th day of March, 2026 amendment.", date(2026, 3, 15)
+    )

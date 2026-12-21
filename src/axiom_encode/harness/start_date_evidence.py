@@ -624,6 +624,9 @@ _MONTH_WORD = (
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 )
 _ORDINAL = r"(?:st|nd|rd|th)?"
+# The words that may stand between a day number and its month name:
+# "15th of March", "the 15th day of March".
+_DAY_OF = r"(?:\s+day)?\s+of"
 
 
 def _month_forms(month: str) -> tuple[str, ...]:
@@ -704,9 +707,11 @@ def text_prints_date(text: str, value: date) -> bool:
     """Whether ``text`` prints exactly the calendar date ``value``.
 
     Day-level forms: ``2026-03-01``, ``3/1/2026``, ``03-01-26``,
-    ``March 1, 2026``, ``1 Mar 2026``. For the first day of a month, the
-    month-level forms ``March 2026`` and ``03/2026`` also count, unless a day
-    number stands in front of them (``15 March 2026``, ``10/03/2026``).
+    ``March 1, 2026``, ``1 Mar 2026``, ``1st of March, 2026``, ``the 1st day
+    of March, 2026``. For the first day of a month, the month-level forms
+    ``March 2026`` and ``03/2026`` also count, unless a day number stands in
+    front of them (``15 March 2026``, ``15th of March, 2026``, ``the 15th
+    day of March, 2026``, ``10/03/2026``).
     """
 
     year, month, day = value.year, value.month, value.day
@@ -717,7 +722,7 @@ def text_prints_date(text: str, value: date) -> bool:
         rf"(?<![\d/-]){year:04d}-0?{month}-0?{day}(?![\d/-])",
         rf"(?<![\d/-])0?{month}[/-]0?{day}[/-]{year_forms}(?![\d/-])",
         rf"\b{name}\s+0?{day}{ordinal},?\s+{year:04d}(?!\d)",
-        rf"(?<![\d/-])0?{day}{ordinal}\s+{name},?\s+{year_forms}(?!\d)",
+        rf"(?<![\d/-])0?{day}{ordinal}(?:{_DAY_OF})?\s+{name},?\s+{year_forms}(?!\d)",
     ]
     if any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns):
         return True
@@ -726,7 +731,11 @@ def text_prints_date(text: str, value: date) -> bool:
     if re.search(rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])", text):
         return True
     for match in re.finditer(rf"\b{name},?\s+{year:04d}(?!\d)", text, re.IGNORECASE):
-        if not re.search(rf"\d{{1,2}}{ordinal}\s+$", text[: match.start()]):
+        if not re.search(
+            rf"\d{{1,2}}{ordinal}(?:{_DAY_OF})?\s+$",
+            text[: match.start()],
+            re.IGNORECASE,
+        ):
             return True
     return False
 
@@ -1546,7 +1555,7 @@ _EXCERPT_LEADING_TAIL = re.compile(
     r"\s*(?:"
     rf"(?:{_MONTH_WORD}|may\.?),?\s+\d{{4}}(?!\d)"
     r"|\d{1,2}[/-]\d{4}(?![\d/-])"
-    rf"|\d{{1,2}}{_ORDINAL}\s+(?:{_MONTH_WORD}|may\.?),?\s+\d{{2,4}}(?!\d)"
+    rf"|\d{{1,2}}{_ORDINAL}(?:{_DAY_OF})?\s+(?:{_MONTH_WORD}|may\.?),?\s+\d{{2,4}}(?!\d)"
     r")",
     re.IGNORECASE,
 )
