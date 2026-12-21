@@ -97,10 +97,18 @@ _SHA1 = re.compile(r"[0-9a-f]{40}")
 _RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
 _ACTOR = re.compile(r"[A-Za-z0-9-]{1,39}")
 MAX_SELECTOR_FILE_BYTES: Final = 600 * 1024
-# Reads of one ``verify_replacement_candidate`` without a pin cascade: PR,
-# main, comparison, branch tip, one file page, two trees, up to four module
-# blobs, up to three owner blobs and the PR recheck.
-CANDIDATE_READS: Final = 16
+# Reads of one ``verify_replacement_candidate`` from GitHub without a pin
+# cascade (the root provisioner's): PR, main, comparison, branch tip, one
+# file page, two trees, up to four module blobs, up to three owner blobs and
+# the PR recheck. Measured on the worst case by
+# ``tests/test_reviewed_replacement_promotion.py``.
+CANDIDATE_READS: Final = 15
+# Live reads of one writer re-verification
+# (``reviewed_replacement_admission.reverify_replacement_candidate``): the PR,
+# main, the branch tip and the PR recheck. The objects named by id come from
+# the writer's checkout. Equal to its ``LIVE_REREADS`` and measured by the
+# same tests; repeated here so this module does not import the admission.
+CANDIDATE_REREADS: Final = 4
 
 
 def enabled() -> bool:
@@ -244,14 +252,14 @@ def reads_after_preflight() -> int:
     """Reads one replacement signing job still takes after its preflight.
 
     The root provisioner's admission (the run, the PR, the reviews twice and
-    one candidate verification), the writer's two live re-verifications, the
-    writer's run revalidation before it signs (four reads), the publication
-    recheck (four reads) and the review record read (one): 61. That is more
-    than the 60 anonymous reads an hour of one runner address, so every
-    preflight waits for the reset and the job still starts short: open
-    before activation (docs/reviewed-pr-promotion.md, "Read budget").
+    one candidate verification, 4 + 15), the writer's two live
+    re-verifications (each reads only the PR, main, the branch tip and the PR
+    again: 2 x 4), the writer's run revalidation before it signs (four
+    reads), the publication recheck (four reads) and the review record read
+    (one): 36. The review record read sends the job's token, so 35 of them
+    use the anonymous budget of the runner address (60 an hour).
     """
-    return (4 + CANDIDATE_READS) + 2 * CANDIDATE_READS + 4 + 4 + 1
+    return (4 + CANDIDATE_READS) + 2 * CANDIDATE_REREADS + 4 + 4 + 1
 
 
 def verify_replacement_run(

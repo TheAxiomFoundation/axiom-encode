@@ -12731,9 +12731,13 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         or record.get("pr") != selector.pr
     ):
         raise ValueError("reviewed replacement admission does not match this operation")
-    # The record must be what a live re-verification admits now.
-    if replacement_admission.verify_replacement_candidate(selector) != record:
-        raise ValueError("reviewed replacement admission is no longer current")
+    # The record must be what a live re-verification admits now. Live: the
+    # PR and the main and branch refs; the objects named by id come from
+    # this checkout of the exact head (reviewed_replacement_admission,
+    # "Writer re-verification").
+    replacement_admission.reverify_replacement_candidate(
+        selector, record, checkout=repo_path
+    )
     generator = live["generator"]
     behavior_record = live["behavior_change_record"]
     if behavior_record is not None and not isinstance(behavior_record, dict):
@@ -13349,13 +13353,9 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     )
                 )
                 # Validation may take time: the PR must still be what was admitted.
-                if (
-                    replacement_admission.verify_replacement_candidate(selector)
-                    != record
-                ):
-                    raise ValueError(
-                        "reviewed replacement admission is no longer current"
-                    )
+                replacement_admission.reverify_replacement_candidate(
+                    selector, record, checkout=repo_path
+                )
                 # And the run authorization: the run still in progress with the
                 # same dispatcher, main still the base, the same review
                 # decision. A dismissed approval or a moved main refuses here.

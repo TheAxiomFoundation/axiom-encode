@@ -386,6 +386,27 @@ def _entry_points():
         reads,
     )
     yield "record", lambda: replacement_admission_record(**record_args()), reads
+    yield (
+        "re-verification",
+        lambda: rra.reverify_replacement_candidate(
+            SELECTOR,
+            {"candidate_commit": HEAD, "base_commit": BASE},
+            checkout=Path("/nonexistent-checkout"),
+            fetch=reads,
+        ),
+        reads,
+    )
+    yield (
+        "checkout reader",
+        lambda: rra.local_immutable_reader(
+            Path("/nonexistent-checkout"),
+            repository=SELECTOR.repository,
+            pr=SELECTOR.pr,
+            base=BASE,
+            head=HEAD,
+        ),
+        reads,
+    )
 
 
 @pytest.mark.parametrize("value", [False, None, 0, 1, "True", [True]])

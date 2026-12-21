@@ -294,10 +294,13 @@ only from the trusted runtime attestation (`reviewed_replacement_admission`),
 refuses a record that is not schema v2, requires the record's predecessor
 (base commit, old digests, and the owner census as an exact set of path,
 layout and digest) to equal what it reads from Git, takes each superseded
-owner's evidence label from the record, and re-verifies the admission live
-before validation and before signing. It uses only Git commands that the
-trusted wrapper admits (`ls-tree` for blob ids, `cat-file blob <id>`,
-`cat-file --batch`): the base tree is materialized as exact raw blobs (not
+owner's evidence label from the record, and re-verifies the admission
+before validation and before signing (`reverify_replacement_candidate`: the
+pull request and the main and branch refs live, the objects named by id from
+its own checkout of the attested base and head; the rebuilt record must
+equal the attested one). It uses only Git commands that the
+trusted wrapper admits (`ls-tree` for blob ids and the recursive trees,
+`cat-file blob <id>`, `cat-file --batch`, `merge-base --is-ancestor`): the base tree is materialized as exact raw blobs (not
 `git archive`, which honours `export-ignore`/`export-subst`), refusing
 symlinks, gitlinks, unsafe paths and over-bound files. It runs
 `replacement_check` as a hard preflight, materializes the full base and

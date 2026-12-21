@@ -1,0 +1,1 @@
+The inactive reviewed replacement writer rereads only the pull request and the main and branch refs from GitHub in its two candidate re-verifications; the commits, trees and blobs come from its checkout of the attested base and head, so one replacement job takes 36 reads after its preflight instead of 61.
