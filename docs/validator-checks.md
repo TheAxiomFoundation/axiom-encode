@@ -428,6 +428,22 @@ read, carries nothing. A reviewed-replacement promotion is a new encode and
 stays strict: its validation gets no predecessor, so a start carried over
 from the replaced module needs a basis like any other.
 
+Known limits of the rule:
+
+- `created_date` is a capture field only on US Code rows (host exactly
+  `uscode.house.gov`). On every other row it stays a stated date, because the
+  P.L. 119-21 ingest writes the enactment date of the law under that name; a
+  date-silent unit on such a row has no snapshot basis.
+- The unit text and the metadata strings use different date readers. The unit
+  text bars the snapshot when it prints any date or a bare year
+  (`text_prints_any_date`), so a date-silent paragraph that names a year
+  ("taxable years beginning after 2025") loses the snapshot. In the metadata
+  strings a bare year is no date (`metadata_text_prints_date`), so a section
+  number or an identifier does not bar the snapshot.
+- The snapshot basis has two values, `source_as_of` and the evidence floor.
+  When a metadata field restates `source_as_of` exactly, both values stay a
+  basis, as for any unit that states nothing.
+
 ## Start date of a date-silent unit
 
 `complete-source-unit:effective-date/start-unsupported`
