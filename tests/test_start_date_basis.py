@@ -2206,3 +2206,35 @@ def test_the_day_after_a_period_end_needs_that_period_in_this_rule(text, rules_s
     after = [basis for _rule, start, basis in bases if start == "2019-01-01"]
     after += [basis for _rule, start, basis in bases if start == "2026-07-01"]
     assert after and all(basis is None for basis in after)
+
+
+@pytest.mark.parametrize(
+    ("fragment", "source", "fragment_date"),
+    [
+        ("1/15/2026 amendment", "Amended 11/15/2026 amendment notice.", "2026-01-15"),
+        ("Amended 2026-11-1", "Amended 2026-11-15 by notice.", "2026-11-01"),
+        ("th March 2026", "Amended the 15th March 2026 by notice.", "2026-03-01"),
+    ],
+)
+def test_a_fragment_cut_inside_a_token_gives_no_printed_basis(
+    fragment, source, fragment_date
+):
+    # Read alone, the fragment prints a date that the source does not.
+    assert sde.excerpt_prints_date(fragment, date.fromisoformat(fragment_date))
+    assert not text_prints_date_in(source, fragment_date)
+    payload = module(fragment_date, excerpt=fragment)
+    # Proof validation refuses the atom: its excerpt is not a bounded span of
+    # the cited source (no cut inside a word or a number).
+    from axiom_encode.harness.proof_validator import find_rulespec_proof_issues
+
+    issues = find_rulespec_proof_issues(
+        yaml.safe_dump(payload, sort_keys=False), source_texts={MANUAL: source}
+    )
+    assert any("Proof source evidence not found" in issue for issue in issues)
+    # The start-basis rule gives it nothing either: the fragment lies inside
+    # the unit text, which is read for printed dates as a whole.
+    assert found(payload, evidence(), text=source) == [(WITHOUT, fragment_date)]
+
+
+def text_prints_date_in(text: str, value: str) -> bool:
+    return sde.text_prints_date(text, date.fromisoformat(value))
