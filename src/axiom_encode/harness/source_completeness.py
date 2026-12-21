@@ -48254,6 +48254,8 @@ def _clause_comparison_witness(
     - an interval: the one the condition region states, else the one bound
       the condition region states with a comparison phrase; the ordinary value
       lies outside it and the exception value inside it;
+    - every comparison that reads the selector is ``selector <op> constant``,
+      and exactly one of them changes between the two cases;
     - the formula compares the toggled selector with a literal or parameter
       whose value is that interval's bound, which the excerpt states with a
       comparison phrase ("more than $145", "at least $35.01");
@@ -48261,8 +48263,9 @@ def _clause_comparison_witness(
       for a Money selector, a plain number for a count or other number;
     - polarity: that comparison keeps the stated bound in the source's
       direction, holds at the exception value and fails at the ordinary one,
-      the exception side neither blocks nor zeroes the output, and the effect
-      meets the clause's requirement; or, for ``enable``, the
+      the exception side neither blocks nor zeroes the output, and the
+      clause's requirement is ``change`` or ``enable`` and is met; or, for
+      ``enable``, the
       rule is the implication form (`_clause_implication_enables`), whose
       guard is the negated comparison.
 
@@ -48419,14 +48422,38 @@ def _clause_comparison_witness(
             for number in returned_values
         )
     )
-    comparisons = tuple(
-        (predicate, constant)
+    resolved = tuple(
+        found
         for expression in expressions
-        for _node, predicate, constant in _selector_constant_comparisons(
+        for found in _selector_constant_comparisons(
             expression,
             witness.selector_name,
             formula_environment=case_environment,
         )
+    )
+    selector_compares = [
+        node
+        for expression in expressions
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Compare)
+        and any(
+            isinstance(child, ast.Name) and child.id == witness.selector_name
+            for child in ast.walk(node)
+        )
+    ]
+    # Every comparison that reads the selector must be a plain
+    # ``selector <op> constant``, and only one of them may change between the
+    # two cases: a second comparison could be what decides the pair.
+    if len(selector_compares) != len(resolved) or (
+        sum(
+            predicate(ordinary_value) != predicate(exception_value)
+            for _node, predicate, _constant in resolved
+        )
+        != 1
+    ):
+        return False
+    comparisons = tuple(
+        (predicate, constant) for _node, predicate, constant in resolved
     )
     selector_is_money = _numeric_name_is_money(
         witness.selector_name,
@@ -48437,7 +48464,8 @@ def _clause_comparison_witness(
     # in the source's direction, it holds at the exception value only, and the
     # exception side carries the effect (it neither blocks nor zeroes).
     if (
-        not witness.blocks
+        requirement in {"change", "enable"}
+        and not witness.blocks
         and not witness.zeroes
         and any(
             predicate(exception_value)
@@ -48567,7 +48595,7 @@ def _clause_implication_enables(
         side.id
         for side in (limit.left, *limit.comparators)
         if isinstance(side, ast.Name)
-    } - {selector_name}
+    } - {selector_name, *formula_environment}
     if not any(
         node is limit
         and _comparison_keeps_a_stated_bound(
@@ -48579,7 +48607,10 @@ def _clause_implication_enables(
         )
     ):
         return False
-    return _source_exception_selector_is_relevant(condition, selector_name)
+    # Narrowing only: the limit's variable must also match the clause words.
+    return _source_exception_selector_is_relevant(condition, selector_name) and all(
+        _source_exception_selector_is_relevant(clause, name) for name in limit_names
+    )
 
 
 def _selector_targets_numeric_condition(

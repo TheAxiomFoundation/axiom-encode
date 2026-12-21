@@ -407,6 +407,38 @@ def test_unjoined_value_rule_citing_part_of_the_clause_is_refused():
     assert PAIR in _net_checks(NET_CASES, module=module)
 
 
+def test_exclusion_clause_does_not_bind_a_paying_rule():
+    """An "excluded" range that the rule pays inside is the inverted rule."""
+
+    clause = "Outlays of more than $145 are excluded when using the flat deduction."
+    formula = f"if {TOGGLE} > flat_minimum: flat_amount\n          else: 0"
+    cases = [
+        _net("above", {TOGGLE: 146, FLAG: True}, {TARGET: 150}),
+        _net("at_bound", {TOGGLE: 145}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(clause, formula, cases, minimum=145)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        # A dead branch on the stated minimum hides the real threshold.
+        f"if {TOGGLE} >= flat_amount: flat_amount\n"
+        f"          elif {TOGGLE} >= flat_minimum: 0\n"
+        "          else: 0",
+        # A second comparison on the same input also changes in the pair.
+        f"if {TOGGLE} >= flat_minimum and {TOGGLE} >= flat_amount: flat_amount\n"
+        "          else: 0",
+    ],
+)
+def test_second_selector_comparison_that_decides_the_pair_is_refused(formula):
+    cases = [
+        _net("far_above", {TOGGLE: 500, FLAG: True}, {TARGET: 150}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(NET_CLAUSE, formula, cases)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)
@@ -417,8 +449,9 @@ def test_rule_that_does_not_own_the_clause_is_refused():
 LIMIT_CITATION = "us-az/manual/des/faa5/synthetic-sites/block-1"
 LIMIT_PREFIX = "us-az:policies/des/faa5/synthetic-sites/block-1"
 SITES = "sites_with_listed_charges"
-GRANTS = "allowances_requested"
+GRANTS = "allowance_count"
 OTHER = "charges_reviewed"
+OTHER_COUNT = "rooms_rented"
 
 
 def _limit_source(clause):
@@ -428,7 +461,12 @@ def _limit_source(clause):
 def _limit_module(clause, *, site_mark, grant_limit, guard=SITES, formula=None):
     return (
         _header(LIMIT_CITATION)
-        + _inputs((SITES, "Count"), (GRANTS, "Count"), (OTHER, "Boolean"))
+        + _inputs(
+            (SITES, "Count"),
+            (GRANTS, "Count"),
+            (OTHER_COUNT, "Count"),
+            (OTHER, "Boolean"),
+        )
         + "rules:\n"
         + _parameter(LIMIT_CITATION, clause, "site_mark", site_mark, "Count")
         + _parameter(LIMIT_CITATION, clause, "grant_limit", grant_limit, "Count")
@@ -543,6 +581,8 @@ def test_implication_with_the_limit_inside_the_condition_is_refused():
         f"{GRANTS} <= site_mark\nor {SITES} <= grant_limit",
         # The limit holds in the wrong direction.
         f"{SITES} <= site_mark\nor {GRANTS} >= grant_limit",
+        # The limit reads a count the clause does not name.
+        f"{SITES} <= site_mark\nor {OTHER_COUNT} <= grant_limit",
         # A third, unstated disjunct.
         f"{SITES} <= site_mark\nor {GRANTS} <= grant_limit\nor {OTHER}",
     ],
@@ -550,11 +590,11 @@ def test_implication_with_the_limit_inside_the_condition_is_refused():
 def test_wrong_implication_rules_are_refused(formula):
     module = _limit_module(DISTINCT, site_mark=2, grant_limit=1, formula=formula)
     cases = [
-        _limit("at_mark", 2, 2, True, **{OTHER: False}),
-        _limit("past_mark", 3, 2, False, **{OTHER: False}),
-        _limit("past_mark_one_grant", 3, 1, True, **{OTHER: False}),
-        _limit("at_mark_three_grants", 2, 3, True, **{OTHER: False}),
-        _limit("past_mark_no_grant", 3, 0, True, **{OTHER: False}),
+        _limit("at_mark", 2, 2, True, **{OTHER: False, OTHER_COUNT: 2}),
+        _limit("past_mark", 3, 2, False, **{OTHER: False, OTHER_COUNT: 2}),
+        _limit("past_mark_one_grant", 3, 1, True, **{OTHER: False, OTHER_COUNT: 1}),
+        _limit("at_mark_three_grants", 2, 3, True, **{OTHER: False, OTHER_COUNT: 3}),
+        _limit("past_mark_no_grant", 3, 0, True, **{OTHER: False, OTHER_COUNT: 0}),
     ]
     assert PAIR in _checks(
         module, cases, citation=LIMIT_CITATION, source=_limit_source(DISTINCT)
