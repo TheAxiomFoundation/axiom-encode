@@ -200,8 +200,8 @@ from .eval_evidence import (
 )
 from .eval_prompt_surface import (
     render_date_silent_scaffold_guidance,
-    render_date_silent_start_guidance,
     render_single_amount_row_guidance,
+    render_start_basis_guidance,
     render_uk_legislation_guidance,
 )
 from .importer_interface import (
@@ -247,8 +247,12 @@ from .source_completeness import (
     recognize_source_structure,
 )
 from .start_date_evidence import (
+    MetadataStartDates,
+    citation_document_class,
     heading_effective_date,
     is_manual_citation,
+    metadata_date_fields,
+    metadata_start_dates,
     publisher_heading_in_records,
     start_date_evidence_from_metadata,
 )
@@ -1308,6 +1312,10 @@ class EvalWorkspace:
     # start-date check refuses the evidence floor, so the start rule does not
     # offer the floor either.
     witnessed_heading: str | None = None
+    # What the unit's corpus row metadata states about its date
+    # (`start_date_evidence.metadata_start_dates`), or None without provision
+    # metadata; the start-basis rule names it.
+    stated_metadata: MetadataStartDates | None = None
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     dropped_amendment_documents: tuple[dict[str, object], ...] = ()
     context_files: list[EvalContextFile] = field(default_factory=list)
@@ -7889,6 +7897,11 @@ def prepare_eval_workspace(
         ),
         witnessed_heading=(
             witnessed_heading if witnessed_heading is not None else publisher_heading
+        ),
+        stated_metadata=(
+            None
+            if provision_metadata is None
+            else metadata_start_dates(provision_metadata)
         ),
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
@@ -14826,11 +14839,12 @@ def _build_rulespec_eval_prompt(
             "inline source and any inline context copies in this prompt.\n"
         )
     scaffold_dates = _collect_scaffold_dates(workspace, context_files)
-    # The start-date rule for a date-silent unit (#2212) covers corpus manual
-    # units without amendment context only, the scope of its check. Every
-    # other prompt keeps the earlier text byte for byte.
-    manual_start_date_rule = (
-        is_manual_citation(corpus_citation_path or citation)
+    # The start-basis rule (#2212) covers every corpus unit of a new candidate
+    # (the resolver attestation is supplied) without amendment context, the
+    # scope of its check, in every document class.
+    start_basis_rule = (
+        workspace.source_metadata is not None
+        and citation_document_class(corpus_citation_path) is not None
         and not workspace.amendment_documents
     )
     scaffold_dates_section = ""
@@ -14839,12 +14853,8 @@ def _build_rulespec_eval_prompt(
             "These dates belong to the copied files. A date copied from a "
             "precedent or a sibling module is not evidence of this source "
             "unit's own start date: do not write one into `effective_from` "
-            "because a neighbouring module carries it. When `./source.txt` "
-            "prints no effective date, follow the start-date rule for a "
-            "date-silent unit."
-            if manual_start_date_rule
-            else "Prefer the earliest scaffold date that is relevant to the "
-            "copied precedent when `./source.txt` lacks its own effective date."
+            "because a neighbouring module carries it."
+            + (" Follow the start-date rule for this unit." if start_basis_rule else "")
         )
         scaffold_dates_section = f"""
 Temporal scaffold dates visible in copied context:
@@ -15356,14 +15366,14 @@ Return ONLY raw RuleSpec YAML for `{target_file_name}`. Do not include fences or
                 rulespec_context_files,
             )
         )
-        # The start-date rule for a date-silent manual unit (#2212) puts every
-        # companion period on or after the chosen start, which can follow the
-        # example oracle periods. Other prompts keep the earlier text.
+        # The start-basis rule (#2212) puts every companion period on or
+        # after the chosen start, which can follow the example oracle periods.
+        # Other prompts keep the earlier text.
         oracle_period_start_note = (
-            "\n  When the start-date rule for a date-silent unit applies, it "
+            "\n  When the start-date rule for this unit applies, it "
             "comes first: keep every such period on or after the start date "
             "you choose, also when that start is later than these examples."
-            if manual_start_date_rule
+            if start_basis_rule
             else ""
         )
         target_hint = f"""
@@ -15443,31 +15453,55 @@ Preferred principal output:
         guidance_parts.append(render_rate_only_source_boundary_guidance())
     if _is_single_amount_table_slice(source_text):
         guidance_parts.append(render_single_amount_row_guidance())
-    if manual_start_date_rule:
-        if not re.search(r"\b\d{4}-\d{2}-\d{2}\b", source_text):
-            guidance_parts.append(
-                render_date_silent_scaffold_guidance(precedent_dates=False)
-            )
+    if start_basis_rule:
+        # The heading channel is the check's: a witnessed heading of a manual
+        # unit (`ValidatorPipeline._with_publisher_heading`).
+        manual_unit = is_manual_citation(corpus_citation_path)
         start_date_evidence = replace(
             start_date_evidence_from_metadata(workspace.source_metadata),
-            publisher_heading=workspace.witnessed_heading,
+            publisher_heading=workspace.witnessed_heading if manual_unit else None,
+            basis_rule=True,
+            stated_metadata=workspace.stated_metadata,
         )
+        snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
         guidance_parts.append(
-            render_date_silent_start_guidance(
+            render_start_basis_guidance(
                 source_as_of=start_date_evidence.source_as_of,
-                expression_date=start_date_evidence.expression_date,
                 evidence_floor=start_date_evidence.evidence_floor,
-                preferred_start=start_date_evidence.preferred_start,
-                # Named only when the heading states a start in the
-                # effective-label shape, the same condition as the check.
-                publisher_heading=workspace.publisher_heading,
-                heading_start=heading_effective_date(workspace.publisher_heading),
-                floor_barred_by_heading=start_date_evidence.floor_barred_by_heading,
+                metadata_dates=sorted(
+                    metadata_date_fields(start_date_evidence).items()
+                ),
+                # Named only when the file shows the heading and the heading
+                # states a start in the effective-label shape.
+                publisher_heading=workspace.publisher_heading if manual_unit else None,
+                heading_start=(
+                    heading_effective_date(workspace.publisher_heading)
+                    if manual_unit
+                    else None
+                ),
+                snapshot_barriers=snapshot_barriers,
+                preferred_start=(
+                    start_date_evidence.preferred_metadata_start
+                    or (
+                        start_date_evidence.evidence_floor
+                        if not snapshot_barriers
+                        else None
+                    )
+                ),
             )
         )
     elif (
+        workspace.source_metadata is not None
+        and citation_document_class(corpus_citation_path) is not None
+    ):
+        # A corpus unit with amendment context: the commencement guidance
+        # dates the text, and the scaffold never has a basis.
+        guidance_parts.append(
+            "- Never write the `0001-01-01` scaffold as a start date: it has "
+            "no basis in this unit's evidence, and the validator refuses it."
+        )
+    elif (
         not re.search(r"\b\d{4}-\d{2}-\d{2}\b", source_text)
-        and not scaffold_dates
         and not workspace.amendment_documents
     ):
         guidance_parts.append(render_date_silent_scaffold_guidance())

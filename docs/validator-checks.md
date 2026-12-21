@@ -300,21 +300,86 @@ neither coverage of every legal alternative nor complete semantic equivalence,
 successful protected validation, or oracle parity. No historical failed run is
 reclassified, and generated candidates are not manually rewritten to fit it.
 
+## Start basis of a new candidate
+
+`complete-source-unit:effective-date/start-without-basis` and
+`complete-source-unit:effective-date/snapshot-start-with-stated-date`
+([`harness/start_date_evidence.py`](../src/axiom_encode/harness/start_date_evidence.py),
+issue #2212, strict option A) check every start date of a new candidate: a
+run that supplies the encoder's resolver attestation (an encode, a
+reviewed-candidate promotion, an EncodeBench case). They cover every corpus
+document class (statute, regulation, manual, policy, guidance). A run with
+amendment or commencement context can date the text by an authenticated
+commencement date, so there only the scaffold is refused. `validate` of an
+existing module supplies no attestation and keeps the manual-only check of the
+next section, so landed modules are not affected.
+
+The rule is one positive structural test. Code computes a basis for each
+distinct `effective_from` (including the `from` alias and rule-level implicit
+versions), in this order (`start_basis`):
+
+- `printed`: the unit text, or the evidence text of an `effective_period`
+  proof atom of the same rule, prints the date (`text_prints_date`). A date
+  derived from a printed one (the day after it, the first day of a printed
+  year or fiscal year) is not printed.
+- `heading`: the unit's witnessed publisher heading states it in the
+  effective-label shape (manual units, as in the next section).
+- `metadata`: the unit's corpus row metadata states it in a date field
+  (`STATED_DATE_FIELDS`: `effective_date_printed`,
+  `source_document_effective_date`, `latest_register_effective_date`,
+  `regulation_effective_date`, `rule_effective_date`, `manual_effective_date`,
+  `effective_date`, `effective_start`, `manual_revision_date`,
+  `compiled_through_date`, `nmac_current_through`; a strict `YYYY-MM-DD`
+  value), or it is the corpus `expression_date` and that differs from
+  `source_as_of`.
+- `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
+  a date: the unit text prints none (`text_prints_any_date`), the witnessed
+  heading does not look dated (`heading_looks_dated`), the row metadata was
+  read and states none (no stated field, no field that is not a readable date,
+  and no note in `STATED_DATE_NOTE_FIELDS` that prints a date), and the
+  `expression_date` equals `source_as_of`.
+
+Anything else has no basis: the `0001-01-01` scaffold, a date that equals a
+start of a context, precedent or imported module (the match adds nothing),
+and a start that is not a readable date. Every unproven case is no basis:
+row metadata that cannot be read for the attested row bars the snapshot.
+
+A snapshot date refused because something states a date is
+`snapshot-start-with-stated-date`; every other refused start is
+`start-without-basis`. Each issue names the bases the unit offers, with
+their dates, and the reasons the snapshot is barred.
+
+The encoder gets the same rule in its prompt for the same units, with the
+bases computed by the same code. It prefers a printed date, then the
+heading's date, then a stated metadata date (the latest stated field, else
+the `expression_date`), then the floor. When no basis gives a start, the
+prompt asks for an unresolved-context blocker. The earlier prompt line
+"Prefer the earliest scaffold date ... copied precedent" is gone: a copied
+date is never offered as a start, in any document class.
+
+The basis is also a signed record. A reviewed-candidate promotion manifest can
+carry `start_basis`, one entry per stated start (`rule`, `field`,
+`effective_from`, `basis`), computed by
+[`start_basis_manifest.py`](../src/axiom_encode/start_basis_manifest.py) from
+the validator's evidence. The module bytes do not carry it. The verifier
+admits the field and checks its shape (`manifest:start-basis/shape`); the
+writer is off until the RuleSpec repositories pin an encoder whose verifier
+admits it.
+
 ## Start date of a date-silent unit
 
 `complete-source-unit:effective-date/start-unsupported`
 ([`harness/start_date_evidence.py`](../src/axiom_encode/harness/start_date_evidence.py),
 issue #2212) checks the start dates of a corpus `manual` unit that prints no
-date, in a run without amendment context. For the same units, the encoder gets
-the rule in its prompt, with dates that code computes from the corpus
-metadata; encodes of other document classes get the earlier prompt text. The
-prompt asks the encoder to prefer a date that the unit text prints, then the
-evidence floor, or the `expression_date` when that date falls after the floor.
-When the unit's recorded publisher heading bars the floor (see below), the
-prompt does not offer it and prefers the `expression_date`, or the scaffold
-without one.
+date, in a run without amendment context, when `validate` checks an existing
+module (no resolver attestation). A new candidate is checked by the start-basis
+rule of the previous section instead, and its prompt states that rule.
 
-The maintainer has not decided the six design choices that issue #2212 lists:
+For new candidates, the start-basis rule answers four of the six design
+choices that issue #2212 lists (floor or scaffold: the floor only when nothing
+states a date, never the scaffold; imported starts: no support; manual-only
+scope: every class; unreadable metadata: no snapshot). For existing modules,
+this check keeps the earlier answers to all six:
 
 - the evidence floor or the scaffold as the default start;
 - whether an imported start counts as support;

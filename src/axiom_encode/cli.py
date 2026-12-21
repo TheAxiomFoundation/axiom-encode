@@ -123,6 +123,7 @@ from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
+from . import start_basis_manifest as _start_basis_manifest
 from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waiver_read_trace as _waiver_read_trace
@@ -12475,6 +12476,14 @@ def cmd_promote_reviewed_candidate(args):
                         "source_attestation": unit["source_attestation"],
                         "validation_execution": validation_execution,
                     }
+                    _add_promotion_start_basis(
+                        payload,
+                        citation=unit["citation"],
+                        rulespec_bytes=before[unit["rulespec_relative"]],
+                        normalized_source=unit["normalized_source"],
+                        source_attestation=unit["source_attestation"],
+                        local_corpus_release=local_corpus_release,
+                    )
                     validated_policy = validation_execution.get("policy_pre_apply")
                     validated_waiver_set_sha256 = (
                         validated_policy.get("validation_waiver_set_sha256")
@@ -13646,6 +13655,14 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     "source_attestation": source_attestation,
                     "validation_execution": validation_execution,
                 }
+                _add_promotion_start_basis(
+                    payload,
+                    citation=selector.citation,
+                    rulespec_bytes=new[primary],
+                    normalized_source=normalized_source,
+                    source_attestation=source_attestation,
+                    local_corpus_release=local_corpus_release,
+                )
                 validated_policy = validation_execution.get("policy_pre_apply")
                 validated_waiver_set_sha256 = (
                     validated_policy.get("validation_waiver_set_sha256")
@@ -13943,6 +13960,41 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             "reviewed replacement changed paths other than its owner manifests"
         )
     print(f"promoted reviewed replacement {layouts[0]}")
+
+
+def _add_promotion_start_basis(
+    payload: dict[str, object],
+    *,
+    citation: str,
+    rulespec_bytes: bytes,
+    normalized_source: str,
+    source_attestation: Mapping[str, object],
+    local_corpus_release: LocalCorpusRelease,
+) -> None:
+    """Add the code-computed ``start_basis`` while its writer is on (#2212).
+
+    Off (the default) the payload is unchanged. On, a start without a basis
+    stops the promotion before any signature (``ValueError``).
+    """
+
+    if not _start_basis_manifest.writer_enabled():
+        return
+    corpus_citation_path = str(
+        source_attestation.get("resolved_corpus_citation_path") or ""
+    )
+    amendment_context = bool(
+        resolve_corpus_source_unit(citation, local_corpus_release).amendment_documents
+    )
+    entries = _start_basis_manifest.promotion_start_basis(
+        corpus_citation_path=corpus_citation_path,
+        rulespec_content=rulespec_bytes.decode("utf-8"),
+        source_text=normalized_source,
+        source_attestation=source_attestation,
+        local_corpus_release=local_corpus_release,
+        amendment_context=amendment_context,
+    )
+    if entries is not None:
+        payload[_start_basis_manifest.FIELD] = entries
 
 
 def _validate_reviewed_candidate_unit(
@@ -36742,6 +36794,23 @@ def _applied_manifest_exact_schema_issues(
                 check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
             )
             for problem in _replacement_review_shape_problems(payload)
+        )
+    if (
+        contract == "reviewed candidate promotion"
+        and not v6
+        and _start_basis_manifest.FIELD in payload
+    ):
+        # The code-computed start basis (#2212): the same contract plus the
+        # one optional field. The reader admits it; the writer is off.
+        variants = tuple(fields | {_start_basis_manifest.FIELD} for fields in variants)
+        issues.extend(
+            ValidationIssue(
+                f"{manifest_label} {problem}",
+                check=_start_basis_manifest.CHECK_START_BASIS_SHAPE,
+            )
+            for problem in _start_basis_manifest.shape_problems(
+                payload[_start_basis_manifest.FIELD]
+            )
         )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:

@@ -25,7 +25,6 @@ from axiom_encode.harness import start_date_evidence as sde
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.eval_prompt_surface import (
     render_date_silent_scaffold_guidance,
-    render_date_silent_start_guidance,
 )
 from axiom_encode.harness.start_date_evidence import (
     CHECK_START_UNSUPPORTED,
@@ -651,7 +650,9 @@ def test_preferred_start():
 
     assert preferred(SNAPSHOT, SNAPSHOT) == date(2026, 8, 1)
     assert preferred(SNAPSHOT, None) == date(2026, 8, 1)
-    assert preferred(SNAPSHOT, date(2025, 10, 1)) == date(2026, 8, 1)
+    # An expression date apart from the snapshot is a stated metadata date:
+    # it comes before the floor (#2212), also when it is earlier.
+    assert preferred(SNAPSHOT, date(2025, 10, 1)) == date(2025, 10, 1)
     assert preferred(SNAPSHOT, date(2026, 8, 1)) == date(2026, 8, 1)
     # IRS notice 2025-67 page 4 and the SNAP FY2026 COLA memo: the expression
     # date is after the floor, so the floor would start the rule too early.
@@ -787,8 +788,19 @@ def _analyze(payload: dict, evidence: StartDateEvidence | None):
     )
 
 
+START_CHECK_IDS = {
+    CHECK_ID,
+    "complete-source-unit:effective-date/start-without-basis",
+    "complete-source-unit:effective-date/snapshot-start-with-stated-date",
+}
+
+
 def _start_issues(found) -> list[str]:
-    return [str(issue) for issue in found if getattr(issue, "check", None) == CHECK_ID]
+    return [
+        str(issue)
+        for issue in found
+        if getattr(issue, "check", None) in START_CHECK_IDS
+    ]
 
 
 def test_analyzer_runs_the_check_only_with_start_date_evidence():
@@ -824,10 +836,66 @@ def _pipeline_start_issues(pipeline: vp.ValidatorPipeline, payload: dict) -> lis
     )
 
 
-def test_pipeline_refuses_attempt_1_and_passes_attempt_2():
-    pipeline = _pipeline(require_complete_source_unit=True, source_metadata=metadata())
+def _candidate_pipeline(tmp_path: Path, **row) -> vp.ValidatorPipeline:
+    """The pipeline of a new candidate: the bound release and its attestation."""
+    from axiom_encode.corpus_resolver import resolve_local_corpus_source
+    from tests.test_evals import _write_test_corpus_release
+
+    release = _write_test_corpus_release(
+        tmp_path,
+        [
+            {
+                "citation_path": CITATION,
+                "body": SOURCE,
+                "source_as_of": "2026-07-17",
+                "expression_date": "2026-07-17",
+                **row,
+            }
+        ],
+    )
+    attestation = resolve_local_corpus_source(CITATION, release).to_attestation()
+    return vp.ValidatorPipeline(
+        Path("/tmp/rulespec-us/us-az"),
+        Path("/tmp/unused"),
+        enable_oracles=False,
+        local_corpus_release=release,
+        require_complete_source_unit=True,
+        source_metadata={"source_attestation": attestation},
+    )
+
+
+def test_pipeline_refuses_attempt_1_and_passes_attempt_2(tmp_path):
+    pipeline = _candidate_pipeline(tmp_path)
+    evidence = pipeline._complete_source_start_date_evidence(CITATION)
+    assert evidence.basis_rule
+    assert evidence.stated_metadata == sde.MetadataStartDates()
     assert len(_pipeline_start_issues(pipeline, module("2025-10-01"))) == 1
     assert _pipeline_start_issues(pipeline, module("2026-08-01")) == []
+    # A new candidate never rests on the scaffold.
+    assert len(_pipeline_start_issues(pipeline, module("0001-01-01"))) == 1
+
+
+def test_pipeline_reads_a_stated_metadata_date_and_bars_the_floor(tmp_path):
+    pipeline = _candidate_pipeline(
+        tmp_path, metadata={"effective_date_printed": "2024-12-16"}
+    )
+    evidence = pipeline._complete_source_start_date_evidence(CITATION)
+    assert evidence.stated_metadata.dates == (
+        ("effective_date_printed", date(2024, 12, 16)),
+    )
+    assert _pipeline_start_issues(pipeline, module("2024-12-16")) == []
+    found = _pipeline_start_issues(pipeline, module("2026-08-01"))
+    assert len(found) == 1
+    assert "the unit's corpus row metadata states a date" in found[0]
+
+
+def test_pipeline_without_a_release_reads_no_metadata_and_bars_the_floor():
+    pipeline = _pipeline(require_complete_source_unit=True, source_metadata=metadata())
+    evidence = pipeline._complete_source_start_date_evidence(CITATION)
+    assert evidence.basis_rule and evidence.stated_metadata is None
+    found = _pipeline_start_issues(pipeline, module("2026-08-01"))
+    assert len(found) == 1
+    assert "the unit's corpus row metadata was not read" in found[0]
 
 
 def test_pipeline_with_metadata_that_has_no_attestation_refuses():
@@ -837,7 +905,7 @@ def test_pipeline_with_metadata_that_has_no_attestation_refuses():
     assert "source_attestation is missing" in found[0]
     # Without a readable snapshot even the real floor has no support.
     assert len(_pipeline_start_issues(pipeline, module("2026-08-01"))) == 1
-    assert _pipeline_start_issues(pipeline, module("0001-01-01")) == []
+    assert len(_pipeline_start_issues(pipeline, module("0001-01-01"))) == 1
 
 
 def test_pipeline_without_any_corpus_date_channel_does_not_run_the_check():
@@ -939,8 +1007,9 @@ def test_pipeline_passes_amendment_context(monkeypatch):
         )._complete_source_unit_issues(
             content, validation_source_texts={CITATION: SOURCE}, test_cases=[]
         )
-    in_context = dataclasses.replace(EVIDENCE, amendment_context=True)
-    assert seen == [EVIDENCE, in_context, in_context]
+    candidate = dataclasses.replace(EVIDENCE, basis_rule=True)
+    in_context = dataclasses.replace(candidate, amendment_context=True)
+    assert seen == [candidate, in_context, in_context]
 
 
 def test_replay_passes_the_fixture_snapshot_dates():
@@ -994,86 +1063,14 @@ def test_replay_block_9_start_rests_on_imported_starts():
 # --------------------------------------------------------------------------
 
 
-def _guidance(source_as_of, expression_date) -> str:
-    evidence = StartDateEvidence(source_as_of, expression_date)
-    return render_date_silent_start_guidance(
-        source_as_of=evidence.source_as_of,
-        expression_date=evidence.expression_date,
-        evidence_floor=evidence.evidence_floor,
-        preferred_start=evidence.preferred_start,
-    )
-
-
-def test_prompt_guidance_states_the_rule_with_the_computed_floor():
-    text = _guidance(SNAPSHOT, SNAPSHOT)
-    for needle in (
-        "when `./source.txt` prints no effective date for a rule",
-        "1. a date printed in `./source.txt`, or printed in the excerpt of a "
-        "proof atom that you attach to the same rule with `kind: "
-        "effective_period`, quoting supplied corpus context",
-        "A date quoted by any other proof atom (another kind, or an atom of "
-        "another rule) is not support;",
-        "2. the evidence floor `2026-08-01`: the first day of the first full "
-        "calendar month that starts on or after the corpus `source_as_of` "
-        "(`2026-07-17`)",
-        "3. the corpus `expression_date` (`2026-07-17`) or `source_as_of` "
-        "(`2026-07-17`) itself",
-        "4. the neutral scaffold `0001-01-01`",
-        "Without one, use the evidence floor `2026-08-01`.",
-        "A date copied from a precedent module or a sibling module is not support",
-        "The evidence floor is a proposed calendar convention, not a claimed "
-        "legal commencement date.",
-        "it does not show when the corpus first held this text, that the text "
-        "stayed unchanged, or that it was not in force earlier.",
-        "Put every companion test period on or after the start date you choose.",
-    ):
-        assert needle in text, needle
-    # The floor only rounds a date; no wording may claim corpus coverage
-    # (docs/validator-checks.md).
-    for claim in ("evidence-coverage", "the corpus holds this text"):
-        assert claim not in text, claim
-    assert "Prefer the earliest scaffold date" not in text
-    assert "import" not in text.lower()
-
-
-def test_prompt_guidance_prefers_an_expression_date_after_the_floor():
-    text = _guidance(date(2025, 11, 13), date(2026, 1, 1))
-    assert "2. the evidence floor `2025-12-01`" in text
-    assert (
-        "Without one, use the corpus `expression_date` `2026-01-01`: it is "
-        "later than the evidence floor"
-    ) in text
-    assert "use the evidence floor" not in text
-    earlier = _guidance(SNAPSHOT, date(2025, 10, 1))
-    assert "Without one, use the evidence floor `2026-08-01`." in earlier
-    assert "use the corpus `expression_date`" not in earlier
-
-
-def test_prompt_guidance_without_a_snapshot_names_no_floor():
-    text = _guidance(None, None)
-    assert "1. a date printed in `./source.txt`" in text
-    assert "2. the neutral scaffold `0001-01-01`" in text
-    assert "there is no evidence floor" in text
-    assert "use the neutral scaffold `0001-01-01`." in text
-    assert "the evidence floor `" not in text
-    assert "the corpus `" not in text
-    only_expression = _guidance(None, date(2025, 10, 1))
-    assert "2. the corpus `expression_date` (`2025-10-01`) itself" in only_expression
-    assert "3. the neutral scaffold `0001-01-01`" in only_expression
-    assert "use the corpus `expression_date` `2025-10-01`." in only_expression
-
-
-def test_scaffold_fallback_for_a_manual_names_no_precedent_date():
-    default = render_date_silent_scaffold_guidance()
-    manual = render_date_silent_scaffold_guidance(precedent_dates=False)
-    assert "no copied precedent file provides a scaffold date" in default
-    assert "precedent" not in manual
+def test_scaffold_fallback_names_no_precedent_date():
+    text = render_date_silent_scaffold_guidance()
+    assert "precedent" not in text
     assert (
         "is silent on effective dates, and no supplied corpus metadata or "
         "amendment/commencement context supplies a date, you may use "
         "`effective_from: '0001-01-01'`"
-    ) in manual
-    assert default.splitlines()[2:] == manual.splitlines()[2:]
+    ) in text
 
 
 def test_citation_document_class_is_the_second_path_segment():
@@ -1088,11 +1085,8 @@ def test_citation_document_class_is_the_second_path_segment():
 
 
 STATUTE = "us/statute/7/2014/a"
-START_RULE = "Start date of a date-silent unit"
-MAIN_PRECEDENT_LINE = (
-    "Prefer the earliest scaffold date that is relevant to the copied precedent "
-    "when `./source.txt` lacks its own effective date."
-)
+START_RULE = "Start date (`effective_from`) of every rule"
+MAIN_PRECEDENT_LINE = "Prefer the earliest scaffold date"
 MANUAL_PRECEDENT_LINE = (
     "A date copied from a precedent or a sibling module is not evidence of "
     "this source unit's own start date"
@@ -1118,6 +1112,8 @@ def _eval_prompt(
     precedent: bool = False,
     amendment: bool = False,
     policyengine_rule_hint: str | None = None,
+    provision_metadata: dict | None = None,
+    source_text: str = SOURCE,
 ) -> str:
     from axiom_encode.harness import evals
     from axiom_encode.repo_routing import monorepo_checkout_name
@@ -1129,10 +1125,16 @@ def _eval_prompt(
         citation=citation,
         runner=evals.parse_runner_spec("codex:gpt-5.4"),
         output_root=tmp_path / "out",
-        source_text=SOURCE,
+        source_text=source_text,
         axiom_rules_path=content_root,
         mode="cold",
         source_metadata_payload=source_metadata,
+        # A corpus unit always has its (curated) row metadata, maybe empty.
+        provision_metadata=(
+            provision_metadata
+            if provision_metadata is not None
+            else ({} if source_metadata is not None else None)
+        ),
         extra_context_paths=[],
     )
     context_files = []
@@ -1174,16 +1176,15 @@ def _eval_prompt(
 
 ORACLE_PERIODS = "period like `2022-01` or `2024-01`"
 ORACLE_PERIOD_START_NOTE = (
-    "When the start-date rule for a date-silent unit applies, it comes first: "
+    "When the start-date rule for this unit applies, it comes first: "
     "keep every such period on or after the start date you choose"
 )
 
 
-def test_eval_prompt_with_an_oracle_hint_puts_manual_periods_after_the_start(
-    tmp_path,
-):
+def test_eval_prompt_with_an_oracle_hint_puts_periods_after_the_start(tmp_path):
     # The oracle guidance offers 2022-01 and 2024-01 as example periods; the
-    # block 16 floor is 2026-08-01. The start-date rule decides.
+    # block 16 floor is 2026-08-01. The start-date rule decides, in every
+    # document class.
     metadata = _attestation(CITATION, "2026-07-17", "2026-07-17")
     manual = _eval_prompt(
         tmp_path / "manual",
@@ -1201,7 +1202,7 @@ def test_eval_prompt_with_an_oracle_hint_puts_manual_periods_after_the_start(
         policyengine_rule_hint="snap_gross_income",
     )
     assert ORACLE_PERIODS in statute
-    assert ORACLE_PERIOD_START_NOTE not in statute
+    assert ORACLE_PERIOD_START_NOTE in statute
     amended = _eval_prompt(
         tmp_path / "amended",
         CITATION,
@@ -1218,20 +1219,58 @@ def test_eval_prompt_for_a_manual_names_the_block_16_floor(tmp_path):
         tmp_path, CITATION, _attestation(CITATION, "2026-07-17", "2026-07-17")
     )
     assert START_RULE in prompt
-    assert "Without one, use the evidence floor `2026-08-01`." in prompt
-    assert "(`2026-07-17`)" in prompt
+    assert (
+        "A start must be printed, headed, metadata-stated, or the snapshot "
+        "floor when nothing else states a date."
+    ) in prompt
+    assert "`snapshot`: the evidence floor `2026-08-01`" in prompt
+    assert "`source_as_of` `2026-07-17`" in prompt
+    assert "Without a printed or heading date, use `2026-08-01`." in prompt
     assert "not a claimed legal commencement date" in prompt
-    assert "no copied precedent file provides a scaffold date" not in prompt
-    assert "harness-only fallback" in prompt
+    assert "Never write the `0001-01-01` scaffold." in prompt
+    assert "harness-only fallback" not in prompt
+    assert "`metadata`:" not in prompt
 
 
-def test_eval_prompt_for_a_manual_with_expression_after_the_floor(tmp_path):
+def test_eval_prompt_prefers_a_stated_metadata_date_over_the_floor(tmp_path):
+    # SSA POMS: the page header states 2024-12-16, the corpus expression date.
+    prompt = _eval_prompt(
+        tmp_path,
+        CITATION,
+        _attestation(CITATION, "2026-09-10", "2024-12-16"),
+        provision_metadata={"effective_date_printed": "2024-12-16"},
+    )
+    assert (
+        "`metadata`: a date the corpus metadata states for this unit: "
+        "`2024-12-16` (`effective_date_printed`, `expression_date`)"
+    ) in prompt
+    assert "`snapshot`: the evidence floor" not in prompt
+    assert "the unit's corpus row metadata states a date" in prompt
+    assert "Without a printed or heading date, use `2024-12-16`." in prompt
+
+
+def test_eval_prompt_for_an_expression_date_apart_from_the_snapshot(tmp_path):
     prompt = _eval_prompt(
         tmp_path, CITATION, _attestation(CITATION, "2025-08-14", "2025-10-01")
     )
-    assert "the evidence floor `2025-09-01`" in prompt
-    assert "Without one, use the corpus `expression_date` `2025-10-01`" in prompt
-    assert "use the evidence floor" not in prompt
+    assert "`2025-10-01` (`expression_date`)" in prompt
+    assert "the corpus `expression_date` differs from `source_as_of`" in prompt
+    assert "Without a printed or heading date, use `2025-10-01`." in prompt
+    assert "`snapshot`: the evidence floor" not in prompt
+
+
+def test_eval_prompt_for_a_dated_body_offers_no_snapshot_and_no_fallback(tmp_path):
+    prompt = _eval_prompt(
+        tmp_path,
+        STATUTE,
+        _attestation(STATUTE, "2026-06-26", "2026-06-26"),
+        source_text="Income received before January 1, 1979 is excluded.",
+    )
+    assert START_RULE in prompt
+    assert "because the unit text prints a date" in prompt
+    assert "`snapshot`: the evidence floor" not in prompt
+    assert "stop with an explicit unresolved-context blocker" in prompt
+    assert "Without a printed or heading date, use" not in prompt
 
 
 def test_eval_prompt_for_a_manual_with_a_precedent_does_not_offer_its_date(tmp_path):
@@ -1243,39 +1282,40 @@ def test_eval_prompt_for_a_manual_with_a_precedent_does_not_offer_its_date(tmp_p
     )
     assert "`2025-10-01`" in prompt  # the copied date is still listed
     assert MANUAL_PRECEDENT_LINE in prompt
+    assert "Follow the start-date rule for this unit." in prompt
     assert MAIN_PRECEDENT_LINE not in prompt
     assert START_RULE in prompt
-    # The scaffold fallback renders for a manual also beside copied dates.
-    assert "harness-only fallback" in prompt
+    assert "harness-only fallback" not in prompt
     assert "no copied precedent file provides a scaffold date" not in prompt
 
 
-def test_eval_prompt_for_a_manual_without_corpus_dates_has_no_floor(tmp_path):
-    prompt = _eval_prompt(tmp_path, CITATION, None)
-    assert START_RULE in prompt
-    assert "there is no evidence floor" in prompt
-    assert "the evidence floor `" not in prompt
+def test_eval_prompt_without_an_attestation_keeps_the_scaffold_fallback(tmp_path):
+    # Outside the corpus there is no check and no basis; no precedent date is
+    # offered either.
+    prompt = _eval_prompt(tmp_path, CITATION, None, precedent=True)
+    assert START_RULE not in prompt
+    assert "harness-only fallback" in prompt
+    assert MAIN_PRECEDENT_LINE not in prompt
+    assert MANUAL_PRECEDENT_LINE in prompt
+    assert "Follow the start-date rule for this unit." not in prompt
 
 
 @pytest.mark.parametrize("precedent", [False, True])
-def test_eval_prompt_for_a_statute_has_no_start_date_block(tmp_path, precedent):
-    # us/statute/7/2014/a: date-silent, snapshot 2026-06-26. A floor of
-    # 2026-07-01 would contradict the 2022-01 and 2024-01 oracle periods.
+def test_eval_prompt_for_a_statute_has_the_start_basis_rule(tmp_path, precedent):
+    # us/statute/7/2014/a: date-silent, snapshot 2026-06-26 (#2212: every
+    # document class).
     prompt = _eval_prompt(
         tmp_path,
         STATUTE,
         _attestation(STATUTE, "2026-06-26", "2026-06-26"),
         precedent=precedent,
     )
-    assert START_RULE not in prompt
-    assert "evidence floor" not in prompt
-    assert "2026-07-01" not in prompt
-    assert MANUAL_PRECEDENT_LINE not in prompt
-    assert (MAIN_PRECEDENT_LINE in prompt) is precedent
-    # Main's fallback text, with its precedent clause, when no date is copied.
-    assert (
-        "and no copied precedent file provides a scaffold date" in prompt
-    ) is not precedent
+    assert START_RULE in prompt
+    assert "`snapshot`: the evidence floor `2026-07-01`" in prompt
+    assert (MANUAL_PRECEDENT_LINE in prompt) is precedent
+    assert MAIN_PRECEDENT_LINE not in prompt
+    assert "harness-only fallback" not in prompt
+    assert "no copied precedent file provides a scaffold date" not in prompt
 
 
 def test_eval_prompt_with_amendment_documents_has_no_start_date_block(tmp_path):
@@ -1286,8 +1326,8 @@ def test_eval_prompt_with_amendment_documents_has_no_start_date_block(tmp_path):
     assert START_RULE not in with_amendment
     assert "evidence floor" not in with_amendment
     assert "harness-only fallback" not in with_amendment
-    # With amendment context the manual prompt is main's prompt.
-    assert MAIN_PRECEDENT_LINE in with_amendment
-    assert MANUAL_PRECEDENT_LINE not in with_amendment
+    assert MAIN_PRECEDENT_LINE not in with_amendment
+    assert MANUAL_PRECEDENT_LINE in with_amendment
+    assert "Never write the `0001-01-01` scaffold as a start date" in with_amendment
     without = _eval_prompt(tmp_path / "b", CITATION, metadata)
     assert START_RULE in without
