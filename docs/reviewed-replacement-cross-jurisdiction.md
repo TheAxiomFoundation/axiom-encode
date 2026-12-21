@@ -77,7 +77,7 @@ program does not name 273.10 in its scope, but the engine includes 273.10
 entries in its compiled artifact through imports.
 
 **Design rule: the lane never decides which units can be affected.** It
-validates all of U on both trees with the real tools. A companion test is
+compiles all of U on both trees with the real tools. A companion test is
 skipped only when a positive structural rule shows that every input it can
 read is byte-identical on B and C (section 4.3); anything the rule cannot
 show runs the test, because the executor reads input declarations from
@@ -244,24 +244,33 @@ and that the origin check then refuses.
    finding 3 showed a test of an unrelated module that supplies an input
    through another module's import closure, so a test is skipped only on a
    positive rule. The input closure of a companion test is the test file,
-   its module, every module that an exact reference string (`path#name`
-   with a canonical module path) in the test file names, and, transitively,
-   every module that such a module's imports or reference strings name.
+   its module, every module that an exact reference string (a canonical
+   module reference, with or without `#name`, as a key or a value) in the
+   test file names, and, transitively, every module that such a module's
+   imports or reference strings name.
    Composition modules always run (the composer reads the whole corpus).
    A test is skipped only when its closure is known on both trees, the two
    closures are the same set of paths, and every file in it has the same
-   bytes on B and C. The closure is unknown, and the test runs, when a file
+   bytes on B and C, and when the test passes the executor's static checks
+   (its cases load, its case names are distinct, no case expects a scoped
+   refusal): a test that fails them errors at the run or setup stage, which
+   refuses even when identical on both trees. The closure is unknown, and the test runs, when a file
    in it does not parse or has a duplicate key, carries an import that is
    not an exact canonical reference to a module file of the tree, or when
    the test file names a module that is not in the tree or holds a `#`
    string that is not an exact reference. A skipped unit whose compile result is not identical
    (or the same pre-existing failure) refuses: the closure missed a file the
-   engine reads. Every test that runs is run under a Python audit hook that
-   records the tree files it opens; a test with a known closure that opens a
-   tree file outside it refuses, because then the rule that skips the
-   others is wrong. The report lists the mode, the tests that ran, and the
-   skipped tests with a digest of their closures
-   (`companion_test_selection`); the report digest is bound in the receipt.
+   engine reads (the engine runs as a subprocess, and its compile of the
+   unit is the check on what it reads; a case run reads only the compiled
+   artifact). Every test that runs is run under a Python audit hook that
+   records the tree files the Python executor opens; a test with a known
+   closure that opens a tree file outside it refuses, because then the rule
+   that skips the others is wrong. Each skipped unit carries the count and
+   digest of its closure (`units[].tests`); the report records the mode and
+   the counts (`companion_test_selection`), and the receipt binds the mode,
+   the counts and the digest of the skipped list (`companion_tests`). The
+   `all` mode is a parameter of the validation API; the writer uses
+   `affected`.
 
 ### 4.4 Comparison rules (all must hold; anything else refuses)
 
@@ -533,7 +542,12 @@ lookups about 56 minutes, about 11,000 test jobs about 3 hours), above the
 "Selection") and finds composition owners with one import graph per tree
 (`composition_owner_index`) in place of one resolver walk over every program
 per module. The new index gives the resolver's answer for all 110 composition
-modules of both rehearsal trees. The composer is
+modules of both rehearsal trees (owner lookups: about 1 minute per tree in
+place of about 75 seconds per module). The same rehearsal with the change
+took **93 minutes** on 8 workers on a loaded 18-core machine: compiles 46
+minutes, owners and selection 5, companion tests 32 (110 runs: the primary
+and every owned composition; 5,419 tests skipped with byte-identical
+closures), determinism recheck 9. A 4-core hosted runner is not measured. The composer is
 the exception: the provisioned launcher composes one spec per process and
 reloads the corpus each time, so 134 programs on two trees cost
 2 × 134 × 55 s ≈ **4.1 hours** serial through the launcher, against about 2
@@ -570,7 +584,7 @@ impossible here.
 | #2424 round 2, 3: a test reads an input through another module's imports | A test is skipped only when its transitive input closure (references in the test file, imports and references of every named module) is byte-identical on both trees; an unknown closure runs the test; a run test that opens a tree file outside its closure refuses (section 4.3). |
 | #2424 round 2, 4: an interface declaration erased a behaviour date | `Permission` records combine by intersection; property-tested. |
 | #2424 round 3, 1: escaped `extends` key | The scan decides on decoded keys and decoded strings, never on raw text. |
-| #2424 round 3, 2: composition companions never ran; identical setup errors were accepted | The composer is passed to the executor; identical test errors count only as the module's own compile failure. |
+| #2424 round 3, 2: composition companions never ran; identical setup errors were accepted | The composer is passed to the executor; identical test errors count only as the module's own compile failure. A test skipped by the selection (section 4.3) passed the executor's static checks; a run-stage error that only a run shows is not looked for in a skipped test, whose inputs are byte-identical on both trees. |
 | #2424 round 3, 3: a relation predicate read a changed interface | Readers are every string of the program outside the primary's entries. |
 | #2424 round 4, 1: a unit definition changed every user's value undeclared | Effective definitions: each entry carries the unit definition it names; rounding and unit are definitions that apply at every date. |
 | #2424 round 4, 2: composition setup failures counted as compile failures | The failing stage comes from the code path, not from counters; only the module's own atomic compile counts. |

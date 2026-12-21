@@ -1027,6 +1027,13 @@ def _passed_report():
         "primary": PRIMARY,
         "passed": True,
         "refusals": [],
+        "companion_test_selection": {
+            "mode": "affected",
+            "test_files": 4,
+            "runs": 3,
+            "skipped": 1,
+            "skipped_sha256": "c" * 64,
+        },
         "units": [
             {
                 "path": PRIMARY,
@@ -1091,6 +1098,25 @@ def test_binding_field_lists_holders_and_changes_but_not_the_primary():
     assert field["preexisting_failures"]["count"] == 1
     assert field["declared_names"] == ["a", "b"]
     assert field["units"] == 4
+    assert field["companion_tests"] == {
+        "mode": "affected",
+        "runs": 3,
+        "skipped": 1,
+        "skipped_sha256": "c" * 64,
+    }
+
+
+def test_a_report_without_a_test_selection_cannot_be_bound():
+    report = dict(_passed_report())
+    del report["companion_test_selection"]
+    with pytest.raises(universe.UniverseError, match="which companion tests ran"):
+        universe.binding_field(
+            report,
+            base_read_set={"sha256": "5" * 64, "count": 4},
+            candidate_read_set={"sha256": "6" * 64, "count": 4},
+            tools=universe.Tools(Path("/v"), Path("/p"), Path("/c")),
+            declared={},
+        )
 
 
 def test_a_refused_report_cannot_be_bound():
@@ -3095,6 +3121,13 @@ def test_option_c_the_binding_lists_the_accepted_failures():
         "passed": True,
         "refusals": [],
         "units": [],
+        "companion_test_selection": {
+            "mode": "affected",
+            "test_files": 4,
+            "runs": 3,
+            "skipped": 1,
+            "skipped_sha256": "c" * 64,
+        },
         "accepted_composed_compile_failures": [
             {
                 "path": "us/b.yaml",
@@ -3904,6 +3937,29 @@ def test_a_test_whose_closure_cannot_be_computed_still_runs(
     )
     assert sorted(calls) == sorted([b, c])
     assert report["refusals"] == []
+    assert report["companion_test_selection"]["skipped"] == 0
+
+
+@pytest.mark.parametrize(
+    "test_text",
+    [
+        "- name: x\n  output: {}\n- name: x\n  output: {}\n",
+        "- name: x\n  output: {}\n  expected_refusal: {}\n",
+        "cases: 1\n",
+        "- 1\n",
+    ],
+    ids=["duplicate-names", "expected-refusal", "no-case-list", "non-mapping-case"],
+)
+def test_a_test_the_executor_would_reject_still_runs(monkeypatch, tmp_path, test_text):
+    # Known-bad: identical inputs, but the test errors at the run or setup
+    # stage when it runs, which refuses even when identical on both trees;
+    # skipping it would drop that refusal.
+    b, c = _selection_trees(tmp_path, test_text)
+    calls = _record_tests(monkeypatch)
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("identical")
+    )
+    assert sorted(calls) == sorted([b, c])
     assert report["companion_test_selection"]["skipped"] == 0
 
 

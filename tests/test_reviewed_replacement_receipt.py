@@ -235,6 +235,12 @@ class Replacement:
             "accepted_composed_compile_failures": [],
             "unowned_composition_modules": [],
             "composition_owners": [],
+            "companion_tests": {
+                "mode": "affected",
+                "runs": 2,
+                "skipped": 1,
+                "skipped_sha256": "b" * 64,
+            },
         }
         value.update(overrides)
         return value
@@ -733,6 +739,15 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
         lambda b: b["cross_jurisdiction"].pop("accepted_composed_compile_failures"),
         lambda b: b["cross_jurisdiction"].pop("unowned_composition_modules"),
         lambda b: b["cross_jurisdiction"].pop("composition_owners"),
+        lambda b: b["cross_jurisdiction"].pop("companion_tests"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(mode="some"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(
+            mode="all", skipped=1
+        ),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(runs=-1),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(skipped=True),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(skipped_sha256="x"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(extra=1),
         lambda b: b["cross_jurisdiction"].update(
             unowned_composition_modules=["us/b.yaml", "us/a.yaml"]
         ),

@@ -146,8 +146,11 @@ _WHOLE_TREE_KEYS: Final = frozenset(
         "accepted_composed_compile_failures",
         "unowned_composition_modules",
         "composition_owners",
+        "companion_tests",
     }
 )
+_COMPANION_TESTS_KEYS: Final = frozenset({"mode", "runs", "skipped", "skipped_sha256"})
+_COMPANION_TEST_MODES: Final = frozenset({"all", "affected"})
 _READ_SET_KEYS: Final = frozenset({"sha256", "count"})
 _TOOL_KEYS: Final = {
     "validation_engine": frozenset({"commit", "sha256"}),
@@ -944,6 +947,26 @@ def _whole_tree_issues(value: object) -> list[str]:
             ValidationIssue(
                 f"{label} accepted_composed_compile_failures is invalid",
                 check=CHECK_RECEIPT_SHAPE,
+            )
+        )
+    # Which companion tests ran (``reviewed_replacement_universe``): the
+    # mode, the counts, and the digest of the skipped tests. ``all`` skips
+    # none.
+    selection = value["companion_tests"]
+    if (
+        not isinstance(selection, dict)
+        or set(selection) != _COMPANION_TESTS_KEYS
+        or selection["mode"] not in _COMPANION_TEST_MODES
+        or type(selection["runs"]) is not int
+        or selection["runs"] < 0
+        or type(selection["skipped"]) is not int
+        or selection["skipped"] < 0
+        or (selection["mode"] == "all" and selection["skipped"] != 0)
+        or not _is_sha256(selection["skipped_sha256"])
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} companion_tests is invalid", check=CHECK_RECEIPT_SHAPE
             )
         )
     # Owner decision 2026-12-05 (D1): unowned composition modules and the

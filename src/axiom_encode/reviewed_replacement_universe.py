@@ -2233,6 +2233,30 @@ class _InputClosures:
         return result
 
 
+def _statically_runnable(tree: Path, module: str) -> bool:
+    """The companion test passes the executor's static checks.
+
+    Its cases load (``cli._load_rulespec_test_cases``), its case names (as
+    the executor names them) are distinct, and no case expects a scoped
+    refusal (which needs a corpus pipeline the lane does not give). A test
+    that fails one of these errors at the run or setup stage when it runs,
+    and such an error refuses even when identical on both trees; so only a
+    test that passes them may be skipped.
+    """
+    from . import cli
+
+    try:
+        cases = cli._load_rulespec_test_cases(Path(tree) / _companion(module))
+    except Exception:  # noqa: BLE001 - the test runs and reports it
+        return False
+    names = [
+        str(case.get("name") or f"case_{index}") for index, case in enumerate(cases)
+    ]
+    return len(set(names)) == len(names) and not any(
+        "expected_refusal" in case for case in cases
+    )
+
+
 # --- Reads of an executed test -------------------------------------------------------
 
 _READS: list[set[str]] = []
@@ -2608,6 +2632,7 @@ def check_companion_tests(
                         == closures[candidate_tree].digest(item)
                         for item in sorted(before)
                     )
+                    and _statically_runnable(base_tree, path)
                 ):
                     digest = _digest_text(
                         "\n".join(
@@ -3243,6 +3268,9 @@ def binding_field(
     _require_enabled()
     if not report.get("passed"):
         raise UniverseError("a refused report cannot be bound")
+    selection = report.get("companion_test_selection")
+    if not isinstance(selection, dict):
+        raise UniverseError("the report does not record which companion tests ran")
     dependents = [
         {
             "path": unit["path"],
@@ -3303,4 +3331,12 @@ def binding_field(
             ),
             key=lambda item: item["path"],
         ),
+        # Which companion tests ran: the mode, the counts, and the digest of
+        # the skipped tests with their input closures (the report lists them).
+        "companion_tests": {
+            "mode": selection["mode"],
+            "runs": selection["runs"],
+            "skipped": selection["skipped"],
+            "skipped_sha256": selection["skipped_sha256"],
+        },
     }
