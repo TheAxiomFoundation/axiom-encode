@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -796,6 +797,93 @@ def test_a_composed_unit_takes_the_date_its_child_row_states(tmp_path):
     assert (
         found(module("2024-10-01", cite=PARENT), ev, citation=PARENT, text=body) == []
     )
+
+
+@pytest.mark.parametrize(
+    ("child_dates", "dates", "unreadable", "start_accepted"),
+    [
+        # The child's text is dated apart from the snapshot: a stated date.
+        (
+            {"expression_date": "2024-10-01"},
+            ((sde.COMPONENT_EXPRESSION_DATE_FIELD, date(2024, 10, 1)),),
+            (),
+            "2024-10-01",
+        ),
+        # The child is from another snapshot than the unit.
+        (
+            {"source_as_of": "2026-06-01", "expression_date": "2026-06-01"},
+            (),
+            (sde.COMPONENT_SOURCE_AS_OF_FIELD,),
+            None,
+        ),
+        # Both.
+        (
+            {"source_as_of": "2026-06-01", "expression_date": "2024-10-01"},
+            ((sde.COMPONENT_EXPRESSION_DATE_FIELD, date(2024, 10, 1)),),
+            (sde.COMPONENT_SOURCE_AS_OF_FIELD,),
+            "2024-10-01",
+        ),
+    ],
+    ids=["expression-date", "source-as-of", "both"],
+)
+def test_the_dates_of_a_component_row_bar_the_snapshot(
+    tmp_path, child_dates, dates, unreadable, start_accepted
+):
+    rows = [
+        {**_row(PARENT, body=None), "body": None},
+        {**_row(PARENT + "/1", body=PARENT_BODY), **child_dates},
+    ]
+    _release, attestation, body, ev = _candidate(tmp_path, rows, PARENT)
+    assert attestation["source_as_of"] == "2026-07-17"
+    assert ev.expression_date == ev.source_as_of == SNAPSHOT
+    assert ev.stated_metadata == MetadataStartDates(dates, unreadable)
+    assert "the unit's corpus row metadata states a date" in ev.snapshot_barriers(body)
+    assert found(module("2026-08-01", cite=PARENT), ev, citation=PARENT, text=body) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+    if start_accepted is not None:
+        assert (
+            found(module(start_accepted, cite=PARENT), ev, citation=PARENT, text=body)
+            == []
+        )
+
+
+def test_component_rows_of_the_unit_snapshot_state_nothing():
+    unit = SimpleNamespace(metadata={}, source_url=None)
+
+    def child(source_as_of, expression_date):
+        return SimpleNamespace(
+            metadata={},
+            source_url=None,
+            row=SimpleNamespace(
+                source_as_of=source_as_of, expression_date=expression_date
+            ),
+        )
+
+    merged = sde._merged_metadata_start_dates
+    assert merged(unit, [child("2026-07-17", "2026-07-17")], source_as_of=SNAPSHOT) == (
+        MetadataStartDates()
+    )
+    # A component date that is missing or not one ISO date bars the snapshot.
+    for source_as_of, expression_date, field in (
+        (None, "2026-07-17", sde.COMPONENT_SOURCE_AS_OF_FIELD),
+        ("2026-07-17", None, sde.COMPONENT_EXPRESSION_DATE_FIELD),
+        ("2026-07-17", "2026-07-17T00:00:00", sde.COMPONENT_EXPRESSION_DATE_FIELD),
+    ):
+        assert merged(
+            unit, [child(source_as_of, expression_date)], source_as_of=SNAPSHOT
+        ) == MetadataStartDates((), (field,))
+    # The unit's own snapshot must be known to compare with.
+    assert merged(
+        unit, [child("2026-07-17", "2026-07-17")], source_as_of=None
+    ) == MetadataStartDates((), (sde.COMPONENT_SOURCE_AS_OF_FIELD,))
+    # The unit's own row is not a component: its dates are read elsewhere.
+    unit_row = SimpleNamespace(
+        metadata={},
+        source_url=None,
+        row=SimpleNamespace(source_as_of="2026-06-01", expression_date="2024-10-01"),
+    )
+    assert merged(unit_row, [], source_as_of=SNAPSHOT) == MetadataStartDates()
 
 
 def test_a_composed_unit_with_an_unread_component_reads_no_metadata(tmp_path):

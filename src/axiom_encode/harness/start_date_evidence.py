@@ -2107,23 +2107,55 @@ def _attested_component_records(resolved: Any, release: object) -> list[Any] | N
     return [found[row] for row in wanted]
 
 
+COMPONENT_EXPRESSION_DATE_FIELD = "component_rows.expression_date"
+COMPONENT_SOURCE_AS_OF_FIELD = "component_rows.source_as_of"
+
+
 def _merged_metadata_start_dates(
-    records: Sequence[Any], *, source_as_of: date | None
+    unit_record: Any, components: Sequence[Any], *, source_as_of: date | None
 ) -> MetadataStartDates:
-    """What the unit's row and its component rows state, together."""
+    """What the unit's row and its component rows state, together.
+
+    The metadata of every row is read (:func:`metadata_start_dates`). The
+    dates of a component row are read as the unit's own row dates are: a
+    component ``expression_date`` that differs from the row's
+    ``source_as_of`` dates that row's text apart from the snapshot, so it is
+    a stated date (:data:`COMPONENT_EXPRESSION_DATE_FIELD`). A component
+    ``source_as_of`` that differs from the unit's, or a component date that
+    is not one ``YYYY-MM-DD`` date, states something about the text's date
+    that is not one date of this unit (:data:`COMPONENT_SOURCE_AS_OF_FIELD`
+    and :data:`COMPONENT_EXPRESSION_DATE_FIELD` as unreadable fields). Each
+    bars the snapshot.
+    """
 
     dates: list[tuple[str, date]] = []
     unreadable: list[str] = []
-    for record in records:
+
+    def add_unreadable(name: str) -> None:
+        if name not in unreadable:
+            unreadable.append(name)
+
+    for record in (unit_record, *components):
         read = metadata_start_dates(
             dict(record.metadata),
             source_as_of=source_as_of,
             source_url=record.source_url,
         )
         dates.extend(item for item in read.dates if item not in dates)
-        unreadable.extend(
-            name for name in read.unreadable_fields if name not in unreadable
-        )
+        for name in read.unreadable_fields:
+            add_unreadable(name)
+    for record in components:
+        row = record.row
+        row_as_of = _strict_iso_date(row.source_as_of)
+        expression = _strict_iso_date(row.expression_date)
+        if row_as_of is None or source_as_of is None or row_as_of != source_as_of:
+            add_unreadable(COMPONENT_SOURCE_AS_OF_FIELD)
+        if expression is None:
+            add_unreadable(COMPONENT_EXPRESSION_DATE_FIELD)
+        elif row_as_of is not None and expression != row_as_of:
+            item = (COMPONENT_EXPRESSION_DATE_FIELD, expression)
+            if item not in dates:
+                dates.append(item)
     return MetadataStartDates(tuple(dates), tuple(unreadable))
 
 
@@ -2203,7 +2235,8 @@ def candidate_start_date_evidence(
             None
             if resolved is None or components is None
             else _merged_metadata_start_dates(
-                [resolved.selected_record, *components],
+                resolved.selected_record,
+                components,
                 source_as_of=evidence.source_as_of,
             )
         ),
