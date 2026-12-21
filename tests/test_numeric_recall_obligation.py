@@ -186,15 +186,51 @@ def test_unmapped_span_is_an_obligation():
         ("Page 3 of 9", "3", "layout:reference"),
         ("Section Page\n1 14\n2 15\n3 16\n", "15", "layout:table-header"),
         ("Item No. Page\n1 14\n2 15\n3 16\n", "15", "layout:table-header"),
-        (
-            "The end of part one.\n\n13\n\nThe next part.",
-            "13",
-            "layout:no-lexical-context",
-        ),
+        ("See sections 1, 2 and 3.", "2", "layout:reference"),
+        ("Built under Section 202 or 236 of the Act.", "236", "layout:reference"),
+        ("See 42 U.S.C. 1382(a) for the rule.", "1382", "layout:reference"),
     ],
 )
 def test_each_layout_proof(text, number, signal):
     assert _read(text, number) == ob.ObligationReading(False, signal)
+
+
+def _rows(label: str, count: int) -> str:
+    return "".join(f"{label} {n} 1,{n:03d} 2,{n:03d}\n" for n in range(1, count))
+
+
+LEAKS = (
+    # Page furniture between table rows is never a header.
+    ("Maximum allotments\n1 291\n2 535\n\nPage 14\n\n3 766\n4 975", "766"),
+    ("Maximum allotments\n1 291\n2 535\n\nPage 14\n\n3 766\n4 975", "975"),
+    (
+        "Household size Gross Net\n1 1,580 1,215\n2 2,137 1,644\nPage 3\n"
+        "Section 4\n3 2,694 2,072\n4 3,250 2,500",
+        "2,694",
+    ),
+    # The row's own label is never the header, also past the window.
+    ("Line Single Married\n" + _rows("Line", 40), "1,039"),
+    ("Code Fee Maximum\n" + _rows("Code", 40), "2,039"),
+    ("Line Page\n" + _rows("Line", 40), "1,039"),
+    # A value after an introductory reference and a comma.
+    ("Under paragraph (b), 175 is deducted from income.", "175"),
+    ("Subject to subsection (c), 3,000 is the limit.", "3,000"),
+    ("Notwithstanding section 5, 200 shall be excluded.", "200"),
+    ("Under section 5, 2750 applies to most households.", "2750"),
+    ("See section 5, 6, 7 now.", "7"),
+    # A number glued to `(N)` without a code marker.
+    ("Shelter cap 597(1)", "597"),
+    ("The cap 597(1) applies.", "597"),
+    # One cell per paragraph, and a long single-line column.
+    ("Maximum allotment\n\n291\n\n535\n\n766\n\n975", "975"),
+    ("Household size | Gross | Net\n\n1\n\n1,580\n\n1,215", "1,215"),
+    ("Maximum allotment " + " ".join(str(300 + 7 * n) for n in range(60)), "713"),
+)
+
+
+@pytest.mark.parametrize(("text", "number"), LEAKS)
+def test_no_layout_proof_leaks_a_value(text, number):
+    assert _read(text, number).obligation, _read(text, number)
 
 
 def test_all_capitals_designator_is_not_a_layout_proof():
@@ -274,7 +310,7 @@ def _analysis(source: str, scalars: tuple[float, ...] = ()):
     )
 
 
-LIFT_SOURCE = "The fee is $40.\n\n13\n\nThe end of the notice."
+LIFT_SOURCE = "The fee is $40. Housing built under Section 202 or 236 of the Act."
 SOURCES = (
     LIFT_SOURCE,
     "The household pays $25 each month. See Chart 7 for the table.",
@@ -331,10 +367,10 @@ def test_shadow_reports_signals_and_lifts():
     assert shadow["schema"] == ob.SHADOW_SCHEMA
     by_value = {item["value"]: item for item in shadow["demanded"]}
     assert by_value[40.0]["signal"] == "unit:currency"
-    assert by_value[13.0]["obligation"] is False
-    assert by_value[13.0]["signal"] == "layout:no-lexical-context"
-    assert set(shadow["refused_values"]) == refused == {13.0, 40.0}
-    assert shadow["would_lift_values"] == [13.0]
+    assert by_value[236.0]["obligation"] is False
+    assert by_value[236.0]["signal"] == "layout:reference"
+    assert set(shadow["refused_values"]) == refused == {40.0, 236.0}
+    assert shadow["would_lift_values"] == [236.0]
     assert shadow["would_lift_count"] == 1
     assert shadow["refused_count"] == 2
     assert shadow["would_lift_refusal"] is False
@@ -343,25 +379,40 @@ def test_shadow_reports_signals_and_lifts():
     )
 
 
+LAYOUT = "See section 7."
+LAYOUT_SPAN = (12, 13)
+
+
 def test_shadow_would_lift_a_refusal_with_a_layout_proof():
     shadow = ob.numeric_recall_obligation_shadow(
-        "13",
-        demanded=[(_Occ(13.0), (0, 2))],
-        missing=[(_Occ(13.0), (0, 2))],
+        LAYOUT,
+        demanded=[(_Occ(7.0), LAYOUT_SPAN)],
+        missing=[(_Occ(7.0), LAYOUT_SPAN)],
         corpus_citation_path=REG,
     )
-    assert shadow["refused_values"] == [13.0]
-    assert shadow["would_lift_values"] == [13.0]
+    assert shadow["refused_values"] == [7.0]
+    assert shadow["would_lift_values"] == [7.0]
     assert shadow["would_lift_refusal"] is True
 
 
+def test_refused_occurrence_is_read_with_its_own_context_flags():
+    shadow = ob.numeric_recall_obligation_shadow(
+        LAYOUT,
+        demanded=[(_Occ(7.0), LAYOUT_SPAN)],
+        missing=[(_Occ(7.0, has_rate_context=True), LAYOUT_SPAN)],
+        corpus_citation_path=REG,
+    )
+    assert shadow["demanded"][0]["obligation"] is False
+    assert shadow["would_lift_values"] == []
+
+
 def test_shadow_keeps_a_value_with_one_obligated_occurrence():
-    text = "Pay 13 dollars.\n\n13\n\nThe end."
-    spans = [(m.start(), m.end()) for m in re.finditer("13", text)]
+    text = "Pay 7 dollars. See section 7."
+    spans = [(m.start(), m.end()) for m in re.finditer("7", text)]
     shadow = ob.numeric_recall_obligation_shadow(
         text,
-        demanded=[(_Occ(13.0), span) for span in spans],
-        missing=[(_Occ(13.0), span) for span in spans],
+        demanded=[(_Occ(7.0), span) for span in spans],
+        missing=[(_Occ(7.0), span) for span in spans],
         corpus_citation_path=REG,
     )
     assert [item["obligation"] for item in shadow["demanded"]] == [True, False]
@@ -370,7 +421,7 @@ def test_shadow_keeps_a_value_with_one_obligated_occurrence():
 
 
 def test_shadow_caps_the_value_lists():
-    text = "\n\n".join(str(n) for n in range(1, ob.SHADOW_ITEM_LIMIT + 11))
+    text = "\n\n".join(f"See section {n}." for n in range(1, ob.SHADOW_ITEM_LIMIT + 11))
     occurrences = [
         (_Occ(float(m.group(0))), (m.start(), m.end())) for m in NUMBER.finditer(text)
     ]
@@ -384,8 +435,9 @@ def test_shadow_caps_the_value_lists():
 
 
 class _Occ:
-    def __init__(self, value: float):
+    def __init__(self, value: float, *, has_rate_context: bool = False):
         self.value = value
+        self.has_rate_context = has_rate_context
 
 
 def test_ci_result_records_the_shadow():
@@ -407,3 +459,37 @@ def test_ci_result_records_the_shadow():
         pipeline, "", validation_source_texts=None, test_cases=None
     ) == ["kept"]
     assert pipeline._complete_source_unit_obligation_shadow == shadow
+
+
+def test_validate_writes_the_shadow_to_ci_details_and_resets_it(tmp_path):
+    from axiom_encode.harness.validator_pipeline import (
+        ValidationResult,
+        ValidatorPipeline,
+    )
+    from tests.test_rulespec_validation import _write_local_corpus_provision
+
+    repo = tmp_path / "rulespec-us"
+    rules_file = repo / "us" / "statutes" / "26" / "1.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo / "us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=_write_local_corpus_provision(tmp_path, "us/statute/26/1"),
+    )
+    shadow = {"schema": ob.SHADOW_SCHEMA, "demanded_count": 1}
+
+    def ci_with_shadow(_path):
+        pipeline._complete_source_unit_obligation_shadow = dict(shadow)
+        return ValidationResult("ci", True)
+
+    pipeline._run_compile_check = lambda _path: ValidationResult("compile", True)
+    pipeline._run_ci = ci_with_shadow
+    first = pipeline.validate(rules_file, skip_reviewers=True)
+    assert first.results["ci"].details["numeric_recall_obligation_shadow"] == shadow
+
+    # A later validation that records no shadow does not carry the old one.
+    pipeline._run_ci = lambda _path: ValidationResult("ci", True)
+    second = pipeline.validate(rules_file, skip_reviewers=True)
+    assert "numeric_recall_obligation_shadow" not in second.results["ci"].details

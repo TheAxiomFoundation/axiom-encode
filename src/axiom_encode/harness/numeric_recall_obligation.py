@@ -4,8 +4,7 @@ Numeric recall works by exclusion: every source number is an obligation
 unless a shape rule proves it is layout. This module reads every number that
 recall still demands, for report only, and asks whether a layout proof would
 release it. The default is strict: a number is an obligation unless a
-positive LAYOUT proof holds, or unless the number has no lexical context at
-all.
+positive LAYOUT proof holds.
 
 Value signals are read first and only name the reason for the obligation:
 
@@ -29,9 +28,12 @@ layout proof holds:
   article, subsection, column, step and title references, statute and code
   citations, form numbers and form lines, page counters, Federal Register,
   Public Law and Statutes at Large citations).
-- ``layout:table-header``: a table cell whose header holds only layout words.
-- ``layout:no-lexical-context``: no letter stands near the number in its
-  paragraph.
+- ``layout:table-header``: a table cell whose header line (the nearest line
+  above with no digit) holds only layout words.
+
+A comma-list element that no closing ``and``/``or`` element follows
+(``section 5, 200 shall be excluded``) and a number glued to ``(N)`` with no
+code marker (``597(1)``) are not references.
 
 Context is a bounded window around the number (`_WINDOW` characters each
 side, clipped at the paragraph), so the cost per number does not grow with
@@ -81,6 +83,10 @@ _LAYOUT_HEADER_WORDS = frozenset(
     }
 )
 _HEADER_FUNCTION_WORDS = frozenset({"and", "of", "the"})
+# A code citation marker (`U.S.C.`, `CFR`, `CCR`).
+_CODE_MARKER = re.compile(
+    r"U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|CCR", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -130,19 +136,24 @@ def _structures() -> dict[str, Any]:
         # References and locators the reader already recognizes. The
         # all-capitals designator form (`[A-Z]{2,6} N`) is left out: an
         # abbreviation before a number can name an amount.
+        # Each with whether it must hold a code marker: the bare
+        # `N(...)` form has no designator word of its own.
         "layout_patterns": tuple(
-            pattern
+            (pattern, "U\\.?\\s*S" in pattern.pattern)
             for pattern in vp._SOURCE_REFERENCE_PATTERNS
             if "[A-Z]{2,6}" not in pattern.pattern
         )
-        + (
-            vp._STRUCTURAL_SOURCE_SECTION_PATTERN,
-            vp._STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN,
-            vp._STRUCTURAL_SOURCE_FORM_LINE_PATTERN,
-            vp._STRUCTURAL_SOURCE_FORM_LINES_PATTERN,
-            vp._STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN,
-        )
-        + tuple(sc._US_BIBLIOGRAPHIC_NUMERIC_RECALL_LOCATORS),
+        + tuple(
+            (pattern, False)
+            for pattern in (
+                vp._STRUCTURAL_SOURCE_SECTION_PATTERN,
+                vp._STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN,
+                vp._STRUCTURAL_SOURCE_FORM_LINE_PATTERN,
+                vp._STRUCTURAL_SOURCE_FORM_LINES_PATTERN,
+                vp._STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN,
+                *sc._US_BIBLIOGRAPHIC_NUMERIC_RECALL_LOCATORS,
+            )
+        ),
         "date_patterns": (
             vp._ENGLISH_MONTH_DAY_YEAR_PATTERN,
             vp._ENGLISH_DAY_MONTH_YEAR_PATTERN,
@@ -254,13 +265,20 @@ def _neighbour_lines(text: str, line_start: int, line_end: int) -> list[str]:
     return out
 
 
-def _table_header(text: str, start: int, end: int) -> tuple[bool, str | None]:
-    """(in_table, header) for the number at text[start:end].
+def _table_header(
+    text: str, start: int, end: int, *, left_clipped: bool = False
+) -> tuple[bool, str | None, str | None]:
+    """(in_table, header, layout_header) for the number at text[start:end].
 
     A table line holds a run of two adjacent bare number cells; a line with
     two or more number cells next to a table line belongs to the same block.
-    The header is the line's text before its first number plus the nearest
-    non-table line above the block and the line above that.
+    ``header`` (read only to name a quantity signal) is the row's text before
+    its first number plus the two nearest lines above that hold no digit.
+    ``layout_header`` (the only text a layout proof may read) is the nearest
+    line above that holds no digit: a line with a digit (a table row, page
+    furniture such as ``Page 14``) is never a header, and the row's own label
+    is never one either. When the scan reaches the start of a clipped window
+    without such a line, there is no layout header.
     """
 
     line_start, line_end = _line_bounds(text, start, end)
@@ -270,24 +288,23 @@ def _table_header(text: str, start: int, end: int) -> tuple[bool, str | None]:
             _is_numeric_row(neighbour)
             for neighbour in _neighbour_lines(text, line_start, line_end)
         ):
-            return False, None
+            return False, None, None
     first = re.search(r"\d", line)
     prefix = line[: first.start()] if first else ""
-    header_parts = [prefix] if prefix.strip() else []
+    header_lines: list[str] = []
     cursor = line_start - 1
-    found = 0
-    while cursor > 0 and found < 2:
+    while cursor > 0 and len(header_lines) < 2:
         prev_start = text.rfind("\n", 0, cursor) + 1
         prev = text[prev_start:cursor]
         cursor = prev_start - 1
-        if not prev.strip():
+        if not prev.strip() or re.search(r"\d", prev):
             continue
-        if _is_numeric_row(prev) and found == 0:
-            continue
-        header_parts.append(prev)
-        found += 1
-    header = " ".join(part.strip() for part in header_parts if part.strip())
-    return True, (header or None)
+        if prev_start == 0 and left_clipped:
+            break  # a cut line at the window edge is not a header
+        header_lines.append(prev)
+    header = " ".join(part.strip() for part in [prefix, *header_lines] if part.strip())
+    layout_header = header_lines[0].strip() if header_lines else None
+    return True, (header or None), layout_header
 
 
 def classify_numeric_occurrence(
@@ -297,6 +314,7 @@ def classify_numeric_occurrence(
     profile: str = "legacy",
     occurrence: object | None = None,
     _coordination: bool = True,
+    _left_clipped: bool = False,
 ) -> ObligationReading:
     """Read whether the source number at ``span`` is a legal-value obligation."""
 
@@ -315,6 +333,7 @@ def classify_numeric_occurrence(
             profile=profile,
             occurrence=occurrence,
             _coordination=_coordination,
+            _left_clipped=_left_clipped or low > 0,
         )
     s = _structures()
     sc, vp = s["sc"], s["vp"]
@@ -459,7 +478,9 @@ def classify_numeric_occurrence(
             return ObligationReading(True, "ambiguous:untyped-noun-after")
 
     # 4. Table cell: only a header of layout words releases it.
-    in_table, header = _table_header(source_text, start, end)
+    in_table, header, layout_header = _table_header(
+        source_text, start, end, left_clipped=_left_clipped
+    )
     if in_table:
         if header is None:
             return ObligationReading(True, "ambiguous:table-without-header")
@@ -467,20 +488,45 @@ def classify_numeric_occurrence(
             header
         ) or vp._TABLE_RATE_HEADER_PATTERN.search(header):
             return ObligationReading(True, "table:quantity-header")
-        if _is_layout_header(header):
+        if layout_header is not None and _is_layout_header(layout_header):
             return ObligationReading(False, "layout:table-header")
         return ObligationReading(True, "table:value-header")
 
     # 5. Layout proofs. Without one the number is an obligation.
-    for pattern in s["layout_patterns"]:
+    for pattern, needs_code in s["layout_patterns"]:
         for match in pattern.finditer(
             window, max(0, offset - 80), min(len(window), offset + len(raw) + 80)
         ):
-            if match.start() <= offset and offset + len(raw) <= match.end():
-                return ObligationReading(False, "layout:reference")
-    if not re.search(r"[^\W\d_]", before[-80:] + after[:80]):
-        return ObligationReading(False, "layout:no-lexical-context")
+            if not (match.start() <= offset and offset + len(raw) <= match.end()):
+                continue
+            if needs_code and not _CODE_MARKER.search(match.group(0)):
+                continue  # `597(1)`: a number glued to `(N)`, no designator
+            if _open_list_element(
+                match.group(0),
+                offset - match.start(),
+                offset + len(raw) - match.start(),
+                window[match.end() :],
+            ):
+                continue
+            return ObligationReading(False, "layout:reference")
     return ObligationReading(True, "default:no-layout-proof")
+
+
+def _open_list_element(reference: str, start: int, end: int, rest: str) -> bool:
+    """Whether the number at reference[start:end] is a comma-list element that
+    the reference does not prove.
+
+    A comma element counts only when the list closes with an `and`/`or`
+    element and no clause follows the reference: `sections 1, 2 and 3.`
+    keeps `2`; `section 5, 200 shall be excluded` and `paragraph (b), 175 is
+    deducted` read a value after an introductory reference.
+    """
+
+    if not re.search(r",\s*\Z", reference[:start]):
+        return False
+    closes = re.search(r"(?:,\s*)?\b(?:and|or)\s+\S", reference[end:], re.IGNORECASE)
+    ends = re.match(r"\s*(?:[.;:,)\]]|\Z|(?:of|in|above|below)\b)", rest, re.IGNORECASE)
+    return not (closes and ends)
 
 
 def _is_layout_header(header: str) -> bool:
@@ -528,14 +574,20 @@ def numeric_recall_obligation_shadow(
     try:
         profile = citation_profile(corpus_citation_path)
         deadline = time.monotonic() + SHADOW_TIME_BUDGET_SECONDS
-        readings: dict[tuple[int, int] | None, ObligationReading] = {}
+        readings: dict[tuple[object, bool, bool], ObligationReading] = {}
 
         def read(span, occurrence) -> ObligationReading:
-            key = tuple(span) if span is not None else None
+            # The reading depends on the span and on the occurrence's own
+            # context flags, so both make the key.
+            key = (
+                tuple(span) if span is not None else None,
+                bool(getattr(occurrence, "has_rate_context", False)),
+                bool(getattr(occurrence, "has_temporal_context", False)),
+            )
             if key not in readings:
                 if time.monotonic() > deadline:
                     return ObligationReading(True, "ambiguous:budget")
-                readings[key] = _reading(source_text, key, profile, occurrence)
+                readings[key] = _reading(source_text, key[0], profile, occurrence)
             return readings[key]
 
         items = []
