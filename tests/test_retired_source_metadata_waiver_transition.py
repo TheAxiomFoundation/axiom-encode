@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import copy
+import dataclasses
 import hashlib
 import json
 from datetime import date, timedelta
@@ -2603,3 +2604,66 @@ def test_amendment_timing_with_two_issues_on_the_post_side_is_refused_today():
         )
         == ()
     )
+
+
+@pytest.mark.parametrize("workers", [1, 2, 4])
+def test_only_workers_start_the_modules_longest_first(
+    tmp_path, monkeypatch, capsys, workers
+):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, checkout, workers)
+    seen = []
+    parallel = cli._fingerprint_validation_waiver_modules_parallel
+
+    def recorded(modules, **kwargs):
+        seen.append(kwargs["costs"])
+        return parallel(modules, **kwargs)
+
+    monkeypatch.setattr(
+        cli, "_fingerprint_validation_waiver_modules_parallel", recorded
+    )
+    migrate(checkout, capsys)
+    (costs,) = seen
+    if workers == 1:
+        assert costs is None
+    else:
+        assert costs.proxy
+        assert costs.source == "distinct modules each companion test references"
+        assert set(costs.module_milliseconds) == {PRIMARY, IMPORTER}
+
+
+def test_the_start_order_changes_no_result(tmp_path, monkeypatch, capsys):
+    """Either start order gives the same rows and the same ledger operations."""
+
+    reports = []
+    for name, reverse in (("forward", False), ("reverse", True)):
+        (tmp_path / name).mkdir()
+        checkout = _crash_reduce_checkout(tmp_path / name, monkeypatch, crashed={})
+        _measured_in_workers(monkeypatch, checkout, 2)
+        ranks = {PRIMARY: 2, IMPORTER: 1} if reverse else {PRIMARY: 1, IMPORTER: 2}
+        original = cli._waiver_partition.companion_reference_costs
+
+        def ranked(root, paths, ranks=ranks, original=original):
+            costs = original(root, paths)
+            return dataclasses.replace(costs, module_milliseconds=ranks)
+
+        monkeypatch.setattr(cli._waiver_partition, "companion_reference_costs", ranked)
+        starts = []
+        write = cli._waiver_partition.write_audit_line
+        monkeypatch.setattr(
+            cli._waiver_partition,
+            "write_audit_line",
+            lambda line, write=write: starts.append(line) or write(line),
+        )
+        report = migrate(checkout, capsys)
+        started = [line.rsplit(" ", 1)[-1] for line in starts if " start: " in line]
+        assert started == sorted(ranks, key=lambda path: -ranks[path])
+        reports.append((report, (checkout.repo / LEDGER).read_bytes()))
+        monkeypatch.setattr(
+            cli._waiver_partition, "companion_reference_costs", original
+        )
+        monkeypatch.setattr(cli._waiver_partition, "write_audit_line", write)
+    (forward, forward_ledger), (reverse, reverse_ledger) = reports
+    assert forward["waiver_operations"] == reverse["waiver_operations"]
+    assert forward["waiver_paths"] == reverse["waiver_paths"]
+    assert forward_ledger == reverse_ledger

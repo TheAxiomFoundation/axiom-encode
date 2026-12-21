@@ -6114,6 +6114,10 @@ def _fingerprint_validation_waiver_modules_parallel(
     start_order = _waiver_partition.audit_order(ordered, costs)
     if costs is None:
         order_text = "in path order"
+    elif costs.proxy:
+        order_text = (
+            f"longest first by {costs.source} (proxy sha256:{costs.sha256[:12]})"
+        )
     else:
         estimate = sum(costs.cost(path) for path in ordered) / 1000
         order_text = (
@@ -28777,7 +28781,10 @@ def _retired_source_metadata_waiver_measurement_issues(
 
     It runs the audit's executor: ``workers`` processes (1 is one process with
     one shared setup, as before), a start line, a heartbeat and an end line
-    with seconds for every module, and the same rows in path order.
+    with seconds for every module, and the same rows in path order. With two
+    or more workers the modules start longest first, ranked by how many
+    modules their companion test references
+    (``_waiver_partition.companion_reference_costs``); the order changes no row.
     """
 
     engine_issues = _retired_source_metadata_measurement_engine_issues(
@@ -28807,13 +28814,24 @@ def _retired_source_metadata_waiver_measurement_issues(
         ),
         changed_paths=changed,
     )
+    measured = [Path(path) for path in (*changed, *importers)]
+    # With workers, start the modules longest first. The proxy only orders
+    # the start; rows come back in path order whatever the order.
+    costs = (
+        _waiver_partition.companion_reference_costs(
+            repo_path, [path.as_posix() for path in measured]
+        )
+        if workers > 1
+        else None
+    )
     results = _fingerprint_validation_waiver_modules_parallel(
-        [Path(path) for path in (*changed, *importers)],
+        measured,
         root=repo_path,
         corpus_path=corpus_path,
         axiom_rules_path=axiom_rules_path,
         axiom_compose_path=axiom_compose_path,
         rulespec_dependency_roots=rulespec_dependency_roots,
+        costs=costs,
         report_crashed_validators=True,
         workers=workers,
     )

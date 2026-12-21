@@ -180,6 +180,8 @@ class WaiverAuditCosts:
     default_milliseconds: int
     sha256: str
     source: str | None = None
+    # A proxy ranks modules for the start order only; its numbers are no time.
+    proxy: bool = False
 
     def cost(self, path: str) -> int:
         """Planning weight of one module; at least 1 so no path weighs nothing."""
@@ -366,6 +368,51 @@ def partition_loads(
     for path, key in owners.items():
         loads[key] += 1 if costs is None else costs.cost(path)
     return loads
+
+
+COMPANION_REFERENCE_SOURCE = "distinct modules each companion test references"
+COMPANION_TEST_MAX_BYTES = 16 * 1024 * 1024
+# A qualified reference in a companion test: ``<repo>:<module path>#<name>``.
+_COMPANION_REFERENCE = re.compile(rb"([A-Za-z0-9_-]+:[A-Za-z0-9_./-]+)#")
+
+
+def companion_reference_costs(root: Path, paths: Iterable[str]) -> WaiverAuditCosts:
+    """Rank modules by how many modules their companion test references.
+
+    A start-order proxy that needs no stored timing: a companion case resolves
+    every module it references, so a test that references more modules runs
+    longer. It only orders the start of the modules; it never changes which
+    modules run or what any of them computes. A module without a readable
+    companion test ranks lowest; the measurement itself reports that file.
+    """
+    root = Path(root)
+    counts: dict[str, int] = {}
+    for path in sorted(set(paths)):
+        module = Path(path)
+        companion = module.with_name(f"{module.stem}.test.yaml")
+        try:
+            raw = read_bounded_regular_file(
+                root,
+                root / companion,
+                label="companion test",
+                max_bytes=COMPANION_TEST_MAX_BYTES,
+            )
+        except (CorpusResolutionError, OSError):
+            raw = b""
+        counts[path] = len(set(_COMPANION_REFERENCE.findall(raw)))
+    rendered = json.dumps(
+        {"source": COMPANION_REFERENCE_SOURCE, "module_references": counts},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return WaiverAuditCosts(
+        module_milliseconds=MappingProxyType(counts),
+        baseline_milliseconds=MappingProxyType({}),
+        default_milliseconds=1,
+        sha256=hashlib.sha256(rendered).hexdigest(),
+        source=COMPANION_REFERENCE_SOURCE,
+        proxy=True,
+    )
 
 
 def audit_order(
