@@ -48561,10 +48561,21 @@ def _clause_comparison_witness(
     # A rule that returns the selector itself as the amount may read the
     # stated bound as that amount's cap or floor ("outlays up to $145", "the
     # part of outlays over $145"), not as a condition.
+    returned_nodes = [
+        node for expression in expressions for node in _returned_value_nodes(expression)
+    ]
+    if any(_is_wrapped_name(node, witness.selector_name) for node in returned_nodes):
+        return False
+    # The same holds when the returned amount computes with the selector and
+    # the bound reads as a cap ("up to", "at most") or the clause speaks of a
+    # portion of the amount ("that portion of outlays in excess of $35").
     if any(
-        isinstance(node, ast.Name) and node.id == witness.selector_name
-        for expression in expressions
-        for node in _returned_value_nodes(expression)
+        isinstance(inner, ast.Name) and inner.id == witness.selector_name
+        for node in returned_nodes
+        for inner in _nodes_outside_comparisons(node)
+    ) and (
+        any(relation in {"<", "<="} for _value, relation, _dollar in bounds)
+        or _AMOUNT_PORTION_CUE.search(clause)
     ):
         return False
     # A stated bound that the rule also returns as an amount ("up to $150")
@@ -48708,6 +48719,27 @@ def _clause_comparison_witness(
             principal_rules=principal_rules,
         ),
     )
+
+
+_AMOUNT_PORTION_CUE = re.compile(
+    r"\b(?:portion|part|share|remainder|balance|excess|amount)\s+of\b"
+    r"|\bin\s+excess\s+of\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_wrapped_name(node: ast.AST, name: str) -> bool:
+    """Whether ``node`` is ``name`` itself, or only wraps it in calls and signs."""
+
+    while True:
+        if isinstance(node, ast.Name):
+            return node.id == name
+        if isinstance(node, ast.UnaryOp):
+            node = node.operand
+            continue
+        if isinstance(node, ast.Call):
+            return any(_is_wrapped_name(argument, name) for argument in node.args)
+        return False
 
 
 def _returned_value_nodes(expression: ast.AST) -> Iterator[ast.AST]:

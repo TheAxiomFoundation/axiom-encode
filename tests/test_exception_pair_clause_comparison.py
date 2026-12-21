@@ -1002,3 +1002,47 @@ def test_frequency_or_more_is_not_a_stated_bound():
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+@pytest.mark.parametrize(
+    ("clause", "returned", "paid"),
+    [
+        (
+            "Outlays up to $40.01 when using the flat deduction.",
+            f"max({TOGGLE}, 0)",
+            40.01,
+        ),
+        (
+            "Up to $40.01 of outlays at half rate when using the flat deduction.",
+            f"{TOGGLE} * 0.5",
+            20.005,
+        ),
+    ],
+)
+def test_computed_selector_under_a_cap_phrase_is_refused(clause, returned, paid):
+    module = _net_rule(
+        f"if {TOGGLE} <= flat_minimum: {returned}\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: paid}),
+        _net("above_minimum", {TOGGLE: 40.02}, {TARGET: 0}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+def test_computed_selector_under_a_portion_phrase_is_refused():
+    clause = (
+        "That portion of outlays in excess of $40.01 when using the flat deduction."
+    )
+    module = _net_rule(
+        f"if {TOGGLE} > flat_minimum: {TOGGLE} - 10\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    cases = [
+        _net("above_minimum", {TOGGLE: 40.02, FLAG: True}, {TARGET: 30.02}),
+        _net("at_minimum", {TOGGLE: 40.01}, {TARGET: 0}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
