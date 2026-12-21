@@ -337,8 +337,12 @@ jobs:
     # A replacement with a composed source bundle performs a target preflight,
     # each source lane, and the final target validation serially. Keep the
     # fail-closed per-lane retry bounds, but allow enough wall time for all of
-    # those bounded retries to finish.
-    timeout-minutes: 240
+    # those bounded retries to finish. A retired source metadata migration
+    # with a waiver transition measures every changed file and every waived
+    # importer serially after the transaction; on the 2026-12 SNAP plan (53
+    # modules) two composed benefit-calculation modules each took more than
+    # two hours in a local rehearsal. 360 is the hosted-runner maximum.
+    timeout-minutes: 360
     env:
       # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
       # compiles the programs that rulespec-us publishes. ON only for a lane
