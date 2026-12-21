@@ -1,3 +1,8 @@
+## 0.2.2494
+
+- Read independent table rows as exception pairs; read "at least an average of N" with a rate as a bound (#2768)
+- Prove running page headers and footers against the document's other pages (#2757)
+
 ## 0.2.2493
 
 - Discharge NZ Part-of-Schedule chains, ITA alphanumeric sections, and Income Test locators (#2766)
