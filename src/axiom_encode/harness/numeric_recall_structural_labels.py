@@ -80,8 +80,13 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     integer between two amounts (any spacing) must be one of ``1..k`` and stand
     before the first footnote, and every footnote must have a marker; one other
     such integer (a household-size column, ``24.00 1 298.00 9 2,007.00``) voids
-    the release. Only the markers and the paragraph labels are discharged;
-    other numbers of the footnote text keep their demand.
+    the release. The table must also hold a row of two amounts or more with no
+    bare integer (markers are sparse, so a marker is an extra cell and not a
+    column). Refusals only: a marker whose left amount times it is the right
+    amount (``45.00 2 90.00``, a rate, a count and a total), and a footnote
+    label that a count or unit word follows (``1 Person households ...``).
+    Only the markers and the paragraph labels are discharged; other numbers of
+    the footnote text keep their demand.
 ``list-ordinal/sentence-enumeration``
     A run of ``N)`` or ``(N)`` labels (never ``N.``), ``1..k`` with k >= 2,
     whose label 1 follows a lead-in colon or opens a line and whose every later
@@ -92,9 +97,10 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     is read from every token of its form and proven as a whole: a member in no
     list position (``household size is 2. 3) Bob``), a gap, a repeat, a lower
     case item, a lead-in that names a quantity or items that count or key the
-    labels (``1) Adult ... 2) Adults``, one masked template, a unit word after a
-    label) void it. A run that ``list-ordinal/consecutive-run`` proves is
-    recorded under that rule only.
+    labels (a count noun or unit word as the first word of an item, ``1) Child
+    ...``; number agreement, also with irregular plurals, ``1) Adult ... 2)
+    Adults``; one masked template) void it. A label that ``list-ordinal/consecutive-run`` discharges
+    already is recorded under that rule only.
 ``caption/chart-table-label``
     A paragraph whose whole text is ``Chart``, ``Table`` or ``Exhibit`` (or the
     upper case word) and a number with an optional capital suffix, when one of
@@ -983,7 +989,9 @@ def running_header_discharges(
 # or another key column (`24.00 1 298.00 9 2,007.00 2 546.00`). So the release
 # is all or nothing for the unit: the footnote paragraphs are exactly 1..k,
 # every bare integer between two amounts is one of 1..k, stands before the
-# first footnote with one space on each side, and every footnote is referenced.
+# first footnote with one space on each side, every footnote is referenced, and
+# the table has a row with no marker. A marker that reads as a count between a
+# rate and its total, or a footnote label that a count word follows, voids it.
 
 # A two-decimal amount, with an optional dollar sign and thousands commas.
 _FOOTNOTE_AMOUNT = re.compile(r"\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2}")
@@ -1011,16 +1019,53 @@ def _line_tokens(text: str) -> Iterable[list[_TableToken]]:
         ]
 
 
+def _amount_value(token: _TableToken) -> float:
+    return float(token.text.lstrip("$").replace(",", ""))
+
+
 def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
     """The cell markers and footnote labels of a fully proven flattened table."""
+
+    from axiom_encode.harness.source_completeness import (
+        _MORE_VALUE_AFTER,
+        _US_MANUAL_QUANTITY_WORD,
+    )
 
     definitions = list(_FOOTNOTE_PARAGRAPH.finditer(text))
     labels = [int(match["n"]) for match in definitions]
     if not labels or labels != list(range(1, len(labels) + 1)) or len(labels) > 9:
         return ()
+    # Refusal only: a label that a count or unit word follows (`1 Person
+    # households receive ...`) is a quantity, not a footnote label.
+    if any(
+        _MORE_VALUE_AFTER.match(text, match.end("n"))
+        or re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end("n") :])
+        for match in definitions
+    ):
+        return ()
     first_definition = definitions[0].start("n")
     markers: list[tuple[_TableToken, _TableToken, _TableToken]] = []
+    # A row of two amounts or more with no bare integer in it: the table has
+    # unmarked rows, so a bare integer is an extra cell, not a column.
+    unmarked_row = False
     for tokens in _line_tokens(text):
+        row: list[_TableToken] = []
+        for token in [*tokens, None]:
+            if (
+                token is not None
+                and token.span[0] < first_definition
+                and (
+                    _FOOTNOTE_AMOUNT.fullmatch(token.text)
+                    or re.fullmatch(r"[0-9]+", token.text)
+                )
+            ):
+                row.append(token)
+                continue
+            if len(row) >= 2 and all(
+                _FOOTNOTE_AMOUNT.fullmatch(item.text) for item in row
+            ):
+                unmarked_row = True
+            row = []
         for left, middle, right in zip(tokens, tokens[1:], tokens[2:]):
             if not (
                 re.fullmatch(r"[0-9]+", middle.text)
@@ -1040,6 +1085,14 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
                 return ()
             markers.append((left, middle, right))
     if {int(middle.text) for _, middle, _ in markers} != set(labels):
+        return ()
+    if not unmarked_row:
+        return ()
+    # Refusal only: `45.00 2 90.00` reads as a rate, a count and their product.
+    if any(
+        abs(_amount_value(left) * int(middle.text) - _amount_value(right)) < 0.005
+        for left, middle, right in markers
+    ):
         return ()
     found = [
         StructuralLabelDischarge(
@@ -1134,18 +1187,22 @@ def _enumeration_tokens(
                 word.group(1) if word else "",
                 bool(
                     re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :])
-                    # A count noun that stands alone: `1) Adults: $200`.
-                    or re.match(
-                        r"(?:"
-                        + _MORE_VALUE_AFTER.pattern
-                        + r")[ \t]*(?:[.,;:$0-9]|\Z)",
-                        text[match.end() :],
-                    )
+                    # A count noun as the first word: `1) Child gets $10`.
+                    or _MORE_VALUE_AFTER.match(text, match.end())
                 ),
                 re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
             )
         )
     return tokens
+
+
+#: Irregular plurals, for the number agreement test (refusal only).
+_IRREGULAR_PLURALS: Mapping[str, str] = {
+    "children": "child",
+    "people": "person",
+    "women": "woman",
+    "men": "man",
+}
 
 
 def _enumeration_counts_its_items(run: Sequence[_EnumerationToken]) -> bool:
@@ -1161,7 +1218,10 @@ def _enumeration_counts_its_items(run: Sequence[_EnumerationToken]) -> bool:
     if len(run) >= 2 and len({token.template for token in run}) == 1:
         return True
     words = [token.word.lower() for token in run]
-    stems = {word[:-1] if word.endswith("s") else word for word in words}
+    stems = {
+        _IRREGULAR_PLURALS.get(word, word[:-1] if word.endswith("s") else word)
+        for word in words
+    }
     return all(words) and len(stems) == 1 and len(set(words)) > 1
 
 
@@ -1204,15 +1264,16 @@ def sentence_enumeration_discharges(
                 and all(token.position == "sentence" for token in run[1:])
                 and all(token.capital for token in run)
                 and not _enumeration_counts_its_items(run)
-                # A run that a line grammar proves already is not read again.
-                and not {token.digits for token in run}
-                <= {item.span for item in list_ordinal_discharges(text)}
             ):
+                # A label that a line grammar discharges already keeps that
+                # rule's record.
+                covered = {item.span for item in list_ordinal_discharges(text)}
                 found.extend(
                     StructuralLabelDischarge(
                         RULE_SENTENCE_ENUMERATION, token.digits, token.label
                     )
                     for token in run
+                    if token.digits not in covered
                 )
             index = end
     return tuple(found)
@@ -1286,7 +1347,7 @@ def _form_split_token_pattern() -> re.Pattern[str]:
 
     return re.compile(
         r"(?<![A-Za-z])Forms?[ \t]+(?:\([A-Z]{2,5}\)[ \t]+)?"
-        r"(?<![A-Za-z])[A-Z]{1,3}- (?P<number>[0-9]{1,6})"
+        r"[A-Z]{1,3}- (?P<number>[0-9]{1,6})"
         r"(?![0-9]|[.,][0-9]|[ \t]*%"
         rf"|[ \t]+(?:{_RECALL_UNIT_WORD}|{_US_MANUAL_QUANTITY_WORD})(?![A-Za-z]))"
     )
@@ -1358,6 +1419,9 @@ def structural_label_discharges(
 
     if not _is_us(corpus_citation_path):
         return ()
+    section_labels = section_label_discharges(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     found = [
         *list_ordinal_discharges(source_text),
         *inline_list_ordinal_discharges(
@@ -1369,16 +1433,9 @@ def structural_label_discharges(
         *history_block_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
-        *section_label_discharges(
-            source_text, corpus_citation_path=corpus_citation_path
-        ),
+        *section_labels,
         *footnote_marker_discharges(source_text),
-        *sentence_enumeration_discharges(
-            source_text,
-            section_labels=section_label_discharges(
-                source_text, corpus_citation_path=corpus_citation_path
-            ),
-        ),
+        *sentence_enumeration_discharges(source_text, section_labels=section_labels),
         *caption_label_discharges(source_text),
         *form_split_token_discharges(source_text),
         *running_header_discharges(

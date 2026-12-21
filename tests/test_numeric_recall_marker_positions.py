@@ -195,7 +195,8 @@ def test_an_interleaved_key_column_voids_every_marker(readings):
     # A household-size column between amounts: 9 is no footnote, so neither
     # 1 nor 2 is proven a marker.
     source = (
-        "Size Need Size Limit 24.00 1 298.00 9 2,007.00 2 546.00"
+        "Size Need Size Limit 24.00 1 298.00 9 2,007.00 2 546.00 "
+        "Total 310.00 2,849.00"
         "\n\n1 Not the base; the amount is the base less the offset."
         "\n\n2 Not the base; the amount is a cap."
     )
@@ -237,6 +238,43 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
     assert labels.footnote_marker_discharges(source) == ()
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        # A rate, a count of units and their product: a column, not a marker.
+        "Service Rate Units Total A 45.00 1 45.00 B 30.00 2 60.00"
+        "\n\n1 One visit.\n\n2 Two visits.",
+        "Code Amount Months Total A 540.10 1 540.10 B 45.00 2 90.00"
+        "\n\n1 Paid once a year.\n\n2 Paid twice a year.",
+        # The same with an unmarked row: the product alone refuses.
+        "Service Rate Units Total A 45.00 1 45.00 B 30.00 2 60.00 C 12.00 13.00"
+        "\n\n1 One visit.\n\n2 Two visits.",
+        # Every row has its integer: no unmarked row proves an extra cell.
+        "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00"
+        "\n\n1 One visit.\n\n2 Two visits.",
+    ],
+    ids=["rate-units-total", "amount-months-total", "product", "every-row-marked"],
+)
+def test_a_count_column_is_no_marker(readings, source):
+    _assert_kept(readings, source, MANUAL, {1.0, 2.0})
+    assert labels.footnote_marker_discharges(source) == ()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "A 540.10 1 0.00 540.10 B 45.00 2 120.30 165.30"
+        "\n\n1 Person households receive $291.\n\n2 Persons receive $535.",
+        # With an unmarked row: the count word alone refuses.
+        TABLE + "\n\n1 Person households receive $291.\n\n2 Persons receive $535.",
+    ],
+    ids=["household-sizes", "household-sizes-unmarked-row"],
+)
+def test_a_label_that_counts_is_no_footnote(readings, source):
+    _assert_kept(readings, source, MANUAL, {1.0, 2.0})
+    assert labels.footnote_marker_discharges(source) == ()
+
+
 def test_no_footnote_marker_outside_the_us():
     assert _rules(TABLE + FOOTNOTES, NON_US) == []
 
@@ -256,7 +294,7 @@ def test_no_footnote_marker_outside_the_us():
         ),
         (
             DE,
-            "1) Households report changes under DSSM 9085. 2) Process the change "
+            "1) Report the changes under DSSM 9085. 2) Process the change "
             "within 10 days. 3) Adjust the cases under DSSM 9086.",
             {1.0},
         ),
@@ -284,8 +322,7 @@ def test_the_parenthesized_form_is_a_sentence_enumeration():
 
 def test_a_full_stop_after_a_section_label_ends_a_sentence():
     source = (
-        "1) Households report changes under DSSM 9085. 2) Process the change "
-        "within 10 days."
+        "1) Report the changes under DSSM 9085. 2) Process the change within 10 days."
     )
     sections = labels.section_label_discharges(source, corpus_citation_path=DE)
     assert [
@@ -327,6 +364,24 @@ def test_a_full_stop_after_a_section_label_ends_a_sentence():
 )
 def test_enumeration_look_alikes_keep_their_demand(readings, source, kept):
     _assert_kept(readings, source, REG, kept)
+    assert labels.RULE_SENTENCE_ENUMERATION not in _rules(source, REG)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "The grant pays: 1) Child gets $10 a month. 2) Children get $20 a month. "
+        "3) Children get $30 a month.",
+        # A count noun as the first word of an item.
+        "Apply these rules: 1) Households report the change. 2) The office keeps "
+        "the record.",
+        # Number agreement with an irregular plural.
+        "Use these labels: 1) Woman. 2) Women.",
+    ],
+    ids=["child-children", "count-noun-first", "irregular-agreement"],
+)
+def test_items_that_count_void_the_enumeration(readings, source):
+    _assert_kept(readings, source, REG, {1.0, 2.0})
     assert labels.RULE_SENTENCE_ENUMERATION not in _rules(source, REG)
 
 
