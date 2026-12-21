@@ -83,7 +83,7 @@ UNIT_SUBJECT_TEXTS = [
     "standard allowance.",
     # An of-complement names the possessor, as a possessive does.
     "The gross income of the household must not exceed the income standard.",
-    # A fronted prepositional phrase frames the clause.
+    # A prepositional phrase outside a relative clause on a person noun.
     "For households larger than eight persons, the income standard rises by a "
     "fixed increment.",
     "Upon reapplication the household must pass the resource test.",
@@ -203,6 +203,61 @@ UNIT_SUBJECT_TEXTS = [
     "is described below and applies to all types of income.",
     "A financially responsible person who buys meals with a Supplemental "
     "Nutrition Assistance Program household but gets no benefit.",
+    # A later pronoun, bare "unit" or test word anywhere in the excerpt can
+    # refer back to the unit or state its test.
+    "A deduction from the income of a participant who is in the budgetary unit "
+    "is described below. Its gross income must not exceed the standard.",
+    "A deduction from the income of a participant who is in the budgetary unit "
+    "is described below; its gross income must not exceed the standard.",
+    "A deduction from the income of a participant who is in the budgetary unit "
+    "is described below: the gross income must not exceed the standard.",
+    "A deduction from the income of a participant who is in the budgetary unit "
+    "is described below. The unit's gross income must not exceed the standard.",
+    "A financially responsible person who buys meals with a Supplemental "
+    "Nutrition Assistance Program household but is disqualified from "
+    "participation.",
+    "A person who is in the household is counted toward the member's income "
+    "under the requirement.",
+    # A Title Case run with a test word in any position is read.
+    "Gross income is compared to the limit in Household Size Income Chart A.",
+    "Gross income is compared under Household Income Eligibility Guidelines.",
+    "Compare countable income to Household Income Limit Table A for eligibility.",
+    "Benefits are issued per Household Benefit Issuance Schedule rules.",
+    # The main-clause subject of a concessive clause is a person noun only when
+    # an auxiliary or a relative pronoun directly follows it.
+    "Even though the household is categorically eligible, child support "
+    "payments count as income.",
+    "Even though the household is categorically eligible, member contributions "
+    "count as income.",
+    "Although these households are eligible, individual development account "
+    "deposits are excluded from income.",
+    # Each of these is kept by one guard alone (see the guard mutants).
+    "A person who is in the household is listed, and the member's income is "
+    "counted for it.",
+    "A person who is in a household with a disabled member is counted toward "
+    "the participant's income.",
+    "The Office of Family Assistance Programs counts income toward eligibility.",
+    "A member who lives in a household that receives SNAP is counted toward "
+    "the member's income.",
+    "A person who is a participant in the household is counted toward the "
+    "member's income.",
+    "A person who is listed with the household card is counted toward the "
+    "member's income.",
+    "A person who works for the household is counted toward the member's income.",
+    "A person who is in the "
+    + "home of the " * 9
+    + "household is counted toward the member's income.",
+    "A person who is required to join households is counted toward the "
+    "member's income.",
+    "Income for Households With Elderly Members counts toward eligibility.",
+    "Income is counted for Households With Elderly Members toward eligibility.",
+    "Countable income is reported to the Family Health Plan office for eligibility.",
+    "All individuals who are not benefit recipients are verified as though the "
+    "households were eligible.",
+    "Though these households must be eligible, all individuals who are not "
+    "benefit recipients must have their identity verified.",
+    "Even though their households are considered eligible, all individuals who "
+    "are not benefit recipients must have identity verified.",
     # "as though" is no concessive clause.
     "The income is counted as though the household were eligible for the benefit.",
     # A concessive clause with a modal states a test of its own.
@@ -243,8 +298,9 @@ UNIT_NOT_SUBJECT_TEXTS = [
     "unit is described below and applies to all types of the participant's "
     "income.",
     "A financially responsible person who buys meals with a Supplemental "
-    "Nutrition Assistance Program household but is disqualified from "
-    "participation.",
+    "Nutrition Assistance Program household but is not counted toward the "
+    "member's income.",
+    "A person who is in the household is counted toward the member's income.",
     # A person possessor owns the unit quantity.
     "A deduction from the income of a participant who is counted under the "
     "member's household resource limit is described below.",
