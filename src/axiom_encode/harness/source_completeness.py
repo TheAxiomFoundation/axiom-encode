@@ -3897,8 +3897,8 @@ _NZ_RECALL_OPERAND_FOLLOWER = re.compile(
     r"[–—](?![ \t]*(?-i:[A-Z]{2})[ \t]+[1-9])(?=[ \t]*\d))",
     flags=re.UNICODE,
 )
-_NZ_RECALL_EM_DASH_OPERAND = re.compile(
-    r"\s*(?:(?-i:[A-Z]{2})\s+\d|(?:[A-Za-z]{1,3}\s*)?[$£€¥¢]\s*\d|\d)",
+_NZ_RECALL_EM_DASH_LIST_INTRO = re.compile(
+    r"[ \t]*+\u2014[ \t]*+(?:\r?\n|\Z)",
     flags=re.UNICODE,
 )
 _NZ_RECALL_DETERMINER_WORDS = frozenset(
@@ -4023,14 +4023,16 @@ _NZ_RECALL_COUNT_VALUE = (
     rf"{_NZ_RECALL_NUMBER_WORDS}\b|(?i:more|less|fewer)\b"
 )
 # Detect broken/coordinated operative counts after singular citations without
-# rejecting genuine introductory clauses like "Under section MC 3, $50 is payable."
+# rejecting genuine introductory clauses ("Under section MC 3, $50 is payable.")
+# or compound sentences ("... in section ME 3, and 25% of the excess is abated.").
 _NZ_RECALL_ITA_BROKEN_CONTINUATION = re.compile(
     r"(?:"
     # Serial comma list of counts: ", 4 or 5", ", 4, 5", ", 4 and 5"
     r"\s*+,\s*+\d+(?:\s*+,\s*+\d+)*+(?:\s*+,\s*+)?\s++(?i:and|or|to|through)\s++\d|"
-    # Explicit coordinator (optionally after comma and/or before short interjection):
-    r"(?:\s*+,\s*+|\s++)(?i:and|or|to|through)"
-    r"(?:[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|\s++)"
+    # Explicit coordinator with post-coordinator interjection after comma (", or, if requested, 4")
+    # or without comma ("or, if requested, 4", "or at least 4", "or four"):
+    r"(?:\s*+,\s*+(?i:and|or)[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|"
+    r"\s++(?i:and|or|to|through)(?:[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|\s++))"
     rf"{_NZ_RECALL_COUNT_MODIFIER}(?:{_NZ_RECALL_COUNT_VALUE})|"
     # Dash/range before digit or currency:
     r"\s*+[-–—]\s*+(?:(?-i:[A-Z]{2})\s++)?(?:(?:[A-Za-z]{1,3}\s*+)?[$£€¥¢]\s*+)?\d"
@@ -23028,7 +23030,8 @@ def _preceding_word_before(text: str, pos: int) -> tuple[str, int]:
     """Return ``(word_lower, word_start)`` skipping arbitrary preceding whitespace.
 
     Keep hyphenated compounds (e.g. ``opt-in``, ``sign-in``) intact so their
-    trailing segment is never misread as a standalone preposition.
+    trailing segment is never misread as a standalone preposition, while
+    stopping at figure/en/em-dashes so unspaced prose dashes never merge words.
     """
 
     end = pos
@@ -23037,7 +23040,7 @@ def _preceding_word_before(text: str, pos: int) -> tuple[str, int]:
     start = end
     while start > 0 and (
         text[start - 1].isalnum()
-        or text[start - 1] in "_-‐‑‒–—"
+        or text[start - 1] in "_-\u2010\u2011"
         or unicodedata.category(text[start - 1]).startswith("M")
     ):
         start -= 1
@@ -23045,13 +23048,9 @@ def _preceding_word_before(text: str, pos: int) -> tuple[str, int]:
 
 
 def _is_em_dash_list_intro(source_text: str, pos: int) -> bool:
-    """Whether ``source_text[pos:]`` opens with an NZ list-introducer em-dash."""
+    """Whether ``source_text[pos:]`` opens with an end-of-line NZ list em-dash."""
 
-    return (
-        pos < len(source_text)
-        and source_text[pos] == "\u2014"
-        and _NZ_RECALL_EM_DASH_OPERAND.match(source_text, pos + 1) is None
-    )
+    return _NZ_RECALL_EM_DASH_LIST_INTRO.match(source_text, pos) is not None
 
 
 def _followed_by_word_or_combining(text: str, pos: int) -> bool:
@@ -23083,22 +23082,21 @@ def _nz_recall_parent_tail(
     start: int,
     kinds: set[str],
     heading_positions: set[int] | None = None,
-    rejected_headings: list[tuple[int, int]] | None = None,
-) -> tuple[int, int, int]:
-    """Return ``(end, links_if_closed_and_compatible, last_link_end)``."""
+) -> tuple[int, int, list[tuple[int, int]]]:
+    """Return ``(end, links_if_closed_and_compatible, non_heading_link_spans)``."""
 
     end = start
-    last_link_end = start
     links = 0
     compatible = True
     link_headings: list[tuple[int, int]] = []
+    link_spans: list[tuple[int, int]] = []
     while link := _NZ_RECALL_PARENT_LINK.match(text, end):
         parent = link["parent"].lower().replace("-", "")
         compatible &= all(parent in _NZ_RECALL_PARENTS.get(kind, ()) for kind in kinds)
         links += 1
         closes = _NZ_SUBDIVISION_STATUTORY_PARENT.match(text, end) is not None
+        link_spans.append(link.span())
         end = link.end()
-        last_link_end = end
         if not closes:
             heading = _NZ_RECALL_LOCATOR_HEADING.match(text, end)
             if heading is not None:
@@ -23114,14 +23112,10 @@ def _nz_recall_parent_tail(
                 if heading_positions is not None:
                     for h_start, h_end in link_headings:
                         heading_positions.update(range(h_start, h_end))
-                return end, links, last_link_end
-            if rejected_headings is not None:
-                rejected_headings.extend(link_headings)
-            return last_link_end, 0, last_link_end
+                return end, links, link_spans
+            return end, 0, link_spans
         kinds = {parent}
-    if rejected_headings is not None:
-        rejected_headings.extend(link_headings)
-    return last_link_end, 0, last_link_end
+    return end, 0, link_spans
 
 
 def _nz_recall_plural_list(
@@ -23129,8 +23123,7 @@ def _nz_recall_plural_list(
     lead: re.Match[str],
     kind: str,
     heading_positions: set[int] | None = None,
-    rejected_headings: list[tuple[int, int]] | None = None,
-) -> tuple[int, tuple[tuple[int, int], ...]]:
+) -> tuple[int, tuple[tuple[int, int], ...], list[tuple[int, int]]]:
     """Resolve one shared parent for all members before releasing any digits."""
 
     end = lead.end()
@@ -23149,18 +23142,20 @@ def _nz_recall_plural_list(
             plain_members += member_kind == kind
         elif member["kind"] is None:
             valid = False
+    members_end = end
     tail_headings: set[int] = set()
-    local_rejected: list[tuple[int, int]] = []
-    tail_end, links, last_link_end = _nz_recall_parent_tail(
-        text, end, kinds, tail_headings, local_rejected
+    tail_end, links, link_spans = _nz_recall_parent_tail(
+        text, members_end, kinds, tail_headings
     )
     if valid and plain_members >= 2 and links:
         if heading_positions is not None:
             heading_positions.update(tail_headings)
-        return tail_end, tuple(spans)
-    if rejected_headings is not None:
-        rejected_headings.extend(local_rejected)
-    return last_link_end, ()
+        return tail_end, tuple(spans), link_spans
+    rejected_spans: list[tuple[int, int]] = []
+    if members_end > lead.end():
+        rejected_spans.append((lead.end(), members_end))
+    rejected_spans.extend(link_spans)
+    return tail_end, (), rejected_spans
 
 
 def _nz_recall_locator_spans(
@@ -23168,70 +23163,52 @@ def _nz_recall_locator_spans(
     heading_positions: set[int],
     incompatible_positions: set[int] | None = None,
 ) -> Iterable[tuple[int, tuple[int, int]]]:
-    end = 0
-    open_rejected_headings: list[tuple[int, int]] = []
+    consumed_positions: set[int] = set()
     for lead in _NZ_RECALL_LOCATOR_LEAD.finditer(text):
-        if (
-            lead.start() < end
-            and not any(
-                h_start <= lead.start() < h_end
-                for h_start, h_end in open_rejected_headings
-            )
-        ) or _preceded_by_word_or_combining(text, lead.start()):
+        if lead.start() in consumed_positions or _preceded_by_word_or_combining(
+            text, lead.start()
+        ):
             # Parent labels belong to the same reference, while headings of
             # rejected/unclosed outer chains stay open for inner references.
             continue
         kind = lead["kind"].lower().replace("-", "")
         if lead["plural"]:
-            local_rejected: list[tuple[int, int]] = []
-            tail_end, spans = _nz_recall_plural_list(
-                text, lead, kind, heading_positions, local_rejected
+            tail_end, spans, rejected_spans = _nz_recall_plural_list(
+                text, lead, kind, heading_positions
             )
             if spans:
-                end = max(end, tail_end)
+                consumed_positions.update(range(lead.start(), tail_end))
                 for span in spans:
                     yield lead.start(), span
-            elif tail_end > lead.end():
-                end = max(end, tail_end)
-                open_rejected_headings.extend(local_rejected)
-                if incompatible_positions is not None:
-                    incompatible_positions.update(
-                        pos
-                        for pos in range(lead.end(), tail_end)
-                        if not any(
-                            h_start <= pos < h_end for h_start, h_end in local_rejected
-                        )
-                    )
+            elif rejected_spans:
+                for span_start, span_end in rejected_spans:
+                    consumed_positions.update(range(span_start, span_end))
+                    if incompatible_positions is not None:
+                        incompatible_positions.update(range(span_start, span_end))
             continue
         heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
         suffix = _NZ_RECALL_PARAGRAPH_ID.match(text, lead.end())
         detail = heading or suffix
         tail_start = detail.end() if detail else lead.end()
         tail_headings: set[int] = set()
-        local_rejected = []
-        tail_end, links, _last_link_end = _nz_recall_parent_tail(
-            text, tail_start, {kind}, tail_headings, local_rejected
+        tail_end, links, link_spans = _nz_recall_parent_tail(
+            text, tail_start, {kind}, tail_headings
         )
         if links >= 2 or (detail and links):
-            end = max(end, tail_end)
+            consumed_positions.update(range(lead.start(), tail_end))
             if heading:
                 heading_positions.update(range(*heading.span()))
             heading_positions.update(tail_headings)
             yield lead.start(), lead.span("ordinal")
-        elif tail_end > tail_start:
-            # Advance past consumed parent links so incompatible chains neither
-            # restart at a parent nor rescan quadratically, while keeping any
-            # rejected/unclosed headings open for independent inner locators.
-            end = max(end, tail_end)
-            open_rejected_headings.extend(local_rejected)
-            if incompatible_positions is not None:
-                incompatible_positions.update(
-                    pos
-                    for pos in range(tail_start, tail_end)
-                    if not any(
-                        h_start <= pos < h_end for h_start, h_end in local_rejected
-                    )
-                )
+        elif link_spans:
+            # Consume only non-heading parent link spans so incompatible chains
+            # neither restart at a parent nor rescan quadratically, while
+            # headings inside rejected/unclosed chains stay open for independent
+            # inner locators (whose own parents are still consumed normally).
+            for span_start, span_end in link_spans:
+                consumed_positions.update(range(span_start, span_end))
+                if incompatible_positions is not None:
+                    incompatible_positions.update(range(span_start, span_end))
 
 
 def _nz_recall_part_of_schedule_spans(
@@ -23309,10 +23286,10 @@ def _nz_recall_ita_section_spans(
             or _preceded_by_word_or_combining(text, lead.start())
         ):
             continue
-        prev_word, prev_start = _preceding_word_before(text, lead.start())
+        prev_word, prev_start = _preceding_word_before(raw_text, lead.start())
         if prev_word in _NZ_RECALL_DETERMINER_WORDS:
             continue
-        prev_prev_word, _ = _preceding_word_before(text, prev_start)
+        prev_prev_word, _ = _preceding_word_before(raw_text, prev_start)
         # Reject prose idioms like "section by section IF 3 ..." or "section to section IF 3 ...".
         if prev_word in {"by", "to", "after", "per"} and prev_prev_word == "section":
             continue
@@ -23381,16 +23358,22 @@ def _nz_recall_ita_section_spans(
         ):
             continue
         heading = _NZ_RECALL_LOCATOR_HEADING.match(text, closer_pos)
-        valid_heading = (
+        candidate_heading = (
             heading is not None
             and not _NZ_RECALL_ITA_NON_HEADING_PAREN.match(text, closer_pos)
-            and (
-                not is_ambiguous
-                or (
-                    has_strong_intro
-                    and _NZ_RECALL_ITA_CAPITALIZED_HEADING.match(text, closer_pos)
-                    is not None
-                )
+        )
+        heading_has_of_act = (
+            candidate_heading
+            and heading is not None
+            and _closer_matches(_NZ_RECALL_ITA_OF_ACT_CLOSER, text, heading.end())
+        )
+        valid_heading = candidate_heading and (
+            not is_ambiguous
+            or heading_has_of_act
+            or (
+                has_strong_intro
+                and _NZ_RECALL_ITA_CAPITALIZED_HEADING.match(text, closer_pos)
+                is not None
             )
         )
         if valid_heading:
@@ -23429,10 +23412,11 @@ def _nz_recall_ita_section_spans(
 
 
 def _nz_recall_income_test_spans(
-    text: str, heading_positions: set[int]
+    text: str, heading_positions: set[int], *, source_text: str | None = None
 ) -> Iterable[tuple[int, int]]:
     """Yield digit spans in statutory NZ Social Security Act Income Test 1-5 labels."""
 
+    raw_text = text if source_text is None else source_text
     for match in _NZ_RECALL_INCOME_TEST.finditer(text):
         if (
             match.start() in heading_positions
@@ -23440,10 +23424,10 @@ def _nz_recall_income_test_spans(
             or _preceded_by_word_or_combining(text, match.start())
         ):
             continue
-        prev_word, prev_start = _preceding_word_before(text, match.start())
+        prev_word, prev_start = _preceding_word_before(raw_text, match.start())
         if prev_word in _NZ_RECALL_DETERMINER_WORDS:
             continue
-        prev_prev_word, _ = _preceding_word_before(text, prev_start)
+        prev_prev_word, _ = _preceding_word_before(raw_text, prev_start)
         two_words = f"{prev_prev_word} {prev_word}" if prev_prev_word else prev_word
         has_statutory_intro = two_words in {
             "subject to",
@@ -23532,7 +23516,7 @@ def _nz_numeric_recall_discharge_spans(
     # Shield numbers inside a heading only when a legal parent closes the reference.
     return locator_spans.union(
         ita_spans,
-        _nz_recall_income_test_spans(text, heading_positions),
+        _nz_recall_income_test_spans(text, heading_positions, source_text=source_text),
         (
             match.span("year")
             for match in _NZ_RECALL_PROGRAMME_YEAR.finditer(text)

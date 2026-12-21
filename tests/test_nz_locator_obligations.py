@@ -136,6 +136,22 @@ def test_nz_locator_mask_keeps_unbound_amounts(amount):
             {1},
         ),
         (
+            "The formula is given in section ME 3, and 25% of the excess is abated.",
+            {3},
+        ),
+        (
+            "The formula is given in section ME 3, and one of the thresholds applies.",
+            {3},
+        ),
+        (
+            "The rate is subject to Income Test 3, and 25% of the excess is abated.",
+            {3},
+        ),
+        (
+            "The rate—under Income Test 3, if applicable.",
+            {3},
+        ),
+        (
             "See sections MC 3–MC 6.",
             {3},
         ),
@@ -274,6 +290,8 @@ def test_nz_part_of_schedule_direct_discharge_spans():
         ("Group applicants by section IF 3 apply for the same job.", {3}),
         ("Complete the opt-in section IF 3, if requested, apply.", {3}),
         ("Complete the sign-in section IF 3 applies.", {3}),
+        ("Complete all fields—each section ID 3 must be non-zero.", {3}),
+        ("Check the form—this section MC 3 is required.", {3}),
         ("Under section IF 3 children qualify.", {3}),
         ("Under section IF 3\nchildren qualify.", {3}),
         ("Under section IF 3 (or more) children qualify.", {3}),
@@ -305,6 +323,12 @@ def test_nz_part_of_schedule_direct_discharge_spans():
             {3, 4},
         ),
         ("Each applicant must complete section MC 3 or four times a year.", {3}),
+        ("Each applicant must complete section MC 3—or more—times a year.", {3}),
+        (
+            "Each applicant must complete section MC 3—or, if requested, 4—times a year.",
+            {3, 4},
+        ),
+        ("Each applicant must complete section MC 3—four times a year.", {3}),
         ("Under section MC 3 in 5 applications must be audited.", {3, 5}),
         # ALL-CAPS heading or lowercase prefix does not match ITA section citations.
         ("SECTION OF 12 APPLIES HERE.", {12}),
@@ -466,7 +490,9 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
     for source_ita_heading in (
         "See section MC 3 (Rates under Income Test 2 for dependants).",
         "Under section MC 3 (Rates under Income Test 2 for dependants)—\n(a) the rate is $10.",
+        "Under section MC 3 (Rates under Income Test 2 for dependants) —\n(a) the rate is $10.",
         "See section ME 3 (Rates under Income Test 2 for dependants) for details.",
+        "Section ME 3 (Rates under Income Test 2 for dependants) of the Income Tax Act 2007 applies.",
     ):
         spans_ita = _nz_numeric_recall_discharge_spans(
             source_ita_heading, corpus_citation_path=NZ
@@ -527,6 +553,31 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
             == frozenset()
         )
 
+    # Inner multi-link and incompatible chains inside a rejected outer heading
+    # must still consume their own parents without restarting.
+    source_inner_chain_parent = (
+        "See subclause 10 of Schedule 1 "
+        "(see subclause 47 of clause 83 of Part 2 of Schedule 9, as applied) of the Act."
+    )
+    occs_inner_parent = complete_source_numeric_recall_occurrences(
+        source_inner_chain_parent,
+        corpus_citation_path=NZ,
+        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+    )
+    assert 47 not in {int(o.value) for o in occs_inner_parent}
+    assert 83 in {int(o.value) for o in occs_inner_parent}
+
+    source_inner_incompat = (
+        "See subclause 10 of Schedule 1 "
+        "(see clause 47 of subclause 83 of clause 61 of Part 2 of Schedule 9, as applied) of the Act."
+    )
+    occs_inner_incompat = complete_source_numeric_recall_occurrences(
+        source_inner_incompat,
+        corpus_citation_path=NZ,
+        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+    )
+    assert {47, 83, 61} <= {int(o.value) for o in occs_inner_incompat}
+
 
 def test_nz_incompatible_clause_chain_scales_linearly():
     from tests.scaling import assert_linear_growth, lowest_work
@@ -541,6 +592,14 @@ def test_nz_incompatible_clause_chain_scales_linearly():
     small = lowest_work(lambda: _run(100), check=_assert_empty)
     large = lowest_work(lambda: _run(800), check=_assert_empty)
     assert_linear_growth(small, large, input_ratio=8.0)
+
+    def _run_headed(n: int):
+        text = "clause 1" + " of clause 2 (see clause 3)" * n + " weeks"
+        return _nz_numeric_recall_discharge_spans(text, corpus_citation_path=NZ)
+
+    small_h = lowest_work(lambda: _run_headed(100), check=_assert_empty)
+    large_h = lowest_work(lambda: _run_headed(800), check=_assert_empty)
+    assert_linear_growth(small_h, large_h, input_ratio=8.0)
 
 
 def test_nz_unclosed_part_of_schedule_whitespace_scales_linearly():
