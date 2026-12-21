@@ -109,10 +109,11 @@ The trusted review step (recommended form, "R2"):
    closed candidate or one from a fork, a list that was not read) gets no
    status, and the review still counts. "The same bytes" means the same
    module and companion digests at any path and citation, so the same
-   content under another name is not reviewed again. Limit: the cap groups
-   reviews by path or by citation, so a change of the bytes, the path and
-   the citation together starts a new count (the review then reads the
-   source of another citation). The machine runs the publisher for every
+   content under another name is not reviewed again. The cap groups the
+   reviews of one module as connected by a shared path or citation, also
+   through a chain of renames that changes one of them at a time. Limit: a
+   new path and a new citation together, with new bytes, start a new count
+   (the review then reads the source of another citation). The machine runs the publisher for every
    review it makes; every record file that loads is counted, also when
    another one does not, and a run that stopped before the count (the
    ledger could not be read) is repeated with the same record files.

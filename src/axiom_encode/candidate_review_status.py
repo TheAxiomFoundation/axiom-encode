@@ -56,7 +56,11 @@ _LEDGER_ENTRY_FIELDS: Final = frozenset(
     }
 )
 _STATES: Final = ("success", "failure")
-_LEDGER_STATUSES: Final = frozenset({"passed", "failed", "error"})
+# Every status that a well-formed record can have: the ledger holds each
+# review that ``count_reviews`` enters, so it must read each of them back.
+_LEDGER_STATUSES: Final = frozenset(
+    candidate_review_record.STATUSES | {candidate_review_record.STATUS_ERROR}
+)
 
 
 class PublishRefused(ValueError):
@@ -199,15 +203,33 @@ def _same_bytes(entry: dict, other: dict) -> bool:
     )
 
 
-def _same_module(entry: dict, other: dict) -> bool:
-    """One module for the cap: the same path in any letter case, or the same
-    citation. A renamed file keeps its citation; a path that differs only by
-    letter case is one file on a checkout that ignores case."""
+def _module_group(entries: Sequence[dict], entry: dict) -> list[dict]:
+    """The entries of ``entry``'s module, in ledger order.
 
-    return (
-        entry["module_path"].lower() == other["module_path"].lower()
-        or entry["citation"] == other["citation"]
-    )
+    Connected, not pairwise: an entry belongs when it shares a path (in any
+    letter case) or a citation with ``entry`` or with another entry of the
+    group. A chain of renames that changes the path and the citation one at
+    a time therefore stays one module.
+    """
+
+    paths = {entry["module_path"].lower()}
+    citations = {entry["citation"]}
+    grew = True
+    while grew:
+        grew = False
+        for item in entries:
+            path, citation = item["module_path"].lower(), item["citation"]
+            if (path in paths or citation in citations) and not (
+                path in paths and citation in citations
+            ):
+                paths.add(path)
+                citations.add(citation)
+                grew = True
+    return [
+        item
+        for item in entries
+        if item["module_path"].lower() in paths or item["citation"] in citations
+    ]
 
 
 def _ledger_step(ledger: dict, record: dict) -> dict | None:
@@ -236,13 +258,13 @@ def _ledger_step(ledger: dict, record: dict) -> dict | None:
             "stored record is published again, not a second review"
         )
     versions: list[tuple[str, str, str]] = []
-    for item in ledger["entries"]:
+    for item in _module_group(ledger["entries"], entry):
         version = (
             item["module_path"],
             item["module_sha256"],
             item["companion_sha256"],
         )
-        if _same_module(item, entry) and version not in versions:
+        if version not in versions:
             versions.append(version)
     these_bytes = (
         entry["module_path"],

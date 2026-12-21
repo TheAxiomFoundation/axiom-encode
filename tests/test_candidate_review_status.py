@@ -619,7 +619,7 @@ def test_the_script_posts_one_status_on_the_exact_head(
     assert [item["module_path"] for item in ledger["entries"]] == [MODULE]
 
 
-def test_the_script_writes_the_ledger_before_it_posts(
+def test_the_ledger_holds_the_review_before_the_status_is_posted(
     enrolled: None, tmp_path: Path
 ) -> None:
     repo, head = checkout(tmp_path)
@@ -1263,3 +1263,31 @@ def test_two_units_of_the_same_bytes_get_one_review(enrolled: None) -> None:
     both = [second, record()]
     with pytest.raises(crs.PublishRefused, match="already reviewed"):
         plan(units=[committed(second), committed()], records=both, body_records=both)
+
+
+def test_a_chain_of_renames_stays_one_module(enrolled: None) -> None:
+    """Each step changes the bytes and one of path and citation."""
+
+    chain = [
+        ("us-ks/statute/a", "us-ks/statutes/a.yaml"),
+        ("us-ks/statute/a", "us-ks/statutes/b.yaml"),
+        ("us-ks/statute/b", "us-ks/statutes/b.yaml"),
+        ("us-ks/statute/b", "us-ks/statutes/c.yaml"),
+    ]
+    ledger = crs.empty_ledger()
+    for index, (citation, path) in enumerate(chain[:-1]):
+        stored = crs._ledger_entry(record(citation, path, output=records.FAIL))
+        stored["module_sha256"] = f"{index}" * 64
+        ledger["entries"].append(stored)
+    last = record(*chain[-1], output=records.FAIL)
+    last["reviewed"]["rulespec_sha256"] = "e" * 64
+    with pytest.raises(crs.PublishRefused, match="needs a person"):
+        crs._ledger_step(ledger, last)
+
+
+@pytest.mark.parametrize("status", sorted(crr.STATUSES | {crr.STATUS_ERROR}))
+def test_the_ledger_reads_back_every_status_a_record_can_have(status: str) -> None:
+    entry = crs._ledger_entry(record())
+    entry["status"] = status
+    ledger = {"schema": crs.LEDGER_SCHEMA, "entries": [entry]}
+    assert crs.load_ledger(json.dumps(ledger)) == ledger
