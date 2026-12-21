@@ -39400,6 +39400,10 @@ class ValidatorPipeline:
         if isinstance(discharges, tuple) and discharges:
             # Each number a structural label rule discharged, for audit.
             self._complete_source_unit_discharges = [dict(item) for item in discharges]
+        shadow = getattr(completeness, "numeric_recall_obligation_shadow", None)
+        if isinstance(shadow, dict):
+            # Report-only: the positive-obligation reading of numeric recall.
+            self._complete_source_unit_obligation_shadow = dict(shadow)
         return list(completeness.issues)
 
     def _complete_source_unit_analysis(
@@ -39873,6 +39877,7 @@ class ValidatorPipeline:
         ci_start = time.time()
         self._complete_source_unit_recall = None
         self._complete_source_unit_discharges = None
+        self._complete_source_unit_obligation_shadow = None
         # A shared list: the CI step may run on a copy of this pipeline.
         unjudged = []
         self._engine_unjudged = unjudged
@@ -39902,6 +39907,10 @@ class ValidatorPipeline:
         if self._complete_source_unit_discharges:
             results["ci"].details["numeric_recall_discharges"] = list(
                 self._complete_source_unit_discharges
+            )
+        if getattr(self, "_complete_source_unit_obligation_shadow", None):
+            results["ci"].details["numeric_recall_obligation_shadow"] = dict(
+                self._complete_source_unit_obligation_shadow
             )
         ci_advisory_records = advisory_issue_records(
             getattr(results["ci"], "advisory_issues", None) or ()
