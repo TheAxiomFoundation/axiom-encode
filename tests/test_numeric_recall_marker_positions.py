@@ -279,8 +279,7 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00 Total 75.00 120.00"
         "\n\n1 Office visit.\n\n2 Home visit.",
         # A row with no key word before it is no data row.
-        "45.00 1 50.00 B 30.00 2 70.00\n75.00 120.00"
-        "\n\n1 Office visit.\n\n2 Home visit.",
+        "75.00 120.00 A 45.00 1 50.00 B 30.00 2 70.00" + F2,
         # A row key with a digit, or with no letter, is no data row key.
         TABLE.replace("A All 812.50", "A A1 812.50") + FOOTNOTES,
         TABLE.replace("A All 812.50", "A | 812.50") + FOOTNOTES,
@@ -311,6 +310,14 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "Code Total Units Fee Rate A All 30.00 12.00 30.00 "
         "B All 90.00 2 10.00 45.00 C All 15.00 1 3.00 15.00" + F2,
         "Service Rate Units Total A 45.00 1 50.00 B 16.67 2 33.33 C 12.00 13.00" + F2,
+        # Lower case words between the rows.
+        "Code Base Cap X 100.00 200.00 apply to A 45.00 1 50.00 B 30.00 2 70.00" + F2,
+        # One marker in a count position voids the others.
+        TABLE.replace(
+            "C All 45.00 2 120.30 165.30",
+            "C All 45.00 2 120.30 165.30 D All 10.00 2 20.00 30.00",
+        )
+        + FOOTNOTES,
         # A row key in lower case.
         "Code Base Cap x 100.00 200.00 A 45.00 1 50.00 B 30.00 2 70.00" + F2,
         # A marker 1 between two equal amounts.
@@ -345,6 +352,8 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "any-amount-product",
         "any-amount-share",
         "rounded-product",
+        "lower-case-gap",
+        "count-marker-among-markers",
         "lower-case-key",
         "equal-around-one",
         "sum-row",
