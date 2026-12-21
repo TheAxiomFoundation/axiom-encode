@@ -214,13 +214,12 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   `<jurisdiction>/<legislation|policies|regulations|statutes>/[…/]name.yaml`
   with no segment that starts with a dot; the changed files are exactly each
   unit's module and companion, all new, with no two paths that differ only by
-  letter case; the citation has the form that the signing selector takes,
-  starts with the repository's country and is the citation of no other unit,
-  also by letter case (the file mode is not a fact of the
-  gate: the tree check of the signing admission refuses a link or an
-  executable file) (a candidate that also changes the
-  index file is refused, which is stricter than the owner-dispatch
-  admission); every module has an executable rule; a well-formed `passed`
+  letter case (the file mode is not a fact of the gate: the tree check of the
+  signing admission refuses a link or an executable file; a candidate that
+  also changes the index file is refused, which is stricter than the
+  owner-dispatch admission); the citation has the form that the signing
+  selector takes, starts with the repository's country and is the citation
+  of no other unit, also by letter case; every module has an executable rule; a well-formed `passed`
   record, judged and digested as one plain JSON copy, for the unit's citation, path and exact digests, checked by the
   record reader of #2362, from an encoder version between the floor and the
   signing version; exactly one trusted `success` status whose description is
@@ -305,7 +304,7 @@ request does them.
 
 1. **Now, independent of this plan.** The environment `apply-signing` holds a
    signing key, has no required reviewer and is named by no workflow
-   revision on `main`.
+   revision on `main`; a workflow on another branch can still name it.
    Delete the secret until step 6 (`docs/merge-guard-key-protection.md`,
    step A).
 2. Protect the signing boundary on encoder `main`: a ruleset that requires a

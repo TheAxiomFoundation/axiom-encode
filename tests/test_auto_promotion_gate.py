@@ -944,8 +944,7 @@ def test_two_units_of_one_citation_refuse(opened: None, citation: str) -> None:
             statuses=(status(description=description(*units)),),
         )
     )
-    assert decision.dispatch is False
-    assert "two units name the same citation" in decision.reasons
+    assert decision == gate.Decision(False, ("two units name the same citation",))
 
 
 def test_one_bad_unit_of_two_refuses_all(opened: None) -> None:
