@@ -282,6 +282,19 @@ def test_date_printed_in_the_unit_text_takes_the_unit_out_of_the_rule():
     assert issues(module("2025-10-01"), source=SOURCE + " Revised 03/2024.") == []
 
 
+@pytest.mark.parametrize("stamp", [" SFY26.", " Rev. 10-24.", " Effective 1/26."])
+def test_the_earlier_check_keeps_its_earlier_date_reader(stamp):
+    # The unit-text reader of the start-basis rule reads these forms; the
+    # earlier manual-only check of `validate` does not, so it checks the same
+    # existing modules as before.
+    from axiom_encode.harness import start_date_evidence as sde
+
+    assert sde.text_prints_any_date(SOURCE + stamp)
+    assert [
+        issue.found for issue in issues(module("2025-10-01"), source=SOURCE + stamp)
+    ] == ["2025-10-01"]
+
+
 # --------------------------------------------------------------------------
 # The narrow scope
 # --------------------------------------------------------------------------
