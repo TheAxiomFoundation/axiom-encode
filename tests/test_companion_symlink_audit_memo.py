@@ -13,6 +13,7 @@ symlink refusals before and between cases.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ import pytest
 from axiom_encode import cli
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.scan_memo import SCAN_CACHE_ENVIRONMENT_VARIABLE
+from tests.environment_assertions import hides_environment
 
 CASES = 3
 
@@ -80,6 +82,10 @@ rules:
     ]
     test_file = module.with_suffix(".test.yaml")
     test_file.write_text(json.dumps(cases))
+    # Age every directory, so that a symlink added later always moves its
+    # directory's mtime, also with a coarse filesystem clock.
+    for directory in (root, *(path for path in root.rglob("*") if path.is_dir())):
+        os.utime(directory, (0, 0))
     artifact = tmp_path / "compiled.json"
     artifact.write_text(
         json.dumps(
@@ -106,6 +112,7 @@ class _Engine:
         self.requests: list[dict] = []
         self.after_case = after_case
 
+    @hides_environment
     def __call__(self, command, *, input, **kwargs):
         assert command[1] == "run-compiled"
         self.requests.append(json.loads(input))
