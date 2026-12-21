@@ -360,15 +360,16 @@ The heading states a start only in the effective-label shape
 (`heading_effective_date`): a commencement label (`Effective`, `Effective:`,
 `Effective Date:`, `Effective on`) stands right before the heading's sole
 date, the date ends the heading (only closing punctuation follows), and the
-year has four digits. A limit (`prior to`, `before`, `after`, `ended as of`,
-`or later`), a date in the middle of the heading, a date without the label, a
-revision or transmittal stamp, or a negation before the label (`Rev.`,
-`Updated`, `TN`, `Not`, `No longer`) states no start. In the bound release
-of 2026-10-29, 416 of the 530 witnessed single-date headings of date-silent
-manual units have this shape. The encoder shows a witnessed heading as
-`heading` in `provision-metadata.txt` (when the unit has manifest metadata),
-and the prompt's start rule names the heading and its date only when the
-heading has this shape.
+year has four digits, from 1900 to 2099. No other date or year may stand in
+the heading. A short list only narrows the shape: a limit (`prior to`,
+`before`, `after`, `until`), an end (`repealed`, `superseded`, `expired`), a
+negation (`not`, `no longer`) or a revision, amendment or transmittal stamp
+(`Rev.`, `Updated`, `Changes`, `Transmittal`, `TN`) anywhere before the label
+states no start. A date in the middle of the heading or a date without the
+label lacks the shape. The encoder shows a witnessed heading as `heading` in
+`provision-metadata.txt` (when the unit has manifest metadata), and the
+prompt's start rule names the heading and its date only when the heading has
+this shape.
 
 The check uses the floor as a proposed calendar convention. Its calculation
 establishes no legal commencement, first corpus custody or text continuity,

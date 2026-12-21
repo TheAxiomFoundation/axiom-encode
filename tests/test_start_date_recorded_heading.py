@@ -256,6 +256,34 @@ NOT_A_START_SHAPES = [
     # The same date twice is not the heading's sole date.
     ("October 1, 2025 Rates, Effective October 1, 2025", date(2025, 10, 1)),
     ("Effective 10/01/2025 - procedure for new cases", date(2025, 10, 1)),
+    # A limit, an end, a negation or a stamp anywhere before the label.
+    ("Procedures Prior to Effective Date October 1, 2025", date(2025, 10, 1)),
+    ("Policy before Effective Date: October 1, 2025", date(2025, 10, 1)),
+    ("Cases opened after effective date October 1, 2025", date(2025, 10, 1)),
+    ("Rules in force until the effective date October 1, 2025", date(2025, 10, 1)),
+    ("Repealed effective October 1, 2025", date(2025, 10, 1)),
+    ("Superseded Rates (effective October 1, 2025)", date(2025, 10, 1)),
+    ("Terminated Effective October 1, 2025", date(2025, 10, 1)),
+    ("Discontinued effective October 1, 2025", date(2025, 10, 1)),
+    ("Benefit Expiring Effective October 1, 2025", date(2025, 10, 1)),
+    ("Ceased to be effective October 1, 2025", date(2025, 10, 1)),
+    ("Transmittal 25-03 Effective October 1, 2025", date(2025, 10, 1)),
+    ("TN 12 effective October 1, 2025", date(2025, 10, 1)),
+    ("Revised - effective October 1, 2025", date(2025, 10, 1)),
+    ("Updated \u2013 Effective October 1, 2025", date(2025, 10, 1)),
+    ("Amendments effective October 1, 2025", date(2025, 10, 1)),
+    ("Changes Effective October 1, 2025", date(2025, 10, 1)),
+    ("Cost Effective October 2025", date(2025, 10, 1)),
+    # Another date or year anywhere in the heading.
+    ("FY 2024 Rates Effective October 1, 2025", date(2025, 10, 1)),
+    ("Table of 10/2024 Effective October 1, 2025", date(2025, 10, 1)),
+    ("SFY 2024-25 Rates Effective October 1, 2025", date(2025, 10, 1)),
+    ("Pre-2025 rules effective October 1, 2015", date(2015, 10, 1)),
+    ("FY26 Rates Effective October 1, 2025", date(2025, 10, 1)),
+    # A label inside a word, a run-on label, a year out of range.
+    ("Ineffective October 1, 2025", date(2025, 10, 1)),
+    ("Effectiveon October 1, 2025", date(2025, 10, 1)),
+    ("Effective January 1, 1800", date(1800, 1, 1)),
 ]
 
 

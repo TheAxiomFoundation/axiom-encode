@@ -351,35 +351,46 @@ _MONTH_NUMBERS = {
     **{calendar.month_abbr[n].casefold(): n for n in range(1, 13)},
     "sept": 9,
 }
-# The date at the very end of a heading, with a four-digit year; only closing
-# punctuation may follow it.
+# The date at the very end of a heading, with a four-digit year from 1900 to
+# 2099; only closing punctuation may follow it.
 _HEADING_TAIL_DATE = re.compile(
     r"(?P<date>"
     r"(?P<mdy_month>[A-Za-z]{3,9})\.?\s+(?P<mdy_day>\d{1,2})(?:st|nd|rd|th)?,?\s+"
-    r"(?P<mdy_year>\d{4})"
+    r"(?P<mdy_year>(?:19|20)\d{2})"
     r"|(?P<dmy_day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<dmy_month>[A-Za-z]{3,9})\.?,?\s+"
-    r"(?P<dmy_year>\d{4})"
-    r"|(?P<my_month>[A-Za-z]{3,9})\.?,?\s+(?P<my_year>\d{4})"
-    r"|(?P<num_month>\d{1,2})/(?P<num_day>\d{1,2})/(?P<num_year>\d{4})"
-    r"|(?P<nmy_month>\d{1,2})/(?P<nmy_year>\d{4})"
-    r"|(?P<iso_year>\d{4})-(?P<iso_month>\d{1,2})-(?P<iso_day>\d{1,2})"
+    r"(?P<dmy_year>(?:19|20)\d{2})"
+    r"|(?P<my_month>[A-Za-z]{3,9})\.?,?\s+(?P<my_year>(?:19|20)\d{2})"
+    r"|(?P<num_month>\d{1,2})/(?P<num_day>\d{1,2})/(?P<num_year>(?:19|20)\d{2})"
+    r"|(?P<nmy_month>\d{1,2})/(?P<nmy_year>(?:19|20)\d{2})"
+    r"|(?P<iso_year>(?:19|20)\d{2})-(?P<iso_month>\d{1,2})-(?P<iso_day>\d{1,2})"
     r")[\s.)\]]*$"
 )
 # The positive shape: the commencement label stands right before the date:
 # "Effective", "Effective:", "Effective Date:", "Effective on".
 _EFFECTIVE_LABEL = re.compile(
-    r"(?:^|(?<=[\s,;:(\[]))effective(?:\s+date)?\s*:?\s*(?:on\s+)?$",
+    r"(?:^|(?<=[\s,;:(\[]))effective(?:\s+date)?(?:\s*:)?(?:\s+on)?\s*$",
     re.IGNORECASE,
 )
-# Narrowing only: a revision or transmittal stamp before the label ("Rev.
-# effective ...") dates a revision of the text, and a negation or an end
-# ("Not effective ...", "No longer effective ...") states no start.
+# Narrowing only, searched anywhere before the label: a revision, amendment
+# or transmittal stamp dates a revision of the text ("Rev. 3 effective",
+# "Transmittal 25-03 Effective"); a limit, an end or a negation states no
+# start ("Procedures Prior to Effective Date", "Repealed effective", "Not
+# effective"); an adjective use is no label ("Cost Effective").
 _NOT_A_START_BEFORE_LABEL = re.compile(
-    r"\b(?:rev|revised|revision|amended|updated|transmittal|tn|rtn|rts|"
-    r"not|no\s+longer|never|ceased|ceases|expired|expires|ended|ends|until)"
-    r"\.?\s*$",
+    r"\b(?:"
+    r"prior|before|after|until|till|through|thru|"
+    r"repeal\w*|rescind\w*|rescission\w*|supersed\w*|terminat\w*|"
+    r"discontinu\w*|obsolete|sunset\w*|end|ends|ended|ending|expir\w*|"
+    r"ceas\w*|inactive|former\w*|previous\w*|old|not|no|never|"
+    r"rev|revis\w*|amend\w*|updat\w*|chang\w*|correct\w*|errat\w*|"
+    r"transmittal\w*|tn|mt|rtn|rts|release\w*|letter\w*|cost"
+    r")\b",
     re.IGNORECASE,
 )
+# A year-like token left after the date is blanked: another date, a fiscal
+# year or a range ("SFY 2024-25", "Pre-2025") the any-date detector reads
+# only in some spellings.
+_STRAY_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 
 
 def _tail_date(match: re.Match[str]) -> date | None:
@@ -423,9 +434,9 @@ def heading_effective_date(heading: str | None) -> date | None:
     Effective January 1, 2025``, ``Policy Effective Date: July 1, 2023``.
     Anything else states no start: a limit (``prior to``, ``before``,
     ``ended as of``), a date in the middle of the heading, a heading without
-    the label, a revision or transmittal stamp or a negation before the
-    label, a two-digit year, or a heading that prints any other date
-    (:func:`heading_prints_only_date`).
+    the label, a revision, amendment or transmittal stamp, a limit, an end
+    or a negation anywhere before the label, a two-digit year, or a heading
+    that prints any other date or year (:func:`heading_prints_only_date`).
     """
 
     if not isinstance(heading, str):
@@ -440,12 +451,12 @@ def heading_effective_date(heading: str | None) -> date | None:
     label = _EFFECTIVE_LABEL.search(text[: match.start("date")])
     if label is None:
         return None
-    if _NOT_A_START_BEFORE_LABEL.search(text[: label.start()].rstrip(" ,;:([")):
-        return None
-    spans = _printed_date_spans(text, value, two_digit_year=False)
-    if len(spans) != 1 or spans[0] != match.span("date"):
+    if _NOT_A_START_BEFORE_LABEL.search(text[: label.start()]):
         return None
     if not heading_prints_only_date(text, value):
+        return None
+    start, end = match.span("date")
+    if _STRAY_YEAR.search(text[:start] + " " + text[end:]):
         return None
     return value
 
