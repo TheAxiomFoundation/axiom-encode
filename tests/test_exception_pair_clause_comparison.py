@@ -642,6 +642,33 @@ def test_negative_effect_anywhere_in_the_clause_is_refused(clause):
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
 
 
+LEAF = "When outlays are at least $40.01."
+
+
+def _parent_checks(parent):
+    source = f"Outlay deduction.\n\n(a) {parent}\n\n(1) {LEAF}\n\n(2) {NET_NOTICE}\n"
+    module = _net_module().replace(NET_CLAUSE, LEAF)
+    return _checks(module, NET_CASES, citation=NET_CITATION, source=source)
+
+
+def test_lettered_leaf_under_a_positive_parent_binds():
+    assert PAIR not in _parent_checks("The flat deduction is allowed in this case:")
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        "The flat deduction is not allowed in this case:",
+        "The flat deduction is allowed in this case, unless the household is a "
+        "student household:",
+    ],
+)
+def test_lettered_leaf_under_a_negative_parent_is_refused(parent):
+    """The parent states the effect: a rule that pays in the leaf is wrong."""
+
+    assert PAIR in _parent_checks(parent)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)

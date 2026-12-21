@@ -47900,6 +47900,7 @@ def _exception_witnesses_for_branch(
                 formula_environment=formula_environment or {},
                 corpus_citation_path=corpus_citation_path,
                 extract_numeric_occurrences=extract_numeric_occurrences,
+                lead_in_text=_clause_lead_in_text(source_text, branch),
             )
         }
     )
@@ -48234,6 +48235,34 @@ def _comparison_keeps_a_stated_bound(
     )
 
 
+_LIST_ITEM_PARAGRAPH = re.compile(
+    r"^\s*(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[0-9A-Za-z]{1,3}[.)]|[\u25cf\u2022\u25aa\u25e6\-\*])\s"
+)
+
+
+def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
+    """The lead-in that introduces the list holding ``branch``, if any.
+
+    Walk back over the paragraphs before the branch: list items are skipped,
+    the first paragraph that ends with a colon is the lead-in, and any other
+    paragraph ends the walk with no lead-in.
+    """
+
+    if not source_text or branch.start <= 0:
+        return ""
+    paragraphs = re.split(r"\n\s*\n", source_text[: branch.start])
+    for paragraph in reversed(paragraphs):
+        text = paragraph.strip()
+        if not text:
+            continue
+        if text.endswith(":"):
+            return text
+        if _LIST_ITEM_PARAGRAPH.match(text):
+            continue
+        return ""
+    return ""
+
+
 def _rule_owned_clause_excerpts(
     rule: dict[str, Any],
     formula: str,
@@ -48273,6 +48302,7 @@ def _clause_comparison_witness(
     formula_environment: Mapping[str, Any],
     corpus_citation_path: str,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
+    lead_in_text: str = "",
 ) -> bool:
     """Bind a numeric pair to a source condition through the module's structure.
 
@@ -48321,7 +48351,12 @@ def _clause_comparison_witness(
     ordinary_value, exception_value = transition
     clause = _collapse_text(_strip_source_clause_marker(branch.text))
     condition = _collapse_text(condition_text)
-    if not clause or not condition or _NEGATIVE_EFFECT_CUE.search(clause):
+    if (
+        not clause
+        or not condition
+        or _NEGATIVE_EFFECT_CUE.search(clause)
+        or _NEGATIVE_EFFECT_CUE.search(lead_in_text)
+    ):
         return False
     pair_cases = tuple(
         case for case in asserted_cases if id(case) in witness.case_pair_identity
