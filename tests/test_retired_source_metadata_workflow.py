@@ -226,6 +226,70 @@ def test_resolver_refuses_mixed_transaction_modes(name: str) -> None:
         )
 
 
+@pytest.mark.parametrize("composer", [True, False])
+def test_migration_step_passes_the_measurement_engine(
+    tmp_path: Path, monkeypatch, composer: bool
+) -> None:
+    """Targeted run 50727224315: a waiver-transition plan needs the engine.
+
+    The step's own script runs with a stub signer that records its argv, and
+    the command line after ``--`` goes through the real CLI parser.
+    """
+
+    signer = "/opt/axiom-verification/axiom-encode-apply-signer"
+    compose = "/opt/axiom-compose-verification/axiom-compose"
+    script = _step("Migrate retired source metadata")["run"]
+    assert script.count(signer) == 1
+    assert script.count(compose) == 2
+    stub = tmp_path / "signer"
+    recorded = tmp_path / "argv.json"
+    stub.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, sys\n"
+        f"open({str(recorded)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+    )
+    stub.chmod(0o755)
+    local_compose = tmp_path / "axiom-compose"
+    if composer:
+        local_compose.write_text("#!/bin/sh\n")
+        local_compose.chmod(0o755)
+    workspace = tmp_path / "workspace"
+    runner_temp = tmp_path / "runner-temp"
+    workspace.mkdir()
+    runner_temp.mkdir()
+    subprocess.run(
+        ["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c"]
+        + [script.replace(signer, str(stub)).replace(compose, str(local_compose))],
+        check=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "GITHUB_WORKSPACE": str(workspace),
+            "RUNNER_TEMP": str(runner_temp),
+            "RULESPEC_CHECKOUT": str(workspace / "rulespec-us"),
+        },
+    )
+    argv = json.loads(recorded.read_text())
+    command = argv[argv.index("--") + 1 :]
+    assert command[0] == "/opt/axiom-verification/axiom-encode"
+    parsed = []
+    monkeypatch.setattr(cli, "cmd_migrate_retired_source_metadata", parsed.append)
+    monkeypatch.setattr("sys.argv", ["axiom-encode", *command[1:]])
+    try:
+        cli.main()
+    except SystemExit as stop:
+        assert stop.code in (0, None)
+    (args,) = parsed
+    # The checkout that "Checkout axiom-rules-engine" pins to
+    # inputs.rules_engine_ref and "Build Axiom rules engine" builds.
+    assert args.axiom_rules_path == workspace / "axiom-rules-engine"
+    assert args.axiom_compose_path == (local_compose if composer else None)
+    assert Path(args.plan) == runner_temp / "retired-source-metadata-plan.json"
+    assert Path(args.policy_repo_path) == workspace / "rulespec-us"
+    assert Path(args.corpus_path) == workspace / "axiom-corpus"
+    assert not getattr(args, "dry_run", False)
+    assert (runner_temp / "retired-source-metadata-report.json").exists()
+
+
 def test_model_attempt_budget_cannot_block_deterministic_lane() -> None:
     assert is_retired_source_metadata_plan(json.dumps(_plan()))
     assert not is_retired_source_metadata_plan("[]")
