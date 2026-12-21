@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,6 +17,11 @@ from tests.environment_assertions import hides_environment
 from tests.release_object_fixtures import bind_test_corpus_release
 
 TEST_CORPUS_RELEASE = "validation-waiver-test-release"
+
+
+# A waiver expiry that stays in the future whenever the suite runs (a fixed
+# date expired on 2026-12-21 and turned every run red).
+_FUTURE_EXPIRY = (date.today() + timedelta(days=60)).isoformat()
 
 
 def _validator(*, passed: bool, issues=(), error=None):
@@ -1009,7 +1015,7 @@ def _restate_audit(tmp_path: Path, *, observed: str, changed: str, **overrides):
             fingerprint=fingerprint,
             owner="@owner",
             issue="https://github.com/TheAxiomFoundation/rulespec-us/issues/1",
-            expires="2026-12-21",
+            expires=_FUTURE_EXPIRY,
         )
 
     head = ValidationWaiverSet(
@@ -1120,7 +1126,7 @@ def _activation_audit(
         fingerprint="sha256:approved",
         owner="@owner",
         issue="https://github.com/TheAxiomFoundation/rulespec-us/issues/1",
-        expires="2026-12-21",
+        expires=_FUTURE_EXPIRY,
     )
     head = ValidationWaiverSet(
         {"approved.yaml": WaiverEntry("approved.yaml", active=approval)}
