@@ -148,6 +148,12 @@ UNIT_SUBJECT_TEXTS = [
     "is described below and applies if its income exceeds the limit.",
     "A deduction from the income of a participant who is in the budgetary unit "
     "is described below and applies to all types of their income.",
+    # A footnote marker on another noun, or a longer parenthesis, does not
+    # make a person antecedent.
+    "A deduction from the income of a program(g) who is in the budgetary unit "
+    "is described below and applies to all types of income.",
+    "A deduction from the income of a participant(longer) who is in the "
+    "budgetary unit is described below and applies to all types of income.",
     # A possessor that is no person noun does not release a unit quantity.
     "A deduction from the income of a participant who is counted under this "
     "year's household resource limit is described below and applies to all "
@@ -197,6 +203,9 @@ UNIT_NOT_SUBJECT_TEXTS = [
     "and applies to all types of income.",
     "A deduction from the income of a participant who is in the budgetary unit "
     "is described below and applies to all types of income.",
+    # A footnote marker attached to the person noun.
+    "A deduction from the income of a participant(g) who is in the budgetary "
+    "unit is described below and applies to all types of income.",
     "A financially responsible person who buys meals with a Supplemental "
     "Nutrition Assistance Program household but gets no benefit.",
     # A person possessor owns the unit quantity.

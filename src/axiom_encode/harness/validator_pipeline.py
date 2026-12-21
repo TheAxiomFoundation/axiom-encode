@@ -25894,6 +25894,16 @@ def _source_unit_noun_heads_clause_subject(text: str) -> bool:
         person_relative = False
         if opener in _SUBJECT_HEAD_PERSON_RELATIVE_PRONOUNS:
             antecedent_index = bisect_right(all_token_ends, opener_start) - 1
+            if antecedent_index > 0:
+                marker = all_tokens[antecedent_index]
+                # A footnote marker attached to the noun: "participant(g)".
+                if (
+                    len(marker.group(0)) <= 3
+                    and masked[marker.start() - 1 : marker.start()] == "("
+                    and masked[marker.end() : marker.end() + 1] == ")"
+                    and all_tokens[antecedent_index - 1].end() == marker.start() - 1
+                ):
+                    antecedent_index -= 1
             antecedent = (
                 all_tokens[antecedent_index].group(0).lower()
                 if antecedent_index >= 0
