@@ -772,7 +772,7 @@ _NZ_SUBCLAUSE_REFERENCE = re.compile(
 )
 _NZ_ABBREVIATED_FOREIGN_UNITS = (
     r"regs?|rr?|cls?|paras?|subparas?|secs?|divs?|subpts?|chs?|pts?|schs?|scheds?|"
-    r"arts?(?=\s*\d)|"
+    r"arts?(?=\.?\s*\d)|"
     r"(?:regs?|rr?|secs?|cls?|paras?|subparas?|ss?|divs?|subpts?|schs?|scheds?|"
     r"pts?|chs?|arts?)\d+[A-Za-z]{0,3}"
 )
@@ -879,7 +879,7 @@ _NZ_LINE_PARENTHETICAL = re.compile(
     + re.escape(_LINE_ENDINGS)
     + r"]|\ufeff)*+"
     r"[（(][\s\ufeff]*+(?:\d++[A-Z\uff21-\uff3a]?|[a-z\uff41-\uff5a]++)[\s\ufeff]*+[）)]"
-    r"(?:[\s\ufeff]*+[（(][\s\ufeff]*+[a-z\uff41-\uff5a]++[\s\ufeff]*+[）)])*+"
+    r"(?:\ufeff?+[（(][\s\ufeff]*+[a-z\uff41-\uff5a]++[\s\ufeff]*+[）)])*"
     r"(?:[\s\ufeff]|\Z)",
     re.UNICODE,
 )
@@ -890,10 +890,14 @@ _NZ_ANY_PARENTHESIZED_ROOT = re.compile(
 _NZ_CHILD_PAREN = (
     r"[^\S\r\n]*+\ufeff?+[^\S\r\n]*+\([ \t\u00a0]*+[a-z]{1,8}[ \t\u00a0]*+\)"
 )
+_NZ_SUBCHILD_PAREN = (
+    r"[^\S\r\n]*+\ufeff?+[^\S\r\n]*+\([ \t\u00a0]*+[0-9a-z]{1,8}[ \t\u00a0]*+\)"
+)
+_NZ_CHILD_CHAIN = rf"{_NZ_CHILD_PAREN}(?:{_NZ_SUBCHILD_PAREN})*+"
 _NZ_CHILD_REF_SUFFIX = re.compile(
-    rf"(?:{_NZ_CHILD_PAREN})++"
+    rf"{_NZ_CHILD_CHAIN}"
     r"(?:\s*+(?:,\s*+(?:(?:and|or)\s++)?|(?:and|or|to)\s++)"
-    rf"(?:\([1-9]\d*+[A-Z]?\)(?:{_NZ_CHILD_PAREN})*+|(?:{_NZ_CHILD_PAREN})++))*+",
+    rf"(?:\([1-9]\d*+[A-Z]?\)(?:{_NZ_SUBCHILD_PAREN})*+|{_NZ_CHILD_CHAIN}))*+",
     re.IGNORECASE | re.UNICODE,
 )
 _NZ_HEADING_ALLOWED_CITATIONS = re.compile(
@@ -1019,6 +1023,69 @@ _NZ_NON_VERB_S_ED = frozenset(
     }
 )
 _NZ_FINITE_LEXICAL_VERB = re.compile(r"[a-z]{2,}(?:s|ed)\Z")
+_NZ_EXTRA_SUBORDINATORS = frozenset(
+    {
+        "who",
+        "whom",
+        "whose",
+        "which",
+        "where",
+        "when",
+        "if",
+        "unless",
+        "while",
+        "whether",
+        "because",
+        "although",
+        "though",
+        "since",
+        "until",
+        "whereas",
+    }
+)
+_NZ_PREPOSITIONS_BEFORE_THAT = frozenset(
+    {
+        "in",
+        "of",
+        "for",
+        "under",
+        "to",
+        "by",
+        "with",
+        "from",
+        "at",
+        "on",
+        "during",
+        "within",
+        "after",
+        "before",
+        "into",
+        "over",
+        "about",
+        "as",
+        "than",
+        "between",
+        "through",
+        "without",
+    }
+)
+_NZ_NONFINITE_PRED_PREFIX = frozenset(
+    {
+        "to",
+        "may",
+        "must",
+        "shall",
+        "can",
+        "cannot",
+        "will",
+        "does",
+        "do",
+        "did",
+        "would",
+        "should",
+        "could",
+    }
+)
 
 
 def nz_example_spans(
@@ -1562,32 +1629,51 @@ def _is_nz_subsection_opener(following: str) -> bool:
     rel_subject = _NZ_SECTION_RELATIVE_SUBJECT_OPENER.match(following)
     if rel_subject is not None:
         # Require a main-clause predicate outside subordinate/coordinated clauses
-        # (rejects fragments like "A child who still is resident...",
-        # "A child who is resident and has no income.", or
-        # "A child whose parent has income that is exempt.").
+        # with balanced finite verbs across any nested subordinate clauses.
         tail = _NZ_PARENTHETICAL_STRIP.sub(" ", following[rel_subject.end() :]).lstrip()
         if not tail:
             return False
-        preds = list(_PREDICATE.finditer(tail))
-        if not preds:
-            return False
         pronoun = rel_subject.group("pronoun").lower()
         first_word = tail.split(None, 1)[0].rstrip(",.;:").lower()
-        if (
-            pronoun == "whose"
-            or _PREDICATE.fullmatch(first_word) is not None
-            or len(preds) >= 2
-        ):
-            return any(
-                _nz_is_main_clause_predicate(tail, pred.start()) for pred in preds[1:]
-            )
-        if (
-            _NZ_FINITE_LEXICAL_VERB.fullmatch(first_word) is None
-            or first_word in _NZ_NON_VERB_S_ED
-            or (len(first_word) > 4 and first_word.endswith("ly"))
-        ):
-            return False
-        return _nz_is_main_clause_predicate(tail, preds[0].start())
+        has_initial_lexical_verb = (
+            pronoun != "whose"
+            and _PREDICATE.fullmatch(first_word) is None
+            and _NZ_FINITE_LEXICAL_VERB.fullmatch(first_word) is not None
+            and first_word not in _NZ_NON_VERB_S_ED
+            and not (len(first_word) > 4 and first_word.endswith("ly"))
+        )
+        return _nz_has_balanced_main_predicate(
+            tail, has_initial_lexical_verb=has_initial_lexical_verb
+        )
+    return False
+
+
+def _nz_has_balanced_main_predicate(
+    tail: str, *, has_initial_lexical_verb: bool
+) -> bool:
+    """Single-pass O(n) check for a balanced main-clause predicate in ``tail``."""
+    extra_subordinators = 0
+    finite_verbs = 1 if has_initial_lexical_verb else 0
+    seen_predicates = 0
+    prev_word = ""
+    for match in re.finditer(r"[A-Za-z]+", tail):
+        raw_word = match.group(0)
+        word = raw_word.lower()
+        if _PREDICATE.fullmatch(raw_word) is not None:
+            if (
+                (has_initial_lexical_verb or seen_predicates >= 1)
+                and _nz_is_main_clause_predicate(tail, match.start())
+                and finite_verbs >= 1 + extra_subordinators
+            ):
+                return True
+            seen_predicates += 1
+            if prev_word not in _NZ_NONFINITE_PRED_PREFIX:
+                finite_verbs += 1
+        if word in _NZ_EXTRA_SUBORDINATORS:
+            extra_subordinators += 1
+        elif word == "that" and prev_word not in _NZ_PREPOSITIONS_BEFORE_THAT:
+            extra_subordinators += 1
+        prev_word = word
     return False
 
 

@@ -353,6 +353,12 @@ def test_nz_nested_self_cited_regulation_discharges_only_up_to_highest_cited():
             "1\nThe changes are—\na\nin subclause (2)( a ) of the principal enactment, a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
         ),
+        (
+            "1\nThe changes are—\na\nin subclause (2)(a)(3), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+            "1\nThe changes are—\na\nin subclause (2)(a)(3) of the principal enactment, a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+        ),
         # Unlabelled continuation line after a nested regulation root fails closed.
         (
             "1\nThe grant is payable under subclause (2) to—\na\nany child receiving a benefit.\n"
@@ -542,6 +548,20 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
     )
     assert [glued_source[s:e] for s, e in glued_spans] == ["1", "2", "3"]
 
+    # Genuine lexical-verb relative opener with trailing infinitive ('to apply') and prepositional 'for that'.
+    lexical_multi_pred = (
+        "Entitlement\n"
+        "1\n"
+        "The grant is payable under subsection (2).\n"
+        "Eligibility\n"
+        "2\n"
+        "A person who qualifies for that tax year is entitled to apply for the credit.\n"
+    )
+    lex_spans = nz_bare_structural_label_spans(
+        lexical_multi_pred, corpus_citation_path=NZ_SEC
+    )
+    assert [lexical_multi_pred[s:e] for s, e in lex_spans] == ["1", "2"]
+
 
 @pytest.mark.parametrize(
     ("valid_control", "invalid_variant"),
@@ -565,7 +585,13 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Entitlement\n1\nThe grant is payable under subsection (2)(a) or (b) of the principal enactment.\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
         ),
-        # Abbreviated foreign section/subclause references ('sec 71', 's80KW', 'subcl 3') invalidate local proof.
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2)(a)(3).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2)(a)(3) of the principal enactment.\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+        ),
+        # Abbreviated foreign section/subclause/article references ('sec 71', 's80KW', 'subcl 3', 'art. 5') invalidate local proof.
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
@@ -582,6 +608,12 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
             "Entitlement\n1\nThe grant is payable under subcl 3, subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under art. 5, subsection (2).\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
         ),
         # Isolated own-heading foreign-context guard (foreign heading over clean body citation).
@@ -606,7 +638,7 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Entitlement\n1\nThe grant is payable annually.\n"
             "Scope for subsection (2)\n2\nThe grant is payable monthly.\n",
         ),
-        # Bare demonstrative pronoun openers ('This is ...', 'For the purposes of ..., this is ...') fail closed.
+        # Bare demonstrative pronoun openers across direct, For-the-purposes, discourse, scope, comma-intro, and conditional clauses.
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Child limit\n2\nThis credit applies to every applicant.\n",
@@ -618,6 +650,30 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Claim limit\n2\nFor the purposes of subsection (1), this credit applies monthly.\n",
             "Entitlement\n1\nThe grant is payable monthly.\n"
             "Claim limit\n2\nFor the purposes of subsection (1), this is the limit for every claimant.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nHowever, this credit applies to every applicant.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nHowever, this is the limit for every applicant.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nIn this section, this credit applies to every applicant.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nIn this section, this is the limit for every applicant.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nSubject to subsection (1), this credit applies to every applicant.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nSubject to subsection (1), this is the limit for every applicant.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nIf the applicant qualifies, this credit applies to every applicant.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nIf the applicant qualifies, this is the limit for every applicant.\n",
         ),
         # Trailing colon and dangling value-introducer on preceding line fail closed.
         (
@@ -643,18 +699,42 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Exception rule\n2\nSubject to any exception that applies.\n",
         ),
-        # Incomplete relative clauses: adverb-prefixed, coordinated, nested, and lexical-verb + coordinated.
+        # Incomplete relative clauses: prepositional-phrase, adverb-coordinated, nested subordinate, and lexical-verb + coordinated.
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Child eligibility\n2\nA child who is resident in New Zealand is eligible.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
-            "Child eligibility\n2\nA child who still is resident in New Zealand.\n",
+            "Child eligibility\n2\nA child who at the time of application is resident in New Zealand.\n",
         ),
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Child eligibility\n2\nA child who is resident in New Zealand is eligible.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
-            "Child eligibility\n2\nA child who is resident in New Zealand and has no income.\n",
+            "Child eligibility\n2\nA child who is resident in New Zealand and still is dependent.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is resident in New Zealand is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is resident in New Zealand and whose parent is a citizen.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is dependent if the parent is unemployed is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is dependent if the parent is unemployed.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is entitled to have income if the parent is unemployed is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is entitled to have income if the parent is unemployed.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who has income that the parent has received is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who has income that the parent has received.\n",
         ),
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
@@ -795,6 +875,20 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Adults\n1\nSubsection (2) applies to all claims.\n"
             "Children\n2\nThe grant is payable.\n"
             "(3\u2028) The grant continues monthly.\n",
+        ),
+        (
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n",
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n"
+            "\ufeff(3) (a), the grant continues monthly.\n",
+        ),
+        (
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n",
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n"
+            "(\n3) (note), the grant continues monthly.\n",
         ),
         # Isolated formula-heading guards: successor gap, CR wrap, missing period, and case variant.
         (
