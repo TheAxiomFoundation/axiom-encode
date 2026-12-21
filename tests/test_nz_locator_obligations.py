@@ -108,8 +108,32 @@ def test_nz_locator_mask_keeps_unbound_amounts(amount):
             {34},
         ),
         (
+            "Expenditure under section DB 34 (Research or development)—\n(a) is deductible.",
+            {34},
+        ),
+        (
             "A person with a refund under section EK 12 (Refund if application or excess balance) derives income.",
             {12},
+        ),
+        (
+            "This applies under section ME 1 (Minimum family tax credit) for a person aged 18.",
+            {1},
+        ),
+        (
+            "Expenditure under section IS 5 (Mining expenditure) because of the election.",
+            {5},
+        ),
+        (
+            "Under section MC 3, $50 is payable.",
+            {3},
+        ),
+        (
+            "Under section MC 6, 25% of the excess is abated.",
+            {6},
+        ),
+        (
+            "In section MB 1, 2 thresholds apply.",
+            {1},
         ),
         (
             "See sections MC 3–MC 6.",
@@ -157,6 +181,10 @@ def test_nz_locator_mask_keeps_unbound_amounts(amount):
         ),
         (
             "The rate applies as if Income Test 3\napplied instead of Income Test 1.",
+            {3, 1},
+        ),
+        (
+            "The rate applies as if Income Test 3 \napplied instead of Income Test 1.",
             {3, 1},
         ),
         (
@@ -210,7 +238,10 @@ def test_nz_part_of_schedule_direct_discharge_spans():
     )
     spans = _nz_numeric_recall_discharge_spans(source, corpus_citation_path=NZ)
     assert {source[s:e] for s, e in spans} == {"7", "4"}
-    assert _nz_numeric_recall_discharge_spans(source, corpus_citation_path=UK) == frozenset()
+    assert (
+        _nz_numeric_recall_discharge_spans(source, corpus_citation_path=UK)
+        == frozenset()
+    )
 
 
 @pytest.mark.parametrize(
@@ -230,31 +261,64 @@ def test_nz_part_of_schedule_direct_discharge_spans():
         ("Use section MC 3% of the grant.", {3}),
         ("Use section MC 3 (three) weeks.", {3}),
         ("Use section MC 3 (or more) children.", {3}),
+        ("Use section MC 3\u2009(more) children.", {3}),
+        ("Use section MC 3\u2009(fewer) children.", {3}),
         ("Use section MC 3 in² of material.", {3}),
+        ("Use section MC 3.\uff14.", set()),
+        ("Under Income Test 3.\uff14 applies.", set()),
+        ("See Part 7 of Schedule 4.\uff14 of the Act.", set()),
         ("Use sections MC 3, MC 4, and MC 6 weeks for the window.", {3}),
-        # Ordinary uppercase English words after determiners / operators / idioms.
+        # Ordinary uppercase English words after determiners / operators / idioms / hyphens.
         ("Apply this section IF 3 or more children qualify.", {3}),
         ("The allowance under this section IS 3 × the weekly rate.", {3}),
         ("Group applicants by section IF 3 apply for the same job.", {3}),
+        ("Complete the opt-in section IF 3, if requested, apply.", {3}),
+        ("Complete the sign-in section IF 3 applies.", {3}),
         ("Under section IF 3 children qualify.", {3}),
         ("Under section IF 3\nchildren qualify.", {3}),
         ("Under section IF 3 (or more) children qualify.", {3}),
+        ("Under section IF 3 (eligible) children qualify.", {3}),
         ("See sections MC 3 and IF 4 of the children qualify.", {3}),
-        ("A worker may move from section to section IF 3 of the supervisors agree.", {3}),
-        ("The committee votes section by section IF 3 (or more) members request it.", {3}),
-        # Operative counts after singular ITA references stay demanded.
+        (
+            "A worker may move from section to section IF 3 of the supervisors agree.",
+            {3},
+        ),
+        (
+            "The committee votes section by section IF 3 (or more) members request it.",
+            {3},
+        ),
+        # Operative counts and ratios after singular ITA references stay demanded.
         ("Each applicant must complete section MC 3 to 4 times a year.", {3, 4}),
         ("Each applicant must complete section MC 3 to \uff14 times a year.", {3, 4}),
         ("Each applicant must complete section MC 3, 4 or 5 times a year.", {3, 4, 5}),
         ("Each applicant must complete section MC 3, or more, times a year.", {3}),
-        ("Each applicant must complete section MC 3 or, if requested, 4 times a year.", {3, 4}),
+        (
+            "Each applicant must complete section MC 3 or, if requested, 4 times a year.",
+            {3, 4},
+        ),
+        (
+            "Each applicant must complete section MC 3, or, if requested, 4 times a year.",
+            {3, 4},
+        ),
+        (
+            "Each applicant must complete section MC 3 or at least 4 times a year.",
+            {3, 4},
+        ),
+        ("Each applicant must complete section MC 3 or four times a year.", {3}),
+        ("Under section MC 3 in 5 applications must be audited.", {3, 5}),
         # ALL-CAPS heading or lowercase prefix does not match ITA section citations.
         ("SECTION OF 12 APPLIES HERE.", {12}),
         ("See section mc 3 for details.", {3}),
-        # Bare trailing numbers or malformed codes after plural ITA sections discharge nothing.
+        # Bare trailing numbers, currencies, or malformed codes after plural ITA sections discharge nothing.
         ("Compare sections MC 3 and 50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4, and 50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4, and $ 50.", {3, 50}),
+        ("Compare sections MC 3, MF 4, and NZ$50.", {3, 50}),
+        ("Compare sections MC 3, MF 4, and £50.", {3, 50}),
+        ("Compare sections MC 3, MF 4, and -50.", {3}),
+        ("Compare sections MC 3, MF 4, and .5.", {3}),
+        ("Compare sections MC 3, MF 4, and M 7.", {3, 7}),
+        ("Compare sections MC 3, MF 4, and MCA 7.", {3}),
         ("Compare sections MC 3, MF 4, and\n50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4,\u2009and 50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4, and mg 7.", {3, 7}),
@@ -264,6 +328,11 @@ def test_nz_part_of_schedule_direct_discharge_spans():
         ("Apply Income Test 3 weeks to the household.", {3}),
         ("Use Income Test 3\nconsecutive weeks.", {3}),
         ("Under Income Test 3 in every 5 applications must be audited.", {3, 5}),
+        ("Under Income Test 3 in 5 applications must be audited.", {3, 5}),
+        (
+            "Each applicant must qualify under Income Test 3, 4 or 5 times a year.",
+            {3, 4, 5},
+        ),
         ("Under Income Test 3 in\u0101ianei.", {3}),
         ("Under Income Test 3 ina\u0304ianei.", {3}),
         ("An applicant who fails the Income Test 3 times is disqualified.", {3}),
@@ -272,7 +341,9 @@ def test_nz_part_of_schedule_direct_discharge_spans():
         ("Under the Income Test 3 / 4 of gross income is counted.", {3, 4}),
         ("Under the Income Test 3\u2009% of income is disregarded.", {3}),
         (
-            "An applicant must pass the" + " " * 24 + "Income Test 3 of the last 5 years.",
+            "An applicant must pass the"
+            + " " * 24
+            + "Income Test 3 of the last 5 years.",
             {3, 5},
         ),
         # Attached Unicode word characters (precomposed and decomposed combining marks).
@@ -286,7 +357,10 @@ def test_nz_part_of_schedule_direct_discharge_spans():
 def test_nz_extended_locators_retain_ambiguous_and_adversarial_numbers(
     source, expected_retained_in_extractor
 ):
-    assert _nz_numeric_recall_discharge_spans(source, corpus_citation_path=NZ) == frozenset()
+    assert (
+        _nz_numeric_recall_discharge_spans(source, corpus_citation_path=NZ)
+        == frozenset()
+    )
     occs = complete_source_numeric_recall_occurrences(
         source,
         corpus_citation_path=NZ,
@@ -297,8 +371,12 @@ def test_nz_extended_locators_retain_ambiguous_and_adversarial_numbers(
 
 
 def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
-    source_inner = "See Part 7 of Schedule 4 (section MG 4 and Income Test 3 fee) of the Act."
-    spans_inner = _nz_numeric_recall_discharge_spans(source_inner, corpus_citation_path=NZ)
+    source_inner = (
+        "See Part 7 of Schedule 4 (section MG 4 and Income Test 3 fee) of the Act."
+    )
+    spans_inner = _nz_numeric_recall_discharge_spans(
+        source_inner, corpus_citation_path=NZ
+    )
     # Only Part 7 and Schedule 4 outside the heading are discharged; inner 4 and 3 stay.
     assert {source_inner[s:e] for s, e in spans_inner} == {"7", "4"}
     occs_inner = complete_source_numeric_recall_occurrences(
@@ -370,7 +448,9 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
 
     # Decomposed combining mark attached to outer clause retains 47 while still
     # permitting the independent Part 7 of Schedule 4 reference after it.
-    source_combining_clause = "See cafe\u0301clause 47 of Part 7 (fee basis) of Schedule 4."
+    source_combining_clause = (
+        "See cafe\u0301clause 47 of Part 7 (fee basis) of Schedule 4."
+    )
     spans_combining = _nz_numeric_recall_discharge_spans(
         source_combining_clause, corpus_citation_path=NZ
     )
@@ -382,16 +462,22 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
     )
     assert 47 in {int(o.value) for o in occs_combining}
 
-    # Recognized ITA section heading shields inner Income Test from discharge.
-    source_ita_heading = "See section MC 3 (Rates under Income Test 2 for dependants)."
-    spans_ita = _nz_numeric_recall_discharge_spans(source_ita_heading, corpus_citation_path=NZ)
-    assert {source_ita_heading[s:e] for s, e in spans_ita} == {"3"}
-    occs_ita = complete_source_numeric_recall_occurrences(
-        source_ita_heading,
-        corpus_citation_path=NZ,
-        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
-    )
-    assert 2 in {int(o.value) for o in occs_ita}
+    # Recognized ITA section heading shields inner Income Test (including before em-dash and on ambiguous ME).
+    for source_ita_heading in (
+        "See section MC 3 (Rates under Income Test 2 for dependants).",
+        "Under section MC 3 (Rates under Income Test 2 for dependants)—\n(a) the rate is $10.",
+        "See section ME 3 (Rates under Income Test 2 for dependants) for details.",
+    ):
+        spans_ita = _nz_numeric_recall_discharge_spans(
+            source_ita_heading, corpus_citation_path=NZ
+        )
+        assert {source_ita_heading[s:e] for s, e in spans_ita} == {"3"}
+        occs_ita = complete_source_numeric_recall_occurrences(
+            source_ita_heading,
+            corpus_citation_path=NZ,
+            extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+        )
+        assert 2 in {int(o.value) for o in occs_ita}
 
     # First coordinated Part heading shields inner Income Test from discharge.
     source_first_part_heading = (
@@ -401,7 +487,12 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
     spans_first_part = _nz_numeric_recall_discharge_spans(
         source_first_part_heading, corpus_citation_path=NZ
     )
-    assert {source_first_part_heading[s:e] for s, e in spans_first_part} == {"10", "2", "7", "4"}
+    assert {source_first_part_heading[s:e] for s, e in spans_first_part} == {
+        "10",
+        "2",
+        "7",
+        "4",
+    }
     occs_first_part = complete_source_numeric_recall_occurrences(
         source_first_part_heading,
         corpus_citation_path=NZ,
@@ -409,21 +500,32 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
     )
     assert 3 in {int(o.value) for o in occs_first_part}
 
-    # Rejected plural outer list must not publish its heading or swallow an inner reference.
-    source_rejected_plural = (
-        "See clauses 47 and 49A of Schedule 2 "
-        "(see clause 83 of Part 7 of Schedule 9, as applied) of the Act."
-    )
-    occs_rejected_plural = complete_source_numeric_recall_occurrences(
-        source_rejected_plural,
-        corpus_citation_path=NZ,
-        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
-    )
-    assert 83 not in {int(o.value) for o in occs_rejected_plural}
+    # Rejected/unclosed outer chains must neither publish headings nor swallow independent inner references.
+    for source_rejected_outer in (
+        "See clauses 47 and 49A of Schedule 2 (see clause 83 of Part 7 of Schedule 9, as applied) of the Act.",
+        "See clauses 47 and 49A of Part 2 of Schedule 4 (see clause 83 of Part 7 of Schedule 9, as applied) of the Act.",
+        "See subclause 47 of Schedule 2 (see clause 83 of Part 7 of Schedule 9, as applied) of the Act.",
+        "See subclause 47 of Part 2 of Schedule 4 (see clause 83 of Schedule 9, as applied) of the Act.",
+        "See clause 47 of Part 2 (see clause 83 of Part 7 of Schedule 9, as applied) of Schedule 4 weeks.",
+    ):
+        occs_rejected_outer = complete_source_numeric_recall_occurrences(
+            source_rejected_outer,
+            corpus_citation_path=NZ,
+            extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+        )
+        assert 83 not in {int(o.value) for o in occs_rejected_outer}
 
-    # Incompatible chain must not restart at its parent label.
-    source_incompatible = "See clause 47 of subclause 83 of clause 61 of Part 2 of Schedule 9."
-    assert _nz_numeric_recall_discharge_spans(source_incompatible, corpus_citation_path=NZ) == frozenset()
+    # Incompatible chains (singular and plural) must not restart at their parent label.
+    for source_incompatible in (
+        "See clause 47 of subclause 83 of clause 61 of Part 2 of Schedule 9.",
+        "See subclauses 47 and 48 of Part 2 of Schedule 9.",
+    ):
+        assert (
+            _nz_numeric_recall_discharge_spans(
+                source_incompatible, corpus_citation_path=NZ
+            )
+            == frozenset()
+        )
 
 
 def test_nz_incompatible_clause_chain_scales_linearly():
