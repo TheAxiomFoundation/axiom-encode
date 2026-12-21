@@ -48353,9 +48353,20 @@ def _condition_without_effect(condition: str) -> str:
     """Drop a trailing effect ("..., the flat deduction is allowed.")."""
 
     effect = _described_output_clause(condition)
-    if effect and effect != condition and condition.endswith(effect):
-        return condition[: len(condition) - len(effect)]
-    return condition
+    if not effect or effect == condition or not condition.endswith(effect):
+        return condition
+    # Drop only the last segment: an earlier comma may separate a further
+    # condition ("If outlays exceed $40, and are paid within 30 days, ...").
+    separators = [
+        match.end()
+        for match in re.finditer(r"[,;]", condition)
+        if not (
+            match.group(0) == ","
+            and condition[match.start() - 1 : match.start()].isdigit()
+            and condition[match.end() : match.end() + 1].isdigit()
+        )
+    ]
+    return condition[: max(separators, default=len(condition))]
 
 
 def _numbers_are_edges(
