@@ -1046,3 +1046,29 @@ def test_computed_selector_under_a_portion_phrase_is_refused():
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+def test_helper_rule_that_carries_the_selector_is_refused_under_a_cap():
+    clause = "Outlays up to $40.01 are allowed when using the flat deduction."
+    module = _net_rule(
+        f"if {TOGGLE} <= flat_minimum: counted_outlays\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    module = module.replace(
+        "rules:\n",
+        "rules:\n"
+        + _derived(
+            NET_CITATION, clause, "counted_outlays", "Money", TOGGLE, kind="formula"
+        ),
+        1,
+    )
+    cases = [
+        _net(
+            "at_minimum",
+            {TOGGLE: 40.01, FLAG: True},
+            {TARGET: 40.01, "counted_outlays": 40.01},
+        ),
+        _net("above_minimum", {TOGGLE: 40.02}, {TARGET: 0, "counted_outlays": 40.02}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)

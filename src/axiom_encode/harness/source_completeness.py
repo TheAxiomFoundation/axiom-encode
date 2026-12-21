@@ -48564,13 +48564,20 @@ def _clause_comparison_witness(
     returned_nodes = [
         node for expression in expressions for node in _returned_value_nodes(expression)
     ]
-    if any(_is_wrapped_name(node, witness.selector_name) for node in returned_nodes):
+    # A local rule that reads the selector carries its amount just as well.
+    selector_carriers = {witness.selector_name} | {
+        name
+        for name in principal_rules
+        if name != witness.rule_name
+        and witness.selector_name in _rule_transitive_read_names(name, principal_rules)
+    }
+    if any(_is_wrapped_name(node, selector_carriers) for node in returned_nodes):
         return False
     # The same holds when the returned amount computes with the selector and
     # the bound reads as a cap ("up to", "at most") or the clause speaks of a
     # portion of the amount ("that portion of outlays in excess of $35").
     if any(
-        isinstance(inner, ast.Name) and inner.id == witness.selector_name
+        isinstance(inner, ast.Name) and inner.id in selector_carriers
         for node in returned_nodes
         for inner in _nodes_outside_comparisons(node)
     ) and (
@@ -48728,17 +48735,17 @@ _AMOUNT_PORTION_CUE = re.compile(
 )
 
 
-def _is_wrapped_name(node: ast.AST, name: str) -> bool:
-    """Whether ``node`` is ``name`` itself, or only wraps it in calls and signs."""
+def _is_wrapped_name(node: ast.AST, names: set[str]) -> bool:
+    """Whether ``node`` is one of ``names``, or only wraps one in calls and signs."""
 
     while True:
         if isinstance(node, ast.Name):
-            return node.id == name
+            return node.id in names
         if isinstance(node, ast.UnaryOp):
             node = node.operand
             continue
         if isinstance(node, ast.Call):
-            return any(_is_wrapped_name(argument, name) for argument in node.args)
+            return any(_is_wrapped_name(argument, names) for argument in node.args)
         return False
 
 
