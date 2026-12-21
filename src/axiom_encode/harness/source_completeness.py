@@ -48093,15 +48093,19 @@ _STATED_BOUND_NEGATION = re.compile(
     r"\b(?:not|no|never|nor|without|neither)\b|n['\u2019]t\b", flags=re.IGNORECASE
 )
 _StatedBound = tuple[float, str, bool]
-# Narrowing only: a clause with a negative effect ("are disregarded", "no
+# Narrowing only (the bare noun "disregard", as in "the $35 disregard", is
+# not a negative effect): a clause with a negative effect ("are disregarded", "no
 # deduction is allowed") turns the stated side into the blocked side, which
 # neither path of the clause-comparison route models. A negative verb this
 # list does not name is a known limit of the route.
 _NEGATIVE_EFFECT_CUE = re.compile(
     r"\b(?:not|no|never|nor|neither|cannot|without|unless|except(?:ing)?|"
-    r"disregarded|ignored|denied|excluded|disallowed|ineligible|unavailable|"
-    r"withh(?:e|o)ld|withheld|prohibited|forfeit(?:ed|s)?|barred|refused|lost|"
-    r"terminated|suspended|revoked)\b"
+    r"disregard(?:s|ed|ing)|(?:shall|must|will|may|to|should|would)\s+disregard|"
+    r"ignor(?:e|es|ed|ing)|den(?:y|ies|ied|ying)|"
+    r"exclu(?:de|des|ded|ding)|disallow(?:s|ed|ing)?|ineligible|unavailable|"
+    r"withh(?:old|olds|olding|eld)|prohibit(?:s|ed|ing)?|forfeit(?:s|ed|ing)?|"
+    r"bar(?:s|red|ring)|refus(?:e|es|ed|ing)|los(?:e|es|t|ing)|"
+    r"terminat(?:e|es|ed|ing)|suspend(?:s|ed|ing)?|revok(?:e|es|ed|ing))\b"
     r"|n['\u2019]t\b",
     flags=re.IGNORECASE,
 )
@@ -48255,7 +48259,7 @@ _RUN_IN_LEAD_IN_END = re.compile(
 )
 _LEAD_IN_LINE_END = re.compile(
     r"(?:[:\uff1a\u2014\u2013\u2212]|-{1,2})"
-    r"[\s\"'\u201d\u2019)\]*_0-9]*(?:<br\s*/?>)?\s*$"
+    r"[\s\"'\u201d\u2019)\]*_0-9]*+(?:<br\s*/?>)?\s*$"
 )
 _RUN_IN_LIST_MARKER = re.compile(
     r"(?:^|\s)(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[\u25cf\u2022\u25aa\u25e6])\s"

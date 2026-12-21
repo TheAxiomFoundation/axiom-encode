@@ -623,6 +623,9 @@ def test_negative_effect_clause_does_not_bind_a_paying_rule(
         "The flat deduction is disallowed if outlays are less than $40.01.",
         "No flat deduction is allowed when outlays are less than $40.01.",
         "The flat deduction is withheld if outlays are less than $40.01.",
+        "The agency shall disregard the flat deduction if outlays are less "
+        "than $40.01.",
+        "The agency excludes the flat deduction if outlays are less than $40.01.",
     ],
 )
 def test_negative_effect_anywhere_in_the_clause_is_refused(clause):
@@ -728,6 +731,22 @@ def test_negative_lead_in_is_read_in_every_list_layout(layout):
 @pytest.mark.parametrize("layout", sorted(LAYOUTS))
 def test_positive_lead_in_binds_in_every_list_layout(layout):
     assert PAIR not in _layout_checks(layout, POS)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "The agency shall disregard the flat deduction in this case",
+        "The agency denies the flat deduction in this case",
+    ],
+)
+def test_active_voice_negative_lead_in_is_refused(lead):
+    assert PAIR in _layout_checks("single_newline_second_item", lead)
+
+
+def test_disregard_as_a_noun_is_not_a_negative_effect():
+    lead = "The flat deduction, minus the $35 disregard, is allowed in this case"
+    assert PAIR not in _layout_checks("single_newline_second_item", lead)
 
 
 @pytest.mark.parametrize(
