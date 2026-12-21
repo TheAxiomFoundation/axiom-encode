@@ -217,7 +217,35 @@ LEAKS = (
     ("Subject to subsection (c), 3,000 is the limit.", "3,000"),
     ("Notwithstanding section 5, 200 shall be excluded.", "200"),
     ("Under section 5, 2750 applies to most households.", "2750"),
-    ("See section 5, 6, 7 now.", "7"),
+    ("See sections 5, 6, 7.", "7"),
+    # The caption directly above the table holds a digit, or is prose.
+    (
+        "See this section.\nMaximum Monthly Allotments, October 1, 2024 to "
+        "September 30, 2025\n1 291\n2 535\n3 766",
+        "535",
+    ),
+    (
+        "See this section.\nHousehold size 48 States and DC Alaska\n1 291 368\n2 535 676",
+        "676",
+    ),
+    ("Line\nMaximum allotment for fiscal year 2025\n1 291\n2 535\n3 766", "535"),
+    ("Item Page, October 1, 2024\n1 14\n2 15\n3 16", "15"),
+    ("of this\nsection.\n1 14\n2 15\n3 16", "15"),
+    # An and/or element that the reference does not prove.
+    (
+        "The number of hours is the number under paragraph (1) or 20, whichever "
+        "is greater.",
+        "20",
+    ),
+    ("the period under paragraph (2) or 90, whichever is longer.", "90"),
+    ("the lesser of the amount in section 5 or 2,500.", "2,500"),
+    ("Use paragraph (b) or 40 for that.", "40"),
+    ("See section 5 or 2,500 of them.", "2,500"),
+    ("The greater of the amount in section 5 or 60 applies.", "60"),
+    # A number after Act/Order that is not a named title's year, and an
+    # amount inside the brackets of a reference.
+    ("Under Order 2500 the fee applies.", "2500"),
+    ("Under section 5(2,000) the fee applies.", "2,000"),
     # A comma list that a clause follows is not a closed reference list.
     ("Under sections 5, 200 and 300 are excluded.", "200"),
     # A header line cut at the window edge is not a header.

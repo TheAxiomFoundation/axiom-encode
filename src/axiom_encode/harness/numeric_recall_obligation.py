@@ -83,6 +83,14 @@ _LAYOUT_HEADER_WORDS = frozenset(
     }
 )
 _HEADER_FUNCTION_WORDS = frozenset({"and", "of", "the"})
+# The context of a choice between a reference and a value.
+_ALTERNATIVE_CONTEXT = re.compile(
+    r"\bwhichever\b|\b(?:greater|lesser|larger|smaller|higher|lower)\s+of\b",
+    re.IGNORECASE,
+)
+# A year, and a capitalized title word directly before `Act`/`Order`.
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+_NAMED_TITLE_BEFORE = re.compile(r"[A-Z][A-Za-z'’.-]+\s+\Z")
 # A code citation marker (`U.S.C.`, `CFR`, `CCR`).
 _CODE_MARKER = re.compile(
     r"U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|CCR", re.IGNORECASE
@@ -139,12 +147,19 @@ def _structures() -> dict[str, Any]:
         # Each with whether it must hold a code marker: the bare
         # `N(...)` form has no designator word of its own.
         "layout_patterns": tuple(
-            (pattern, "U\\.?\\s*S" in pattern.pattern)
+            (
+                pattern,
+                "code"
+                if "U\\.?\\s*S" in pattern.pattern
+                else "act-year"
+                if "Act|Order" in pattern.pattern
+                else "plain",
+            )
             for pattern in vp._SOURCE_REFERENCE_PATTERNS
             if "[A-Z]{2,6}" not in pattern.pattern
         )
         + tuple(
-            (pattern, False)
+            (pattern, "plain")
             for pattern in (
                 vp._STRUCTURAL_SOURCE_SECTION_PATTERN,
                 vp._STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN,
@@ -273,12 +288,13 @@ def _table_header(
     A table line holds a run of two adjacent bare number cells; a line with
     two or more number cells next to a table line belongs to the same block.
     ``header`` (read only to name a quantity signal) is the row's text before
-    its first number plus the two nearest lines above that hold no digit.
-    ``layout_header`` (the only text a layout proof may read) is the nearest
-    line above that holds no digit: a line with a digit (a table row, page
-    furniture such as ``Page 14``) is never a header, and the row's own label
-    is never one either. When the scan reaches the start of a clipped window
-    without such a line, there is no layout header.
+    its first number plus the nearest non-table line above the block and the
+    line above that, digits included. ``layout_header`` (the only text a
+    layout proof may read) is the first non-blank, non-table line directly
+    above the block. It is ``None`` when that line holds a digit (a dated
+    caption, page furniture such as ``Page 14``), ends with sentence
+    punctuation (prose), or is cut at the start of a clipped window; the row's
+    own label is never read.
     """
 
     line_start, line_end = _line_bounds(text, start, end)
@@ -292,18 +308,23 @@ def _table_header(
     first = re.search(r"\d", line)
     prefix = line[: first.start()] if first else ""
     header_lines: list[str] = []
+    layout_header: str | None = None
     cursor = line_start - 1
     while cursor > 0 and len(header_lines) < 2:
         prev_start = text.rfind("\n", 0, cursor) + 1
         prev = text[prev_start:cursor]
         cursor = prev_start - 1
-        if not prev.strip() or re.search(r"\d", prev):
+        if not prev.strip():
             continue
-        if prev_start == 0 and left_clipped:
-            break  # a cut line at the window edge is not a header
+        if _is_numeric_row(prev) and not header_lines:
+            continue  # still inside the table block
+        if not header_lines:
+            cut = prev_start == 0 and left_clipped
+            stripped = prev.strip()
+            if not (cut or re.search(r"\d", stripped) or stripped[-1] in ".:;!?"):
+                layout_header = stripped
         header_lines.append(prev)
     header = " ".join(part.strip() for part in [prefix, *header_lines] if part.strip())
-    layout_header = header_lines[0].strip() if header_lines else None
     return True, (header or None), layout_header
 
 
@@ -408,7 +429,11 @@ def classify_numeric_occurrence(
         if _coordination:
             partner = (base + match.start("num"), base + match.end("num"))
             if classify_numeric_occurrence(
-                source_text, partner, profile=profile, _coordination=False
+                source_text,
+                partner,
+                profile=profile,
+                _coordination=False,
+                _left_clipped=_left_clipped,
             ).obligation:
                 return ObligationReading(True, "operand:coordinated")
     if raw.isalpha() and s["fraction_numerator"].search(before):
@@ -493,19 +518,30 @@ def classify_numeric_occurrence(
         return ObligationReading(True, "table:value-header")
 
     # 5. Layout proofs. Without one the number is an obligation.
-    for pattern, needs_code in s["layout_patterns"]:
+    for pattern, kind in s["layout_patterns"]:
         for match in pattern.finditer(
             window, max(0, offset - 80), min(len(window), offset + len(raw) + 80)
         ):
             if not (match.start() <= offset and offset + len(raw) <= match.end()):
                 continue
-            if needs_code and not _CODE_MARKER.search(match.group(0)):
+            reference = match.group(0)
+            local = (offset - match.start(), offset + len(raw) - match.start())
+            if kind == "code" and not _CODE_MARKER.search(reference):
                 continue  # `597(1)`: a number glued to `(N)`, no designator
-            if _open_list_element(
-                match.group(0),
-                offset - match.start(),
-                offset + len(raw) - match.start(),
-                window[match.end() :],
+            if kind == "act-year" and not (
+                _YEAR.fullmatch(raw)
+                and _NAMED_TITLE_BEFORE.search(window[: match.start()])
+            ):
+                continue  # `Order 2500`: no named title, or not a year
+            if "," in raw and "(" in reference[: local[0]]:
+                continue  # `section 5(2,000)`: an amount inside the brackets
+            if _open_list_element(reference, *local, window[match.end() :]):
+                continue
+            if _unproven_alternative(
+                reference,
+                *local,
+                window[max(0, match.start() - 60) : match.start()],
+                window[match.end() : match.end() + 60],
             ):
                 continue
             return ObligationReading(False, "layout:reference")
@@ -527,6 +563,31 @@ def _open_list_element(reference: str, start: int, end: int, rest: str) -> bool:
     closes = re.search(r"(?:,\s*)?\b(?:and|or)\s+\S", reference[end:], re.IGNORECASE)
     ends = re.match(r"\s*(?:[.;:,)\]]|\Z|(?:of|in|above|below)\b)", rest, re.IGNORECASE)
     return not (closes and ends)
+
+
+def _unproven_alternative(
+    reference: str, start: int, end: int, before: str, after: str
+) -> bool:
+    """Whether the number at reference[start:end] is an `and`/`or` element
+    that the reference does not prove.
+
+    The element counts only when it has the shape of the head element (a
+    bare number after a bare number: `Section 202 or 236`), holds no
+    thousands separator, and no `whichever`, `greater of` or `lesser of`
+    context surrounds the reference: `paragraph (1) or 20, whichever is
+    greater` and `the lesser of the amount in section 5 or 2,500` read a
+    value.
+    """
+
+    if not re.search(r"\b(?:and|or)\s+\Z", reference[:start], re.IGNORECASE):
+        return False
+    number = reference[start:end]
+    if "," in number:
+        return True
+    if _ALTERNATIVE_CONTEXT.search(before) or _ALTERNATIVE_CONTEXT.search(after):
+        return True
+    head = re.search(r"(?:[A-Za-z§]+\.?\s+)([(\w])", reference)
+    return not (head and head.group(1).isdigit() and number[:1].isdigit())
 
 
 def _is_layout_header(header: str) -> bool:
