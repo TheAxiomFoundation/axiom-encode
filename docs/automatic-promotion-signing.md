@@ -258,8 +258,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   `<jurisdiction>/<legislation|policies|regulations|statutes>/[…/]name.yaml`
   with no segment that starts with a dot; the changed files are exactly each
   unit's module and companion, all new, with no two paths that differ only by
-  letter case; the citation has the form that the signing selector takes and
-  starts with the repository's country (the file mode is not a fact of the
+  letter case; the citation has the form that the signing selector takes,
+  starts with the repository's country and is the citation of no other unit,
+  also by letter case (the file mode is not a fact of the
   gate: the tree check of the signing admission refuses a link or an
   executable file) (a candidate that also changes the
   index file is refused, which is stricter than the owner-dispatch
@@ -349,7 +350,8 @@ Steps 1 to 6 are for the repository owner or the organization owner. No pull
 request does them.
 
 1. **Now, independent of this plan.** The environment `apply-signing` holds a
-   signing key, has no required reviewer and is selected by no workflow.
+   signing key, has no required reviewer and is named by no workflow
+   revision on `main`.
    Delete the secret until step 6 (`docs/merge-guard-key-protection.md`,
    step A).
 2. Protect the signing boundary on encoder `main`: a ruleset that requires a

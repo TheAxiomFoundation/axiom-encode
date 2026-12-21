@@ -928,6 +928,30 @@ def test_two_units_with_one_file_refuse(opened: None) -> None:
     assert "two units name the same file" in decision.reasons
 
 
+@pytest.mark.parametrize("citation", [CITATION, CITATION.replace("statute", "Statute")])
+def test_two_units_of_one_citation_refuse(opened: None, citation: str) -> None:
+    """The signing selector takes one unit per citation."""
+
+    units = (
+        unit(),
+        unit(
+            citation=citation,
+            module_path=SECOND,
+            companion_path=SECOND_TEST,
+            record=record(citation, SECOND),
+        ),
+    )
+    decision = gate.decide(
+        facts(
+            units=units,
+            changed_files=FOUR_FILES,
+            statuses=(status(description=description(*units)),),
+        )
+    )
+    assert decision.dispatch is False
+    assert "two units name the same citation" in decision.reasons
+
+
 def test_one_bad_unit_of_two_refuses_all(opened: None) -> None:
     units = (unit(), second_unit(rule_count=0))
     decision = gate.decide(

@@ -368,6 +368,15 @@ def _unit_reasons(
     country = str(facts.repository)[-2:]
     reasons: list[str] = []
     admitted: list[tuple[str, dict]] = []
+    # The signing selector takes one unit per citation; two units of one
+    # citation (also by letter case) are refused before it is asked.
+    citations = [
+        str(unit.citation).lower()
+        for unit in units
+        if _is_citation(unit.citation, country)
+    ]
+    if len(set(citations)) != len(citations):
+        reasons.append("two units name the same citation")
     for unit in units:
         name = str(unit.module_path)
         rules = _count(unit.rule_count)
