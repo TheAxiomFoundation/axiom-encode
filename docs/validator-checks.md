@@ -357,19 +357,20 @@ The check reads it only for the row that the source attestation resolved for
 this citation in this release.
 
 The heading states a start only in the effective-label shape
-(`heading_effective_date`): a commencement label (`Effective`, `Effective:`,
-`Effective Date:`, `Effective on`) stands right before the heading's sole
-date, the date ends the heading (only closing punctuation follows), and the
-year has four digits, from 1900 to 2099. No other date or year may stand in
-the heading. A short list only narrows the shape: a limit (`prior to`,
-`before`, `after`, `until`), an end (`repealed`, `superseded`, `expired`), a
-negation (`not`, `no longer`) or a revision, amendment or transmittal stamp
-(`Rev.`, `Updated`, `Changes`, `Transmittal`, `TN`) anywhere before the label
-states no start. A date in the middle of the heading or a date without the
-label lacks the shape. The encoder shows a witnessed heading as `heading` in
-`provision-metadata.txt` (when the unit has manifest metadata), and the
-prompt's start rule names the heading and its date only when the heading has
-this shape.
+(`heading_effective_date`), a positive structure: an optional short subject,
+then a commencement label (`Effective`, `Effective:`, `Effective Date:`,
+`Effective on`), then the heading's only date, which ends the heading (only
+closing punctuation follows). The subject is an optional outline marker
+(`C.`, `2.`), neutral words that name a table, a rate or a policy (`Policy`,
+`Income Limits`, `Basis-of-Issuance Tables`) and an optional separator. Any
+other word before the label states no start: a limit (`prior to`, `before`),
+an end, a negation, a condition, a revision or transmittal stamp, an
+identifier, or another date or year. The year has four digits, from 1900 to
+2099. A numeric day and month that can be read either way (`10/01/2025`)
+state no start, and a letter or digit outside ASCII refuses the shape. The
+encoder shows a witnessed heading as `heading` in `provision-metadata.txt`
+(when the unit has manifest metadata), and the prompt's start rule names the
+heading and its date only when the heading has this shape.
 
 The check uses the floor as a proposed calendar convention. Its calculation
 establishes no legal commencement, first corpus custody or text continuity,

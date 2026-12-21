@@ -30,7 +30,6 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
     heading_effective_date,
-    heading_prints_only_date,
     publisher_heading_in_records,
     recorded_publisher_heading,
     text_prints_date,
@@ -152,12 +151,32 @@ def test_document_label_is_not_a_publisher_heading(heading, unit):
     assert witness(heading, parent=parent, **unit) is None
 
 
+def test_each_document_label_alone_refuses_the_heading():
+    own = HEADINGS[1]
+    # Only the parent's heading is the unit's heading.
+    assert witness(own, parent=row(DOCUMENT, own, title="Doc")) is None
+    # Only the parent's title is the unit's heading.
+    assert witness(own, parent=row(DOCUMENT, "Doc", title=own)) is None
+    # Only the unit's own title is the heading.
+    assert witness(own, title=own, parent=row(DOCUMENT, "Doc", title="Doc")) is None
+    # None of them: the heading is the unit's own.
+    assert witness(own, title="Doc", parent=row(DOCUMENT, "Doc", title="Doc")) == own
+
+
+def test_rows_without_a_source_document_have_no_publisher_heading():
+    parent = row(DOCUMENT, TITLE, source_path=None)
+    assert witness(HEADINGS[1], parent=parent, source_path=None) is None
+
+
 @pytest.mark.parametrize(
     ("citation_segment", "heading", "unit"),
     [
         # A positional page label with a date in it.
         ("page-7", "Page 7 (October 1, 2025)", {"page_number": 7}),
         ("page-7", "Page 7", {"page_number": "7"}),
+        # The page number alone, not the segment, names the position.
+        ("block-9", "Page 7 (October 1, 2025)", {"page_number": 7}),
+        ("block-9", "Page 7 (October 1, 2025)", {"page_number": " 7 "}),
         # A label built from the citation segment.
         ("7201", "HTS 7201 effective October 1, 2025", {}),
         # A slug segment printed with a space for its separator.
@@ -187,30 +206,6 @@ def test_heading_shared_with_a_sibling_is_not_the_units_own():
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("heading", "value", "expected"),
-    [
-        ("Effective: October 1, 2025", date(2025, 10, 1), True),
-        ("Effective: October 1, 2025", date(2024, 10, 1), False),
-        ("Rates effective 10/01/2025", date(2025, 10, 1), True),
-        ("Rates, January 2021", date(2021, 1, 1), True),
-        # The recorded defect: a space inside the year prints no date.
-        ("Effective: October 1, 20 20", date(2020, 10, 1), False),
-        # An all-digit form with a two-digit year is an identifier as often.
-        ("PM 06-05-03", date(2003, 6, 5), False),
-        # A two-digit year names no century, in any form.
-        ("Effective 1 October 25", date(2025, 10, 1), False),
-        ("Effective 1 October 25", date(1925, 10, 1), False),
-        ("Effective 1 October 2025", date(2025, 10, 1), True),
-        # Two dates or a stray year name no single start.
-        ("October 1, 2024 - September 30, 2025", date(2024, 10, 1), False),
-        ("Effective October 1, 2025 (revised 2026)", date(2025, 10, 1), False),
-    ],
-)
-def test_heading_prints_only_date(heading, value, expected):
-    assert heading_prints_only_date(heading, value) is expected
-
-
 # The effective-label shape: a commencement label right before the heading's
 # only date, at the end. Synthetic headings in the shapes found in the bound
 # release; none is corpus text.
@@ -230,6 +225,14 @@ EFFECTIVE_SHAPES = [
     ("Effective October 2025", date(2025, 10, 1)),
     ("Payment Charts Effective 11/2013", date(2013, 11, 1)),
     ("Effective on 2025-10-01.", date(2025, 10, 1)),
+    ("C. Policy Effective 10/13/2025", date(2025, 10, 13)),
+    ("2. TANF program maximum payment charts Effective July 1, 2023", date(2023, 7, 1)),
+    ("Basis-of-Issuance Tables Effective October 1, 2025", date(2025, 10, 1)),
+    (
+        "Personal Care or Nursing Care Rates, Effective January 1, 2025",
+        date(2025, 1, 1),
+    ),
+    ("Policy (Effective October 1, 2025)", date(2025, 10, 1)),
 ]
 # Each limit, end, revision or transmittal shape stays refused.
 NOT_A_START_SHAPES = [
@@ -301,6 +304,34 @@ NOT_A_START_SHAPES = [
     # Another date without a four-digit year.
     ("Table of 10/01/24 Effective October 1, 2025", date(2025, 10, 1)),
     ("October 1 Rates Effective October 1, 2025", date(2025, 10, 1)),
+    # A word split by a line-break hyphen or joined by an underscore.
+    ("Termi- nated Effective October 1, 2025", date(2025, 10, 1)),
+    ("Discon-tinued Effective October 1, 2025", date(2025, 10, 1)),
+    ("Re- vised Effective October 1, 2025", date(2025, 10, 1)),
+    ("Rates_Repealed Effective October 1, 2025", date(2025, 10, 1)),
+    ("Prior_to Effective October 1, 2025", date(2025, 10, 1)),
+    # An end, a revision, an identifier or an uncertain date in other words.
+    (
+        "Elimination of the Standard Utility Allowance Effective October 1, 2025",
+        date(2025, 10, 1),
+    ),
+    ("Removal of Time Limit Effective October 1, 2025", date(2025, 10, 1)),
+    ("Phase-Out Effective October 1, 2025", date(2025, 10, 1)),
+    ("Policy Modified Effective October 1, 2025", date(2025, 10, 1)),
+    ("Policy Clarification Effective October 1, 2025", date(2025, 10, 1)),
+    ("Policy Version 3.1 Effective: October 1, 2025", date(2025, 10, 1)),
+    ("Policy Memo PM 25-03 Effective October 1, 2025", date(2025, 10, 1)),
+    ("Projected Effective Date: October 1, 2025", date(2025, 10, 1)),
+    ("Cost of Living Adjustment Effective January 1, 2025", date(2025, 1, 1)),
+    (
+        "Rental Subsidies For Residents Of Texas (Effective 2/27/2000)",
+        date(2000, 2, 27),
+    ),
+    # A label glued to a subject word, a digit or a letter outside ASCII.
+    ("Policyeffective October 1, 2025", date(2025, 10, 1)),
+    ("Policy Effective October \uff11, 2025", date(2025, 10, 1)),
+    ("P\u043elicy Effective October 1, 2025", date(2025, 10, 1)),
+    ("Policie\u017f Effective October 1, 2025", date(2025, 10, 1)),
     # A fiscal, calendar or program year with a two-digit year.
     ("FFY 26 Allotments Effective October 1, 2025", date(2025, 10, 1)),
     ("FFY26 Rates Effective October 1, 2025", date(2025, 10, 1)),
@@ -313,7 +344,8 @@ NOT_A_START_SHAPES = [
     ("R\u0435pealed Effective October 1, 2025", date(2025, 10, 1)),
 ]
 
-# Each narrowing word refuses the shape on its own (one case per word).
+# Words that state no start refuse the shape (the subject before the label
+# admits only neutral words that name a table, a rate or a policy).
 NARROWING_WORDS = [
     "Prior",
     "Before",
@@ -405,7 +437,7 @@ NARROWING_WORDS = [
 
 
 @pytest.mark.parametrize("word", NARROWING_WORDS)
-def test_each_narrowing_word_refuses_the_shape(word):
+def test_words_that_state_no_start_refuse_the_shape(word):
     assert heading_effective_date(f"Rates {word} Effective October 1, 2025") is None
     assert heading_effective_date(f"{word} Rates Effective October 1, 2025") is None
 
