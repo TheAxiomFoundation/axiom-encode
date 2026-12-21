@@ -516,7 +516,7 @@ def test_corpus_provider_reads_the_document_pages_of_the_release(tmp_path):
     ]
     # Another document's pages and a non-page child are not the document's pages.
     rows += [
-        {"citation_path": f"{document}-b/page-1", "heading": "Other", "body": "x"},
+        {"citation_path": f"{document}-b/page-50", "heading": "Other", "body": "x"},
         {"citation_path": f"{document}/section-1", "heading": "Section", "body": "y"},
     ]
     _write_rows(
