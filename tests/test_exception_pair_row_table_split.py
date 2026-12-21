@@ -1,0 +1,531 @@
+"""Independent rows of one table case supply paired exception evidence.
+
+A row-ordered case asserts one value per row of its one table. When every
+asserted rule reads only its own row, row k is the one-row case with that row,
+so two rows that differ in one input form a pair. Every other shape keeps the
+old refusal.
+"""
+
+from __future__ import annotations
+
+import copy
+import functools
+
+import pytest
+import yaml
+
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import (
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    numeric_value_is_grounded,
+)
+
+CITATION = "nz/statute/act/synthetic/section/1"
+REFERENCE = "nz:statutes/act/synthetic/section/1#"
+OUTPUT = "payment_is_payable"
+SOURCE = "(1) The payment is payable unless an exemption applies."
+EXTRACT = functools.partial(
+    extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
+)
+EXEMPT = REFERENCE + "input.exemption_applies"
+RESIDENT = REFERENCE + "input.resident"
+PERIOD = {
+    "period_kind": "custom",
+    "name": "day",
+    "start": "2026-01-01",
+    "end": "2026-01-01",
+}
+
+
+def _payload(formula="not exemption_applies"):
+    return {
+        "format": "rulespec/v1",
+        "module": {"source_verification": {"corpus_citation_path": CITATION}},
+        "inputs": [
+            {
+                "name": "exemption_applies",
+                "entity": "Payment",
+                "dtype": "Boolean",
+                "period": "Day",
+            },
+            {
+                "name": "resident",
+                "entity": "Payment",
+                "dtype": "Boolean",
+                "period": "Day",
+            },
+        ],
+        "rules": [
+            {
+                "name": OUTPUT,
+                "kind": "derived",
+                "entity": "Payment",
+                "dtype": "Judgment",
+                "period": "Day",
+                "source": CITATION + "(1)",
+                "versions": [{"formula": formula}],
+            }
+        ],
+    }
+
+
+def _table_case(rows, values, *, entity="Payment"):
+    return {
+        "name": "rows",
+        "period": dict(PERIOD),
+        "input": {},
+        "tables": {entity: [dict(row) for row in rows]},
+        "output": {REFERENCE + OUTPUT: list(values)},
+    }
+
+
+def _paired_issues(cases, *, payload=None):
+    result = sc.analyze_complete_source_unit(
+        yaml.safe_dump(_payload() if payload is None else payload),
+        SOURCE,
+        corpus_citation_path=CITATION,
+        test_cases=cases,
+        extract_numeric_occurrences=EXTRACT,
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+    return [
+        issue for issue in result.issues if "require paired positive/blocking" in issue
+    ]
+
+
+def _one_row_cases(rows, values):
+    return [
+        {
+            "name": f"row_{index}",
+            "period": dict(PERIOD),
+            "input": {},
+            "tables": {"Payment": [dict(row)]},
+            "output": {REFERENCE + OUTPUT: [value]},
+        }
+        for index, (row, value) in enumerate(zip(rows, values))
+    ]
+
+
+PAIR_ROWS = [{EXEMPT: False}, {EXEMPT: True}]
+PAIR_VALUES = ["holds", "not_holds"]
+
+
+def test_two_independent_rows_of_one_table_supply_the_pair():
+    case = _table_case(PAIR_ROWS, PAIR_VALUES)
+    untouched = copy.deepcopy(case)
+
+    assert _paired_issues(_one_row_cases(PAIR_ROWS, PAIR_VALUES)[:1])
+    assert not _paired_issues(_one_row_cases(PAIR_ROWS, PAIR_VALUES))
+    assert not _paired_issues([case])
+    assert case == untouched
+
+
+def test_a_pair_inside_a_longer_table_is_found():
+    rows = [
+        {EXEMPT: False, RESIDENT: True},
+        {EXEMPT: True, RESIDENT: False},
+        {EXEMPT: True, RESIDENT: True},
+    ]
+    payload = _payload("not exemption_applies or not resident")
+    values = ["holds", "holds", "not_holds"]
+
+    assert not _paired_issues([_table_case(rows, values)], payload=payload)
+
+
+def test_a_row_identity_key_does_not_count_as_an_input():
+    rows = [{"id": "a", EXEMPT: False}, {"id": "b", EXEMPT: True}]
+
+    assert not _paired_issues([_table_case(rows, PAIR_VALUES)])
+
+
+def test_rows_that_differ_in_two_inputs_still_fail():
+    rows = [{EXEMPT: False, RESIDENT: True}, {EXEMPT: True, RESIDENT: False}]
+    payload = _payload("not exemption_applies and resident")
+
+    issues = _paired_issues([_table_case(rows, PAIR_VALUES)], payload=payload)
+    assert issues
+
+
+def test_equal_row_outputs_still_fail():
+    assert _paired_issues([_table_case(PAIR_ROWS, ["holds", "holds"])])
+
+
+@pytest.mark.parametrize(
+    "values",
+    [["holds"], ["holds", "not_holds", "holds"], ["holds", None], ["holds", ["x"]]],
+)
+def test_a_list_that_does_not_give_one_plain_value_per_row_still_fails(values):
+    assert _paired_issues([_table_case(PAIR_ROWS, values)])
+
+
+def test_two_tables_still_fail():
+    case = _table_case(PAIR_ROWS, PAIR_VALUES)
+    case["tables"]["Household"] = [{}]
+
+    assert _paired_issues([case])
+
+
+def test_flat_input_beside_the_table_still_fails():
+    case = _table_case(PAIR_ROWS, PAIR_VALUES)
+    case["input"] = {RESIDENT: True}
+
+    assert _paired_issues([case])
+
+
+def test_a_table_of_another_entity_still_fails():
+    case = _table_case(PAIR_ROWS, PAIR_VALUES, entity="Person")
+
+    assert _paired_issues([case])
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        # Aggregates read every row of the table.
+        "not exemption_applies and count_where(payments, exemption_applies) < 2",
+        "not exemption_applies and sum(payments.amount) >= 0",
+        "not exemption_applies and len(payments) > 0",
+        # A relation read or an imported path leaves the row.
+        "not exemption_applies and household.resident",
+        "not exemption_applies and household->resident",
+        "not exemption_applies and other/module/resident",
+        # A name that is not declared is not proven to be a row fact.
+        "not exemption_applies and undeclared_fact",
+    ],
+)
+def test_a_rule_that_reads_beyond_its_row_still_fails(formula):
+    payload = _payload(formula)
+
+    assert _paired_issues([_table_case(PAIR_ROWS, PAIR_VALUES)], payload=payload)
+
+
+def test_an_input_of_another_entity_still_fails():
+    payload = _payload("not exemption_applies and resident")
+    payload["inputs"][1]["entity"] = "Household"
+    rows = [{EXEMPT: False, RESIDENT: True}, {EXEMPT: True, RESIDENT: True}]
+
+    assert _paired_issues([_table_case(rows, PAIR_VALUES)], payload=payload)
+
+
+def test_a_helper_rule_that_sums_rows_still_fails():
+    payload = _payload("not exemption_applies and payment_count_is_small")
+    payload["rules"].append(
+        {
+            "name": "payment_count_is_small",
+            "kind": "derived",
+            "entity": "Payment",
+            "dtype": "Boolean",
+            "period": "Day",
+            "versions": [{"formula": "count_where(payments, resident) < 2"}],
+        }
+    )
+
+    assert _paired_issues([_table_case(PAIR_ROWS, PAIR_VALUES)], payload=payload)
+
+
+def test_a_helper_rule_of_another_entity_still_fails():
+    payload = _payload("not exemption_applies and household_is_resident")
+    payload["rules"].append(
+        {
+            "name": "household_is_resident",
+            "kind": "derived",
+            "entity": "Household",
+            "dtype": "Boolean",
+            "period": "Day",
+            "versions": [{"formula": "true"}],
+        }
+    )
+
+    assert _paired_issues([_table_case(PAIR_ROWS, PAIR_VALUES)], payload=payload)
+
+
+def test_a_same_entity_helper_and_a_parameter_keep_the_row_proof():
+    payload = _payload("not exemption_applies and payment_is_large")
+    payload["inputs"].append(
+        {"name": "amount", "entity": "Payment", "dtype": "Money", "period": "Day"}
+    )
+    payload["rules"].extend(
+        [
+            {
+                "name": "payment_is_large",
+                "kind": "derived",
+                "entity": "Payment",
+                "dtype": "Boolean",
+                "period": "Day",
+                "versions": [{"formula": "max(amount, 0) >= minimum_amount"}],
+            },
+            {
+                "name": "minimum_amount",
+                "kind": "parameter",
+                "dtype": "Money",
+                "versions": [{"effective_from": "2000-01-01", "formula": "10"}],
+            },
+        ]
+    )
+    amount = REFERENCE + "input.amount"
+    rows = [{EXEMPT: False, amount: 50}, {EXEMPT: True, amount: 50}]
+
+    assert sc._rule_reads_only_its_row(
+        OUTPUT,
+        "Payment",
+        local_rules={rule["name"]: rule for rule in payload["rules"]},
+        input_declarations={item["name"]: item for item in payload["inputs"]},
+        parameter_rules={"minimum_amount": payload["rules"][-1]},
+    )
+    principal = {rule["name"]: rule for rule in payload["rules"]}
+    case = _table_case(rows, PAIR_VALUES)
+    _views, _originals, split = sc._exception_row_witness_views(
+        principal,
+        {OUTPUT: [case]},
+        local_rules=principal,
+        input_declarations={item["name"]: item for item in payload["inputs"]},
+        parameter_rules={"minimum_amount": payload["rules"][-1]},
+    )
+    assert split == {id(case)}
+
+    inline = _payload("not exemption_applies and amount >= 10")
+    inline["inputs"].append(payload["inputs"][-1])
+    assert not _paired_issues([case], payload=inline)
+
+
+def test_the_row_proof_refuses_a_cycle_free_unknown_and_untokenized_formula():
+    declarations = {
+        "exemption_applies": {"name": "exemption_applies", "entity": "Payment"}
+    }
+
+    def proof(formula, kind="derived"):
+        rule = {
+            "name": OUTPUT,
+            "kind": kind,
+            "entity": "Payment",
+            "versions": [{"formula": formula}],
+        }
+        return sc._rule_reads_only_its_row(
+            OUTPUT,
+            "Payment",
+            local_rules={OUTPUT: rule},
+            input_declarations=declarations,
+            parameter_rules={},
+        )
+
+    assert proof("not exemption_applies")
+    assert proof("if exemption_applies: 0 else: 1")
+    assert not proof("not exemption_applies", kind="derived_relation")
+    assert not proof("exemption_applies ? 1")
+    assert not proof("x = exemption_applies")
+    assert not proof("unknown_call(exemption_applies)")
+    assert not proof('"unterminated')
+
+
+def test_split_rows_are_distinct_pair_identities():
+    payload = _payload("not exemption_applies or not resident")
+    rows = [
+        {EXEMPT: False, RESIDENT: True},
+        {EXEMPT: True, RESIDENT: True},
+        {EXEMPT: True, RESIDENT: False},
+    ]
+    case = _table_case(rows, ["holds", "not_holds", "holds"])
+    principal = {rule["name"]: rule for rule in payload["rules"]}
+    views, originals, split = sc._exception_row_witness_views(
+        principal,
+        {OUTPUT: [case]},
+        local_rules=principal,
+        input_declarations={item["name"]: item for item in payload["inputs"]},
+        parameter_rules={},
+    )
+
+    assert split == {id(case)}
+    assert len(views[OUTPUT]) == 3
+    assert len(set(originals.values())) == 3
+    assert all(originals[id(view)] == id(view) for view in views[OUTPUT])
+
+
+DECLARATIONS = {
+    "exemption_applies": {"name": "exemption_applies", "entity": "Payment"},
+    "resident": {"name": "resident", "entity": "Payment"},
+    "household_size": {"name": "household_size", "entity": "Household"},
+}
+
+
+def _rules(formula, *, kind="derived", entity="Payment", extra=()):
+    rules = {
+        OUTPUT: {
+            "name": OUTPUT,
+            "kind": kind,
+            "entity": entity,
+            "versions": [{"formula": formula}],
+        }
+    }
+    for rule in extra:
+        rules[rule["name"]] = rule
+    return rules
+
+
+def _proof(rules, *, parameters=()):
+    return sc._rule_reads_only_its_row(
+        OUTPUT,
+        "Payment",
+        local_rules=rules,
+        input_declarations=DECLARATIONS,
+        parameter_rules={name: {"kind": "parameter"} for name in parameters},
+    )
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "not exemption_applies",
+        "if exemption_applies: 0 else: max(1, 2)",
+        "not exemption_applies and limit_table[resident]",
+    ],
+)
+def test_the_row_proof_accepts_row_facts_parameters_and_scalar_calls(formula):
+    assert _proof(_rules(formula), parameters=("limit_table",))
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        # Every name below is declared, so only the named guard can refuse.
+        "not exemption_applies and sum(resident) > 0",
+        "not exemption_applies and count_where(resident, exemption_applies) < 2",
+        "not exemption_applies and len(resident) > 0",
+        "not exemption_applies and resident.exemption_applies",
+        "not exemption_applies and resident->exemption_applies",
+        "not exemption_applies and statutes/other/resident",
+        "not exemption_applies and household_size > 2",
+        "not exemption_applies and undeclared_fact",
+        "exemption_applies ? 1",
+    ],
+)
+def test_the_row_proof_refuses_reads_beyond_the_row(formula):
+    assert not _proof(_rules(formula))
+
+
+def test_the_row_proof_refuses_other_rule_kinds_entities_and_empty_rules():
+    assert not _proof(_rules("not exemption_applies", kind="derived_relation"))
+    assert not _proof(_rules("not exemption_applies", entity="Household"))
+    rules = _rules("true")
+    rules[OUTPUT]["versions"] = [{"effective_from": "2026-01-01"}]
+    assert not _proof(rules)
+    assert not _proof({})
+
+
+@pytest.mark.parametrize(
+    ("helper_entity", "helper_formula", "accepted"),
+    [
+        ("Payment", "resident", True),
+        ("Payment", "sum(resident) > 0", False),
+        ("Payment", "undeclared_fact", False),
+        ("Household", "true", False),
+    ],
+)
+def test_the_row_proof_follows_local_helper_rules(
+    helper_entity, helper_formula, accepted
+):
+    helper = {
+        "name": "helper",
+        "kind": "derived",
+        "entity": helper_entity,
+        "versions": [{"formula": helper_formula}],
+    }
+    rules = _rules("not exemption_applies and helper", extra=(helper,))
+    assert _proof(rules) is accepted
+
+
+def _split(case, formula="not exemption_applies"):
+    rules = _rules(formula)
+    return sc._row_local_table_rows(
+        case,
+        principal_rules=rules,
+        local_rules=rules,
+        input_declarations=DECLARATIONS,
+        parameter_rules={},
+    )
+
+
+def test_the_splitter_gives_one_case_per_row():
+    case = _table_case(PAIR_ROWS, PAIR_VALUES)
+    rows = _split(case)
+
+    assert [row["tables"] for row in rows] == [
+        {"Payment": [PAIR_ROWS[0]]},
+        {"Payment": [PAIR_ROWS[1]]},
+    ]
+    assert [row["output"] for row in rows] == [
+        {REFERENCE + OUTPUT: ["holds"]},
+        {REFERENCE + OUTPUT: ["not_holds"]},
+    ]
+    assert all(row["period"] == case["period"] for row in rows)
+
+
+def _bad_shapes():
+    flat = _table_case(PAIR_ROWS, PAIR_VALUES)
+    flat["input"] = {RESIDENT: True}
+    two_tables = _table_case(PAIR_ROWS, PAIR_VALUES)
+    two_tables["tables"]["Household"] = [{}]
+    not_rows = _table_case(PAIR_ROWS, PAIR_VALUES)
+    not_rows["tables"]["Payment"] = [{EXEMPT: False}, "row"]
+    foreign = _table_case(PAIR_ROWS, PAIR_VALUES)
+    foreign["output"] = {REFERENCE + "other_output": PAIR_VALUES}
+    no_output = _table_case(PAIR_ROWS, PAIR_VALUES)
+    no_output["output"] = {}
+    scalar = _table_case(PAIR_ROWS, PAIR_VALUES)
+    scalar["output"] = {REFERENCE + OUTPUT: "holds"}
+    return {
+        "flat_input": flat,
+        "two_tables": two_tables,
+        "row_not_a_mapping": not_rows,
+        "output_not_a_principal_rule": foreign,
+        "no_output": no_output,
+        "scalar_output": scalar,
+        "one_row": _table_case(PAIR_ROWS[:1], PAIR_VALUES[:1]),
+        "short_list": _table_case(PAIR_ROWS, PAIR_VALUES[:1]),
+        "null_value": _table_case(PAIR_ROWS, ["holds", None]),
+        "nested_value": _table_case(PAIR_ROWS, ["holds", ["not_holds"]]),
+        "other_entity": _table_case(PAIR_ROWS, PAIR_VALUES, entity="Person"),
+    }
+
+
+@pytest.mark.parametrize("shape", sorted(_bad_shapes()))
+def test_the_splitter_refuses_every_other_shape(shape):
+    assert _split(_bad_shapes()[shape]) is None
+
+
+def test_the_splitter_refuses_a_rule_that_reads_beyond_its_row():
+    assert _split(_table_case(PAIR_ROWS, PAIR_VALUES), "sum(resident) > 0") is None
+
+
+def test_a_split_table_without_a_pair_is_not_called_row_ordered():
+    issues = _paired_issues([_table_case(PAIR_ROWS, ["holds", "holds"])])
+    assert issues
+    assert "Row-ordered outputs" not in " ".join(issues)
+
+    unsplit = _table_case(PAIR_ROWS, ["holds", "holds"])
+    unsplit["input"] = {RESIDENT: True}
+    assert "Row-ordered outputs" in " ".join(_paired_issues([unsplit]))
+
+
+def test_the_splitter_refuses_an_output_of_a_local_rule_that_is_not_principal():
+    helper = {
+        "name": "helper",
+        "kind": "derived",
+        "entity": "Payment",
+        "versions": [{"formula": "resident"}],
+    }
+    local = _rules("not exemption_applies", extra=(helper,))
+    case = _table_case(PAIR_ROWS, PAIR_VALUES)
+    case["output"] = {REFERENCE + "helper": PAIR_VALUES}
+
+    assert (
+        sc._row_local_table_rows(
+            case,
+            principal_rules=_rules("not exemption_applies"),
+            local_rules=local,
+            input_declarations=DECLARATIONS,
+            parameter_rules={},
+        )
+        is None
+    )

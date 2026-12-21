@@ -31401,25 +31401,36 @@ def _companion_test_issues(
                 )
             ),
         )
+        (
+            exception_row_asserted_by_rule,
+            exception_row_originals,
+            split_row_cases,
+        ) = _exception_row_witness_views(
+            principal_rules,
+            asserted_by_rule,
+            local_rules=local_rules or {},
+            input_declarations=input_declarations or {},
+            parameter_rules=parameter_rules,
+        )
         row_allocation = (
             _RowExceptionAllocation(
-                row_asserted_by_rule,
-                row_case_originals,
+                exception_row_asserted_by_rule,
+                exception_row_originals,
                 {
                     witness
                     for witness in _toggled_formula_boolean_selectors(
                         principal_rules,
-                        asserted_by_rule=row_asserted_by_rule,
+                        asserted_by_rule=exception_row_asserted_by_rule,
                         formula_environment=formula_environment,
                         calendar_date_declarations=calendar_date_declarations,
                     )
                     if any(
-                        identity in row_case_originals
+                        identity in exception_row_originals
                         for identity in witness.case_pair_identity
                     )
                 },
             )
-            if row_case_originals
+            if exception_row_originals
             else None
         )
         student_exception_branches = tuple(
@@ -31883,7 +31894,9 @@ def _companion_test_issues(
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
                 f"({len(value)} rows)"
                 for case in cases
-                if isinstance(outputs := case.get("output"), dict)
+                # A split table was read row by row; its rows lack a pair.
+                if id(case) not in split_row_cases
+                and isinstance(outputs := case.get("output"), dict)
                 for key, value in outputs.items()
                 if str(key).rsplit("#", 1)[-1] in principal_rules
                 and isinstance(value, list)
@@ -43042,7 +43055,7 @@ _FIRST_GAP_FILLER = re.compile(
     r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?"
     r"(?:(?:a|an|the|einem?|einer|dem|der|das)\s+)?"
     r"(?:(?:zu\s+versteuernd\w*|maßgeblich\w*)\s+)?"
-    r"(?:(?:einkommen|betrag|wert|income|amount|age)\s+)?"
+    r"(?:(?:einkommen|betrag|wert|income|amount|age|average)\s+)?"
     r"(?:(?:von|of)\s+)?"
     r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?",
     flags=re.IGNORECASE,
@@ -48439,6 +48452,9 @@ _STATED_BOUND_NEGATION = re.compile(
 _STATED_BOUND_ALTERNATIVE = re.compile(
     r"\b(?:or|equals?|equal(?:ed|ing)|equivalent)\b", flags=re.IGNORECASE
 )
+# The words a bound phrase may have before its number: "the", or "an average
+# of" ("at least an average of 20 hours" bounds the average at 20).
+_STATED_BOUND_GAP = r"(?:(?:(?:a|an|the)\s+)?average\s+of\s+|the\s+)?"
 _StatedBound = tuple[float, str, bool]
 # Narrowing only (the bare noun "disregard", as in "the $35 disregard", is
 # not a negative effect): a clause with a negative effect ("are disregarded", "no
@@ -48494,8 +48510,17 @@ def _stated_bounds(
         values = (float(occurrence.value), *map(float, occurrence.alternative_values))
         before = text[max(0, occurrence.start - 48) : occurrence.start]
         after = text[occurrence.end : occurrence.end + 48]
-        if _STATED_BOUND_NEGATION.search(before[-32:]) or (
-            _STATED_BOUND_ALTERNATIVE.search(before[-32:])
+        # The negation window ends at the bound phrase, also when "an average
+        # of" sits between the phrase and the number. Those words hold no
+        # negation and no joined phrase, so dropping them only widens it.
+        window = re.sub(
+            r"(?:(?:a|an|the)\s+)?average\s+of\s+(\$?\s*)$",
+            r"\1",
+            before,
+            flags=re.IGNORECASE,
+        )[-32:]
+        if _STATED_BOUND_NEGATION.search(window) or (
+            _STATED_BOUND_ALTERNATIVE.search(window)
         ):
             continue
         is_dollar_amount = bool(re.search(r"\$\s*$", before)) or bool(
@@ -48505,7 +48530,9 @@ def _stated_bounds(
             relation
             for relation, pattern in _STATED_BOUND_BEFORE
             if re.search(
-                rf"\b(?:{pattern})\s+(?:the\s+)?\$?\s*$", before, flags=re.IGNORECASE
+                rf"\b(?:{pattern})\s+{_STATED_BOUND_GAP}\$?\s*$",
+                before,
+                flags=re.IGNORECASE,
             )
         } | {
             relation
@@ -51449,6 +51476,236 @@ def _sole_row_witness_views(
         name: [case if views[id(case)] is None else views[id(case)] for case in cases]
         for name, cases in asserted_by_rule.items()
     }, originals
+
+
+# Scalar functions of the pinned formula language. Each reads only its own
+# arguments; aggregates such as `sum`, `count_where` and `len` are not here.
+_ROW_LOCAL_SCALAR_FUNCTIONS = frozenset({"min", "max", "floor", "ceil", "abs", "round"})
+# Token kinds that cannot leave the row: names are checked one by one. A
+# relation read (`.`, `->`), an imported path, an assignment, or an entity or
+# amendment clause is not listed, so it stops the proof.
+_ROW_LOCAL_FORMULA_TOKENS = frozenset(
+    {
+        "IDENT",
+        "INT",
+        "FLOAT",
+        "STRING",
+        "DATE",
+        "TRUE",
+        "FALSE",
+        "AND",
+        "OR",
+        "NOT",
+        "IF",
+        "ELIF",
+        "ELSE",
+        "COLON",
+        "COMMA",
+        "LPAREN",
+        "RPAREN",
+        "LBRACKET",
+        "RBRACKET",
+        "PLUS",
+        "MINUS",
+        "STAR",
+        "SLASH",
+        "LT",
+        "GT",
+        "LE",
+        "GE",
+        "EQ",
+        "NE",
+        "EOF",
+    }
+)
+
+
+def _rule_reads_only_its_row(
+    rule_name: str,
+    entity: str,
+    *,
+    local_rules: Mapping[str, Mapping[str, Any]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Prove that a rule's value for one table row reads only that row.
+
+    Every formula of the rule, and of each local derived rule it reaches, may
+    name only: a declared input of ``entity``, a local ``derived`` rule of
+    ``entity`` (checked the same way), or a parameter. Calls are limited to
+    scalar functions, and no relation, path, or aggregate is read. Anything
+    else (an imported name, another entity, an undeclared name, an untokenized
+    formula, a rule without a formula) gives no proof.
+    """
+
+    pending = [rule_name]
+    visited: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        rule = local_rules.get(name)
+        if (
+            not isinstance(rule, Mapping)
+            or str(rule.get("kind") or "").strip().lower() != "derived"
+            or str(rule.get("entity") or "Case") != entity
+        ):
+            return False
+        versions = rule.get("versions")
+        formulas = [
+            str(version["formula"])
+            for version in (versions if isinstance(versions, list) else ())
+            if isinstance(version, dict) and version.get("formula") is not None
+        ]
+        if not formulas:
+            return False
+        for formula in formulas:
+            tokens = _rulespec_formula_tokens(formula)
+            if tokens is None:
+                return False
+            for token, following in zip(tokens, (*tokens[1:], ("EOF", "", 0, 0))):
+                kind, value = token[0], token[1]
+                if kind not in _ROW_LOCAL_FORMULA_TOKENS:
+                    return False
+                if kind != "IDENT":
+                    continue
+                if following[0] == "LPAREN":
+                    if value not in _ROW_LOCAL_SCALAR_FUNCTIONS:
+                        return False
+                    continue
+                if value in parameter_rules:
+                    continue
+                declaration = input_declarations.get(value)
+                if isinstance(declaration, Mapping):
+                    if str(declaration.get("entity") or "Case") != entity:
+                        return False
+                    continue
+                if value in local_rules:
+                    pending.append(value)
+                    continue
+                return False
+    return True
+
+
+def _row_local_table_rows(
+    case: dict[str, Any],
+    *,
+    principal_rules: Mapping[str, dict[str, Any]],
+    local_rules: Mapping[str, Mapping[str, Any]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]] | None:
+    """Split a row-ordered table case into one-row cases when rows are independent.
+
+    The runner queries every row of the case's one table and compares the
+    k-th listed value with row k. Row k's value is the value of a one-row case
+    with the same row only when nothing else of the case is read. So all of
+    these must hold, or ``None`` is returned:
+
+    * no flat ``input`` facts, and exactly one ``tables`` entity with two or
+      more rows, each a mapping;
+    * every asserted output is a list with one plain value per row, and its
+      rule is a principal rule;
+    * every asserted rule is a local derived rule of the table entity that
+      reads only its own row (``_rule_reads_only_its_row``).
+
+    Each returned case keeps the case's other keys, holds row k alone, and
+    asserts the k-th value of every output as a one-element list.
+    """
+
+    inputs = case.get("input")
+    tables = case.get("tables")
+    outputs = case.get("output")
+    if (
+        inputs not in (None, {})
+        or not isinstance(tables, dict)
+        or len(tables) != 1
+        or not isinstance(outputs, dict)
+        or not outputs
+    ):
+        return None
+    entity, rows = next(iter(tables.items()))
+    entity = str(entity)
+    if (
+        not isinstance(rows, list)
+        or len(rows) < 2
+        or not all(isinstance(row, dict) for row in rows)
+    ):
+        return None
+    for key, value in outputs.items():
+        name = str(key).rsplit("#", 1)[-1]
+        rule = principal_rules.get(name)
+        if (
+            rule is None
+            or not isinstance(value, list)
+            or len(value) != len(rows)
+            or any(isinstance(item, (dict, list)) or item is None for item in value)
+            # The proof also holds the rule to the table's entity.
+            or not _rule_reads_only_its_row(
+                name,
+                entity,
+                local_rules=local_rules,
+                input_declarations=input_declarations,
+                parameter_rules=parameter_rules,
+            )
+        ):
+            return None
+    return [
+        {
+            **case,
+            "tables": {entity: [row]},
+            "output": {key: [value[index]] for key, value in outputs.items()},
+        }
+        for index, row in enumerate(rows)
+    ]
+
+
+def _exception_row_witness_views(
+    principal_rules: Mapping[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    *,
+    local_rules: Mapping[str, Mapping[str, Any]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+) -> tuple[dict[str, list[dict[str, Any]]], dict[int, int], set[int]]:
+    """Row views for paired exception evidence, with independent rows split.
+
+    A one-row case maps to its original case, as in ``_sole_row_witness_views``.
+    A row of a split case is its own case: its view is its identity, so two rows
+    of one table can form a pair, and two pairs from one table stay distinct.
+    Also returns the identities of the split original cases.
+    """
+
+    splits: dict[int, list[dict[str, Any]] | None] = {}
+    expanded: dict[str, list[dict[str, Any]]] = {}
+    for name, cases in asserted_by_rule.items():
+        rule_cases: list[dict[str, Any]] = []
+        for case in cases:
+            if id(case) not in splits:
+                splits[id(case)] = _row_local_table_rows(
+                    case,
+                    principal_rules=principal_rules,
+                    local_rules=local_rules,
+                    input_declarations=input_declarations,
+                    parameter_rules=parameter_rules,
+                )
+            rows = splits[id(case)]
+            rule_cases.extend(rows if rows is not None else (case,))
+        expanded[name] = rule_cases
+    split_rows = {
+        id(row) for rows in splits.values() if rows is not None for row in rows
+    }
+    views, originals = _sole_row_witness_views(principal_rules, expanded)
+    originals = {
+        view: view if identity in split_rows else identity
+        for view, identity in originals.items()
+    }
+    return (
+        views,
+        originals,
+        {identity for identity, rows in splits.items() if rows is not None},
+    )
 
 
 def _original_row_pair(
