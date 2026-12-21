@@ -25,7 +25,7 @@ from axiom_encode.harness.validator_pipeline import (
 
 MANUAL = "us/manual/agency/supplement-guide/block-7"
 REG = "us-zz/regulation/agency/chapter-9/block-4"
-DE = "us-de/regulation/title-16/9000-food-stamp-program/9046"
+SECTIONED = "us-zz/regulation/title-9/4000-sample-program/4046"
 NON_US = "nz/regulation/agency/chapter-9/block-4"
 PROFILES = ("legacy", "en-US")
 VALUE_UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
@@ -152,7 +152,7 @@ TABLE = (
 )
 FOOTNOTES = (
     "\n\n1 Not the base; the amount is the base less the offset."
-    "\n\n2 Not the base; the amount is a cap with a $7 fee for a Title XIX home."
+    "\n\n2 Not the base; the amount is a cap with a $7 fee for a shared home."
 )
 
 
@@ -195,8 +195,8 @@ def test_an_interleaved_key_column_voids_every_marker(readings):
     # A household-size column between amounts: 9 is no footnote, so neither
     # 1 nor 2 is proven a marker.
     source = (
-        "Size Need Size Limit 24.00 1 298.00 9 2,007.00 2 546.00 "
-        "Max 310.00 320.00 330.00 2,849.00"
+        "Size Need Size Limit 24.00 1 310.00 9 2,050.00 2 520.00 "
+        "Max 330.00 340.00 350.00 2,900.00"
         "\n\n1 Not the base; the amount is the base less the offset."
         "\n\n2 Not the base; the amount is a cap."
     )
@@ -222,6 +222,10 @@ def test_an_interleaved_key_column_voids_every_marker(readings):
         TABLE,
         # Labels that open lines, not paragraphs.
         TABLE + "\n1 Not the base; less the offset.\n2 Not the base; a cap.",
+        # A marker with a leading zero.
+        TABLE.replace("540.10 1 0.00", "540.10 01 0.00") + FOOTNOTES,
+        # Two spaces after a bare integer between amounts.
+        TABLE.replace("45.00 2 120.30", "45.00 2  120.30") + FOOTNOTES,
     ],
     ids=[
         "label-gap",
@@ -231,6 +235,8 @@ def test_an_interleaved_key_column_voids_every_marker(readings):
         "after-first-footnote",
         "no-footnotes",
         "not-paragraph-start",
+        "leading-zero",
+        "two-spaces-after",
     ],
 )
 def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
@@ -264,7 +270,7 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "B 30.00 2 5.00 55.00 C 5.00 100.00"
         "\n\n1 Office visit.\n\n2 Home visit.",
         # A total row of the marked rows' width is no data row.
-        "Size Need Size Limit 24.00 1 298.00 2 546.00 Total 310.00 320.00 2,849.00"
+        "Size Need Size Limit 24.00 1 310.00 2 520.00 Total 330.00 340.00 2,900.00"
         "\n\n1 Not the base; the amount is the base less the offset."
         "\n\n2 Not the base; the amount is a cap.",
         "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00 Total 75.00 120.00"
@@ -273,6 +279,20 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "\n\n1 Office visit.\n\n2 Home visit.",
         # A row with no key word before it is no data row.
         "45.00 1 50.00 B 30.00 2 70.00\n75.00 120.00"
+        "\n\n1 Office visit.\n\n2 Home visit.",
+        # A row key with a digit, or with no letter, is no data row key.
+        TABLE.replace("A All 812.50", "A A1 812.50") + FOOTNOTES,
+        TABLE.replace("A All 812.50", "A | 812.50") + FOOTNOTES,
+        # The unmarked data row stands in another table, or in prose.
+        "Code Base Cap X 100.00 200.00 Y 150.00 250.00\n\n"
+        "Rate Total A 45.00 1 50.00 B 30.00 2 70.00"
+        "\n\n1 Office visit.\n\n2 Home visit.",
+        "The caps are 100.00 200.00 per case. A 45.00 1 50.00 B 30.00 2 70.00"
+        "\n\n1 Office visit.\n\n2 Home visit.",
+        "Code Base Cap X 100.00 200.00 and the rows below follow it "
+        "A 45.00 1 50.00 B 30.00 2 70.00\n\n1 Office visit.\n\n2 Home visit.",
+        # A total, a count and the share of each.
+        "Service Rate Units Total A 90.00 2 45.00 B 31.00 1 40.00 C 12.00 13.00"
         "\n\n1 Office visit.\n\n2 Home visit.",
     ],
     ids=[
@@ -287,6 +307,12 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "same-width-total-row-number-words",
         "same-width-total-row-rates",
         "keyless-row",
+        "key-with-digit",
+        "key-without-letter",
+        "other-table",
+        "prose-row",
+        "long-gap",
+        "reverse-product",
     ],
 )
 def test_a_count_column_is_no_marker(readings, source):
@@ -299,15 +325,20 @@ def test_a_count_column_is_no_marker(readings, source):
     "source",
     [
         "A 540.10 1 0.00 540.10 B 45.00 2 120.30 165.30"
-        "\n\n1 Person households receive $291.\n\n2 Persons receive $535.",
+        "\n\n1 Person households receive $310.\n\n2 Persons receive $520.",
         # With an unmarked row: the count word alone refuses.
-        TABLE + "\n\n1 Person households receive $291.\n\n2 Persons receive $535.",
+        TABLE + "\n\n1 Person households receive $310.\n\n2 Persons receive $520.",
         # A count word among the first three words.
         TABLE + "\n\n1 Additional person adds $150.\n\n2 Additional people add $280.",
         TABLE
-        + "\n\n1 Dependent households receive $291.\n\n2 Dependents receive $535.",
+        + "\n\n1 Dependent households receive $310.\n\n2 Dependents receive $520.",
         # A number word as the first word.
         TABLE + "\n\n1 One visit is paid.\n\n2 Two or more visits are paid.",
+        # First words that agree in number.
+        TABLE + "\n\n1 Dependent receives $310.\n\n2 Dependents receive $520.",
+        TABLE + "\n\n1 Spouse receives $310.\n\n2 Spouses receive $520.",
+        # A quantity word among the first three words.
+        TABLE + "\n\n1 Percentage of the base.\n\n2 Not the base; a cap.",
     ],
     ids=[
         "household-sizes",
@@ -315,6 +346,9 @@ def test_a_count_column_is_no_marker(readings, source):
         "additional-person",
         "dependent-households",
         "number-word",
+        "dependent-agreement",
+        "spouse-agreement",
+        "quantity-word",
     ],
 )
 def test_a_label_that_counts_is_no_footnote(readings, source):
@@ -334,15 +368,14 @@ def test_no_footnote_marker_outside_the_us():
     [
         (
             REG,
-            "When either condition exists, the manual procedure must be used: "
-            "1) The papers presented are doubtful. 2) The office accepts papers "
-            "from another agency within 10 days.",
+            "Follow these steps when a record is missing: 1) The worker asks "
+            "for a copy. 2) The office checks the record within 10 days.",
             {1.0, 2.0},
         ),
         (
-            DE,
-            "1) Report the changes under DSSM 9085. 2) Process the change "
-            "within 10 days. 3) Adjust the cases under DSSM 9086.",
+            SECTIONED,
+            "1) Report the changes under Section 4085. 2) Process the change "
+            "within 10 days. 3) Adjust the cases under Section 4086.",
             {1.0},
         ),
     ],
@@ -360,8 +393,8 @@ def test_sentence_enumeration_labels_are_released(readings, citation, source, re
 
 def test_the_parenthesized_form_is_a_sentence_enumeration():
     source = (
-        "When either condition exists, the manual procedure must be used: "
-        "(1) The papers presented are doubtful. (2) The office accepts papers."
+        "Follow these steps when a record is missing: (1) The worker asks for "
+        "a copy. (2) The office checks the record."
     )
     found = labels.sentence_enumeration_discharges(source, section_labels=())
     assert [item.record(source)["text"] for item in found] == ["(1)", "(2)"]
@@ -369,16 +402,17 @@ def test_the_parenthesized_form_is_a_sentence_enumeration():
 
 def test_a_full_stop_after_a_section_label_ends_a_sentence():
     source = (
-        "1) Report the changes under DSSM 9085. 2) Process the change within 10 days."
+        "1) Report the changes under Section 4085. 2) Process the change within "
+        "10 days."
     )
-    sections = labels.section_label_discharges(source, corpus_citation_path=DE)
+    sections = labels.section_label_discharges(source, corpus_citation_path=SECTIONED)
     assert [
         item.rule
         for item in labels.sentence_enumeration_discharges(
             source, section_labels=sections
         )
     ] == [labels.RULE_SENTENCE_ENUMERATION] * 2
-    # Without the proven section label, `9085.` ends no sentence.
+    # Without the proven section label, `4085.` ends no sentence.
     assert labels.sentence_enumeration_discharges(source, section_labels=()) == ()
 
 
@@ -421,6 +455,13 @@ def test_a_full_stop_after_a_section_label_ends_a_sentence():
         ),
         # Label 1 after the end of a sentence, with no lead-in.
         ("The office acts. 1) The applicant. 2) The spouse.", {1.0, 2.0}),
+        # Label 2 out of reach of label 1.
+        (
+            "Apply these steps: 1) Ann reports the change. "
+            + "Ben reads the file. " * (labels.LIST_RUN_WINDOW // 20 + 1)
+            + "2) Bob reports the change.",
+            {1.0, 2.0},
+        ),
     ],
     ids=[
         "household-size-stop",
@@ -432,6 +473,7 @@ def test_a_full_stop_after_a_section_label_ends_a_sentence():
         "quantity-lead-in",
         "abbreviation",
         "first-in-sentence",
+        "out-of-window",
     ],
 )
 def test_enumeration_look_alikes_keep_their_demand(readings, source, kept):
@@ -449,8 +491,11 @@ def test_enumeration_look_alikes_keep_their_demand(readings, source, kept):
         "the record.",
         # Number agreement with an irregular plural.
         "Use these labels: 1) Woman. 2) Women.",
+        # A number word before the count noun.
+        "The grant pays: 1) One child gets $10 a month. 2) Two children get $20 "
+        "a month.",
     ],
-    ids=["child-children", "count-noun-first", "irregular-agreement"],
+    ids=["child-children", "count-noun-first", "irregular-agreement", "number-word"],
 )
 def test_items_that_count_void_the_enumeration(readings, source):
     _assert_kept(readings, source, REG, {1.0, 2.0})
@@ -476,13 +521,13 @@ def test_the_dot_form_is_never_read_as_a_sentence_enumeration():
 
 # -- C: chart and table captions -------------------------------------------------
 
-PIPE_TABLE = "Household Size | 1 to 3 | 4 | 5 or more\nFFY 2026 | $209 | $233 | $261"
+PIPE_TABLE = "Household Size | 1 to 3 | 4 | 5 or more\nYear 2030 | $150 | $175 | $200"
 
 
 def test_a_caption_paragraph_above_a_pipe_table_is_released(readings):
     source = "Chart 7\n\nStandard Deduction\n\n" + PIPE_TABLE
     _assert_released(
-        readings, source, REG, released={7.0}, demanded={209.0, 233.0, 261.0}
+        readings, source, REG, released={7.0}, demanded={150.0, 175.0, 200.0}
     )
     assert _rules(source, REG) == [labels.RULE_CAPTION_LABEL]
     # An upper case cue and a letter suffix (released here by other readings
@@ -501,7 +546,7 @@ def test_a_caption_paragraph_above_a_pipe_table_is_released(readings):
         "Chart 7 Standard Deduction\n\n" + PIPE_TABLE,
         # No pipe table in the next two paragraphs.
         "Chart 7\n\nStandard Deduction\n\nThe amounts follow.\n\n" + PIPE_TABLE,
-        "Chart 7\n\nThe deduction is $209 for every household.",
+        "Chart 7\n\nThe deduction is $150 for every household.",
     ],
     ids=["in-sentence", "extra-words", "no-table-after-prose", "no-table"],
 )
@@ -517,11 +562,11 @@ def test_caption_look_alikes_keep_their_demand(readings, source):
     "source, released",
     [
         (
-            "Secondary checks use Form (INS) G- 845, submitted with a copy of "
-            "the papers within 10 days.",
-            845.0,
+            "Later checks use Form (ABC) Q- 512, sent with a copy of the record "
+            "within 10 days.",
+            512.0,
         ),
-        ("Give the person Form I- 862. Act within 10 days.", 862.0),
+        ("Give the person Form K- 377. Act within 10 days.", 377.0),
     ],
     ids=["acronym", "plain"],
 )
@@ -533,12 +578,12 @@ def test_a_split_form_code_is_released(readings, source, released):
 @pytest.mark.parametrize(
     "source, kept",
     [
-        ("Use G- 845 for the check.", 845.0),
-        ("Form G- 845 days apply.", 845.0),
-        ("Form G- 8.45 is the rate.", 8.45),
-        ("Form G-  845 is the notice.", 845.0),
-        ("Form G- 845% is the rate.", 8.45),
-        ("Form Gx- 845 is the notice.", 845.0),
+        ("Use Q- 512 for the check.", 512.0),
+        ("Form Q- 512 days apply.", 512.0),
+        ("Form Q- 5.12 is the rate.", 5.12),
+        ("Form Q-  512 is the notice.", 512.0),
+        ("Form Q- 512% is the rate.", 5.12),
+        ("Form Qx- 512 is the notice.", 512.0),
     ],
     ids=["no-cue", "unit-word", "decimal", "two-spaces", "percent", "long-prefix"],
 )
@@ -554,13 +599,11 @@ def test_form_code_look_alikes_keep_their_demand(readings, source, kept):
     "source, kept",
     [
         (
-            "A person who left foster care on the date of attaining 18 years of "
-            "age is eligible.",
+            "A youth who turns 18 years of age before the review is eligible.",
             18.0,
         ),
         (
-            "A resident who does not meet the five-year residency requirement "
-            "is not eligible.",
+            "A resident who lacks the five-year residency is not eligible.",
             5.0,
         ),
     ],

@@ -74,37 +74,44 @@ Rules (``STRUCTURAL_LABEL_RULES``):
 ``footnote/table-cell-marker`` and ``footnote/definition-label``
     A table flattened into running text with its footnotes after it: a bare
     one-digit cell between two two-decimal amounts, with one space on each side
-    (``943.34 1 0.00 943.34``), and paragraphs that open with ``N``, whitespace
-    and a capital letter (``1 Not the FBR; ...``). The paragraph labels in text
-    order must be exactly ``1..k``. All or nothing for the unit: every bare
-    integer between two amounts within one line must be one of ``1..k`` and stand
-    before the first footnote, and every footnote must have a marker; one other
-    such integer (a household-size column, ``24.00 1 298.00 9 2,007.00``) voids
-    the release. Each row with a marker (a run of amounts and bare integers on
-    one line) needs a data row with the same number of amounts and no bare
-    integer (markers are sparse, so a marker is an extra cell and not a
-    column). A data row opens after a row key word with no digit that is no
-    total word (``Total``, ``Subtotal``, ``Sum``, ``Grand``); a total row or a
-    shorter row proves nothing. Refusals only: a marker whose left amount
-    times it is the right amount (``45.00 2 90.00``, a rate, a count and a
-    total), a footnote that opens with a number word (``1 One visit.``) and a
-    footnote whose first three words hold a count or unit word (``1 Person
-    households ...``, ``1 Additional person adds ...``).
+    (``540.10 1 0.00 540.10``), and paragraphs that open with ``N``,
+    whitespace and a capital letter (``1 Not the base; ...``). The paragraph
+    labels in text order must be exactly ``1..k`` (k <= 9). All or nothing for
+    the unit: every bare integer between two amounts within one line must be
+    one of ``1..k`` and stand before the first footnote, and every footnote
+    must have a marker; one other such integer (a household-size column,
+    ``24.00 1 310.00 9 2,050.00``) voids the release. Each row with a marker (a
+    run of amounts and bare integers on one line) needs a data row with the
+    same number of amounts and no bare integer in the same table block
+    (markers are sparse, so a marker is an extra cell and not a column). A data
+    row opens after a row key word with no digit that is no total word
+    (``Total``, ``Subtotal``, ``Sum``, ``Grand``); a total row or a shorter row
+    proves nothing. Rows share a block when the text between them holds no
+    blank line, no sentence end and at most ``TABLE_ROW_GAP_WORDS`` words. A
+    blank cell shortens its row, so a table whose unmarked rows all have a
+    blank cell keeps its demand. Refusals only: a marker whose left amount
+    times it is the right amount, or the reverse (``45.00 2 90.00``, a rate, a
+    count and a total), a footnote that opens with a number word (``1 One
+    visit.``), footnotes whose first words agree in number (``1 Dependent
+    ...``, ``2 Dependents ...``) and a footnote whose first three words hold a
+    count or unit word (``1 Person households ...``, ``1 Additional person adds
+    ...``).
     Only the markers and the paragraph labels are discharged; other numbers of
     the footnote text keep their demand.
 ``list-ordinal/sentence-enumeration``
     A run of ``N)`` or ``(N)`` labels (never ``N.``), ``1..k`` with k >= 2,
     whose label 1 follows a lead-in colon or opens a line and whose every later
-    label follows the full stop that ends the item before it (``... must be
-    utilized: 1) The documentation is questionable. 2) DSS accepts ...``).
-    A full stop after digits ends a sentence only when the digits are a
-    discharged section label (``... with DSSM 9085. 3) Process ...``). The run
+    label follows the full stop that ends the item before it (``Apply these
+    steps: 1) The worker asks for a copy. 2) The office checks it.``). A full
+    stop after digits ends a sentence only when the digits are a discharged
+    section label (``... under Section 4085. 3) Close ...``). The run
     is read from every token of its form and proven as a whole: a member in no
     list position (``household size is 2. 3) Bob``), a gap, a repeat, a lower
     case item, a lead-in that names a quantity or items that count or key the
-    labels (a count noun or unit word as the first word of an item, ``1) Child
-    ...``; number agreement, also with irregular plurals, ``1) Adult ... 2)
-    Adults``; one masked template) void it. A label that ``list-ordinal/consecutive-run`` discharges
+    labels (a count noun, unit word or number word as the first word of an
+    item, ``1) Child ...``, ``1) One child ...``; number agreement, also with
+    irregular plurals, ``1) Adult ... 2) Adults``; one masked template) void
+    it. A label that ``list-ordinal/consecutive-run`` discharges
     already is recorded under that rule only.
 ``caption/chart-table-label``
     A paragraph whose whole text is ``Chart``, ``Table`` or ``Exhibit`` (or the
@@ -116,7 +123,7 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     A form code whose extraction left one space after its dash: ``Form`` or
     ``Forms``, an optional parenthesized acronym of two to five capitals, a
     prefix of one to three capitals, ``-``, exactly one space and one to six
-    digits (``Form (INS) G- 845``), not followed by a decimal point, a comma
+    digits (``Form (ABC) Q- 512``), not followed by a decimal point, a comma
     group, ``%`` or a unit word. The unsplit code is read in
     ``source_completeness``.
 
@@ -988,16 +995,16 @@ def running_header_discharges(
 # -- R6: footnote markers of a flattened table -------------------------------------
 #
 # A table flattened into running text keeps the footnote reference of a cell as
-# a bare one-digit token between two amounts (`943.34 1 0.00 943.34`), and the
-# footnotes follow as paragraphs (`1 Not the FBR; ...`). Only the position
+# a bare one-digit token between two amounts (`540.10 1 0.00 540.10`), and the
+# footnotes follow as paragraphs (`1 Not the base; ...`). Only the position
 # proves a marker: a bare integer in a table of amounts can be a household size
-# or another key column (`24.00 1 298.00 9 2,007.00 2 546.00`). So the release
+# or another key column (`24.00 1 310.00 9 2,050.00 2 520.00`). So the release
 # is all or nothing for the unit: the footnote paragraphs are exactly 1..k,
 # every bare integer between two amounts is one of 1..k, stands before the
 # first footnote with one space on each side, every footnote is referenced, and
-# each marked row has an unmarked row of the same width. A marker that reads as
-# a count between a rate and its total, or a footnote that opens with a count
-# word, voids it.
+# each marked row has an unmarked data row of the same width in its own table
+# block. A marker that reads as a count between a rate and its total, or
+# footnotes that open with a count or number word, void it.
 
 # A two-decimal amount, with an optional dollar sign and thousands commas.
 _FOOTNOTE_AMOUNT = re.compile(r"\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2}")
@@ -1043,6 +1050,14 @@ def _amount_value(token: _TableToken) -> float:
     return float(token.text.lstrip("$").replace(",", ""))
 
 
+#: A number word as a whole word (refusal only).
+_NUMBER_WORD = r"(?i:one|two|three|four|five|six|seven|eight|nine)(?![A-Za-z])"
+#: Rows of one table block: the text between two rows holds no blank line, no
+#: sentence end and at most this many words (the next row's key, the end of a
+#: wrapped cell).
+TABLE_ROW_GAP_WORDS = 4
+
+
 def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
     """The cell markers and footnote labels of a fully proven flattened table."""
 
@@ -1061,10 +1076,7 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
     for match in definitions:
         # A number word as the first word (`1 One visit.`, `2 Two or more
         # visits.`) counts too.
-        if re.match(
-            r"[ \t]+(?i:one|two|three|four|five|six|seven|eight|nine)(?![A-Za-z])",
-            text[match.end("n") :],
-        ):
+        if re.match(r"[ \t]+" + _NUMBER_WORD, text[match.end("n") :]):
             return ()
         for word in list(
             re.finditer(r"[ \t]+\S+", text[: match.end()][match.end("n") :])
@@ -1074,16 +1086,31 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
                 r"[ \t]+[\"“‘'(]?" + _US_MANUAL_QUANTITY_WORD, text[start:]
             ):
                 return ()
+    # Refusal only: the first words agree in number (`1 Dependent ...`, `2
+    # Dependents ...`), so the labels count them.
+    if _words_agree_in_number(
+        [
+            word.group(1).lower() if word else ""
+            for word in (
+                re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end("n") :])
+                for match in definitions
+            )
+        ]
+    ):
+        return ()
     first_definition = definitions[0].start("n")
     markers: list[tuple[_TableToken, _TableToken, _TableToken]] = []
     # Rows: maximal runs of amounts and bare integers on one line. The width
     # of a row is its number of amounts. A row with a marker needs a data row
-    # of the same width with no bare integer at all: the table has unmarked
-    # rows of that shape, so the integer is an extra cell, not a column. A data
-    # row opens after its row key, a word that is no total word (`All`,
-    # `Blind`); a total, sum or summary row and a shorter row prove nothing.
-    row_width: dict[tuple[int, int], int] = {}
-    unmarked_widths: set[int] = set()
+    # of the same width with no bare integer at all in its own table block:
+    # the table has unmarked rows of that shape, so the integer is an extra
+    # cell, not a column. A data row opens after its row key, a word that is
+    # no total word (`All`, `Blind`); a total, sum or summary row, a shorter
+    # row and a row of another block or of prose prove nothing. A blank cell
+    # shortens its row, so a table whose unmarked rows all have a blank cell
+    # keeps its demand.
+    rows: list[tuple[tuple[int, int], int, bool]] = []
+    row_width: dict[tuple[int, int], tuple[tuple[int, int], int]] = {}
     for tokens in _line_tokens(text):
         row: list[_TableToken] = []
         key: _TableToken | None = None
@@ -1102,11 +1129,18 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
                 row.append(token)
                 previous = token
                 continue
-            width = sum(1 for item in row if _FOOTNOTE_AMOUNT.fullmatch(item.text))
-            for item in row:
-                row_width[item.span] = width
-            if width >= 2 and width == len(row) and _is_data_row_key(key):
-                unmarked_widths.add(width)
+            if row:
+                width = sum(1 for item in row if _FOOTNOTE_AMOUNT.fullmatch(item.text))
+                span = (row[0].span[0], row[-1].span[1])
+                for item in row:
+                    row_width[item.span] = (span, width)
+                rows.append(
+                    (
+                        span,
+                        width,
+                        width >= 2 and width == len(row) and _is_data_row_key(key),
+                    )
+                )
             row = []
             previous = token
         for left, middle, right in zip(tokens, tokens[1:], tokens[2:]):
@@ -1129,13 +1163,32 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
             markers.append((left, middle, right))
     if {int(middle.text) for _, middle, _ in markers} != set(labels):
         return ()
-    if any(
-        row_width.get(middle.span) not in unmarked_widths for _, middle, _ in markers
-    ):
-        return ()
-    # Refusal only: `45.00 2 90.00` reads as a rate, a count and their product.
+    # Table blocks: rows in text order, split where the text between two rows
+    # is no row key.
+    block_of: dict[tuple[int, int], int] = {}
+    unmarked_widths: set[tuple[int, int]] = set()
+    block = 0
+    for index, (span, width, unmarked) in enumerate(rows):
+        if index:
+            gap = text[rows[index - 1][0][1] : span[0]]
+            if (
+                re.search(r"\n[ \t]*\n", gap)
+                or re.search(r"[.!?;:](?=\s)", gap)
+                or len(gap.split()) > TABLE_ROW_GAP_WORDS
+            ):
+                block += 1
+        block_of[span] = block
+        if unmarked:
+            unmarked_widths.add((block, width))
+    for _, middle, _ in markers:
+        span, width = row_width[middle.span]
+        if (block_of[span], width) not in unmarked_widths:
+            return ()
+    # Refusal only: `45.00 2 90.00` reads as a rate, a count and their
+    # product, `90.00 2 45.00` as a total, a count and the share of each.
     if any(
         abs(_amount_value(left) * int(middle.text) - _amount_value(right)) < 0.005
+        or abs(_amount_value(right) * int(middle.text) - _amount_value(left)) < 0.005
         for left, middle, right in markers
     ):
         return ()
@@ -1158,14 +1211,14 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
 
 # -- R7: enumerations whose items are sentences -------------------------------------
 #
-# `... must instead be utilized: 1) The documentation presented is
-# questionable. 2) DSS accepts ...`: a run of `N)` or `(N)` labels whose first
+# `Apply these steps: 1) The worker asks for a copy. 2) The office checks
+# it.`: a run of `N)` or `(N)` labels whose first
 # label follows a lead-in colon or opens a line, and whose later labels each
 # follow the full stop that ends the item before. The `N.` form is never read
 # here: after a full stop, `2.` is as often the end of a sentence that states a
 # quantity. A full stop directly after digits ends a sentence only when those
-# digits are a proven section label (`... in accordance with DSSM 9085. 3)
-# Process ...`); `household size is 2. 3) Bob ...` stands in no list position.
+# digits are a proven section label (`... under Section 4085. 3) Close ...`);
+# `household size is 2. 3) Bob ...` stands in no list position.
 #
 # The run is read from every token of its form, in a list position or not, and
 # is proven as a whole or not at all: it starts at 1, no token in it stands in
@@ -1234,6 +1287,8 @@ def _enumeration_tokens(
                     re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :])
                     # A count noun as the first word: `1) Child gets $10`.
                     or _MORE_VALUE_AFTER.match(text, match.end())
+                    # A number word as the first word: `1) One child gets $10`.
+                    or re.match(r"[ \t]+[\"“‘'(]?" + _NUMBER_WORD, text[match.end() :])
                 ),
                 re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
             )
@@ -1262,7 +1317,12 @@ def _enumeration_counts_its_items(run: Sequence[_EnumerationToken]) -> bool:
         return True
     if len(run) >= 2 and len({token.template for token in run}) == 1:
         return True
-    words = [token.word.lower() for token in run]
+    return _words_agree_in_number([token.word.lower() for token in run])
+
+
+def _words_agree_in_number(words: Sequence[str]) -> bool:
+    """All words present, one stem, different forms (`adult`, `adults`)."""
+
     stems = {
         _IRREGULAR_PLURALS.get(word, word[:-1] if word.endswith("s") else word)
         for word in words
@@ -1375,11 +1435,11 @@ def caption_label_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
 
 # -- R9: form codes split after their dash -------------------------------------------
 #
-# `Form (INS) G- 845` and `Form I- 862`: a form code whose extraction put one
+# `Form (ABC) Q- 512` and `Form K- 377`: a form code whose extraction put one
 # space after the dash. The code needs the cue `Form` or `Forms`, an optional
 # parenthesized issuer acronym, a prefix of one to three capitals, the dash and
 # exactly one space. Digits that a decimal point, a comma group, `%` or a unit
-# word follows are no code. The unsplit code (`Form I-862`) is read by
+# word follows are no code. The unsplit code (`Form K-377`) is read by
 # `source_completeness` already.
 
 
