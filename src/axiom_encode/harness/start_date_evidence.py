@@ -100,6 +100,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -132,8 +133,9 @@ START_BASES = (
 # current through. Only a strict ``YYYY-MM-DD`` value is a stated date; any
 # other value still states something, so it bars the snapshot and supports
 # nothing. Every other metadata value that holds an ISO date bars the
-# snapshot too (:data:`MECHANICAL_DATE_FIELDS` are the only exemption) and
-# supports nothing: its meaning for the start is not known.
+# snapshot too (the exemptions are :data:`MECHANICAL_DATE_FIELDS` and, on a US
+# Code row only, :data:`US_CODE_CAPTURE_DATE_FIELDS`) and supports nothing: its
+# meaning for the start is not known.
 EFFECTIVE_DATE_FIELDS = (
     "effective_date_printed",
     "source_document_effective_date",
@@ -164,6 +166,14 @@ MECHANICAL_DATE_FIELDS = (
     "fetch_date",
     "fetched_date",
 )
+# The US Code ingest of the corpus copies the creation date of the OLRC USLM
+# file (``<created>`` in its ``<meta>``) into the row metadata as
+# ``created_date``: a capture date. Only on a row whose ``source_url`` host is
+# exactly :data:`US_CODE_SOURCE_HOST` is that top-level key a capture field.
+# Elsewhere it stays a stated date: another ingest writes an enactment date
+# under the same name.
+US_CODE_SOURCE_HOST = "uscode.house.gov"
+US_CODE_CAPTURE_DATE_FIELDS = ("created_date",)
 _ANY_ISO_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 # Free-text row metadata fields about the text's effective or revision date.
 # A note that prints any date bars the snapshot; a note never supports a start
@@ -223,10 +233,23 @@ def _states_another_date(value: object, source_as_of: date | None) -> bool:
     return False
 
 
+def is_us_code_source_url(source_url: object) -> bool:
+    """Whether ``source_url`` is a URL whose host is exactly the US Code host."""
+
+    if not isinstance(source_url, str):
+        return False
+    try:
+        host = urlsplit(source_url).hostname
+    except ValueError:
+        return False
+    return host == US_CODE_SOURCE_HOST
+
+
 def metadata_start_dates(
     metadata: Mapping[str, Any] | None,
     *,
     source_as_of: date | None = None,
+    source_url: str | None = None,
 ) -> MetadataStartDates:
     """Read the stated dates of a corpus row's metadata (see the field lists).
 
@@ -235,7 +258,9 @@ def metadata_start_dates(
     any other field whose value holds an ISO date other than ``source_as_of``
     (the argument, else the metadata's own ``source_as_of``; the keys in
     :data:`MECHANICAL_DATE_FIELDS` are skipped at every depth) are
-    unreadable: they bar the snapshot and support nothing.
+    unreadable: they bar the snapshot and support nothing. On a row whose
+    ``source_url`` is a US Code URL (:func:`is_us_code_source_url`), the
+    top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` are skipped too.
     """
 
     if not isinstance(metadata, Mapping):
@@ -258,10 +283,13 @@ def metadata_start_dates(
         elif value is not None and not isinstance(value, str):
             unreadable.append(name)
     listed = set(STATED_DATE_FIELDS) | set(STATED_DATE_NOTE_FIELDS)
+    capture = set(MECHANICAL_DATE_FIELDS)
+    if is_us_code_source_url(source_url):
+        capture.update(US_CODE_CAPTURE_DATE_FIELDS)
     if source_as_of is None:
         source_as_of = _strict_iso_date(metadata.get("source_as_of"))
     for name in sorted(str(key) for key in metadata):
-        if name in listed or name in MECHANICAL_DATE_FIELDS:
+        if name in listed or name in capture:
             continue
         if _states_another_date(metadata.get(name), source_as_of):
             unreadable.append(name)
@@ -1885,9 +1913,7 @@ def candidate_start_date_evidence(
         if isinstance(source_metadata, Mapping)
         else None
     )
-    row_metadata = corpus_unit_metadata(
-        corpus_citation_path, release, attestation=attestation
-    )
+    record = _attested_unit_record(corpus_citation_path, release, attestation)
     unit_paths = [corpus_citation_path] if corpus_citation_path else []
     resolved_path = _attested_resolved_path(corpus_citation_path, release, attestation)
     if resolved_path is not None and resolved_path not in unit_paths:
@@ -1902,8 +1928,12 @@ def candidate_start_date_evidence(
         basis_rule=True,
         stated_metadata=(
             None
-            if row_metadata is None
-            else metadata_start_dates(row_metadata, source_as_of=evidence.source_as_of)
+            if record is None
+            else metadata_start_dates(
+                dict(record.metadata),
+                source_as_of=evidence.source_as_of,
+                source_url=record.source_url,
+            )
         ),
         publisher_heading=heading,
         row_heading=corpus_unit_row_heading(

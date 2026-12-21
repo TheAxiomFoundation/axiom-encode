@@ -525,6 +525,9 @@ class ActiveCorpusBodyRow:
     release_name: str
     release_content_sha256: str
     release_selector_sha256: str
+    # The row's ``source_url``: read for the start-date basis only. It is
+    # never part of the row identity, so no attestation carries it.
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -599,6 +602,7 @@ class _StoredRecord:
     source_history: tuple[str, ...]
     metadata: Mapping[str, Any] = field(default_factory=dict)
     citation_label: str | None = None
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1256,6 +1260,7 @@ def iter_active_local_corpus_rows(
                         release_name=release.name,
                         release_content_sha256=release.content_sha256,
                         release_selector_sha256=release.selector_sha256,
+                        source_url=_optional_string(record.get("source_url")),
                     )
                 )
 
@@ -1640,6 +1645,7 @@ def _resolved_source(
             release_name=release.name,
             release_content_sha256=release.content_sha256,
             release_selector_sha256=release.selector_sha256,
+            source_url=selected.source_url,
         ),
     )
 
@@ -1994,6 +2000,7 @@ def _read_matching_records(
                     else {}
                 ),
                 citation_label=_optional_string(record.get("citation_label")),
+                source_url=_optional_string(record.get("source_url")),
             )
         )
     return records

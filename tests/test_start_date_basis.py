@@ -929,15 +929,154 @@ def test_capture_dates_and_the_snapshot_date_leave_the_snapshot(metadata):
     assert found(module("2026-08-01"), evidence(stated_metadata=read)) == []
 
 
-def test_a_file_creation_date_apart_from_the_snapshot_bars_it():
-    # A statute row's `created_date` (the date its file was made) is not a
-    # capture field: it dates the text apart from the snapshot.
+def test_a_file_creation_date_without_a_source_url_bars_the_snapshot():
+    # Without a US Code `source_url`, `created_date` is a stated date: it dates
+    # the text apart from the snapshot.
     read = metadata_start_dates({"created_date": "2026-04-17"}, source_as_of=SNAPSHOT)
     assert read.unreadable_fields == ("created_date",)
     ev = evidence(stated_metadata=read, unit_citation_paths=(STATUTE,))
     assert found(module("2026-08-01"), ev, citation=STATUTE) == [
         (SNAPSHOT_CHECK, "2026-08-01")
     ]
+
+
+# --------------------------------------------------------------------------
+# `created_date` on US Code rows: a capture date, scoped by the exact host of
+# the row's `source_url` (the US Code ingest writes the date its USLM file was
+# made; another ingest writes an enactment date under the same name)
+# --------------------------------------------------------------------------
+
+USC_UNIT = "us/statute/7/2014/e"
+US_CODE_URL = "https://uscode.house.gov/download/releasepoints/us/pl/119/1/usc07.xml"
+CREATED = {"created_date": "2026-04-17"}
+
+
+def _usc_row(source_url, metadata) -> dict:
+    row = _row(USC_UNIT, metadata=metadata)
+    if source_url is not None:
+        row["source_url"] = source_url
+    return row
+
+
+def test_a_us_code_row_with_only_created_date_keeps_the_snapshot(tmp_path):
+    rows = [_usc_row(US_CODE_URL, CREATED)]
+    _release, _att, body, ev = _candidate(tmp_path, rows, USC_UNIT)
+    assert ev.stated_metadata == MetadataStartDates()
+    assert ev.snapshot_barriers(body) == ()
+    start = module("2026-08-01", cite=USC_UNIT)
+    assert found(start, ev, citation=USC_UNIT, text=body) == []
+
+
+def test_a_us_code_row_with_a_real_effective_date_is_still_barred(tmp_path):
+    rows = [_usc_row(US_CODE_URL, dict(CREATED, effective_date="2024-10-01"))]
+    _release, _att, body, ev = _candidate(tmp_path, rows, USC_UNIT)
+    # `created_date` is skipped; the effective date still states the start.
+    assert ev.stated_metadata == MetadataStartDates(
+        (("effective_date", date(2024, 10, 1)),)
+    )
+    assert (
+        found(module("2024-10-01", cite=USC_UNIT), ev, citation=USC_UNIT, text=body)
+        == []
+    )
+    assert found(
+        module("2026-08-01", cite=USC_UNIT), ev, citation=USC_UNIT, text=body
+    ) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+def test_a_public_law_row_with_created_date_is_still_barred(tmp_path):
+    # A public-law script writes the enactment date into `created_date`.
+    url = "https://www.govinfo.gov/content/pkg/PLAW-119publ21/uslm/PLAW-119publ21.xml"
+    rows = [_usc_row(url, {"created_date": "2025-07-04"})]
+    _release, _att, body, ev = _candidate(tmp_path, rows, USC_UNIT)
+    assert ev.stated_metadata.unreadable_fields == ("created_date",)
+    assert found(
+        module("2026-08-01", cite=USC_UNIT), ev, citation=USC_UNIT, text=body
+    ) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize(
+    "source_url",
+    [
+        None,
+        "",
+        "https://uscode.house.gov.example.test/usc07.xml",
+        "https://example.test/uscode.house.gov/usc07.xml",
+        "https://uscode.house.gov@example.test/usc07.xml",
+        "https://notuscode.house.gov/usc07.xml",
+        "https://house.gov/usc07.xml",
+        "uscode.house.gov/download/usc07.xml",
+        "https://example.test/?host=uscode.house.gov",
+        "https://[uscode.house.gov/usc07.xml",
+    ],
+)
+def test_a_look_alike_host_keeps_created_date_a_stated_date(tmp_path, source_url):
+    assert not sde.is_us_code_source_url(source_url)
+    rows = [_usc_row(source_url, CREATED)]
+    _release, _att, body, ev = _candidate(tmp_path, rows, USC_UNIT)
+    assert ev.stated_metadata.unreadable_fields == ("created_date",)
+    assert found(
+        module("2026-08-01", cite=USC_UNIT), ev, citation=USC_UNIT, text=body
+    ) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize(
+    "source_url",
+    [
+        US_CODE_URL,
+        "http://uscode.house.gov/view.xhtml",
+        "https://USCODE.house.gov:443/x",
+    ],
+)
+def test_the_exact_us_code_host_is_read_from_the_parsed_url(source_url):
+    assert sde.is_us_code_source_url(source_url)
+
+
+def test_the_us_code_exemption_is_only_created_date_at_the_top_level():
+    read = metadata_start_dates(
+        {
+            "created_date": "2026-04-17",
+            "enacted_date": "2025-07-04",
+            "history": {"created_date": "2025-07-04"},
+        },
+        source_as_of=SNAPSHOT,
+        source_url=US_CODE_URL,
+    )
+    assert read.unreadable_fields == ("enacted_date", "history")
+
+
+def test_the_resolver_carries_source_url_beside_the_row_identity(tmp_path):
+    from axiom_encode.corpus_resolver import (
+        CorpusRowIdentity,
+        iter_active_local_corpus_rows,
+        resolve_local_corpus_source,
+    )
+    from tests.test_evals import _write_test_corpus_release
+
+    release = _write_test_corpus_release(tmp_path, [_usc_row(US_CODE_URL, CREATED)])
+    resolved = resolve_local_corpus_source(USC_UNIT, release)
+    assert resolved.selected_record.source_url == US_CODE_URL
+    [active] = list(iter_active_local_corpus_rows(release))
+    assert active.source_url == US_CODE_URL
+    assert "source_url" not in {f.name for f in dataclasses.fields(CorpusRowIdentity)}
+
+
+# The JSON bytes of the source attestation of this fixture row, computed with
+# the resolver before `source_url` was read. The new field is never bound.
+ATTESTATION_SHA256 = "128272e87c2083d6e823ae27470ead88ad7acc4e188e715b88a24ac6d0129a32"
+
+
+def test_the_source_attestation_bytes_do_not_change(tmp_path):
+    import hashlib
+    import json
+
+    from axiom_encode.corpus_resolver import resolve_local_corpus_source
+    from tests.test_evals import _write_test_corpus_release
+
+    release = _write_test_corpus_release(tmp_path, [_usc_row(US_CODE_URL, CREATED)])
+    attestation = resolve_local_corpus_source(USC_UNIT, release).to_attestation()
+    raw = json.dumps(attestation, sort_keys=True, separators=(",", ":"))
+    assert "source_url" not in raw
+    assert hashlib.sha256(raw.encode()).hexdigest() == ATTESTATION_SHA256
 
 
 @pytest.mark.parametrize(

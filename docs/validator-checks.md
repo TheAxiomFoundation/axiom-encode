@@ -342,8 +342,16 @@ versions), in this order (`start_basis`):
   stated field, no field that is not a readable date, no note in
   `STATED_DATE_NOTE_FIELDS` that prints a date, and no other field whose
   value holds an ISO date; only the capture fields in `MECHANICAL_DATE_FIELDS`
-  and an `expression_date` equal to `source_as_of` are exempt), and the
-  `expression_date` equals `source_as_of`.
+  and an `expression_date` equal to `source_as_of` are exempt, and on a US
+  Code row the top-level `created_date`), and the `expression_date` equals
+  `source_as_of`.
+
+`created_date` is a capture field only on a row whose `source_url` host,
+parsed from the URL, is exactly `uscode.house.gov`: the US Code ingest writes
+there the date its USLM file was made. On any other row, or with no
+`source_url`, it stays a stated date, because another ingest writes an
+enactment date under that name. The resolver reads `source_url` beside the
+row identity; it is never part of the row identity or the source attestation.
 
 The unit's row is the attested one. The attestation must name the request
 (`requested_corpus_citation_path`) and the bound release; the row is read at
