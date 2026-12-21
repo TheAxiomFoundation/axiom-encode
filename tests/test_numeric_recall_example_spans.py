@@ -2,10 +2,10 @@
 
 A manual marks a worked example (`EXAMPLE:`, `EXAMPLE 2:`). The amounts of the
 example are facts of an invented case. They leave complete-source numeric
-recall only inside a span that opens with the marker, ends at the first
-sentence stop or an earlier boundary, and holds no proof evidence (``excerpt``
-or ``quote``) of any rule of the module. Every look-alike below, and all rule
-text after the example, keeps its demand.
+recall only inside a span that directly follows proof evidence (``excerpt`` or
+``quote``) of the unit, opens with the marker, ends at the first sentence stop
+or an earlier boundary, and holds no proof evidence of any rule of the module.
+Every look-alike below, and all rule text after the example, keeps its demand.
 
 All source text here is synthetic.
 """
@@ -121,13 +121,13 @@ def switched_off(monkeypatch):
 
 
 def _spans(source: str, citation: str, content: str | None) -> list[str]:
-    proof_spans = sc._module_proof_excerpt_spans(
+    proof_evidence = sc._module_proof_evidence_spans(
         content, source, corpus_citation_path=citation
     )
     return [
         source[item.span[0] : item.span[1]]
         for item in labels.structural_label_discharges(
-            source, corpus_citation_path=citation, proof_spans=proof_spans
+            source, corpus_citation_path=citation, proof_evidence=proof_evidence
         )
         if item.rule == EXAMPLE
     ]
@@ -147,16 +147,16 @@ RELEASED = [
         f"{RULE_TEXT} EXAMPLE 2: A household owns a car worth $7,050 and only "
         "$2,400 is counted. EXAMPLE 3: A household owns a boat worth $1,000.",
         [RULE_TEXT],
+        # The second example follows the first, not encoded rule text.
         [
             "EXAMPLE 2: A household owns a car worth $7,050 and only $2,400 is "
             "counted.",
-            "EXAMPLE 3: A household owns a boat worth $1,000.",
         ],
-        [4650.0],
+        [1000.0, 4650.0],
         id="numbered-examples",
     ),
     pytest.param(
-        f"{RULE_TEXT}\n\nExample: A household owns a car worth $7,050.\n\n"
+        f"{RULE_TEXT} Example: A household owns a car worth $7,050.\n\n"
         "The office counts a boat worth more than $900.",
         [RULE_TEXT],
         ["Example: A household owns a car worth $7,050."],
@@ -186,7 +186,7 @@ RELEASED = [
         id="same-value-outside-the-span-stays",
     ),
     pytest.param(
-        f"{RULE_TEXT}\nExample B: A household owns a car worth $7,050 and only "
+        f"{RULE_TEXT} Example B: A household owns a car worth $7,050 and only "
         "$2,400\nis counted. The office counts a boat worth more than $900.",
         [RULE_TEXT],
         ["Example B: A household owns a car worth $7,050 and only $2,400"],
@@ -361,11 +361,11 @@ def test_module_that_quotes_nothing_of_the_unit_releases_nothing():
 def test_module_that_does_not_parse_releases_nothing():
     source = f"{RULE_TEXT} {CASE}"
     assert (
-        sc._module_proof_excerpt_spans("rules: [", source, corpus_citation_path=UNIT)
+        sc._module_proof_evidence_spans("rules: [", source, corpus_citation_path=UNIT)
         is None
     )
     assert (
-        sc._module_proof_excerpt_spans(
+        sc._module_proof_evidence_spans(
             "format: rulespec/v1", source, corpus_citation_path=UNIT
         )
         is None
@@ -506,6 +506,23 @@ AFTER_THE_EXAMPLE = [
         id="em-dash",
     ),
     pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050\u2010the office counts boats "
+        "over $900.",
+        [900.0],
+        id="hyphen-u2010",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050\u2011the office counts boats "
+        "over $900.",
+        [900.0],
+        id="non-breaking-hyphen-u2011",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050--the office counts boats over $900.",
+        [900.0],
+        id="double-hyphen",
+    ),
+    pytest.param(
         f"{RULE_TEXT} EXAMPLE: A household owns a car worth $7,050. Only $2,400 "
         "is counted.",
         [2400.0],
@@ -620,7 +637,10 @@ EVIDENCE_IN_THE_SPAN = [
 
 @pytest.mark.parametrize("content", EVIDENCE_IN_THE_SPAN)
 def test_proof_evidence_in_the_span_keeps_every_demand(switched_off, content):
-    assert sc._module_proof_excerpt_spans(content, SOURCE, corpus_citation_path=UNIT)
+    evidence = sc._module_proof_evidence_spans(
+        content, SOURCE, corpus_citation_path=UNIT
+    )
+    assert evidence is not None and evidence.of_unit
     assert _spans(SOURCE, UNIT, content) == []
     for profile in PROFILES:
         view, typed = _readings(SOURCE, UNIT, profile, content)
@@ -679,13 +699,28 @@ EVIDENCE_UNKNOWN = [
         _atoms_module([_atom(RULE_TEXT)], {"name": "rule_x", "proof": "none"}),
         id="proof-that-is-no-mapping",
     ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT), _atom(RULE_TEXT, source={"corpus_citation_path": 7})]
+        ),
+        id="citation-path-that-is-a-number",
+    ),
+    pytest.param(
+        _atoms_module(
+            [
+                _atom(RULE_TEXT),
+                _atom(RULE_TEXT, source={"corpus_citation_path": [UNIT]}),
+            ]
+        ),
+        id="citation-path-that-is-a-list",
+    ),
 ]
 
 
 @pytest.mark.parametrize("content", EVIDENCE_UNKNOWN)
 def test_unknown_proof_evidence_releases_nothing(switched_off, content):
     assert (
-        sc._module_proof_excerpt_spans(content, SOURCE, corpus_citation_path=UNIT)
+        sc._module_proof_evidence_spans(content, SOURCE, corpus_citation_path=UNIT)
         is None
     )
     assert _spans(SOURCE, UNIT, content) == []
@@ -705,8 +740,8 @@ def test_excerpt_that_occurs_twice_counts_both_occurrences(switched_off):
     )
     excerpt = "a vehicle worth less than $4,650"
     content = _atoms_module([_atom(excerpt)])
-    spans = sc._module_proof_excerpt_spans(content, source, corpus_citation_path=UNIT)
-    assert spans is not None and len(spans) == 2
+    spans = sc._module_proof_evidence_spans(content, source, corpus_citation_path=UNIT)
+    assert spans is not None and len(spans.located) == len(spans.of_unit) == 2
     assert _spans(source, UNIT, content) == []
     for profile in PROFILES:
         view, typed = _readings(source, UNIT, profile, content)
@@ -726,3 +761,94 @@ def test_evidence_outside_the_span_still_releases_it():
         ),
     ):
         assert _spans(SOURCE, UNIT, content) == [CASE]
+
+
+# -- the example must directly follow rule text that the module encodes -------
+
+#: One-sentence rules under an example label: each states a real rule value.
+LABELLED_RULES = [
+    ("Example: Households with income over $2,000 are ineligible.", [2000.0]),
+    ("EXAMPLE: The resource limit is $2,000 for each household.", [2000.0]),
+    ("EXAMPLE: If income exceeds $2,000, the household is ineligible.", [2000.0]),
+    (
+        "EXAMPLE: A car worth $7,050 and the office counts boats over $900.",
+        [900.0, 7050.0],
+    ),
+    (
+        "EXAMPLE: A car worth $7,050 The office counts boats over $900.",
+        [900.0, 7050.0],
+    ),
+]
+#: Where the labelled sentence stands, and what the module quotes.
+PLACEMENTS = [
+    ("{rule}", (), "module-quotes-nothing"),
+    ("{rule}", (RULE_TEXT,), "start-of-unit-quote-absent"),
+    ("{rule} " + RULE_TEXT, (RULE_TEXT,), "start-of-unit-quote-after"),
+    ("{rule}\n" + RULE_TEXT, (RULE_TEXT,), "start-of-unit-quote-next-line"),
+    (RULE_TEXT + "\n{rule}", (RULE_TEXT,), "start-of-line-after-the-quote"),
+    (RULE_TEXT + "\n\n{rule}", (RULE_TEXT,), "start-of-paragraph"),
+    (RULE_TEXT + "\n  {rule}", (RULE_TEXT,), "indented-line-after-the-quote"),
+    (
+        RULE_TEXT + " The office reviews each case. {rule}",
+        (RULE_TEXT,),
+        "unquoted-sentence-between",
+    ),
+    (RULE_TEXT + "\n{rule}", ("The office excludes",), "quote-ends-a-line-up"),
+]
+
+
+@pytest.mark.parametrize(
+    ("source", "excerpts", "demanded"),
+    [
+        pytest.param(
+            placement.format(rule=rule),
+            list(excerpts),
+            demanded,
+            id=f"{label}-{index}",
+        )
+        for index, (rule, demanded) in enumerate(LABELLED_RULES)
+        for placement, excerpts, label in PLACEMENTS
+    ],
+)
+def test_labelled_rule_that_follows_no_encoded_text_keeps_its_demand(
+    switched_off, source, excerpts, demanded
+):
+    content = _module(*excerpts) if excerpts else _module()
+    evidence = sc._module_proof_evidence_spans(
+        content, source, corpus_citation_path=UNIT
+    )
+    if excerpts and RULE_TEXT not in source:
+        assert evidence is None
+    assert _spans(source, UNIT, content) == []
+    for profile in PROFILES:
+        view, typed = _readings(source, UNIT, profile, content)
+        assert set(demanded) <= set(view) and set(demanded) <= typed
+        assert (view, typed) == switched_off(source, UNIT, profile, content)
+
+
+def test_evidence_of_another_unit_does_not_anchor_the_example(switched_off):
+    """Rule text before the marker that only an atom of another unit quotes
+    proves nothing about this module's encoding of this unit."""
+
+    source = f"{RULE_TEXT} {CASE}\nThe office counts every boat."
+    content = _atoms_module(
+        [_atom(RULE_TEXT, source={"corpus_citation_path": "us-zz/other/page-3"})],
+        [_atom("The office counts every boat.")],
+    )
+    evidence = sc._module_proof_evidence_spans(
+        content, source, corpus_citation_path=UNIT
+    )
+    assert evidence is not None and evidence.of_unit
+    assert _spans(source, UNIT, content) == []
+    for profile in PROFILES:
+        assert _readings(source, UNIT, profile, content) == switched_off(
+            source, UNIT, profile, content
+        )
+
+
+def test_quote_that_ends_before_the_marker_anchors_the_example():
+    content = _atoms_module(
+        [_atom("excludes a vehicle", field="quote")], [_atom(RULE_TEXT, field="quote")]
+    )
+    assert _spans(SOURCE, UNIT, content) == [CASE]
+    assert _spans(SOURCE, UNIT, _atoms_module([_atom("excludes a vehicle")])) == []

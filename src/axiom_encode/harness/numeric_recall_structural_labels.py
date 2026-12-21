@@ -76,25 +76,30 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     optionally followed by one number from 1 to 99 (no leading zero) or one
     capital letter after spaces or tabs, then a colon that spaces or tabs may
     precede (``EXAMPLE:``, ``Example 2:``, ``EXAMPLE B:``). The marker stands
-    at the start of a line (after spaces or tabs only) or directly after ``.``,
-    ``;`` or ``)`` and exactly one space or tab. The span runs from the marker
+    directly after ``.``, ``;`` or ``)`` and exactly one space or tab; a marker
+    at the start of the unit, of a line or of a paragraph keeps its demand. The
+    example must directly follow rule text that the module encodes: a proof
+    evidence text (``excerpt`` or ``quote``) of an atom that cites the unit (or
+    a path under it, or has no citation path) is found in the unit and ends
+    before the marker with only an optional ``.``, ``;`` or ``)`` and the one
+    space or tab between its end and the marker. The span runs from the marker
     through the first sentence stop after it (``.`` unless a digit stands on
     both sides of it, ``?``, ``!``, ``…``). It ends earlier, before the
     boundary, at any line end or other whitespace that is not a space or a tab,
     a tab, two spaces in a row (spaces directly after the marker's colon are
     skipped), any colon (a ``Note:`` label of any case) or semicolon, a list
     label of one to four letters or digits (``(b)``, ``[2]``, or ``b)`` after
-    whitespace), a bullet, an en or em dash, or a lone ``-`` or ``*`` between
-    whitespace. A span that reaches the end of the unit with no such boundary,
-    holds no text after the marker, holds a section heading's revision stamp or
-    is longer than ``EXAMPLE_SPAN_WINDOW`` characters has no proven end and is
-    not released. A span is released only when the module is known, every proof
-    evidence text (``excerpt`` and ``quote``) of every atom of its rules that
-    cites the unit (or a path under it, or has no citation path) is found in
-    the unit, at least one such atom has an evidence text, and no proof
-    evidence text of any atom (whatever unit it cites) found in the unit
-    touches the span. A number before the marker, a second sentence of the
-    example, rule text after the example, a span that a proof atom quotes and
+    whitespace), a bullet, a dash from U+2010 to U+2015, ``--``, or a lone
+    ``-`` or ``*`` between whitespace. A span that reaches the end of the unit
+    with no such boundary, holds no text after the marker, holds a section
+    heading's revision stamp or is longer than ``EXAMPLE_SPAN_WINDOW``
+    characters has no proven end and is not released. A span is released only
+    when the module is known, every proof evidence text of every atom of its
+    rules (``metadata.proof`` and ``proof``) that cites the unit is found in
+    the unit, and no proof evidence text of any atom (whatever unit it cites)
+    found in the unit touches the span. A number before the marker, a second
+    sentence of the example, rule text after the example, an example that does
+    not directly follow encoded rule text, a span that a proof atom quotes and
     the same value outside the span keep their demand. Without the module's
     proof evidence no example span is released.
 
@@ -107,7 +112,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
@@ -135,7 +140,8 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
         "the one whole line that prints the document's recorded page header"
     ),
     RULE_EXAMPLE_SPAN: (
-        "a marked example span that holds no proof evidence of the module"
+        "a marked example span that directly follows proof evidence of the unit"
+        " and holds no proof evidence of the module"
     ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
@@ -964,15 +970,17 @@ EXAMPLE_SPAN_WINDOW = 900
 # `EXAMPLE:`, `EXAMPLE 2:`, `Example B:`: the word in capitals or with one
 # capital, then optionally one number from 1 to 99 (no leading zero) or one
 # capital letter after spaces or tabs, then a colon that spaces or tabs may
-# precede. It stands at the start of a line (after spaces or tabs only) or
-# directly after `.`, `;` or `)` and exactly one space or tab. A plural
-# (`Examples:`) opens a list of cases that the rule names, not a worked
-# example, and is no marker.
+# precede. It stands directly after `.`, `;` or `)` and exactly one space or
+# tab. A marker at the start of the unit, of a line or of a paragraph is no
+# marker: the example must directly follow rule text (see
+# `_EXAMPLE_ANCHOR_GAP`). A plural (`Examples:`) opens a list of cases that the
+# rule names, not a worked example, and is no marker.
 _EXAMPLE_MARKER = re.compile(
-    r"(?:^[ \t]*|(?<=[.;)][ \t]))(?:EXAMPLE|Example)(?:[ \t]+(?:[1-9]\d?|[A-Z]))?"
-    r"[ \t]*:",
-    re.MULTILINE,
+    r"(?<=[.;)][ \t])(?:EXAMPLE|Example)(?:[ \t]+(?:[1-9]\d?|[A-Z]))?[ \t]*:"
 )
+# What may stand between the end of proof evidence of the unit and the marker:
+# an optional `.`, `;` or `)`, then the one space or tab before the marker.
+_EXAMPLE_ANCHOR_GAP = re.compile(r"[.;)]?[ \t]")
 # The first of these after the marker ends the span. Ending a span early only
 # keeps more demands, so every boundary that might end the example does: a
 # sentence stop (`.` unless a digit stands on both sides of it, `?`, `!`, `…`)
@@ -988,8 +996,9 @@ _EXAMPLE_SPAN_END = re.compile(
     # A list label: `(b)`, `(12)`, `[2]`, `b)`.
     r"|\([ \t]*[0-9A-Za-z]{1,4}[ \t]*\)|\[[ \t]*[0-9A-Za-z]{1,4}[ \t]*\]"
     r"|(?<!\S)[0-9A-Za-z]{1,4}\)"
-    # A bullet, an en or em dash, or a lone `-` or `*` between whitespace.
-    r"|[\u2013\u2014\u2022\u2023\u2043\u2219\u25a0\u25a1\u25aa\u25ab"
+    # A bullet, a dash from U+2010 to U+2015, `--`, or a lone `-` or `*`
+    # between whitespace.
+    r"|--|[\u2010-\u2015\u2022\u2023\u2043\u2219\u25a0\u25a1\u25aa\u25ab"
     r"\u25cb\u25cf\u25e6\u27a2\u25ba\u00b7\uf0b7]"
     r"|(?<!\S)[-*](?!\S)"
 )
@@ -1010,7 +1019,7 @@ def _example_span(text: str, marker: re.Match[str]) -> tuple[int, int] | None:
     ``EXAMPLE_SPAN_WINDOW`` has no proven end.
     """
 
-    start = marker.start() + len(marker.group(0)) - len(marker.group(0).lstrip())
+    start = marker.start()
     body = marker.end()
     while body < len(text) and text[body] == " ":
         body += 1
@@ -1026,30 +1035,49 @@ def _example_span(text: str, marker: re.Match[str]) -> tuple[int, int] | None:
     return start, end
 
 
+class ProofEvidenceSpans(NamedTuple):
+    """Where the proof evidence (``excerpt`` and ``quote``) of a module lies.
+
+    ``located``: every occurrence in the unit of every evidence text of every
+    atom of the module's rules, whatever unit the atom cites. ``of_unit``: the
+    occurrences of the evidence texts of atoms that cite this unit.
+    """
+
+    located: tuple[tuple[int, int], ...]
+    of_unit: tuple[tuple[int, int], ...]
+
+
 def example_span_discharges(
     text: str,
     *,
     corpus_citation_path: str,
-    proof_spans: Sequence[tuple[int, int]] | None,
+    proof_evidence: ProofEvidenceSpans | None,
 ) -> tuple[StructuralLabelDischarge, ...]:
-    """Marked example spans that no proof evidence of the module touches.
+    """Marked example spans that directly follow rule text the module encodes.
 
-    ``proof_spans`` are the positions in ``text`` of every proof evidence text
-    (``excerpt`` and ``quote``) of the module's rules; ``None`` means they are
-    not known, and nothing is released. A module that quotes nothing of the
-    unit proves nothing about which text its rules encode, so it releases
-    nothing either.
+    A span is released only when proof evidence of an atom that cites this
+    unit ends directly before the marker (``_EXAMPLE_ANCHOR_GAP``, so in the
+    same line), and no located proof evidence touches the span. ``None``
+    means the evidence positions are not known, and nothing is released.
     """
 
-    if not proof_spans or not _is_us(corpus_citation_path):
+    if proof_evidence is None or not proof_evidence.of_unit:
+        return ()
+    if not _is_us(corpus_citation_path):
         return ()
     found = []
     for marker in _EXAMPLE_MARKER.finditer(text):
+        if not any(
+            high <= marker.start()
+            and _EXAMPLE_ANCHOR_GAP.fullmatch(text, high, marker.start())
+            for _low, high in proof_evidence.of_unit
+        ):
+            continue
         span = _example_span(text, marker)
         if span is None:
             continue
         start, end = span
-        if any(low < end and start < high for low, high in proof_spans):
+        if any(low < end and start < high for low, high in proof_evidence.located):
             continue
         found.append(StructuralLabelDischarge(RULE_EXAMPLE_SPAN, span, span))
     return tuple(found)
@@ -1103,14 +1131,14 @@ def structural_label_discharges(
     source_text: str,
     *,
     corpus_citation_path: str,
-    proof_spans: Sequence[tuple[int, int]] | None = None,
+    proof_evidence: ProofEvidenceSpans | None = None,
 ) -> tuple[StructuralLabelDischarge, ...]:
     """Every proven structural label of a US unit, in source order.
 
     ``source_text`` is the stripped authoritative text; spans are positions in
-    it. Units outside the US have none. ``proof_spans`` are the positions of
-    the module's proof evidence texts in ``source_text``; without them no example
-    span is discharged.
+    it. Units outside the US have none. ``proof_evidence`` holds the positions
+    of the module's proof evidence texts in ``source_text``; without it no
+    example span is discharged.
     """
 
     if not _is_us(corpus_citation_path):
@@ -1135,7 +1163,7 @@ def structural_label_discharges(
         *example_span_discharges(
             source_text,
             corpus_citation_path=corpus_citation_path,
-            proof_spans=proof_spans,
+            proof_evidence=proof_evidence,
         ),
     ]
     return tuple(sorted(found, key=lambda item: (item.span, item.rule)))

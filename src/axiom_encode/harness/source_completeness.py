@@ -95,6 +95,7 @@ from axiom_encode.harness.non_computational import (
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
+    ProofEvidenceSpans,
     StructuralLabelDischarge,
     digit_joiner_records,
     discharge_covering,
@@ -3545,23 +3546,24 @@ def numeric_occurrences_without_us_bibliographic_locators(
     return inventory.kept if inventory.consistent else inventory.occurrences
 
 
-def _module_proof_excerpt_spans(
+def _module_proof_evidence_spans(
     module: str | dict[str, Any] | None,
     source_text: str,
     *,
     corpus_citation_path: str,
-) -> tuple[tuple[int, int], ...] | None:
+) -> ProofEvidenceSpans | None:
     """Where the proof evidence of a module's rules lies in ``source_text``.
 
     Every evidence text that proof validation authenticates (``excerpt`` and
-    ``quote``, `proof_source_evidence_texts`) of every atom of every rule is
-    located, whatever its atom path, and each occurrence counts. ``None`` when
-    the positions are not known: no module, a module that does not parse, a
-    rule, proof, atom list or atom of the wrong shape, or an evidence text of
-    an atom that cites this unit (or a path under it, or has no citation
-    path) that the source does not hold. Empty when no atom that cites this unit has an
-    evidence text: such a module proves nothing about which text of the unit
-    its rules encode. An example span is discharged only against known
+    ``quote``, `proof_source_evidence_texts`) of every atom of every rule
+    (``metadata.proof`` and ``proof``) is located, whatever its atom path, and
+    each occurrence counts. ``of_unit`` holds the occurrences of the evidence
+    of atoms that cite this unit, a path under it, or no path.
+
+    ``None`` when the positions are not known: no module, a module that does
+    not parse, a rule, proof, atom list, atom, source or citation path of the
+    wrong shape, or an evidence text of an atom that cites this unit that the
+    source does not hold. An example span is discharged only against known
     positions.
     """
 
@@ -3576,8 +3578,8 @@ def _module_proof_excerpt_spans(
     if not isinstance(rules, list):
         return None
     unit = corpus_citation_path.strip("/").casefold()
-    spans: list[tuple[int, int]] = []
-    quotes_unit = False
+    located: list[tuple[int, int]] = []
+    of_unit_spans: list[tuple[int, int]] = []
     for rule in rules:
         if not isinstance(rule, dict):
             return None
@@ -3605,22 +3607,23 @@ def _module_proof_excerpt_spans(
                     continue
                 if not isinstance(source, dict):
                     return None
-                cited = (
-                    str(source.get("corpus_citation_path") or "")
-                    .strip()
-                    .strip("/")
-                    .casefold()
-                )
+                cited = source.get("corpus_citation_path")
+                if cited is None:
+                    cited = ""
+                if not isinstance(cited, str):
+                    return None
+                cited = cited.strip().strip("/").casefold()
                 of_unit = not cited or cited == unit or cited.startswith(unit + "/")
                 for _field, evidence in proof_source_evidence_texts(source):
-                    located = _source_proof_evidence_spans(
+                    spans = _source_proof_evidence_spans(
                         source_text=source_text, evidence_text=evidence
                     )
-                    if of_unit and not located:
+                    if of_unit and not spans:
                         return None
-                    quotes_unit = quotes_unit or of_unit
-                    spans.extend(located)
-    return tuple(spans) if quotes_unit else ()
+                    located.extend(spans)
+                    if of_unit:
+                        of_unit_spans.extend(spans)
+    return ProofEvidenceSpans(tuple(located), tuple(of_unit_spans))
 
 
 def complete_source_numeric_recall_occurrences(
@@ -3657,7 +3660,8 @@ def complete_source_numeric_recall_occurrences(
     stripped source text), as `CompleteSourceUnitAnalysis` records them.
 
     ``content`` is the module under evaluation. A marked example span is
-    discharged only with it: the span must hold no proof excerpt of its rules.
+    discharged only with it: the span must directly follow proof evidence of
+    the unit and hold no proof evidence of its rules.
     """
 
     source_text = authoritative_source_text.strip()
@@ -3676,7 +3680,7 @@ def complete_source_numeric_recall_occurrences(
     label_discharges = structural_label_discharges(
         source_text,
         corpus_citation_path=corpus_citation_path,
-        proof_spans=_module_proof_excerpt_spans(
+        proof_evidence=_module_proof_evidence_spans(
             content, source_text, corpus_citation_path=corpus_citation_path
         ),
     )
@@ -10659,7 +10663,7 @@ def _analyze_rulespec_payload(
     label_discharges = structural_label_discharges(
         source_text,
         corpus_citation_path=corpus_citation_path,
-        proof_spans=_module_proof_excerpt_spans(
+        proof_evidence=_module_proof_evidence_spans(
             payload, source_text, corpus_citation_path=corpus_citation_path
         ),
     )
