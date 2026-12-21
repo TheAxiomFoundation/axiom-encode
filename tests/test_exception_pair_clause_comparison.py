@@ -1107,3 +1107,26 @@ def test_new_predicate_in_the_rule_name_is_refused():
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+def test_new_predicate_in_a_helper_rule_name_is_refused():
+    clause = "At least $40.01 if the household is elderly."
+    helper = "elderly_household_amount"
+    module = _net_rule(
+        f"if {TOGGLE} >= flat_minimum: {helper}\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    module = module.replace(
+        "rules:\n",
+        "rules:\n"
+        + _derived(
+            NET_CITATION, clause, helper, "Money", "flat_amount", kind="formula"
+        ),
+        1,
+    )
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 150, helper: 150}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 0, helper: 150}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)

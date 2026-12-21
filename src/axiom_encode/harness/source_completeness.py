@@ -48531,8 +48531,7 @@ def _clause_comparison_witness(
                     for name in _rule_transitive_read_names(
                         witness.rule_name, principal_rules
                     )
-                    if name != witness.selector_name
-                    and (name in input_declarations or name in principal_rules)
+                    if name != witness.selector_name and name in input_declarations
                 },
                 own_names={
                     witness.rule_name,
@@ -48765,9 +48764,9 @@ def _condition_restates_rule_names(
     Words in the object of "using" or "use of" may also match the rule's own
     name and its parameters (``own_names``): that object names the method the
     rule computes ("when using the flat deduction"). Every other word must
-    match an input or another rule the rule reads (``read_names``), so a new
-    subject ("when the household is elderly") cannot hide in a name the
-    encoder chose. This only narrows the excerpt-bound fallback.
+    match a declared input the rule reads (``read_names``), so a new subject
+    ("when the household is elderly") cannot hide in a rule name the encoder
+    chose. This only narrows the excerpt-bound fallback.
     """
 
     lowered = condition.lower()
