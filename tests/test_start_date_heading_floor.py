@@ -65,6 +65,7 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Standards 10.2025", True),
         ("Household Composition (Change #2-2023)", True),
         ("Counties Exempt 12/96 Through 12/98", True),
+        ("Rates 12/96", True),
         ("(TN 12 - 10/2024)", True),
         # (b) a full numeric date
         ("Effective 2024/10/01", True),
@@ -101,6 +102,11 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Section 4-3", False),
         ("Household of 1-3", False),
         ("Standards Oct-250", False),
+        # Only a whole number run of a month and a year, or a full date, counts.
+        ("Item 112/24", False),
+        ("Chapter 10/24/3", False),
+        ("Ratio 15/25", False),
+        ("Chapter 3.10.25", False),
         ("Standard deductions by household size", False),
         ("Rates that may apply", False),
         ("Notify 25 Households", False),
