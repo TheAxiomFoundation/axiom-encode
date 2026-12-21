@@ -284,6 +284,16 @@ def test_context_is_a_bounded_window():
     )
 
 
+def test_coordination_partner_reads_the_clipped_window_edge():
+    """The partner of `13 or 14` sits under a line cut at the window edge."""
+
+    text = "Amount " + "Item " * 60 + "\n12 13\nor 14 shall apply."
+    start = text.rindex("14")
+    assert ob.classify_numeric_occurrence(text, (start, start + 2)) == (
+        ob.ObligationReading(True, "operand:coordinated")
+    )
+
+
 def test_shadow_cost_stays_linear_in_the_numbers():
     sentence = "The household of 3 pays $25 each month and 12 more under rule 7. "
     text = sentence * 2000  # 8,000 numbers, about 130 KB, one paragraph
