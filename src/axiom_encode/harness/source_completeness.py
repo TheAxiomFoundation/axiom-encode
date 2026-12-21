@@ -3857,6 +3857,56 @@ _NZ_RECALL_SECTION_ALTERNATIVE = re.compile(
     rf"Act{_SAME_LINE_SPACE}+[1-9][0-9]{{3}}(?u:(?![\w/-]|[.,]\d)))",
     flags=re.ASCII,
 )
+_NZ_RECALL_SCHEDULE_CLOSER = (
+    r"(?=[ \t]*(?:\Z|[,.;:](?![0-9])|[ \t]+(?i:of)[ \t]+(?i:the|this)[ \t]+))"
+)
+_NZ_RECALL_PART_OF_SCHEDULE = re.compile(
+    rf"(?-i:\bPart){_SAME_LINE_SPACE}+(?P<part>{_NZ_RECALL_ORDINAL})"
+    rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+(?-i:Schedule){_SAME_LINE_SPACE}+"
+    rf"(?P<schedule>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
+    flags=re.ASCII,
+)
+_NZ_RECALL_PART_OF_SCHEDULE_CLOSER = re.compile(
+    _NZ_RECALL_SCHEDULE_CLOSER,
+    flags=re.ASCII,
+)
+_NZ_RECALL_COORDINATED_SUBPART_OF_PART = re.compile(
+    rf"\b(?i:sub-?part){_SAME_LINE_SPACE}+(?P<subpart>{_NZ_RECALL_ORDINAL})"
+    rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+(?-i:Part){_SAME_LINE_SPACE}+"
+    rf"(?P<part>{_NZ_RECALL_ORDINAL}){_SAME_LINE_SPACE}+(?i:and|or){_SAME_LINE_SPACE}+"
+    rf"(?-i:Part){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}"
+    rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+(?-i:Schedule){_SAME_LINE_SPACE}+"
+    rf"{_NZ_RECALL_ORDINAL}(?!\w|[.,]\d)",
+    flags=re.ASCII,
+)
+_NZ_RECALL_ITA_SECTION_ITEM = (
+    rf"(?-i:[A-Z]{{2}}){_SAME_LINE_SPACE}+(?P<ordinal>{_NZ_RECALL_ORDINAL})"
+    rf"(?P<letter>(?-i:[A-Z])?)(?!{_ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS})(?![\w/-]|[.,]\d)"
+)
+_NZ_RECALL_ITA_SECTION_LEAD = re.compile(
+    rf"(?<!-)(?-i:\b[Ss]ection(?P<plural>s)?){_SAME_LINE_SPACE}+"
+    + _NZ_RECALL_ITA_SECTION_ITEM,
+    flags=re.ASCII,
+)
+_NZ_RECALL_ITA_SECTION_CONTINUATION = re.compile(
+    rf"(?:{_SAME_LINE_SPACE}*,{_SAME_LINE_SPACE}*(?:(?i:and|or){_SAME_LINE_SPACE}+)?|"
+    rf"{_SAME_LINE_SPACE}+(?i:and|or|to|through){_SAME_LINE_SPACE}+|"
+    rf"{_SAME_LINE_SPACE}*[-–—]{_SAME_LINE_SPACE}*)"
+    + _NZ_RECALL_ITA_SECTION_ITEM,
+    flags=re.ASCII,
+)
+_NZ_RECALL_ITA_SECTION_CONTINUATION_PREFIX = re.compile(
+    rf"(?:{_SAME_LINE_SPACE}*,{_SAME_LINE_SPACE}*(?:(?i:and|or){_SAME_LINE_SPACE}+)?|"
+    rf"{_SAME_LINE_SPACE}+(?i:and|or|to|through){_SAME_LINE_SPACE}+|"
+    rf"{_SAME_LINE_SPACE}*[-–—]{_SAME_LINE_SPACE}*)"
+    rf"(?-i:[A-Z]{{2}}){_SAME_LINE_SPACE}+[0-9]",
+    flags=re.ASCII,
+)
+_NZ_RECALL_INCOME_TEST = re.compile(
+    rf"(?<!-)(?-i:\bIncome{_SAME_LINE_SPACE}+Test){_SAME_LINE_SPACE}+(?P<ordinal>[1-5])"
+    rf"(?!{_ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS})(?![\w/-]|[.,]\d)",
+    flags=re.ASCII,
+)
 _NZ_SUBDIVISION_REFERENCE_INTRO = re.compile(
     r"\b(?:under|see|in|of|to|by|with|or|and)[ \t]+\Z", flags=re.IGNORECASE
 )
@@ -22865,6 +22915,66 @@ def _nz_recall_locator_spans(
             yield lead.span("ordinal")
 
 
+def _nz_recall_part_of_schedule_spans(
+    text: str, heading_positions: set[int]
+) -> Iterable[tuple[int, int]]:
+    """Yield digit spans in positively closed NZ Part-of-Schedule chains."""
+
+    for match in _NZ_RECALL_PART_OF_SCHEDULE.finditer(text):
+        if match.start() in heading_positions:
+            continue
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(text, match.end())
+        tail_start = heading.end() if heading else match.end()
+        if _NZ_RECALL_PART_OF_SCHEDULE_CLOSER.match(text, tail_start) is None:
+            continue
+        if heading:
+            heading_positions.update(range(*heading.span()))
+        yield match.span("part")
+        yield match.span("schedule")
+    for match in _NZ_RECALL_COORDINATED_SUBPART_OF_PART.finditer(text):
+        if match.start() in heading_positions:
+            continue
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(text, match.end())
+        tail_start = heading.end() if heading else match.end()
+        if _NZ_RECALL_PART_OF_SCHEDULE_CLOSER.match(text, tail_start) is None:
+            continue
+        if heading:
+            heading_positions.update(range(*heading.span()))
+        yield match.span("subpart")
+        yield match.span("part")
+
+
+def _nz_recall_ita_section_spans(
+    text: str, heading_positions: set[int]
+) -> Iterable[tuple[int, int]]:
+    """Yield digit spans in NZ Income Tax Act alphanumeric section references."""
+
+    end = 0
+    for lead in _NZ_RECALL_ITA_SECTION_LEAD.finditer(text):
+        if lead.start() < end or lead.start() in heading_positions:
+            continue
+        items: list[tuple[tuple[int, int], bool]] = [
+            (lead.span("ordinal"), not lead["letter"])
+        ]
+        cursor = lead.end()
+        if lead["plural"]:
+            while cont := _NZ_RECALL_ITA_SECTION_CONTINUATION.match(text, cursor):
+                if cont.start() in heading_positions:
+                    break
+                items.append((cont.span("ordinal"), not cont["letter"]))
+                cursor = cont.end()
+            if len(items) < 2 or _NZ_RECALL_ITA_SECTION_CONTINUATION_PREFIX.match(
+                text, cursor
+            ):
+                continue
+        elif _NZ_RECALL_ITA_SECTION_CONTINUATION_PREFIX.match(text, cursor):
+            continue
+        end = cursor
+        for span, is_plain_ordinal in items:
+            if is_plain_ordinal and span[0] not in heading_positions:
+                yield span
+
+
 def _nz_numeric_recall_discharge_spans(
     source_text: str, *, corpus_citation_path: str
 ) -> frozenset[tuple[int, int]]:
@@ -22879,9 +22989,17 @@ def _nz_numeric_recall_discharge_spans(
         return frozenset()
     text = source_text.translate(_NUMERIC_RECALL_IDENTIFIER_TRANSLATION)
     heading_positions: set[int] = set()
-    locator_spans = frozenset(_nz_recall_locator_spans(text, heading_positions))
+    locator_spans = frozenset(_nz_recall_locator_spans(text, heading_positions)).union(
+        _nz_recall_part_of_schedule_spans(text, heading_positions)
+    )
     # Shield numbers inside a heading only when a legal parent closes the reference.
     return locator_spans.union(
+        _nz_recall_ita_section_spans(text, heading_positions),
+        (
+            match.span("ordinal")
+            for match in _NZ_RECALL_INCOME_TEST.finditer(text)
+            if match.start("ordinal") not in heading_positions
+        ),
         (
             match.span("year")
             for match in _NZ_RECALL_PROGRAMME_YEAR.finditer(text)
