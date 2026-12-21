@@ -22,6 +22,7 @@ from unittest.mock import patch
 import pytest
 
 import axiom_encode.cli as cli
+from axiom_encode import candidate_review_status as review_status
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
 from axiom_encode import reviewed_replacement_review as replacement_review
@@ -184,6 +185,14 @@ class Writer:
         # The replacement-review binding of a locally made review, carried
         # by the trusted admission (--require-review-record).
         self.review_binding: dict | None = None
+        # The trusted review status the root provisioner admitted (the run
+        # admission member ``review_status``); ``_bound_review`` makes it name
+        # the digest of the record and binding it builds.
+        self.review_status: object = {
+            "creator_id": 424242,
+            "creator_login": "review-machine",
+            "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX + "8" * 64,
+        }
         # The run admission the root provisioner attests next to the writer
         # member; ``run_admission`` overrides it, ``revoked`` makes the live
         # run revalidation refuse, ``events`` orders it against the signature.
@@ -496,6 +505,7 @@ class Writer:
                 "workflow_commit": "e" * 40,
                 "selector": selector,
                 "record": self.record,
+                "review_status": self.review_status,
             }
         )
         runtime.write_text(
@@ -1690,7 +1700,20 @@ def _bound_review(run, tmp_path, *, generator=None, rule=None, behavior=None) ->
     run.args.require_review = False
     run.args.require_review_record = read_file
     run.review_binding = binding
-    return {"record": record, "binding": binding, "inputs": inputs}
+    if binding is not None:
+        # What the enrolled publisher's status names for this record and
+        # binding (``publish_candidate_review.py --replacement-binding``).
+        run.review_status = {
+            **run.review_status,
+            "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX
+            + review_status.replacement_review_digest(record, binding),
+        }
+    return {
+        "record": record,
+        "binding": binding,
+        "inputs": inputs,
+        "document": document,
+    }
 
 
 def test_a_locally_made_bound_review_admits_without_a_model_call(
@@ -1721,6 +1744,8 @@ def test_a_locally_made_bound_review_admits_without_a_model_call(
         "other-base",
         "other-predecessor",
         "other-review-record",
+        "status-of-another-digest",
+        "no-status",
     ],
 )
 def test_a_bound_review_that_does_not_match_refuses(
@@ -1759,6 +1784,13 @@ def test_a_bound_review_that_does_not_match_refuses(
             **run.review_binding,
             "generalist_review_sha256": "0" * 64,
         }
+    if defect == "status-of-another-digest":
+        run.review_status = {
+            **run.review_status,
+            "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX + "9" * 64,
+        }
+    if defect == "no-status":
+        run.review_status = None
     if defect == "no-record":
         from axiom_encode import candidate_review_record as crr
 
@@ -1790,6 +1822,83 @@ def test_a_record_of_other_bytes_refuses(tmp_path, monkeypatch, tools):
     with pytest.raises(RuntimeError, match="Nothing was signed"):
         run.run(monkeypatch)
     run.assert_untouched()
+
+
+def _bound_review_call(run, made, status):
+    """The writer's check of a locally made review, called directly (no engine)."""
+    primary, companion = Path(PRIMARY), Path(COMPANION)
+    return cli._reviewed_replacement_bound_review(
+        document=json.loads(json.dumps(made["document"])),
+        binding=made["binding"],
+        citation=CITATION,
+        primary=primary,
+        companion=companion,
+        base=run.base,
+        reviewed_ref=run.head,
+        old={
+            primary: made["inputs"]["old_rulespec"],
+            companion: made["inputs"]["old_companion"],
+        },
+        new={
+            primary: run.blob(run.head, PRIMARY),
+            companion: run.blob(run.head, COMPANION),
+        },
+        report=made["inputs"]["report"],
+        behavior_record=run.behavior_change_record,
+        generator=run.generator,
+        review_status=status,
+    )
+
+
+def test_the_bound_review_admits_the_status_of_this_record_and_binding(tmp_path):
+    run = Writer(tmp_path, "no-owner")
+    made = _bound_review(run, tmp_path)
+    assert _bound_review_call(run, made, run.review_status) == made["binding"]
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "none",
+        "malformed",
+        "another-binding",
+        "another-record",
+        "new-module-digest",
+        "another-prefix",
+    ],
+)
+def test_the_bound_review_refuses_a_status_of_anything_else(tmp_path, defect):
+    """The record and the binding verify; only the trusted status is wrong."""
+    run = Writer(tmp_path, "no-owner")
+    made = _bound_review(run, tmp_path)
+    record, binding = made["record"], made["binding"]
+    digest = review_status.replacement_review_digest
+    prefix = review_status.REPLACEMENT_DESCRIPTION_PREFIX
+    status: object = dict(run.review_status)
+    if defect == "none":
+        status = None
+    elif defect == "malformed":
+        status = {"description": run.review_status["description"]}
+    elif defect == "another-binding":
+        status["description"] = prefix + digest(
+            record, {**binding, "context_sha256": "0" * 64}
+        )
+    elif defect == "another-record":
+        status["description"] = prefix + digest({**record, "score": 1}, binding)
+    elif defect == "new-module-digest":
+        # The status a new-module review of the same record would carry.
+        from axiom_encode import auto_promotion_gate as gate
+
+        status["description"] = gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(
+            [record]
+        )
+    elif defect == "another-prefix":
+        status["description"] = gate_prefix = "records-sha256:" + digest(
+            record, binding
+        )
+        assert gate_prefix != run.review_status["description"]
+    with pytest.raises(RuntimeError, match="Nothing was signed"):
+        _bound_review_call(run, made, status)
 
 
 @pytest.mark.parametrize("flags", ["both", "neither"])

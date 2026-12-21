@@ -12973,6 +12973,7 @@ def _reviewed_replacement_bound_review(
     report: Mapping[str, object],
     behavior_record: Mapping[str, object] | None,
     generator: Mapping[str, object],
+    review_status: object,
 ) -> dict[str, object]:
     """Verify a locally made replacement review; return its binding.
 
@@ -12982,11 +12983,17 @@ def _reviewed_replacement_bound_review(
     replacement-review binding of that record's embedded v2 review, and the
     binding must verify against the predecessor bytes read here from the
     protected base, the check report computed here, the generator and the
-    behaviour-change record of the admission. Anything missing, stale or
-    bound to other bytes refuses; nothing is signed.
+    behaviour-change record of the admission. The trusted review status that
+    the run admission holds (``review_status``: the one
+    ``axiom/candidate-review`` status of an enrolled publisher on the exact
+    head, read by the root provisioner and read again before the signature)
+    must name the digest of this record and this binding. Anything missing,
+    stale or bound to other bytes refuses; nothing is signed.
     """
 
+    from . import candidate_review_status as _review_status
     from . import reviewed_replacement_review as _replacement_review
+    from .reviewed_replacement_run import review_status_problems
     from .candidate_review_record import (
         ReviewRecordError,
         require_passed_unit_records,
@@ -13039,6 +13046,20 @@ def _reviewed_replacement_bound_review(
     )
     if problems:
         raise refuse("; ".join(problems))
+    # Who can edit the pull request body and write the dispatch can make a
+    # record and a binding that verify; only an enrolled publisher's status
+    # on the exact head says that the trusted review produced them.
+    if review_status_problems(review_status):
+        raise refuse("the run admission holds no trusted review status")
+    expected_status = (
+        _review_status.REPLACEMENT_DESCRIPTION_PREFIX
+        + _review_status.replacement_review_digest(record, dict(binding))
+    )
+    if review_status["description"] != expected_status:
+        raise refuse(
+            "the trusted review status names other review records or another "
+            "replacement binding"
+        )
     print(
         "reviewed replacement review record: "
         + json.dumps(
@@ -13633,6 +13654,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         report=report,
                         behavior_record=behavior_record,
                         generator=generator,
+                        review_status=run_admission.get("review_status"),
                     )
                 else:
                     replacement_review = _reviewed_replacement_generalist_review(

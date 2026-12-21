@@ -19,6 +19,10 @@ helpers:
   owner's dispatch, or an independent enrolled owner's approval of the exact
   head; an outstanding changes-requested review refuses under both;
 - the candidate admission of ``verify_replacement_candidate``;
+- the trusted review status of the exact candidate head
+  (``_trusted_review_status``): exactly one ``axiom/candidate-review`` status
+  by an enrolled publisher, ``success``, naming a replacement digest. The
+  writer checks that digest against the review record and the binding;
 - the pull request and its reviews read again at the end: a change during
   the reads refuses.
 
@@ -97,6 +101,15 @@ _SHA1 = re.compile(r"[0-9a-f]{40}")
 _RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
 _ACTOR = re.compile(r"[A-Za-z0-9-]{1,39}")
 MAX_SELECTOR_FILE_BYTES: Final = 600 * 1024
+# The run admission member that holds the trusted review status of the head.
+REVIEW_STATUS_FIELD: Final = "review_status"
+REVIEW_STATUS_FIELDS: Final = frozenset(
+    {"creator_id", "creator_login", "description"}
+)
+# Reads of one trusted review status check: the first page of the status
+# list of the head (a list longer than one page takes up to
+# ``candidate_review_status.MAX_STATUS_PAGES``).
+STATUS_READS: Final = 1
 # Reads of one ``verify_replacement_candidate`` without a pin cascade: PR,
 # main, comparison, branch tip, one file page, two trees, up to four module
 # blobs, up to three owner blobs and the PR recheck.
@@ -243,15 +256,22 @@ def read_selector_file(value: object) -> tuple[RunSelector, dict]:
 def reads_after_preflight() -> int:
     """Reads one replacement signing job still takes after its preflight.
 
-    The root provisioner's admission (the run, the PR, the reviews twice and
-    one candidate verification), the writer's two live re-verifications, the
-    writer's run revalidation before it signs (four reads), the publication
-    recheck (four reads) and the review record read (one): 61. That is more
-    than the 60 anonymous reads an hour of one runner address, so every
-    preflight waits for the reset and the job still starts short: open
-    before activation (docs/reviewed-pr-promotion.md, "Read budget").
+    The root provisioner's admission (the run, the PR, the reviews twice,
+    one candidate verification and the trusted review status), the writer's
+    two live re-verifications, the writer's run revalidation before it signs
+    (four reads and the status), the publication recheck (four reads and the
+    status) and the review record read (one): 64. That is more than the 60
+    anonymous reads an hour of one runner address, so every preflight waits
+    for the reset and the job still starts short: open before activation
+    (docs/reviewed-pr-promotion.md, "Read budget").
     """
-    return (4 + CANDIDATE_READS) + 2 * CANDIDATE_READS + 4 + 4 + 1
+    return (
+        (4 + CANDIDATE_READS + STATUS_READS)
+        + 2 * CANDIDATE_READS
+        + (4 + STATUS_READS)
+        + (4 + STATUS_READS)
+        + 1
+    )
 
 
 def verify_replacement_run(
@@ -342,6 +362,7 @@ def _verify_replacement_run_once(
     record = verify_replacement_candidate(selector.replacement_selector(), fetch=fetch)
     if not isinstance(record, dict) or record.get("base_commit") != base:
         raise AdmissionError("replacement admission names another base")
+    review_status = _trusted_review_status(fetch, selector.repository, selector.head)
     _forget_read_budget()
     reviews_again = _pages(fetch, pr_path + "/reviews")
     _log_read_budget("replacement admission", "last")
@@ -354,7 +375,78 @@ def _verify_replacement_run_once(
         "admission_basis": basis,
         _BASIS_EVIDENCE_FIELD[basis]: evidence,
         "record": record,
+        REVIEW_STATUS_FIELD: review_status,
     }
+
+
+def _trusted_review_status(
+    fetch: Callable[[str], object], repository: str, head: str
+) -> dict:
+    """The one trusted review status of ``head``, or refuse.
+
+    The LIST endpoint of the exact head commit, every page
+    (``candidate_review_status.read_statuses``). A list that was not read to
+    its end refuses. Statuses of the review context whose creator is not
+    enrolled in ``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS`` carry no
+    weight. Exactly one trusted status (a second one, of any state, refuses),
+    state ``success``, and a description of the replacement form. Whether
+    the digest is the one of this review record and binding is the writer's
+    check: the run binding does not read the record.
+    """
+    from . import auto_promotion_gate as gate
+    from . import candidate_review_status as crs
+
+    statuses, complete = crs.read_statuses(fetch, repository, head)
+    if complete is not True:
+        raise AdmissionError(
+            "the commit statuses of the candidate head were not completely read"
+        )
+    trusted = [
+        status
+        for status in statuses
+        if status.context == gate.REVIEW_STATUS_CONTEXT
+        and gate._enrolled_publisher(status)
+    ]
+    if not trusted:
+        raise AdmissionError(
+            "no review status by an enrolled publisher on the candidate head"
+        )
+    if len(trusted) != 1:
+        raise AdmissionError(
+            "more than one review status by an enrolled publisher on the "
+            "candidate head"
+        )
+    (status,) = trusted
+    if status.state != "success":
+        raise AdmissionError("the trusted review status is not success")
+    result = {
+        "creator_id": status.creator_id,
+        "creator_login": status.creator_login,
+        "description": status.description,
+    }
+    problems = review_status_problems(result)
+    if problems:
+        raise AdmissionError("; ".join(problems))
+    return result
+
+
+def review_status_problems(value: object) -> list[str]:
+    """Shape problems of a recorded trusted review status (no switch read)."""
+    from . import candidate_review_status as crs
+
+    if not isinstance(value, dict) or set(value) != REVIEW_STATUS_FIELDS:
+        return ["replacement run admission holds no trusted review status"]
+    description = value["description"]
+    prefix = crs.REPLACEMENT_DESCRIPTION_PREFIX
+    if (
+        type(value["creator_id"]) is not int
+        or type(value["creator_login"]) is not str
+        or type(description) is not str
+        or not description.startswith(prefix)
+        or _SHA256.fullmatch(description[len(prefix) :]) is None
+    ):
+        return ["the trusted review status does not name a replacement review digest"]
+    return []
 
 
 def admission_problems(admission: object) -> list[str]:
@@ -373,11 +465,12 @@ def admission_problems(admission: object) -> list[str]:
             "admission_basis",
             _BASIS_EVIDENCE_FIELD[basis],
             "record",
+            REVIEW_STATUS_FIELD,
         }
         or admission.get("schema") != ADMISSION_SCHEMA
     ):
         return ["replacement run admission is not " + ADMISSION_SCHEMA]
-    problems = []
+    problems = review_status_problems(admission[REVIEW_STATUS_FIELD])
     if (
         not isinstance(admission["workflow_commit"], str)
         or _SHA1.fullmatch(admission["workflow_commit"]) is None
@@ -427,9 +520,10 @@ def revalidate_replacement_run(
 
     The run is still in progress at the same commit with the same
     dispatcher, the pull request still has the admitted head and base, main
-    is still that base, and the reviews give the same decision. The head and
-    base are Git objects the provisioner read in full; they are not read
-    again.
+    is still that base, the reviews give the same decision, and the head
+    still has exactly the one trusted review status that was admitted. The
+    head and base are Git objects the provisioner read in full; they are not
+    read again.
     """
     _require_enabled()
     return _read_at_one_moment(
@@ -470,6 +564,15 @@ def _revalidate_once(expected: object, fetch: Callable[[str], object]) -> dict:
     pr_path = f"{root}/pulls/{selector.pr}"
     base, author_id = _pr_identity(_object(fetch(pr_path), "PR"), selector)
     main = _object(fetch(root + "/git/ref/heads/main"), "main ref")
+    # GitHub keeps every status and edits none: still exactly one trusted
+    # status, equal to the admitted one, is the same status.
+    if (
+        _trusted_review_status(fetch, selector.repository, selector.head)
+        != expected[REVIEW_STATUS_FIELD]
+    ):
+        raise AdmissionError(
+            "the trusted review status differs from the provisioned admission"
+        )
     _forget_read_budget()
     reviews = _pages(fetch, pr_path + "/reviews")
     _log_read_budget("replacement revalidation", "last")
