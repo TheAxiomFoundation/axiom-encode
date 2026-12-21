@@ -445,6 +445,9 @@ def _call_shape_ok(calls: object) -> bool:
             and type(call["index"]) is int
             and type(call["total"]) is int
             and 1 <= call["index"] <= call["total"] <= MAX_REVIEW_CALLS
+            # Exactly text before the set test: an unhashable value would
+            # raise instead of refusing.
+            and type(call["status"]) is str
             and call["status"] in _CALL_STATUSES
             and (
                 call["score"] is None
@@ -575,6 +578,7 @@ def record_issues(record: object) -> list[str]:
         or any(
             not _exact(finding, _FINDING_FIELDS)
             or finding["reviewer"] != GENERALIST_REVIEWER_NAME
+            or type(finding["severity"]) is not str
             or finding["severity"] not in _SEVERITIES
             or not isinstance(finding["text"], str)
             or len(finding["text"]) > MAX_FINDING_CHARS
