@@ -8,6 +8,7 @@ could make a later number appear to be a subsection label.
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass, replace
 
@@ -776,7 +777,7 @@ _NZ_REGULATION_FOREIGN_REFERENCE_CONTEXT = re.compile(
         for word in _FOREIGN_REFERENCE_WORDS
         if word not in {"subclause", "subclauses"}
     )
-    + r")\b|["
+    + r"|regs?|rr?|cls?|paras?|secs?|ch|pt|sched)\b|["
     + re.escape(_FOREIGN_REFERENCE_SYMBOLS)
     + "]",
     re.IGNORECASE,
@@ -805,25 +806,30 @@ _NZ_HEADING_CLAUSE_VERB = re.compile(
 _NZ_HEADING_COUNT_CAPTION = re.compile(
     r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|tiers?|bands?|brackets?|"
     r"rows?|columns?|household|family\s+size|maximums?|minimums?|permitted|"
-    r"allowed|totals?|subtotals?)\b",
+    r"allowed|totals?|subtotals?|limits?|caps?|ceilings?|thresholds?|"
+    r"amendments?|per\s+(?:claim|applicant|household|family|person|child))\b",
     re.IGNORECASE,
 )
 _NZ_FLAT_REG_FORBIDDEN_WORDS = re.compile(
-    r"[$%]|\b(?:sizes?|counts?|numbers?|numerals?|figures?|above|indicated|"
-    r"tiers?|bands?|brackets?|rows?|columns?|levels?|entries|entry|digits?|"
-    r"preceding|previous|ages?|steps?|grades?|ranks?|scores?|points?|scales?)\b",
+    r"[$%]|\b\d[\d.,]*\s+(?:dollars?|cents?|percent|per\s+cent)\b|"
+    r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|integers?|values?|"
+    r"how\s+many|initial|above|indicated|tiers?|bands?|brackets?|rows?|"
+    r"columns?|levels?|entries|entry|digits?|preceding|previous|ages?|"
+    r"(?:days?|weeks?|months?|years?)\s+old|"
+    r"steps?|grades?|ranks?|scores?|points?|scales?)\b",
     re.IGNORECASE,
 )
 _NZ_VALUE_REFERENTIAL_WORDS = re.compile(
-    r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|above|indicated|"
-    r"tiers?|bands?|brackets?|rows?|columns?|entries|entry|digits?|"
-    r"preceding|previous|ages?)\b",
+    r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|integers?|how\s+many|"
+    r"initial|before\s+this|above|indicated|tiers?|bands?|brackets?|rows?|"
+    r"columns?|entries|entry|digits?|preceding|previous|ages?)\b",
     re.IGNORECASE,
 )
 _NZ_SECTION_VALUE_REFERENTIAL = re.compile(
-    r"\b(?:figures?|digits?|numerals?|preceding|above|indicated|entries|"
-    r"tiers?|bands?|brackets?|rows?|columns?|maximum\s+number|minimum\s+number|"
-    r"household\s+size|family\s+size)\b",
+    r"\b(?:figures?|digits?|numerals?|integers?|preceding|above|indicated|"
+    r"entries|tiers?|bands?|brackets?|rows?|columns?|maximum\s+number|"
+    r"minimum\s+number|household\s+size|family\s+size|the\s+count\s+of|"
+    r"initial\s+values?|required\s+counts?|(?:this|that|as|so)\s+many)\b",
     re.IGNORECASE,
 )
 _NZ_QUANTITY_ASSIGNMENT = re.compile(
@@ -833,11 +839,11 @@ _NZ_QUANTITY_ASSIGNMENT = re.compile(
     re.IGNORECASE,
 )
 _NZ_UNICODE_PARENTHETICAL = re.compile(
-    r"^\s*(?:[（(](?:\d+[A-Z]?|[a-z]+)[）)](?:\ufeff?[（(][a-z]+[）)])*)(?:\s|\Z)",
+    r"^\s*(?:[（(][ \t]*(?:\d+[A-Z]?|[a-z]+)[ \t]*[）)](?:\ufeff?[（(][a-z]+[）)])*)(?:\s|\Z)",
     re.UNICODE,
 )
 _NZ_ANY_PARENTHESIZED_ROOT = re.compile(
-    r"[(（][^\S\r\n]*+(?P<label>\d++[A-Z]?)[^\S\r\n]*+[)）]",
+    r"[(（]\s*+(?P<digits>\d++)(?P<letter>[A-Z]?)\s*+[)）]",
     re.UNICODE,
 )
 _NZ_CHILD_REF_SUFFIX = re.compile(r"(?:\ufeff?\([a-z]{1,3}\))*", re.IGNORECASE)
@@ -847,20 +853,32 @@ _NZ_HEADING_ALLOWED_CITATIONS = re.compile(
     r"|\bsubsections?\s+\([1-9][0-9]*[A-Z]?\)",
 )
 _NZ_GLUED_FORMULA_HEADING = re.compile(
-    r"\.\s+Definition\s+of\s+items\s+in\s+formula\s+(?P<token>\d[0-9A-Za-z]*)\Z",
+    r"(?:^|\.\s+)Definition\s+of\s+items\s+in\s+formula\s+(?P<token>\d[0-9A-Za-z]*)\Z",
     re.UNICODE,
 )
 _NZ_SECTION_EXACT_CHAPEAU = frozenset({"The formula is—", "In the formula,—"})
 _NZ_SECTION_FOR_PURPOSES_PREFIX = re.compile(
-    r"^For the purposes of\s+section\s+(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*"
-    r"(?:\ufeff?\([0-9A-Za-z]+\))*(?:,\s+|\s+)"
+    r"^For the purposes of\s+"
+    r"(?:section\s+(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*(?:\ufeff?\([0-9A-Za-z]+\))*|"
+    r"subsections?\s+\([1-9][0-9]*[A-Z]?\)(?:\ufeff?\([a-z]{1,3}\))*"
+    r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to)\s+)\([1-9][0-9]*[A-Z]?\)(?:\ufeff?\([a-z]{1,3}\))*)*|"
+    r"this\s+(?:section|subpart|Part|Act))"
+    r"(?:,\s+|\s+)"
 )
 _NZ_SECTION_COMMA_INTRO_PREFIX = re.compile(
     r"^(?:In subsection\s+\([1-9][0-9]*[A-Z]?\)(?:\ufeff?\([a-z]{1,3}\))*|"
     r"In this (?:section|subpart|Part|Act)|"
     r"(?:Subject to|Despite|Under)\s+[^,.;:—–-]{1,120}),\s+"
 )
-_NZ_SECTION_LEGAL_SUBJECT_OPENER = re.compile(r"^(?:Sections?|Subsections?)\s+")
+_NZ_SECTION_LEGAL_SUBJECT_OPENER = re.compile(
+    r"^(?:Subsections?\s+\([1-9][0-9]*[A-Z]?\)(?:\ufeff?\([a-z]{1,3}\))*"
+    r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to)\s+)\([1-9][0-9]*[A-Z]?\)(?:\ufeff?\([a-z]{1,3}\))*)*"
+    r"|Sections?\s+(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*(?:\ufeff?\([0-9A-Za-z]+\))*"
+    r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to)\s+)(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*(?:\ufeff?\([0-9A-Za-z]+\))*)*)\s+"
+)
+_NZ_RELATIVE_IMMEDIATE_PREDICATE = re.compile(
+    r"\b(?:who|that|which|whom|whose)\s+\Z", re.IGNORECASE
+)
 _NZ_SECTION_RELATIVE_SUBJECT_OPENER = re.compile(
     r"^(?:A|An|The)\s+(?:person|taxpayer|company|trustee|partner|applicant|"
     r"beneficiary|recipient|child|spouse|employer|employee)\s+(?:who|that|whose)\s+"
@@ -1107,6 +1125,19 @@ def _nz_flat_regulation_spans(
     return tuple(spans)
 
 
+def _nz_normalize_root_label(digits: str, letter: str) -> str | None:
+    """Normalize ASCII or Unicode decimal digits (e.g. fullwidth ``２``) to a root label."""
+    if len(digits) > 9:
+        return None
+    try:
+        ascii_digits = "".join(str(unicodedata.digit(ch)) for ch in digits)
+    except ValueError:
+        return None
+    if ascii_digits.startswith("0"):
+        return None
+    return ascii_digits + letter
+
+
 def _nz_regulation_self_cited_roots(
     text: str,
     root_tokens: set[str],
@@ -1152,8 +1183,12 @@ def _nz_regulation_self_cited_roots(
     # Every parenthesized spelling of a root token in the regulation must belong
     # to a subclause reference, checked in O(n) with one constant pattern.
     for marker in _NZ_ANY_PARENTHESIZED_ROOT.finditer(text):
+        normalized = _nz_normalize_root_label(
+            marker.group("digits"), marker.group("letter")
+        )
         if (
-            marker.group("label") in root_tokens
+            normalized is not None
+            and normalized in root_tokens
             and marker.start() not in all_subclause_markers
         ):
             return None
@@ -1173,7 +1208,7 @@ def _nz_nested_regulation_spans(
         # unlabelled continuation lines fail closed so count prose cannot hide.
         or len(lines) != 2 * len(candidates)
         or any(
-            _NZ_VALUE_REFERENTIAL_WORDS.search(line)
+            _NZ_VALUE_REFERENTIAL_WORDS.search(line) or _VALUE_CONTEXT.search(line)
             for idx, line in enumerate(lines)
             if idx % 2 == 1
         )
@@ -1342,14 +1377,28 @@ def _is_nz_subsection_opener(following: str) -> bool:
     comma_intro = _NZ_SECTION_COMMA_INTRO_PREFIX.match(following)
     if comma_intro is not None:
         return _numeric_follower_is_independent_prose(following[comma_intro.end() :])
-    if _NZ_SECTION_LEGAL_SUBJECT_OPENER.match(following) is not None:
-        return _legal_subject_follower(following)
-    return _NZ_SECTION_RELATIVE_SUBJECT_OPENER.match(following) is not None
+    legal_subject = _NZ_SECTION_LEGAL_SUBJECT_OPENER.match(following)
+    if legal_subject is not None:
+        return (
+            _NUMERIC_LOCAL_PREDICATE.match(following, legal_subject.end()) is not None
+        )
+    rel_subject = _NZ_SECTION_RELATIVE_SUBJECT_OPENER.match(following)
+    if rel_subject is not None:
+        # Require a main-clause predicate outside the relative clause
+        # (rejects fragments like "A child who is resident in New Zealand.").
+        return any(
+            _NZ_RELATIVE_IMMEDIATE_PREDICATE.search(
+                following, max(rel_subject.start(), pred.start() - 12), pred.start()
+            )
+            is None
+            for pred in _PREDICATE.finditer(following, rel_subject.end())
+        )
+    return False
 
 
 def _nz_normalized_heading_key(heading: str) -> str:
-    """Collapse Unicode whitespace runs and casefold so NBSP duplicates match."""
-    return " ".join(heading.split()).casefold()
+    """Normalize Unicode canonical form, whitespace runs, and case for heading keys."""
+    return unicodedata.normalize("NFC", " ".join(heading.split())).casefold()
 
 
 def _nz_headed_section_bare_label_spans(
@@ -1396,8 +1445,12 @@ def _nz_headed_section_bare_label_spans(
         if glued is not None:
             token = glued.group("token")
             glued_key = "definition of items in formula"
+            preceded_by_period = glued.start() > 0 or (
+                index > 0 and lines[index - 1].strip().endswith(".")
+            )
             if not (
-                token.isascii()
+                preceded_by_period
+                and token.isascii()
                 and _successor(prev_root, token, "number")
                 and glued_key not in seen_headings
                 and index + 2 < len(lines)
@@ -1525,12 +1578,23 @@ def _nz_headed_section_bare_label_spans(
         if _QUALIFIED_REFERENCE_SUFFIX.match(text, suffix_pos):
             continue
         root_pos = bisect_right(root_starts, ref.start()) - 1
-        if root_pos < 0:
+        if root_pos < 0 or not (
+            root_spans[root_pos][0] <= ref.start() < root_spans[root_pos][1]
+        ):
+            # References inside subsection headings never authenticate body roots.
             continue
         clean = sec_root_clean.get(root_pos)
         if clean is None:
+            root_line = root_entries[root_pos][0]
+            heading_clean = (
+                _FOREIGN_REFERENCE_CONTEXT.search(lines[root_line - 1]) is None
+                if root_line in root_line_indices and root_line > 0
+                else True
+            )
             clean = (
-                _FOREIGN_REFERENCE_CONTEXT.search(text, *root_spans[root_pos]) is None
+                heading_clean
+                and _FOREIGN_REFERENCE_CONTEXT.search(text, *root_spans[root_pos])
+                is None
             )
             sec_root_clean[root_pos] = clean
         if not clean:
@@ -1546,8 +1610,12 @@ def _nz_headed_section_bare_label_spans(
     # Ensure no stray parenthesized root markers outside subsection references,
     # checked in O(n) with one constant pattern regardless of root count.
     for marker in _NZ_ANY_PARENTHESIZED_ROOT.finditer(text):
+        normalized = _nz_normalize_root_label(
+            marker.group("digits"), marker.group("letter")
+        )
         if (
-            marker.group("label") in root_tokens
+            normalized is not None
+            and normalized in root_tokens
             and marker.start() not in all_subsection_markers
             and not (marker.start() > 0 and text[marker.start() - 1].isalnum())
         ):
