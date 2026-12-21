@@ -101,6 +101,26 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Standards 10/2025-9/2026", True),
         ("Rates 10.1.2024-9.30.2025", True),
         ("Standards 2025-10-01/2026-09-30", True),
+        # A fiscal-year range with two-digit years.
+        ("FY24-25 Income Limits", True),
+        ("SFY 24-25 Standards", True),
+        ("FY 24/25 Allotments", True),
+        ("State Fiscal Year 24-25", True),
+        # A separator or a parenthesis between the label and the year.
+        ("Effective: '24", True),
+        ("Fiscal Year: '25", True),
+        ("Revised (2024)", True),
+        ("Effective (10-24)", True),
+        # A month name with two digits that cannot be a day, or a joined year.
+        ("Dec/96 Table", True),
+        ("December 96", True),
+        ("Oct2024 Rates", True),
+        ("Dec 31 Deadline", False),
+        ("Decision2024", False),
+        # A labeled dotted month and four-digit year; a dotted pair stays a
+        # section number otherwise.
+        ("Effective 10.2025", True),
+        ("Rev. 10.24", False),
         # A full date joined to a month and day.
         ("Effective 10/1-9/30/2026", True),
         ("Rates 1/1/2025-12/31", True),

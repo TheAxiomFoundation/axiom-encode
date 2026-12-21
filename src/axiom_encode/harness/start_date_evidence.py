@@ -119,9 +119,10 @@ class StartDateEvidence:
         A witnessed publisher heading that prints a month with a year, a full
         numeric date, or a year or short date right after a temporal label,
         readable as one start or not (:func:`heading_looks_dated`), dates
-        this unit's text itself; the calendar floor, which only rounds the snapshot date, then
-        supports no start. A heading that states the floor itself in the
-        effective-label shape does not bar it.
+        this unit's text itself, and so does a start that the heading states
+        in the effective-label shape (:func:`heading_effective_date`): the
+        calendar floor, which only rounds the snapshot date, then supports no
+        start. A heading that states the floor itself does not bar it.
         """
 
         heading = self.publisher_heading
@@ -483,8 +484,9 @@ def heading_effective_date(heading: str | None) -> date | None:
 # whole number runs (digits joined by "/", "-" or "."; every dash is a "-").
 # It is dated when it prints:
 #   (a) a month with a year: a month name with a four-digit or split year
-#       ("October 1, 2024", "December 1988", "Oct-2024", "October 1, 20 20")
-#       or an apostrophe year ("Oct '25"); or a run of exactly a month and a
+#       ("October 1, 2024", "December 1988", "Oct-2024", "October 1, 20 20"),
+#       an apostrophe year ("Oct '25") or two digits that cannot be a day
+#       ("Dec/96"); or a run of exactly a month and a
 #       year, the year four digits after "/" or "-" ("10/2024", "10-2025"),
 #       or after "/" two digits that cannot be a day ("12/96");
 #   (b) a full numeric date as one run, its month and day in range: with
@@ -496,24 +498,26 @@ def heading_effective_date(heading: str | None) -> date | None:
 #       "Fiscal Year", "FFY"): a year or a year range ("Effective 2024",
 #       "FFY 2024-25"); a month and two digits, read as a month and a year
 #       ("Revised 10-24", "Rev. Oct-25"); a month, day and two-digit year
-#       ("Effective 10-01-24"). A fiscal-year label also takes a two-digit
-#       year ("FFY25").
+#       ("Effective 10-01-24"); a month and a four-digit year with a period
+#       ("Effective 10.2025"). The label may be followed by ":", "-", "(" or
+#       an apostrophe ("Revised (2024)", "Effective: '24"). A fiscal-year
+#       label also takes a two-digit year or range ("FFY25", "FY 24-25").
 # Any other run is an outline, section or memo number, not a date ("1900.3.3",
 # "1900-3-3", "06-38-04", "17-01-02", "7.2010"); a year without a temporal
 # label names something else ("Act of 1990", "Income Limits 2025"); a month or
 # a day without a year ("October Rates", "9/11") dates nothing.
-_HEADING_MONTH = (
+_HEADING_MONTH_WORD = (
     r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\b\.?"
 )
+_HEADING_MONTH = rf"{_HEADING_MONTH_WORD}\b\.?"
 _TEMPORAL_LABEL = (
     r"(?:\b(?:effective(?:\s+date)?|eff\b\.?|prior\s+to|before|after|through|"
     r"thru|until|till|as\s+of|since|from|beginning|starting|ending|ended|"
     r"expires?|revised|rev\b\.?|updated|amended|issued|dated)"
     r"|(?P<fiscal>\b(?:(?:federal|state)\s+)?fiscal\s+years?|\bcalendar\s+years?"
     r"|\bprogram\s+years?|(?<![A-Za-z])[FSC]?FY))"
-    r"\s*[:'\-]?\s*(?:(?:on|in)\s+)?"
+    r"\s*[:\-]?\s*[(\[]?\s*(?:(?:on|in)\s+)?'?"
 )
 _LABEL_BEFORE = re.compile(rf"{_TEMPORAL_LABEL}$", re.IGNORECASE | re.ASCII)
 _SPLIT_YEAR = r"(?:19|20)\s?\d{2}(?!\d)"
@@ -525,6 +529,10 @@ _HEADING_DATED_WORDS = re.compile(
             rf"{_SPLIT_YEAR}",
             rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s*'\d{{2}}(?!\d)",
             rf"{_HEADING_MONTH}\s?[/\-]\s?(?:19|20)\d{{2}}(?!\d)",
+            # (a) a month name with two digits that cannot be a day ("Dec/96",
+            # "December 96") or a four-digit year joined to it ("Oct2024")
+            rf"{_HEADING_MONTH}\s?[/\-]?\s?(?:3[2-9]|[4-9]\d)(?!\d)",
+            rf"{_HEADING_MONTH_WORD}(?:19|20)\d{{2}}(?!\d)",
             # (c) after a label: a month name and two digits, a split year
             rf"{_TEMPORAL_LABEL}(?:{_HEADING_MONTH}\s?[/\-]\s?\d{{2}}(?!\d)"
             r"|(?:19|20)\s\d{2}(?!\d))",
@@ -565,8 +573,13 @@ def _run_is_date(parts: list[str], seps: list[str], label: str | None) -> bool:
         )
     if len(parts) == 2:
         first, second = parts
+        if label == "fiscal" and len(first) == 2 and len(second) in (2, 4):
+            # A fiscal-year range: "FY 24-25", "SFY 24/25".
+            return seps[0] != "."
         if seps[0] == ".":
-            return False
+            # A dotted pair is a section number unless a label dates a month
+            # and a four-digit year ("Effective 10.2025").
+            return label is not None and _is_month(first) and _is_year(second)
         if _is_month(first) and _is_year(second):
             return True
         if seps[0] == "/" and _is_month(first) and len(second) == 2:

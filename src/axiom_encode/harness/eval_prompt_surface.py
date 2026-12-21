@@ -201,7 +201,7 @@ def render_date_silent_start_guidance(
     the same rule for the same units. ``publisher_heading`` is the unit's
     witnessed publisher heading that ``./provision-metadata.txt`` shows;
     without it the text is unchanged. ``floor_barred_by_heading`` is true when
-    the unit's witnessed heading dates the text (``heading_looks_dated``) and does not
+    the unit's witnessed heading dates the text (``heading_looks_dated``) or states a start (``heading_effective_date``) and does not
     state the floor itself: the check then refuses the evidence floor, and the rule does
     not offer it.
     """
