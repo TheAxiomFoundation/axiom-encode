@@ -583,7 +583,9 @@ def test_the_script_refuses_before_it_reads_the_candidate_with_nobody_enrolled(
     with pytest.raises(crs.PublishRefused, match="not an enrolled"):
         run(tmp_path, api, head, repo)
     assert [call[1] for call in api.calls] == ["/user"]
-    assert not (tmp_path / "ledger.json").exists()
+    # The review is counted before the account is read; that is harmless.
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1
 
 
 def test_the_script_posts_one_status_on_the_exact_head(
@@ -1170,3 +1172,40 @@ def test_the_script_refuses_a_damaged_record_block_in_the_body(
     with pytest.raises(crs.PublishRefused, match="not valid JSON"):
         run(tmp_path, api, head, repo)
     assert not [call for call in api.calls if call[0] == "POST"]
+
+
+def test_a_review_is_counted_when_the_account_read_fails(
+    enrolled: None, tmp_path: Path
+) -> None:
+    """A failed review is shown; ``/user`` fails (a rate limit); the same
+    bytes on a new head get a passing review. It is not published."""
+
+    repo, head = checkout(tmp_path)
+    failed = record(output=records.FAIL)
+
+    def no_account(path: str, **_kwargs: object) -> object:
+        raise RuntimeError("HTTP 403: rate limit exceeded")
+
+    with pytest.raises(RuntimeError, match="rate limit"):
+        run(tmp_path, no_account, head, repo, failed)
+    api = scripted_api(head)
+    with pytest.raises(crs.PublishRefused, match="already reviewed"):
+        run(tmp_path, api, head, repo)
+    assert not [call for call in api.calls if call[0] == "POST"]
+
+
+@pytest.mark.parametrize(
+    ("citation", "path"),
+    [
+        (CITATION, "us-ks/statutes/79-32-296a.yaml"),
+        ("us-ks/statute/79-32-999", MODULE.replace("statutes", "Statutes")),
+    ],
+)
+def test_the_same_bytes_under_another_name_are_not_reviewed_again(
+    enrolled: None, citation: str, path: str
+) -> None:
+    failed = crs._ledger_entry(record(citation, path, output=records.FAIL))
+    ledger = crs.empty_ledger()
+    ledger["entries"] = [failed]
+    with pytest.raises(crs.PublishRefused, match="already reviewed"):
+        plan(ledger=ledger)

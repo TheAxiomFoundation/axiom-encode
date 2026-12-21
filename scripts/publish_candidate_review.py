@@ -101,16 +101,6 @@ def publish(
         raise crs.PublishRefused("the repository is not a RuleSpec repository")
     if _SHA.fullmatch(head) is None:
         raise crs.PublishRefused("the head is not a full commit SHA")
-    user = api("/user")
-    if type(user) is not dict:
-        raise crs.PublishRefused("the logged-in account could not be read")
-    publisher = crs.Publisher(user.get("id"), user.get("login"), user.get("type"))
-    # Checked first, and again inside the plan: with nobody enrolled the
-    # script stops here, before it reads the candidate.
-    if not crs._enrolled(publisher):
-        raise crs.PublishRefused(
-            "the logged-in account is not an enrolled review publisher"
-        )
     try:
         records = [
             crr.load_record_file_text(path.read_text(encoding="utf-8"))
@@ -140,12 +130,24 @@ def publish(
             if new_ledger
             else crs.load_ledger(ledger_path.read_text(encoding="utf-8"))
         )
-        # Every review that was made counts, before anything can refuse: the
-        # body may already show it, and a refusal below (a new head, a closed
-        # candidate, a list that was not read) must not leave it uncounted.
+        # Every review that was made counts, before any network read: the
+        # body may already show it, and a refusal below (an account or a
+        # candidate that cannot be read, a new head, a closed candidate, a
+        # list that was not read) must not leave it uncounted. A run that
+        # stops before this point is repeated with the same record files.
         counted = crs.count_reviews(ledger, records)
         if new_ledger or counted != ledger:
             _write_ledger(ledger_path, counted)
+        user = api("/user")
+        if type(user) is not dict:
+            raise crs.PublishRefused("the logged-in account could not be read")
+        publisher = crs.Publisher(user.get("id"), user.get("login"), user.get("type"))
+        # Checked here, and again inside the plan: with nobody enrolled the
+        # script stops here, before it reads the candidate.
+        if not crs._enrolled(publisher):
+            raise crs.PublishRefused(
+                "the logged-in account is not an enrolled review publisher"
+            )
         payload = _plan_and_post(
             repository=repository,
             pull_request=pull_request,

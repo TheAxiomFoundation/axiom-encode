@@ -190,8 +190,11 @@ def _ledger_entry(record: dict) -> dict:
 
 
 def _same_bytes(entry: dict, other: dict) -> bool:
+    """The same bytes of one module (``_same_module``): a renamed file or a
+    path in another letter case with these bytes is not a new set."""
+
     return (
-        entry["module_path"] == other["module_path"]
+        _same_module(entry, other)
         and entry["module_sha256"] == other["module_sha256"]
         and entry["companion_sha256"] == other["companion_sha256"]
     )
@@ -339,9 +342,10 @@ def plan_publication(
 
     ``units`` are the units that the records name, with the digests of the
     bytes committed for them at the candidate head (the gate, not this plan,
-    refuses a head that holds a unit without a record); ``records`` are the review records to publish, one for
-    each unit; ``body_records`` are the records read from the candidate pull
-    request body; ``statuses`` are the statuses of the head.
+    refuses a head that holds a unit without a record); ``records`` are the
+    review records to publish, one for each unit; ``body_records`` are the
+    records read from the candidate pull request body; ``statuses`` are the
+    statuses of the head.
 
     The state is ``success`` only when every record has the status
     ``passed``; a failed or errored review is published as ``failure``, so

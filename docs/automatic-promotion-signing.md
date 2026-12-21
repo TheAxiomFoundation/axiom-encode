@@ -103,10 +103,14 @@ The trusted review step (recommended form, "R2"):
    only after the record is in the body, because the status must name what
    the body shows: after a refusal the machine removes that record block
    from the body. So the publisher first enters every review it was given
-   in the ledger (`count_reviews`), before it reads the candidate: a refusal
-   afterwards (a new head, a closed candidate or one from a fork, a list
-   that was not read) gets no status, and the review still counts. The
-   machine runs the publisher for every review it makes.
+   in the ledger (`count_reviews`), before any network read: a refusal
+   afterwards (an account or candidate that cannot be read, a new head, a
+   closed candidate or one from a fork, a list that was not read) gets no
+   status, and the review still counts. One module is also one set of bytes
+   for "the same bytes": a renamed file with the same bytes is not reviewed
+   again. The machine runs the publisher for every review it makes, and
+   repeats a run that stopped before the count (a record file or the ledger
+   that could not be read) with the same record files.
    The status reader asks for 100 entries a page and takes a shorter page
    as the last one, as the signing admission does for its lists:
    completeness rests on GitHub serving the page size it was asked for.
