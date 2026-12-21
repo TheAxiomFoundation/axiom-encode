@@ -22778,6 +22778,36 @@ def _digit_run_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
     ]
 
 
+_US_LETTERHEAD_OPERATOR_WORD_BEFORE = re.compile(
+    r"(?<![A-Za-z])(?:plus|minus|times)\Z", flags=re.IGNORECASE
+)
+
+
+def _us_letterhead_continues_amount(text: str, start: int) -> bool:
+    """Whether the number at `start` continues an amount from the line above.
+
+    The last character before it (across white space) is a digit, a sign,
+    dash or currency, or a comma or period directly after a digit (`$1,`
+    then `500 Cox Road`), or the line above ends in `plus`, `minus` or
+    `times`. Inspection walks back without copying a prefix of the text.
+    """
+
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    if index < 0:
+        return False
+    last = text[index]
+    if last.isdigit() or _us_locator_binding_character(last):
+        return True
+    if last in ",." and index > 0 and text[index - 1].isdigit():
+        return True
+    return (
+        _US_LETTERHEAD_OPERATOR_WORD_BEFORE.search(text, max(0, index - 5), index + 1)
+        is not None
+    )
+
+
 def _us_street_address_line_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
@@ -22785,7 +22815,8 @@ def _us_street_address_line_spans(
 
     Read on the unmasked source, so a deletion of other text can never put a
     number at the start of a line. A house number after a currency sign or
-    `USD` (across white space) is an amount and keeps its demand.
+    `USD` (across white space), or one that continues an amount from the line
+    above (`_us_letterhead_continues_amount`), keeps its demand.
     """
 
     if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
@@ -22794,14 +22825,7 @@ def _us_street_address_line_spans(
     for match in _US_STREET_ADDRESS_LINE_NUMERIC_RECALL.finditer(text):
         if _us_street_address_or_amount(match) == match.group(0):
             continue
-        # A number wrapped from the line above (`$1,` then `500 Cox Road`, or
-        # a sign at the end of the line above) continues an amount.
-        before = text[: match.start("house")].rstrip()
-        if before and (
-            before[-1].isdigit()
-            or (before[-1] in ",." and before[-2:-1].isdigit())
-            or _us_locator_binding_character(before[-1])
-        ):
+        if _us_letterhead_continues_amount(text, match.start("house")):
             continue
         spans.extend(_digit_run_spans(text, *match.span()))
     return tuple(spans)

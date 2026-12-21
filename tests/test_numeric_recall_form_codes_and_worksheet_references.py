@@ -372,6 +372,8 @@ def test_a_street_address_with_its_city_line_is_released(address):
         "Pay −\n5600 Cox Road\nGlen Allen, VA 23060",
         "The limit is $1,\n5600 Cox Road\nGlen Allen, VA 23060",
         "The limit is 1.\n5600 Cox Road\nGlen Allen, VA 23060",
+        "Total 1\n5600 Cox Road\nGlen Allen, VA 23060",
+        "The limit is $1,500 plus\n5600 Cox Road\nGlen Allen, VA 23060",
         # The street is not on the house number's line.
         "5600\nCox Road\nGlen Allen, VA 23060",
         # The number does not open its line in the source.
