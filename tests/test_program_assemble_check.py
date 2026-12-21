@@ -7,6 +7,7 @@ message that names the cause.
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -796,6 +797,12 @@ def test_removing_the_reason_line_from_the_committed_file_fails(passing) -> None
         ({**ACKNOWLEDGED, "reason": "looks \u202eright"}, "one line of plain text"),
         ({**ACKNOWLEDGED, "since": "2026-02-31"}, "since must be a date"),
         ({k: v for k, v in ACKNOWLEDGED.items() if k != "unit"}, "exactly slot"),
+        ({**ACKNOWLEDGED, "owner": "x"}, "exactly slot"),
+        ({**ACKNOWLEDGED, "unit": 7}, "unit must be a non-empty string"),
+        (
+            {**ACKNOWLEDGED, "since": datetime.datetime(2026, 12, 19, 10)},
+            "since must be a date",
+        ),
     ],
 )
 def test_an_acknowledged_entry_without_reason_date_or_unit_fails(
@@ -805,6 +812,19 @@ def test_an_acknowledged_entry_without_reason_date_or_unit_fails(
     _acknowledge(slots, [entry])
     failure = _only(_check(root, slots), "inputs do not load")
     assert needle in failure
+
+
+def test_a_failing_check_still_prints_the_acknowledged_outputs(passing, capsys) -> None:
+    root, slots = passing
+    _acknowledge(slots, [ACKNOWLEDGED])
+    text = _commit_generated(root, slots).decode()
+    kept = [line for line in text.splitlines(True) if "Acknowledged" not in line]
+    (root / PROGRAM_FILE).write_text("".join(kept))
+    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check", *KEY]
+    assert pa.run_programs(argv) != 0
+    printed = capsys.readouterr().out
+    assert "acknowledged incomplete in" in printed
+    assert "program_benefit since 2026-12-19" in printed
 
 
 def test_an_output_listed_twice_fails(passing) -> None:
