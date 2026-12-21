@@ -243,7 +243,7 @@ def _plain_record(record: object) -> dict | None:
 
     The gate judges and digests this copy and nothing else, so an object that
     answers comparisons or iteration as it likes has no effect, and a value
-    that is not JSON refuses. Every exception of a hostile object refuses.
+    that is not JSON refuses. Every ``Exception`` of a hostile object refuses.
     """
 
     try:
