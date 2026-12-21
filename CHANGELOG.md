@@ -1,3 +1,7 @@
+## 0.2.2493
+
+- Discharge NZ Part-of-Schedule chains, ITA alphanumeric sections, and Income Test locators (#2766)
+
 ## 0.2.2492
 
 - Measure the retired-source-metadata migration in parallel workers (#2760)
