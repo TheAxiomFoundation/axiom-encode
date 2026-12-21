@@ -1954,6 +1954,89 @@ def test_static_ci_findings_keep_every_kind_of_finding_and_its_typed_fields(
         assert removed == []
 
 
+_START_BASIS_CHECKS = {
+    "complete-source-unit:effective-date/start-without-basis",
+    "complete-source-unit:effective-date/snapshot-start-with-stated-date",
+}
+
+
+def _unsupported_start_module(source_sha256: str) -> str:
+    # The shape of an existing module of main such as 7 CFR 273.7: starts
+    # that nothing in the unit prints, states or snapshots.
+    return f"""format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: us/statute/26/1
+    source_sha256: {source_sha256}
+rules:
+  - name: rate
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2025-07-04'
+        formula: '0.2'
+      - effective_from: '2025-10-01'
+        formula: '0.2'
+"""
+
+
+def test_migration_static_ci_never_applies_the_new_candidate_start_rule(checkout):
+    """Migration and re-sign validate without an attestation: no start rule.
+
+    The v1-to-v5 migration (``migrate-retired-source-metadata``) compares
+    `static_ci_findings` of each module before and after; the waiver audit and
+    the cascade fingerprint run `validate`. None of them passes a source
+    attestation, so the start-basis rule of a new candidate (#2212) never
+    refuses an existing module of main that it re-signs. The same bytes with
+    an attestation (a new candidate) are refused.
+    """
+
+    from axiom_encode.harness import validator_pipeline as vp
+
+    release = cli.load_rulespec_local_corpus_release(
+        checkout.repo, checkout.args.corpus_path
+    )
+    module = checkout.repo / PRIMARY
+    source_sha256 = module.read_text().split("source_sha256: ")[1].split()[0]
+    module.write_text(_unsupported_start_module(source_sha256))
+
+    # The migration's own measurement: no start-basis finding.
+    findings = cli.static_ci_findings(
+        module, policy_repo_path=checkout.repo / "us", local_corpus_release=release
+    )
+    assert not {item["check"] for item in findings} & _START_BASIS_CHECKS
+    unit = resolve_corpus_source_unit("us/statute/26/1", release)
+
+    def refused(source_metadata):
+        # `validate --require-complete-source-unit` (no attestation) and a new
+        # candidate (an attestation) differ only in `source_metadata`.
+        pipeline = vp._StaticCiPipeline(
+            policy_repo_path=checkout.repo / "us",
+            axiom_rules_path=checkout.repo / "us",
+            local_corpus_release=release,
+            enable_oracles=False,
+            require_complete_source_unit=True,
+            source_metadata=source_metadata,
+        )
+        evidence = pipeline._complete_source_start_date_evidence("us/statute/26/1")
+        with cli._rulespec_resolution_cache_scope():
+            result = pipeline._run_ci(module)
+        return evidence.basis_rule, {
+            (issue.check, issue.found)
+            for issue in result.issues
+            if getattr(issue, "check", None) in _START_BASIS_CHECKS
+        }
+
+    assert refused(None) == (False, set())
+    assert refused({"source_attestation": unit.source_attestation}) == (
+        True,
+        {
+            ("complete-source-unit:effective-date/start-without-basis", "2025-07-04"),
+            ("complete-source-unit:effective-date/start-without-basis", "2025-10-01"),
+        },
+    )
+
+
 def test_the_scratch_root_is_cut_from_every_finding_message(checkout, monkeypatch):
     """Two copies of the checkout must give one message for one finding."""
 

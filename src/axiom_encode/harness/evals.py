@@ -248,6 +248,8 @@ from .source_completeness import (
 )
 from .start_date_evidence import (
     MetadataStartDates,
+    StartDateEvidence,
+    candidate_start_date_evidence,
     citation_document_class,
     heading_effective_date,
     is_manual_citation,
@@ -1314,8 +1316,14 @@ class EvalWorkspace:
     witnessed_heading: str | None = None
     # What the unit's corpus row metadata states about its date
     # (`start_date_evidence.metadata_start_dates`), or None without provision
-    # metadata; the start-basis rule names it.
+    # metadata; the start-basis rule names it when no candidate evidence is
+    # built (no bound release).
     stated_metadata: MetadataStartDates | None = None
+    # The start-date evidence of the new candidate, built from the attested
+    # row of the bound release exactly as the validator builds it
+    # (`start_date_evidence.candidate_start_date_evidence`); None without a
+    # release or an attestation.
+    start_date_evidence: StartDateEvidence | None = None
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     dropped_amendment_documents: tuple[dict[str, object], ...] = ()
     context_files: list[EvalContextFile] = field(default_factory=list)
@@ -7414,6 +7422,7 @@ def prepare_eval_workspace(
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
+    local_corpus_release: object | None = None,
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
 
@@ -7902,6 +7911,11 @@ def prepare_eval_workspace(
             None
             if provision_metadata is None
             else metadata_start_dates(provision_metadata)
+        ),
+        start_date_evidence=_workspace_start_date_evidence(
+            source_metadata,
+            local_corpus_release,
+            amendment_context=bool(amendment_documents),
         ),
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
@@ -13089,6 +13103,7 @@ def _run_single_eval_once(
             rulespec_dependency_roots=rulespec_dependency_roots,
             axiom_rules_engine_ref=axiom_rules_engine_ref,
         ),
+        local_corpus_release=corpus_release,
     )
     target_ref_source = citation if is_corpus_path else source_unit.citation_path
     target_ref_prefix = _canonical_target_ref_prefix(
@@ -13683,6 +13698,7 @@ def _run_single_source_eval(
             local_corpus_release=local_corpus_release,
             rulespec_dependency_roots=rulespec_dependency_roots,
         ),
+        local_corpus_release=local_corpus_release,
     )
 
     relative_output = _resolve_eval_output_path(source_identifier)
@@ -15457,7 +15473,7 @@ Preferred principal output:
         # The heading channel is the check's: a witnessed heading of a manual
         # unit (`ValidatorPipeline._with_publisher_heading`).
         manual_unit = is_manual_citation(corpus_citation_path)
-        start_date_evidence = replace(
+        start_date_evidence = workspace.start_date_evidence or replace(
             start_date_evidence_from_metadata(workspace.source_metadata),
             publisher_heading=workspace.witnessed_heading if manual_unit else None,
             basis_rule=True,
@@ -16614,6 +16630,32 @@ Do not respond with summaries, markdown prose, or file-write confirmations.
     return _PromptWithCacheBoundary(
         stable_prefix + dynamic_suffix,
         cache_prefix_length=len(stable_prefix),
+    )
+
+
+def _workspace_start_date_evidence(
+    source_metadata: Mapping[str, object] | None,
+    local_corpus_release: object | None,
+    *,
+    amendment_context: bool,
+) -> StartDateEvidence | None:
+    """The validator's start-date evidence for this workspace, or ``None``."""
+
+    if local_corpus_release is None or not isinstance(source_metadata, Mapping):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    requested = (
+        attestation.get("requested_corpus_citation_path")
+        if isinstance(attestation, Mapping)
+        else None
+    )
+    if not isinstance(requested, str) or not requested.strip():
+        return None
+    return candidate_start_date_evidence(
+        requested.strip(),
+        source_metadata,
+        local_corpus_release,
+        amendment_context=amendment_context,
     )
 
 

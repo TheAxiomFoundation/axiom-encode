@@ -319,27 +319,38 @@ distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
 - `printed`: the unit text, or the evidence text of an `effective_period`
-  proof atom of the same rule, prints the date (`text_prints_date`). A date
-  derived from a printed one (the day after it, the first day of a printed
-  year or fiscal year) is not printed.
+  proof atom of the same rule whose `source.corpus_citation_path` is the
+  unit's own requested or resolved path, prints the date (`text_prints_date`).
+  An atom that cites another unit, or no unit, is no support. A date derived
+  from a printed one (the day after it, the first day of a printed year or
+  fiscal year) is not printed.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field
-  (`STATED_DATE_FIELDS`: `effective_date_printed`,
+  (`EFFECTIVE_DATE_FIELDS`: `effective_date_printed`,
   `source_document_effective_date`, `latest_register_effective_date`,
   `regulation_effective_date`, `rule_effective_date`, `manual_effective_date`,
-  `effective_date`, `effective_start`, `manual_revision_date`,
-  `compiled_through_date`, `nmac_current_through`; a strict `YYYY-MM-DD`
-  value), or it is the corpus `expression_date` and that differs from
-  `source_as_of`.
+  `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
+  `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
+  strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
+  differs from `source_as_of`.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
-  a date: the unit text prints none (`text_prints_any_date`), the witnessed
-  heading does not date the unit's text (it states no start,
-  `heading_effective_date`, and does not look dated, `heading_looks_dated`),
-  the row metadata was
-  read and states none (no stated field, no field that is not a readable date,
-  and no note in `STATED_DATE_NOTE_FIELDS` that prints a date), and the
+  a date: the unit text prints none (`text_prints_any_date`), no heading
+  recorded on the unit's row dates the unit's text, witnessed or not (it
+  states no start, `heading_effective_date`, and does not look dated,
+  `heading_looks_dated`), the row metadata was read and states none (no
+  stated field, no field that is not a readable date, no note in
+  `STATED_DATE_NOTE_FIELDS` that prints a date, and no other field whose
+  value holds an ISO date; only the capture fields in `MECHANICAL_DATE_FIELDS`
+  and an `expression_date` equal to `source_as_of` are exempt), and the
   `expression_date` equals `source_as_of`.
+
+The unit's row is the attested one. The attestation must name the request
+(`requested_corpus_citation_path`) and the bound release; the row is read at
+the attested resolved path. A sliced unit (a paragraph of a stored section)
+therefore reads the row of its stored parent. The validator, the encoder
+prompt and the promotion manifest writer build the evidence with the same
+function (`candidate_start_date_evidence`).
 
 Anything else has no basis: the `0001-01-01` scaffold, a date that equals a
 start of a context, precedent or imported module (the match adds nothing),
@@ -353,8 +364,12 @@ their dates, and the reasons the snapshot is barred.
 
 The encoder gets the same rule in its prompt for the same units, with the
 bases computed by the same code. It prefers a printed date, then the
-heading's date, then a stated metadata date (the latest stated field, else
-the `expression_date`), then the floor. When no basis gives a start, the
+heading's date, then a stated metadata date, then the floor. Of the stated
+metadata dates it names the effective-date fields first and the revision or
+current-through fields only when no effective-date field states a date; when
+the fields of that group disagree, it names no single date (each stated date
+is still a basis), and without a stated field it names the `expression_date`
+when that differs from `source_as_of`. When no basis gives a start, the
 prompt asks for an unresolved-context blocker. The earlier prompt line
 "Prefer the earliest scaffold date ... copied precedent" is gone: a copied
 date is never offered as a start, in any document class.
@@ -364,9 +379,18 @@ carry `start_basis`, one entry per stated start (`rule`, `field`,
 `effective_from`, `basis`), computed by
 [`start_basis_manifest.py`](../src/axiom_encode/start_basis_manifest.py) from
 the validator's evidence. The module bytes do not carry it. The verifier
-admits the field and checks its shape (`manifest:start-basis/shape`); the
-writer is off until the RuleSpec repositories pin an encoder whose verifier
-admits it.
+admits the field and checks its shape (`manifest:start-basis/shape`: a real
+calendar date, a start field of the form `versions[N].effective_from`,
+`versions[N].from` or a rule-level `effective_from`/`from`, and no
+`(rule, field)` pair twice); the writer is off until the RuleSpec repositories
+pin an encoder whose verifier admits it.
+
+Migration and re-sign do not reach this rule. The retired-source-metadata
+migration measures each module with `static_ci_findings`, and the waiver audit
+and the cascade fingerprint run `validate`; none of them supplies a source
+attestation or turns on the complete-source analysis that holds the check. An
+existing module of main with a start that has no basis is re-signed as on
+base.
 
 ## Start date of a date-silent unit
 

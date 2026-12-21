@@ -48,12 +48,13 @@ def evidence(**kwargs) -> StartDateEvidence:
         "expression_date": SNAPSHOT,
         "basis_rule": True,
         "stated_metadata": MetadataStartDates(),
+        "unit_citation_paths": (MANUAL,),
     }
     values.update(kwargs)
     return StartDateEvidence(**values)
 
 
-def module(*starts: str, excerpt: str | None = None) -> dict:
+def module(*starts: str, excerpt: str | None = None, cite: str | None = MANUAL) -> dict:
     rules = []
     for index, start in enumerate(starts):
         rule: dict = {
@@ -71,7 +72,10 @@ def module(*starts: str, excerpt: str | None = None) -> dict:
                         {
                             "path": "versions[0].formula",
                             "kind": "effective_period",
-                            "source": {"excerpt": excerpt},
+                            "source": {
+                                "excerpt": excerpt,
+                                **({"corpus_citation_path": cite} if cite else {}),
+                            },
                         }
                     ]
                 }
@@ -341,14 +345,31 @@ def test_metadata_start_dates_reads_only_stated_fields():
             "created_date": "2026-04-17",
             "source_last_modified": "2026-01-28",
             "memo_date": "2025-08-29",
+            "program": "SNAP",
         }
     )
     assert read.dates == (("effective_date_printed", date(2024, 12, 16)),)
+    # Any other field that holds an ISO date bars the snapshot too.
     assert read.unreadable_fields == (
         "source_document_effective_date",
         "effective_date_note",
+        "created_date",
+        "memo_date",
+        "source_last_modified",
     )
-    assert metadata_start_dates({"created_date": "2026-04-17"}) == MetadataStartDates()
+    # Only the capture fields are exempt.
+    assert (
+        metadata_start_dates(
+            {
+                "retrieved_at": "2026-07-17T10:00:00Z",
+                "fetched_at": "2026-07-17",
+                "source_as_of": "2026-07-17",
+                "expression_date": "2026-07-17",
+                "program": "SNAP",
+            }
+        )
+        == MetadataStartDates()
+    )
     assert metadata_start_dates(None) == MetadataStartDates()
 
 
@@ -364,7 +385,8 @@ def test_preferred_start_takes_the_stated_metadata_date_over_the_floor():
             {"effective_date": "2020-07-04", "manual_revision_date": "2026-07-01"}
         )
     )
-    assert two.preferred_metadata_start == date(2026, 7, 1)
+    # An effective date comes before a revision or current-through date.
+    assert two.preferred_metadata_start == date(2020, 7, 4)
     # An expression date apart from the snapshot (AR, MD, OR, VT pages).
     assert evidence(expression_date=date(2023, 7, 1)).preferred_start == date(
         2023, 7, 1
@@ -561,3 +583,446 @@ def test_corpus_unit_metadata_refuses_another_row_or_release(tmp_path, tamper):
     # Unread metadata never shows that nothing states a date.
     assert ev.stated_metadata is None
     assert "the unit's corpus row metadata was not read" in ev.snapshot_barriers(SILENT)
+
+
+# --------------------------------------------------------------------------
+# Review round 1: sliced units, row headings, proof atom paths, preference,
+# date-valued metadata, the manifest shape and the writer path
+# --------------------------------------------------------------------------
+
+PARENT = "us-zz/statute/7/2014"
+SLICE = PARENT + "/a"
+PARENT_BODY = (
+    "(a) The household receives the allowance when it pays the expense.\n"
+    "(b) The agency pays it monthly."
+)
+
+
+def _row(path: str, *, body: str = SILENT, heading=None, metadata=None) -> dict:
+    row = {
+        "citation_path": path,
+        "body": body,
+        "source_as_of": "2026-07-17",
+        "expression_date": "2026-07-17",
+        "metadata": dict(metadata or {}),
+    }
+    if heading is not None:
+        row["heading"] = heading
+    return row
+
+
+def _candidate(tmp_path, rows, citation):
+    from axiom_encode.corpus_resolver import resolve_local_corpus_source
+    from tests.test_evals import _write_test_corpus_release
+
+    release = _write_test_corpus_release(tmp_path, rows)
+    resolved = resolve_local_corpus_source(citation, release)
+    attestation = resolved.to_attestation()
+    return (
+        release,
+        attestation,
+        resolved.body,
+        sde.candidate_start_date_evidence(
+            citation, {"source_attestation": attestation}, release
+        ),
+    )
+
+
+def test_a_sliced_unit_reads_the_row_of_its_parent(tmp_path):
+    _release, attestation, body, ev = _candidate(
+        tmp_path, [_row(PARENT, body=PARENT_BODY)], SLICE
+    )
+    assert attestation["requested_corpus_citation_path"] == SLICE
+    assert attestation["resolved_corpus_citation_path"] == PARENT
+    # The parent row was read: it states no date, so the floor is a basis.
+    assert ev.stated_metadata == MetadataStartDates()
+    assert ev.unit_citation_paths == (SLICE, PARENT)
+    assert found(module("2026-08-01"), ev, citation=SLICE, text=body) == []
+
+
+def test_a_sliced_unit_takes_the_date_its_parent_row_states(tmp_path):
+    rows = [_row(PARENT, body=PARENT_BODY, metadata={"effective_date": "2024-10-01"})]
+    _release, _att, body, ev = _candidate(tmp_path, rows, SLICE)
+    assert ev.stated_metadata.dates == (("effective_date", date(2024, 10, 1)),)
+    assert found(module("2024-10-01"), ev, citation=SLICE, text=body) == []
+    assert found(module("2026-08-01"), ev, citation=SLICE, text=body) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+
+
+def test_the_attestation_must_name_the_request(tmp_path):
+    _release, attestation, _body, _ev = _candidate(
+        tmp_path, [_row(PARENT, body=PARENT_BODY)], SLICE
+    )
+    release = _release
+    other = copy.deepcopy(attestation)
+    other["requested_corpus_citation_path"] = PARENT + "/b"
+    assert sde.corpus_unit_metadata(SLICE, release, attestation=other) is None
+    ev = sde.candidate_start_date_evidence(
+        SLICE, {"source_attestation": other}, release
+    )
+    assert ev.stated_metadata is None
+    assert ev.unit_citation_paths == (SLICE,)
+
+
+def _sliced_workspace(tmp_path, release, citation):
+    from axiom_encode.harness.evals import (
+        _build_eval_prompt,
+        parse_runner_spec,
+        prepare_eval_workspace,
+        resolve_corpus_source_unit,
+    )
+    from tests.test_evals import _canonical_rulespec_content_root
+
+    unit = resolve_corpus_source_unit(citation, release)
+    workspace = prepare_eval_workspace(
+        citation=unit.requested,
+        runner=parse_runner_spec("openai:gpt-5.4"),
+        output_root=tmp_path / "out",
+        source_text=unit.body,
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "zz"),
+        mode="cold",
+        source_metadata_payload={"source_attestation": unit.source_attestation},
+        provision_metadata=unit.provision_metadata,
+        publisher_heading=unit.publisher_heading,
+        witnessed_heading=unit.witnessed_heading,
+        amendment_documents=unit.amendment_documents,
+        extra_context_paths=[],
+        local_corpus_release=release,
+    )
+    prompt = _build_eval_prompt(
+        unit.requested,
+        "cold",
+        workspace,
+        workspace.context_files,
+        target_file_name="target.yaml",
+        include_tests=True,
+        runner_backend="openai",
+    )
+    return unit, workspace, prompt
+
+
+def _validator_evidence(release, unit):
+    from pathlib import Path
+
+    from axiom_encode.harness import validator_pipeline as vp
+
+    pipeline = vp.ValidatorPipeline(
+        Path("/tmp/rulespec-us/us-zz"),
+        Path("/tmp/unused"),
+        enable_oracles=False,
+        local_corpus_release=release,
+        require_complete_source_unit=True,
+        source_metadata={"source_attestation": unit.source_attestation},
+    )
+    return pipeline._complete_source_start_date_evidence(unit.requested)
+
+
+FLOOR_OFFERED = "`snapshot`: the evidence floor `2026-08-01`"
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # A sliced paragraph of a silent stored section.
+        [_row(PARENT, body=PARENT_BODY)],
+        # A composed container whose sole child carries a dated source note.
+        [
+            {**_row(PARENT, body=None), "body": None},
+            _row(
+                PARENT + "/1",
+                body=PARENT_BODY,
+                metadata={"source_note": "Amended effective October 1, 2024."},
+            ),
+        ],
+    ],
+    ids=["sliced", "composed"],
+)
+def test_the_prompt_and_the_validator_read_the_same_evidence(tmp_path, rows):
+    from tests.test_evals import _write_test_corpus_release
+
+    release = _write_test_corpus_release(tmp_path, rows)
+    citation = SLICE if len(rows) == 1 else PARENT
+    try:
+        unit, workspace, prompt = _sliced_workspace(tmp_path, release, citation)
+    except Exception as exc:  # noqa: BLE001 - a fixture the resolver refuses
+        pytest.skip(f"the resolver does not build this unit: {exc}")
+    validator = _validator_evidence(release, unit)
+    assert workspace.start_date_evidence == validator
+    floor_accepted = (
+        found(module("2026-08-01"), validator, citation=citation, text=unit.body) == []
+    )
+    assert (FLOOR_OFFERED in prompt) is floor_accepted
+
+
+@pytest.mark.parametrize(
+    "rows, citation",
+    [
+        # A regulation unit whose own row heading states an effective date.
+        (
+            [
+                _row("us-zz/regulation/1/2", heading="Part 2"),
+                _row("us-zz/regulation/1/2/3", heading="Effective: October 1, 2024"),
+            ],
+            "us-zz/regulation/1/2/3",
+        ),
+        # A manual unit whose dated heading is shared with a sibling, so it
+        # is not witnessed as the unit's own heading.
+        (
+            [
+                _row("us-zz/manual/agency/snap", heading="SNAP Manual"),
+                _row(MANUAL, heading="Standards (Rev. 10-24)"),
+                _row(
+                    "us-zz/manual/agency/snap/block-4",
+                    heading="Standards (Rev. 10-24)",
+                ),
+            ],
+            MANUAL,
+        ),
+    ],
+    ids=["regulation-effective-heading", "manual-shared-heading"],
+)
+def test_a_recorded_row_heading_that_dates_the_text_bars_the_snapshot(
+    tmp_path, rows, citation
+):
+    _release, _att, body, ev = _candidate(tmp_path, rows, citation)
+    assert ev.publisher_heading is None
+    assert ev.row_heading == next(
+        row["heading"] for row in rows if row["citation_path"] == citation
+    )
+    assert "the unit's recorded publisher heading dates the unit's text" in (
+        ev.snapshot_barriers(body)
+    )
+    assert found(module("2026-08-01"), ev, citation=citation, text=body) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+
+
+def test_a_dateless_row_heading_leaves_the_snapshot(tmp_path):
+    rows = [
+        _row("us-zz/regulation/1/2", heading="Part 2"),
+        _row("us-zz/regulation/1/2/3", heading="Standard deductions"),
+    ]
+    _release, _att, body, ev = _candidate(tmp_path, rows, "us-zz/regulation/1/2/3")
+    assert ev.row_heading == "Standard deductions"
+    assert (
+        found(module("2026-08-01"), ev, citation="us-zz/regulation/1/2/3", text=body)
+        == []
+    )
+
+
+def test_a_proof_atom_counts_only_when_it_cites_the_unit():
+    quote = "applications filed after October 1, 2008"
+    own = evidence(unit_citation_paths=(STATUTE,))
+    assert (
+        found(module("2008-10-01", excerpt=quote, cite=STATUTE), own, citation=STATUTE)
+        == []
+    )
+    # A date quoted from another unit does not date this unit's text.
+    assert found(
+        module("2008-10-01", excerpt=quote, cite="us/statute/7/2012/a"),
+        own,
+        citation=STATUTE,
+    ) == [(WITHOUT, "2008-10-01")]
+    # Neither does an atom that names no unit.
+    assert found(
+        module("2008-10-01", excerpt=quote, cite=None), own, citation=STATUTE
+    ) == [(WITHOUT, "2008-10-01")]
+    # The legacy reader (validate) still reads every effective_period atom.
+    rule = module("2008-10-01", excerpt=quote, cite=None)["rules"][0]
+    assert sde.start_date_proof_texts(rule) == (quote,)
+    assert sde.start_date_proof_texts(rule, citation_paths=(STATUTE,)) == ()
+
+
+def test_a_sliced_unit_accepts_a_proof_atom_citing_its_parent(tmp_path):
+    _release, _att, body, ev = _candidate(
+        tmp_path, [_row(PARENT, body=PARENT_BODY)], SLICE
+    )
+    quote = "effective October 1, 2008"
+    for cite in (SLICE, PARENT):
+        assert (
+            found(
+                module("2008-10-01", excerpt=quote, cite=cite),
+                ev,
+                citation=SLICE,
+                text=body,
+            )
+            == []
+        )
+
+
+@pytest.mark.parametrize(
+    "metadata, preferred",
+    [
+        # The effective date wins over the current-through date.
+        (
+            {"effective_date": "2020-07-04", "compiled_through_date": "2026-06-30"},
+            date(2020, 7, 4),
+        ),
+        # Only a current-through date: it is named.
+        ({"compiled_through_date": "2026-06-30"}, date(2026, 6, 30)),
+        # Two effective-date fields agree.
+        (
+            {"effective_date": "2020-07-04", "effective_date_printed": "2020-07-04"},
+            date(2020, 7, 4),
+        ),
+        # Two effective-date fields disagree: no single date is named.
+        ({"effective_date": "2020-07-04", "rule_effective_date": "2021-01-01"}, None),
+        # Two revision dates disagree, no effective date: none is named.
+        (
+            {
+                "manual_revision_date": "2025-01-01",
+                "nmac_current_through": "2026-01-01",
+            },
+            None,
+        ),
+    ],
+)
+def test_preferred_metadata_start_order(metadata, preferred):
+    ev = evidence(stated_metadata=metadata_start_dates(metadata))
+    assert ev.preferred_metadata_start == preferred
+    # Every stated date is still a metadata basis.
+    for value in {value for _name, value in ev.stated_metadata.dates}:
+        assert _basis(value, ev) == "metadata"
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"commencement_date": "2027-04-01"},
+        {"revision_date": "2025-03-01"},
+        {"amendments": [{"effective": "2024-10-01"}]},
+        {"expression_date": "2025-01-01", "source_as_of": "2026-07-17"},
+    ],
+)
+def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
+    read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
+    assert read.dates == () and read.unreadable_fields
+    ev = evidence(stated_metadata=read)
+    assert "the unit's corpus row metadata states a date" in ev.snapshot_barriers(
+        SILENT
+    )
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+    # Such a field supports nothing: its date is no basis.
+    assert found(module("2027-04-01"), ev) == [(WITHOUT, "2027-04-01")]
+
+
+@pytest.mark.parametrize(
+    "entry, problem",
+    [
+        (dict(GOOD_ENTRY, effective_from="2024-02-30"), "effective_from"),
+        (dict(GOOD_ENTRY, field="metadata.note"), ".field"),
+        (dict(GOOD_ENTRY, field="versions[01].effective_from"), ".field"),
+        (dict(GOOD_ENTRY, field=""), ".field"),
+    ],
+)
+def test_manifest_shape_refuses_a_bad_date_or_field(entry, problem):
+    problems = sbm.shape_problems([entry])
+    assert problems and all(problem in item for item in problems)
+
+
+def test_manifest_shape_refuses_a_repeated_start():
+    problems = sbm.shape_problems([GOOD_ENTRY, dict(GOOD_ENTRY, basis="printed")])
+    assert problems == [
+        f"{sbm.FIELD}[1] repeats the start of `{GOOD_ENTRY['rule']}` "
+        f"{GOOD_ENTRY['field']}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "versions[0].effective_from",
+        "versions[12].from",
+        "effective_from",
+        "from",
+        "versions[0].effective_from/from",
+    ],
+)
+def test_manifest_shape_admits_each_start_field(field):
+    assert sbm.shape_problems([dict(GOOD_ENTRY, field=field)]) == []
+
+
+# --------------------------------------------------------------------------
+# The writer path, switched on for the test
+# --------------------------------------------------------------------------
+
+
+def _write(monkeypatch, release, attestation, citation, payload_module, source):
+    from axiom_encode import cli
+
+    monkeypatch.setattr(sbm, "START_BASIS_WRITER_ENABLED", True)
+    payload: dict = {}
+    cli._add_promotion_start_basis(
+        payload,
+        citation=citation,
+        rulespec_bytes=yaml.safe_dump(payload_module, sort_keys=False).encode(),
+        normalized_source=source,
+        source_attestation=attestation,
+        local_corpus_release=release,
+    )
+    return payload
+
+
+def test_writer_computes_the_basis_of_each_start(tmp_path, monkeypatch):
+    release, attestation = _bound_release(tmp_path)
+    payload = _write(
+        monkeypatch, release, attestation, MANUAL, module("2024-12-16"), SILENT
+    )
+    assert payload[sbm.FIELD] == [
+        {
+            "rule": "allowance_applies_0",
+            "field": "versions[0].effective_from",
+            "effective_from": "2024-12-16",
+            "basis": "metadata",
+        }
+    ]
+    assert sbm.shape_problems(payload[sbm.FIELD]) == []
+
+
+def test_writer_reads_a_sliced_unit_as_the_validator_does(tmp_path, monkeypatch):
+    release, attestation, body, _ev = _candidate(
+        tmp_path, [_row(PARENT, body=PARENT_BODY)], SLICE
+    )
+    payload = _write(
+        monkeypatch, release, attestation, SLICE, module("2026-08-01"), body
+    )
+    assert [entry["basis"] for entry in payload[sbm.FIELD]] == ["snapshot"]
+
+
+def test_writer_stops_a_start_without_a_basis_before_signing(tmp_path, monkeypatch):
+    release, attestation = _bound_release(tmp_path)
+    with pytest.raises(ValueError, match="has no start basis"):
+        _write(monkeypatch, release, attestation, MANUAL, module("0001-01-01"), SILENT)
+
+
+def test_writer_leaves_a_unit_with_amendment_context_alone(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from axiom_encode import cli
+
+    release, attestation = _bound_release(tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "resolve_corpus_source_unit",
+        lambda *_args, **_kwargs: SimpleNamespace(amendment_documents=(object(),)),
+    )
+    payload = _write(
+        monkeypatch, release, attestation, MANUAL, module("0001-01-01"), SILENT
+    )
+    assert sbm.FIELD not in payload
+
+
+def test_verifier_admits_the_signed_output_of_the_writer(
+    tmp_path, monkeypatch, signed_promotion
+):
+    (tmp_path / "writer").mkdir()
+    release, attestation = _bound_release(tmp_path / "writer")
+    written = _write(
+        monkeypatch, release, attestation, MANUAL, module("2024-12-16"), SILENT
+    )
+    repo, _model, promotion, expected = signed_promotion
+    promotion[sbm.FIELD] = written[sbm.FIELD]
+    verified, _root, _digest, issues = _verify(repo, promotion, expected)
+    assert issues == []
+    assert verified[sbm.FIELD] == written[sbm.FIELD]

@@ -13979,8 +13979,10 @@ def _add_promotion_start_basis(
 
     if not _start_basis_manifest.writer_enabled():
         return
+    # The requested path, as the validator reads it: a sliced unit's row is
+    # then read at the attested resolved path (`candidate_start_date_evidence`).
     corpus_citation_path = str(
-        source_attestation.get("resolved_corpus_citation_path") or ""
+        source_attestation.get("requested_corpus_citation_path") or ""
     )
     amendment_context = bool(
         resolve_corpus_source_unit(citation, local_corpus_release).amendment_documents

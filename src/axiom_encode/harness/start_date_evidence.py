@@ -40,7 +40,10 @@ prints that date. It does not bind the atom to a version path, and it does not
 establish that the printed date is the commencement of that version. The atoms
 and evidence texts are read with the proof validator's own reader, so every spelling that
 proof validation authenticates (``metadata.proof`` or ``proof``;
-``source.excerpt`` or ``source.quote``) is read here.
+``source.excerpt`` or ``source.quote``) is read here. The start-basis rule of
+a new candidate (:func:`start_basis`) is stricter: there an atom counts only
+when its ``source.corpus_citation_path`` is the unit's own requested or
+resolved path.
 
 Imports can only add supported dates; they never take a module out of the
 check. A start that equals a version start of an export the module verifiably
@@ -124,13 +127,14 @@ START_BASES = (
 )
 
 # Row metadata fields whose value is the date a publisher states for the text
-# itself: an effective date, a revision date, or the date the compilation is
+# itself. ``EFFECTIVE_DATE_FIELDS`` state an effective date;
+# ``CURRENCY_DATE_FIELDS`` state a revision date or the date the compilation is
 # current through. Only a strict ``YYYY-MM-DD`` value is a stated date; any
 # other value still states something, so it bars the snapshot and supports
-# nothing. Capture and file dates (``created_date``, ``source_last_modified``,
-# ``pdf_document_modified``) and process dates (``date_filed``,
-# ``memo_date``, signing dates) state nothing about the text's start.
-STATED_DATE_FIELDS = (
+# nothing. Every other metadata value that holds an ISO date bars the
+# snapshot too (:data:`MECHANICAL_DATE_FIELDS` are the only exemption) and
+# supports nothing: its meaning for the start is not known.
+EFFECTIVE_DATE_FIELDS = (
     "effective_date_printed",
     "source_document_effective_date",
     "latest_register_effective_date",
@@ -139,10 +143,26 @@ STATED_DATE_FIELDS = (
     "manual_effective_date",
     "effective_date",
     "effective_start",
+)
+CURRENCY_DATE_FIELDS = (
     "manual_revision_date",
     "compiled_through_date",
     "nmac_current_through",
 )
+STATED_DATE_FIELDS = EFFECTIVE_DATE_FIELDS + CURRENCY_DATE_FIELDS
+# Metadata fields whose date records how the corpus captured the text, not
+# what the text says: they never bar the snapshot. ``expression_date`` is
+# mechanical only while it equals ``source_as_of``.
+MECHANICAL_DATE_FIELDS = (
+    "source_as_of",
+    "retrieved_at",
+    "retrieval_date",
+    "retrieved_date",
+    "fetched_at",
+    "fetch_date",
+    "fetched_date",
+)
+_ANY_ISO_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 # Free-text row metadata fields about the text's effective or revision date.
 # A note that prints any date bars the snapshot; a note never supports a start
 # (one note can print several dates, and which one is the start is not shown).
@@ -175,8 +195,30 @@ class MetadataStartDates:
         return bool(self.dates or self.unreadable_fields)
 
 
-def metadata_start_dates(metadata: Mapping[str, Any] | None) -> MetadataStartDates:
-    """Read the stated dates of a corpus row's metadata (see the field lists)."""
+def _holds_iso_date(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(_ANY_ISO_DATE.search(value))
+    if isinstance(value, Mapping):
+        return any(_holds_iso_date(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_holds_iso_date(item) for item in value)
+    return isinstance(value, date)
+
+
+def metadata_start_dates(
+    metadata: Mapping[str, Any] | None,
+    *,
+    source_as_of: date | None = None,
+) -> MetadataStartDates:
+    """Read the stated dates of a corpus row's metadata (see the field lists).
+
+    A stated field with a strict ``YYYY-MM-DD`` value is a stated date. A
+    stated field with any other value, a note field that prints a date, and
+    any other field whose value holds an ISO date (except the mechanical
+    fields, and ``expression_date`` while it equals ``source_as_of``: the
+    argument, else the metadata's own ``source_as_of``) are unreadable: they
+    bar the snapshot and support nothing.
+    """
 
     if not isinstance(metadata, Mapping):
         return MetadataStartDates()
@@ -196,6 +238,21 @@ def metadata_start_dates(metadata: Mapping[str, Any] | None) -> MetadataStartDat
         if isinstance(value, str) and text_prints_any_date(value):
             unreadable.append(name)
         elif value is not None and not isinstance(value, str):
+            unreadable.append(name)
+    listed = set(STATED_DATE_FIELDS) | set(STATED_DATE_NOTE_FIELDS)
+    if source_as_of is None:
+        source_as_of = _strict_iso_date(metadata.get("source_as_of"))
+    for name in sorted(str(key) for key in metadata):
+        if name in listed or name in MECHANICAL_DATE_FIELDS:
+            continue
+        value = metadata.get(name)
+        if (
+            name == "expression_date"
+            and source_as_of is not None
+            and _strict_iso_date(value) == source_as_of
+        ):
+            continue
+        if _holds_iso_date(value):
             unreadable.append(name)
     return MetadataStartDates(tuple(dates), tuple(unreadable))
 
@@ -218,6 +275,13 @@ class StartDateEvidence:
     the unit's corpus row metadata states (:func:`metadata_start_dates`), or
     ``None`` when no row metadata was read: unread metadata is never shown to
     state nothing, so it bars the snapshot.
+
+    ``row_heading`` is the heading recorded on the unit's attested corpus row,
+    witnessed or not: a heading that dates the text bars the snapshot in
+    every class. Only the witnessed ``publisher_heading`` is a ``heading``
+    basis. ``unit_citation_paths`` are the unit's requested and resolved
+    corpus paths: an ``effective_period`` proof atom is start-date evidence of
+    a new candidate only when it cites one of them.
     """
 
     source_as_of: date | None
@@ -227,6 +291,8 @@ class StartDateEvidence:
     publisher_heading: str | None = None
     basis_rule: bool = False
     stated_metadata: MetadataStartDates | None = None
+    row_heading: str | None = None
+    unit_citation_paths: tuple[str, ...] = ()
 
     @property
     def metadata_dates(self) -> frozenset[date]:
@@ -260,11 +326,12 @@ class StartDateEvidence:
 
         The snapshot is a basis only when the body, the heading and the
         metadata state no date: the body prints none
-        (:func:`text_prints_any_date`), the witnessed heading does not date
-        the text (it states no start, :func:`heading_effective_date`, and does
-        not look dated, :func:`heading_looks_dated`), the row metadata was read and
-        states none, the ``expression_date`` equals ``source_as_of``, and
-        both dates are readable. Every unproven case is a barrier.
+        (:func:`text_prints_any_date`), neither the witnessed heading nor the
+        heading recorded on the unit's row dates the text (it states no
+        start, :func:`heading_effective_date`, and does not look dated,
+        :func:`heading_looks_dated`), the row metadata was read and states
+        none, the ``expression_date`` equals ``source_as_of``, and both dates
+        are readable. Every unproven case is a barrier.
         """
 
         barriers: list[str] = []
@@ -276,9 +343,13 @@ class StartDateEvidence:
             )
         if text_prints_any_date(source_text):
             barriers.append("the unit text prints a date")
-        if self.publisher_heading is not None and (
-            heading_effective_date(self.publisher_heading) is not None
-            or heading_looks_dated(self.publisher_heading)
+        if any(
+            heading is not None
+            and (
+                heading_effective_date(heading) is not None
+                or heading_looks_dated(heading)
+            )
+            for heading in (self.publisher_heading, self.row_heading)
         ):
             barriers.append(
                 "the unit's recorded publisher heading dates the unit's text"
@@ -302,17 +373,21 @@ class StartDateEvidence:
     def preferred_metadata_start(self) -> date | None:
         """The stated metadata date to prefer over the floor, or ``None``.
 
-        The latest readable stated field (the text is in force from its
-        latest stated date), else the ``expression_date`` when it differs from
-        ``source_as_of``.
+        The effective-date fields come first: their one date when they agree.
+        The revision and current-through fields count only when no
+        effective-date field states a date. When the fields of that group
+        disagree, no single date is named (every stated date is still a
+        ``metadata`` basis). Without a stated field, the ``expression_date``
+        when it differs from ``source_as_of``.
         """
 
-        stated = [
-            value
-            for _name, value in (self.stated_metadata or MetadataStartDates()).dates
-        ]
-        if stated:
-            return max(stated)
+        stated = (self.stated_metadata or MetadataStartDates()).dates
+        for group in (EFFECTIVE_DATE_FIELDS, CURRENCY_DATE_FIELDS):
+            values = {value for name, value in stated if name in group}
+            if len(values) == 1:
+                return next(iter(values))
+            if values:
+                return None
         if (
             self.expression_date is not None
             and self.source_as_of is not None
@@ -1053,26 +1128,22 @@ def publisher_heading_in_records(unit: Any, records: Iterable[Any]) -> str | Non
     )
 
 
-def corpus_publisher_heading(
+def _attested_resolved_path(
     corpus_citation_path: str,
     release: object,
-    *,
     attestation: object,
 ) -> str | None:
-    """The unit's recorded publisher heading in a bound release, or ``None``.
+    """The attested resolved path of ``corpus_citation_path``, or ``None``.
 
-    The source attestation must have resolved this citation in this release
-    (same release name, content digest and selector digest), and the unit
-    row must be the row it names (same ``record_id``, provision file digest
-    and citation path): a heading read for any other row or release is never
-    this unit's evidence. Without a release, an attestation or a readable
-    scope there is no heading.
+    The attestation must have resolved exactly this request
+    (``requested_corpus_citation_path``) in this release (same release name,
+    content digest and selector digest), and its row must sit at the
+    resolved path it names. A sliced unit (a paragraph of a stored section)
+    resolves to its parent row; the request and the resolved path then
+    differ, and the row is read at the resolved path.
     """
 
-    from axiom_encode.corpus_resolver import (
-        LocalCorpusRelease,
-        iter_active_local_corpus_rows,
-    )
+    from axiom_encode.corpus_resolver import LocalCorpusRelease
 
     if (
         not corpus_citation_path
@@ -1081,16 +1152,52 @@ def corpus_publisher_heading(
     ):
         return None
     attested_row = attestation.get("row")
+    resolved_path = attestation.get("resolved_corpus_citation_path")
     if (
         not isinstance(attested_row, Mapping)
-        or attestation.get("resolved_corpus_citation_path") != corpus_citation_path
+        or not isinstance(resolved_path, str)
+        or not resolved_path
+        or attestation.get("requested_corpus_citation_path") != corpus_citation_path
         or attestation.get("corpus_release") != release.name
         or attestation.get("corpus_release_content_sha256") != release.content_sha256
         or attestation.get("corpus_release_selector_sha256") != release.selector_sha256
-        or attested_row.get("citation_path") != corpus_citation_path
+        or attested_row.get("citation_path") != resolved_path
     ):
         return None
-    parts = corpus_citation_path.split("/")
+    return resolved_path
+
+
+def _is_attested_row(row: Any, attestation: Mapping[str, Any], path: str) -> bool:
+    attested_row = attestation["row"]
+    return (
+        row.citation_path == path
+        and attested_row.get("record_id") == row.record_id
+        and attested_row.get("provision_file_sha256") == row.provision_file_sha256
+    )
+
+
+def corpus_publisher_heading(
+    corpus_citation_path: str,
+    release: object,
+    *,
+    attestation: object,
+) -> str | None:
+    """The unit's witnessed publisher heading in a bound release, or ``None``.
+
+    The source attestation must have resolved this request in this release
+    (:func:`_attested_resolved_path`), and the row at the attested resolved
+    path must be the row it names (same ``record_id`` and provision file
+    digest): a heading read for any other row or release is never this
+    unit's evidence. Without a release, an attestation or a readable scope
+    there is no heading.
+    """
+
+    from axiom_encode.corpus_resolver import iter_active_local_corpus_rows
+
+    resolved_path = _attested_resolved_path(corpus_citation_path, release, attestation)
+    if resolved_path is None:
+        return None
+    parts = resolved_path.split("/")
     if len(parts) < 3 or not all(parts):
         return None
     try:
@@ -1104,20 +1211,13 @@ def corpus_publisher_heading(
         )
     except Exception:  # noqa: BLE001 - no heading is never a pass
         return None
-    units = [r for r in records if r.row.citation_path == corpus_citation_path]
-    if (
-        len(units) != 1
-        or attested_row.get("record_id") != units[0].row.record_id
-        or attested_row.get("provision_file_sha256")
-        != units[0].row.provision_file_sha256
+    units = [r for r in records if r.row.citation_path == resolved_path]
+    if len(units) != 1 or not _is_attested_row(
+        units[0].row, attestation, resolved_path
     ):
         return None
     return publisher_heading_in_records(units[0], records)
 
-
-# --------------------------------------------------------------------------
-# The check
-# --------------------------------------------------------------------------
 
 _SITE = "axiom_encode/harness/start_date_evidence.py:date_silent_start_issues"
 _START_FIELD = "rules[].versions[].effective_from"
@@ -1171,12 +1271,13 @@ CHECK_START_UNSUPPORTED = declare_check(
 _BASIS_SITE = "axiom_encode/harness/start_date_evidence.py:start_basis_issues"
 _BASIS_REQUIRES = (
     "the date is printed in the unit text or in the evidence text of an "
-    "`effective_period` proof atom of the same rule (`printed`), is the "
+    "`effective_period` proof atom of the same rule that cites the unit's "
+    "own corpus path (`printed`), is the "
     "start that the unit's witnessed publisher heading states (`heading`), "
     "is a date the unit's corpus row metadata states or the corpus "
     "`expression_date` when it differs from `source_as_of` (`metadata`), or "
     "is `source_as_of` or the evidence floor while the unit text, the "
-    "heading and the metadata state no date (`snapshot`)"
+    "heading recorded on its row and the metadata state no date (`snapshot`)"
 )
 _BASIS_FIX = (
     f"Change `{_START_FIELD}` (and the companion test periods that depend on "
@@ -1222,9 +1323,11 @@ CHECK_SNAPSHOT_START_WITH_STATED_DATE = declare_check(
         f"In a new candidate of any corpus document class without amendment "
         f"context, a `{_START_FIELD}` "
         "that equals `source_as_of` or the evidence floor and has no other "
-        "basis is used only when the unit text prints no date, the unit's "
-        "witnessed publisher heading prints none, its corpus row metadata "
-        "states none, and the corpus `expression_date` equals `source_as_of`."
+        "basis is used only when the unit text prints no date, no heading "
+        "recorded on the unit's row (witnessed or not) dates the text, its "
+        "corpus row metadata states none (a value of any field that holds an "
+        "ISO date, except the capture fields, states one), and the corpus "
+        "`expression_date` equals `source_as_of`."
     ),
     why=(
         "The evidence floor only rounds the corpus snapshot date to a month. "
@@ -1261,12 +1364,20 @@ def _mappings(node: object) -> Iterator[Mapping[str, Any]]:
 START_DATE_PROOF_KIND = "effective_period"
 
 
-def start_date_proof_texts(rule: Mapping[str, Any]) -> tuple[str, ...]:
+def start_date_proof_texts(
+    rule: Mapping[str, Any],
+    *,
+    citation_paths: Sequence[str] | None = None,
+) -> tuple[str, ...]:
     """The start-date proof evidence of ``rule``.
 
     Each evidence text of a rule-level proof atom of this rule with ``kind:
     effective_period``. Atoms of another kind and atoms of another rule are
     not start-date evidence. The ``path`` is not examined (module docstring).
+    With ``citation_paths`` (the start-basis rule of a new candidate), an
+    atom counts only when its ``source.corpus_citation_path`` is one of them:
+    a date quoted from another unit, or from no named unit, does not date
+    this unit's text.
 
     The atoms and their texts come from the proof validator's reader. It reads
     ``rules[].metadata.proof.atoms``, or ``rules[].proof.atoms`` when the rule
@@ -1279,8 +1390,15 @@ def start_date_proof_texts(rule: Mapping[str, Any]) -> tuple[str, ...]:
         text
         for atom in rule_proof_atoms(rule)
         if str(atom.get("kind") or "").strip() == START_DATE_PROOF_KIND
+        and (citation_paths is None or _atom_citation_path(atom) in set(citation_paths))
         for _field, text in proof_source_evidence_texts(atom.get("source"))
     )
+
+
+def _atom_citation_path(atom: Mapping[str, Any]) -> str | None:
+    source = atom.get("source")
+    value = source.get("corpus_citation_path") if isinstance(source, Mapping) else None
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 _LENIENT_ISO_DATE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
@@ -1673,55 +1791,65 @@ def date_silent_start_issues(
 # --------------------------------------------------------------------------
 
 
+def _attested_unit_record(
+    corpus_citation_path: str,
+    release: object,
+    attestation: object,
+) -> Any | None:
+    """The attested corpus record of the unit, or ``None``.
+
+    The request is resolved again in the bound release; the result must land
+    on the attested resolved path and on the attested row (same
+    ``record_id`` and provision file digest).
+    """
+
+    from axiom_encode.corpus_resolver import resolve_local_corpus_source
+
+    resolved_path = _attested_resolved_path(corpus_citation_path, release, attestation)
+    if resolved_path is None:
+        return None
+    try:
+        resolved = resolve_local_corpus_source(corpus_citation_path, release)
+    except Exception:  # noqa: BLE001 - an unread row is never a pass
+        return None
+    record = resolved.selected_record
+    if (
+        record is None
+        or resolved.citation_path != resolved_path
+        or not _is_attested_row(record.row, attestation, resolved_path)
+    ):
+        return None
+    return record
+
+
 def corpus_unit_metadata(
     corpus_citation_path: str,
     release: object,
     *,
     attestation: object,
 ) -> Mapping[str, Any] | None:
-    """The metadata of the unit's corpus row in a bound release, or ``None``.
+    """The metadata of the unit's attested corpus row, or ``None``.
 
-    The same binding as :func:`corpus_publisher_heading`: the source
-    attestation must have resolved this citation in this release, and the
-    resolved row must be the attested row (same ``record_id`` and provision
-    file digest). ``None`` means no metadata was read, which never shows that
-    the metadata states no date.
+    The row is the attested one (:func:`_attested_unit_record`); for a sliced
+    unit it is the stored parent row that holds the slice. ``None`` means no
+    metadata was read, which never shows that the metadata states no date.
     """
 
-    from axiom_encode.corpus_resolver import (
-        LocalCorpusRelease,
-        resolve_local_corpus_source,
-    )
+    record = _attested_unit_record(corpus_citation_path, release, attestation)
+    return None if record is None else dict(record.metadata)
 
-    if (
-        not corpus_citation_path
-        or not isinstance(release, LocalCorpusRelease)
-        or not isinstance(attestation, Mapping)
-    ):
-        return None
-    attested_row = attestation.get("row")
-    if (
-        not isinstance(attested_row, Mapping)
-        or attestation.get("resolved_corpus_citation_path") != corpus_citation_path
-        or attestation.get("corpus_release") != release.name
-        or attestation.get("corpus_release_content_sha256") != release.content_sha256
-        or attestation.get("corpus_release_selector_sha256") != release.selector_sha256
-        or attested_row.get("citation_path") != corpus_citation_path
-    ):
-        return None
-    try:
-        resolved = resolve_local_corpus_source(corpus_citation_path, release)
-    except Exception:  # noqa: BLE001 - unread metadata is never a pass
-        return None
-    record = resolved.selected_record
-    if (
-        record is None
-        or record.row.citation_path != corpus_citation_path
-        or attested_row.get("record_id") != record.row.record_id
-        or attested_row.get("provision_file_sha256") != record.row.provision_file_sha256
-    ):
-        return None
-    return dict(record.metadata)
+
+def corpus_unit_row_heading(
+    corpus_citation_path: str,
+    release: object,
+    *,
+    attestation: object,
+) -> str | None:
+    """The heading recorded on the unit's attested corpus row, witnessed or not."""
+
+    record = _attested_unit_record(corpus_citation_path, release, attestation)
+    heading = getattr(record, "heading", None) if record is not None else None
+    return heading if isinstance(heading, str) and heading.strip() else None
 
 
 def candidate_start_date_evidence(
@@ -1734,11 +1862,12 @@ def candidate_start_date_evidence(
     """The start-date evidence of a new candidate (:attr:`StartDateEvidence.basis_rule`).
 
     The snapshot dates come from the resolver attestation in
-    ``source_metadata``; the unit's row metadata and, for a manual unit, its
-    witnessed publisher heading come from the bound release, only for the
-    attested row (:func:`corpus_unit_metadata`,
-    :func:`corpus_publisher_heading`). The validator and the promotion
-    manifest writer both build the evidence here.
+    ``source_metadata``; the unit's row metadata, the heading recorded on its
+    row and, for a manual unit, its witnessed publisher heading come from the
+    bound release, only for the attested row (:func:`corpus_unit_metadata`,
+    :func:`corpus_unit_row_heading`, :func:`corpus_publisher_heading`). The
+    validator, the encoder prompt and the promotion manifest writer all build
+    the evidence here.
     """
 
     evidence = start_date_evidence_from_metadata(
@@ -1752,6 +1881,10 @@ def candidate_start_date_evidence(
     row_metadata = corpus_unit_metadata(
         corpus_citation_path, release, attestation=attestation
     )
+    unit_paths = [corpus_citation_path] if corpus_citation_path else []
+    resolved_path = _attested_resolved_path(corpus_citation_path, release, attestation)
+    if resolved_path is not None and resolved_path not in unit_paths:
+        unit_paths.append(resolved_path)
     heading = (
         corpus_publisher_heading(corpus_citation_path, release, attestation=attestation)
         if is_manual_citation(corpus_citation_path)
@@ -1761,9 +1894,15 @@ def candidate_start_date_evidence(
         evidence,
         basis_rule=True,
         stated_metadata=(
-            None if row_metadata is None else metadata_start_dates(row_metadata)
+            None
+            if row_metadata is None
+            else metadata_start_dates(row_metadata, source_as_of=evidence.source_as_of)
         ),
         publisher_heading=heading,
+        row_heading=corpus_unit_row_heading(
+            corpus_citation_path, release, attestation=attestation
+        ),
+        unit_citation_paths=tuple(unit_paths),
     )
 
 
@@ -1776,8 +1915,9 @@ def start_basis(
 ) -> str | None:
     """The code-computed basis of one start date, or ``None`` when it has none.
 
-    In order: ``printed`` (the unit text or a start-date proof text of the
-    same rule prints the date), ``heading`` (the witnessed heading states it
+    In order: ``printed`` (the unit text, or a start-date proof text of the
+    same rule whose atom cites this unit's corpus path, prints the date),
+    ``heading`` (the witnessed heading states it
     in the effective-label shape), ``metadata`` (a date the corpus row
     metadata states, or the ``expression_date`` when it differs from
     ``source_as_of``), ``snapshot`` (``source_as_of`` or the evidence floor,
@@ -1846,7 +1986,9 @@ def module_start_bases(
                 start,
                 source_text=source_text,
                 proof_texts=(
-                    start_date_proof_texts(proof_rule)
+                    start_date_proof_texts(
+                        proof_rule, citation_paths=evidence.unit_citation_paths
+                    )
                     if isinstance(proof_rule, Mapping)
                     else ()
                 ),
@@ -1969,7 +2111,8 @@ def start_basis_issues(
             reason = (
                 f"{where}: {what} with no basis in this unit's evidence. It "
                 "is not printed in the unit text or in an "
-                f"`{START_DATE_PROOF_KIND}` proof atom of the same rule, it "
+                f"`{START_DATE_PROOF_KIND}` proof atom of the same rule that "
+                "cites this unit, it "
                 "is not the heading's start, the corpus metadata does not "
                 "state it, and it is not a permitted snapshot date. A date "
                 "copied or imported from another module gets no support from "

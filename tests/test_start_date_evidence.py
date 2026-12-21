@@ -1007,7 +1007,9 @@ def test_pipeline_passes_amendment_context(monkeypatch):
         )._complete_source_unit_issues(
             content, validation_source_texts={CITATION: SOURCE}, test_cases=[]
         )
-    candidate = dataclasses.replace(EVIDENCE, basis_rule=True)
+    candidate = dataclasses.replace(
+        EVIDENCE, basis_rule=True, unit_citation_paths=(CITATION,)
+    )
     in_context = dataclasses.replace(candidate, amendment_context=True)
     assert seen == [candidate, in_context, in_context]
 

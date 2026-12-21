@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from datetime import date
 from typing import Any, Final
 
 import yaml
@@ -41,15 +42,23 @@ ENTRY_FIELDS: Final = frozenset({"rule", "field", "effective_from", "basis"})
 START_BASIS_WRITER_ENABLED: Final[bool] = False
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# The start field as `module_start_bases` names it: a version's start
+# (`versions[N].effective_from`, `.from`, or the duplicate alias pair) or a
+# rule-level implicit version's start.
+_START_FIELD = re.compile(
+    r"(?:versions\[(?:0|[1-9]\d*)\]\.)?(?:effective_from|from|effective_from/from)"
+)
 
 CHECK_START_BASIS_SHAPE = declare_check(
     "manifest:start-basis/shape",
     title="Signed start basis of a promotion manifest is malformed",
     requires=(
         "A promotion manifest's `start_basis` is a non-empty list of objects "
-        "with exactly `rule`, `field`, `effective_from` (a `YYYY-MM-DD` "
-        "date) and `basis` (`printed`, `heading`, `metadata` or `snapshot`), "
-        "one per stated start of the promoted module."
+        "with exactly `rule`, `field` (`versions[N].effective_from`, "
+        "`versions[N].from` or a rule-level `effective_from`/`from`), "
+        "`effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` "
+        "(`printed`, `heading`, `metadata` or `snapshot`), one per stated "
+        "start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(
         "The start basis tells a reader of a landed module whether its start "
@@ -76,6 +85,7 @@ def shape_problems(value: object) -> list[str]:
     if not isinstance(value, list) or not value:
         return [f"{FIELD} must be a non-empty list"]
     problems: list[str] = []
+    seen: set[tuple[str, str]] = set()
     for index, entry in enumerate(value):
         where = f"{FIELD}[{index}]"
         if not isinstance(entry, dict) or set(entry) != ENTRY_FIELDS:
@@ -83,15 +93,34 @@ def shape_problems(value: object) -> list[str]:
                 f"{where} must have exactly the fields {sorted(ENTRY_FIELDS)}"
             )
             continue
-        for name in ("rule", "field"):
-            if not isinstance(entry[name], str) or not entry[name].strip():
-                problems.append(f"{where}.{name} must be a non-empty string")
+        rule, field = entry["rule"], entry["field"]
+        if not isinstance(rule, str) or not rule.strip():
+            problems.append(f"{where}.rule must be a non-empty string")
+        if not isinstance(field, str) or not _START_FIELD.fullmatch(field):
+            problems.append(
+                f"{where}.field must be `versions[N].effective_from`, "
+                "`versions[N].from` or a rule-level `effective_from`/`from`"
+            )
+        if isinstance(rule, str) and isinstance(field, str):
+            if (rule, field) in seen:
+                problems.append(f"{where} repeats the start of `{rule}` {field}")
+            seen.add((rule, field))
         start = entry["effective_from"]
-        if not isinstance(start, str) or not _ISO_DATE.fullmatch(start):
+        if not _is_calendar_date(start):
             problems.append(f"{where}.effective_from must be a YYYY-MM-DD date")
         if entry["basis"] not in START_BASES:
             problems.append(f"{where}.basis must be one of {list(START_BASES)}")
     return problems
+
+
+def _is_calendar_date(value: object) -> bool:
+    if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def promotion_start_basis(

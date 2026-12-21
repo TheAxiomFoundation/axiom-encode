@@ -206,11 +206,13 @@ def render_start_basis_guidance(
     bases = [
         "`printed`: a date printed in `./source.txt`, or printed in the "
         "excerpt of a proof atom that you attach to the same rule with `kind: "
-        "effective_period`, quoting supplied corpus context that states when "
-        "this rule starts. Write the date exactly as printed: a date you "
+        "effective_period` and `source.corpus_citation_path` set to this "
+        "unit's own corpus path, quoting its text that states when this rule "
+        "starts. Write the date exactly as printed: a date you "
         "derive from a printed one (the day after it, the start of a printed "
         "year or fiscal year) is not printed. A date quoted by any other "
-        "proof atom (another kind, or an atom of another rule) is not support"
+        "proof atom (another kind, an atom of another rule, or an atom that "
+        "cites another unit or no unit) is not support"
     ]
     if publisher_heading is not None and heading_start is not None:
         bases.append(
