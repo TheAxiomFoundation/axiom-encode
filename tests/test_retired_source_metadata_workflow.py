@@ -42,6 +42,8 @@ from tests.test_cli import TestGuardGenerated as _GuardFixtures
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/targeted-signed-reencode.yml"
 PRIMARY = "us/statutes/26/1.yaml"
+SOURCE_FILE_EXPR = "${{ steps.source_bundle_input.outputs.path }}"
+SOURCE_SHA256_EXPR = "${{ steps.source_bundle_input.outputs.sha256 }}"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -72,7 +74,11 @@ def test_dispatch_uses_existing_source_input_and_same_protected_authority() -> N
     assert set(trigger) == {"workflow_dispatch"}
     assert workflow["jobs"]["encode"]["environment"] == "production-signing"
     request = _step("Resolve retired source metadata migration request")
-    assert request["env"]["ATOMIC_SOURCE_JSON"] == "${{ inputs.source_bundle_json }}"
+    assert request["env"]["ATOMIC_SOURCE_JSON_FILE"] == SOURCE_FILE_EXPR
+    assert request["env"]["ATOMIC_SOURCE_JSON_SHA256"] == SOURCE_SHA256_EXPR
+    assert "ATOMIC_SOURCE_JSON" not in request["env"]
+    assert 'resolve-request --input-file "$ATOMIC_SOURCE_JSON_FILE"' in request["run"]
+    assert '--input-sha256 "$ATOMIC_SOURCE_JSON_SHA256"' in request["run"]
     assert request["env"]["RULESPEC_REF"] == "${{ inputs.rulespec_ref }}"
     assert set(EXCLUSIVE_INPUTS) | set(EXCLUSIVE_ARRAY_INPUTS) <= set(request["env"])
     migration = _step("Migrate retired source metadata")
@@ -175,9 +181,15 @@ def test_publication_refuses_without_trusted_interpreter(name: str) -> None:
 
 def test_packaging_compares_receipt_with_raw_dispatched_plan() -> None:
     package = _step("Package retired source metadata migration changes")
-    assert package["env"]["ATOMIC_SOURCE_JSON"] == "${{ inputs.source_bundle_json }}"
+    assert package["env"]["ATOMIC_SOURCE_JSON_FILE"] == SOURCE_FILE_EXPR
+    assert package["env"]["ATOMIC_SOURCE_JSON_SHA256"] == SOURCE_SHA256_EXPR
+    assert "ATOMIC_SOURCE_JSON" not in package["env"]
     command = package["run"]
-    assert 'printf \'%s\\n\' "$ATOMIC_SOURCE_JSON" > "$dispatched_plan"' in command
+    assert (
+        "IFS= read -r -d '' dispatched_input < \"$ATOMIC_SOURCE_JSON_FILE\"" in command
+    )
+    assert '= "${ATOMIC_SOURCE_JSON_SHA256:?}"' in command
+    assert 'printf \'%s\\n\' "$dispatched_input" > "$dispatched_plan"' in command
     assert '--request "$dispatched_plan"' in command
     assert (
         'cp "$dispatched_plan" "$artifact/retired-source-metadata-plan.json"' in command
@@ -225,7 +237,9 @@ def test_model_attempt_budget_cannot_block_deterministic_lane() -> None:
         for step in workflow["jobs"]["attempt_budget"]["steps"]
         if step.get("name") == "Enforce failed-attempt budget"
     )
-    assert attempt["env"]["SOURCE_BUNDLE_JSON"] == "${{ inputs.source_bundle_json }}"
+    assert attempt["env"]["ATOMIC_SOURCE_JSON_FILE"] == SOURCE_FILE_EXPR
+    assert attempt["env"]["ATOMIC_SOURCE_JSON_SHA256"] == SOURCE_SHA256_EXPR
+    assert "SOURCE_BUNDLE_JSON" not in attempt["env"]
 
 
 @pytest.fixture

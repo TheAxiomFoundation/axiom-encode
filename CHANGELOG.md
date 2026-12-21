@@ -1,3 +1,17 @@
+## 0.2.2487
+
+- Release plural person-subject scope and named requirement-reference numbers (#2740)
+- Accept structurally witnessed exception pairs (clause comparison) (#2739)
+
+## 0.2.2486
+
+- Add SSI and SSP delivery targets; map Head Start and housing bundles (#2738)
+
+## 0.2.2485
+
+- Keep the waiver audit test expiry in the future (#2736)
+- Accept a compact, sha256-bound source_bundle_json and read it from one file (#2733)
+
 ## 0.2.2484
 
 - Select a waiver for an added path by what its validation tested (shadow only) (#2710)
