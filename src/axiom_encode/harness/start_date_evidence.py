@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -375,18 +376,30 @@ _EFFECTIVE_LABEL = re.compile(
 # or transmittal stamp dates a revision of the text ("Rev. 3 effective",
 # "Transmittal 25-03 Effective"); a limit, an end or a negation states no
 # start ("Procedures Prior to Effective Date", "Repealed effective", "Not
-# effective"); an adjective use is no label ("Cost Effective").
+# effective"); a cancellation, a suspension or a withdrawal ends a rule; a
+# last, final or original date, or a proposed, tentative or target date, is
+# not this text's start; a condition or a modal ("if", "may") states none.
+# The words before the label stay an open text: this list only narrows, and
+# a word it does not name passes (see the module docstring).
 _NOT_A_START_BEFORE_LABEL = re.compile(
     r"\b(?:"
     r"prior|before|after|until|till|through|thru|"
     r"repeal\w*|rescind\w*|rescission\w*|supersed\w*|terminat\w*|"
     r"discontinu\w*|obsolete|sunset\w*|end|ends|ended|ending|expir\w*|"
-    r"ceas\w*|inactive|former\w*|previous\w*|old|not|no|never|"
+    r"ceas\w*|inactive|former\w*|previous\w*|old|not|no|non|never|"
+    r"cancel\w*|revok\w*|revocation\w*|suspen\w*|withdr[ae]w\w*|"
+    r"clos\w*|archiv\w*|outdated|last|final|original\w*|"
+    r"propos\w*|tentative\w*|anticipat\w*|target\w*|planned|pending|"
+    r"if|unless|except|may|might|would|could|should|"
+    r"aren|isn|won|wasn|weren|"
     r"rev|revis\w*|amend\w*|updat\w*|chang\w*|correct\w*|errat\w*|"
-    r"transmittal\w*|tn|mt|rtn|rts|release\w*|letter\w*|cost"
+    r"reissu\w*|renumber\w*|restat\w*|"
+    r"transmittal\w*|tn|mt|rtn|rts|release\w*|letter\w*"
     r")\b",
     re.IGNORECASE,
 )
+# An adjective use right before the label is no label ("Cost Effective").
+_ADJECTIVE_BEFORE_LABEL = re.compile(r"\bcost[\s-]*$", re.IGNORECASE)
 # A year-like token left after the date is blanked: another date, a fiscal
 # year or a range ("SFY 2024-25", "Pre-2025") the any-date detector reads
 # only in some spellings.
@@ -408,6 +421,10 @@ def _tail_date(match: re.Match[str]) -> date | None:
         elif groups["nmy_month"]:
             values = (int(groups["nmy_year"]), int(groups["nmy_month"]), 1)
         elif groups["num_month"]:
+            first, second = int(groups["num_month"]), int(groups["num_day"])
+            if first <= 12 and second <= 12 and first != second:
+                # 01/04/2025 is 4 January or 1 April: no single start.
+                return None
             values = (
                 int(groups["num_year"]),
                 int(groups["num_month"]),
@@ -434,14 +451,23 @@ def heading_effective_date(heading: str | None) -> date | None:
     Effective January 1, 2025``, ``Policy Effective Date: July 1, 2023``.
     Anything else states no start: a limit (``prior to``, ``before``,
     ``ended as of``), a date in the middle of the heading, a heading without
-    the label, a revision, amendment or transmittal stamp, a limit, an end
-    or a negation anywhere before the label, a two-digit year, or a heading
-    that prints any other date or year (:func:`heading_prints_only_date`).
+    the label, an end, a negation, a condition or a revision, amendment or
+    transmittal stamp anywhere before the label, a two-digit year, a numeric
+    day and month that can be read either way (``01/04/2025``), a format
+    character or a non-ASCII letter, or a heading that prints any other date
+    or year (:func:`heading_prints_only_date`).
     """
 
     if not isinstance(heading, str):
         return None
-    text = " ".join(heading.split())
+    # Strict on text that only looks like letters: a format character (a soft
+    # hyphen splits a word past the cue list), or a letter outside ASCII
+    # (a homoglyph), states no start.
+    if any(unicodedata.category(char) == "Cf" for char in heading):
+        return None
+    text = " ".join(unicodedata.normalize("NFKC", heading).split())
+    if any(char.isalpha() and not char.isascii() for char in text):
+        return None
     match = _HEADING_TAIL_DATE.search(text)
     if match is None:
         return None
@@ -451,7 +477,10 @@ def heading_effective_date(heading: str | None) -> date | None:
     label = _EFFECTIVE_LABEL.search(text[: match.start("date")])
     if label is None:
         return None
-    if _NOT_A_START_BEFORE_LABEL.search(text[: label.start()]):
+    before_label = text[: label.start()]
+    if _NOT_A_START_BEFORE_LABEL.search(before_label):
+        return None
+    if _ADJECTIVE_BEFORE_LABEL.search(before_label):
         return None
     if not heading_prints_only_date(text, value):
         return None
