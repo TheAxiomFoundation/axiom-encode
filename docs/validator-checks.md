@@ -328,9 +328,19 @@ versions), in this order (`start_basis`):
   read alone, without a month with a year or a day-first date at its very
   start, which may have lost its day number (`excerpt_prints_date`). An atom
   that cites another unit, the stored parent of a slice, or no unit, is no
-  support. A date derived
-  from a printed one (the day after it, the first day of a printed year or
-  fiscal year) is not printed.
+  support. Month names are read with their capital (capitalized or in
+  capitals; May only as `May`, because "may" is a verb), and a day-first
+  date reads with `of` (`the 15th day of March, 2026` prints the 15th, not
+  the first of March). A date derived from a printed one (the first day of
+  a printed year or fiscal year, the day after a printed date) is not
+  printed, with one exception: the day after the end of a printed period
+  (two day-level dates joined only by `through`, `thru` or `until`,
+  `text_prints_period`) is printed for a start whose rule has its next
+  earlier start at the period's first date. The rule then states the period
+  as its own version, and the start closes it. The day after the end of a
+  period that the rule does not start (another program's period, an
+  example), of a month-level period, or of two dates in separate clauses,
+  has no basis.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field
@@ -345,7 +355,9 @@ versions), in this order (`start_basis`):
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
-  a date: the unit text prints none (`text_prints_any_date`), no heading
+  a date: the unit text prints none (`text_prints_any_date`: every form that
+  a metadata string can print, from one shared pattern set, and also a bare
+  year and a two-digit-year numeric date), no heading
   recorded on the unit's row dates the unit's text, witnessed or not (it
   states no start, `heading_effective_date`, and does not look dated,
   `heading_looks_dated`), the row metadata was read and states none (no
@@ -459,6 +471,18 @@ Known limits of the rule:
 - The snapshot basis has two values, `source_as_of` and the evidence floor.
   When a metadata field restates `source_as_of` exactly, both values stay a
   basis, as for any unit that states nothing.
+- The repair carry trusts the rule's index and label. A repair that writes
+  new content under the same name at the same index keeps the carried start,
+  and so does a new unnamed rule at the index of an unnamed predecessor rule
+  (owner decision: the same rule is the same index and label).
+- The period-end basis trusts the module's version pair. A module that
+  encodes an example period as two versions of a rule gets the day after
+  its end, as its first date already gets `printed`.
+
+Run the tests of this rule with
+`uv run --offline --python 3.13 --extra dev python -m pytest -q tests/test_start_date_basis.py`
+(the worktree `.venv` has no pytest; `--extra dev` installs it from the
+local cache).
 
 ## Start date of a date-silent unit
 
