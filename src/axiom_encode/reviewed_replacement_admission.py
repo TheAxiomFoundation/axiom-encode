@@ -1433,12 +1433,27 @@ LIVE_REREADS: Final = 4
 _LOCAL_BLOB_BOUND: Final = 100 * 1024 * 1024
 
 
+# One local Git command; the network reads it replaces had their own bounds.
+_LOCAL_GIT_SECONDS: Final = 300
+
+
 def _local_git(repo: Path, *arguments: str) -> subprocess.CompletedProcess:
     # The writer's ``git``: in the protected runtime, the trusted Git wrapper,
-    # which admits exactly these command forms.
-    return subprocess.run(
-        ["git", "-C", str(repo), *arguments], capture_output=True, check=False
-    )
+    # which admits exactly these command forms and runs Git without replace
+    # refs, grafts or lazy fetches (GIT_NO_REPLACE_OBJECTS, GIT_GRAFT_FILE,
+    # GIT_NO_LAZY_FETCH), so a commit or tree lists what its id names. Only
+    # blobs are re-hashed by the verifier.
+    try:
+        return subprocess.run(
+            ["git", "-C", str(repo), *arguments],
+            capture_output=True,
+            check=False,
+            timeout=_LOCAL_GIT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AdmissionError(
+            f"the checkout cannot run git {arguments[0]}: {type(exc).__name__}"
+        ) from exc
 
 
 def local_immutable_reader(
@@ -1452,8 +1467,9 @@ def local_immutable_reader(
     the recursive tree of either commit, and a blob listed in either tree.
     Any other path refuses, so a moved PR base or head cannot be read here.
     The file list is the tree delta of the two commits, which is what the
-    verifier requires GitHub's lists to equal. Nothing is read from the
-    network. Each tree and the delta are listed once per reader.
+    verifier requires GitHub's lists to equal. Under the trusted Git wrapper
+    nothing is read from the network and no replace ref or graft applies.
+    Each tree and the delta are listed once per reader.
     """
     _require_enabled()
     if not re.fullmatch(r"TheAxiomFoundation/rulespec-[a-z]{2}", str(repository)):

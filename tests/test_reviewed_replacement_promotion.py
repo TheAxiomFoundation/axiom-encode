@@ -2344,3 +2344,106 @@ def test_the_read_budget_after_the_preflight_is_the_measured_sum():
         + 1
     )
     assert run_binding.reads_after_preflight() == 36
+
+
+def _plain_reader(repo: Path, monkeypatch, base: str, head: str):
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    return admission.local_immutable_reader(
+        repo, repository="TheAxiomFoundation/rulespec-us", pr=42, base=base, head=head
+    )
+
+
+def test_the_checkout_reader_keeps_modes_kinds_and_sizes(tmp_path, monkeypatch):
+    # An executable file, a symlink and a gitlink in the base; the head makes
+    # a mode-only change, moves the gitlink and adds a file. Expected values
+    # are written out here, not taken from another Git listing.
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "test@example.com")
+    git(repo, "config", "user.name", "Test User")
+    (repo / "a.yaml").write_bytes(b"rules: []\n")
+    (repo / "bin").mkdir()
+    (repo / "bin" / "run.sh").write_bytes(b"#!/bin/sh\n")
+    (repo / "bin" / "run.sh").chmod(0o755)
+    os.symlink("a.yaml", repo / "link")
+    git(repo, "add", "-A")
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor/sub")
+    git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "a.yaml").chmod(0o755)
+    (repo / "c.yaml").write_bytes(b"rules: [] # c\n")
+    git(repo, "add", "a.yaml", "c.yaml")
+    git(repo, "update-index", "--cacheinfo", f"160000,{'2' * 40},vendor/sub")
+    git(repo, "commit", "-q", "-m", "head")
+    head = git(repo, "rev-parse", "HEAD")
+
+    def oid(commit: str, path: str) -> str:
+        return git(repo, "rev-parse", f"{commit}:{path}")
+
+    local = _plain_reader(repo, monkeypatch, base, head)
+    listed = local(ROOT + f"/git/trees/{base}?recursive=1")
+    assert listed["sha"] == base and listed["truncated"] is False
+    assert sorted(listed["tree"], key=lambda entry: entry["path"]) == [
+        {
+            "path": "a.yaml",
+            "mode": "100644",
+            "type": "blob",
+            "sha": oid(base, "a.yaml"),
+            "size": 10,
+        },
+        {"path": "bin", "mode": "040000", "type": "tree", "sha": oid(base, "bin")},
+        {
+            "path": "bin/run.sh",
+            "mode": "100755",
+            "type": "blob",
+            "sha": oid(base, "bin/run.sh"),
+            "size": 10,
+        },
+        {
+            "path": "link",
+            "mode": "120000",
+            "type": "blob",
+            "sha": oid(base, "link"),
+            "size": 6,
+        },
+        {
+            "path": "vendor",
+            "mode": "040000",
+            "type": "tree",
+            "sha": oid(base, "vendor"),
+        },
+        {"path": "vendor/sub", "mode": "160000", "type": "commit", "sha": "1" * 40},
+    ]
+    changed = [
+        {"filename": "a.yaml", "status": "modified"},
+        {"filename": "c.yaml", "status": "added"},
+        {"filename": "vendor/sub", "status": "modified"},
+    ]
+    assert local(ROOT + f"/compare/{base}...{head}") == {
+        "status": "ahead",
+        "merge_base_commit": {"sha": base},
+        "files": changed,
+    }
+    assert local(PR_PATH + "/files?per_page=100&page=1") == changed
+    assert local(PR_PATH + "/files?per_page=100&page=2") == []
+    link = local(ROOT + f"/git/blobs/{oid(base, 'link')}")
+    assert base64.b64decode(link["content"]) == b"a.yaml" and link["size"] == 6
+    # A gitlink names a commit, not a blob of this admission.
+    with pytest.raises(AdmissionError, match="not in a tree of this admission"):
+        local(ROOT + f"/git/blobs/{'1' * 40}")
+
+
+def test_a_git_command_that_does_not_finish_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "two-owners")
+    local = _reader(run, monkeypatch)
+    seen = []
+
+    def stuck(command, **options):
+        seen.append(options.get("timeout"))
+        raise subprocess.TimeoutExpired(command, options.get("timeout"))
+
+    monkeypatch.setattr(admission.subprocess, "run", stuck)
+    with pytest.raises(AdmissionError, match="cannot run git ls-tree: TimeoutExpired"):
+        local(ROOT + f"/git/trees/{run.base}?recursive=1")
+    assert seen == [admission._LOCAL_GIT_SECONDS]
