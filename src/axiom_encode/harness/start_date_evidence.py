@@ -178,10 +178,12 @@ _ANY_ISO_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 # Free-text row metadata fields about the text's effective or revision date.
 # A note that prints any date bars the snapshot; a note never supports a start
 # (one note can print several dates, and which one is the start is not shown).
-STATED_DATE_NOTE_FIELDS = (
+EFFECTIVE_DATE_NOTE_FIELDS = (
     "effective_date_note",
     "effective_basis",
     "source_document_effective_date_note",
+)
+STATED_DATE_NOTE_FIELDS = EFFECTIVE_DATE_NOTE_FIELDS + (
     "source_note",
     "official_manual_revision",
     "official_revision",
@@ -241,15 +243,16 @@ def _states_another_date(value: object, source_as_of: date | None) -> bool:
 
 
 def is_us_code_source_url(source_url: object) -> bool:
-    """Whether ``source_url`` is a URL whose host is exactly the US Code host."""
+    """Whether ``source_url`` is an http(s) URL on exactly the US Code host."""
 
     if not isinstance(source_url, str):
         return False
     try:
-        host = urlsplit(source_url).hostname
+        parts = urlsplit(source_url)
+        host = parts.hostname
     except ValueError:
         return False
-    return host == US_CODE_SOURCE_HOST
+    return parts.scheme.lower() in {"http", "https"} and host == US_CODE_SOURCE_HOST
 
 
 def metadata_start_dates(
@@ -354,12 +357,20 @@ class StartDateEvidence:
 
         Every readable stated field, except that a revision or
         current-through date (:data:`CURRENCY_DATE_FIELDS`) is no basis while
-        an effective-date field (:data:`EFFECTIVE_DATE_FIELDS`) states a date:
-        the effective date then dates the text.
+        an effective-date field (:data:`EFFECTIVE_DATE_FIELDS`) states a
+        date, readable or not, or an effective-date note
+        (:data:`EFFECTIVE_DATE_NOTE_FIELDS`) prints one: the effective date
+        then dates the text.
         """
 
-        stated = (self.stated_metadata or MetadataStartDates()).dates
-        effective = any(name in EFFECTIVE_DATE_FIELDS for name, _value in stated)
+        read = self.stated_metadata or MetadataStartDates()
+        stated = read.dates
+        effective = any(
+            name in EFFECTIVE_DATE_FIELDS for name, _value in stated
+        ) or any(
+            name in EFFECTIVE_DATE_FIELDS or name in EFFECTIVE_DATE_NOTE_FIELDS
+            for name in read.unreadable_fields
+        )
         return tuple(
             (name, value)
             for name, value in stated
@@ -453,14 +464,14 @@ class StartDateEvidence:
         """The stated metadata date to prefer over the floor, or ``None``.
 
         The effective-date fields come first: their one date when they agree.
-        The revision and current-through fields count only when no
-        effective-date field states a date. When the fields of that group
+        The revision and current-through fields count only when they are a
+        basis (:attr:`metadata_basis_fields`). When the fields of that group
         disagree, no single date is named (every stated date is still a
         ``metadata`` basis). Without a stated field, the ``expression_date``
         when it differs from ``source_as_of``.
         """
 
-        stated = (self.stated_metadata or MetadataStartDates()).dates
+        stated = self.metadata_basis_fields
         for group in (EFFECTIVE_DATE_FIELDS, CURRENCY_DATE_FIELDS):
             values = {value for name, value in stated if name in group}
             if len(values) == 1:
@@ -640,9 +651,11 @@ _ANY_DATE = re.compile(
 )
 _MAY_DATE = re.compile("|".join(_month_forms("May")))
 # The date forms of ``_ANY_DATE`` without the bare year, and a numeric date
-# only with a four-digit year: in row metadata a bare number such as a section
-# (``2014``) or an identifier (``/us/usc/t7/s2014``) is no date, and neither
-# is a memo or outline number (``PM 06-24-07``, ``WAG 03-16-02``). A short
+# only with a four-digit year or as a slash date with a valid month and day
+# (``3/1/26``): in row metadata a bare number such as a section (``2014``) or
+# an identifier (``/us/usc/t7/s2014``) is no date, and neither is a memo or
+# outline number (``PM 06-24-07``, ``WAG 03-16-02``). A month with a year
+# also counts with a dash or slash (``03-2026``, ``March-2026``). A short
 # date after a temporal label (``Rev. 10-24``) is read by
 # :func:`metadata_text_prints_date`.
 _METADATA_DATE = re.compile(
@@ -650,7 +663,13 @@ _METADATA_DATE = re.compile(
         (
             r"(?<![\d/-])\d{4}-\d{1,2}-\d{1,2}(?![\d/-])",
             r"(?<![\d/-])\d{1,2}[/-]\d{1,2}[/-]\d{4}(?![\d/-])",
+            # 3/1/26: a slash date with a two-digit year, with a valid month
+            # and day (a memo number such as 06-24-07 has dashes).
+            r"(?<![\d/-])(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])/\d{2}(?![\d/-])",
             r"(?<![\d/-])\d{1,2}/\d{4}(?![\d/-])",
+            # 03-2026, March-2026, Mar/2026, May-2026.
+            r"(?<![\w/-])(?:0?[1-9]|1[0-2])-(?:19|20)\d{2}(?![\w/-])",
+            rf"\b(?:{_MONTH_WORD}|may)[-/](?:19|20)\d{{2}}(?![\d/-])",
             *_month_forms(_MONTH_WORD),
             r"\bFY\s?\d{2}(?:\d{2})?\b",
         )

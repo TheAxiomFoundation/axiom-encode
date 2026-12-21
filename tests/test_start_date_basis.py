@@ -1163,6 +1163,37 @@ def test_preferred_metadata_start_order(metadata, preferred):
         assert (_basis(value, ev) == "metadata") is not overridden
 
 
+@pytest.mark.parametrize(
+    "effective",
+    [
+        {"effective_date": "October 1, 2024"},
+        {"rule_effective_date": "2024-10-01T00:00:00"},
+        {"effective_date_note": "Effective October 1, 2024."},
+        {"effective_basis": "Amended 10/01/2024."},
+    ],
+    ids=["effective-text", "effective-timestamp", "effective-note", "effective-basis"],
+)
+def test_an_unreadable_effective_date_takes_the_basis_from_a_revision_date(
+    effective,
+):
+    metadata = {**effective, "manual_revision_date": "2025-03-01"}
+    ev = evidence(stated_metadata=metadata_start_dates(metadata))
+    assert ev.stated_metadata.dates == (("manual_revision_date", date(2025, 3, 1)),)
+    assert ev.metadata_basis_fields == ()
+    assert ev.preferred_metadata_start is None
+    assert _basis(date(2025, 3, 1), ev) is None
+    assert ev.overridden_currency_dates == frozenset({date(2025, 3, 1)})
+    # A note that is not about the effective date leaves the revision date
+    # a basis.
+    other = evidence(
+        stated_metadata=metadata_start_dates(
+            {"source_note": "Amended 10/01/2024.", "manual_revision_date": "2025-03-01"}
+        )
+    )
+    assert _basis(date(2025, 3, 1), other) == "metadata"
+    assert other.preferred_metadata_start == date(2025, 3, 1)
+
+
 def test_a_current_through_date_is_no_basis_beside_an_effective_date():
     metadata = {"effective_date": "2020-07-04", "compiled_through_date": "2026-06-30"}
     ev = evidence(stated_metadata=metadata_start_dates(metadata))
@@ -1222,6 +1253,14 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
         {"verified": "verified 2026-07-17"},
         # An ISO date joined to other words by dashes or slashes.
         {"pdf_url": "https://example.invalid/notice-2025-10-01.pdf"},
+        # A slash date with a two-digit year, and a month with a year joined
+        # by a dash or a slash.
+        {"approved": "3/1/26"},
+        {"approved": "12/31/99"},
+        {"form": "SNAP-1 (03-2026)"},
+        {"form": "SNAP-1 (March-2026)"},
+        {"form": "SNAP-1 Mar/2026"},
+        {"form": "SNAP-1 May-2026"},
     ],
     ids=[
         "source-credit",
@@ -1233,6 +1272,12 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
         "fy",
         "echo-in-text",
         "joined-iso",
+        "m-d-yy",
+        "m-d-yy-end-of-year",
+        "month-dash-year",
+        "month-name-dash-year",
+        "month-name-slash-year",
+        "may-dash-year",
     ],
 )
 def test_a_metadata_string_that_prints_a_date_bars_the_snapshot(metadata):
@@ -1256,6 +1301,10 @@ def test_a_metadata_string_that_prints_a_date_bars_the_snapshot(metadata):
         # Memo and outline numbers in a page title.
         {"title": "PM 06-24-07 Premiums and Co-Pays"},
         {"title": "WAG 03-16-02: Meeting the SNAP Work Requirement"},
+        # A slash run that is no valid month and day, or a dash run that is
+        # no month with a year.
+        {"ratio": "13/1/26", "part": "3/32/26"},
+        {"code": "13-2026", "part": "10-1999x", "id": "A10-2024"},
         # Exactly the ISO snapshot date restates the snapshot.
         {"verified": " 2026-07-17 "},
     ],
@@ -1266,6 +1315,8 @@ def test_a_metadata_string_that_prints_a_date_bars_the_snapshot(metadata):
         "act-name",
         "memo-number",
         "outline-number",
+        "no-valid-short-date",
+        "no-month-year",
         "exact-echo",
     ],
 )
@@ -1393,6 +1444,16 @@ def test_a_look_alike_host_keeps_created_date_a_stated_date(tmp_path, source_url
     assert found(
         module("2026-08-01", cite=USC_UNIT), ev, citation=USC_UNIT, text=body
     ) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize(
+    "source_url",
+    ["ftp://uscode.house.gov/usc07.xml", "//uscode.house.gov/usc07.xml"],
+)
+def test_the_us_code_host_needs_an_http_scheme(source_url):
+    assert not sde.is_us_code_source_url(source_url)
+    read = metadata_start_dates(CREATED, source_as_of=SNAPSHOT, source_url=source_url)
+    assert read.unreadable_fields == ("created_date",)
 
 
 @pytest.mark.parametrize(
