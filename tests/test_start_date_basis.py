@@ -968,6 +968,15 @@ def test_a_parent_atom_counts_for_a_text_inside_the_slice():
         sde.start_date_proof_texts(blank, citation_paths=paths, unit_text=slice_text)
         == ()
     )
+    # An atom that cites a third unit is no support, even when its text is
+    # also inside the slice.
+    other = module(
+        "2008-10-01", excerpt="pays the expense.", cite="us/statute/7/2012/a"
+    )["rules"][0]
+    assert (
+        sde.start_date_proof_texts(other, citation_paths=paths, unit_text=slice_text)
+        == ()
+    )
     # The requested unit's own atom is not limited to the unit text.
     own = module("2008-10-01", excerpt="October 1, 2008", cite=SLICE)["rules"][0]
     assert sde.start_date_proof_texts(
