@@ -120,6 +120,13 @@ _PAGE_TOTAL_AFTER = re.compile(
     r"[ \t]+of[ \t]+(?P<total>[0-9]+)(?![0-9])", re.IGNORECASE
 )
 _DESIGNATOR_BEFORE = re.compile(r"(?:^|[ \t])(?P<prefix>[0-9]+)-$")
+#: A numeric date (``5-1-2026``, ``10/24``): no run of it is a page counter
+#: or a document number.
+_NUMERIC_DATE = re.compile(
+    r"(?<![0-9])[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{2,4}(?![0-9])"
+    r"|(?<![0-9])[0-9]{1,2}/[0-9]{2,4}(?![0-9])"
+)
+_PATH_WORD_NUMBER = re.compile(r"(?P<word>[A-Za-z]+)[-_]?(?P<number>[0-9]+)")
 
 
 @dataclass(frozen=True)
@@ -210,12 +217,17 @@ def corpus_document_pages(release: object) -> DocumentPagesProvider:
                 _BUCKET_MEMO.move_to_end(key)
         if documents is None:
             found: dict[str, dict[int, str]] = {}
-            for record in iter_active_local_corpus_rows(
-                release, jurisdiction=parts[0], document_class=parts[1]
-            ):
-                row = page_document(record.row.citation_path)
-                if row is not None:
-                    found.setdefault(row[0], {})[row[1]] = record.body
+            try:
+                for record in iter_active_local_corpus_rows(
+                    release, jurisdiction=parts[0], document_class=parts[1]
+                ):
+                    row = page_document(record.row.citation_path)
+                    if row is not None:
+                        found.setdefault(row[0], {})[row[1]] = record.body
+            except Exception:  # noqa: BLE001 - an unreadable bucket proves nothing
+                # Kept, so every gate of the process reads the same (empty)
+                # pages instead of one call failing and another passing.
+                found = {}
             documents = found
             with _BUCKET_MEMO_LOCK:
                 _BUCKET_MEMO[key] = documents
@@ -278,8 +290,29 @@ def _shapes(text: str) -> list[tuple[str, int, int, int]]:
     return shapes
 
 
+def _path_designators(document: str) -> frozenset[tuple[str, int]]:
+    """(word, number) designators of a document path.
+
+    ``item-900`` gives (item, 900); ``bem/554`` gives (bem, 554).
+    """
+
+    found: set[tuple[str, int]] = set()
+    segments = document.split("/")
+    for index, segment in enumerate(segments):
+        joined = _PATH_WORD_NUMBER.fullmatch(segment)
+        if joined is not None:
+            found.add((joined.group("word").lower(), int(joined.group("number"))))
+        elif segment.isdigit() and index and segments[index - 1].isalpha():
+            found.add((segments[index - 1].lower(), int(segment)))
+    return frozenset(found)
+
+
 def _released_runs(
-    text: str, start: int, end: int, path_numbers: frozenset[int]
+    text: str,
+    start: int,
+    end: int,
+    path_numbers: frozenset[int],
+    designators: frozenset[tuple[str, int]],
 ) -> tuple[tuple[int, int], ...] | None:
     """The runs a page counter at ``text[start:end]`` releases, or None.
 
@@ -287,25 +320,39 @@ def _released_runs(
     total after it, or a designator prefix that is a number of the document's
     path (``500-`` on the pages of ``.../chapter-500``). A number that only
     advances with the page (a table for household size N on page N) is no
-    page counter.
+    page counter, and no run of a numeric date is one.
+
+    Released: the counter, the page total, the designator prefix, and a
+    number of the document's path where its path word stands before it
+    (``ITEM 900`` on the pages of ``.../item-900``).
     """
 
+    dates = [match.span() for match in _NUMERIC_DATE.finditer(text)]
+
+    def dated(span: tuple[int, int]) -> bool:
+        return any(a <= span[0] and span[1] <= b for a, b in dates)
+
+    if dated((start, end)):
+        return None
     before, after = text[:start], text[end:]
     total = _PAGE_TOTAL_AFTER.match(after)
     prefix = _DESIGNATOR_BEFORE.search(before)
-    if not (
-        _PAGE_WORD_BEFORE.search(before)
-        or total
-        or (prefix and int(prefix.group("prefix")) in path_numbers)
-    ):
+    if prefix is not None and int(prefix.group("prefix")) not in path_numbers:
+        prefix = None
+    if not (_PAGE_WORD_BEFORE.search(before) or total or prefix):
         return None
     runs = {(start, end)}
     if total:
         runs.add((end + total.start("total"), end + total.end("total")))
+    if prefix:
+        runs.add(prefix.span("prefix"))
     for run in _DIGIT_RUN.finditer(text):
-        if int(run.group()) in path_numbers:
-            runs.add(run.span())
-    return tuple(sorted(runs))
+        for word, number in designators:
+            if int(run.group()) == number and re.search(
+                rf"\b{re.escape(word)}[ \t-]*$", text[: run.start()], re.IGNORECASE
+            ):
+                runs.add(run.span())
+    return tuple(sorted(run for run in runs if not dated(run)))
 
 
 def token_occurrences(text: str, item: str) -> int:
@@ -321,7 +368,7 @@ def token_occurrences(text: str, item: str) -> int:
     )
 
 
-@functools.lru_cache(maxsize=4096)
+@functools.lru_cache(maxsize=16384)
 def _page_shapes(
     text: str,
 ) -> Mapping[tuple[str, str], tuple[tuple[int, str], ...]]:
@@ -348,6 +395,7 @@ def _proven_items(
         return ()
     own = _page_shapes(text)
     path_numbers = frozenset(int(run) for run in _DIGIT_RUN.findall(document))
+    designators = _path_designators(document)
     proven: dict[tuple[str, tuple[int, int]], RunningHeaderItem] = {}
     for item in _edge_items(text):
         for shape, value, run_start, run_end in _shapes(item.text):
@@ -365,7 +413,9 @@ def _proven_items(
                 continue
             if token_occurrences(text, item.text) != 1:
                 continue
-            runs = _released_runs(item.text, run_start, run_end, path_numbers)
+            runs = _released_runs(
+                item.text, run_start, run_end, path_numbers, designators
+            )
             if runs is None:
                 continue
             proven[(item.edge, item.span)] = RunningHeaderItem(

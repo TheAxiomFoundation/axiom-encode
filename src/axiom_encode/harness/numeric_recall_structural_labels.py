@@ -959,9 +959,12 @@ def running_header_discharges(
     discharges only its page counter, the page total and the numbers of the
     document's own path; `matched` is the whole item. A top line that the
     grammar proves and a different top item that the witness proves
-    contradict each other: neither is proven.
+    contradict each other: neither is proven. Units outside the US have none,
+    as for every structural label rule.
     """
 
+    if not _is_us(corpus_citation_path):
+        return ()
     recorded = _recorded_header_discharge(
         text, corpus_citation_path=corpus_citation_path
     )

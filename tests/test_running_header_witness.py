@@ -723,3 +723,76 @@ def test_provider_keeps_releases_apart(tmp_path):
         found.append(witness.corpus_document_pages(_release(root))(_page(document, 1)))
     assert found[0] == {page: f"first {page}" for page in range(1, 4)}
     assert found[1] == {page: f"second {page}" for page in range(1, 4)}
+
+
+def test_path_number_is_released_only_after_its_path_word():
+    document = "us-zz/manual/agency/manual-2026/volume-1"
+    line = "Volume 1 Rev. 1-1-2026 Page {n} of 20"
+    pages = {page: f"{line.format(n=page)}\n\nBody {page}." for page in range(1, 21)}
+    source = f"{line.format(n=7)}\n\n{BODY}"
+    citation = _page(document, 7)
+    assert _released(source, citation, pages) == ["1", "7", "20"]
+    view = _readings(source, citation, pages)[1]
+    assert 2026.0 in view
+
+    document = "us-zz/manual/agency/section-130"
+    line = "Section 130 Gross limit 130 Page {n}"
+    pages = {page: f"{line.format(n=page)}\n\nBody {page}." for page in range(1, 10)}
+    source = f"{line.format(n=7)}\n\n{BODY}"
+    assert _released(source, _page(document, 7), pages) == ["130", "7"]
+
+
+def test_counter_inside_a_numeric_date_proves_nothing():
+    pages = {
+        page: f"ITEM 900 bulletin Page {page}-1-2026\n\nBody {page}."
+        for page in range(1, 10)
+    }
+    source = f"ITEM 900 bulletin Page 4-1-2026\n\n{BODY}"
+    assert _readings(source, _page(DOC, 4), pages)[0] == []
+
+
+def test_path_number_inside_a_numeric_date_keeps_its_demand():
+    document = "us-zz/manual/agency/volume-1"
+    line = "Volume 1/24 Page {n}"
+    pages = {page: f"{line.format(n=page)}\n\nBody {page}." for page in range(1, 10)}
+    source = f"{line.format(n=7)}\n\n{BODY}"
+    assert _released(source, _page(document, 7), pages) == ["7"]
+
+
+def test_units_outside_the_us_have_no_running_header_proof():
+    source = f"{_title(4)}\n\n{BODY}"
+    with witness.document_pages_scope(_provider(TITLE_PAGES)):
+        assert (
+            labels.running_header_discharges(
+                source, corpus_citation_path="uk/manual/agency/item-900/page-4"
+            )
+            == ()
+        )
+        with sc._proven_running_header_scope(
+            "uk/manual/agency/item-900/page-4", source
+        ):
+            assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
+
+
+def test_unreadable_bucket_is_read_once_and_proves_nothing(monkeypatch):
+    from axiom_encode import corpus_resolver
+
+    calls = []
+
+    def unreadable(*_args, **_kwargs):
+        calls.append(1)
+        raise corpus_resolver.CorpusResolutionError("unreadable bucket")
+
+    monkeypatch.setattr(corpus_resolver, "iter_active_local_corpus_rows", unreadable)
+    release = object.__new__(corpus_resolver.LocalCorpusRelease)
+    for name, value in (
+        ("name", "unreadable-test"),
+        ("content_sha256", "0" * 64),
+        ("root", "unreadable-root"),
+    ):
+        object.__setattr__(release, name, value)
+    provider = witness.corpus_document_pages(release)
+    citation = "us/manual/agency/item-900/page-4"
+    assert provider(citation) is None
+    assert provider(citation) is None
+    assert calls == [1]
