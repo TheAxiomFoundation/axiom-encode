@@ -1084,7 +1084,8 @@ BAD_REPLACEMENT_PLANS = [
 
 
 @pytest.mark.parametrize(
-    "make", [make for _label, make in BAD_REPLACEMENT_PLANS],
+    "make",
+    [make for _label, make in BAD_REPLACEMENT_PLANS],
     ids=[label for label, _make in BAD_REPLACEMENT_PLANS],
 )
 def test_a_binding_of_anything_else_is_not_published(enrolled: None, make) -> None:

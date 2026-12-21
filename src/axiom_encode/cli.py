@@ -12993,11 +12993,11 @@ def _reviewed_replacement_bound_review(
 
     from . import candidate_review_status as _review_status
     from . import reviewed_replacement_review as _replacement_review
-    from .reviewed_replacement_run import review_status_problems
     from .candidate_review_record import (
         ReviewRecordError,
         require_passed_unit_records,
     )
+    from .reviewed_replacement_run import review_status_problems
 
     def refuse(reason: str) -> RuntimeError:
         return RuntimeError(

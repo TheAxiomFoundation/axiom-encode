@@ -32,8 +32,7 @@ from dataclasses import dataclass
 from typing import Callable, Final, Sequence
 
 from axiom_encode import auto_promotion_gate as gate
-from axiom_encode import candidate_review_record
-from axiom_encode import reviewed_replacement_review
+from axiom_encode import candidate_review_record, reviewed_replacement_review
 
 STATUSES_PER_PAGE: Final = 100
 # The reader stops here and reports the list as not completely read. Every

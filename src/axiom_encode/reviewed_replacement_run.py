@@ -103,9 +103,7 @@ _ACTOR = re.compile(r"[A-Za-z0-9-]{1,39}")
 MAX_SELECTOR_FILE_BYTES: Final = 600 * 1024
 # The run admission member that holds the trusted review status of the head.
 REVIEW_STATUS_FIELD: Final = "review_status"
-REVIEW_STATUS_FIELDS: Final = frozenset(
-    {"creator_id", "creator_login", "description"}
-)
+REVIEW_STATUS_FIELDS: Final = frozenset({"creator_id", "creator_login", "description"})
 # Reads of one trusted review status check: the first page of the status
 # list of the head (a list longer than one page takes up to
 # ``candidate_review_status.MAX_STATUS_PAGES``).
@@ -413,8 +411,7 @@ def _trusted_review_status(
         )
     if len(trusted) != 1:
         raise AdmissionError(
-            "more than one review status by an enrolled publisher on the "
-            "candidate head"
+            "more than one review status by an enrolled publisher on the candidate head"
         )
     (status,) = trusted
     if status.state != "success":
