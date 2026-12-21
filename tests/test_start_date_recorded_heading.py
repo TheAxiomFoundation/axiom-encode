@@ -545,3 +545,16 @@ def test_encoder_shows_only_a_witnessed_heading(tmp_path):
     assert "heading" not in metadata
     metadata, heading = resolved("us-zz/manual/doc/block-8")
     assert "heading" not in metadata and heading is None
+
+
+def test_start_rule_names_only_a_heading_that_prints_a_date(tmp_path):
+    dateless = {1: "Standard deductions by household size", 2: HEADINGS[2]}
+    release = _write_test_corpus_release(tmp_path, _release_rows(dateless))
+    unit = resolve_corpus_source_unit(block(1), release)
+    # The encoder still shows the witnessed heading ...
+    assert unit.provision_metadata["heading"] == unit.publisher_heading == dateless[1]
+    workspace, prompt = _workspace_and_prompt(tmp_path, unit)
+    assert workspace.publisher_heading == dateless[1]
+    # ... but the start rule names no heading that prints no date.
+    assert "recorded publisher heading" not in prompt
+    assert "Prefer a printed date. Without one, use the evidence floor" in prompt

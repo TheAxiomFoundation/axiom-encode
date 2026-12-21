@@ -250,6 +250,7 @@ from .start_date_evidence import (
     is_manual_citation,
     publisher_heading_in_records,
     start_date_evidence_from_metadata,
+    text_prints_any_date,
 )
 from .validator_pipeline import (
     ExistingTargetOracleContract,
@@ -15436,7 +15437,13 @@ Preferred principal output:
                 expression_date=start_date_evidence.expression_date,
                 evidence_floor=start_date_evidence.evidence_floor,
                 preferred_start=start_date_evidence.preferred_start,
-                publisher_heading=workspace.publisher_heading,
+                # Only a heading that prints a date can support a start.
+                publisher_heading=(
+                    workspace.publisher_heading
+                    if workspace.publisher_heading is not None
+                    and text_prints_any_date(workspace.publisher_heading)
+                    else None
+                ),
             )
         )
     elif (

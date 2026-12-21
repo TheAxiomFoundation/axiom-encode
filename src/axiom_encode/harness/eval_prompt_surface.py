@@ -212,8 +212,8 @@ def render_date_silent_start_guidance(
         supported.append(
             "the one date printed, with a four-digit year, in the unit's "
             "recorded publisher heading "
-            f"{json.dumps(publisher_heading, ensure_ascii=False)} (the "
-            "`heading` in `./provision-metadata.txt`), when the heading states "
+            f"{json.dumps(publisher_heading, ensure_ascii=False)} (shown in "
+            "`./provision-metadata.txt`), when the heading states "
             "when the rule starts. A heading that prints more than one date, "
             "or a date that is a limit (before, after, until), supports no start"
         )
