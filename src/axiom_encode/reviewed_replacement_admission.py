@@ -900,7 +900,7 @@ def ambiguous_owner_refusal(path: str, rivals: Sequence[str]) -> str:
             f"another file has the same relative path ({', '.join(rivals)})"
             if rivals
             else "its citation is not exactly the citation of the replaced "
-            "module (or no citation is known)"
+            "module, or no citation or no base tree is known"
         )
         + "; a replacement can neither supersede it nor leave it"
     )

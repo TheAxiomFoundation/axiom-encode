@@ -196,7 +196,7 @@ JSON `fetch` as `verify_reviewed_pr`):
   - `partial` (covers the pair and other paths): refused, naming the other
     paths. Shrinking such a manifest needs its remainder signed, a later
     slice;
-  - `unrelated` (covers no path of the pair in either reading, for example
+  - `unrelated` (covers no path of the pair in the reading above, for example
     another jurisdiction's module named by its full path at the
     historical-root position): never touched; listed in
     `ignored_at_position` with its digest so the receipt and the guard can

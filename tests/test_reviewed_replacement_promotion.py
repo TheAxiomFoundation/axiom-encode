@@ -2060,8 +2060,9 @@ def test_a_missing_or_foreign_run_admission_refuses(
 
 def test_inventory_and_admission_name_the_same_pre_monorepo_owner(tmp_path):
     """Gap D1: the inventory tool called the historical-root manifest the
-    predecessor while the admission left it as ``unrelated``. Both now name
-    it, and the admission supersedes it."""
+    predecessor while the admission left it as ``unrelated``. With this one
+    owner both now name it, and the admission supersedes it. (The inventory
+    still needs exactly one manifest at an owner position.)"""
     from axiom_encode import reviewed_replacement
 
     run = Writer(tmp_path, "pre-monorepo-v1")
