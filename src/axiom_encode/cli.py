@@ -4014,6 +4014,17 @@ def main():
             "discovery); give the one that validation-waivers audit gets"
         ),
     )
+    retired_metadata_parser.add_argument(
+        "--waiver-measurement-workers",
+        type=_retired_source_metadata_measurement_workers,
+        default=1,
+        help=(
+            "Worker processes that measure the migrated files and their waived "
+            f"importers (1-{_RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX}; "
+            "default 1, one process). With two or more, each module is "
+            "measured standalone in a worker; the fingerprints are the same"
+        ),
+    )
     _add_rulespec_dependency_root_argument(retired_metadata_parser)
 
     # test command
@@ -5875,6 +5886,26 @@ def _fingerprint_validation_waiver_modules_impl(
 
 
 _WAIVER_AUDIT_WORKERS_ENV = "AXIOM_ENCODE_WAIVER_AUDIT_WORKERS"
+_RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX = 4
+
+
+def _retired_source_metadata_measurement_workers(raw: str) -> int:
+    """Parse ``--waiver-measurement-workers``: an integer from 1 to 4."""
+    try:
+        value = int(raw, 10)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"must be an integer from 1 to "
+            f"{_RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX}: {raw!r}"
+        ) from exc
+    if not 1 <= value <= _RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX:
+        raise argparse.ArgumentTypeError(
+            f"must be an integer from 1 to "
+            f"{_RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX}: {raw!r}"
+        )
+    return value
+
+
 _WAIVER_AUDIT_WORKERS_MAX = 32
 
 
@@ -5904,6 +5935,7 @@ def _fingerprint_waiver_chunk(
     rulespec_dependency_roots: tuple[str, ...],
     release_identity: tuple[str, str, str, object],
     axiom_compose_path: str | None = None,
+    report_crashed_validators: bool = False,
 ) -> list[dict[str, Any]]:
     """Worker entrypoint: fingerprint one chunk against a pre-attested release.
 
@@ -5930,6 +5962,7 @@ def _fingerprint_waiver_chunk(
         ),
         corpus_release=corpus_release,
         log_timings=True,
+        report_crashed_validators=report_crashed_validators,
     )
 
 
@@ -6001,6 +6034,8 @@ def _fingerprint_validation_waiver_modules_parallel(
     axiom_compose_path: Path | None = None,
     rulespec_dependency_roots: Sequence[Path] = (),
     costs: _waiver_partition.WaiverAuditCosts | None = None,
+    report_crashed_validators: bool = False,
+    workers: int | None = None,
 ) -> list[dict[str, Any]]:
     """Fingerprint waiver modules across worker processes.
 
@@ -6027,9 +6062,21 @@ def _fingerprint_validation_waiver_modules_parallel(
     say) can surface a different error, which still rejects the audit.
     Results are re-sorted so output order matches the serial code path
     exactly.
+
+    ``workers`` fixes the fan-out (capped by the module count) instead of
+    ``AXIOM_ENCODE_WAIVER_AUDIT_WORKERS``. ``report_crashed_validators`` adds
+    each row's ``crashed_validators`` on every path, as the serial executor
+    does; it is no part of the outcome or its fingerprint.
     """
     ordered = sorted(str(module) for module in modules)
-    workers = _waiver_audit_worker_count(len(ordered))
+    if workers is None:
+        workers = _waiver_audit_worker_count(len(ordered))
+    else:
+        if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+            raise ValueError(
+                f"waiver audit workers must be a positive integer: {workers!r}"
+            )
+        workers = max(1, min(workers, len(ordered)))
     # A per-waiver existence trace needs each module in its own worker
     # process, so it never takes the serial path.
     if workers <= 1 and not _waiver_read_trace.probing():
@@ -6050,6 +6097,7 @@ def _fingerprint_validation_waiver_modules_parallel(
                 rulespec_dependency_roots=rulespec_dependency_roots,
                 log_timings=True,
                 progress=progress,
+                report_crashed_validators=report_crashed_validators,
             )
 
     corpus_release = load_rulespec_local_corpus_release(
@@ -6108,6 +6156,7 @@ def _fingerprint_validation_waiver_modules_parallel(
                     dependency_roots,
                     release_identity,
                     str(axiom_compose_path) if axiom_compose_path else None,
+                    report_crashed_validators,
                 )
             except Exception as error:
                 # A broken pool refuses new work. Record the refusal for this
@@ -28697,6 +28746,7 @@ def _retired_source_metadata_waiver_measurement_issues(
     axiom_rules_path: Path,
     axiom_compose_path: Path | None = None,
     rulespec_dependency_roots: Sequence[Path] = (),
+    workers: int = 1,
 ) -> list[str]:
     """Measure the migrated files and their waived importers against the ledger.
 
@@ -28724,6 +28774,10 @@ def _retired_source_metadata_waiver_measurement_issues(
     the engine checkout, which must be the base's pin, the composer and the
     dependency roots. With other inputs the lane and the audit could measure
     two outcomes for one tree.
+
+    It runs the audit's executor: ``workers`` processes (1 is one process with
+    one shared setup, as before), a start line, a heartbeat and an end line
+    with seconds for every module, and the same rows in path order.
     """
 
     engine_issues = _retired_source_metadata_measurement_engine_issues(
@@ -28753,7 +28807,7 @@ def _retired_source_metadata_waiver_measurement_issues(
         ),
         changed_paths=changed,
     )
-    results = _fingerprint_validation_waiver_modules(
+    results = _fingerprint_validation_waiver_modules_parallel(
         [Path(path) for path in (*changed, *importers)],
         root=repo_path,
         corpus_path=corpus_path,
@@ -28761,6 +28815,7 @@ def _retired_source_metadata_waiver_measurement_issues(
         axiom_compose_path=axiom_compose_path,
         rulespec_dependency_roots=rulespec_dependency_roots,
         report_crashed_validators=True,
+        workers=workers,
     )
     transition = retired_source_metadata_plan_waiver_transition(migration.plan)
     # A ``reduce`` and an importer ``consume`` both bind measured findings and
@@ -29165,6 +29220,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     rulespec_dependency_roots=_rulespec_dependency_roots_from_args(
                         args
                     ),
+                    workers=getattr(args, "waiver_measurement_workers", 1),
                 )
                 if issues:
                     raise RuntimeError(
