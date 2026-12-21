@@ -1,3 +1,8 @@
+## 0.2.2490
+
+- Read a proven running header line as typography, not arithmetic (#2746)
+- Reuse a passed checkout symlink audit across companion cases (#2747)
+
 ## 0.2.2489
 
 - Pass the pinned rules engine to the retired source metadata migration (#2742)
