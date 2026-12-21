@@ -1072,3 +1072,18 @@ def test_helper_rule_that_carries_the_selector_is_refused_under_a_cap():
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "At least $40.01 if the household is elderly.",
+        "At least $40.01 when the outlays are verified by staff.",
+    ],
+)
+def test_condition_region_with_a_new_predicate_is_refused(clause):
+    """The pair isolates the amount, not the predicate the region adds."""
+
+    module = _net_module().replace(NET_CLAUSE, clause)
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=source)

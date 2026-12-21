@@ -48518,8 +48518,20 @@ def _clause_comparison_witness(
                 condition, extract_numeric_occurrences=extract_numeric_occurrences
             )
         )
-        if not found and _source_exception_selector_is_relevant(
-            clause, witness.selector_name
+        if (
+            not found
+            and _source_exception_selector_is_relevant(clause, witness.selector_name)
+            # The condition region must then only restate the pair's own
+            # output ("when using the flat deduction"), not add a predicate
+            # the pair does not isolate ("when the household is elderly").
+            and _condition_restates_rule_names(
+                condition,
+                {
+                    witness.rule_name,
+                    *_rule_transitive_read_names(witness.rule_name, principal_rules),
+                }
+                - {witness.selector_name},
+            )
         ):
             found = {
                 bound
@@ -48725,6 +48737,45 @@ def _clause_comparison_witness(
             input_declarations=input_declarations,
             principal_rules=principal_rules,
         ),
+    )
+
+
+# Function words a condition region may hold besides the names it restates.
+_CONDITION_FUNCTION_WORDS = frozenset(
+    "when whenever if where while the a an this that using use uses used is are "
+    "be being has have of for with in on by to its their".split()
+)
+
+
+def _condition_restates_rule_names(condition: str, names: set[str]) -> bool:
+    """Whether every content word of ``condition`` names a token of ``names``.
+
+    A word matches a name token by its first five letters, or as the initials
+    of consecutive tokens of one name ("SMD" for standard_medical_deduction).
+    The region then only restates what the pair's rule already reads ("when
+    using the flat deduction"); a new subject ("when the household is
+    elderly") does not match. This only narrows the excerpt-bound fallback.
+    """
+
+    words = [
+        word
+        for word in re.findall(r"[A-Za-z]+", condition.lower())
+        if word not in _CONDITION_FUNCTION_WORDS
+    ]
+    if not words:
+        return False
+    token_lists = [name.lower().split("_") for name in names]
+    tokens = {token for tokens in token_lists for token in tokens if token}
+    initials = {
+        "".join(token[0] for token in tokens[start:end] if token)
+        for tokens in token_lists
+        for start in range(len(tokens))
+        for end in range(start + 2, len(tokens) + 1)
+    }
+    return all(
+        word in initials
+        or any(token[:5] == word[:5] for token in tokens if len(token) >= 3)
+        for word in words
     )
 
 
