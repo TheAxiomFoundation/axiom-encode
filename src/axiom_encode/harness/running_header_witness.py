@@ -259,7 +259,7 @@ def _proven_items(
     others = {
         ordinal: _page_shapes(body)
         for ordinal, body in pages.items()
-        if ordinal != page and isinstance(body, str) and "\r" not in body
+        if ordinal != page and isinstance(body, str)
     }
     if len(others) < MIN_SUPPORTING_PAGES:
         return ()

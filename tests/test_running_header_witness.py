@@ -326,8 +326,39 @@ def test_unit_that_is_not_a_page_proves_nothing():
 
 
 def test_crlf_unit_proves_nothing():
+    """The masker reads `\\n` lines; a CRLF unit is not proven, as in #2746."""
+
+    pages = {page: body.replace("\n", "\r\n") for page, body in TITLE_PAGES.items()}
     source = f"{_title(4)}\r\n\r\n{BODY}"
-    assert _readings(source, _page(DOC, 4), TITLE_PAGES)[0] == []
+    assert _readings(source, _page(DOC, 4), pages)[0] == []
+
+
+def test_lone_number_line_proves_nothing():
+    """A shape needs fixed text besides the counter."""
+
+    pages = {page: f"{page + 10}\n\nBody {page}." for page in range(1, 10)}
+    assert _readings(f"14\n\n{BODY}", _page(DOC, 4), pages)[0] == []
+
+
+def test_page_with_the_shape_twice_does_not_support():
+    pages = {
+        page: f"{_title(page)}\n{_title(page)} copy\n{_title(page)}\n\nBody."
+        for page in range(1, 10)
+    }
+    assert _readings(f"{_title(4)}\n\n{BODY}", _page(DOC, 4), pages)[0] == []
+
+
+def test_head_token_inside_a_proven_line_is_one_item():
+    """`500-6 SAMPLE RULES` is proven whole; its head token adds no item."""
+
+    pages = {
+        page: f"500-{page}\n\nText."
+        if page == 3
+        else f"500-{page} SAMPLE RULES\n\nText."
+        for page in range(1, 11)
+    }
+    source = f"500-6 SAMPLE RULES\n\n{BODY}"
+    assert _readings(source, _page(LABEL_DOC, 6), pages)[0] == ["500-6 SAMPLE RULES"]
 
 
 def test_same_shape_twice_at_the_unit_edge_proves_nothing():
@@ -503,3 +534,61 @@ def test_corpus_provider_reads_the_document_pages_of_the_release(tmp_path):
     with _authoritative_corpus_scope(release):
         items = witness.running_header_items(source, corpus_citation_path=citation)
     assert [item.text for item in items] == [_title(LAST)]
+
+
+def test_eval_prompt_runs_bind_the_release_pages(tmp_path, monkeypatch):
+    """The prompt's coverage index reads the same pages as the validator."""
+
+    from axiom_encode.harness import evals
+
+    seen = []
+
+    def capture(**_kwargs):
+        seen.append(witness._DOCUMENT_PAGES_PROVIDER.get())
+        return "sentinel"
+
+    monkeypatch.setattr(evals, "resolve_corpus_source_unit", lambda *a: object())
+    monkeypatch.setattr(evals, "_run_single_eval", capture)
+    evals.run_model_eval(
+        citations=["us/manual/agency/item-900/page-4"],
+        runner_specs=["openai:gpt-5.4"],
+        output_root=tmp_path,
+        policy_path=tmp_path,
+        runtime_axiom_rules_path=tmp_path,
+        corpus_release=object(),
+    )
+    assert len(seen) == 1 and callable(seen[0])
+    assert witness._DOCUMENT_PAGES_PROVIDER.get() is None
+
+
+def test_source_eval_runs_bind_the_release_pages(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from axiom_encode.harness import evals
+
+    seen = []
+
+    def capture(**_kwargs):
+        seen.append(witness._DOCUMENT_PAGES_PROVIDER.get())
+        return "sentinel"
+
+    monkeypatch.setattr(evals, "_validate_corpus_source_unit", lambda *a: None)
+    monkeypatch.setattr(evals, "_source_metadata_with_attestation", lambda *a, **k: {})
+    monkeypatch.setattr(evals, "_run_single_source_eval", capture)
+    source_unit = SimpleNamespace(
+        requested="us/manual/agency/item-900/page-4",
+        body="text",
+        amendment_request=None,
+        provision_metadata=None,
+        amendment_documents=(),
+    )
+    evals.run_source_eval(
+        source_unit=source_unit,
+        runner_specs=["openai:gpt-5.4"],
+        output_root=tmp_path,
+        policy_path=tmp_path,
+        local_corpus_release=object(),
+        runtime_axiom_rules_path=tmp_path,
+    )
+    assert len(seen) == 1 and callable(seen[0])
+    assert witness._DOCUMENT_PAGES_PROVIDER.get() is None
