@@ -10421,6 +10421,7 @@ def _analyze_rulespec_payload(
                     },
                 },
                 local_rules=named_rules,
+                imported_names=_imported_short_names(payload),
                 principal_rule_paths=principal_rule_paths,
                 principal_formula_clause_rules=principal_formula_clause_rules,
                 formula_branches=formula_branches,
@@ -30660,6 +30661,7 @@ def _companion_test_issues(
     local_floor_source_context: Mapping[str, str | None] | None = None,
     referral_context: Any = None,
     local_rules: Mapping[str, Mapping[str, Any]] | None = None,
+    imported_names: frozenset[str] | None = None,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
 
@@ -31411,6 +31413,7 @@ def _companion_test_issues(
             local_rules=local_rules or {},
             input_declarations=input_declarations or {},
             parameter_rules=parameter_rules,
+            imported_names=imported_names,
         )
         row_allocation = (
             _RowExceptionAllocation(
@@ -43054,6 +43057,19 @@ _SPELLED_PARENTHETICAL_FIRST_GAP = re.compile(
 # indefinite form is read: "the average of 3 prior years" is a mean over three
 # items, not a mean equal to 3.
 _FIRST_GAP_AVERAGE = r"an?\s+average\s+of\s+(?:\$\s*)?"
+# An average bound must be a rate: the number is followed by an optional unit
+# word and a period ("20 hours a week", "$500 per month", "80 hours monthly").
+# "An average of 3 prior months" counts months and states no bound at 3.
+_AVERAGE_BOUND_RATE = re.compile(
+    r"\s*(?:[A-Za-z]+\s+)?"
+    r"(?:(?:a|an|per|each|every)\s+(?:day|week|month|quarter|year)\b"
+    r"|(?:daily|weekly|monthly|quarterly|annually|yearly)\b)",
+    flags=re.IGNORECASE,
+)
+_AVERAGE_GAP_START = re.compile(
+    r"\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?an?\s+average\s+of\b",
+    flags=re.IGNORECASE,
+)
 _FIRST_GAP_FILLER = re.compile(
     r"\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?(?:"
     rf"{_FIRST_GAP_AVERAGE}|"
@@ -43378,6 +43394,12 @@ def _formula_interval_from_text(
         spelled_parenthetical_gap = _SPELLED_PARENTHETICAL_FIRST_GAP.fullmatch(
             first_gap
         )
+        if (
+            _AVERAGE_GAP_START.match(first_gap)
+            and spelled_parenthetical_gap is None
+            and not _AVERAGE_BOUND_RATE.match(text[candidate_occurrences[0].end :])
+        ):
+            continue
         if spelled_parenthetical_gap is not None or _FIRST_GAP_FILLER.fullmatch(
             first_gap
         ):
@@ -48551,6 +48573,10 @@ def _stated_bounds(
         }
         if len(relations) != 1:
             continue
+        if re.search(
+            r"\ban?\s+average\s+of\s+\$?\s*$", before, flags=re.IGNORECASE
+        ) and not _AVERAGE_BOUND_RATE.match(after):
+            continue
         relation = next(iter(relations))
         bounds.extend((value, relation, is_dollar_amount) for value in values)
     return tuple(bounds)
@@ -51381,14 +51407,18 @@ def _sole_table_row_inputs(
     # legal input IDs. Once a row is read as flat facts, replay resolves its
     # keys by short name exactly as it does for a scalar case: a same-named
     # input of another module is not told apart there.
+    row_id_keys = _row_identity_keys(entity)
+    return {key: value for key, value in rows[0].items() if key not in row_id_keys}
+
+
+def _row_identity_keys(entity: str) -> frozenset[str]:
+    """The companion runner's row-identity keys for a table of ``entity``."""
+
     snake_entity = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", entity)
     snake_entity = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", snake_entity)
-    row_id_keys = {
-        "id",
-        "entity_id",
-        snake_entity.replace("-", "_").lower() + "_id",
-    }
-    return {key: value for key, value in rows[0].items() if key not in row_id_keys}
+    return frozenset(
+        {"id", "entity_id", snake_entity.replace("-", "_").lower() + "_id"}
+    )
 
 
 def _sole_table_row_scalar_case(
@@ -51486,9 +51516,9 @@ def _sole_row_witness_views(
     }, originals
 
 
-# Scalar functions of the pinned formula language. Each reads only its own
-# arguments; aggregates such as `sum`, `count_where` and `len` are not here.
-_ROW_LOCAL_SCALAR_FUNCTIONS = frozenset({"min", "max", "floor", "ceil", "abs", "round"})
+# Scalar calls the pinned engine lowers. Each reads only its own arguments;
+# aggregates such as `sum`, `count_where` and `len` are not here.
+_ROW_LOCAL_SCALAR_FUNCTIONS = frozenset({"min", "max", "floor", "ceil"})
 # Token kinds that cannot leave the row: names are checked one by one. A
 # relation read (`.`, `->`), an imported path, an assignment, or an entity or
 # amendment clause is not listed, so it stops the proof.
@@ -51535,6 +51565,7 @@ def _rule_reads_only_its_row(
     local_rules: Mapping[str, Mapping[str, Any]],
     input_declarations: Mapping[str, Mapping[str, Any]],
     parameter_rules: Mapping[str, Mapping[str, Any]],
+    imported_names: frozenset[str] = frozenset(),
 ) -> bool:
     """Prove that a rule's value for one table row reads only that row.
 
@@ -51543,7 +51574,11 @@ def _rule_reads_only_its_row(
     ``entity`` (checked the same way), or a parameter. Calls are limited to
     scalar functions, and no relation, path, or aggregate is read. Anything
     else (an imported name, another entity, an undeclared name, an untokenized
-    formula, a rule without a formula) gives no proof.
+    formula, a rule without a formula) gives no proof. Names resolve as the
+    engine resolves them: parameter, then derived rule, then input. A name the
+    module imports (other than a resolved literal parameter) may be a derived
+    rule of another module, so it gives no proof even when an input of the
+    same name is declared.
     """
 
     pending = [rule_name]
@@ -51584,13 +51619,15 @@ def _rule_reads_only_its_row(
                     continue
                 if value in parameter_rules:
                     continue
+                if value in imported_names:
+                    return False
+                if value in local_rules:
+                    pending.append(value)
+                    continue
                 declaration = input_declarations.get(value)
                 if isinstance(declaration, Mapping):
                     if str(declaration.get("entity") or "Case") != entity:
                         return False
-                    continue
-                if value in local_rules:
-                    pending.append(value)
                     continue
                 return False
     return True
@@ -51603,6 +51640,7 @@ def _row_local_table_rows(
     local_rules: Mapping[str, Mapping[str, Any]],
     input_declarations: Mapping[str, Mapping[str, Any]],
     parameter_rules: Mapping[str, Mapping[str, Any]],
+    imported_names: frozenset[str] | None = frozenset(),
 ) -> list[dict[str, Any]] | None:
     """Split a row-ordered table case into one-row cases when rows are independent.
 
@@ -51615,8 +51653,11 @@ def _row_local_table_rows(
       more rows, each a mapping;
     * every asserted output is a list with one plain value per row, and its
       rule is a principal rule;
+    * no two rows state the same explicit row id (the runner would read them
+      as one entity);
     * every asserted rule is a local derived rule of the table entity that
-      reads only its own row (``_rule_reads_only_its_row``).
+      reads only its own row (``_rule_reads_only_its_row``);
+    * the module's imports are known (``imported_names`` is not ``None``).
 
     Each returned case keeps the case's other keys, holds row k alone, and
     asserts the k-th value of every output as a one-element list.
@@ -51626,7 +51667,8 @@ def _row_local_table_rows(
     tables = case.get("tables")
     outputs = case.get("output")
     if (
-        inputs not in (None, {})
+        imported_names is None
+        or inputs not in (None, {})
         or not isinstance(tables, dict)
         or len(tables) != 1
         or not isinstance(outputs, dict)
@@ -51640,6 +51682,19 @@ def _row_local_table_rows(
         or len(rows) < 2
         or not all(isinstance(row, dict) for row in rows)
     ):
+        return None
+    row_ids = [
+        tuple(
+            sorted(
+                (key, str(value))
+                for key, value in row.items()
+                if key in _row_identity_keys(entity)
+            )
+        )
+        for row in rows
+    ]
+    stated_ids = [row_id for row_id in row_ids if row_id]
+    if len(set(stated_ids)) != len(stated_ids):
         return None
     for key, value in outputs.items():
         name = str(key).rsplit("#", 1)[-1]
@@ -51656,6 +51711,7 @@ def _row_local_table_rows(
                 local_rules=local_rules,
                 input_declarations=input_declarations,
                 parameter_rules=parameter_rules,
+                imported_names=imported_names,
             )
         ):
             return None
@@ -51676,6 +51732,7 @@ def _exception_row_witness_views(
     local_rules: Mapping[str, Mapping[str, Any]],
     input_declarations: Mapping[str, Mapping[str, Any]],
     parameter_rules: Mapping[str, Mapping[str, Any]],
+    imported_names: frozenset[str] | None = frozenset(),
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, int], set[int]]:
     """Row views for paired exception evidence, with independent rows split.
 
@@ -51697,6 +51754,7 @@ def _exception_row_witness_views(
                     local_rules=local_rules,
                     input_declarations=input_declarations,
                     parameter_rules=parameter_rules,
+                    imported_names=imported_names,
                 )
             rows = splits[id(case)]
             rule_cases.extend(rows if rows is not None else (case,))
@@ -55754,6 +55812,19 @@ def _closed_imported_table_export(provider, export):
         "kind": "parameter",
         "versions": [{**version, "formula": str(values[tree.slice.value])}],
     }
+
+
+def _imported_short_names(payload: dict[str, Any]) -> frozenset[str] | None:
+    """Short names the module imports; ``None`` when the list is unreadable."""
+
+    imports = payload.get("imports", [])
+    if imports is None:
+        return frozenset()
+    if not isinstance(imports, list) or not all(
+        isinstance(item, str) and "#" in item for item in imports
+    ):
+        return None
+    return frozenset(item.rsplit("#", 1)[1].strip() for item in imports)
 
 
 def _resolved_imported_parameter_rules(

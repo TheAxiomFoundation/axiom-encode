@@ -529,3 +529,77 @@ def test_the_splitter_refuses_an_output_of_a_local_rule_that_is_not_principal():
         )
         is None
     )
+
+
+def test_the_row_proof_refuses_an_imported_name_beside_a_local_input():
+    rules = _rules("not exemption_applies and resident")
+    assert _proof(rules)
+    assert not sc._rule_reads_only_its_row(
+        OUTPUT,
+        "Payment",
+        local_rules=rules,
+        input_declarations=DECLARATIONS,
+        parameter_rules={},
+        imported_names=frozenset({"resident"}),
+    )
+
+
+def test_the_row_proof_resolves_a_local_rule_before_an_input_of_that_name():
+    shadow = {
+        "name": "resident",
+        "kind": "derived",
+        "entity": "Household",
+        "versions": [{"formula": "true"}],
+    }
+    assert not _proof(_rules("not exemption_applies and resident", extra=(shadow,)))
+
+
+def test_the_splitter_needs_readable_imports():
+    rules = _rules("not exemption_applies")
+    assert (
+        sc._row_local_table_rows(
+            _table_case(PAIR_ROWS, PAIR_VALUES),
+            principal_rules=rules,
+            local_rules=rules,
+            input_declarations=DECLARATIONS,
+            parameter_rules={},
+            imported_names=None,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("imports", "names"),
+    [
+        (None, frozenset()),
+        ([], frozenset()),
+        (["nz:statutes/other#resident"], frozenset({"resident"})),
+        (["nz:statutes/other"], None),
+        ([{"from": "x"}], None),
+        ("nz:statutes/other#resident", None),
+    ],
+)
+def test_imported_short_names(imports, names):
+    payload = {} if imports is None else {"imports": imports}
+    assert sc._imported_short_names(payload) == names
+
+
+@pytest.mark.parametrize("key", ["id", "entity_id", "payment_id"])
+def test_rows_with_one_explicit_id_are_not_split(key):
+    rows = [{key: "a", EXEMPT: False}, {key: "a", EXEMPT: True}]
+
+    assert _split(_table_case(rows, PAIR_VALUES)) is None
+    assert _paired_issues([_table_case(rows, PAIR_VALUES)])
+
+
+def test_an_imported_name_in_the_module_stops_the_split_end_to_end():
+    payload = _payload("not exemption_applies and resident")
+    payload["imports"] = ["nz:statutes/other#resident"]
+    rows = [{EXEMPT: False, RESIDENT: True}, {EXEMPT: True, RESIDENT: True}]
+
+    assert not _paired_issues(
+        [_table_case(rows, PAIR_VALUES)],
+        payload=_payload("not exemption_applies and resident"),
+    )
+    assert _paired_issues([_table_case(rows, PAIR_VALUES)], payload=payload)

@@ -171,9 +171,9 @@ def test_a_negated_or_other_average_phrase_is_refused(clause):
 @pytest.mark.parametrize(
     ("text", "relation"),
     [
-        ("works at least an average of 20 hours", ">="),
-        ("earns more than an average of $500", ">"),
-        ("works less than an average of 20 hours", "<"),
+        ("works at least an average of 20 hours a week", ">="),
+        ("earns more than an average of $500 per month", ">"),
+        ("works less than an average of 20 hours weekly", "<"),
     ],
 )
 def test_stated_bounds_read_the_average_phrase(text, relation):
@@ -184,10 +184,10 @@ def test_stated_bounds_read_the_average_phrase(text, relation):
 @pytest.mark.parametrize(
     "text",
     [
-        "does not work at least an average of 20 hours",
+        "does not work at least an average of 20 hours a week",
         # The negation sits more than 32 characters before the number.
-        "does not ever really work at least an average of 20 hours",
-        "is not at least an average of 20 hours",
+        "does not ever really work at least an average of 20 hours a week",
+        "is not at least an average of 20 hours a week",
         "works at least an average weekly total of 20 hours",
         "works an average of 20 hours",
         # "The average of N items" is a mean over N items, not a mean of N.
@@ -195,6 +195,11 @@ def test_stated_bounds_read_the_average_phrase(text, relation):
         "income exceeds the average of 3 prior years' income",
         "is more than the average of $500 and $700",
         "works at least average of 20 hours",
+        # An average that is not a rate counts items ("3 prior months").
+        "works at least an average of 3 prior months",
+        "income over an average of 3 years",
+        "at least an average of 3 prior years' income",
+        "works at least an average of 20 hours",
     ],
 )
 def test_stated_bounds_refuse_negated_and_unbounded_average_phrases(text):
@@ -205,7 +210,8 @@ def test_stated_bounds_refuse_negated_and_unbounded_average_phrases(text):
     ("text", "lower", "upper"),
     [
         ("at least an average of 20 hours a week", 20.0, None),
-        ("less than an average of 20 hours", None, 20.0),
+        ("less than an average of 20 hours per week", None, 20.0),
+        ("more than an average of $500 a month", 500.0, None),
     ],
 )
 def test_the_interval_reader_takes_the_average_noun(text, lower, upper):
@@ -224,6 +230,9 @@ def test_the_interval_reader_takes_the_average_noun(text, lower, upper):
         "income exceeds the average of 3 prior years' income",
         "at least average of 20 hours",
         "at least an average of the 20 hours",
+        "at least an average of 3 prior years' income",
+        "at least an average of 3 consecutive months",
+        "at least an average of 20 hours",
     ],
 )
 def test_the_interval_reader_takes_one_noun_only(text):
@@ -270,3 +279,11 @@ def test_the_definite_average_adds_no_boundary_demand():
     ]
     checks = _analyze(content, THE_AVERAGE, cases)
     assert "complete-source-unit:tests/boundary-unexercised" not in checks
+
+
+def test_a_counting_average_gives_no_pair_credit_to_a_wrong_bound():
+    clause = (
+        "The work rule is met only if the member works at least an average of 3 "
+        "prior months."
+    )
+    assert PAIR in _checks(clause, [2, 3], minimum=3)
