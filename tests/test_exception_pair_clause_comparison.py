@@ -1130,3 +1130,28 @@ def test_new_predicate_in_a_helper_rule_name_is_refused():
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "At least $40.01 when using the flat deduction if the household is elderly.",
+        "At least $40.01 when using the flat deduction, if the household is elderly.",
+        "At least $40.01 when using the flat deduction for an elderly household.",
+    ],
+)
+def test_predicate_after_the_method_phrase_is_refused(clause):
+    renamed = "flat_deduction_elderly_household"
+    module = _net_module().replace(NET_CLAUSE, clause).replace(TARGET, renamed)
+    cases = [
+        {
+            **case,
+            "output": {
+                key.replace(f"#{TARGET}", f"#{renamed}"): value
+                for key, value in case["output"].items()
+            },
+        }
+        for case in NET_CASES
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)

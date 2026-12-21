@@ -48754,6 +48754,13 @@ _CONDITION_FUNCTION_WORDS = frozenset(
 )
 
 
+# Words that open a further predicate after a "using" object.
+_CONDITION_CLAUSE_WORDS = frozenset(
+    "and or but unless except if when where while for with without who which "
+    "that whose".split()
+)
+
+
 def _condition_restates_rule_names(
     condition: str, *, read_names: set[str], own_names: set[str]
 ) -> bool:
@@ -48770,11 +48777,29 @@ def _condition_restates_rule_names(
     """
 
     lowered = condition.lower()
-    method = re.search(r"\b(?:using|use\s+of)\b(.*)$", lowered)
-    method_words = _condition_content_words(method.group(1)) if method else []
-    other_words = _condition_content_words(
-        lowered[: method.start()] if method else lowered
-    )
+    method_words: list[str] = []
+    other_words: list[str] = []
+    method = re.search(r"\b(?:using|use\s+of)\b", lowered)
+    if method:
+        other_words = _condition_content_words(lowered[: method.start()])
+        # The method object is the run of words right after "using", up to
+        # the first function word or punctuation; anything after it is a
+        # further predicate and must match what the rule reads.
+        rest = re.findall(r"[a-z]+|[^a-z\s]", lowered[method.end() :])
+        position = 0
+        while position < len(rest) and rest[position] in {"the", "a", "an"}:
+            position += 1
+        while (
+            position < len(rest)
+            and rest[position].isalpha()
+            and rest[position] not in _CONDITION_FUNCTION_WORDS
+            and rest[position] not in _CONDITION_CLAUSE_WORDS
+        ):
+            method_words.append(rest[position])
+            position += 1
+        other_words += _condition_content_words(" ".join(rest[position:]))
+    else:
+        other_words = _condition_content_words(lowered)
     if not method_words and not other_words:
         return False
     return all(_word_names_a_token(word, read_names) for word in other_words) and all(
