@@ -92,16 +92,22 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     whitespace), a bullet, a dash from U+2010 to U+2015, ``--``, or a lone
     ``-`` or ``*`` between whitespace. A span that reaches the end of the unit
     with no such boundary, holds no text after the marker, holds a section
-    heading's revision stamp or is longer than ``EXAMPLE_SPAN_WINDOW``
-    characters has no proven end and is not released. A span is released only
-    when the module is known, every proof evidence text of every atom of its
-    rules (``metadata.proof`` and ``proof``) that cites the unit is found in
-    the unit, and no proof evidence text of any atom (whatever unit it cites)
-    found in the unit touches the span. A number before the marker, a second
-    sentence of the example, rule text after the example, an example that does
-    not directly follow encoded rule text, a span that a proof atom quotes and
-    the same value outside the span keep their demand. Without the module's
-    proof evidence no example span is released.
+    heading's revision stamp, holds a lower-case letter, digit or ``%``
+    followed by spaces or tabs and a capitalised word (a lost sentence stop),
+    holds a digit or ``%`` followed by spaces or tabs and a number, optionally
+    after ``$`` (a table row), or is longer than ``EXAMPLE_SPAN_WINDOW``
+    characters has no proven end and is not released. A one-sentence rule that
+    the document labels as an example, on the same line directly after quoted
+    rule text, is released by design: the label states that the sentence
+    illustrates the rule. A span is released only when the module is known,
+    every proof evidence text of every atom of its rules (``metadata.proof``
+    and ``proof``) that cites the unit is found in the unit, and no proof
+    evidence text of any atom (whatever unit it cites) found in the unit
+    touches the span. A number before the marker, a second sentence of the
+    example, rule text after the example, an example that does not directly
+    follow encoded rule text, a span that a proof atom quotes and the same
+    value outside the span keep their demand. Without the module's proof
+    evidence no example span is released.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -979,7 +985,15 @@ _EXAMPLE_MARKER = re.compile(
     r"(?<=[.;)][ \t])(?:EXAMPLE|Example)(?:[ \t]+(?:[1-9]\d?|[A-Z]))?[ \t]*:"
 )
 # What may stand between the end of proof evidence of the unit and the marker:
-# an optional `.`, `;` or `)`, then the one space or tab before the marker.
+# an optional `.`, `;` or `)`, then the one space or tab before the marker. The
+# `)` is the close of a parenthetical at the end of the quoted rule sentence
+# (`... vehicle (see 4520) Example:`) that the quote leaves out. A marker inside
+# an open parenthetical (`(Example: ...)`) is no marker: `(` stands before it.
+#
+# Accepted by design: a one-sentence rule that the document itself labels as an
+# example (`RULE. Example: Households with income over $2,000 are
+# ineligible.`), on the same line directly after quoted rule text, is released.
+# The label is the document's statement that the sentence illustrates the rule.
 _EXAMPLE_ANCHOR_GAP = re.compile(r"[.;)]?[ \t]")
 # The first of these after the marker ends the span. Ending a span early only
 # keeps more demands, so every boundary that might end the example does: a
@@ -1002,6 +1016,12 @@ _EXAMPLE_SPAN_END = re.compile(
     r"\u25cb\u25cf\u25e6\u27a2\u25ba\u00b7\uf0b7]"
     r"|(?<!\S)[-*](?!\S)"
 )
+# Signs of a lost sentence stop or of a table row inside a span; either makes
+# the span ambiguous, and an ambiguous span is not released (it is not ended
+# early there). A lower-case letter, digit or `%`, then spaces or tabs, then a
+# capitalised word (`$7,050 The office`); or a digit or `%`, then spaces or
+# tabs, then a number, optionally after `$` (`$1,000 2 persons`).
+_EXAMPLE_SPAN_AMBIGUOUS = re.compile(r"[a-z0-9%][ \t]+[A-Z][a-z]|[0-9%][ \t]+\$?[0-9]")
 # The revision stamp of a section heading (`SNAP Manual 07/01/98`).
 _HEADING_STAMP = re.compile(
     r"(?<![A-Za-z])[A-Z]{2,6}[ \t]+(?:Manual|MANUAL)[ \t]+"
@@ -1015,8 +1035,9 @@ def _example_span(text: str, marker: re.Match[str]) -> tuple[int, int] | None:
     The span runs from the marker through the first sentence after it, and
     stops earlier at the first other boundary of ``_EXAMPLE_SPAN_END``. A span
     that reaches the end of the unit with no boundary, holds no text after the
-    marker, holds a section heading's revision stamp, or is longer than
-    ``EXAMPLE_SPAN_WINDOW`` has no proven end.
+    marker, holds a section heading's revision stamp or a sign of a lost
+    sentence stop or a table row (``_EXAMPLE_SPAN_AMBIGUOUS``), or is longer
+    than ``EXAMPLE_SPAN_WINDOW`` has no proven end.
     """
 
     start = marker.start()
@@ -1031,6 +1052,8 @@ def _example_span(text: str, marker: re.Match[str]) -> tuple[int, int] | None:
     if end <= body or end - start > EXAMPLE_SPAN_WINDOW:
         return None
     if _HEADING_STAMP.search(text, body, end) is not None:
+        return None
+    if _EXAMPLE_SPAN_AMBIGUOUS.search(text, body, end) is not None:
         return None
     return start, end
 

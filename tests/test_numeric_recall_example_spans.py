@@ -307,6 +307,39 @@ KEPT = [
         NON_US,
         id="unit-outside-the-us",
     ),
+    pytest.param(
+        # A lost sentence stop: rule text runs on after the example amount.
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050 The office counts boats over $900.",
+        [RULE_TEXT],
+        UNIT,
+        id="capitalised-word-after-an-amount-without-a-stop",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A household owns a car Sally bought for $7,050.",
+        [RULE_TEXT],
+        UNIT,
+        id="proper-noun-mid-sentence-costs-the-release",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: Income limit 1 person $1,000 2 persons $1,500 3 "
+        "persons $2,000.",
+        [RULE_TEXT],
+        UNIT,
+        id="table-row-of-amounts",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050 $2,400 counted.",
+        [RULE_TEXT],
+        UNIT,
+        id="amount-after-an-amount",
+    ),
+    pytest.param(
+        # `(` before the marker: an open parenthetical is no marker.
+        f"{RULE_TEXT} (Example: A household owns a car worth $7,050.)",
+        [RULE_TEXT],
+        UNIT,
+        id="marker-inside-a-parenthetical",
+    ),
 ]
 
 
@@ -852,3 +885,29 @@ def test_quote_that_ends_before_the_marker_anchors_the_example():
     )
     assert _spans(SOURCE, UNIT, content) == [CASE]
     assert _spans(SOURCE, UNIT, _atoms_module([_atom("excludes a vehicle")])) == []
+
+
+def test_labelled_one_sentence_rule_after_quoted_rule_text_is_released():
+    """Accepted by design: the document labels the sentence as an example, and
+    it directly follows rule text that the module quotes, on the same line. The
+    label is the document's statement that the sentence illustrates the rule.
+    The same sentence at the start of a line or of the unit keeps its demand
+    (`test_labelled_rule_that_follows_no_encoded_text_keeps_its_demand`)."""
+
+    sentence = "Example: Households with income over $2,000 are ineligible."
+    source = f"{RULE_TEXT} {sentence}"
+    content = _module(RULE_TEXT)
+    assert _spans(source, UNIT, content) == [sentence]
+    for profile in PROFILES:
+        view, typed = _readings(source, UNIT, profile, content)
+        assert view == [4650.0] and typed == {4650.0}
+
+
+def test_parenthetical_close_before_the_marker_anchors_the_example():
+    """`)` in the anchor gap: the quoted rule sentence ends with a parenthetical
+    whose closing bracket the quote leaves out."""
+
+    source = f"The office excludes a vehicle (see 4520) {CASE}"
+    assert _spans(source, UNIT, _module("The office excludes a vehicle (see 4520")) == [
+        CASE
+    ]
