@@ -1058,6 +1058,18 @@
       "why": "The budget stops repeated dispatches of a citation that keeps failing, before an approval or a model call is spent."
     },
     {
+      "category": "infra:expand-source-bundle-input",
+      "cause": "infra",
+      "fix": "Build the compact form with `python3 -I scripts/expand_source_bundle_input.py compact <plan.json>` and dispatch that text unchanged, or send a plain input under 65 KB.",
+      "gate": "workflow",
+      "id": "infra:expand-source-bundle-input",
+      "requires": "`source_bundle_json` is either a plain input, written byte for byte, or one compact object (gzip+base64 of a retired source metadata migration plan) whose key set, sha256 of the expanded bytes, single gzip member and 8 MiB limit all hold.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Expand source bundle input",
+      "title": "The source bundle input could not be read",
+      "why": "The workflow refuses a dispatch whose inputs it cannot bind to one exact, authenticated transaction. Nothing was encoded, so the encoder output is not at fault and a retry with the same inputs fails the same way."
+    },
+    {
       "category": "infra:fetch-pinned-corpus-provision-objects",
       "cause": "infra",
       "fix": "Check the signed release object's provision artifact paths and the axiom-corpus ref; publish or pin a release whose corpus checkout has `.axiom/corpus-locks` or `data/corpus/provisions`, then retry. If the message names the R2 corpus read credentials, grant this repository access to the organization's `R2_CORPUS_READ_*` secrets.",
@@ -1236,6 +1248,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Preflight live reviewed PR promotion",
       "title": "The source bundle or the reviewed PR promotion request was refused",
       "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "cause": "infra",
+      "fix": "Read the step's log; this is a runner fault, so dispatch again.",
+      "gate": "workflow",
+      "id": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "requires": "The runner temp directory takes the NUL-separated engine checkout path, and the verified composer path when one is provisioned.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Prepare retired source metadata measurement arguments",
+      "title": "The migration measurement arguments could not be written",
+      "why": "This step only writes the arguments that the migration step reads. No model ran, so the encoder output is not at fault."
     },
     {
       "category": "infra:prepare-retired-source-metadata-pull-request-branch",

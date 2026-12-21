@@ -25318,6 +25318,152 @@ _ANY_UNIT_NOUN_PATTERN = re.compile(
     r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A sentence whose grammatical subject is a person noun phrase and whose unit
+# noun sits only in the object of the person-level effect: "Disqualified
+# participants are not included when determining the budgetary unit size or
+# when assigning a benefit level." The unit there is what the person is left
+# out of, not the subject of a unit-level test. The parts:
+# - the subject opens the sentence: an optional determiner, at most two
+#   participle or eligibility modifiers ("disqualified", "ineligible") and a
+#   person head noun, directly before the verb (no relative clause);
+# - the verb is a copula with an inclusion effect: "are (not) included",
+#   "is excluded", "shall not be counted", "are disregarded";
+# - the object is one or more frames ("when determining", "in computing",
+#   "from", "in") joined by "and"/"or", each followed by a plain noun phrase
+#   that holds no clause word, up to the end of the sentence.
+# The subject is checked in code: plural, or singular after a determiner, and
+# without a unit noun. The object must hold a unit noun.
+_PERSON_SUBJECT_DETERMINER = (
+    r"(?:all|each|every|no|any|the|such|certain|those|these|a|an)"
+)
+_PERSON_SUBJECT_HEAD = (
+    r"(?:individuals?|persons?|people|members?|participants?|recipients?|"
+    r"applicants?|claimants?|clients?|child|children|aliens?|noncitizens?)"
+)
+_PERSON_SUBJECT_MODIFIER = (
+    r"(?:[a-z]+ed|ineligible|eligible|qualifying|resident|nonresident)"
+)
+# Atomic: "in determining x" has one reading (frame "in determining"), so a
+# failing search never retries it as frame "in" plus the words "determining x".
+_PERSON_EFFECT_OBJECT_FRAME = (
+    r"(?>(?:in|when|while|for(?:\s+the\s+purposes?\s+of)?)\s+"
+    r"(?:determining|computing|calculating|assigning|counting|establishing)"
+    r"|in|from|toward|towards)"
+)
+# A word of the object's noun phrase. These exclusions only narrow the match:
+# a word that opens a clause ("if the household income exceeds ..."), a
+# conjunction (it may only join two frames, so "... and the household is
+# ineligible" never sits in the object, and each split point is unique), and
+# a copula, auxiliary or modal verb (a finite clause is no noun phrase).
+_PERSON_EFFECT_OBJECT_WORD = (
+    r"(?!(?:if|unless|when|whenever|where|whose|who|whom|which|that|provided|"
+    r"except|because|while|whether|until|but|so|as|after|before|once|"
+    r"and|or|nor|is|are|was|were|be|been|being|am|has|have|had|does|do|did|"
+    r"must|shall|should|may|might|will|would|can|could|"
+    r"whereas|yet|thus|hence|therefore|then|however|although|though|since|"
+    r"otherwise|plus)\b)"
+    r"[A-Za-z0-9$][\w’'$-]*"
+)
+_PERSON_EFFECT_OBJECT_PHRASE = (
+    rf"{_PERSON_EFFECT_OBJECT_FRAME}(?:[ \t]+{_PERSON_EFFECT_OBJECT_WORD}){{1,10}}"
+)
+_PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN = re.compile(
+    # The sentence opens the text, follows sentence punctuation or a blank
+    # line; a wrapped line is no sentence start.
+    r"(?:\A\s*|(?<=[.;!?])\s+|\n[ \t]*\n\s*)"
+    rf"(?P<subject>(?:(?P<determiner>{_PERSON_SUBJECT_DETERMINER})[ \t]+)?"
+    rf"(?:{_PERSON_SUBJECT_MODIFIER}[ \t]+){{0,2}}"
+    rf"(?P<head>{_PERSON_SUBJECT_HEAD}))"
+    r"[ \t]+(?:are|is|(?:shall|must|may|will)[ \t]+(?:not[ \t]+)?be)[ \t]+"
+    r"(?:not[ \t]+)?(?:included|excluded|counted|disregarded)"
+    rf"(?P<object>[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE}"
+    rf"(?:,?[ \t]+(?:or|and)[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE})*)"
+    # The sentence ends at sentence punctuation, a blank line or the end of
+    # the text, never at a wrapped line.
+    r"[ \t]*(?:[.;!?](?=\s|\Z)|(?=[ \t]*\n[ \t]*\n)|(?=\s*\Z))",
+    flags=re.IGNORECASE,
+)
+
+
+# The object's phrases: a conjunction is never a word of a phrase, so each
+# one joins two frames.
+_OBJECT_PHRASE_JOINER = re.compile(r",?[ \t]+(?:or|and)[ \t]+", flags=re.IGNORECASE)
+
+
+def _person_subject_unit_object_sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of sentences whose person subject is left out of a unit object."""
+    spans: list[tuple[int, int]] = []
+    for match in _PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN.finditer(text):
+        head = match.group("head").lower()
+        plural = head in {"people", "children"} or head.endswith("s")
+        if not plural and match.group("determiner") is None:
+            continue
+        if _ANY_UNIT_NOUN_PATTERN.search(match.group("subject")):
+            continue
+        if not _ANY_UNIT_NOUN_PATTERN.search(match.group("object")):
+            continue
+        # Each frame's noun phrase names at most one unit: a second unit noun
+        # in one phrase ("the household size ... household income determines
+        # eligibility") is a second clause, not what the person is left out of.
+        if any(
+            len(_ANY_UNIT_NOUN_PATTERN.findall(phrase)) > 1
+            for phrase in _OBJECT_PHRASE_JOINER.split(match.group("object"))
+        ):
+            continue
+        spans.append(match.span("subject")[:1] + match.span()[1:])
+    return spans
+
+
+def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
+    """Whether every unit-scope reading of the text comes from such a sentence.
+
+    Each sentence of `_person_subject_unit_object_sentence_spans` is blanked
+    (distances unchanged); the text keeps its unit reading when another
+    sentence still supplies one.
+    """
+    spans = _person_subject_unit_object_sentence_spans(text)
+    if not spans:
+        return False
+    characters = list(text)
+    for start, end in spans:
+        characters[start:end] = " " * (end - start)
+    masked = "".join(characters)
+    return (
+        _UNIT_SCOPE_SOURCE_PATTERN.search(masked) is None
+        and _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(masked) is None
+    )
+
+
+def _person_rule_unit_scope_rests_on_person_subject_sentences(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> bool:
+    """Whether each unit-scoped text of a Person rule is only a left-out object.
+
+    The texts are the ones `_rule_source_scope` classifies. Only the unit
+    reading of a `Person` rule is released here, so no other entity's check
+    and no combination of several texts changes.
+    """
+    source_texts = _rule_proof_source_excerpts(rule) or (
+        [fallback_source_text] if fallback_source_text else []
+    )
+    unit_texts = [
+        text
+        for text in source_texts
+        if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
+    ]
+    return bool(unit_texts) and all(
+        _unit_reading_rests_on_person_subject_sentences(
+            _mask_person_resource_type_description(
+                _mask_family_expense_table_instruction(
+                    _mask_household_filing_statuses(text)
+                )
+            )
+        )
+        for text in unit_texts
+    )
+
+
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -25879,6 +26025,12 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
                 fallback_source_text=source_text,
                 unit_relation_aggregate_helper_names=unit_relation_aggregate_helper_names,
             ):
+                continue
+            if _person_rule_unit_scope_rests_on_person_subject_sentences(
+                rule, source_text
+            ):
+                # The only unit reading is the object that a person subject
+                # is left out of: a person-level effect on a unit count.
                 continue
             if source_unit_entity is not None:
                 issues.append(

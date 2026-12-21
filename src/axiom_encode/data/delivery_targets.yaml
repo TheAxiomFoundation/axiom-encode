@@ -41,14 +41,23 @@ programs:
     bundle: ui
     layers: all
   - id: head-start
-    bundle: null
+    bundle: head_start
     layers: all
   - id: medicare
     bundle: medicare
     layers: all
   - id: housing-assistance
-    bundle: null
+    bundle: housing_assistance
     layers: all
+  # SSI and SSP share the ssi bundle: its `us` layer is federal SSI law; its
+  # state layers hold the documents of the state supplement folders of the
+  # reference model (SSP, OSS, AABD), in the states that have them.
+  - id: ssi
+    bundle: ssi
+    layers: federal
+  - id: ssp
+    bundle: ssi
+    layers: state
 
 # Milestones. `states` = how many state layers must be done (all = every
 # state of the program's scope); `stage` = what done means for the milestone
@@ -85,6 +94,35 @@ milestones:
     stage: parity
     due: 2027-10-31
     firmness: hard
+  # `tier` (optional, default screener): the bundle tier the milestone is
+  # about. Only the screener tier has a measured scope; a full-tier milestone
+  # gets "no date" until the full-tier scope is built.
+  - id: ssi-all-states
+    programs: [ssi]
+    states: all
+    stage: parity
+    due: 2027-10-31
+    firmness: hard
+  - id: ssi-full-bundle
+    programs: [ssi]
+    states: all
+    stage: parity
+    due: 2027-11-30
+    firmness: hard
+    tier: full
+  - id: ssp-all-states
+    programs: [ssp]
+    states: all
+    stage: parity
+    due: 2028-03-31
+    firmness: hard
+  - id: ssp-full-bundle
+    programs: [ssp]
+    states: all
+    stage: parity
+    due: 2028-04-30
+    firmness: hard
+    tier: full
   - id: core-programs-all-states
     programs: [federal-income-tax, state-income-tax, snap, medicaid, chip, wic, tanf, ccdf, liheap, ui, head-start, medicare, housing-assistance]
     states: all
