@@ -48727,7 +48727,7 @@ def _clause_comparison_witness(
     # Cut at a sentence end, or at a colon only where a list marker follows
     # (the list's lead-in); a run-in heading inside the item stays.
     clause_prefix = re.split(
-        r"(?<=[.!?])\s+(?=[A-Z(])|:\s*(?=[\u25cf\u2022\u25aa\u25e6*-]\s|\(\s*[0-9A-Za-z]{1,4}\s*\)\s)",
+        r"(?<=[.!?])\s+(?=[A-Z(])|:\s*(?=[\u25cf\u2022\u25aa\u25e6*-]\s|\(\s*(?:\d{1,3}|[A-Za-z]|[ivxlcdm]{1,6}|[IVXLCDM]{1,6})\s*\)\s)",
         clause_prefix,
     )[-1]
     case_environment = _formula_environment_for_case(
