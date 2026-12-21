@@ -198,6 +198,16 @@ def test_floor_is_refused_while_the_heading_looks_dated():
     assert found(module("2026-08-01"), headed) == [(SNAPSHOT_CHECK, "2026-08-01")]
 
 
+def test_floor_is_refused_while_the_heading_states_another_start():
+    # A year-first start with one-digit parts is a stated start, not a dated
+    # run (#2763): it still dates the text, so the snapshot is no basis.
+    headed = evidence(publisher_heading="Effective: 2024-1-1")
+    assert sde.heading_effective_date("Effective: 2024-1-1") == date(2024, 1, 1)
+    assert not sde.heading_looks_dated("Effective: 2024-1-1")
+    assert found(module("2026-08-01"), headed) == [(SNAPSHOT_CHECK, "2026-08-01")]
+    assert found(module("2024-01-01"), headed) == []
+
+
 @pytest.mark.parametrize(
     "problem",
     [

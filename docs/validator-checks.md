@@ -334,7 +334,9 @@ versions), in this order (`start_basis`):
   `source_as_of`.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`), the witnessed
-  heading does not look dated (`heading_looks_dated`), the row metadata was
+  heading does not date the unit's text (it states no start,
+  `heading_effective_date`, and does not look dated, `heading_looks_dated`),
+  the row metadata was
   read and states none (no stated field, no field that is not a readable date,
   and no note in `STATED_DATE_NOTE_FIELDS` that prints a date), and the
   `expression_date` equals `source_as_of`.
@@ -407,12 +409,19 @@ dates:
 - the corpus `expression_date` or `source_as_of`;
 - the evidence floor, the first day of the first full calendar month that
   starts on or after `source_as_of` (2026-07-17 gives 2026-08-01; 2026-07-01
-  gives 2026-07-01), except when the unit's recorded publisher heading prints
-  a date or looks dated but does not parse (`heading_looks_dated`: any date,
-  year or stamp, a split year such as `20 20`, or a month name) and does not
-  state the floor itself: such a heading dates the unit's own text, and the
-  prompt then does not offer the floor (a `source_as_of` or `expression_date`
-  on the first of a month still supports that date as itself);
+  gives 2026-07-01), except when the unit's recorded publisher heading dates
+  the text (`heading_looks_dated`: a month with a year, a full numeric date,
+  a year or short date right after a temporal label such as `Effective`,
+  `Prior to`, `Revised` or `Fiscal Year`, or a fiscal-year token such as
+  `FFY25`, also a split year such as `20 20`; after a label a month and two
+  digits read as a month and a year; not an outline, section or memo number
+  such as `1900.3.3` or `06-38-04`, a bare year or year range without a
+  temporal label such as `Act of 1990` or `Income Limits 2025`, or a month or
+  day without a year), or states another start in the effective-label shape,
+  and does not state the floor itself: such a heading dates the unit's own
+  text, and the prompt then does not offer the floor (a `source_as_of` or
+  `expression_date` on the first of a month still supports that date as
+  itself);
 - a date that the evidence text of a proof atom of the same rule with
   `kind: effective_period` prints;
 - the start date that the unit's recorded publisher heading states in the

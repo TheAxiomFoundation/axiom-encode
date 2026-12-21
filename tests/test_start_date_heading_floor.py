@@ -3,9 +3,10 @@
 A table block whose witnessed heading prints a date ("Effective: October 1,
 2024") dates its own text. The calendar evidence floor only rounds the
 corpus snapshot date, so for such a unit it is no support: a start that is
-the floor is refused. A heading that looks dated but does not parse (a split
-year, "October 1, 20 20") bars the floor too. Every heading here is
-synthetic; none is corpus text.
+the floor is refused. A heading that dates the text but does not parse (a
+split year, "October 1, 20 20") bars the floor too; an outline, section or
+memo number, a year without a temporal label and a month without a year do
+not. Every heading here is synthetic or a stored heading shape.
 """
 
 from __future__ import annotations
@@ -50,47 +51,189 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
 @pytest.mark.parametrize(
     ("heading", "dated"),
     [
+        # (a) a month name with a year, also a split year
         ("Effective: October 1, 2024", True),
         ("Effective: October 1, 20 20", True),
+        ("Standards effective May 2025", True),
+        ("Repayment of overpayments occurring prior to April 3, 1982", True),
+        ("Standards Oct '25", True),
+        ("Standards Oct \u201925", True),
+        # (a) a number run of exactly a month and a year
+        ("Effective 10-2025", True),
+        ("Effective 10\u20132025", True),
+        ("Household Composition (Change #2-2023)", True),
+        ("Counties Exempt 12/96 Through 12/98", True),
+        ("Rates 12/96", True),
+        ("(TN 12 - 10/2024)", True),
+        # (b) a full numeric date
+        ("Effective 2024/10/01", True),
+        ("Effective 2024-10-01", True),
+        ("Effective 10.1.2024", True),
+        ("Effective 10-01-2025", True),
+        ("Rates 10/1/2025", True),
+        ("Rates 10/01/25", True),
+        # (c) a year or a month-year stamp right after a temporal label
         ("Effective 20 20", True),
-        ("October Rates", True),
-        ("Rates for Oct.", True),
-        ("Rates from Dec 1", True),
-        ("Effective MAY 1", True),
-        ("Effective May. 1", True),
-        ("2024-2025 Income Limits", True),
-        ("Income Limits 2024-25", True),
+        ("Rates (Rev. 10-24)", True),
+        ("Revised 10-24", True),
         ("FFY25 Standards", True),
         ("FFY 25 Standards", True),
         ("SFY25 Rates", True),
-        ("Effective 2024/10/01", True),
-        ("Effective 10.1.2024", True),
-        ("Rates (Rev. 10-24)", True),
-        ("TN 12 (10-24)", True),
-        ("Counties Exempt 12/96 Through 12/98", True),
-        ("Household Composition (Change #2-2023)", True),
-        ("Revised 10-24", True),
-        ("Effective 10-2025", True),
-        ("Standards 10.2025", True),
-        ("Standards Oct-25", True),
-        ("Standards Oct/25", True),
-        ("Effective 10/1", True),
-        # Strict: a month name is a date word also in a name.
-        ("March of Dimes Deduction", True),
+        ("SFY-25", True),
+        ("FY-2025", True),
+        ("FY\u201925 Standards", True),
+        ("Federal Fiscal Year 2025 Income Standards", True),
+        ("Calendar Year 2025 Limits", True),
+        ("Effective 2024-25", True),
+        ("Eff 2024", True),
+        ("Effective 10-01-24", True),
+        ("Rev. 10-1-24", True),
+        ("Effective 10.01.24", True),
+        ("Revised Oct-25", True),
+        # After a label, a month and two digits read as a month and a year.
+        ("Effective Jun-30", True),
+        # Two dates joined by a dash or a slash.
+        ("Income Standards 10/1/2025-9/30/2026", True),
+        ("Standards 10/01/2025\u201309/30/2026", True),
+        ("Effective 10/1/24-9/30/25", True),
+        ("Standards 10/2025-9/2026", True),
+        ("Rates 10.1.2024-9.30.2025", True),
+        ("Standards 2025-10-01/2026-09-30", True),
+        # A label's own abbreviation between the label and the year.
+        ("Income Standards for Federal Fiscal Year (FFY) 2025", True),
+        ("State Fiscal Year (SFY) 2025", True),
+        ("Effective (FFY) 2025", True),
+        # A month name and a year without a space after a comma or a period.
+        ("Effective October 1,2024", True),
+        ("October,2024", True),
+        ("Oct.2024 Rates", True),
+        # A day, a month name and a year; a day range.
+        ("Effective 1-Oct-24", True),
+        ("Revised 01Oct2024", True),
+        ("October 1-2, 2024", True),
+        # More labels: plural fiscal and calendar years, "Effective Dates",
+        # "Revision", "CFY", a label glued to its run.
+        ("Effective Dates 2024", True),
+        ("Revision 10-24", True),
+        ("CFY 2025", True),
+        ("A. Exhibit of values for CY 2006", True),
+        ("1Oct24 Standards", True),
+        ("Calendar Years 2024", True),
+        ("Program Years 2024", True),
+        ("Rev2024", True),
+        ("Rev10-24", True),
+        # An acronym or a modal before two digits is not a month.
+        ("SEP 50 Percent Rule", False),
+        ("Persons Who May 60 Days", False),
+        # A fiscal-year range with two-digit years.
+        ("FY24-25 Income Limits", True),
+        ("SFY 24-25 Standards", True),
+        ("FY 24/25 Allotments", True),
+        ("State Fiscal Year 24-25", True),
+        # A separator or a parenthesis between the label and the year.
+        ("Effective: '24", True),
+        ("Fiscal Year: '25", True),
+        ("Revised (2024)", True),
+        ("Effective (10-24)", True),
+        # A month name with two digits that cannot be a day, or a joined year.
+        ("Dec/96 Table", True),
+        ("December 96", True),
+        ("Oct2024 Rates", True),
+        ("Dec 31 Deadline", False),
+        ("Decision2024", False),
+        # A labeled dotted month and four-digit year; a dotted pair stays a
+        # section number otherwise.
+        ("Effective 10.2025", True),
+        ("Rev. 10.24", False),
+        # A month and a four-digit year joined to a transmittal number.
+        ("Overpayment - More than $35,000 (TN 3-10/2024)", True),
+        ("Temporary Assistance (RTN 425/06-2013)", True),
+        # A full date joined to a month and day.
+        ("Effective 10/1-9/30/2026", True),
+        ("Rates 1/1/2025-12/31", True),
+        ("Rates 9/30/2025-10/1", True),
+        # An apostrophe year after a label.
+        ("Revised '24", True),
+        ("Rev. \u201924 Standards", True),
+        # Without a label, two digits after "/" are a year only past 31.
+        ("Rates 12/32", True),
+        ("Rates 12/31", False),
+        ("Rates 10/1/3000", False),
+        # A run right after an abbreviation period.
+        ("Rev.10-24", True),
+        ("Rev.10/2024", True),
+        ("Eff.10/01/2025", True),
+        # A month name, a dash or slash and a four-digit year.
+        ("Revised Oct-2024", True),
+        ("Jan-2025 Standards", True),
+        ("Rates Oct/2024", True),
+        ("October-2024 Rates", True),
+        # Every dash is a dash; every single quote is an apostrophe.
+        ("Rates 10\u201301\u20132025", True),
+        ("Rates 2024\u201310\u201301", True),
+        ("Effective 10\u201101\u20112025", True),
+        ("Standards Oct \u201825", True),
+        ("FY\u201825", True),
+        ("October 1, \u201924", True),
+        ("Effective October of 2024", True),
+        ("Fiscal Year 25 Standards", True),
+        ("Fiscal Years 2024 and 2025", True),
+        # A section run after a label stays a section number.
+        ("Revised 1900-3-3 Verification", False),
+        ("Exceptions From 1900-3-3", False),
+        ("Changes Since 2000-3-2-4", False),
+        ("Revised 1900/3/3", False),
+        ("Revised 2024-1", False),
+        ("Sections 4.10 Through 4.15", False),
+        ("Exceptions From 4.12", False),
+        # A month or a day without a year does not date the text.
+        ("October Rates", False),
+        ("Rates for Oct.", False),
+        ("Rates from Dec 1", False),
+        ("Effective MAY 1", False),
+        ("Effective 10/1", False),
+        ("March of Dimes Deduction", False),
+        # Without a label, a month and two digits can be a month and a day.
+        ("Standards Oct-25", False),
+        ("Standards Oct/25", False),
+        ("Oct\u201325 Rates", False),
+        ("Payments to 9/11 Victims", False),
+        ("Prorate 1/12 of Annual Income", False),
+        ("Effective 25 days after", False),
+        # A year range or a bare year without a temporal label names no date.
+        ("2024-2025 Income Limits", False),
+        ("Income Limits 2024-25", False),
+        ("Income Limits 2025", False),
+        # A month-year stamp with a dash and no label reads as a range.
+        ("TN 12 (10-24)", False),
         # An acronym or a name that only starts like a month is not.
         ("SEP Participants", False),
         ("Self-Employment Plan (SEP)", False),
         ("Jan Smith Exemption", False),
         ("Table 120 10", False),
         ("Effective 20 249", False),
+        ("Standards October 1, 20 249", False),
         ("Section 4-3", False),
         ("Household of 1-3", False),
         ("Standards Oct-250", False),
-        ("Standards effective May 2025", True),
-        ("Repayment of overpayments occurring prior to April 3, 1982", True),
-        ("(TN 12 - 10/2024)", True),
+        # Only a whole number run of a month and a year, or a full date, counts.
+        ("Item 112/24", False),
+        ("Chapter 10/24/3", False),
+        ("Ratio 15/25", False),
+        ("Chapter 3.10.25", False),
+        # A dotted, or hyphenated year-first, number run is a section number.
+        ("Standards 10.2025", False),
+        ("Chapter 7.2010 Definitions", False),
+        ("1900-3-3 Verification", False),
+        ("WAG 06-38-2004", False),
+        # A section run after a temporal label is still a section number.
+        ("Revised 1900.3.3 Verification", False),
+        ("Exceptions From 1900.3.3", False),
+        ("Changes Since 2000.3.2.4", False),
+        ("Defy 25", False),
         ("Standard deductions by household size", False),
         ("Rates that may apply", False),
+        ("Notify 25 Households", False),
         ("Table 12", False),
         ("Block 4", False),
         ("", False),
@@ -99,6 +242,117 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
 )
 def test_heading_looks_dated(heading, dated):
     assert heading_looks_dated(heading) is dated
+
+
+# Each label is caught with a bare year right after it (known-bad: a year
+# that a temporal label dates must bar the floor).
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Effective",
+        "Effective:",
+        "Effective in",
+        "Eff",
+        "Rev",
+        "Expire",
+        "Fiscal Year",
+        "Federal Fiscal Year",
+        "Calendar Year",
+        "Program Year",
+        "Effective Date:",
+        "Effective on",
+        "Eff.",
+        "Prior to",
+        "Before",
+        "After",
+        "Through",
+        "Thru",
+        "Until",
+        "Till",
+        "As of",
+        "Since",
+        "From",
+        "Beginning",
+        "Starting",
+        "Ending",
+        "Ended",
+        "Expires",
+        "Revised",
+        "Rev.",
+        "Updated",
+        "Amended",
+        "Issued",
+        "Dated",
+    ],
+)
+@pytest.mark.parametrize(
+    "year", ["2024", "20 24", "1982", "10-24", "10/24", "Oct-25", "10-01-24"]
+)
+def test_year_after_a_temporal_label_is_dated(label, year):
+    heading = f"Income Limits {label} {year}"
+    assert heading_looks_dated(heading)
+    assert evidence(heading).floor_barred_by_heading
+
+
+# The stored headings whose floor start the earlier strict test refused: the
+# outline or section number, a law named by its year and a memo identifier
+# are not dates; a limit date is.
+@pytest.mark.parametrize(
+    "heading",
+    [
+        pytest.param("1900.3.3 Verification", id="section-1900.3.3"),
+        pytest.param(
+            "2000.3.2.1 Procedure to Calculate Income", id="section-2000.3.2.1"
+        ),
+        pytest.param(
+            "2000.3.2.4 Allowable Self-Employment Expenses", id="section-2000.3.2.4"
+        ),
+        pytest.param(
+            "550.527 The Radiation Exposure Compensation Act of 1990",
+            id="act-of-1990",
+        ),
+        pytest.param(
+            "550.530 AmeriCorps and the National and Community Service Trust Act"
+            " of 1993",
+            id="act-of-1993",
+        ),
+        pytest.param(
+            "1. \u201cCuban-Haitian\u201d Adjustment Under the Immigration Reform"
+            " and Control Act of 1986 (IRCA)",
+            id="act-of-1986",
+        ),
+        pytest.param("WAG 06-38-04", id="memo-06-38-04"),
+        pytest.param("PM 17-01-02", id="memo-17-01-02"),
+        pytest.param("1900.8.3 Verification at Recertification", id="section-1900.8.3"),
+        pytest.param(
+            "3100.1.2 Qualifying Work Quarters for 1978 and Later", id="for-1978"
+        ),
+    ],
+)
+def test_marker_or_name_heading_keeps_the_floor(heading):
+    assert not heading_looks_dated(heading)
+    assert not evidence(heading).floor_barred_by_heading
+    assert start_issues(FLOOR.isoformat(), evidence(heading)) == []
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        pytest.param(
+            "2. The Exclusion - Months Prior To December 1988",
+            id="prior-to-december-1988",
+        ),
+        pytest.param(
+            "2. Conditional Entry Pursuant to Section 203(a)(7) of the Immigration"
+            " and Nationality Act (INA) as in Effect Prior to 4/1/80",
+            id="prior-to-4/1/80",
+        ),
+    ],
+)
+def test_limit_date_heading_still_bars_the_floor(heading):
+    assert heading_looks_dated(heading)
+    assert evidence(heading).floor_barred_by_heading
+    assert len(start_issues(FLOOR.isoformat(), evidence(heading))) == 1
 
 
 @pytest.mark.parametrize(
@@ -110,7 +364,8 @@ def test_heading_looks_dated(heading, dated):
         "Effective: October 1, 20 20",
         # A limit is not a start, but it still dates the text.
         "Repayment of overpayments occurring prior to April 3, 1982",
-        "October Rates",
+        # A bare year right after a temporal label.
+        "Rates Effective 2024",
     ],
 )
 def test_dated_heading_bars_the_evidence_floor(heading):
@@ -118,13 +373,26 @@ def test_dated_heading_bars_the_evidence_floor(heading):
     assert len(found) == 1
     message = str(found[0])
     assert (
-        "prints or looks to print a date, so the evidence floor `2026-08-01` "
+        "dates the unit's text (a month with a year, a full date, a year "
+        "after a temporal label, or another stated start), so the evidence "
+        "floor `2026-08-01` "
         "is not support" in message
     )
     assert "the evidence floor `2026-08-01` (first day" not in message
     # The corpus snapshot dates and the scaffold still support a start.
     for start in (SNAPSHOT, SCAFFOLD_START):
         assert start_issues(start.isoformat(), evidence(heading)) == []
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Income Limits Effective 2025-7-1", "Effective 2024-1-1", "Effective: 2024-1-15"],
+)
+def test_a_heading_start_bars_the_floor_also_in_a_short_run(heading):
+    # The heading states a start that is not the floor: the floor yields even
+    # when the run alone is too short to read as a dated run.
+    assert evidence(heading).floor_barred_by_heading
+    assert len(start_issues(FLOOR.isoformat(), evidence(heading))) == 1
 
 
 def test_heading_start_still_supports_the_start_when_the_floor_is_barred():
@@ -143,6 +411,10 @@ def test_heading_start_still_supports_the_start_when_the_floor_is_barred():
     [
         None,
         "Standard deductions by household size",
+        # A month without a year, a section number, a year in a name.
+        "October Rates",
+        "1900.3.3 Verification",
+        "Trust Act of 1993",
         # The heading states the floor itself.
         "Effective: August 1, 2026",
     ],
@@ -184,7 +456,7 @@ def test_preferred_start_leaves_the_barred_floor():
 
 HEADING_BARS_SNAPSHOT = (
     "is not a basis for this unit, because the unit's recorded publisher "
-    "heading prints a date"
+    "heading dates the unit's text"
 )
 FLOOR_PREFERRED = "Without a printed or heading date, use `2026-08-01`."
 
@@ -193,7 +465,9 @@ def test_start_rule_does_not_offer_a_barred_floor():
     text = render_start_basis_guidance(
         source_as_of=SNAPSHOT,
         evidence_floor=FLOOR,
-        snapshot_barriers=("the unit's recorded publisher heading prints a date",),
+        snapshot_barriers=(
+            "the unit's recorded publisher heading dates the unit's text",
+        ),
     )
     assert "`snapshot`: the evidence floor `2026-08-01`" not in text
     assert HEADING_BARS_SNAPSHOT in text
