@@ -409,6 +409,7 @@ from .harness.validator_pipeline import (
     _rulespec_rule_formula_rule_records,
     _rulespec_target_is_descendant_of,
     _safe_load_unique_keys,
+    _symlink_audit_memo_scope,
     _table_row_id_keys,
     extract_embedded_source_text,
     extract_typed_numeric_occurrences_from_text,
@@ -8088,34 +8089,43 @@ def _execute_rulespec_test_file(
     }
     declared_relation_slots = _rulespec_declared_relation_slots(artifact)
 
-    for index, case in enumerate(cases):
-        case_name = str(case.get("name") or f"case_{index}")
-        try:
-            failures.extend(
-                _execute_rulespec_test_case(
-                    test_file,
-                    case,
-                    case_name=case_name,
-                    compiled_path=compiled_path,
-                    binary=binary,
-                    axiom_rules_path=axiom_rules_path,
-                    env=env,
-                    parameter_by_id=parameter_by_id,
-                    derived_ids=derived_ids,
-                    derived_by_id=derived_by_id,
-                    declared_relation_names=declared_relation_names,
-                    declared_relation_slots=declared_relation_slots,
-                    compiled_relations=artifact.get("program", {}).get("relations", []),
-                    policy_repo_path=item_policy_repo_path,
-                    rulespec_roots=rulespec_roots,
-                    execution_capture=execution_capture,
-                    case_index=index + 1,
+    # Each case resolves its input declarations through the program's import
+    # closure, and every resolution audits the whole checkout for symlinks.
+    # Reuse a passed audit across the cases of this file, as the validator's
+    # own companion runner does: it is served again only while every
+    # directory it walked keeps its lstat stamp, and a failed audit is never
+    # kept, so a symlink added before or between cases is still rejected.
+    with _symlink_audit_memo_scope():
+        for index, case in enumerate(cases):
+            case_name = str(case.get("name") or f"case_{index}")
+            try:
+                failures.extend(
+                    _execute_rulespec_test_case(
+                        test_file,
+                        case,
+                        case_name=case_name,
+                        compiled_path=compiled_path,
+                        binary=binary,
+                        axiom_rules_path=axiom_rules_path,
+                        env=env,
+                        parameter_by_id=parameter_by_id,
+                        derived_ids=derived_ids,
+                        derived_by_id=derived_by_id,
+                        declared_relation_names=declared_relation_names,
+                        declared_relation_slots=declared_relation_slots,
+                        compiled_relations=artifact.get("program", {}).get(
+                            "relations", []
+                        ),
+                        policy_repo_path=item_policy_repo_path,
+                        rulespec_roots=rulespec_roots,
+                        execution_capture=execution_capture,
+                        case_index=index + 1,
+                    )
                 )
-            )
-        except Exception as error:
-            failures.append(
-                {"file": str(test_file), "case": case_name, "message": str(error)}
-            )
+            except Exception as error:
+                failures.append(
+                    {"file": str(test_file), "case": case_name, "message": str(error)}
+                )
 
     if execution_capture is not None:
         from .harness.scoped_execution import observation

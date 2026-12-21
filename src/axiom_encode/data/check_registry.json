@@ -1250,6 +1250,18 @@
       "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
     },
     {
+      "category": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "cause": "infra",
+      "fix": "Read the step's log; this is a runner fault, so dispatch again.",
+      "gate": "workflow",
+      "id": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "requires": "The runner temp directory takes the NUL-separated engine checkout path, and the verified composer path when one is provisioned.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Prepare retired source metadata measurement arguments",
+      "title": "The migration measurement arguments could not be written",
+      "why": "This step only writes the arguments that the migration step reads. No model ran, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:prepare-retired-source-metadata-pull-request-branch",
       "cause": "infra",
       "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",

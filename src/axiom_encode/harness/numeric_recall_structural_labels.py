@@ -70,7 +70,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     whole line at the top of the page (at most two lines of text before it),
     and the unit must hold exactly one such line. A header inside
     a sentence, a second header line and ``10/24`` in body text keep their
-    demand.
+    demand. The same proof keeps the line out of the complete-source
+    arithmetic reading (`source_completeness._proven_running_header_scope`),
+    so its ``MM/YY`` is not read as a division.
 ``footnote/table-cell-marker`` and ``footnote/definition-label``
     One narrow layout, the one of the stored flattened tables: the rows of a
     table on one physical line, each a capitalized row key and its amounts, a

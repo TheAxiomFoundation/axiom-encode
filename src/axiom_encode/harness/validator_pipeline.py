@@ -37981,6 +37981,17 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     # ``onerror``. Such a directory was not audited and has no stamp here, so
     # a symlink added to it later would not change any recorded stamp.
     walk_errors: list[OSError] = []
+    # ``os.walk`` lists a directory before the loop body can stamp it, so an
+    # entry added between that listing and the stamp would be in the stamp
+    # but never checked. Stamp each directory before it is listed too (the
+    # top before the walk; a child in its parent's body, because a top-down
+    # walk lists a child only after the parent's body runs), and keep the
+    # audit only when that stamp equals the ones taken after the listing.
+    # This decides only whether the audit is kept; what it raises is the
+    # uncached audit's.
+    listed_stamps: dict[Path, _PathMutationStamp | None] = {
+        Path(checkout): _path_mutation_stamp(Path(checkout))
+    }
     for current, directory_names, file_names in os.walk(
         checkout,
         followlinks=False,
@@ -37993,6 +38004,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
                 f"{label} changed during symlink audit: {current_path}"
             )
         directory_stamps.append((current_path, current_stamp))
+        for name in directory_names:
+            listed_stamps[current_path / name] = _path_mutation_stamp(
+                current_path / name
+            )
         for name in (*directory_names, *file_names):
             candidate = current_path / name
             if candidate.is_symlink():
@@ -38006,6 +38021,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     if (
         not walk_errors
         and stable_stamps == tuple(directory_stamps)
+        and all(
+            listed_stamps.get(directory) == stamp
+            for directory, stamp in directory_stamps
+        )
         and Path(checkout).resolve() == memo_key
     ):
         memo[memo_key] = _CachedSymlinkAudit(directory_stamps=stable_stamps)

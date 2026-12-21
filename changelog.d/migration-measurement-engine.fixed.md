@@ -1,0 +1,1 @@
+The retired source metadata migration step passes the pinned rules engine checkout, and the verified composer when it is provisioned, so a plan with a waiver transition is measured in the lane instead of refused.

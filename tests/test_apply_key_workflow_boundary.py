@@ -189,14 +189,9 @@ def test_key_bearing_argument_readers_refuse_redirected_files_before_read() -> N
     steps = list(_key_steps(_workflow()))
     assert len(steps) == 20
     for _, _, step in steps:
-        if step.get("id") == "retired_source_metadata_migration":
-            # This launcher passes inline arguments and reads no prepared argv.
-            assert not any(
-                command[0] == "mapfile"
-                for command in _simple_shell_commands(step["run"])
-            )
-        else:
-            _assert_prepared_arguments_checked_before_read(step["run"])
+        # The migration launcher passes its fixed arguments inline and reads
+        # the measurement arguments that a step without the key prepared.
+        _assert_prepared_arguments_checked_before_read(step["run"])
 
 
 @pytest.mark.parametrize("removed", ["symlink", "regular", "both"])
@@ -292,6 +287,13 @@ def test_helper_preparation_steps_precede_each_key_bearing_encode_step() -> None
                 and not list(_secret_references(earlier))
                 for earlier in steps[:index]
             )
+            preparation = steps[index - 1]
+            assert (
+                preparation.get("id") == "retired_source_metadata_measurement_arguments"
+            )
+            assert preparation.get("if") == step.get("if")
+            assert not list(_secret_references(preparation))
+            assert KEY_ENV not in preparation.get("env", {})
             continue
         preparations = re.findall(
             r"steps\.(prepare_(?:encode_apply|apply_\d{2}))\.outputs\.ready",
