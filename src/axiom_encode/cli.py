@@ -52475,9 +52475,10 @@ def _embedded_scalar_parameter_rule(
     source_atom: dict[str, Any],
     corpus_citation_path: str | None = None,
 ) -> dict[str, Any]:
-    effective_from = (
-        _normalized_rulespec_date(source_version.get("effective_from")) or "0001-01-01"
-    )
+    # The extracted parameter starts where its source version starts, under
+    # either start key; the scaffold only when the source states no start
+    # (the start-basis rule then refuses it).
+    effective_from = _stated_rulespec_start(source_version) or "0001-01-01"
     parameter_version: dict[str, Any] = {
         "effective_from": effective_from,
         "formula": literal,
@@ -52498,6 +52499,20 @@ def _embedded_scalar_parameter_rule(
     if unit is not None:
         parameter_rule["unit"] = unit
     return parameter_rule
+
+
+def _stated_rulespec_start(container: Mapping[str, Any]) -> str | None:
+    """The start that a version (or a rule's implicit version) states.
+
+    ``from`` is the engine's alias of ``effective_from``. A container with
+    both keys, or with neither, states no start this function can copy.
+    """
+
+    if "effective_from" in container and "from" in container:
+        return None
+    return _normalized_rulespec_date(
+        container.get("effective_from", container.get("from"))
+    )
 
 
 def _normalized_rulespec_date(value: Any) -> str | None:
@@ -54804,15 +54819,24 @@ def _negated_sum_where_predicate_rule(
 
 
 def _first_effective_from(rule: dict[str, Any]) -> str:
+    """The first start ``rule`` states, for a helper rule built from it.
+
+    Explicit versions are read in order; a rule with no versions is its own
+    implicit version. Either start key counts (``from`` is the engine's
+    alias). The scaffold only when the rule states no start: the start-basis
+    rule then refuses it.
+    """
+
     versions = rule.get("versions")
-    if isinstance(versions, list):
+    if isinstance(versions, list) and versions:
         for version in versions:
             if not isinstance(version, dict):
                 continue
-            effective_from = version.get("effective_from")
-            if isinstance(effective_from, str) and effective_from.strip():
-                return effective_from.strip()
-    return "0001-01-01"
+            start = _stated_rulespec_start(version)
+            if start is not None:
+                return start
+        return "0001-01-01"
+    return _stated_rulespec_start(rule) or "0001-01-01"
 
 
 def _source_atom_for_negated_sum_where_predicate(

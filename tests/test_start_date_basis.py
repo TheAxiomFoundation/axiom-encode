@@ -1642,3 +1642,61 @@ def test_the_replacement_lane_validates_with_no_repair_predecessor(
         (WITHOUT, "2025-07-04"),
         (WITHOUT, "2025-10-01"),
     ]
+
+
+# --------------------------------------------------------------------------
+# Automatic repairs copy the source start (no scaffold fallback)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rule", "expected"),
+    [
+        ({"versions": [{"effective_from": "2025-10-01"}]}, "2025-10-01"),
+        ({"versions": [{"from": "2025-10-01"}]}, "2025-10-01"),
+        ({"versions": [{"from": date(2025, 10, 1)}]}, "2025-10-01"),
+        ({"versions": [{"formula": "x"}, {"from": "2025-10-01"}]}, "2025-10-01"),
+        # A rule with no versions is its own implicit version.
+        ({"effective_from": date(2025, 10, 1), "formula": "x"}, "2025-10-01"),
+        ({"from": "2025-10-01", "formula": "x"}, "2025-10-01"),
+        ({"versions": [], "from": "2025-10-01"}, "2025-10-01"),
+        # Explicit versions replace the rule-level fields.
+        ({"versions": [{"formula": "x"}], "from": "2025-10-01"}, "0001-01-01"),
+        # Both keys, or neither: no start to copy.
+        (
+            {"versions": [{"effective_from": "2025-10-01", "from": "2025-10-01"}]},
+            "0001-01-01",
+        ),
+        ({"formula": "x"}, "0001-01-01"),
+    ],
+)
+def test_a_helper_rule_starts_where_its_source_rule_starts(rule, expected):
+    from axiom_encode import cli
+
+    assert cli._first_effective_from(rule) == expected
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ({"effective_from": "2025-10-01", "formula": "x * 6"}, "2025-10-01"),
+        ({"from": "2025-10-01", "formula": "x * 6"}, "2025-10-01"),
+        ({"from": date(2025, 10, 1), "formula": "x * 6"}, "2025-10-01"),
+        ({"formula": "x * 6"}, "0001-01-01"),
+    ],
+)
+def test_an_extracted_parameter_starts_where_its_source_version_starts(
+    version, expected
+):
+    from axiom_encode import cli
+
+    rule = cli._embedded_scalar_parameter_rule(
+        {"name": "amount", "source": "s"},
+        name="max_size",
+        literal="6",
+        dtype="Count",
+        unit=None,
+        source_version=version,
+        source_atom={"kind": "value"},
+    )
+    assert rule["versions"] == [{"effective_from": expected, "formula": "6"}]
