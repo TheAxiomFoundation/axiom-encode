@@ -439,6 +439,66 @@ def test_second_selector_comparison_that_decides_the_pair_is_refused(formula):
     assert PAIR in _net_variant_checks(NET_CLAUSE, formula, cases)
 
 
+def _far_cases(far_target, **far_outputs):
+    return [
+        _net("far_above", {TOGGLE: 500}, {TARGET: far_target, **far_outputs}),
+        _net(
+            "below_minimum", {TOGGLE: 40}, {TARGET: 0, **dict.fromkeys(far_outputs, 0)}
+        ),
+    ]
+
+
+def test_arithmetic_on_the_selector_that_moves_the_threshold_is_refused():
+    """Nothing is paid until 450: the stated minimum does not decide it."""
+
+    formula = (
+        f"if {TOGGLE} >= flat_minimum: min(flat_amount, max(0, {TOGGLE} - 450))\n"
+        "          else: 0"
+    )
+    assert PAIR in _net_variant_checks(NET_CLAUSE, formula, _far_cases(50))
+
+
+def test_local_rule_that_also_reads_the_selector_is_refused():
+    formula = (
+        f"if {TOGGLE} >= flat_minimum and outlay_gate > 0: flat_amount\n"
+        "          else: 0"
+    )
+    gate = _derived(
+        NET_CITATION, NET_NOTICE, "outlay_gate", "Money", f"max(0, {TOGGLE} - 450)"
+    )
+    module = _net_rule(formula) + gate
+    cases = _far_cases(150, outlay_gate=50)
+    cases[1]["output"][f"{NET_PREFIX}#outlay_gate"] = 0
+    assert PAIR in _net_checks([*cases, *SIDE_CASES], module=module)
+
+
+def test_derived_selector_with_its_own_threshold_is_refused():
+    formula = "if counted_outlays >= flat_minimum: flat_amount\n          else: 0"
+    counted = _derived(
+        NET_CITATION,
+        NET_NOTICE,
+        "counted_outlays",
+        "Money",
+        f"if {TOGGLE} >= 450: {TOGGLE}\nelse: 0",
+    )
+    module = _net_rule(formula) + counted
+    cases = _far_cases(150, counted_outlays=500)
+    cases[1]["output"][f"{NET_PREFIX}#counted_outlays"] = 0
+    assert PAIR in _net_checks([*cases, *SIDE_CASES], module=module)
+
+
+def test_unstated_upper_cap_on_the_selector_is_refused():
+    formula = (
+        f"if {TOGGLE} >= flat_minimum and {TOGGLE} < 450: flat_amount\n"
+        "          else: 0"
+    )
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01}, {TARGET: 150}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(NET_CLAUSE, formula, cases)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)

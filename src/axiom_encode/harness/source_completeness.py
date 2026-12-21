@@ -48261,6 +48261,10 @@ def _clause_comparison_witness(
       comparison phrase ("more than $145", "at least $35.01");
     - the bound and the selector are the same kind of number: a dollar amount
       for a Money selector, a plain number for a count or other number;
+    - the selector is a declared input, every comparison on it keeps a stated
+      bound in one direction or the other, and a replay of the exception case
+      with the selector just inside the bound still changes the output
+      (`_effect_holds_at_stated_edge`);
     - polarity: that comparison keeps the stated bound in the source's
       direction, holds at the exception value and fails at the ordinary one,
       the exception side neither blocks nor zeroes the output, and the
@@ -48460,6 +48464,19 @@ def _clause_comparison_witness(
         input_declarations=input_declarations,
         principal_rules=principal_rules,
     )
+    # The selector is a declared input (a derived selector can hold its own,
+    # unstated threshold), and every comparison on it keeps a stated bound in
+    # one direction or the other: an unstated cap may also decide the output.
+    if witness.selector_name not in input_declarations or not all(
+        _comparison_keeps_a_stated_bound(
+            predicate, constant, bounds, is_money=selector_is_money
+        )
+        or _comparison_keeps_a_stated_bound(
+            predicate, constant, bounds, is_money=selector_is_money, negated=True
+        )
+        for predicate, constant in comparisons
+    ):
+        return False
     # Polarity from the rule body: the formula states the source's comparison
     # in the source's direction, it holds at the exception value only, and the
     # exception side carries the effect (it neither blocks nor zeroes).
@@ -48476,6 +48493,14 @@ def _clause_comparison_witness(
             for predicate, constant in comparisons
         )
         and _exception_witness_satisfies_requirement(witness, requirement, rule=rule)
+        and _effect_holds_at_stated_edge(
+            witness,
+            pair_cases=pair_cases,
+            bounds=bounds,
+            is_money=bool(selector_is_money),
+            principal_rules=principal_rules,
+            formula_environment=formula_environment,
+        )
     ):
         return True
     return requirement == "enable" and _clause_implication_enables(
@@ -48490,6 +48515,79 @@ def _clause_comparison_witness(
             principal_rules=principal_rules,
         ),
     )
+
+
+def _effect_holds_at_stated_edge(
+    witness: _ExceptionWitness,
+    *,
+    pair_cases: Sequence[dict[str, Any]],
+    bounds: Sequence[_StatedBound],
+    is_money: bool,
+    principal_rules: Mapping[str, dict[str, Any]],
+    formula_environment: Mapping[str, Any],
+) -> bool:
+    """Replay the exception case with the selector just inside the stated
+    bound. The output there must still differ from the ordinary case: a second
+    use of the selector (arithmetic, another local rule) may hold the real
+    threshold."""
+
+    if witness.numeric_transition is None:
+        return False
+    ordinary_value, exception_value = witness.numeric_transition
+    step = 0.01 if is_money else 1.0
+    edges = {
+        value + step if relation == ">" else value - step if relation == "<" else value
+        for value, relation, _is_dollar_amount in bounds
+        if _STATED_RELATION_HOLDS[relation](exception_value, value)
+        and not _STATED_RELATION_HOLDS[relation](ordinary_value, value)
+    }
+    if len(edges) != 1:
+        return False
+    edge = next(iter(edges))
+
+    def selector_key(case: dict[str, Any]) -> Any:
+        inputs = case.get("input")
+        keys = [
+            key
+            for key in (inputs if isinstance(inputs, dict) else {})
+            if witness.selector_name in _input_key_names(key)
+        ]
+        return keys[0] if len(keys) == 1 else None
+
+    sides: dict[str, dict[str, Any]] = {}
+    for case in pair_cases:
+        key = selector_key(case)
+        if key is None:
+            return False
+        value = _rulespec_runtime_decimal(case["input"][key])
+        if value is None:
+            return False
+        for side, expected in (
+            ("ordinary", ordinary_value),
+            ("exception", exception_value),
+        ):
+            if math.isclose(float(value), expected, rel_tol=0.0, abs_tol=1e-9):
+                sides[side] = case
+    if set(sides) != {"ordinary", "exception"}:
+        return False
+    exception_case = sides["exception"]
+    key = selector_key(exception_case)
+    edge_case = {
+        **exception_case,
+        "input": {**exception_case["input"], key: edge if is_money else int(edge)},
+    }
+    replays = [
+        _case_dependency_environment(
+            dict(principal_rules),
+            case,
+            formula_environment=dict(formula_environment),
+            require_asserted_value=False,
+        ).get(witness.rule_name)
+        for case in (sides["ordinary"], edge_case)
+    ]
+    if any(value is None for value in replays):
+        return False
+    return not _formula_runtime_values_equal(*replays)
 
 
 def _nodes_outside_comparisons(expression: ast.AST) -> Iterator[ast.AST]:
