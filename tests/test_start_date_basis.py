@@ -1070,6 +1070,8 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
         {"title": "Income Limits FY 2026"},
         # The snapshot date inside other text is not an exact echo.
         {"verified": "verified 2026-07-17"},
+        # An ISO date joined to other words by dashes or slashes.
+        {"pdf_url": "https://example.invalid/notice-2025-10-01.pdf"},
     ],
     ids=[
         "source-credit",
@@ -1080,6 +1082,7 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
         "nested",
         "fy",
         "echo-in-text",
+        "joined-iso",
     ],
 )
 def test_a_metadata_string_that_prints_a_date_bars_the_snapshot(metadata):
