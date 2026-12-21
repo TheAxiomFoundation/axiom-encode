@@ -118,6 +118,8 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Effective Dates 2024", True),
         ("Revision 10-24", True),
         ("CFY 2025", True),
+        ("A. Exhibit of values for CY 2006", True),
+        ("1Oct24 Standards", True),
         ("Calendar Years 2024", True),
         ("Program Years 2024", True),
         ("Rev2024", True),

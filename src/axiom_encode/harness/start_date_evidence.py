@@ -507,17 +507,18 @@ def heading_effective_date(heading: str | None) -> date | None:
 # "1900-3-3", "06-38-04", "17-01-02", "7.2010"); a year without a temporal
 # label names something else ("Act of 1990", "Income Limits 2025"); a month or
 # a day without a year ("October Rates", "9/11") dates nothing.
-_HEADING_MONTH_WORD = (
-    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
+_HEADING_MONTH_STEM = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 )
+_HEADING_MONTH_WORD = rf"\b{_HEADING_MONTH_STEM}"
 _HEADING_MONTH = rf"{_HEADING_MONTH_WORD}\b\.?"
 _TEMPORAL_LABEL = (
     r"(?:\b(?:effective(?:\s+dates?)?|eff\b\.?|prior\s+to|before|after|through|"
     r"thru|until|till|as\s+of|since|from|beginning|starting|ending|ended|"
     r"expires?|revised|revision|rev\b\.?|updated|amended|issued|dated)"
     r"|(?P<fiscal>\b(?:(?:federal|state)\s+)?fiscal\s+years?|\bcalendar\s+years?"
-    r"|\bprogram\s+years?|(?<![A-Za-z])[FSC]?FY))"
+    r"|\bprogram\s+years?|(?<![A-Za-z])(?:[FSC]?FY|CY)))"
     # The label's own abbreviation may follow it: "Fiscal Year (FFY) 2025".
     r"(?:\s*[(\[][A-Za-z]{1,5}[)\]])?"
     r"\s*[:\-]?\s*[(\[]?\s*(?:(?:on|in)\s+)?'?"
@@ -541,7 +542,7 @@ _HEADING_DATED_WORDS = re.compile(
             r"\b(?:january|february|march|april|june|july|august|september|"
             r"october|november|december)\s(?:3[2-9]|[4-9]\d)(?!\d)",
             rf"{_HEADING_MONTH_WORD}(?:19|20)\d{{2}}(?!\d)",
-            rf"(?<!\d)\d{{1,2}}(?P<dmy>-?){_HEADING_MONTH_WORD}\.?(?P=dmy)"
+            rf"(?<!\d)\d{{1,2}}(?P<dmy>-?)(?<![A-Za-z]){_HEADING_MONTH_STEM}\.?(?P=dmy)"
             r"(?:(?:19|20)\d{2}|\d{2})(?!\d)",
             # (c) after a label: a month name and two digits, a split year
             rf"{_TEMPORAL_LABEL}(?:{_HEADING_MONTH}\s?[/\-]\s?\d{{2}}(?!\d)"
@@ -904,7 +905,8 @@ CHECK_START_UNSUPPORTED = declare_check(
         "`source_as_of`, the evidence floor (the first day of the first full "
         "calendar month on or after `source_as_of`; not when the unit's "
         "recorded publisher heading dates the text (a month with a year, a "
-        "full date, a year after a temporal label, or another stated start), "
+        "full date, a year after a temporal label, or another stated start) "
+        "and does not state the floor itself), "
         "a date printed in the "
         "evidence text of an `effective_period` proof atom of the same rule, "
         "or the start date that the unit's recorded publisher heading "
