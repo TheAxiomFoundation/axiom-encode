@@ -4430,11 +4430,28 @@ _US_STREET_ADDRESS_NUMERIC_RECALL = re.compile(
     r"(?:,?\s+[NS]\.?[EW]\.?(?![\w'’-]))?"
     r"(?:,\s*(?:Suite|Ste\.?|Room|Rm\.?)\s+(?=[A-Z]*\d)[A-Z\d]{1,6}(?:-\d{1,6})?"
     r"(?![\w'’-]))?"
-    # The city follows a comma, or opens one of the next two lines.
-    r"(?:,\s*|[ \t]*(?:\r?\n[ \t]*){1,2})[A-Za-z .'-]+,\s*"
+    r",\s*[A-Za-z .'-]+,\s*"
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|M[ADEINOPST]|"
     r"N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
     rf"\s+\d{{5}}(?:{_US_ZIP_PLUS_FOUR_EXTENSION})?(?!\d)"
+)
+# The same address set as a letterhead block (US sources): the house number
+# opens its line, the street stays on that line, and the `City, ST 12345` line
+# follows on one of the next two lines (`5600 Cox Road\n\nGlen Allen, VA
+# 23060`). An amount that ends a line before a block of capitalized words is
+# not a house number: the number must open its own line.
+_US_STREET_ADDRESS_LINE_NUMERIC_RECALL = re.compile(
+    r"(?m)^[ \t]*(?<![\w.,$¢£¥€₹₩+\-−])\d{1,6}"
+    r"[ \t]+[A-Z][A-Za-z.'’-]*(?:[ \t]+[A-Z][A-Za-z.'’-]*){0,4}[ \t]+"
+    r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|Center|Drive|Dr\.?|Lane|Ln\.?|Parkway|"
+    r"Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
+    r"(?:,?[ \t]+[NS]\.?[EW]\.?(?![\w'’-]))?"
+    r"(?:,[ \t]*(?:Suite|Ste\.?|Room|Rm\.?)[ \t]+(?=[A-Z]*\d)[A-Z\d]{1,6}"
+    r"(?:-\d{1,6})?(?![\w'’-]))?"
+    r"[ \t]*(?:\r?\n[ \t]*){1,2}[A-Za-z .'-]+,[ \t]*"
+    r"(?:A[KLRSZ]|C[AOT]|D[CE]|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|M[ADEINOPST]|"
+    r"N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
+    rf"[ \t]+\d{{5}}(?:{_US_ZIP_PLUS_FOUR_EXTENSION})?(?!\d)"
 )
 _US_STREET_ADDRESS_CURRENCY_PREFIX = re.compile(r"(?:[$¢£¥€₹₩]|\b(?i:usd))\Z")
 
@@ -22275,7 +22292,7 @@ _US_TENNESSEE_REGULATION_PATH = re.compile(
 )
 _US_LABELED_FORM_NUMBER = re.compile(
     r"(?m)^[ \t]*FORM[ \t]+NUMBER[ \t]*[-–—:][ \t]*"
-    r"(?P<code>[0-9]{3}-[0-9]{2}-[0-9]{2,4}[A-Z]?)[ \t]*$"
+    r"(?P<code>[0-9]{3}-[0-9]{2}-[0-9]{2,4}[A-Z]?)[ \t\r]*$"
 )
 _US_FORM_REVISION_STAMP = re.compile(
     r"(?<![\w.,/‐-―−-])"
@@ -22287,7 +22304,7 @@ _US_CLOCK_TIME = (
     r"(?:1[0-2]|0?[1-9])(?::[0-5][0-9])?[ \t]*(?:[ap]\.[ \t]?m\.|[AP]\.?M\.?)"
 )
 _US_CLOCK_TIME_RANGE = re.compile(
-    rf"(?<![\w.,:$/-])(?P<first>{_US_CLOCK_TIME})"
+    rf"(?<![\w.,:$/‐-―−-])(?P<first>{_US_CLOCK_TIME})"
     r"[ \t]+(?:to|until|through|-|–|—)[ \t]+"
     rf"(?P<second>{_US_CLOCK_TIME})(?![\w])"
 )
@@ -22298,7 +22315,7 @@ _US_WORKSHEET_LINE_REFERENCE = re.compile(
 )
 _US_MANUAL_PART_REFERENCE_CONTINUATION = re.compile(
     r"(?<![\w.])Part[ \t]+[IVXL]{1,6}\.[A-Z]\.(?P<first>[1-9][0-9]?)"
-    r"[ \t]+(?:and|or)[ \t]+(?P<number>[1-9][0-9]?)(?![\w,]|\.[0-9])"
+    r"[ \t]+(?:and|or)[ \t]+(?P<number>[1-9][0-9]?)(?![\w,])"
 )
 _US_OWN_SECTION_PATH_ITEM = re.compile(
     r"(?<![A-Za-z])(?:in|[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
@@ -22795,7 +22812,12 @@ def _us_worksheet_reference_spans(text: str) -> list[tuple[int, int]]:
             text, line.end("label"), line.end()
         ):
             first, second = int(reference["first"]), int(reference["second"])
-            if first != second and first < label and second < label:
+            if (
+                first != second
+                and first < label
+                and second < label
+                and not _us_locator_is_bound(text, reference.start(), reference.end())
+            ):
                 spans.extend((reference.span("first"), reference.span("second")))
     return spans
 
@@ -25141,6 +25163,11 @@ def authoritative_numeric_recall_text(
                 cleaned,
                 flags=re.IGNORECASE,
             )
+        cleaned = sub(
+            _US_STREET_ADDRESS_LINE_NUMERIC_RECALL,
+            _us_street_address_or_amount,
+            cleaned,
+        )
         cleaned = sub(_BRACKETED_USC_ET_SEQ_CITATION_LIST, "", cleaned)
         if _blank_us_cfr_titles:
             cleaned = mask(cleaned, _us_cfr_section_sign_title_spans(cleaned))

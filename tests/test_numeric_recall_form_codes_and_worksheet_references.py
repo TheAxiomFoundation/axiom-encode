@@ -90,6 +90,7 @@ RULE = "Households must report a change of more than $125 within 10 days."
         "FORM NUMBER – 032-03-729D",
         "FORM NUMBER: 032-03-051",
         "  FORM NUMBER - 032-03-0572  ",
+        "FORM NUMBER - 032-03-0572\r",
     ],
 )
 def test_a_form_number_line_releases_its_code(line):
@@ -104,6 +105,7 @@ def test_a_form_number_line_releases_its_code(line):
     [
         # The code in a sentence, not on its own label line.
         "Send FORM NUMBER - 032-03-0419 to the household.",
+        "Send this FORM NUMBER - 032-03-0419",
         # Text after the code on the line.
         "FORM NUMBER - 032-03-0419 and 125 copies",
         # No label.
@@ -116,8 +118,8 @@ def test_a_form_number_line_releases_its_code(line):
 )
 def test_a_code_without_the_whole_form_number_line_keeps_its_demand(line):
     source = f"Notice\n\n{line}\n\n{RULE}"
-    left = _digits_left(source, line.strip())
-    assert any(ch.isdigit() for ch in left)
+    code = next(word for word in line.split() if word[0].isdigit())
+    assert _digits_left(source, code) == code
 
 
 # --- 10. Form revision stamp -------------------------------------------------
@@ -158,7 +160,7 @@ def test_a_form_revision_stamp_releases_every_digit(stamp):
 def test_a_code_without_the_whole_stamp_keeps_its_demand(stamp):
     source = f"{RULE}\n\n{stamp}\n"
     code = stamp.split(" ")[0]
-    assert any(ch.isdigit() for ch in _digits_left(source, code))
+    assert _digits_left(source, code) == code
 
 
 def test_the_stamp_rule_is_us_only():
@@ -197,6 +199,8 @@ def test_an_office_hours_range_releases_both_times(hours):
         "Work from 13:00 p.m. to 15:00 p.m. counts.",
         # Not joined as a range.
         "At 8 a.m. and at 5 p.m. the worker calls.",
+        # The first hour runs on from a number range.
+        "Rows 10–8 a.m. to 5 p.m. apply.",
     ],
 )
 def test_a_time_outside_a_clock_range_keeps_its_demand(text):
@@ -244,6 +248,22 @@ def test_worksheet_line_references_are_released():
         ),
         # Not inside a numbered row.
         ("Subtract (1 minus 2) from the total.", "no row"),
+        # A quantity binds the parenthesis: a list of rules, not a worksheet.
+        (
+            "1. A household of 1 gets $291.\n2. A household of 2 gets $535.\n"
+            "3. A household of 3 gets (2 plus 1) months.\n",
+            "bound",
+        ),
+        (
+            "1. A household of 1 gets $291.\n2. A household of 2 gets $535.\n"
+            "3. A household of 3 gets (2 plus 1)% more.\n",
+            "bound",
+        ),
+        # Labels that do not open their lines.
+        (
+            "Line 1. Full\nLine 2. Ongoing\nLine 3. Difference (1 minus 2)\n",
+            "not at line start",
+        ),
     ],
 )
 def test_a_reference_without_a_proven_worksheet_keeps_its_demand(text, reason):
@@ -288,6 +308,9 @@ def test_a_part_reference_continuation_is_released(text, released):
         "Apply Part XII.A.5 and 9.5 hours.",
         # No part reference.
         "Wait 5 and 9 months.",
+        # The number runs on into a word or a list.
+        "See Part XII.A.5 and 9b for the rule.",
+        "Apply Part XII.A.5 and 9, the household size.",
     ],
 )
 def test_a_part_reference_continuation_without_its_structure_keeps_its_demand(text):
@@ -334,11 +357,20 @@ def test_a_street_address_with_its_city_line_is_released(address):
         "5600 Cox Road\n\n\n\nGlen Allen, VA 23060",
         # An amount, not a house number.
         "$5600 Cox Road\nGlen Allen, VA 23060",
+        # An amount that ends a line before a letterhead block.
+        "The deduction is 5600\nEligibility Center\nRichmond, VA 23219",
+        "Maximum deduction 5600\nCustomer Service Center\n\nRichmond, VA 23219",
+        "Deduct 5600 Service Center\nRichmond, VA 23219",
     ],
 )
 def test_a_street_address_without_its_city_line_keeps_its_demand(address):
     source = f"Write to:\n\n{address}\n\n{RULE}"
     assert 5600.0 in _demanded(source)
+
+
+def test_the_letterhead_address_rule_is_us_only():
+    source = f"Write to:\n\n5600 Cox Road\n\nGlen Allen, VA 23060\n\n{RULE}"
+    assert 5600.0 in _demanded(source, NON_US)
 
 
 # --- Values next to these shapes keep their demand ---------------------------
