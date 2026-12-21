@@ -1,3 +1,7 @@
+## 0.2.2494
+
+- Prove running page headers and footers against the document's other pages (#2757)
+
 ## 0.2.2493
 
 - Discharge NZ Part-of-Schedule chains, ITA alphanumeric sections, and Income Test locators (#2766)
