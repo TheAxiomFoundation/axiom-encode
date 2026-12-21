@@ -48085,6 +48085,15 @@ _STATED_BOUND_NEGATION = re.compile(
     r"\b(?:not|no|never|nor|without|neither)\b|n['\u2019]t\b", flags=re.IGNORECASE
 )
 _StatedBound = tuple[float, str, bool]
+# Narrowing only: a clause with a negative effect ("are disregarded", "no
+# deduction is allowed") turns the stated side into the blocked side, which
+# the direct comparison path does not model.
+_NEGATIVE_EFFECT_CUE = re.compile(
+    r"\b(?:not|no|never|nor|neither|cannot|without|unless|except(?:ing)?|"
+    r"disregarded|ignored|denied|excluded|disallowed|ineligible|unavailable)\b"
+    r"|n['\u2019]t\b",
+    flags=re.IGNORECASE,
+)
 
 
 def _stated_bounds(
@@ -48547,6 +48556,7 @@ def _clause_comparison_witness(
     # exception side carries the effect (it neither blocks nor zeroes).
     if (
         requirement in {"change", "enable"}
+        and not any(_NEGATIVE_EFFECT_CUE.search(excerpt) for excerpt in owned_excerpts)
         and not witness.blocks
         and not witness.zeroes
         and any(

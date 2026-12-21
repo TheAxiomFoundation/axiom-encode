@@ -577,6 +577,45 @@ def test_selector_read_beyond_the_parsed_expressions_is_refused():
     assert PAIR in _net_variant_checks(NET_CLAUSE, formula, cases)
 
 
+@pytest.mark.parametrize(
+    ("clause", "formula", "inside", "outside", "minimum"),
+    [
+        (
+            "Outlays under $40.01 are disregarded when using the flat deduction.",
+            f"if {TOGGLE} < flat_minimum: flat_amount\n          else: 0",
+            40,
+            40.01,
+            40.01,
+        ),
+        (
+            "If outlays are less than $40.01, no flat deduction is allowed.",
+            f"if {TOGGLE} < flat_minimum: flat_amount\n          else: 0",
+            40,
+            40.01,
+            40.01,
+        ),
+        (
+            "Outlays of more than $145 are not deductible when using the flat "
+            "deduction.",
+            f"if {TOGGLE} > flat_minimum: flat_amount\n          else: 0",
+            145.01,
+            145,
+            145,
+        ),
+    ],
+)
+def test_negative_effect_clause_does_not_bind_a_paying_rule(
+    clause, formula, inside, outside, minimum
+):
+    """The stated side is the blocked side: a rule that pays there is wrong."""
+
+    cases = [
+        _net("inside", {TOGGLE: inside, FLAG: True}, {TARGET: 150}),
+        _net("outside", {TOGGLE: outside}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(clause, formula, cases, minimum=minimum)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)
