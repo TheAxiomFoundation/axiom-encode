@@ -25667,6 +25667,23 @@ _TITLE_CASE_UNIT_NAME_PATTERN = re.compile(
 _TITLE_CASE_RUN_LEFT_PATTERN = re.compile(
     rf"(?<![A-Za-z0-9'’\-])(?P<word>{_TITLE_CASE_WORD}|of|and|for)[ \t]+\Z"
 )
+# The Title Case word directly after a position.
+_TITLE_CASE_RUN_RIGHT_PATTERN = re.compile(rf"[ \t]+(?P<word>{_TITLE_CASE_WORD})")
+# The word directly before a position.
+_TITLE_CASE_PREVIOUS_WORD_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9'’\-])(?P<word>[A-Za-z]+)[ \t]+\Z"
+)
+# A Title Case name is masked only after a preposition or a name function word
+# ("for Family Health Plan cases", "Department of Health and Family Services").
+_TITLE_CASE_RUN_OPENERS = _SUBJECT_HEAD_PREPOSITIONS | frozenset({"of", "and"})
+# A Title Case run that ends in one of these words names a unit test or a unit
+# quantity ("Household Gross Income Test", "Family Resources"), so it is read.
+_TITLE_CASE_UNIT_TEST_WORDS = frozenset(
+    (
+        "income test limit standard size resource resources eligibility allotment "
+        "benefit"
+    ).split()
+)
 # A concessive clause, up to its closing comma or the clause end. "as though"
 # is a comparison, not a concessive clause.
 _CONCESSIVE_CLAUSE_PATTERN = re.compile(
@@ -25697,8 +25714,17 @@ _SUBJECT_HEAD_UNIT_PRONOUN_PATTERN = re.compile(
 _SUBJECT_HEAD_LEADING_LABEL_PATTERN = re.compile(
     r"\A[\s\"“”'‘’(\[]*(?:(?:\(\w{1,4}\)|\w{1,3}[.)]|[•*\-–—])\s+)?"
 )
+# A word or a number. A period or a comma joins only digits ("12.40",
+# "$1,000"), not words ("household.The").
 _SUBJECT_HEAD_TOKEN_PATTERN = re.compile(
-    r"[A-Za-z0-9$%][A-Za-z0-9$%,.'’\-/]*[A-Za-z0-9%'’]|[A-Za-z0-9]"
+    r"[A-Za-z0-9$%](?:[A-Za-z0-9$%'’\-/]|(?<=\d)[.,](?=\d))*[A-Za-z0-9%'’]"
+    r"|[A-Za-z0-9]"
+)
+# A word that names a unit test or quantity after a unit noun.
+_SUBJECT_HEAD_TEST_WORD_PATTERN = re.compile(
+    r"(?:income|resources?|eligib\w*|limits?|standards?|tests?|benefits?|allotments?)"
+    r"(?:['’]s?)?",
+    flags=re.IGNORECASE,
 )
 # What directly follows a unit noun: a hyphen of a compound, a word, or none.
 _SUBJECT_HEAD_FOLLOWING_PATTERN = re.compile(
@@ -25707,10 +25733,10 @@ _SUBJECT_HEAD_FOLLOWING_PATTERN = re.compile(
 
 
 def _title_case_run_start(text: str, start: int) -> int:
-    """Extend a Title Case run to the left of `start` over its words.
+    """Extend a run of Title Case words to the left of `start`.
 
     A capitalized stop word ("For", "In") or determiner ("The") is not part
-    of the name, and a function word must follow a Title Case word.
+    of the run, nor is a lowercase word.
     """
     for _ in range(_SUBJECT_HEAD_MAX_TITLE_CASE_RUN):
         match = _TITLE_CASE_RUN_LEFT_PATTERN.search(text, max(0, start - 64), start)
@@ -25723,20 +25749,39 @@ def _title_case_run_start(text: str, start: int) -> int:
         ):
             break
         if not word[0].isupper():
-            # A function word of the name only with a Title Case word before.
-            before = _TITLE_CASE_RUN_LEFT_PATTERN.search(
-                text, max(0, match.start() - 64), match.start()
-            )
-            if before is None or not before.group("word")[0].isupper():
-                break
+            break
         start = match.start()
     return start
+
+
+def _title_case_run_last_word(text: str, end: int) -> str:
+    """The last word of the run of Title Case words that ends after `end`."""
+    last = ""
+    for _ in range(_SUBJECT_HEAD_MAX_TITLE_CASE_RUN):
+        match = _TITLE_CASE_RUN_RIGHT_PATTERN.match(text, end)
+        if match is None:
+            break
+        lowered = match.group("word").lower()
+        if (
+            lowered in _SUBJECT_HEAD_STOP_WORDS
+            or lowered in _SUBJECT_HEAD_DETERMINERS
+            or lowered in _SUBJECT_HEAD_CONJUNCTIONS
+        ):
+            break
+        last = match.group("word")
+        end = match.end()
+    return last
 
 
 def _title_case_run_is_clause_subject(
     text: str, run_start: int, boundary_ends: list[int]
 ) -> bool:
-    """Whether only a determiner stands between the clause start and the run."""
+    """Whether the run stands inside the subject noun phrase of its clause.
+
+    The text between the clause start and the run fits a noun phrase start
+    (determiners, modifiers and of-complements: "The monthly", "the Division
+    of"), or is empty.
+    """
     clause_start_index = bisect_right(boundary_ends, run_start)
     clause_start = boundary_ends[clause_start_index - 1] if clause_start_index else 0
     prefix = text[clause_start:run_start]
@@ -25744,7 +25789,7 @@ def _title_case_run_is_clause_subject(
     tokens = [
         match.group(0).lower() for match in _SUBJECT_HEAD_TOKEN_PATTERN.finditer(prefix)
     ]
-    return not tokens or (len(tokens) == 1 and tokens[0] in _SUBJECT_HEAD_DETERMINERS)
+    return _noun_phrase_tokens_fit(tokens, determiner_first=False)
 
 
 def _mask_title_case_unit_names(text: str) -> str:
@@ -25766,7 +25811,6 @@ def _mask_title_case_unit_names(text: str) -> str:
             if match.group("inner_next").lower() in excluded:
                 continue
             unit_group = "inner_unit"
-            run_start = _title_case_run_start(text, match.start("inner_before"))
         else:
             if (
                 match.group("next").lower() in excluded
@@ -25774,20 +25818,86 @@ def _mask_title_case_unit_names(text: str) -> str:
             ):
                 continue
             unit_group = "unit"
-            run_start = _title_case_run_start(text, match.start("unit"))
+        # The run of Title Case words that holds the unit word.
+        run_start = _title_case_run_start(text, match.start(unit_group))
+        previous = _TITLE_CASE_PREVIOUS_WORD_PATTERN.search(
+            text, max(0, run_start - 64), run_start
+        )
+        if previous is None or previous.group("word").lower() not in (
+            _TITLE_CASE_RUN_OPENERS
+        ):
+            # Only a preposition or a name function word opens a name
+            # ("the monthly Household Gross Income ..." is read).
+            continue
+        last_word = _title_case_run_last_word(text, match.end(unit_group)).lower()
+        if last_word in _TITLE_CASE_UNIT_TEST_WORDS or (
+            last_word.endswith("s") and last_word[:-1] in _TITLE_CASE_UNIT_TEST_WORDS
+        ):
+            # The run names a unit test or quantity.
+            continue
         if _title_case_run_is_clause_subject(text, run_start, boundary_ends):
-            # The name is the clause subject: its unit word is read.
+            # The name is inside the clause subject: its unit word is read.
             continue
         start, end = match.span(unit_group)
         characters[start:end] = " " * (end - start)
     return "".join(characters)
 
 
+def _concessive_main_clause_subject_is_person(
+    text: str, match: re.Match[str], sentence_ends: list[int]
+) -> bool:
+    """Whether the main clause of a concessive clause has a person-noun subject.
+
+    A fronted concessive clause ("Even though ..., all individuals ...") is
+    followed by its main clause after a comma; otherwise the main clause comes
+    before it in the sentence. The head of the main-clause subject is its first
+    word after the determiners.
+    """
+    sentence_index = bisect_right(sentence_ends, match.start())
+    sentence_start = sentence_ends[sentence_index - 1] if sentence_index else 0
+    before = text[sentence_start : match.start()]
+    before = before[_SUBJECT_HEAD_LEADING_LABEL_PATTERN.match(before).end() :]
+    main_tokens = [
+        token.group(0).lower() for token in _SUBJECT_HEAD_TOKEN_PATTERN.finditer(before)
+    ]
+    if not main_tokens:
+        if text[match.end() : match.end() + 1] != ",":
+            return False
+        sentence_end = _SUBJECT_HEAD_SENTENCE_END_PATTERN.search(text, match.end())
+        main_tokens = [
+            token.group(0).lower()
+            for token in _SUBJECT_HEAD_TOKEN_PATTERN.finditer(
+                text,
+                match.end() + 1,
+                sentence_end.start() if sentence_end else len(text),
+            )
+        ]
+    head = next(
+        (token for token in main_tokens if token not in _SUBJECT_HEAD_DETERMINERS), ""
+    )
+    return head in _SUBJECT_HEAD_PERSON_NOUNS
+
+
 def _mask_concessive_clauses(text: str) -> str:
-    """Blank each concessive clause that states no modal test of its own."""
+    """Blank each concessive clause that the reading can leave out.
+
+    The clause states no modal test of its own, holds no pronoun that can
+    refer back to a unit noun, and the main-clause subject is a person noun.
+    """
     characters: list[str] | None = None
+    sentence_ends: list[int] | None = None
     for match in _CONCESSIVE_CLAUSE_PATTERN.finditer(text):
-        if match.group("as") or _CONCESSIVE_MODAL_PATTERN.search(match.group(0)):
+        if (
+            match.group("as")
+            or _CONCESSIVE_MODAL_PATTERN.search(match.group(0))
+            or _SUBJECT_HEAD_UNIT_PRONOUN_PATTERN.search(match.group(0))
+        ):
+            continue
+        if sentence_ends is None:
+            sentence_ends = [
+                end.end() for end in _SUBJECT_HEAD_SENTENCE_END_PATTERN.finditer(text)
+            ]
+        if not _concessive_main_clause_subject_is_person(text, match, sentence_ends):
             continue
         if characters is None:
             characters = list(text)
@@ -25805,6 +25915,41 @@ def _is_person_possessor(token: str) -> bool:
     else:
         return False
     return stem in _SUBJECT_HEAD_PERSON_NOUNS
+
+
+def _sentence_rest_names_unit_test(
+    text: str, unit_start: int, unit_end: int, end: int
+) -> bool:
+    """Whether a test word after the unit noun has no person possessor.
+
+    "... when income exceeds the limit" can state the unit test; "the
+    member's household resource limit" is the member's.
+    """
+    matches = list(
+        _SUBJECT_HEAD_TOKEN_PATTERN.finditer(text, max(0, unit_start - 80), end)
+    )
+    tokens = [match.group(0).lower() for match in matches]
+    for index, token in enumerate(tokens):
+        if matches[index].start() < unit_end:
+            continue
+        if not _SUBJECT_HEAD_TEST_WORD_PATTERN.fullmatch(token):
+            continue
+        owned = False
+        for before in reversed(
+            tokens[max(0, index - _SUBJECT_HEAD_MAX_MODIFIERS) : index]
+        ):
+            if _is_person_possessor(before):
+                owned = True
+                break
+            if (
+                before in _SUBJECT_HEAD_STOP_WORDS
+                or before in _SUBJECT_HEAD_DETERMINERS
+                or before in _SUBJECT_HEAD_CONJUNCTIONS
+            ):
+                break
+        if not owned:
+            return True
+    return False
 
 
 def _noun_phrase_tokens_fit(tokens: list[str], *, determiner_first: bool) -> bool:
@@ -25984,11 +26129,18 @@ def _source_unit_noun_heads_clause_subject(text: str) -> bool:
                 heads_noun_phrase=heads_noun_phrase,
             ):
                 return True
+            if next_word in _SUBJECT_HEAD_PREPOSITIONS or next_word == "of":
+                # A post-modifier on the unit noun can state the unit test:
+                # "a participant who is in a household with income above ...".
+                return True
             # A later pronoun of the sentence can refer back to the unit.
             unit_end = segment_start + unit.end()
             sentence_end = _SUBJECT_HEAD_SENTENCE_END_PATTERN.search(masked, unit_end)
-            if _SUBJECT_HEAD_UNIT_PRONOUN_PATTERN.search(
-                masked, unit_end, sentence_end.start() if sentence_end else len(masked)
+            rest_end = sentence_end.start() if sentence_end else len(masked)
+            if _SUBJECT_HEAD_UNIT_PRONOUN_PATTERN.search(masked, unit_end, rest_end):
+                return True
+            if _sentence_rest_names_unit_test(
+                masked, segment_start + unit.start(), unit_end, rest_end
             ):
                 return True
             # A prepositional object directly before an auxiliary can close

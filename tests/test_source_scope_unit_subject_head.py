@@ -4,8 +4,9 @@
 sentence that names the unit only as the object of a preposition inside a
 relative clause on a person noun ("a participant who is in the budgetary
 unit"), inside a Title Case name that is not the clause subject ("For Family
-Health Plan cases, ..."), or in a concessive clause without a modal ("Even
-though these households are ..., all individuals ...") does not. Before, any
+Health Plan cases, ..."), or in a concessive clause without a modal or a
+pronoun whose main clause has a person-noun subject ("Even though these
+households are ..., all individuals ...") does not. Before, any
 unit noun near an eligibility word read as a unit scope, and a Person rule on
 such text was refused.
 
@@ -169,6 +170,39 @@ UNIT_SUBJECT_TEXTS = [
     # A Title Case name that is the clause subject is read.
     "Further, the Division of Family Resources may contact the absent parent.",
     "The Family Community Resource Center must remove the child from the benefit case.",
+    # A Title Case run not opened by a preposition, inside the clause subject,
+    # or ending in a test word is read.
+    "The monthly Household Gross Income must not exceed the eligibility limit.",
+    "Benefits end when total Household Gross Income exceeds the limit.",
+    "Benefits are denied if the countable Household Gross Income exceeds the limit.",
+    "Eligibility is decided by the Household Gross Income Test.",
+    "The absent parent may be contacted by the Division of Family Resources for "
+    "eligibility.",
+    "The child is removed from the benefit case by the Family Community Resource "
+    "Center.",
+    # A concessive clause with a pronoun, or before or after a main clause
+    # whose subject is no person noun.
+    "Although the household is ineligible because its income exceeds the limit, "
+    "the agency issues a notice.",
+    "Though households with resources above the limit are ineligible, the "
+    "agency counts the vehicle.",
+    "The agency counts the vehicle, although households with resources above "
+    "the limit are ineligible.",
+    # Inside a relative clause on a person noun, but a post-modifier on the
+    # unit noun, or a later test word without a person possessor, can state
+    # the unit test.
+    "Benefits are denied to a participant who is in a household with income "
+    "above the limit.",
+    "A deduction is denied to a participant who is in a budgetary unit with "
+    "countable resources above the resource limit.",
+    "A deduction applies to a member who is in a budgetary unit under the "
+    "income standard.",
+    "Eligibility ends for an applicant who is in the household when income "
+    "exceeds the limit.",
+    "A deduction from the income of a participant who is in the budgetary unit "
+    "is described below and applies to all types of income.",
+    "A financially responsible person who buys meals with a Supplemental "
+    "Nutrition Assistance Program household but gets no benefit.",
     # "as though" is no concessive clause.
     "The income is counted as though the household were eligible for the benefit.",
     # A concessive clause with a modal states a test of its own.
@@ -197,29 +231,30 @@ def test_a_unit_subject_on_a_household_rule_is_not_refused(text):
 # Released: every unit noun of the text stands outside a clause subject.
 UNIT_NOT_SUBJECT_TEXTS = [
     # A prepositional object inside a relative clause on a person noun, and a
-    # coordinated relative clause on the same noun.
+    # coordinated relative clause on the same noun. The test word after it
+    # has a person possessor.
     "A deduction from the income of a participant who is in the budgetary unit "
     "but whose needs are not included in the budgetary unit is described below "
-    "and applies to all types of income.",
+    "and applies to all types of the participant's income.",
     "A deduction from the income of a participant who is in the budgetary unit "
-    "is described below and applies to all types of income.",
+    "is described below and applies to all types of the participant's income.",
     # A footnote marker attached to the person noun.
     "A deduction from the income of a participant(g) who is in the budgetary "
-    "unit is described below and applies to all types of income.",
+    "unit is described below and applies to all types of the participant's "
+    "income.",
     "A financially responsible person who buys meals with a Supplemental "
-    "Nutrition Assistance Program household but gets no benefit.",
+    "Nutrition Assistance Program household but is disqualified from "
+    "participation.",
     # A person possessor owns the unit quantity.
     "A deduction from the income of a participant who is counted under the "
-    "member's household resource limit is described below and applies to all "
-    "types of income.",
-    # A Title Case name that is not the clause subject.
+    "member's household resource limit is described below.",
+    # A Title Case name after a preposition, outside the clause subject.
     "For Family Health Plan cases, income is reported timely when the client "
     "reports it.",
-    "The absent parent may be contacted by the Division of Family Resources for "
-    "eligibility.",
-    "The child is removed from the benefit case by the Family Community Resource "
-    "Center.",
-    # A concessive clause without a modal.
+    "Income for Family Health Plan cases counts toward eligibility when the "
+    "client reports it.",
+    # A concessive clause without a modal or a pronoun, before a main clause
+    # with a person-noun subject.
     "Even though these households are considered categorically eligible, all "
     "individuals who are not benefit recipients must have their identity "
     "verified.",
@@ -358,11 +393,17 @@ def test_a_released_unit_keeps_the_aggregate_helper_exemption():
         ("Benefits are paid to the household.", True),
         ("Members are left out when determining the household size.", True),
         ("The Division of Family Resources decides.", True),
-        ("A form is sent by the Division of Family Resources.", False),
+        ("A form is sent by the Division of Family Resources.", True),
+        ("Income is reported for Family Health Plan cases.", False),
+        ("Income is reported by the Family Health Plan office.", True),
         ("Even though the household is eligible, the member is not.", False),
         ("Though the household must report, the member need not.", True),
         ("A person who is in the household is listed.", False),
         ("A person who is in the household is listed with its income.", True),
+        ("A person who is in the household is listed with the income.", True),
+        ("A person who is in a household of four is listed.", True),
+        ("Even though the household is eligible, the agency is not.", True),
+        ("Even though its household is eligible, the member is not.", True),
         ("A person in the household is listed.", True),
         ("The agency counts the household's income.", True),
         ("", False),
