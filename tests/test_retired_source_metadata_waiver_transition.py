@@ -1319,7 +1319,9 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
     assert args.waiver_measurement_workers == 1
 
 
-@pytest.mark.parametrize("raw", ["0", "5", "-1", "two", "1.5", ""])
+@pytest.mark.parametrize(
+    "raw", ["0", "5", "-1", "two", "1.5", "", "+3", " 3", "3 ", "\uff13", "04"]
+)
 def test_the_measurement_worker_count_is_one_to_four(raw, monkeypatch, capsys):
     monkeypatch.setattr(
         "sys.argv",
@@ -2667,3 +2669,29 @@ def test_the_start_order_changes_no_result(tmp_path, monkeypatch, capsys):
     assert forward["waiver_operations"] == reverse["waiver_operations"]
     assert forward["waiver_paths"] == reverse["waiver_paths"]
     assert forward_ledger == reverse_ledger
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_a_worker_that_raises_refuses_the_plan(tmp_path, monkeypatch, workers):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, checkout, workers)
+    measured = cli._fingerprint_validation_waiver_modules
+
+    def failing(modules, **kwargs):
+        if any(Path(module).as_posix() == IMPORTER for module in modules):
+            raise RuntimeError("worker failed on purpose")
+        return measured(modules, **kwargs)
+
+    monkeypatch.setattr(cli, "_fingerprint_validation_waiver_modules", failing)
+    refused(checkout, "worker failed on purpose")
+
+
+def test_the_worker_count_is_capped_by_the_available_cpus(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, checkout, 4)
+    monkeypatch.setattr(cli, "_available_cpu_count", lambda: 1)
+    migrate(checkout, capsys)
+    # One CPU: the one-process path, with no pool at all.
+    assert _InProcessPool.sizes == []

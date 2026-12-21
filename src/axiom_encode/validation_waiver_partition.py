@@ -373,7 +373,11 @@ def partition_loads(
 COMPANION_REFERENCE_SOURCE = "distinct modules each companion test references"
 COMPANION_TEST_MAX_BYTES = 16 * 1024 * 1024
 # A qualified reference in a companion test: ``<repo>:<module path>#<name>``.
-_COMPANION_REFERENCE = re.compile(rb"([A-Za-z0-9_-]+:[A-Za-z0-9_./-]+)#")
+# The look-behind starts a match only at the start of a name, so the scan is
+# linear even on a long run of name characters without ``:`` or ``#``.
+_COMPANION_REFERENCE = re.compile(
+    rb"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+:[A-Za-z0-9_./-]+)#"
+)
 
 
 def companion_reference_costs(root: Path, paths: Iterable[str]) -> WaiverAuditCosts:
@@ -399,7 +403,9 @@ def companion_reference_costs(root: Path, paths: Iterable[str]) -> WaiverAuditCo
             )
         except (CorpusResolutionError, OSError):
             raw = b""
-        counts[path] = len(set(_COMPANION_REFERENCE.findall(raw)))
+        # One more than the count, so that a module without a readable
+        # companion test (1) ranks below one with a single reference (2).
+        counts[path] = 1 + len(set(_COMPANION_REFERENCE.findall(raw)))
     rendered = json.dumps(
         {"source": COMPANION_REFERENCE_SOURCE, "module_references": counts},
         sort_keys=True,

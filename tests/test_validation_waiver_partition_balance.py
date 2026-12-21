@@ -1150,10 +1150,10 @@ def test_companion_reference_costs_rank_by_distinct_referenced_modules(tmp_path)
     costs = partition.companion_reference_costs(root, reversed(paths))
     assert costs.proxy
     assert dict(costs.module_milliseconds) == {
-        "us/a.yaml": 2,
-        "us/b.yaml": 3,
-        "us/c.yaml": 0,
-        "us/d.yaml": 2,
+        "us/a.yaml": 3,
+        "us/b.yaml": 4,
+        "us/c.yaml": 1,
+        "us/d.yaml": 3,
     }
     # Ties keep path order; a module without a companion test starts last.
     assert partition.audit_order(paths, costs) == [
@@ -1173,4 +1173,25 @@ def test_companion_reference_costs_do_not_follow_a_symlinked_companion(tmp_path)
     (root / "us" / "b.yaml").write_text("format: rulespec/v1\n")
     (root / "us" / "b.test.yaml").symlink_to(outside)
     costs = partition.companion_reference_costs(root, ["us/a.yaml", "us/b.yaml"])
-    assert dict(costs.module_milliseconds) == {"us/a.yaml": 1, "us/b.yaml": 0}
+    assert dict(costs.module_milliseconds) == {"us/a.yaml": 2, "us/b.yaml": 1}
+
+
+def test_a_module_without_companion_starts_after_one_reference(tmp_path):
+    root = tmp_path / "rulespec-us"
+    _module_with_companion(root, "us/a.yaml", None)
+    _module_with_companion(root, "us/b.yaml", ["us:x"])
+    costs = partition.companion_reference_costs(root, ["us/a.yaml", "us/b.yaml"])
+    assert partition.audit_order(["us/a.yaml", "us/b.yaml"], costs) == [
+        "us/b.yaml",
+        "us/a.yaml",
+    ]
+
+
+def test_companion_reference_scan_is_linear_on_long_name_runs(tmp_path):
+    root = tmp_path / "rulespec-us"
+    _module_with_companion(root, "us/a.yaml", None)
+    (root / "us" / "a.test.yaml").write_bytes(b"a" * 100_000 + b"\n us:x#input.v: 1\n")
+    started = time.monotonic()
+    costs = partition.companion_reference_costs(root, ["us/a.yaml"])
+    assert time.monotonic() - started < 2
+    assert dict(costs.module_milliseconds) == {"us/a.yaml": 2}

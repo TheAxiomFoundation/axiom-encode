@@ -5890,20 +5890,25 @@ _RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX = 4
 
 
 def _retired_source_metadata_measurement_workers(raw: str) -> int:
-    """Parse ``--waiver-measurement-workers``: an integer from 1 to 4."""
-    try:
-        value = int(raw, 10)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"must be an integer from 1 to "
-            f"{_RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX}: {raw!r}"
-        ) from exc
-    if not 1 <= value <= _RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX:
+    """Parse ``--waiver-measurement-workers``: one ASCII digit from 1 to 4."""
+    if (
+        not isinstance(raw, str)
+        or len(raw) != 1
+        or not "1" <= raw <= str(_RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX)
+    ):
         raise argparse.ArgumentTypeError(
             f"must be an integer from 1 to "
             f"{_RETIRED_SOURCE_METADATA_MEASUREMENT_WORKERS_MAX}: {raw!r}"
         )
-    return value
+    return int(raw)
+
+
+def _available_cpu_count() -> int:
+    """CPUs this process may run on (its affinity where the OS reports one)."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
 
 
 _WAIVER_AUDIT_WORKERS_MAX = 32
@@ -6063,7 +6068,8 @@ def _fingerprint_validation_waiver_modules_parallel(
     Results are re-sorted so output order matches the serial code path
     exactly.
 
-    ``workers`` fixes the fan-out (capped by the module count) instead of
+    ``workers`` fixes the fan-out (capped by the module count and the
+    available CPUs) instead of
     ``AXIOM_ENCODE_WAIVER_AUDIT_WORKERS``. ``report_crashed_validators`` adds
     each row's ``crashed_validators`` on every path, as the serial executor
     does; it is no part of the outcome or its fingerprint.
@@ -6076,7 +6082,9 @@ def _fingerprint_validation_waiver_modules_parallel(
             raise ValueError(
                 f"waiver audit workers must be a positive integer: {workers!r}"
             )
-        workers = max(1, min(workers, len(ordered)))
+        # Never more processes than modules or than CPUs this process has:
+        # a smaller runner then measures with fewer workers, not oversubscribed.
+        workers = max(1, min(workers, len(ordered), _available_cpu_count()))
     # A per-waiver existence trace needs each module in its own worker
     # process, so it never takes the serial path.
     if workers <= 1 and not _waiver_read_trace.probing():
