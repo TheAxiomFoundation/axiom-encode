@@ -741,6 +741,7 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
         lambda b: b["cross_jurisdiction"].pop("composition_owners"),
         lambda b: b["cross_jurisdiction"].pop("companion_tests"),
         lambda b: b["cross_jurisdiction"]["companion_tests"].update(mode="some"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(mode=["all"]),
         lambda b: b["cross_jurisdiction"]["companion_tests"].update(
             mode="all", skipped=1
         ),

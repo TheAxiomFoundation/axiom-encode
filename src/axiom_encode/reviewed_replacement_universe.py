@@ -2486,10 +2486,12 @@ def check_companion_tests(
     case names, and of that module's imports, review round 2), so the rule
     is on the files the test can read, never on artifacts. A composition
     module always runs (the composer reads the whole corpus), and so does a
-    test whose closure is unknown. Each skipped test is listed with the
-    digest of its inputs; a skipped module whose compiled artifact differs
-    between the trees refuses (its closure missed an input of the engine),
-    and every test that runs is checked to have opened no file of the tree
+    test whose closure is unknown, and so does a test that fails the
+    executor's static checks (``_statically_runnable``). Each skipped test
+    is listed with the digest of its inputs; a skipped module whose compiled
+    artifact differs between the trees refuses (its closure missed an input
+    of the engine), and every non-composition test with a known closure that
+    runs (in both modes) is checked to have opened no file of the tree
     outside its closure, or the selection refuses.
 
     A test that runs, runs on B and on C (on C only for a module that newly
@@ -3130,8 +3132,9 @@ def validate_replacement(
 
     ``companion_tests`` selects which companion tests run
     (``check_companion_tests``): ``TESTS_AFFECTED`` (default) runs every
-    test whose inputs differ, every composition and every test whose input
-    closure is unknown; ``TESTS_ALL`` runs every test.
+    test whose inputs differ, every composition, every test whose input
+    closure is unknown and every test that fails the executor's static
+    checks; ``TESTS_ALL`` runs every test.
 
     Both trees must have exactly the same units: a replacement changes the
     bytes of one primary and its companion, never which files exist.
@@ -3269,7 +3272,12 @@ def binding_field(
     if not report.get("passed"):
         raise UniverseError("a refused report cannot be bound")
     selection = report.get("companion_test_selection")
-    if not isinstance(selection, dict):
+    if not isinstance(selection, dict) or not {
+        "mode",
+        "runs",
+        "skipped",
+        "skipped_sha256",
+    } <= set(selection):
         raise UniverseError("the report does not record which companion tests ran")
     dependents = [
         {

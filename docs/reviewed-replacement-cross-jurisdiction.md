@@ -263,8 +263,9 @@ and that the origin check then refuses.
    engine reads (the engine runs as a subprocess, and its compile of the
    unit is the check on what it reads; a case run reads only the compiled
    artifact). Every test that runs is run under a Python audit hook that
-   records the tree files the Python executor opens; a test with a known
-   closure that opens a tree file outside it refuses, because then the rule
+   records the tree files the Python executor opens; a non-composition test
+   with a known closure that opens a tree file outside it refuses (in both
+   modes, so `all` is stricter than before, never looser), because then the rule
    that skips the others is wrong. Each skipped unit carries the count and
    digest of its closure (`units[].tests`); the report records the mode and
    the counts (`companion_test_selection`), and the receipt binds the mode,
@@ -584,7 +585,7 @@ impossible here.
 | #2424 round 2, 3: a test reads an input through another module's imports | A test is skipped only when its transitive input closure (references in the test file, imports and references of every named module) is byte-identical on both trees; an unknown closure runs the test; a run test that opens a tree file outside its closure refuses (section 4.3). |
 | #2424 round 2, 4: an interface declaration erased a behaviour date | `Permission` records combine by intersection; property-tested. |
 | #2424 round 3, 1: escaped `extends` key | The scan decides on decoded keys and decoded strings, never on raw text. |
-| #2424 round 3, 2: composition companions never ran; identical setup errors were accepted | The composer is passed to the executor; identical test errors count only as the module's own compile failure. A test skipped by the selection (section 4.3) passed the executor's static checks; a run-stage error that only a run shows is not looked for in a skipped test, whose inputs are byte-identical on both trees. |
+| #2424 round 3, 2: composition companions never ran; identical setup errors were accepted | The composer is passed to the executor; identical test errors count only as the module's own compile failure. A test skipped by the selection (section 4.3) passed the executor's static checks; a run- or setup-stage error that only a run shows is not looked for in a skipped test, whose inputs are byte-identical on both trees. |
 | #2424 round 3, 3: a relation predicate read a changed interface | Readers are every string of the program outside the primary's entries. |
 | #2424 round 4, 1: a unit definition changed every user's value undeclared | Effective definitions: each entry carries the unit definition it names; rounding and unit are definitions that apply at every date. |
 | #2424 round 4, 2: composition setup failures counted as compile failures | The failing stage comes from the code path, not from counters; only the module's own atomic compile counts. |

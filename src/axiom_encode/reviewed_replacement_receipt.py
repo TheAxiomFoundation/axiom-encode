@@ -956,6 +956,7 @@ def _whole_tree_issues(value: object) -> list[str]:
     if (
         not isinstance(selection, dict)
         or set(selection) != _COMPANION_TESTS_KEYS
+        or not isinstance(selection["mode"], str)
         or selection["mode"] not in _COMPANION_TEST_MODES
         or type(selection["runs"]) is not int
         or selection["runs"] < 0

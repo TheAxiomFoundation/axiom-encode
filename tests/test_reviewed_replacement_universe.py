@@ -1106,9 +1106,13 @@ def test_binding_field_lists_holders_and_changes_but_not_the_primary():
     }
 
 
-def test_a_report_without_a_test_selection_cannot_be_bound():
+@pytest.mark.parametrize("selection", [None, {"mode": "affected"}])
+def test_a_report_without_a_test_selection_cannot_be_bound(selection):
     report = dict(_passed_report())
-    del report["companion_test_selection"]
+    if selection is None:
+        del report["companion_test_selection"]
+    else:
+        report["companion_test_selection"] = selection
     with pytest.raises(universe.UniverseError, match="which companion tests ran"):
         universe.binding_field(
             report,
