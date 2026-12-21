@@ -361,9 +361,25 @@ def test_encode_reads_the_heading_of_the_attested_row_only(tmp_path):
     assert len(start_issues("2025-10-01", evidence)) == 1
     assert len(start_issues("2024-10-01", evidence)) == 1
 
-    row_swapped = json.loads(json.dumps(unit.source_attestation))
-    row_swapped["row"]["record_id"] = other.source_attestation["row"]["record_id"]
-    pipeline = _pipeline(release, source_metadata={"source_attestation": row_swapped})
+    for field, value in (
+        ("record_id", other.source_attestation["row"]["record_id"]),
+        ("citation_path", block(2)),
+        ("provision_file_sha256", "0" * 64),
+    ):
+        row_swapped = json.loads(json.dumps(unit.source_attestation))
+        row_swapped["row"][field] = value
+        pipeline = _pipeline(
+            release, source_metadata={"source_attestation": row_swapped}
+        )
+        evidence = pipeline._complete_source_start_date_evidence(block(1))
+        assert evidence is not None and evidence.publisher_heading is None, field
+
+    # The row is this unit's, but the attestation resolved another citation.
+    resolved_elsewhere = json.loads(json.dumps(unit.source_attestation))
+    resolved_elsewhere["resolved_corpus_citation_path"] = block(2)
+    pipeline = _pipeline(
+        release, source_metadata={"source_attestation": resolved_elsewhere}
+    )
     evidence = pipeline._complete_source_start_date_evidence(block(1))
     assert evidence is not None and evidence.publisher_heading is None
 
