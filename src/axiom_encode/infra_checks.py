@@ -712,6 +712,15 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "the dispatch as it says.",
     ),
     (
+        "Prepare retired source metadata measurement arguments",
+        "The migration measurement arguments could not be written",
+        "The runner temp directory takes the NUL-separated engine checkout "
+        "path, and the verified composer path when one is provisioned.",
+        "This step only writes the arguments that the migration step reads. "
+        "No model ran, so the encoder output is not at fault.",
+        "Read the step's log; this is a runner fault, so dispatch again.",
+    ),
+    (
         "Migrate retired source metadata",
         "The retired source metadata migration failed",
         "The migration plan applies to the RuleSpec checkout and the pinned "

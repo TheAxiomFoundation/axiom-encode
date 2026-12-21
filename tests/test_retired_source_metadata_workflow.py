@@ -232,15 +232,25 @@ def test_migration_step_passes_the_measurement_engine(
 ) -> None:
     """Targeted run 50727224315: a waiver-transition plan needs the engine.
 
-    The step's own script runs with a stub signer that records its argv, and
-    the command line after ``--`` goes through the real CLI parser.
+    The preparation step and the key-bearing step run in workflow order with
+    a stub signer that records its argv, and the command line after ``--``
+    goes through the real CLI parser.
     """
 
     signer = "/opt/axiom-verification/axiom-encode-apply-signer"
     compose = "/opt/axiom-compose-verification/axiom-compose"
-    script = _step("Migrate retired source metadata")["run"]
-    assert script.count(signer) == 1
-    assert script.count(compose) == 2
+    steps = _workflow()["jobs"]["encode"]["steps"]
+    names = [step.get("name") for step in steps]
+    index = names.index("Migrate retired source metadata")
+    preparation, migration = steps[index - 1], steps[index]
+    assert preparation["name"] == (
+        "Prepare retired source metadata measurement arguments"
+    )
+    assert preparation["if"] == migration["if"]
+    assert "secrets." not in json.dumps(preparation)
+    assert migration["run"].count(signer) == 1
+    assert compose not in migration["run"]
+    assert preparation["run"].count(compose) == 2
     stub = tmp_path / "signer"
     recorded = tmp_path / "argv.json"
     stub.write_text(
@@ -257,17 +267,22 @@ def test_migration_step_passes_the_measurement_engine(
     runner_temp = tmp_path / "runner-temp"
     workspace.mkdir()
     runner_temp.mkdir()
-    subprocess.run(
-        ["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c"]
-        + [script.replace(signer, str(stub)).replace(compose, str(local_compose))],
-        check=True,
-        env={
-            "PATH": "/usr/bin:/bin",
-            "GITHUB_WORKSPACE": str(workspace),
-            "RUNNER_TEMP": str(runner_temp),
-            "RULESPEC_CHECKOUT": str(workspace / "rulespec-us"),
-        },
-    )
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "GITHUB_WORKSPACE": str(workspace),
+        "RUNNER_TEMP": str(runner_temp),
+        "RULESPEC_CHECKOUT": str(workspace / "rulespec-us"),
+    }
+    for script in (
+        preparation["run"].replace(compose, str(local_compose)),
+        migration["run"].replace(signer, str(stub)),
+    ):
+        subprocess.run(
+            ["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c"]
+            + [script],
+            check=True,
+            env=environment,
+        )
     argv = json.loads(recorded.read_text())
     command = argv[argv.index("--") + 1 :]
     assert command[0] == "/opt/axiom-verification/axiom-encode"
