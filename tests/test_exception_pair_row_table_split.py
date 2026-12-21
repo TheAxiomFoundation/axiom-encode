@@ -557,6 +557,11 @@ def test_the_row_proof_resolves_a_local_rule_before_an_input_of_that_name():
         ({"imports": ["nz:statutes/other#something_else"]}, False),
         ({"imports": "nz:statutes/other"}, False),
         ({"imports": [{"from": "x"}]}, False),
+        ({"rules": [{"name": "a", "kind": "derived"}]}, True),
+        ({"rules": "a"}, False),
+        ({"rules": ["a"]}, False),
+        ({"rules": [{"name": "s", "kind": "source_relation"}]}, False),
+        ({"rules": [{"name": "s", "source_relation": {"type": "sets"}}]}, False),
     ],
 )
 def test_module_imports_nothing(payload, expected):
@@ -686,3 +691,24 @@ def test_runner_row_ids_cover_both_runners(entity, row):
         validator_pipeline.ValidatorPipeline
     )
     assert runner._rulespec_table_row_entity_id(entity, row, 3) in ids
+
+
+def test_a_sets_relation_in_the_module_stops_the_split_end_to_end():
+    # A `sets` relation replaces the principal's formula after lowering, so
+    # the formula the proof reads is not the one the engine runs.
+    payload = _payload("not exemption_applies")
+    payload["rules"].append(
+        {
+            "name": "payable_set",
+            "kind": "source_relation",
+            "source_relation": {
+                "type": "sets",
+                "target": f"{REFERENCE}{OUTPUT}",
+                "value": f"{REFERENCE}other_rule",
+            },
+        }
+    )
+    rows = [{EXEMPT: False}, {EXEMPT: True}]
+
+    assert not _paired_issues([_table_case(rows, PAIR_VALUES)])
+    assert _paired_issues([_table_case(rows, PAIR_VALUES)], payload=payload)

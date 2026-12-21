@@ -55875,9 +55875,28 @@ def _closed_imported_table_export(provider, export):
 
 
 def _module_imports_nothing(payload: dict[str, Any]) -> bool:
-    """True when the module has no ``imports`` (absent, null or empty list)."""
+    """True when a formula's bare names can only reach the module's own rules.
 
-    return payload.get("imports") in (None, [])
+    The module has no ``imports`` (absent, null or empty list) and no source
+    relation: the engine merges every rule of an imported module, and a
+    ``sets`` relation replaces a rule's formula with another rule's formula
+    after lowering, so the formula the row proof reads would not be the one
+    the engine runs.
+    """
+
+    if payload.get("imports") not in (None, []):
+        return False
+    rules = payload.get("rules")
+    if rules is None:
+        return True
+    if not isinstance(rules, list):
+        return False
+    return not any(
+        not isinstance(rule, Mapping)
+        or "source_relation" in rule
+        or str(rule.get("kind") or "").strip().lower() == "source_relation"
+        for rule in rules
+    )
 
 
 def _resolved_imported_parameter_rules(
