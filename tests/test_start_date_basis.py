@@ -2076,6 +2076,11 @@ def test_month_names_are_read_with_their_capital(text, value, printed):
         "Standards in force from 1.1.2026.",
         "Effective 2026.01.01 the standard is $200.",
         "Standards in force from 2026.01.01.",
+        # Without a temporal label: only the date form itself is read.
+        "The 1.1.2026 standards apply.",
+        "The 15.03.2026 standards apply.",
+        "The 01-Jan-2026 standards apply.",
+        "The household pays the expense. 10/24",
     ],
 )
 def test_the_unit_text_reads_the_metadata_date_forms(text):

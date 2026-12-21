@@ -664,7 +664,7 @@ _MAY_DATE = re.compile("|".join(_month_forms("May")))
 # also counts with a dash or slash (``03-2026``, ``March-2026``), and so do
 # a dotted date with a valid day and month (``1.1.2026``, ``2026.01.01``), a
 # day, month name and year (``01-Jan-2026``), a month name with an
-# apostrophe year (``Jan '26``), a state fiscal year (``SFY26``) and a
+# apostrophe year (``Jan '26``) and a
 # month-and-year stamp alone at the start or end of a line (``10/24 VOLUME
 # V``). A short date after a temporal label (``Rev. 10-24``) is read by
 # :func:`metadata_text_prints_date`. These forms are shared: the unit text
@@ -695,8 +695,8 @@ _METADATA_DATE = re.compile(
             r"(?m:^)[ \t]*(?:0?[1-9]|1[0-2])/\d{2}(?=[ \t]+[A-Z]{2,}|[ \t]*(?m:$))",
             r"(?<![\w/.-])(?:0?[1-9]|1[0-2])/\d{2}[ \t]*(?m:$)",
             *_month_forms(_MONTH_WORD),
-            # FY26, FY 2026, SFY26.
-            r"\bS?FY\s?\d{2}(?:\d{2})?\b",
+            # FY26, FY 2026 (SFY26 reads as a temporal label with a number).
+            r"\bFY\s?\d{2}(?:\d{2})?\b",
         )
     ),
     re.IGNORECASE,
