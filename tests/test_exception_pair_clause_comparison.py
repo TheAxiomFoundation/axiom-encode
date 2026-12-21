@@ -1178,3 +1178,24 @@ def test_status_predicate_in_the_list_lead_in_is_refused():
     module = _net_module().replace(NET_LEAD, lead)
     source = NET_SOURCE.replace(NET_LEAD, lead)
     assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Outlay deduction.\n(a) The flat deduction is allowed for an elderly\n"
+        "household in this case:\n(1) {notice}\n(2) {leaf}\n",
+        "Outlay deduction.\nFor an elderly household, the flat\n"
+        "deduction is allowed in this case:\n(1) {leaf}\n",
+        "Outlay deduction.\n\n(a) The flat deduction is allowed in this case:\n\n"
+        "(1) For an elderly\nhousehold with these features:\n\n(A) {leaf}\n",
+        "Outlay deduction.\n(a) The flat deduction is allowed for a dis-\n"
+        "abled household in this case:\n(1) {leaf}\n",
+        "Outlay deduction.\n\n(a) For an elderly household under Part 2, Sec. A "
+        "of this manual, the flat deduction is allowed in this case:\n\n(1) {leaf}\n",
+    ],
+)
+def test_status_in_a_wrapped_list_lead_in_is_refused(source):
+    module = _net_module().replace(NET_CLAUSE, LEAF)
+    text = source.format(notice=NET_NOTICE, leaf=LEAF)
+    assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=text)

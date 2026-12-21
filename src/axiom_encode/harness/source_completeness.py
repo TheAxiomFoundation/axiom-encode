@@ -48350,24 +48350,39 @@ def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str
 
 
 def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
-    """The lead-ins of the list chain that holds ``branch``.
+    """The lead-in sentences of the list chain that holds ``branch``.
 
-    Walk back line by line from the branch: list items are skipped, lines
-    that end with a colon or a dash are collected, and the first other line
-    ends the walk. Earlier, unrelated lists stay out.
+    Walk back line by line from the branch: list items are skipped, a line
+    that ends with a colon or a dash is collected together with the wrapped
+    lines before it (up to a blank line or a line that ends a sentence), and
+    the first other line ends the walk. Earlier, unrelated lists stay out.
     """
 
     if not source_text or branch.start <= 0:
         return ""
-    lines = source_text[: branch.start].split("\n")
+    prefix = re.sub(r"(?<=\w)-\n(?=\w)", "", source_text[: branch.start])
+    lines = prefix.split("\n")
     collected = [lines[-1]]
-    for line in reversed(lines[:-1]):
-        text = _LEAD_IN_LINE_NOISE.sub("", line).strip()
+    index = len(lines) - 2
+    while index >= 0:
+        text = _LEAD_IN_LINE_NOISE.sub("", lines[index]).strip()
+        index -= 1
         if not text:
             continue
         if _LEAD_IN_LINE_END.search(text):
-            # The lead-in proper is the sentence that ends with the colon.
-            collected.append(re.split(r"(?<=[.!?])\s+(?=[A-Z(])", text)[-1])
+            sentence = [text]
+            while index >= 0:
+                earlier = _LEAD_IN_LINE_NOISE.sub("", lines[index]).strip()
+                if not earlier or re.search(r"[.!?;:\u2014]\s*$", earlier):
+                    break
+                sentence.insert(0, earlier)
+                index -= 1
+            # The lead-in proper is the sentence that ends with the colon; a
+            # short or capitalized token before a period ("Sec.") is not a
+            # sentence end.
+            collected.append(
+                re.split(r"(?<=[a-z]{3}[.!?])\s+(?=[A-Z(])", " ".join(sentence))[-1]
+            )
             continue
         if _LIST_ITEM_PARAGRAPH.match(text):
             continue
