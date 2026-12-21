@@ -37,6 +37,7 @@ accepted.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -55,6 +56,29 @@ _SELECTOR_TEXT = re.compile(r"[A-Za-z0-9._/-]{1,512}")
 
 class CandidateReadError(Exception):
     """The candidate primary could not be read at the exact ref."""
+
+
+def dispatched_source_bundle(environment) -> str:
+    """The expanded source_bundle_json (scripts/expand_source_bundle_input.py).
+
+    The workflow names the expanded file in ATOMIC_SOURCE_JSON_FILE and passes
+    no raw input; the SOURCE_BUNDLE_JSON variable is the local fallback.
+    """
+
+    path = environment.get("ATOMIC_SOURCE_JSON_FILE") or ""
+    expected = environment.get("ATOMIC_SOURCE_JSON_SHA256") or ""
+    if path or expected:
+        # The workflow always sets both; one without the other is refused.
+        if not path:
+            raise ValueError("expanded source bundle sha256 is set without its file")
+        if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+            raise ValueError("expanded source bundle sha256 is missing or malformed")
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("expanded source bundle differs from its recorded sha256")
+        return data.decode("utf-8")
+    return environment.get("SOURCE_BUNDLE_JSON", "")
 
 
 def _load_source_module(name: str, module_name: str):
@@ -348,7 +372,9 @@ def _evaluate_units(
 
 
 def main() -> int:
-    status, message = evaluate(os.environ)
+    environment = dict(os.environ)
+    environment["SOURCE_BUNDLE_JSON"] = dispatched_source_bundle(os.environ)
+    status, message = evaluate(environment)
     if status:
         print(message, file=sys.stderr)
         title = error_title(message)
