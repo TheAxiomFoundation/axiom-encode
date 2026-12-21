@@ -94,6 +94,10 @@ RULE_RUNNING_HEADER = "running-header/document-page-line"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
+#: A number in a module-named requirement reference ("the five-year residency
+#: requirement"); the grammar and the module test are in
+#: `numeric_recall_requirement_references`.
+RULE_REQUIREMENT_REFERENCE = "requirement-reference/module-named-compound"
 
 #: The registered rules and what each proves.
 STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
@@ -110,6 +114,9 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
         "the one whole line that prints the document's recorded page header"
     ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
+    RULE_REQUIREMENT_REFERENCE: (
+        "the number of a definite requirement phrase that the module names"
+    ),
 }
 
 
