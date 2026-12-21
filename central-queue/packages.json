@@ -48,12 +48,16 @@
   {
    "added_at": "2026-12-21T14:38:20Z",
    "added_by": "PavelMakarchuk",
+   "assigned_to": "hua7450",
    "id": "snap-us-al",
    "jurisdiction": "us-al",
    "note": "",
+   "one_attempt": true,
    "program": "snap",
    "rank": 4,
    "status": "active",
+   "status_at": "2026-12-21T14:38:36Z",
+   "status_by": "PavelMakarchuk",
    "unblock": ""
   }
  ],
