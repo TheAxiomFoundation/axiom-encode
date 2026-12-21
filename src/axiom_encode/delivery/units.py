@@ -12,16 +12,30 @@ the rows with text at or under the cited paths. Each row gets one state:
 ``unit``          inside the limits, no ancestor row in scope inside the limits
 ``covered``       an ancestor row in scope is a unit; this row is part of it
 ``split_parent``  over the limit; rows under it are in scope and are judged
-``needs_split``   over the limit and no row under it: no unit can carry it
+``needs_split``   over the limit and no row in scope under it: no unit can
+                  carry it
 ``too_small``     under the floor and no unit above it
 
 ``needs_split`` and ``too_small`` rows are not units. They are reported apart
 so that a caller can count them in a program's total; this module does not
-decide that.
+decide that. A long row whose rows in scope are all too small is a
+``split_parent`` with no unit under it: its text is in the ``too_small`` count
+only.
 
-A cited path that has no row of its own counts through the nearest ancestor
-row with text (the row that holds it). A cited path with no row and no such
-ancestor is ``missing``.
+"Largest row" takes the body of a parent row to hold the text of the rows
+under it. That holds for statutes. Where a parent row is shorter than a row
+under it, the row under it is still ``covered``.
+
+A cited path that has no row of its own is held by the nearest ancestor row
+with text, no higher than three path segments (jurisdiction, source class,
+document). When that row is inside the limits it is a unit and the cited path
+is in ``held``. When it is over the limit, or there is no such row, no unit
+carries the cited path: it is in ``not_carried`` (the corpus has a longer row
+that holds it) or in ``missing`` (the corpus has no row for it). The rows
+under a long holder are not in scope: nobody cited them.
+
+The queue builders keep their own checks on top of this definition (heading
+skip, target path, already on main).
 
 Size limits. The floor and the limit by source class are below. Change a limit
 only with a measured clean-rate table: the limits follow the share of attempts
@@ -40,7 +54,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from typing import Iterable
 
 from .scope import CorpusUnits
 
@@ -61,12 +75,17 @@ class SizeLimits:
     """Characters of body text a unit can have, by source class."""
 
     floor: int = 150
-    limit: Mapping[str, int] = field(
-        default_factory=lambda: {STATUTE: 1500, REGULATION: 1500, OTHER: 3000}
-    )
+    statute: int = 1500
+    regulation: int = 1500
+    other: int = 3000  # manuals, guidance and every other source class
 
     def limit_of(self, citation: str) -> int:
-        return self.limit.get(source_class(citation), self.limit[OTHER])
+        kind = source_class(citation)
+        if kind == STATUTE:
+            return self.statute
+        if kind == REGULATION:
+            return self.regulation
+        return self.other
 
 
 DEFAULT_LIMITS = SizeLimits()
@@ -79,9 +98,12 @@ def source_class(citation: str) -> str:
     return kind if kind in (STATUTE, REGULATION) else OTHER
 
 
-def _ancestors(citation: str) -> Iterable[str]:
+HOLDER_MIN_SEGMENTS = 3  # jurisdiction / source class / document
+
+
+def _ancestors(citation: str, least: int = 1) -> Iterable[str]:
     parts = citation.split("/")
-    for size in range(len(parts) - 1, 0, -1):
+    for size in range(len(parts) - 1, least - 1, -1):
         yield "/".join(parts[:size])
 
 
@@ -90,6 +112,8 @@ class EncodeUnits:
     """The state of every row in scope, and the cited paths with no row."""
 
     states: dict[str, str] = field(default_factory=dict)
+    held: dict[str, str] = field(default_factory=dict)  # cited path -> its unit
+    not_carried: dict[str, str] = field(default_factory=dict)  # -> long holder
     missing: list[str] = field(default_factory=list)
 
     def of(self, state: str) -> set[str]:
@@ -119,19 +143,32 @@ def encode_units(
 ) -> EncodeUnits:
     """Judge the corpus rows at or under ``paths`` against ``limits``."""
     result = EncodeUnits()
-    rows: set[str] = set()
-    for path in sorted({p for p in paths if isinstance(p, str) and p}):
-        found = corpus.under(path)
-        if not found:
-            holder = next((a for a in _ancestors(path) if a in corpus.chars), None)
-            if holder is None:
-                result.missing.append(path)
-                continue
-            found = [holder]
-        rows.update(found)
 
     def sized(row: str) -> bool:
         return limits.floor <= corpus.chars[row] <= limits.limit_of(row)
+
+    rows: set[str] = set()
+    cited = {p.strip().strip("/") for p in paths if isinstance(p, str)}
+    for path in sorted(cited - {""}):
+        found = corpus.under(path)
+        if found:
+            rows.update(found)
+            continue
+        holder = next(
+            (
+                a
+                for a in _ancestors(path, HOLDER_MIN_SEGMENTS)
+                if corpus.chars.get(a, 0) > 0
+            ),
+            None,
+        )
+        if holder is None:
+            result.missing.append(path)
+        elif sized(holder):
+            result.held[path] = holder
+            rows.add(holder)
+        else:
+            result.not_carried[path] = holder
 
     ordered = sorted(rows)
     in_band = {row for row in ordered if sized(row)}
@@ -143,6 +180,8 @@ def encode_units(
             result.states[row] = COVERED
         elif row in in_band:
             result.states[row] = UNIT
+        elif corpus.chars.get(row, 0) <= 0:
+            continue  # a row with no text is not in scope
         elif corpus.chars[row] < limits.floor:
             result.states[row] = TOO_SMALL
         elif row in parents:
