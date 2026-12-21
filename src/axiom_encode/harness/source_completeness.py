@@ -48354,7 +48354,8 @@ def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -
 
     Walk back line by line from the branch: list items are skipped, a line
     that ends with a colon or a dash is collected together with the wrapped
-    lines before it (up to a blank line or a line that ends a sentence), and
+    lines before it (up to a blank line, the line that opens a list item, or an
+    earlier lead-in), and
     the first other line ends the walk. Earlier, unrelated lists stay out.
     """
 
@@ -48373,16 +48374,24 @@ def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -
             sentence = [text]
             while index >= 0:
                 earlier = _LEAD_IN_LINE_NOISE.sub("", lines[index]).strip()
-                if not earlier or re.search(r"[.!?;:\u2014]\s*$", earlier):
+                if not earlier or _LEAD_IN_LINE_END.search(earlier):
                     break
                 sentence.insert(0, earlier)
                 index -= 1
-            # The lead-in proper is the sentence that ends with the colon; a
-            # short or capitalized token before a period ("Sec.") is not a
-            # sentence end.
-            collected.append(
-                re.split(r"(?<=[a-z]{3}[.!?])\s+(?=[A-Z(])", " ".join(sentence))[-1]
-            )
+                # A list marker starts the wrapped item: its line is the
+                # sentence's first.
+                if _LIST_ITEM_PARAGRAPH.match(earlier):
+                    break
+            # The lead-in proper is the sentence that ends with the colon. Only
+            # an all-lowercase word of three or more letters ends a sentence
+            # here, so "U.S.C.", "Sec." and "Admin. Code" do not cut it.
+            joined = " ".join(sentence)
+            ends = [
+                match.end()
+                for match in re.finditer(r"\b([A-Za-z]+)[.!?]\s+(?=[A-Z(])", joined)
+                if match.group(1).islower() and len(match.group(1)) >= 3
+            ]
+            collected.append(joined[max(ends, default=0) :])
             continue
         if _LIST_ITEM_PARAGRAPH.match(text):
             continue
