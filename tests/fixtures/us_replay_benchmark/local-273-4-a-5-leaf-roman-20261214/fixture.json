@@ -1,0 +1,33 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-273-4-a-5-leaf-roman-20261214",
+  "citation": "us/regulation/7/273/4/a/5",
+  "module_path": "regulations/7-cfr/273/4/a/5.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "4f70674daf84f14d1e209a43b9b07a5a8cc3390b",
+  "encoder_tree": "368f74f1f1d3caaca4c27fa022070b66d0ccbd47",
+  "encoder_version": "0.2.2445",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.test.yaml": "tests/fixtures/leaf-roman-273-4-a-5/candidate.test.yaml",
+    "candidate.yaml": "tests/fixtures/leaf-roman-273-4-a-5/candidate.yaml",
+    "source.txt": "tests/fixtures/leaf-roman-273-4-a-5/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:structure",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "cd4e440d4c73924872dee83c6bf21cdc54502950f60cc37db7d1fce3e36d637d",
+    "candidate.yaml": "e7fd46e1fe4dd9a3b90b2b3e0cfefcbb800cbf22ed65f3fa8a8296a38c913072",
+    "issues.json": "390c082c6ffc57b6c8420a0b5ef446ed08d06e1d4b44d3dd0acd37fa76fd3aaf",
+    "source.txt": "ab378fb7c077cb6e9b95ea83ac2ae69c18a6f9d307aece56d2782e8811c7a687"
+  }
+}

@@ -54,6 +54,17 @@ release objects' signatures, and from them:
    has an identical twin in the other. Each failed condition is refused with
    a ``SuccessorRefusal`` code. Components must still be byte-identical.
 
+6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
+   opened for the protected base pin A. A manifest attested to another
+   release R is classified against R instead when R's signed object is in
+   the corpus tree and verifies with the same keyring, R was signed before A,
+   the selector files at the axiom-corpus commit that A's object signs lead
+   from A to R by declared predecessors and have the two signed selector
+   digests (``corpus_selector_lineage``; description prose only, the
+   lineage baseline file is not read, so a succession recorded only there
+   ends the chain), and the protected base commit holds the manifest byte for
+   byte. Rules 1 to 5 then apply between R and B unchanged.
+
 Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
 (the guard accepts nothing else). Without both corpora the classifier checks
 rules 1 to 3 only: it does not compare the unit object, the derived probe
@@ -100,11 +111,17 @@ import yaml
 from yaml.nodes import MappingNode
 
 from axiom_encode import validation_waivers
+from axiom_encode.checks import declare_check
 from axiom_encode.corpus_release import (
     RELEASE_OBJECT_PUBLIC_KEY_ENV,
     CorpusReleaseObjectError,
     VerifiedCorpusReleaseObject,
     verify_release_object,
+)
+from axiom_encode.corpus_selector_lineage import (
+    SELECTOR_DIRECTORY,
+    LineageError,
+    prove_earlier_release,
 )
 from axiom_encode.source_hash import RuleSpecScanError, _compose_bounded_yaml
 
@@ -135,6 +152,27 @@ _MAX_PROVISIONS_BYTES = 512 * 1024 * 1024
 _ATTESTATION_LOCATIONS = ("", "retired_manifest", "replacement_manifest")
 _YAML_SUFFIXES = (".yaml", ".yml")
 _TEST_SUFFIXES = (".test.yaml", ".test.yml")
+
+
+GUARD_CARRY_CANNOT_INSPECT = declare_check(
+    "guard:attestation-carry/cannot-inspect",
+    title="The attestation carry cannot inspect the checkout",
+    requires=(
+        "When the carry switch is on or unreadable, every Git read of the carry "
+        "succeeds through the trusted Git wrapper."
+    ),
+    why=(
+        "A refused or failed Git read leaves the carry undecided; running the "
+        "guard as if the carry were off would hide that refusal."
+    ),
+    fix=(
+        "Repair the checkout or the trusted Git wrapper so that the carry reads "
+        "succeed, then rerun the guard."
+    ),
+    cause="infra",
+    gate="ci",
+    site="axiom_encode/cli.py:guard_generated_change_issues",
+)
 
 
 class CarryStatus(str, Enum):
@@ -2190,6 +2228,15 @@ class GuardCarry:
     head_blob: Callable[[str], bytes | None] | None = None
     # Applied paths of every manifest the carry decided on, for the report.
     applied: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # What the earlier-release rule needs (``_earlier_release``). Without the
+    # two readers, the base commit and A's signed time, that rule admits nothing.
+    keys: tuple[str, ...] = ()
+    base_ref: str | None = None
+    base_created: datetime | None = None
+    git_show: Callable[[Path, str, str], bytes | None] | None = None
+    git_list: Callable[[Path, str, str], Sequence[str]] | None = None
+    # (release name, content sha256) -> (verified object, view), or the refusal.
+    earlier: dict[tuple[str, str], Any] = field(default_factory=dict)
 
 
 _ACTIVE_GUARD_CARRY: ContextVar[GuardCarry | None] = ContextVar(
@@ -2392,8 +2439,13 @@ def open_guard_carry(
     local_corpus_release: Any,
     changed: Sequence[str],
     git_show: Callable[[Path, str, str], bytes | None],
+    git_list: Callable[[Path, str, str], Sequence[str]] | None = None,
 ) -> tuple[GuardCarry | None, dict[str, Any] | None]:
     """Return the active carry for one guard run and its report.
+
+    ``git_list(repo, commit, directory)`` returns the file names in one
+    directory of a commit's tree. Only the earlier-release rule uses it
+    (``_earlier_release``); without it that rule admits nothing.
 
     ``(None, None)`` when the protected base does not turn the switch on:
     the guard then behaves exactly as without this module. ``(None, report)``
@@ -2497,7 +2549,153 @@ def open_guard_carry(
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return inactive(f"cannot verify the base pin release: {exc}")
     report["active"] = True
-    return GuardCarry(Path(repo_path), attested, target, view_a, view_b, report), report
+    carry = GuardCarry(
+        Path(repo_path),
+        attested,
+        target,
+        view_a,
+        view_b,
+        report,
+        keys=tuple(keys),
+        base_ref=base_ref,
+        base_created=a_created,
+        git_show=git_show,
+        git_list=git_list,
+    )
+    return carry, report
+
+
+MAX_EARLIER_RELEASES = 8
+_RELEASE_NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _earlier_release(
+    carry: GuardCarry, release_id: tuple[object, object]
+) -> tuple[VerifiedCorpusReleaseObject, CorpusView] | str:
+    """The verified earlier release an attestation names, or why it is refused.
+
+    A release R other than the base pin A is admitted only when all hold:
+
+    * its signed object is in the corpus tree at ``releases/<R>/<sha>.json``,
+      names exactly (R, sha), and verifies with the keyring that verified A
+      and B;
+    * it was signed before A;
+    * R is an earlier release of A's pin line: following the declared
+      predecessor through the selector files of the axiom-corpus commit that
+      A's object signs reaches R, and the selector files of A and R there have
+      the digests the two objects sign (``corpus_selector_lineage``).
+
+    Every other case is a refusal, including a missing object, a missing
+    reader and more than ``MAX_EARLIER_RELEASES`` distinct releases in one run.
+    The result is kept for the run, so one release is verified once.
+    """
+
+    name, content_sha256 = release_id
+    if (
+        not isinstance(name, str)
+        or not isinstance(content_sha256, str)
+        or _RELEASE_NAME_RE.fullmatch(name) is None
+        or _SHA256_HEX_RE.fullmatch(content_sha256) is None
+    ):
+        return "the attestation names no release identity"
+    key = (name, content_sha256)
+    if key in carry.earlier:
+        return carry.earlier[key]
+
+    label = f"{name}@{content_sha256[:12]}"
+
+    def settle(result: Any) -> Any:
+        carry.earlier[key] = result
+        if isinstance(result, str):
+            carry.report.setdefault("earlier_refused", {})[label] = result
+        return result
+
+    if len(carry.earlier) >= MAX_EARLIER_RELEASES:
+        reason = "too many earlier releases in one guard run"
+        carry.report.setdefault("earlier_refused", {})[label] = reason
+        return reason
+    if key == (carry.target.name, carry.target.content_sha256):
+        return settle("the attestation names the new pin")
+    if (
+        carry.git_show is None
+        or carry.git_list is None
+        or carry.base_created is None
+        or not carry.keys
+    ):
+        return settle("no reader for the selector lineage of the base pin")
+    corpus_root = Path(carry.target.root)
+    keys = list(carry.keys)
+    try:
+        releases = corpus_root / "releases"
+        release_file = releases / name / f"{content_sha256}.json"
+        if (
+            releases.is_symlink()
+            or (releases / name).is_symlink()
+            or release_file.is_symlink()
+            or not release_file.is_file()
+        ):
+            return settle(f"no release object for the earlier release {name}")
+        if release_file.stat().st_size > _MAX_RELEASE_OBJECT_BYTES:
+            return settle("the earlier release object is too large")
+        raw = release_file.read_bytes()
+        r_name, r_sha256, r_created = _signed_created_at(raw, keys)
+        if (r_name, r_sha256) != key:
+            return settle("the earlier release object names another release")
+        if not r_created < carry.base_created:
+            return settle("the earlier release was not signed before the base pin")
+        verified = verify_release_object(json.loads(raw), public_key=keys)
+        git_show, git_list = carry.git_show, carry.git_list
+        chain = prove_earlier_release(
+            read=lambda commit, path: git_show(corpus_root, commit, path),
+            names=lambda commit: git_list(corpus_root, commit, SELECTOR_DIRECTORY),
+            base_name=carry.attested.name,
+            base_selector_sha256=carry.attested.selector_sha256,
+            base_commit=carry.attested.git_commit,
+            earlier_name=verified.name,
+            earlier_selector_sha256=verified.selector_sha256,
+        )
+        view = corpus_view(corpus_root, verified, keys)
+    except LineageError as exc:
+        return settle(f"not in the selector lineage of the base pin: {exc}")
+    except Exception as exc:  # fail closed: keep today's refusal
+        return settle(f"cannot verify the earlier release: {exc}")
+    carry.report.setdefault("earlier_releases", {})[label] = {
+        "release": name,
+        "content_sha256": content_sha256,
+        "lineage": list(chain),
+    }
+    return settle((verified, view))
+
+
+def _base_manifest_problem(
+    carry: GuardCarry, manifest_label: str, attestation: Mapping[str, Any]
+) -> str | None:
+    """Why the protected base does not hold this manifest byte for byte.
+
+    The earlier-release rule is for a manifest that was already on the
+    protected base with the same attestation. The head's manifest bytes must
+    equal the base commit's blob, and the attestation the guard decides on
+    must be that blob's ``source_attestation``.
+    """
+
+    if carry.git_show is None or carry.base_ref is None or carry.head_blob is None:
+        return "no reader for the protected base manifest"
+    base_blob = carry.git_show(carry.repo_root, carry.base_ref, manifest_label)
+    if base_blob is None:
+        return "the protected base does not hold this manifest"
+    if base_blob != carry.head_blob(manifest_label):
+        return "the manifest differs from the protected base"
+    try:
+        base_manifest = json.loads(base_blob)
+    except ValueError:
+        return "the protected base manifest is not JSON"
+    if (
+        not isinstance(base_manifest, dict)
+        or base_manifest.get("source_attestation") != attestation
+    ):
+        return "the attestation differs from the protected base manifest"
+    return None
 
 
 @contextmanager
@@ -2519,9 +2717,11 @@ def guard_carry_accepts(
     """Whether the active guard carry admits this manifest's attestation.
 
     False whenever no carry is active (the switch is off, or a condition of
-    ``open_guard_carry`` failed), when the attestation names another release
-    than the base pin, and for every verdict other than ``carried`` with
-    resolution checked in both materialized releases.
+    ``open_guard_carry`` failed), when the attestation names a release that is
+    neither the base pin nor a proven earlier release of its line
+    (``_earlier_release``) on a manifest the protected base holds byte for
+    byte, and for every verdict other than ``carried`` with resolution
+    checked in both materialized releases.
     """
 
     carry = _ACTIVE_GUARD_CARRY.get()
@@ -2542,13 +2742,32 @@ def guard_carry_accepts(
     except Exception:  # fail closed: keep today's refusal
         carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
         return False
+    earlier_name: str | None = None
     try:
-        if (
+        attested, view_a = carry.attested, carry.view_a
+        refusal: str | None = None
+        release_id = (
             attestation.get("corpus_release"),
             attestation.get("corpus_release_content_sha256"),
-        ) != (carry.attested.name, carry.attested.content_sha256):
+        )
+        if release_id != (carry.attested.name, carry.attested.content_sha256):
+            # Not attested to the base pin. Admissible only as an attestation
+            # to a proven earlier release of the same pin line, on a manifest
+            # the protected base already holds byte for byte.
+            found = _earlier_release(carry, release_id)
+            if isinstance(found, str):
+                refusal = found
+            else:
+                refusal = _base_manifest_problem(carry, manifest_label, attestation)
+                attested, view_a = found
+                earlier_name = attested.name
+        if refusal is not None:
+            # Keep why: the release itself may have been proven while the
+            # manifest was not the protected base's.
+            carry.report.setdefault("refused_reason", {})[manifest_label] = refusal
             verdict = CarryVerdict(
-                CarryStatus.NOT_IN_LINEAGE, ("not attested to the base pin",)
+                CarryStatus.NOT_IN_LINEAGE,
+                ("not attested to the base pin", refusal),
             )
         else:
             visited: list[tuple[Path, str]] = []
@@ -2566,10 +2785,10 @@ def guard_carry_accepts(
                 verdict = classify_attestation_carry(
                     attestation,
                     target=carry.target,
-                    attested_releases=[carry.attested],
+                    attested_releases=[attested],
                     cited_paths=cited,
                     dependency_paths=dependencies,
-                    view_a=carry.view_a,
+                    view_a=view_a,
                     view_b=carry.view_b,
                     probe_paths=tuple(sorted(probes)),
                 )
@@ -2585,6 +2804,10 @@ def guard_carry_accepts(
             carry.report.setdefault("carried_from_successor_file", {})[
                 manifest_label
             ] = verdict.successor_file
+        if earlier_name is not None:
+            carry.report.setdefault("carried_from_earlier_release", {})[
+                manifest_label
+            ] = earlier_name
     else:
         carry.report["refused"][manifest_label] = verdict.status.value
     return accepted
@@ -2621,5 +2844,21 @@ def guard_carry_report_text(report: Mapping[str, Any]) -> str:
         lines.extend(
             f"- not carried ({status}) {label}"
             for label, status in sorted(refused.items())
+        )
+        lines.extend(
+            f"- carried from earlier release {release}: {label}"
+            for label, release in sorted(
+                dict(report.get("carried_from_earlier_release", {})).items()
+            )
+        )
+        lines.extend(
+            f"- earlier release {release}: lineage {' -> '.join(entry['lineage'])}"
+            for release, entry in sorted(
+                dict(report.get("earlier_releases", {})).items()
+            )
+        )
+        lines.extend(
+            f"- earlier release refused {release}: {why}"
+            for release, why in sorted(dict(report.get("earlier_refused", {})).items())
         )
     return "\n".join(lines)

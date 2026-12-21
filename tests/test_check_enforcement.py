@@ -45,6 +45,9 @@ from axiom_encode.run_log import Severity, StageStatus
 from scripts import replay_us_failure_bundles as replay
 
 GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
+# Report-only program check (axiom-encode#2625): no validation path calls it.
+PROGRAM_READS = "program:entity/cross-entity-read"
+ADVISORY_IDS = (GATES, PROGRAM_READS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."
@@ -154,8 +157,9 @@ def test_only_a_ci_check_can_be_advisory(gate):
     assert checks.check_definition_problems(_check(gate=gate)) == []
 
 
-def test_exactly_one_check_is_advisory():
-    assert checks.advisory_check_ids() == (GATES,)
+def test_exactly_the_listed_checks_are_advisory():
+    assert checks.advisory_check_ids() == ADVISORY_IDS
+    assert checks.load_checks()[PROGRAM_READS].gate == "ci"
     assert CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED.id == GATES
     assert CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED.enforcement == ADVISORY
     assert CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED.gate == "ci"
@@ -164,10 +168,10 @@ def test_exactly_one_check_is_advisory():
         for check in checks.load_checks().values()
         if check.enforcement == BLOCKING
     ]
-    assert len(blocking) == len(checks.load_checks()) - 1
+    assert len(blocking) == len(checks.load_checks()) - len(ADVISORY_IDS)
 
 
-def test_the_committed_registry_labels_only_that_check():
+def test_the_committed_registry_labels_only_those_checks():
     registry = json.loads(
         (Path(checks.__file__).parent / checks.COMMITTED_REGISTRY_PATH).read_text()
     )
@@ -176,7 +180,7 @@ def test_the_committed_registry_labels_only_that_check():
         for entry in registry["checks"]
         if "enforcement" in entry
     }
-    assert labeled == {GATES: "advisory"}
+    assert labeled == dict.fromkeys(ADVISORY_IDS, "advisory")
 
 
 # --------------------------------------------------------------------------
@@ -272,7 +276,7 @@ def test_every_other_declared_check_blocks():
     for check_id in registry:
         issue = ValidationIssue(f"finding of {check_id}", check=check_id)
         blocking, advisory = partition_by_enforcement([issue])
-        if check_id == GATES:
+        if check_id in ADVISORY_IDS:
             assert (blocking, advisory) == ([], [issue])
         else:
             assert (blocking, advisory) == ([issue], []), check_id

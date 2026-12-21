@@ -69,6 +69,11 @@ from axiom_encode.harness.bound_form_operands import (
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.leaf_paragraph_roman import (
+    LeafRomanItem,
+    leaf_paragraph_roman_items,
+)
+from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
     MANUAL_CONTENTS_HEADINGS,
     MANUAL_SECTION_CAPTIONS,
@@ -86,6 +91,7 @@ from axiom_encode.harness.measurement_role_evidence import (
 )
 from axiom_encode.harness.non_computational import (
     NonComputationalProof,
+    SiblingHeadings,
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
@@ -1661,13 +1667,35 @@ _ROUNDING_LANGUAGE = re.compile(
     r")\b",
     flags=re.IGNORECASE,
 )
+# The English direction of a rounding verb: the adverb right after it ("round
+# down", "rounded upward", "rounding upwards"), or after its object of at most
+# six words ("rounding the results upwards as necessary", "round the 30
+# percent of net income up to the nearest higher dollar"). The object form
+# needs the adverb to end the phrase (`to the nearest`, `as`, `if`, `when`, or
+# the end of the clause), and its words carry no punctuation, no
+# `and`/`or`/`then`/`to` and no word that opens a clause (`before`, `if`,
+# `that`, ...). So a later verb's particle ("rounding the amount and
+# adding up to $5"), a cap ("each round trip up to $30") and a floor after a
+# nearest rule ("rounded to the nearest dollar down to $10") are never read as
+# the direction.
+_ROUNDING_OBJECT = (
+    r"(?:\s+(?!(?:and|or|then|to|up|down|upwards?|downwards?|before|after|if|"
+    r"when|until|while|unless|because|that|which|as)\b)"
+    r"[a-z0-9$%'’-]+){1,6}?"
+)
+_ROUNDING_ADVERB_END = (
+    r"(?=\s+to\s+the\s+nearest\b|\s+(?:as|if|when)\b|\s*[.;,:)]|\s*$)"
+)
 _DOWN_ROUNDING_LANGUAGE = re.compile(
     r"\b(?:abgerundet(?:e|en|er|es)?|abzurunden|"
-    r"round(?:ed|ing)?\s+(?:down|to\s+the\s+nearest\s+lower))\b",
+    r"round(?:ed|ing)?\s+(?:down(?:wards?)?|to\s+the\s+nearest\s+lower)|"
+    rf"round(?:ed|ing)?{_ROUNDING_OBJECT}\s+down(?:wards?)?{_ROUNDING_ADVERB_END})\b",
     flags=re.IGNORECASE,
 )
 _UP_ROUNDING_LANGUAGE = re.compile(
-    r"\b(?:aufgerundet(?:e|en|er|es)?|aufzurunden|round(?:ed|ing)?\s+up)\b",
+    r"\b(?:aufgerundet(?:e|en|er|es)?|aufzurunden|"
+    r"round(?:ed|ing)?\s+up(?:wards?)?|"
+    rf"round(?:ed|ing)?{_ROUNDING_OBJECT}\s+up(?:wards?)?{_ROUNDING_ADVERB_END})\b",
     flags=re.IGNORECASE,
 )
 _NEAREST_ROUNDING_LANGUAGE = re.compile(
@@ -1795,6 +1823,163 @@ _TITLE_FIRST_USC_DEFERRAL_DEPENDENCY = re.compile(
     r"(?P<tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*)",
     flags=re.IGNORECASE,
 )
+# A CFR section citation in a deferral reason or in the deferred branch's own
+# text, read by one closed grammar (`_cfr_dependency_citations`). Its identity
+# is title + part + section; paragraph fragments, written in parentheses or as
+# path segments, must be equal on both sides, as for a U.S.C. citation. A
+# part-only form (`§ 273`, `7 CFR part 273`), a `§§` list, a lettered or
+# hyphenated section and a range endpoint are not read.
+# Possessive, so a range guard that fails after the whole tail cannot pass
+# after a shorter one.
+_CFR_CITATION_TAIL = r"(?P<cfr_tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*+)"
+_CFR_CITATION_END = (
+    "(?![A-Za-z0-9_]|[.\\-\u2010-\u2015\u2212]\\d)"
+    "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*(?:§\\s*)?\\d)"
+)
+# A citation followed by `of title 8`, `in title 8`, `under the Act` or `of
+# Title 8` names another instrument and is not read; `of this title`
+# (`chapter`, `subchapter`, `part`) keeps it in the CFR. Fail-closed: `in the
+# month` after a citation also stops it.
+_CFR_NO_OTHER_INSTRUMENT = (
+    r"(?!\s*,?\s*(?:of|in|under)\s+"
+    r"(?!this\s+(?:title|chapter|subchapter|part)\b)(?:title\b|the\b|[A-Z]))"
+)
+_CFR_DISPLAY_CITATION = re.compile(
+    r"\b(?P<cfr_title>\d+)\s+C\.?\s?F\.?\s?R\.?\s*(?:§\s*)?"
+    r"(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
+    + _CFR_CITATION_TAIL
+    + _CFR_CITATION_END
+    + _CFR_NO_OTHER_INSTRUMENT
+)
+# The section sign takes the unit's title, so it is read only where no other
+# instrument can follow it: at the citation's end, or before `of this title`
+# (`chapter`, `subchapter`, `part`). `§ 999.9(b) of title 8` is not read.
+_CFR_SECTION_SIGN_CITATION = re.compile(
+    r"(?<![§\w])§\s*(?P<cfr_part>\d+)\.(?P<cfr_section>\d+)"
+    + _CFR_CITATION_TAIL
+    + _CFR_CITATION_END
+    + _CFR_NO_OTHER_INSTRUMENT
+)
+# Any title reads the section-sign form where only a citation's span is used.
+_CFR_SPAN_ONLY_TITLE = "0"
+_CFR_PATH_CITATION = re.compile(
+    r"(?<![A-Za-z0-9_:/-])us/regulation/(?P<cfr_title>\d+)/(?P<cfr_part>\d+)/"
+    r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*+)"
+    + _CFR_CITATION_TAIL
+    + r"(?![A-Za-z0-9_/#\-])(?!\.[A-Za-z0-9])"
+    + "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*"
+    + "(?:§\\s*|us/regulation/)?\\d)"
+)
+_CFR_UNIT_CITATION_PATH = re.compile(
+    r"us/regulation/(?P<title>\d+)/(?P<part>\d+)/(?P<section>\d+)(?:/[a-z0-9]+)*"
+)
+
+
+@dataclass(frozen=True)
+class _CfrCitation:
+    """One CFR section citation read by the closed grammar."""
+
+    match: re.Match[str]
+    title: str
+    part: str
+    section: str
+    fragments: tuple[str, ...]
+
+    @property
+    def identity(self) -> tuple[str, str, str]:
+        return self.title, self.part, self.section
+
+
+def _cfr_unit_identity(corpus_citation_path: str) -> tuple[str, str, str] | None:
+    """Return title, part and section of a CFR section or paragraph unit."""
+
+    match = _CFR_UNIT_CITATION_PATH.fullmatch(corpus_citation_path.strip("/"))
+    if match is None:
+        return None
+    return (
+        str(int(match.group("title"))),
+        str(int(match.group("part"))),
+        str(int(match.group("section"))),
+    )
+
+
+_CFR_TITLE_MARKER = re.compile(
+    r"\b(?P<title>\d+)\s+C\.?\s?F\.?\s?R\b|\btitle\s+(?P<word_title>\d+)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _cfr_section_sign_names_another_title(
+    text: str, end: int, *, unit_title: str
+) -> bool:
+    """Whether the clause after a section-sign citation names another CFR title.
+
+    The section sign borrows the unit's title, so it is not read when the rest
+    of its clause (up to `.`, `;` or a line end; a dot between digits does not
+    end it) names a title other than the unit's: `§ 999.9(b) of 8 CFR`,
+    `§ 999.9(b) (8 CFR)`, `§ 999.9(b) in title 8`.
+    """
+
+    tail = re.sub(r"(?<=\d)\.(?=\d)", " ", text[end:])
+    tail = re.sub(r"\bC\.\s?F\.\s?R\.", "CFR", tail)
+    tail = re.split(r"[.;\n]", tail, maxsplit=1)[0]
+    for marker in _CFR_TITLE_MARKER.finditer(tail):
+        named = marker.group("title") or marker.group("word_title")
+        if str(int(named)) != str(int(unit_title)):
+            return True
+    return False
+
+
+def _cfr_dependency_citations(
+    text: str, *, unit_title: str | None
+) -> tuple[_CfrCitation, ...]:
+    """Read every CFR section citation of the closed grammar in ``text``.
+
+    The section-sign form takes its title from the unit and is read only in a
+    CFR unit (``unit_title``).
+    """
+
+    citations: list[_CfrCitation] = []
+    patterns = [_CFR_DISPLAY_CITATION, _CFR_PATH_CITATION]
+    if unit_title is not None:
+        patterns.append(_CFR_SECTION_SIGN_CITATION)
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            groups = match.groupdict()
+            title = groups.get("cfr_title") or unit_title
+            if title is None:
+                continue
+            if (
+                pattern is _CFR_SECTION_SIGN_CITATION
+                and _cfr_section_sign_names_another_title(
+                    text, match.end(), unit_title=title
+                )
+            ):
+                continue
+            fragments = tuple(
+                part.lower()
+                for part in (groups.get("cfr_path_tail") or "").split("/")
+                if part
+            ) + tuple(
+                fragment.lower()
+                for fragment in re.findall(
+                    r"\(\s*([A-Za-z0-9]+)\s*\)", groups.get("cfr_tail") or ""
+                )
+            )
+            citations.append(
+                _CfrCitation(
+                    match,
+                    str(int(title)),
+                    str(int(match.group("cfr_part"))),
+                    match.group("cfr_section"),
+                    fragments,
+                )
+            )
+    return tuple(
+        sorted(citations, key=lambda item: (item.match.start(), item.match.end()))
+    )
+
+
 _RELATIVE_USC_DEFERRAL_DEPENDENCY = re.compile(
     r"\bsections?\s+"
     r"(?P<section>\d+[a-z0-9]*(?:[-\u2010\u2011\u2012\u2013\u2014\u2015"
@@ -2439,6 +2624,116 @@ for those <source-stated modifiers> rates is supplied in the available context`;
 not repeat the dependency in that missing object or append a relative clause."""
 
 
+# A refused reason of a CFR paragraph unit that defers on another paragraph of
+# the unit's own section: `paragraph (h) of this section`, or a closed-grammar
+# CFR citation of the unit's title, part and section, as the direct object of a
+# dependency frame (`until <it> is encoded`, `depends on <it>` to the end of
+# the clause, a comma or a closing parenthesis). A reference to the unit's own
+# paragraph, one of its branches or one of its ancestors is not "another
+# paragraph"; a reference that is not that direct object (inside a runtime-gap
+# description or a relative clause) is not the dependency. A section unit
+# holds its paragraphs itself.
+# One list or range item after a paragraph chain: `, (c)`, `, and (c)`, ` and (c)`,
+# ` through (g)`, `-(iii)`. Each separator form starts differently, so a failed
+# match backtracks in linear time (an `\s*` before an `\s*and` was exponential).
+_LIST_ITEM = (
+    r"(?:(?:\s*,\s*(?:(?:and|or|through)\s*)?|\s+(?:and|or|through)\s*|\s*[-\u2013]\s*)"
+    r"(?:\(\s*[A-Za-z0-9]+\s*\))+)"
+)
+_OWN_SECTION_PARAGRAPH_REFERENCE = re.compile(
+    r"\bparagraphs?\s+(?:\(\s*[A-Za-z0-9]+\s*\))+"
+    + _LIST_ITEM
+    + r"*\s+of\s+this\s+section\b",
+    flags=re.IGNORECASE,
+)
+_PARAGRAPH_CHAIN = re.compile(r"(?:\(\s*[A-Za-z0-9]+\s*\))+")
+_DEPENDENCY_OBJECT_START = re.compile(
+    r"(?:\buntil|\bdepends?\s+on)\s+$", flags=re.IGNORECASE
+)
+# A list or range tail of a CFR citation: `7 CFR 273.10(e) through (g)`.
+_DEPENDENCY_LIST_TAIL = _LIST_ITEM + "*"
+_UNTIL_OBJECT_END = re.compile(
+    _DEPENDENCY_LIST_TAIL + r"\s+(?:is|are)\s+encoded\b", flags=re.IGNORECASE
+)
+_DEPENDS_OBJECT_END = re.compile(_DEPENDENCY_LIST_TAIL + r"\s*(?:[.;,)]|$)")
+_OWN_SECTION_DEPENDENCY_HINT = (
+    "\nThis `reason` defers on another paragraph of the unit's own CFR "
+    "section, which is not a dependency to defer on. When the branch uses an "
+    "amount or determination from that paragraph, import its export when the "
+    "context lists one; otherwise declare that amount or determination as a "
+    "local input whose name keeps the paragraph pointer (for example "
+    "`..._under_paragraph_e_1`), and encode the branch. For an `except`, "
+    "`unless` or `subject to` reference to that paragraph, import its export as "
+    "a guard when the context lists one; otherwise, for each cited paragraph, "
+    "emit the general rule as an output named with the suffix "
+    "`_before_paragraph_<markers>_limit`, and emit the branch's output as that "
+    "rule guarded by one local Boolean input for each cited paragraph, whose "
+    "name keeps that paragraph's pointer, with companion tests that toggle each "
+    "input, and do not defer it. Where `except`, `unless` or `subject to` comes "
+    "before the citation in the same sentence or clause, a local input for an "
+    "amount or determination from that paragraph also gets a derived output "
+    "named with the suffix for that paragraph whose formula is the input."
+)
+
+
+def _marker_kind(label: str) -> str:
+    if label.isdigit():
+        return "digit"
+    return "upper" if label.isupper() else "lower"
+
+
+def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) -> bool:
+    """Whether a CFR paragraph unit's ``reason`` defers on another own paragraph."""
+
+    cfr_unit = _cfr_unit_identity(corpus_citation_path)
+    if cfr_unit is None or not reason:
+        return False
+    unit_fragments = tuple(
+        part.lower() for part in corpus_citation_path.strip("/").split("/")[5:]
+    )
+    if not unit_fragments:
+        return False
+
+    def another_paragraph(fragments: tuple[str, ...]) -> bool:
+        fragments = tuple(fragment.lower() for fragment in fragments)
+        if not fragments:
+            return False
+        shorter = min(len(fragments), len(unit_fragments))
+        return fragments[:shorter] != unit_fragments[:shorter]
+
+    def direct_object(start: int, end: int) -> bool:
+        frame = _DEPENDENCY_OBJECT_START.search(reason[:start])
+        if frame is None:
+            return False
+        rest = reason[end:]
+        if frame.group(0).lower().startswith("until"):
+            return _UNTIL_OBJECT_END.match(rest) is not None
+        return _DEPENDS_OBJECT_END.match(rest) is not None
+
+    for match in _OWN_SECTION_PARAGRAPH_REFERENCE.finditer(reason):
+        if not direct_object(*match.span()):
+            continue
+        chains: list[tuple[str, ...]] = []
+        for chain in _PARAGRAPH_CHAIN.finditer(match.group(0)):
+            labels = tuple(re.findall(r"\(\s*([A-Za-z0-9]+)\s*\)", chain.group(0)))
+            # A shorter list or range item whose first marker has the kind of
+            # the marker at that level continues the chain before it:
+            # `paragraphs (a)(1) and (2)` names (a)(2); `(a)(1) and (b)` names (b).
+            if chains and len(labels) < len(chains[-1]):
+                level = len(chains[-1]) - len(labels)
+                if _marker_kind(labels[0]) == _marker_kind(chains[-1][level]):
+                    labels = chains[-1][:level] + labels
+            chains.append(labels)
+        if any(another_paragraph(chain) for chain in chains):
+            return True
+    return any(
+        citation.identity == cfr_unit
+        and another_paragraph(citation.fragments)
+        and direct_object(*citation.match.span())
+        for citation in _cfr_dependency_citations(reason, unit_title=cfr_unit[0])
+    )
+
+
 _RECOGNIZED_DEFERRAL_CITATION_HINT = (
     "\nThe current-source branch citation in `reason` is already "
     "recognized; correct the bounded dependency, runtime-gap, or repeal "
@@ -2452,8 +2747,13 @@ def _imprecise_deferral_retry_shape(
     path: tuple[str, ...],
     reason: str = "",
     branch_is_read: bool = True,
+    own_section_hint: bool = False,
 ) -> str:
     """Render branch-specific retry guidance without inventing source facts.
+
+    ``own_section_hint`` (the `reason-imprecise` caller only) appends the
+    own-section rule when a CFR reason defers on another paragraph of the
+    unit's own section (`_reason_defers_on_own_cfr_section`).
 
     ``branch_is_read=False`` marks a path that the source reader did not find.
     The two hints that give a citation "required in `reason`" for the branch
@@ -2534,6 +2834,10 @@ def _imprecise_deferral_retry_shape(
         if _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
         else _IMPRECISE_DEFERRAL_RETRY_EXAMPLE
     )
+    if own_section_hint and _reason_defers_on_own_cfr_section(
+        reason, corpus_citation_path
+    ):
+        branch_hint += _OWN_SECTION_DEPENDENCY_HINT
     shape = _IMPRECISE_DEFERRAL_RETRY_SHAPE.replace("{example}", example)
     return f"{shape}{branch_hint}"
 
@@ -4434,7 +4738,13 @@ def recognize_source_structure(
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
         return _with_display_paths(
-            _recognize_source_structure(source_text, sentence_markers=sentence_markers)
+            _recognize_source_structure(
+                source_text,
+                sentence_markers=sentence_markers,
+                leaf_roman_items=leaf_paragraph_roman_items(
+                    source_text, corpus_citation_path
+                ),
+            )
         )
     # The view has the offsets of `source_text`, so each excerpt is taken from
     # the caller's text.
@@ -4451,6 +4761,7 @@ def _recognize_source_structure(
     *,
     sentence_markers: bool,
     qualified_markers: Sequence[_OutlineMarker] | None = None,
+    leaf_roman_items: Sequence[LeafRomanItem] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     printed = recognize_printed_rows(source_text, allow_multipage=True)
     note_markers = () if printed is None else printed.note_marker_spans
@@ -4571,30 +4882,57 @@ def _recognize_source_structure(
                 )
                 paragraph_segments.append((marker.path, marker.start, end, text))
         else:
+            # In a leaf CFR paragraph unit, the unit's citation path proves
+            # the body's root, so the (i), (ii), ... run under it is its roman
+            # level and (A), (B), ... after an item are that item's children
+            # (leaf_paragraph_roman). The flat marker misses (ii) and longer
+            # labels and cannot nest (A); each item takes its run path, which
+            # keeps the unit-relative path that (i) and (v) already get here.
+            leaf_item_paths = {
+                item.marker_start: item.path for item in leaf_roman_items
+            }
+            paragraph_matches = sorted(
+                [
+                    *(
+                        (
+                            match.start(),
+                            match.start("marker"),
+                            match.group("marker"),
+                            (match.group("label").lower(),),
+                        )
+                        for match in _PARAGRAPH_MARKER.finditer(source_text)
+                        if match.start("marker") not in leaf_item_paths
+                    ),
+                    *(
+                        (
+                            item.line_start,
+                            item.marker_start,
+                            source_text[item.marker_start : item.marker_end],
+                            item.path,
+                        )
+                        for item in leaf_roman_items
+                    ),
+                ]
+            )
             paragraph_matches = [
-                match
-                for match in _PARAGRAPH_MARKER.finditer(source_text)
+                (start, marker_start, marker, path)
+                for start, marker_start, marker, path in paragraph_matches
                 if not any(
-                    a <= match.start("marker") and match.end("marker") <= b
+                    a <= marker_start and marker_start + len(marker) <= b
                     for a, b in note_markers
                 )
             ]
-            for index, match in enumerate(paragraph_matches):
-                start = match.start()
+            for index, (start, _, marker, path) in enumerate(paragraph_matches):
                 end = (
-                    paragraph_matches[index + 1].start()
+                    paragraph_matches[index + 1][0]
                     if index + 1 < len(paragraph_matches)
                     else len(source_text)
                 )
-                label = match.group("label").lower()
                 text = source_text[start:end].strip()
                 if _is_editorial_omission(text):
                     continue
-                path = (label,)
                 branches.append(
-                    SourceStructureBranch(
-                        path, "paragraph", match.group("marker"), text, start, end
-                    )
+                    SourceStructureBranch(path, "paragraph", marker, text, start, end)
                 )
                 paragraph_segments.append((path, start, end, text))
 
@@ -7698,8 +8036,23 @@ def _without_precomputed_income_table_percentage_captions(
         rf"\s+{rows}\s+Each additional member\s+{three_amounts}",
         flags=re.IGNORECASE,
     )
+    # The FNS layout with a table label: `Table 1: Net Monthly Income Limit
+    # (100% of Federal Poverty Level)`, the column headings, all eight size rows
+    # and the `Each Additional Member` row, each with three dollar cells. Only a
+    # caption with the complete table after it is masked.
+    labeled_flattened_table = re.compile(
+        r"(?<![\w])Table \d{1,2}: (?:Net|Gross) Monthly Income Limit"
+        r"[ \t]+(?P<caption>\(\d+(?:\.\d+)?% of Federal Poverty Level\))"
+        r"\s+Household Size 48 States, District of Columbia, Guam, Virgin Islands"
+        r" Alaska Hawaii"
+        rf"\s+{rows}\s+Each Additional Member\s+{three_amounts}(?=\s|$)"
+    )
     masked = list(source_text)
-    for pattern in (captioned_table, flattened_captioned_table):
+    for pattern in (
+        captioned_table,
+        flattened_captioned_table,
+        labeled_flattened_table,
+    ):
         for match in pattern.finditer(source_text):
             start, end = match.span("caption")
             masked[start:end] = " " * (end - start)
@@ -7743,6 +8096,573 @@ def _without_precomputed_income_table_percentage_captions(
                 start, end = match.span()
                 masked[start:end] = " " * (end - start)
     return "".join(masked)
+
+
+# The same descriptive caption in the generic layouts of state manuals and
+# regulations: a percent-of-poverty rate that labels a complete table of
+# independently published income amounts. Unlike the fixed FNS layouts above,
+# these layouts are generic, so the caption is released only for the
+# formula-branch witness demand and only when the candidate encodes every
+# table row as parameter values (see `_formula_branch_is_bound_income_table_caption`).
+_POVERTY_CAPTION_RATE = r"\d{1,3}(?:\.\d+)?[ \t]*(?:%|percent)"
+_POVERTY_CAPTION_PHRASE = (
+    rf"(?i:{_POVERTY_CAPTION_RATE}(?:[ \t]+or[ \t]+{_POVERTY_CAPTION_RATE})?"
+    r"[ \t]+of[ \t]+(?:the[ \t]+)?(?:current[ \t]+)?"
+    r"(?:(?:federal[ \t]+)?poverty[ \t]+(?:level|guidelines?|income[ \t]+"
+    r"guidelines?)(?:[ \t]+\(FPL\))?|FPL))"
+)
+# A caption is one whole line in one of three label positions.
+_POVERTY_CAPTION_LINES = (
+    # A title-case heading that ends in an income noun, with the rate in
+    # parentheses: `Gross Monthly Income Eligibility Standard (130% of the
+    # Federal Poverty Level)`.
+    re.compile(
+        r"(?:[A-Z][A-Za-z-]*[ \t]+){0,7}"
+        r"(?:Income|Standards?|Limits?|Guidelines?|Amounts?)[ \t]+"
+        rf"\((?P<phrase>{_POVERTY_CAPTION_PHRASE})\)"
+    ),
+    # A heading that is the rate and one to three income nouns: `100% of
+    # Federal Poverty Level (FPL) monthly income`.
+    re.compile(
+        rf"(?P<phrase>{_POVERTY_CAPTION_PHRASE})"
+        r"(?:[ \t]+(?i:monthly|annual|gross|net|income|limits?|standards?|"
+        r"amounts?)){1,3}"
+    ),
+    # A lead-in whose parenthetical rate describes the amounts it caps: `The
+    # maximum gross monthly income (185% of the current FPL) of ... may not
+    # exceed the following amounts:`.
+    re.compile(
+        rf"The(?:[ \t]+[A-Za-z-]+){{1,6}}[ \t]+\((?P<phrase>{_POVERTY_CAPTION_PHRASE})\)"
+        r"(?:[ \t]+[A-Za-z-]+){1,10}[ \t]+(?:may|must|shall|does|do)[ \t]+not"
+        r"[ \t]+exceed[ \t]+the[ \t]+following[ \t]+amounts:"
+    ),
+)
+_INCOME_TABLE_AMOUNT = r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
+# `NA Budgetary Unit Size Maximum Gross Monthly Income 1 $1696 2 $2292 ...
+# 8 $5867 Each Additional Participant, add $596`: one table on one line.
+_FLATTENED_SIZE_INCOME_TABLE = re.compile(
+    r"(?P<head>[A-Z][A-Za-z]*(?:[ \t]+[A-Za-z]+){2,12}?)"
+    rf"(?P<rows>(?:[ \t]+\d{{1,2}}[ \t]+{_INCOME_TABLE_AMOUNT})+)"
+    r"[ \t]+Each[ \t]+Additional[ \t]+(?:Participant|Member|Person),?[ \t]+add"
+    rf"[ \t]+(?P<extra>{_INCOME_TABLE_AMOUNT})"
+)
+# `Household Size | 1 | ... | 8 | Each Additional Member <period> | $a | ...`:
+# a pipe table whose header and dated rows are flattened onto one line.
+_PIPE_SIZE_INCOME_TABLE_HEAD = re.compile(
+    r"[A-Z][A-Za-z]*(?:[ \t]+[A-Za-z]+){0,4}?[ \t]+Size"
+    r"(?P<sizes>(?:[ \t]*\|[ \t]*\d{1,2})+)[ \t]*\|[ \t]*Each[ \t]+Additional"
+    r"[ \t]+(?:Member|Person|Participant)"
+)
+_INCOME_TABLE_EFFECTIVE_LINE = re.compile(r"Effective[ \t]+\d{1,2}/\d{1,2}/\d{4}")
+
+
+@dataclass(frozen=True)
+class _IncomeTableRow:
+    """One published row: size amounts 1..N, the additional amount, its start."""
+
+    amounts: tuple[Decimal, ...]
+    extra: Decimal
+    start: date | None
+
+
+@dataclass(frozen=True)
+class _CaptionedIncomeTable:
+    """A percent-of-poverty caption and the complete table rows under it."""
+
+    caption: tuple[int, int]
+    rates: tuple[Decimal, ...]
+    rows: tuple[_IncomeTableRow, ...]
+
+
+def _income_table_amount(text: str) -> Decimal:
+    return Decimal(text.lstrip("$").replace(",", ""))
+
+
+def _income_table_date(text: str, *, range_start: bool = False) -> date | None:
+    """The first `M/D/YY` or `M/D/YYYY` date of the text, as a calendar date.
+
+    With `range_start`, the date must open a range (`1/12/22 - 6/30/22`,
+    `1/13/26 -`); a label that only ends a period (`Until 9/30/25`) has none.
+    """
+
+    match = re.search(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])", text)
+    if (
+        match is not None
+        and range_start
+        and not re.match(r"[ \t]*[-\u2013]", text[match.end() :])
+    ):
+        return None
+    if match is None:
+        return None
+    month, day, year = (int(part) for part in match.groups())
+    if year < 100:
+        year += 2000
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _consecutive_sizes(sizes: Sequence[str]) -> bool:
+    return len(sizes) >= 2 and [int(size) for size in sizes] == list(
+        range(1, len(sizes) + 1)
+    )
+
+
+def _size_income_table_rows(
+    line: str, *, effective: date | None
+) -> tuple[str, tuple[_IncomeTableRow, ...]]:
+    """Rows of one complete size-indexed income table that fills the line.
+
+    A one-line table starts at the `Effective <date>` that governs it; a row of
+    a pipe table starts at the first date of its own period label.
+    """
+
+    flattened = _FLATTENED_SIZE_INCOME_TABLE.fullmatch(line)
+    if flattened is not None:
+        head = flattened.group("head")
+        if not (
+            re.search(r"\bSize\b", head)
+            and re.search(r"\bIncome\b", head)
+            and re.search(r"\b(?:Maximum|Standards?|Limits?)\b", head)
+        ):
+            return "", ()
+        cells = re.findall(
+            rf"(\d{{1,2}})[ \t]+({_INCOME_TABLE_AMOUNT})", flattened.group("rows")
+        )
+        if not _consecutive_sizes([size for size, _amount in cells]):
+            return "", ()
+        return head, (
+            _IncomeTableRow(
+                tuple(_income_table_amount(amount) for _size, amount in cells),
+                _income_table_amount(flattened.group("extra")),
+                effective,
+            ),
+        )
+    head = _PIPE_SIZE_INCOME_TABLE_HEAD.match(line)
+    if head is None:
+        return "", ()
+    sizes = re.findall(r"\d{1,2}", head.group("sizes"))
+    if not _consecutive_sizes(sizes):
+        return "", ()
+    # Each row: a period label with a digit, then one amount per size and the
+    # additional-member amount. The rows must fill the rest of the line.
+    row = re.compile(
+        r"[ \t]*(?P<label>[^|$\s][^|$\n]*?)[ \t]*"
+        rf"(?P<cells>(?:\|[ \t]*{_INCOME_TABLE_AMOUNT}[ \t]*){{{len(sizes) + 1}}})"
+    )
+    rows: list[_IncomeTableRow] = []
+    position = head.end()
+    while position < len(line):
+        match = row.match(line, position)
+        if match is None or not re.search(r"\d", match.group("label")):
+            return "", ()
+        amounts = tuple(
+            _income_table_amount(amount)
+            for amount in re.findall(_INCOME_TABLE_AMOUNT, match.group("cells"))
+        )
+        rows.append(
+            _IncomeTableRow(
+                amounts[:-1],
+                amounts[-1],
+                _income_table_date(match.group("label"), range_start=True),
+            )
+        )
+        position = match.end()
+    return head.group(0), tuple(rows)
+
+
+def _captioned_poverty_income_tables(
+    text: str,
+) -> tuple[_CaptionedIncomeTable, ...]:
+    """Find each caption line directly over complete size-indexed income tables.
+
+    Between the caption and its first table stand only blank lines, at most one
+    parenthetical subtitle and `Effective <date>` lines; later tables of the
+    same run follow their own `Effective <date>` line. An `Effective <date>`
+    line directly above the caption (only blank lines between) governs the
+    first table. A caption with no complete table directly under it is not
+    recognized.
+    """
+
+    lines: list[tuple[int, str]] = []
+    offset = 0
+    for raw in text.split("\n"):
+        stripped = raw.strip()
+        lines.append((offset + len(raw) - len(raw.lstrip()), stripped))
+        offset += len(raw) + 1
+    found: list[_CaptionedIncomeTable] = []
+    for index, (start, line) in enumerate(lines):
+        caption = next(
+            (
+                match
+                for pattern in _POVERTY_CAPTION_LINES
+                if (match := pattern.fullmatch(line)) is not None
+            ),
+            None,
+        )
+        if caption is None:
+            continue
+        above = next(
+            (previous for _start, previous in reversed(lines[:index]) if previous),
+            "",
+        )
+        effective = (
+            _income_table_date(above)
+            if _INCOME_TABLE_EFFECTIVE_LINE.fullmatch(above)
+            else None
+        )
+        rows: list[_IncomeTableRow] = []
+        heads: set[str] = set()
+        subtitle_allowed = True
+        for _line_start, following in lines[index + 1 :]:
+            if not following:
+                continue
+            if _INCOME_TABLE_EFFECTIVE_LINE.fullmatch(following):
+                effective = _income_table_date(following)
+                continue
+            if (
+                subtitle_allowed
+                and not rows
+                and re.fullmatch(r"\([^()\n]{1,160}\)", following)
+            ):
+                subtitle_allowed = False
+                continue
+            head, table_rows = _size_income_table_rows(following, effective=effective)
+            if not table_rows:
+                break
+            # Every table of one run has the same head.
+            heads.add(" ".join(head.split()).casefold())
+            if len(heads) > 1:
+                rows = []
+                break
+            rows.extend(table_rows)
+            # Each later table needs its own `Effective <date>` line.
+            effective = None
+        if not rows:
+            continue
+        phrase_start, phrase_end = caption.span("phrase")
+        found.append(
+            _CaptionedIncomeTable(
+                (start + phrase_start, start + phrase_end),
+                tuple(
+                    Decimal(rate)
+                    for rate in re.findall(
+                        r"\d{1,3}(?:\.\d+)?", caption.group("phrase")
+                    )
+                ),
+                tuple(rows),
+            )
+        )
+    return tuple(found)
+
+
+def _rule_version_mappings(rule: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
+    versions = rule.get("versions")
+    if not isinstance(versions, list):
+        return ()
+    return tuple(version for version in versions if isinstance(version, Mapping))
+
+
+def _rule_version_scalar(version: Mapping[str, Any]) -> Decimal | None:
+    for key in ("formula", "value"):
+        value = version.get(key)
+        if isinstance(value, bool) or value is None:
+            continue
+        text = str(value).strip()
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+            return Decimal(text)
+    return None
+
+
+def _rule_version_start(version: Mapping[str, Any]) -> date | None:
+    value = version.get("effective_from")
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+
+
+def _rule_version_size_table(version: Mapping[str, Any]) -> tuple[Decimal, ...]:
+    values = version.get("values")
+    if not isinstance(values, Mapping) or not values:
+        return ()
+    table: dict[int, Decimal] = {}
+    for key, value in values.items():
+        if isinstance(value, bool) or not re.fullmatch(r"\d{1,2}", str(key)):
+            return ()
+        text = str(value).strip()
+        if not re.fullmatch(r"\d+(?:\.\d+)?", text):
+            return ()
+        table[int(str(key))] = Decimal(text)
+    if sorted(table) != list(range(1, len(table) + 1)):
+        return ()
+    return tuple(table[size] for size in range(1, len(table) + 1))
+
+
+# The one formula shape that reads a published size table: the tabulated
+# amount up to the largest size N, else the amount for N plus the additional
+# amount for each further member. Matched with all whitespace removed.
+_SIZE_TABLE_LOOKUP_FORMULA = re.compile(
+    r"if(?P<size>[A-Za-z_]\w*)<=(?P<largest>[A-Za-z_]\w*|\d{1,2}):"
+    r"(?P<table>[A-Za-z_]\w*)\[(?P=size)\]"
+    r"else:(?P=table)\[(?P=largest)\]\+"
+    r"(?:\((?P=size)-(?P=largest)\)\*(?P<extra>[A-Za-z_]\w*)"
+    r"|(?P<extra_first>[A-Za-z_]\w*)\*\((?P=size)-(?P=largest)\))"
+)
+
+
+def _case_named_value(values: object, name: str) -> Decimal | None:
+    """The numeric value a case assigns to `name` (`...#name` or `name`)."""
+
+    if not isinstance(values, Mapping):
+        return None
+    for key, value in values.items():
+        if str(key) == name or str(key).endswith(f"#{name}"):
+            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                return None
+            try:
+                return Decimal(str(value))
+            except InvalidOperation:
+                return None
+    return None
+
+
+def _formula_branch_is_bound_income_table_caption(
+    branch: SourceStructureBranch,
+    *,
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
+    local_rules: Mapping[str, Mapping[str, Any]] | None,
+) -> bool:
+    """Whether the branch's only computation is a caption the candidate encodes.
+
+    The structure is positive throughout.
+
+    1. Exactly one percent-of-poverty caption labels complete size-indexed
+       income tables with one head directly under it
+       (`_captioned_poverty_income_tables`); every row has a start date; with
+       the caption phrase blanked, the branch states no computation.
+    2. One local derived rule computes the limit, and each of its versions is
+       exactly the lookup `if S <= N: T[S] else: T[N] + (S - N) * E`
+       (`_SIZE_TABLE_LOOKUP_FORMULA`) and starts on a row date. S is the
+       declared Count input that T is `indexed_by`, N is the table's largest
+       size (a literal or a parameter with only that value), T and E are
+       parameters. Every local rule and every parameter states its formulas
+       and values only as `versions` with `effective_from` and one `formula`
+       or `values` (no rule-level formula and no end date). Only T has
+       `values`; every other formula is a numeric literal, or, for another
+       local derived rule, only the lookup rule's name.
+    3. T and E are exactly the published rows: for each row, a T version that
+       starts on the row's date with the row's size amounts, and an E version
+       that starts on that date with the row's additional amount; no other T or
+       E version.
+    4. The tests witness the lookup: the asserted cases of that rule whose
+       period a row governs must equal the amount computed from the parsed
+       source row, and at least one such case has a tabulated size and one a
+       size above N.
+    5. The local rules are only T, E, N, the lookup rule, its aliases and
+       at most the caption's single stated rate as a parameter. Any rule (local
+       or imported) with a rate dtype, or a value equal to a caption rate, is
+       allowed only when the captions state exactly one rate and the rule has
+       only that rate as its value. No formula can read it (2).
+    """
+
+    if branch.computation_chapeaux:
+        return False
+    tables = _captioned_poverty_income_tables(branch.text)
+    # Rows of different captions never merge into one time series.
+    if len(tables) != 1:
+        return False
+    masked = list(branch.text)
+    for table in tables:
+        start, end = table.caption
+        masked[start:end] = " " * (end - start)
+    if source_states_explicit_computation("".join(masked)):
+        return False
+    rows = sorted(
+        {row for table in tables for row in table.rows},
+        key=lambda row: row.start or date.min,
+    )
+    # An undated row matches no table version: every version has a start.
+    if len({row.start for row in rows}) != len(rows):
+        return False
+    largest = len(rows[0].amounts)
+    if any(len(row.amounts) != largest for row in rows):
+        return False
+
+    # Every rule states its formulas as `versions` with a start and one
+    # formula or table, no rule-level formula and no end date.
+    if local_rules is None:
+        return False
+    rules = {**parameter_rules, **local_rules}
+    for rule in rules.values():
+        versions = rule.get("versions")
+        if (
+            {"formula", "effective_from", "effective_to", "from", "to"} & set(rule)
+            or not isinstance(versions, list)
+            or not versions
+            or any(
+                not isinstance(version, Mapping)
+                or set(version) - {"effective_from", "formula", "values"}
+                or ("formula" in version) == ("values" in version)
+                or _rule_version_start(version) is None
+                for version in versions
+            )
+        ):
+            return False
+
+    # 2. The single lookup rule.
+    lookups: dict[str, tuple[str, str, str, str]] = {}
+    for name, rule in principal_rules.items():
+        shapes = set()
+        for version in _rule_version_mappings(rule):
+            match = _SIZE_TABLE_LOOKUP_FORMULA.fullmatch(
+                re.sub(r"\s+", "", str(version.get("formula") or ""))
+            )
+            if match is None:
+                shapes = set()
+                break
+            shapes.add(
+                (
+                    match.group("size"),
+                    match.group("largest"),
+                    match.group("table"),
+                    match.group("extra") or match.group("extra_first"),
+                )
+            )
+        if len(shapes) == 1:
+            lookups[name] = shapes.pop()
+    if len(lookups) != 1:
+        return False
+    ((output, (size, largest_name, table_name, extra_name)),) = lookups.items()
+    row_starts = {row.start for row in rows}
+    if any(
+        _rule_version_start(version) not in row_starts
+        for version in _rule_version_mappings(principal_rules[output])
+    ):
+        return False
+    # Only T is a table (its versions must equal the rows, 3); every other
+    # parameter, local or imported, is a numeric literal. Other local rules
+    # are only aliases of the lookup (5).
+    for name, rule in parameter_rules.items():
+        if name == table_name:
+            continue
+        for version in _rule_version_mappings(rule):
+            formula = re.sub(r"\s+", "", str(version.get("formula") or ""))
+            if not re.fullmatch(r"-?\d+(?:\.\d+)?", formula):
+                return False
+    if (
+        size in parameter_rules
+        or size in principal_rules
+        or table_name not in parameter_rules
+        or extra_name not in parameter_rules
+    ):
+        return False
+    # S is the declared Count input that indexes the table.
+    if (
+        str((input_declarations.get(size) or {}).get("dtype") or "").strip().lower()
+        != "count"
+        or str(parameter_rules[table_name].get("indexed_by") or "").strip() != size
+    ):
+        return False
+    if largest_name.isdigit():
+        if int(largest_name) != largest:
+            return False
+    elif largest_name not in parameter_rules or {
+        _rule_version_scalar(version)
+        for version in _rule_version_mappings(parameter_rules[largest_name])
+    } != {Decimal(largest)}:
+        return False
+
+    # 3. The table and the additional amount are exactly the published rows.
+    table_versions = {
+        (_rule_version_start(version), _rule_version_size_table(version))
+        for version in _rule_version_mappings(parameter_rules[table_name])
+    }
+    extra_versions = {
+        (_rule_version_start(version), _rule_version_scalar(version))
+        for version in _rule_version_mappings(parameter_rules[extra_name])
+    }
+    if table_versions != {(row.start, row.amounts) for row in rows}:
+        return False
+    if extra_versions != {(row.start, row.extra) for row in rows}:
+        return False
+
+    # 4. Executed cases computed from the source rows, not from the candidate.
+    tabulated_witness = above_witness = False
+    for case in asserted_by_rule.get(output, ()):
+        period = _normalized_case_period(dict(case))
+        try:
+            case_start = date.fromisoformat(period)
+        except ValueError:
+            continue
+        governing = [
+            row for row in rows if row.start is not None and row.start <= case_start
+        ]
+        members = _case_named_value(case.get("input"), f"input.{size}")
+        asserted = _case_named_value(case.get("output"), output)
+        if not governing or members is None or asserted is None:
+            continue
+        row = governing[-1]
+        if members != members.to_integral_value() or members < 1:
+            return False
+        count = int(members)
+        expected = (
+            row.amounts[count - 1]
+            if count <= largest
+            else row.amounts[-1] + (count - largest) * row.extra
+        )
+        if asserted != expected:
+            return False
+        tabulated_witness |= count <= largest
+        above_witness |= count > largest
+    if not (tabulated_witness and above_witness):
+        return False
+
+    # 5. No other local rule; a rate only as the caption's single stated rate.
+    rates = {rate for table in tables for rate in table.rates}
+    caption_rate = {next(iter(rates)) / 100} if len(rates) == 1 else None
+    for name, rule in local_rules.items():
+        if name in {output, table_name, extra_name, largest_name}:
+            continue
+        formulas = {
+            re.sub(r"\s+", "", str(version.get("formula") or ""))
+            for version in _rule_version_mappings(rule)
+        }
+        if name in principal_rules and formulas == {output}:
+            continue
+        if (
+            str(rule.get("kind") or "").strip().lower() == "parameter"
+            and {
+                _rule_version_scalar(version)
+                for version in _rule_version_mappings(rule)
+            }
+            == caption_rate
+        ):
+            continue
+        return False
+    for name, rule in rules.items():
+        values = {
+            _rule_version_scalar(version) for version in _rule_version_mappings(rule)
+        }
+        rate_like = str(rule.get("dtype") or "").strip().lower() in {
+            "rate",
+            "percent",
+            "percentage",
+        } or any(
+            value is not None and (value in rates or value * 100 in rates)
+            for value in values
+        )
+        if not rate_like or name in {table_name, extra_name, largest_name}:
+            continue
+        if values != caption_rate:
+            return False
+    return True
 
 
 def _imperative_arithmetic_operand_is_numeric(operand: str) -> bool:
@@ -8502,6 +9422,7 @@ def analyze_complete_source_unit(
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
     unit_heading: str | None = None,
+    sibling_headings: SiblingHeadings = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8512,7 +9433,11 @@ def analyze_complete_source_unit(
 
     ``unit_heading`` is the unit's heading in the bound corpus release; the
     structural proof of an empty module's claim reads it
-    (`harness/non_computational.py`). ``None`` proves only a blank page.
+    (`harness/non_computational.py`). Without it and without siblings only
+    a blank page is proven.
+    ``sibling_headings`` are the headings of the unit's siblings in that
+    release (or a callable that loads them); a navigation list is proven only
+    against them.
     """
 
     with (
@@ -8574,6 +9499,7 @@ def analyze_complete_source_unit(
                 source_text,
                 corpus_citation_path=corpus_citation_path,
                 unit_heading=unit_heading,
+                sibling_headings=sibling_headings,
             )
             if empty_claim_issues or non_computational is not None:
                 analysis = replace(
@@ -8581,6 +9507,11 @@ def analyze_complete_source_unit(
                     issues=(*analysis.issues, *empty_claim_issues),
                     non_computational=non_computational,
                 )
+            list_issues = list_lead_in_join_issues(
+                payload, source_text, corpus_citation_path=corpus_citation_path
+            )
+            if list_issues:
+                analysis = replace(analysis, issues=(*analysis.issues, *list_issues))
             if start_date_evidence is None:
                 return analysis
             start_issues = date_silent_start_issues(
@@ -9378,6 +10309,7 @@ def _analyze_rulespec_payload(
                         if str(rule.get("kind") or "").strip().lower() == "parameter"
                     },
                 },
+                local_rules=named_rules,
                 principal_rule_paths=principal_rule_paths,
                 principal_formula_clause_rules=principal_formula_clause_rules,
                 formula_branches=formula_branches,
@@ -9397,6 +10329,9 @@ def _analyze_rulespec_payload(
                 extract_numeric_occurrences=extract_numeric_grounding_occurrences,
                 numeric_value_is_grounded=numeric_value_is_grounded,
                 formula_environment=formula_environment,
+                imported_input_reads=_resolved_imported_input_reads(
+                    principal_rules, imported_export_bindings
+                ),
                 source_bound_constant_occurrences=(
                     _source_bound_constant_numeric_occurrences(
                         payload,
@@ -10657,6 +11592,23 @@ def _rounding_direction(text: str) -> str | None:
     return "downward"
 
 
+def _rounding_direction_at(text: str, start: int, end: int) -> str | None:
+    """The direction phrase that starts at this rounding verb, inside its clause.
+
+    Anchored at the verb, so a later rounding phrase of the same clause ("round
+    ... up ...; or (2) ... round ... down") never decides this one.
+    """
+
+    for pattern, direction in (
+        (_DOWN_ROUNDING_LANGUAGE, "downward"),
+        (_NEAREST_ROUNDING_LANGUAGE, "nearest"),
+        (_UP_ROUNDING_LANGUAGE, "upward"),
+    ):
+        if pattern.match(text, start, end) is not None:
+            return direction
+    return None
+
+
 def _rounding_only_direction(text: str) -> str | None:
     """Return a direction only when rounding is the clause's sole computation."""
 
@@ -11775,6 +12727,7 @@ def _deferred_coverage(
                     # A citation "required in `reason`" would mislead for a
                     # branch the reader did not find.
                     branch_is_read=not unread_branch_note,
+                    own_section_hint=True,
                 )
             issues.append(
                 ValidationIssue(
@@ -12301,11 +13254,43 @@ def _source_clause_links_dependency(
     *,
     reference_start: int,
     reference_end: int,
+    allow_definitional_link: bool = False,
 ) -> bool:
-    """Require syntax that makes the cited provision operative or required."""
+    """Require syntax that makes the cited provision operative or required.
+
+    With ``allow_definitional_link``, a term defined by the cited provision
+    links it too: ``as defined in`` (or ``at``, ``by``) stands right before the
+    citation, and the citation closes the defining phrase: the mark that opened
+    it (a parenthesis or a comma) follows the citation, or, for a phrase with no
+    opening mark, the clause ends there. The scope negation that
+    already resets ``in accordance with`` (`_source_link_scope_has_unreset_negation`,
+    for example ``other than`` or ``except``) resets it too.
+    """
 
     before = clause[:reference_start]
     after = clause[reference_end:]
+    if allow_definitional_link:
+        definitional_link = re.search(
+            r"\bas\s+defined\s+(?:in|at|by)\s*$", before, flags=re.IGNORECASE
+        )
+        opening = (
+            before[: definitional_link.start()].rstrip()[-1:]
+            if (definitional_link is not None)
+            else ""
+        )
+        # The phrase closes with the mark that opened it: `(as defined in X)`
+        # or `, as defined in X,`; an unopened phrase must end the clause.
+        closing = {"(": r"\s*\).*", ",": r"\s*,.*|\s*[.;]?\s*"}.get(
+            opening, r"\s*[.;]?\s*"
+        )
+        if (
+            definitional_link is not None
+            and re.fullmatch(closing, after, flags=re.DOTALL)
+            and not _source_link_scope_has_unreset_negation(
+                before[: definitional_link.start()]
+            )
+        ):
+            return True
     # A clause that only points to the provision states nothing of its own:
     # `(1) For exclusion of ... , see section 106.` The pointer is the whole
     # clause, from its (optional) label to the citation's end.
@@ -12428,23 +13413,79 @@ def _source_scope_cites_usc_dependency(
             or _usc_dependency_fragments(reference) != fragments
         ):
             continue
-        clause_start = (
-            max(
-                source_scope_text.rfind(separator, 0, reference.start())
-                for separator in (".", ";", "\n")
-            )
-            + 1
+        clause_start, clause_end = _source_reference_clause_bounds(
+            source_scope_text, reference.start(), reference.end()
         )
-        following_stops = [
-            position
-            for separator in (".", ";", "\n")
-            if (position := source_scope_text.find(separator, reference.end())) >= 0
-        ]
-        clause_end = min(following_stops, default=len(source_scope_text))
         if _source_clause_links_dependency(
             source_scope_text[clause_start:clause_end],
             reference_start=reference.start() - clause_start,
             reference_end=reference.end() - clause_start,
+            allow_definitional_link=True,
+        ):
+            return True
+    return False
+
+
+def _source_reference_clause_bounds(
+    source_scope_text: str, start: int, end: int
+) -> tuple[int, int]:
+    """Return the clause around a source citation, cut at `.`, `;` or a line end.
+
+    The dot of another CFR section citation (``§ 999.1``), and any dot between
+    two digits, is no clause stop.
+    """
+
+    masked = list(source_scope_text)
+    for citation in _cfr_dependency_citations(
+        source_scope_text, unit_title=_CFR_SPAN_ONLY_TITLE
+    ):
+        for position in range(citation.match.start(), citation.match.end()):
+            if masked[position] in {".", ";"}:
+                masked[position] = " "
+    # A dot between two digits (`§ 999.1a`, `§§ 999.1 and 999.2`) never ends a
+    # clause, also in a citation the grammar does not read.
+    text = re.sub(r"(?<=\d)\.(?=\d)", " ", "".join(masked))
+    clause_start = (
+        max(text.rfind(separator, 0, start) for separator in (".", ";", "\n")) + 1
+    )
+    following_stops = [
+        position
+        for separator in (".", ";", "\n")
+        if (position := text.find(separator, end)) >= 0
+    ]
+    return clause_start, min(following_stops, default=len(source_scope_text))
+
+
+def _source_scope_cites_cfr_dependency(
+    source_scope_text: str,
+    *,
+    dependency: _CfrCitation,
+    unit_title: str | None,
+) -> bool:
+    """Return whether an operative source clause cites the same CFR provision.
+
+    The same clause rule as `_source_scope_cites_usc_dependency`: the source
+    citation has the dependency's title, part, section and fragments, and its
+    clause links it with dependency or definitional syntax.
+    """
+
+    for reference in _cfr_dependency_citations(
+        source_scope_text, unit_title=unit_title
+    ):
+        if (
+            reference.identity != dependency.identity
+            or reference.fragments != dependency.fragments
+        ):
+            continue
+        match = reference.match
+        clause_start, clause_end = _source_reference_clause_bounds(
+            source_scope_text, match.start(), match.end()
+        )
+        if _source_clause_links_dependency(
+            source_scope_text[clause_start:clause_end],
+            reference_start=match.start() - clause_start,
+            reference_end=match.end() - clause_start,
+            allow_definitional_link=True,
         ):
             return True
     return False
@@ -14363,6 +15404,27 @@ def _reason_dependency_is_source_bound(
         ):
             return True
 
+    # CFR dependencies bind as U.S.C. dependencies do. In a CFR unit, a `§`
+    # citation and a `us/regulation/` path are read only here: the generic
+    # loop below would key them on their first number (the part or title).
+    cfr_unit = _cfr_unit_identity(corpus_citation_path)
+    cfr_unit_title = cfr_unit[0] if cfr_unit is not None else None
+    cfr_dependencies = _cfr_dependency_citations(reason, unit_title=cfr_unit_title)
+    for citation in cfr_dependencies:
+        if citation.identity == cfr_unit or not _reason_match_names_missing_dependency(
+            reason,
+            citation.match,
+            source_scope_text=source_scope_text,
+            current_usc_title=(current_citation.title if current_citation else None),
+        ):
+            continue
+        if _source_scope_cites_cfr_dependency(
+            source_scope_text,
+            dependency=citation,
+            unit_title=cfr_unit_title,
+        ):
+            return True
+
     for match in louisiana_dependencies:
         if not _reason_match_names_missing_dependency(
             reason,
@@ -14391,9 +15453,18 @@ def _reason_dependency_is_source_bound(
         if any(
             dependency.start() <= match.start() and match.end() <= dependency.end()
             for dependency in usc_dependencies
+        ) or any(
+            citation.match.start() <= match.start()
+            and match.end() <= citation.match.end()
+            for citation in cfr_dependencies
         ):
             continue
         dependency = match.group(0).strip()
+        if cfr_unit is not None and (
+            dependency.startswith("§")
+            or dependency.lower().startswith("us/regulation/")
+        ):
+            continue
         if not _reason_match_names_missing_dependency(
             reason,
             match,
@@ -17101,6 +18172,14 @@ def _reason_clause_bounds(
     for dependency in (
         *_qualified_usc_dependencies(reason),
         *_qualified_louisiana_rs_dependencies(reason),
+        # A CFR section's dot is no clause stop. Any title reads the
+        # section-sign form here: only the citation's span matters.
+        *(
+            citation.match
+            for citation in _cfr_dependency_citations(
+                reason, unit_title=_CFR_SPAN_ONLY_TITLE
+            )
+        ),
     ):
         for position in range(dependency.start(), dependency.end()):
             if masked[position] in {".", ";"}:
@@ -17276,6 +18355,12 @@ def _reason_reference_introduction_is_bounded(bridge: str) -> bool:
     dependencies = (
         *_qualified_usc_dependencies(bridge),
         *_PRECISE_DEFERRAL_DEPENDENCY.finditer(bridge),
+        *(
+            citation.match
+            for citation in _cfr_dependency_citations(
+                bridge, unit_title=_CFR_SPAN_ONLY_TITLE
+            )
+        ),
     )
     if not dependencies:
         return False
@@ -20634,6 +21719,48 @@ def _us_manual_page_role_spans(
 #    where the cue is `in`, `see`, `under`, `pursuant to`, `per` or `in
 #    accordance with`, S is the page path's own section and X is one capital
 #    letter.
+# 8. Section page of a US manual: the first line of the text names the page's
+#    section, `<CAPITAL WORDS> MANUAL – SECTION <S>` or `... MANUAL – SECTIONS
+#    <A> TO <B>` (A and B whole hundreds; the blanks around the dash may be
+#    lost). The line proves which section numbers belong to the page: for
+#    `SECTION <S>` the numbers of shape 2's family, for `SECTIONS <A> TO <B>`
+#    the three-digit numbers from A to B + 99. On such a page:
+#    a. Header entries. The rest of the first line is read as entries
+#       `[<n>B]<N> <Title>` when shape 2 does not read it: a title may also
+#       hold a dash that stands alone (`Income – Summary`), a parenthesised
+#       initialism (`(Q.A.)`) and one digit after `Step` or `Process`
+#       (`Step 2 - Gross Income Eligibility`). Every entry must be in the
+#       page's family and every title a name; otherwise nothing is released.
+#    b. Stamped heading. `<N> <Title> <PROG> Manual <M>/<D>/<Y>` (shape 1,
+#       with a title as in a., a number with an optional `.d` or `.dd` part,
+#       and `Manual` or `MANUAL`) that is on one line and opens that line,
+#       when N is in the page's family and PROG is the page's program: the
+#       first word of the manual name of the first line, or, when that name
+#       is one glued word, its opening when the letters after it are a word
+#       that the page writes (`SNAPCERTIFICATION` on a page that says
+#       `certification`; a name of several words is never split). The page's
+#       outline must prove the heading in one of two ways:
+#       - an entry of a. or shape 2, or a PDF bookmark token, names N itself,
+#         and the heading's title opens with that entry's title (a heading
+#         with another title keeps its demand);
+#       - nothing names N, and an entry of the first line is the section one
+#         level above N (`5410` for `5411`, `5400` for `5410`, `981` for
+#         `981.1`).
+#       A heading that the outline neither names nor has under an entry keeps
+#       its demand, as does one after other text on its line, and one whose
+#       stamp is on another line.
+#    c. Heading copy. A whole line `<N> <Title>` that stands alone (the line
+#       before it ends a sentence, or is the first line, or is itself such a
+#       line) when N and the title are an entry of a. or shape 2, or the
+#       number and title of a heading of b. on the same page.
+#    d. Section range. `<PROG> <N> - <M>` (hyphen or en dash, blanks
+#       optional): M when PROG is the program of the page (the first word of
+#       the manual name, or the program of a revision stamp on the page, as
+#       in b.), N and M are both in the page's own family and in one block of
+#       it (the same leading digits: the first digit of a three- or four-digit
+#       number, the first two of a five-digit number) and M is greater than
+#       N. A range of another section's numbers keeps its demand. The
+#       tokenizer already reads `<PROG> <N>` as a reference.
 # ---------------------------------------------------------------------------
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
@@ -20873,6 +22000,293 @@ def _us_manual_section_heading_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+# Shape 8 (see the rules above): the section page of a US manual.
+_US_MANUAL_PAGE_SECTION_LINE = re.compile(
+    r"[ \t]*+(?P<name>[A-Z][A-Z]+(?:[ \t]++[A-Z][A-Z]+)*)[ \t]++MANUAL[ \t]*+"
+    r"[–—-][ \t]*+(?:SECTION[ \t]++(?P<section>[1-9][0-9]{3,4})|"
+    r"SECTIONS[ \t]++(?P<low>[1-9]00)[ \t]++TO[ \t]++(?P<high>[1-9]00))"
+    r"(?![0-9A-Za-z.,])(?P<entries>[^\r\n]*+)"
+)
+_US_MANUAL_PAGE_TITLE_WORD = r"[A-Za-z&(][A-Za-z'’&/(),-]*"
+_US_MANUAL_PAGE_TITLE_EXTRA = (
+    rf"(?:{_US_MANUAL_PAGE_TITLE_WORD}|[–—-]|\((?:[A-Z]\.){{2,4}}\)"
+    r"|(?:(?<=Step[ \t])|(?<=Process[ \t]))[1-9](?![0-9.,]))"
+)
+_US_MANUAL_PAGE_TITLE = (
+    rf"[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+{_US_MANUAL_PAGE_TITLE_EXTRA}){{0,14}}"
+)
+_US_MANUAL_PAGE_ENTRY_NUMBER = re.compile(
+    r"(?:[1-9][0-9]{0,2}B)?(?P<number>[1-9][0-9]{2,4})\Z"
+)
+_US_MANUAL_PAGE_TITLE_TOKEN = re.compile(rf"{_US_MANUAL_PAGE_TITLE_EXTRA}\Z")
+_US_MANUAL_PAGE_STAMPED_HEADING = re.compile(
+    r"(?P<number>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)"
+    rf"[ \t]+(?P<title>{_US_MANUAL_PAGE_TITLE})"
+    r"[ \t]+(?P<program>[A-Z]{2,6})[ \t]+(?:Manual|MANUAL)[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/"
+    r"(?:(?:19|20)[0-9]{2}|[0-9]{2})(?![\w/])"
+)
+_US_MANUAL_PAGE_HEADING_LINE = re.compile(
+    r"^[ \t]*(?P<number>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)"
+    rf"[ \t]+(?P<title>{_US_MANUAL_PAGE_TITLE})[ \t]*$",
+    re.MULTILINE,
+)
+_US_MANUAL_PAGE_SECTION_RANGE = re.compile(
+    r"(?<![A-Za-z0-9])(?P<program>[A-Z]{2,6})[ \t]+"
+    r"(?P<first>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)[ \t]*[–-][ \t]*"
+    r"(?P<last>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)(?![0-9])(?!\.[0-9])"
+)
+_US_MANUAL_PAGE_STAMP = re.compile(
+    r"(?<![A-Za-z])(?P<program>[A-Z]{2,6})[ \t]+(?:Manual|MANUAL)[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/"
+    r"(?:(?:19|20)[0-9]{2}|[0-9]{2})(?![\w/])"
+)
+
+
+def _us_manual_page_family(line: re.Match[str], number: str) -> bool:
+    """Whether a section number (its part before the point) is the page's own."""
+
+    whole = number.split(".", 1)[0]
+    if line["section"] is not None:
+        return _us_section_header_family(line["section"], whole)
+    return len(whole) == 3 and int(line["low"]) <= int(whole) < int(line["high"]) + 100
+
+
+def _us_manual_page_is_program(text: str, line: re.Match[str], program: str) -> bool:
+    """Whether `program` is the page's own manual: the first word of the manual's
+    name, or, when the name is one glued word, the opening of that word when
+    the letters after it are a word that the page itself writes
+    (`SNAPCERTIFICATION` on a page that says `certification`). `SN` is
+    neither, and a name of several words is never split."""
+
+    words = line["name"].split()
+    first = words[0]
+    if program == first:
+        return True
+    rest = first[len(program) :]
+    if len(words) > 1 or not first.startswith(program) or not rest:
+        return False
+    return (
+        re.search(
+            rf"(?<![A-Za-z]){re.escape(rest)}(?![A-Za-z])",
+            text[line.end() :],
+            re.IGNORECASE,
+        )
+        is not None
+    )
+
+
+def _us_manual_page_is_under_entry(number: str, header_numbers: set[str]) -> bool:
+    """Whether the first line names the section one level above `number`:
+    `5411` is under `5410`, `5410` under `5400`, `981.1` under `981`. A
+    section's opening number is under nothing."""
+
+    whole, point, _decimal = number.partition(".")
+    if point:
+        return whole in header_numbers
+    stem = whole.rstrip("0")
+    if len(stem) < 2:
+        return False
+    above = stem[:-1] + "0" * (len(whole) - len(stem) + 1)
+    return above in header_numbers
+
+
+def _us_manual_page_range_is_own(line: re.Match[str], first: str, last: str) -> bool:
+    """Whether both ends of a range are section numbers of the page's own
+    family, in one block of it (the same leading digits: the first digit of a
+    three- or four-digit number, the first two of a five-digit number)."""
+
+    return (
+        _us_manual_page_family(line, first)
+        and _us_manual_page_family(line, last)
+        and first[: max(1, len(first) - 3)] == last[: max(1, len(last) - 3)]
+    )
+
+
+def _us_manual_page_opens_line(text: str, start: int) -> bool:
+    """Whether only spaces or tabs are before `start` on its line (bounded)."""
+
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    window = text[lowest:start].rstrip(" \t")
+    if not window:
+        return lowest == 0
+    return window[-1] in "\n\r"
+
+
+def _us_manual_page_header_entries(
+    text: str, line: re.Match[str]
+) -> tuple[tuple[tuple[int, int], str, tuple[str, ...]], ...]:
+    """The entries after the page's section: number span, number, title words.
+
+    Read word by word: an entry opens with a number of the page's family
+    (optionally a bookmark token), and its title runs to the next such number.
+    One word that is neither part of a title nor an entry number, a title that
+    does not open with a capital letter or that names a quantity, or a number
+    outside the family, and the line gives no entries.
+    """
+
+    entries: list[tuple[tuple[int, int], str, tuple[str, ...]]] = []
+    current: tuple[tuple[int, int], str, list[str]] | None = None
+    offset = line.start("entries")
+    previous = ""
+    for word in re.finditer(r"[^ \t]+", line["entries"]):
+        token = word.group(0)
+        number = _US_MANUAL_PAGE_ENTRY_NUMBER.match(token)
+        if number is not None and not (
+            # `Step 2`: one digit after its label is part of a title.
+            len(token) == 1 and previous in {"Step", "Process"}
+        ):
+            if current is not None:
+                entries.append((current[0], current[1], tuple(current[2])))
+            if not _us_manual_page_family(line, number["number"]):
+                return ()
+            start = offset + word.start() + number.start("number")
+            current = ((start, start + len(number["number"])), number["number"], [])
+        elif current is None:
+            return ()
+        elif len(token) == 1 and token.isdigit() and previous in {"Step", "Process"}:
+            current[2].append(token)
+        elif (
+            _US_MANUAL_PAGE_TITLE_TOKEN.match(token) is None
+            or token.isdigit()
+            or len(current[2]) >= 15
+        ):
+            return ()
+        else:
+            current[2].append(token)
+        previous = token
+    if current is not None:
+        entries.append((current[0], current[1], tuple(current[2])))
+    if not all(
+        title and title[0][:1].isupper() and _us_locator_title_is_name(" ".join(title))
+        for _span, _number, title in entries
+    ):
+        return ()
+    return tuple(entries)
+
+
+def _us_manual_page_stands_alone(text: str, start: int, first_line_end: int) -> bool:
+    """Whether the line at `start` follows a sentence end, the first line or a
+    line that is itself `<N> <Title>` (bounded)."""
+
+    lowest = max(0, start - _US_LOCATOR_LINE_WINDOW)
+    before = text[lowest:start].rstrip()
+    if not before:
+        return lowest == 0
+    if len(before) == start - lowest:
+        return False
+    line_start = max(before.rfind("\n"), before.rfind("\r")) + 1
+    if line_start == 0 and lowest > 0:
+        return False
+    previous = before[line_start:]
+    return (
+        lowest + len(before) <= first_line_end
+        or previous[-1] in ".:;!?)"
+        or _US_MANUAL_PAGE_HEADING_LINE.fullmatch(previous) is not None
+    )
+
+
+def _us_manual_section_page_spans(text: str) -> dict[str, list[tuple[int, int]]]:
+    """The spans of shape 8 (see the rules above), by part."""
+
+    line = _US_MANUAL_PAGE_SECTION_LINE.match(text)
+    if line is None:
+        return {}
+    shapes: dict[str, list[tuple[int, int]]] = {}
+    outline: set[tuple[str, tuple[str, ...]]] = set()
+    strict = _us_manual_running_header_entries(text)
+    if strict:
+        for entry in strict:
+            outline.add((entry["number"], tuple(entry["title"].split())))
+    else:
+        entries = _us_manual_page_header_entries(text, line)
+        shapes["section-page-header-entry"] = [
+            span
+            for span, _number, _title in entries
+            if not _us_locator_is_bound(text, *span)
+        ]
+        outline.update((number, title) for _span, number, title in entries)
+    header_numbers = {number for number, _title in outline}
+    # What the page's own outline calls each number: the entries above and the
+    # PDF bookmark tokens. A dated heading that gives such a number another
+    # title keeps its demand (shape 1's decision).
+    named: dict[str, list[tuple[str, ...]]] = {}
+    for number, title in outline:
+        named.setdefault(number, []).append(title)
+    text_end = len(text.rstrip())
+    for bookmark in _US_MANUAL_BOOKMARK_ENTRY.finditer(text):
+        known = _us_locator_title_words(
+            bookmark["title"], truncated=bookmark.end() == text_end
+        )
+        if known:
+            named.setdefault(bookmark["number"], []).append(known)
+    is_program: dict[str, bool] = {}
+
+    def own_program(program: str) -> bool:
+        if program not in is_program:
+            is_program[program] = _us_manual_page_is_program(text, line, program)
+        return is_program[program]
+
+    stamped: list[tuple[int, int]] = []
+    for heading in _US_MANUAL_PAGE_STAMPED_HEADING.finditer(text):
+        words = tuple(heading["title"].split())
+        if heading["number"] in named:
+            # The outline names the number: a heading with another title keeps
+            # its demand (shape 1's decision).
+            if not any(
+                words[: len(known)] == known for known in named[heading["number"]]
+            ):
+                continue
+        elif not _us_manual_page_is_under_entry(heading["number"], header_numbers):
+            continue
+        if (
+            not _us_manual_page_opens_line(text, heading.start())
+            or not own_program(heading["program"])
+            or not _us_manual_page_family(line, heading["number"])
+            or not _us_locator_title_is_name(heading["title"])
+            or _us_locator_is_bound(text, heading.start(), heading.end("number"))
+        ):
+            continue
+        stamped.append(heading.span("number"))
+        outline.add((heading["number"], tuple(heading["title"].split())))
+    shapes["section-page-stamped-heading"] = stamped
+    programs = {line["name"].split()[0]}
+    programs.update(
+        stamp["program"]
+        for stamp in _US_MANUAL_PAGE_STAMP.finditer(text)
+        if own_program(stamp["program"])
+    )
+    first_line_end = line.end()
+    copies = []
+    for repeat in _US_MANUAL_PAGE_HEADING_LINE.finditer(text, first_line_end):
+        title = tuple(repeat["title"].split())
+        if (
+            repeat.span("number") not in stamped
+            and (repeat["number"], title) in outline
+            and _us_manual_page_family(line, repeat["number"])
+            and _us_locator_title_is_name(repeat["title"])
+            and _us_manual_page_stands_alone(text, repeat.start(), first_line_end)
+            and not _us_locator_is_bound(
+                text, repeat.start("number"), repeat.end("number")
+            )
+        ):
+            copies.append(repeat.span("number"))
+    shapes["section-page-heading-copy"] = copies
+    ranges = []
+    for reference in _US_MANUAL_PAGE_SECTION_RANGE.finditer(text):
+        first = reference["first"].split(".", 1)[0]
+        last = reference["last"].split(".", 1)[0]
+        if (
+            reference["program"] in programs
+            and _us_manual_page_range_is_own(line, first, last)
+            and float(reference["last"]) > float(reference["first"])
+            and not _us_locator_is_bound(text, reference.start(), reference.end())
+        ):
+            ranges.append(reference.span("last"))
+    shapes["section-page-reference-range"] = ranges
+    return shapes
+
+
 def _us_numeric_locator_shape_spans(
     text: str, *, corpus_citation_path: str
 ) -> dict[str, tuple[tuple[int, int], ...]]:
@@ -20944,6 +22358,9 @@ def _us_numeric_locator_shape_spans(
                 text, offset + entry.start("number"), offset + entry.end("number")
             )
         ]
+        taken = {span for spans in shapes.values() for span in spans}
+        for name, spans in _us_manual_section_page_spans(text).items():
+            shapes[name] = [span for span in spans if span not in taken]
     return {name: tuple(spans) for name, spans in shapes.items() if spans}
 
 
@@ -29093,6 +30510,7 @@ def _companion_test_issues(
     formula_environment: dict[str, Any],
     source_bound_constant_occurrences: dict[str, tuple[NumericOccurrenceLike, ...]],
     declared_input_names: set[str],
+    imported_input_reads: _ImportedInputReads | None = None,
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
     represented_measurement_spans: set[tuple[int, int]] | None = None,
@@ -29125,8 +30543,14 @@ def _companion_test_issues(
     floor_source_context: Mapping[str, str | None] | None = None,
     local_floor_source_context: Mapping[str, str | None] | None = None,
     referral_context: Any = None,
+    local_rules: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
+
+    local_module = None
+    with contextlib.suppress(ValueError):
+        path = citation_rulespec_path(corpus_citation_path).with_suffix("")
+        local_module = f"{path.parts[0]}:{path.relative_to(path.parts[0]).as_posix()}"
 
     student_loan = _student_loan_context(
         source_text,
@@ -29279,6 +30703,17 @@ def _companion_test_issues(
             if branch not in student_formula_branches
             and branch not in child_formula_branches
             and branch not in retirement_formula_branches
+            # A percent-of-poverty caption over a table the candidate encodes
+            # as parameter values describes those amounts; no case can execute
+            # the caption rate, because no formula may operate on it.
+            and not _formula_branch_is_bound_income_table_caption(
+                branch,
+                parameter_rules=parameter_rules,
+                principal_rules=principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                input_declarations=input_declarations or {},
+                local_rules=local_rules,
+            )
         ),
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
@@ -29544,6 +30979,8 @@ def _companion_test_issues(
             asserted_by_rule=asserted_by_rule,
             numeric_value_is_grounded=numeric_value_is_grounded,
             formula_environment=formula_environment,
+            imported_input_reads=imported_input_reads,
+            local_module=local_module,
             source_bound_constant_occurrences=source_bound_constant_occurrences,
             extract_numeric_occurrences=extract_numeric_occurrences,
             source_interval_and_polarity=conjoined_sources.get(
@@ -29570,6 +31007,45 @@ def _companion_test_issues(
                 formula_environment=formula_environment,
                 boundary_branches=boundary_branches,
                 source_branches=branches,
+            ):
+                continue
+        if not boundary.has_rate_context:
+            from .count_where_witness import witnesses as count_where_witnesses
+
+            conjoined_source = conjoined_sources.get(
+                (id(branch), boundary.start, boundary.end)
+            )
+            count_source = (
+                conjoined_source
+                if conjoined_source is not None
+                else _source_interval_and_polarity_for_boundary(
+                    branch,
+                    boundary,
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                )
+            )
+            if count_where_witnesses(
+                float(boundary.value),
+                count_source[0],
+                source_polarity=count_source[1],
+                boundary_value_is_unique=(
+                    sum(
+                        1
+                        for occurrence in extract_numeric_occurrences(branch.text)
+                        if float(occurrence.value) == float(boundary.value)
+                    )
+                    == 1
+                ),
+                declared_input_names=frozenset(declared_input_names),
+                covering_rule_names=tuple(
+                    sorted(_rules_covering_branch(branch, principal_rule_paths))
+                ),
+                principal_rules=principal_rules,
+                parameter_rules=parameter_rules,
+                asserted_by_rule=asserted_by_rule,
+                parse=_parse_formula_expression,
+                key_names=_input_key_names,
+                case_period=_normalized_case_period,
             ):
                 continue
         if not _rules_covering_branch(branch, principal_rule_paths) and (
@@ -29797,6 +31273,17 @@ def _companion_test_issues(
             asserted_by_rule=asserted_by_rule,
             formula_environment=formula_environment,
             calendar_date_declarations=calendar_date_declarations,
+            local_module=local_module,
+            imported_input_reads=imported_input_reads,
+            # An extra edge in a shared allocation can displace an existing
+            # match. Bare outlines can split even one branch across outputs.
+            allow_judgment_bridges=(
+                len(paired_exception_branches) == 1
+                and _has_imported_judgment(principal_rules)
+                and not bare_outline(
+                    source_text, corpus_citation_path=corpus_citation_path
+                )
+            ),
         )
         row_allocation = (
             _RowExceptionAllocation(
@@ -30442,6 +31929,8 @@ def _companion_test_issues(
                     asserted_by_rule=asserted_by_rule,
                     direction=direction,
                     formula_environment=formula_environment,
+                    imported_input_reads=imported_input_reads,
+                    local_module=local_module,
                     source_formula_branches=source_formula_branches,
                     rounding_refers_to_result=(
                         _rounding_text_refers_to_result(branch.text)
@@ -33407,6 +34896,32 @@ def _temporal_name_changes_formula_value(
     return False
 
 
+# A method stated as two ordered steps: "calculated by first subtracting the
+# exclusions from the income and dividing the result ...". Here `first` orders
+# the steps; it is an adverb, not the operand 1. The proof is the whole
+# structure: lower-case `by first`, an -ing verb whose object starts with a
+# determiner or an amount (`the`, `each`, `$20`), and, later in the same
+# sentence, `and` (optionally `then`) and a second -ing verb. Only the adverb
+# is masked, so every number of the method stays demanded. An ordinal before
+# a noun keeps its value ("the first $50", "by the first day", "the first 20
+# hours", "by first meeting and filing", "by first billing cycle charges"),
+# and so does `by first` with no second step.
+_METHOD_SEQUENCE_FIRST = re.compile(
+    r"(?<![\w-])by[ \t]+(?P<adverb>first)[ \t]+[a-z]{3,}ing(?![\w-])"
+    r"(?=[ \t]+(?:the|a|an|each|every|all|any|its|their|this|that|these|those)"
+    r"\b|[ \t]+[$\d])"
+    r"[^.;:]*?(?<![\w-])and[ \t]+(?:then[ \t]+)?[a-z]{3,}ing(?![\w-])"
+)
+
+
+def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Locate the `first` of a two-step method (`_METHOD_SEQUENCE_FIRST`)."""
+
+    return tuple(
+        match.span("adverb") for match in _METHOD_SEQUENCE_FIRST.finditer(text)
+    )
+
+
 def _formula_branch_computation_occurrences(
     branch: SourceStructureBranch,
     *,
@@ -33423,8 +34938,11 @@ def _formula_branch_computation_occurrences(
     )
     recall_text = authoritative_numeric_recall_text(
         _mask_numeric_spans(
-            _mask_numeric_spans(branch.text, represented_years),
-            branch.structural_numeric_spans,
+            _mask_numeric_spans(
+                _mask_numeric_spans(branch.text, represented_years),
+                branch.structural_numeric_spans,
+            ),
+            _method_sequence_adverb_spans(branch.text),
         )
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
@@ -36184,12 +37702,43 @@ def _rule_has_branching_formula(rule: dict[str, Any]) -> bool:
 _UNRESOLVED_CONDITION_VALUE = object()
 
 
+class _FormulaReadEnvironment(dict[str, Any]):
+    """Record identifier lookups during formula execution."""
+
+    def __init__(
+        self,
+        values: dict[str, Any],
+        read_names: set[str],
+        deferred_branches: (
+            Mapping[str, tuple[Any, set[str], str | None]] | None
+        ) = None,
+    ) -> None:
+        super().__init__(values)
+        self.untracked = values
+        self._read_names = read_names
+        self._deferred_branches = deferred_branches or {}
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key in self._deferred_branches:
+            value, branch_reads, _ref_name = self._deferred_branches[key]
+            self._read_names.update(branch_reads)
+            return value
+        self._read_names.add(key)
+        return super().get(key, default)
+
+    def reference_name(self, key: str) -> str | None:
+        if key in self._deferred_branches:
+            return self._deferred_branches[key][2]
+        return key
+
+
 def _case_formula_execution(
     rule: dict[str, Any],
     case: dict[str, Any],
     *,
     formula_environment: dict[str, Any] | None = None,
     dependency_environment: dict[str, Any] | None = None,
+    read_names: set[str] | None = None,
 ) -> _FormulaExecution | None:
     """Resolve the reachable RuleSpec formula for one asserted test case."""
 
@@ -36221,6 +37770,8 @@ def _case_formula_execution(
     formula_text = _rule_formula_text_for_case(rule, case)
     if formula_text is None:
         return None
+    if read_names is not None:
+        environment = _FormulaReadEnvironment(environment, read_names)
     execution = _execute_formula_text(
         formula_text,
         environment=environment,
@@ -36255,21 +37806,41 @@ def _case_input_formula_environment(
     return input_environment
 
 
+@dataclass(frozen=True)
+class _BridgedJudgment:
+    """A judgment a case asserts for a rule that reads another module's output."""
+
+    value: bool
+    reads: dict[str, Any]
+    trace: tuple[_FormulaTraceStep, ...]
+    leaf: str
+
+
+_ImportedInputReads = Mapping[tuple[str, str, str], frozenset[str]]
+
+
 def _case_asserted_dependency_environment(
     principal_rules: dict[str, dict[str, Any]],
     case: dict[str, Any],
     *,
     formula_environment: dict[str, Any],
     allow_bound_row_assertions: bool = False,
+    bridged_judgments: dict[str, _BridgedJudgment] | None = None,
+    local_module: str | None = None,
 ) -> dict[str, Any]:
     """Resolve only derived values corroborated by this case's assertions."""
 
+    if bridged_judgments is not None and not _case_outputs_belong_to_local_module(
+        case, principal_rules, local_module
+    ):
+        bridged_judgments = None
     return _case_dependency_environment(
         principal_rules,
         case,
         formula_environment=formula_environment,
         require_asserted_value=True,
         allow_bound_row_assertions=allow_bound_row_assertions,
+        bridged_judgments=bridged_judgments,
     )
 
 
@@ -36281,8 +37852,20 @@ def _case_dependency_environment(
     require_asserted_value: bool,
     allowed_names: set[str] | None = None,
     allow_bound_row_assertions: bool = False,
+    bridged_judgments: dict[str, _BridgedJudgment] | None = None,
+    held_judgments: Mapping[str, _BridgedJudgment] | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+    changed_input_names: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate an acyclic reached subset of local principal outputs."""
+    """Evaluate an acyclic reached subset of local principal outputs.
+
+    Passing ``bridged_judgments`` enables and records Judgment assertion bridges
+    once their local reads have values. Otherwise use the original import fallback.
+    ``held_judgments`` gives those judgments to a replay of the same case with a
+    changed input. The replay keeps one only while every name the rule's formula
+    reads, reached or not, has the same value. An unresolved import also needs
+    provider evidence that it cannot read the changed input.
+    """
 
     constants = _formula_environment_for_case(formula_environment, case)
     inputs = _case_input_formula_environment(case)
@@ -36305,8 +37888,12 @@ def _case_dependency_environment(
         environment[name] = value
 
     resolved: dict[str, Any] = {}
-    for _ in range(len(candidates) + 1):
+    # Resolve Judgment bridges before admitting legacy Judgment assertions, so
+    # a fallback cannot supply a resolved local read for another bridge.
+    settle_legacy_judgments = bridged_judgments is None
+    for _ in range(2 * len(candidates) + 2):
         changed = False
+        waiting = False
         for name, rule in candidates.items():
             if name in resolved or name in environment:
                 continue
@@ -36321,8 +37908,22 @@ def _case_dependency_environment(
             execution = _apply_currency_output_rounding(rule, execution)
             if execution is None:
                 continue
+            judgment = None
             value = _formula_execution_runtime_value(execution)
             if value is _UNRESOLVED_CONDITION_VALUE:
+                held = (held_judgments or {}).get(name)
+                if held is not None and _bridged_judgment_holds(
+                    rule,
+                    held,
+                    _bridged_judgment(
+                        rule, execution, held.value, environment=environment
+                    ),
+                    imported_input_reads=imported_input_reads,
+                    changed_input_names=changed_input_names,
+                ):
+                    resolved[name] = environment[name] = held.value
+                    changed = True
+                    continue
                 if not require_asserted_value:
                     continue
                 asserted = _test_case_asserted_output_value(
@@ -36332,16 +37933,42 @@ def _case_dependency_environment(
                     if allow_bound_row_assertions
                     else None,
                 )
-                if (
-                    asserted is _UNRESOLVED_CONDITION_VALUE
-                    or not _formula_execution_is_blocked_only_by_external_imports(
+                if asserted is _UNRESOLVED_CONDITION_VALUE:
+                    continue
+                bridge_judgment = (
+                    not settle_legacy_judgments and rule.get("dtype") == "Judgment"
+                )
+                judgment = (
+                    _bridged_judgment(
                         rule,
                         execution,
+                        _boolean_value(asserted),
                         environment=environment,
+                    )
+                    if bridge_judgment
+                    and _formula_execution_is_blocked_only_by_external_imports(
+                        rule, execution, environment=environment, ignore_literals=True
+                    )
+                    else None
+                )
+                if judgment is not None and _bridged_judgment_unresolved_local_names(
+                    rule, judgment
+                ):
+                    judgment = None
+                if judgment is None and bridge_judgment:
+                    waiting = True
+                    continue
+                if judgment is None and not (
+                    _formula_execution_is_blocked_only_by_external_imports(
+                        rule, execution, environment=environment
                     )
                 ):
                     continue
                 value = asserted
+                if judgment is not None:
+                    # An asserted judgment is the string ``holds`` or
+                    # ``not_holds``, which formula operators do not evaluate.
+                    value = judgment.value
             if require_asserted_value:
                 asserted = _test_case_asserted_output_value(
                     case,
@@ -36359,10 +37986,15 @@ def _case_dependency_environment(
                     )
                 ):
                     continue
+            if judgment is not None and bridged_judgments is not None:
+                bridged_judgments[name] = judgment
             resolved[name] = value
             environment[name] = value
             changed = True
         if not changed:
+            if waiting:
+                settle_legacy_judgments = True
+                continue
             break
     return resolved
 
@@ -36372,8 +38004,28 @@ def _formula_execution_is_blocked_only_by_external_imports(
     execution: _FormulaExecution,
     *,
     environment: dict[str, Any],
+    ignore_literals: bool = False,
 ) -> bool:
     """Allow engine-checked assertions to bridge opaque imported outputs."""
+
+    unresolved_names = (
+        _formula_execution_reached_names(execution, environment=environment)
+        - environment.keys()
+    )
+    if ignore_literals:
+        # Python's AST represents the lowercase RuleSpec literals as names.
+        unresolved_names -= {"true", "false"}
+    if not unresolved_names:
+        return False
+    return unresolved_names <= _rule_external_import_output_names(rule)
+
+
+def _formula_execution_reached_names(
+    execution: _FormulaExecution,
+    *,
+    environment: dict[str, Any],
+) -> set[str]:
+    """Return the names an execution's leaf and reached selectors read."""
 
     reached_names = _reached_formula_expression_identifier_names(
         execution.leaf,
@@ -36388,33 +38040,217 @@ def _formula_execution_is_blocked_only_by_external_imports(
             environment=environment,
         )
     )
-    unresolved_names = reached_names - environment.keys()
-    if not unresolved_names:
+    return reached_names
+
+
+def _formula_execution_read_names(execution: _FormulaExecution) -> set[str]:
+    """Return every name an execution's leaf and selectors read.
+
+    Unlike ``_formula_execution_reached_names`` this keeps the operands an
+    ``and`` or ``or`` never reached: a replay can change one of them while the
+    operand before it stays unresolved.
+    """
+
+    return _formula_read_names(execution.leaf).union(
+        *(
+            _formula_read_names(selector)
+            for step in execution.trace
+            for selector in step.selectors
+        )
+    )
+
+
+def _formula_read_names(text: str) -> set[str]:
+    tokens = _rulespec_formula_tokens(text)
+    if tokens is None:
+        return set(_FORMULA_IDENTIFIER.findall(text))
+    return {
+        token[1]
+        for token, following in zip(tokens, tokens[1:])
+        if token[0] in {"IDENT", "PATH"} and following[0] != "LPAREN"
+    }
+
+
+def _bridged_judgment(
+    rule: dict[str, Any],
+    execution: _FormulaExecution,
+    value: bool | None,
+    *,
+    environment: dict[str, Any],
+) -> _BridgedJudgment | None:
+    """Pair a judgment's value with every name its blocked formula reads."""
+
+    if value is None or rule.get("dtype") != "Judgment":
+        return None
+    return _BridgedJudgment(
+        value,
+        {
+            name: environment.get(name, _UNRESOLVED_CONDITION_VALUE)
+            for name in _formula_execution_read_names(execution)
+        },
+        execution.trace,
+        execution.leaf,
+    )
+
+
+def _bridged_judgment_unresolved_local_names(
+    rule: dict[str, Any],
+    judgment: _BridgedJudgment,
+) -> set[str]:
+    """Return the names a judgment reads without a value, other than its imports."""
+
+    return {
+        name
+        for name, value in judgment.reads.items()
+        if value is _UNRESOLVED_CONDITION_VALUE
+    } - _rule_external_import_output_names(rule)
+
+
+def _bridged_judgment_holds(
+    rule: dict[str, Any],
+    held: _BridgedJudgment,
+    replayed: _BridgedJudgment | None,
+    *,
+    imported_input_reads: _ImportedInputReads | None,
+    changed_input_names: set[str] | None,
+) -> bool:
+    """Whether a replay may keep a judgment the case bridged.
+
+    Only a proof-declared import with a known, unchanged input set may stay
+    unresolved. A missing local value could conceal another dependency.
+    """
+
+    if (
+        replayed is None
+        or (held.trace, held.leaf) != (replayed.trace, replayed.leaf)
+        or held.reads.keys() != replayed.reads.keys()
+        or not all(
+            _same_formula_value(value, replayed.reads[name])
+            for name, value in held.reads.items()
+        )
+        or _bridged_judgment_unresolved_local_names(rule, replayed)
+    ):
         return False
-    return unresolved_names <= _rule_external_import_output_names(rule)
+    return _formula_imports_ignore_changed_inputs(
+        rule,
+        replayed.reads,
+        imported_input_reads=imported_input_reads,
+        changed_input_names=changed_input_names,
+    )
+
+
+def _formula_imports_ignore_changed_inputs(
+    rule: dict[str, Any],
+    reads: Iterable[str],
+    *,
+    imported_input_reads: _ImportedInputReads | None,
+    changed_input_names: set[str] | None,
+) -> bool:
+    """Check that every imported output read has proved unchanged inputs."""
+
+    imports = _rule_external_imports(rule)
+    for name in imports.keys() & reads:
+        bindings = imports[name]
+        if len(bindings) != 1 or changed_input_names is None:
+            return False
+        provider_reads = (imported_input_reads or {}).get(next(iter(bindings)))
+        if provider_reads is None or provider_reads & changed_input_names:
+            return False
+    return True
+
+
+def _has_imported_judgment(principal_rules: Mapping[str, dict[str, Any]]) -> bool:
+    return any(
+        rule.get("dtype") == "Judgment" and _rule_external_import_output_names(rule)
+        for rule in principal_rules.values()
+    )
+
+
+def _case_asserted_replay_environments(
+    principal_rules: dict[str, dict[str, Any]],
+    case: dict[str, Any],
+    *,
+    formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool,
+    local_module: str | None = None,
+) -> Iterator[tuple[dict[str, Any], dict[str, _BridgedJudgment]]]:
+    # Evaluate the established witness path even when a judgment can bridge.
+    yield (
+        _case_asserted_dependency_environment(
+            principal_rules, case, formula_environment=formula_environment
+        ),
+        {},
+    )
+    if allow_judgment_bridges:
+        bridged: dict[str, _BridgedJudgment] = {}
+        augmented = _case_asserted_dependency_environment(
+            principal_rules,
+            case,
+            formula_environment=formula_environment,
+            bridged_judgments=bridged,
+            local_module=local_module,
+        )
+        if bridged:
+            yield augmented, bridged
+
+
+def _bridged_judgment_values(
+    judgments: Mapping[str, _BridgedJudgment],
+) -> dict[str, bool]:
+    return {name: judgment.value for name, judgment in judgments.items()}
+
+
+def _case_outputs_belong_to_local_module(
+    case: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+    local_module: str | None,
+) -> bool:
+    """Whether relevant assertions are all local and use one reference form.
+
+    Legacy consumers match by fragment. Added bridge evidence also requires
+    any qualified assertion to identify the canonical owner.
+    """
+
+    outputs = case.get("output")
+    if not isinstance(outputs, dict):
+        return False
+    prefixes = {
+        prefix
+        for prefix, _, name in (str(key).rpartition("#") for key in outputs)
+        if name in principal_rules
+    }
+    return prefixes <= {""} or (local_module is not None and prefixes == {local_module})
 
 
 def _rule_external_import_output_names(rule: dict[str, Any]) -> set[str]:
     """Return proof-declared non-local outputs used by one rule formula."""
 
+    return set(_rule_external_imports(rule))
+
+
+def _rule_external_imports(
+    rule: dict[str, Any],
+) -> dict[str, set[tuple[str, str, str]]]:
     metadata = rule.get("metadata")
     proof = metadata.get("proof") if isinstance(metadata, dict) else None
     if not isinstance(proof, dict):
         proof = rule.get("proof")
     atoms = proof.get("atoms") if isinstance(proof, dict) else None
     if not isinstance(atoms, list):
-        return set()
-    names: set[str] = set()
+        return {}
+    bindings: dict[str, set[tuple[str, str, str]]] = {}
     for atom in atoms:
         imported = atom.get("import") if isinstance(atom, dict) else None
         if not isinstance(imported, dict):
             continue
-        if str(imported.get("hash") or "").strip() == "sha256:local":
+        digest = str(imported.get("hash") or "").strip()
+        if digest == "sha256:local":
             continue
         output = str(imported.get("output") or "").strip()
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", output):
-            names.add(output)
-    return names
+            target = str(imported.get("target") or "").strip()
+            bindings.setdefault(output, set()).add((target, output, digest))
+    return bindings
 
 
 def _formula_runtime_values_equal(left: Any, right: Any) -> bool:
@@ -36456,6 +38292,41 @@ def _asserted_formula_runtime_values_equal(
     )
 
 
+def _formula_leaf_reference_name(leaf: str) -> str | None:
+    tokens = _rulespec_formula_tokens(leaf)
+    if tokens is None:
+        return None
+    start = 0
+    end = len(tokens) - 1
+    while (
+        end - start >= 3
+        and tokens[start][0] == "LPAREN"
+        and tokens[end - 1][0] == "RPAREN"
+    ):
+        start += 1
+        end -= 1
+    if end - start == 1 and tokens[start][0] in {"IDENT", "PATH"}:
+        return tokens[start][1]
+    return None
+
+
+def _unique_embedded_branch_placeholder(
+    index: int,
+    *,
+    texts: tuple[str, ...],
+    environment: Mapping[str, Any],
+    deferred_branches: Mapping[str, Any],
+) -> str:
+    candidate = f"__axiom_embedded_branch_{index}__"
+    while (
+        any(candidate in text for text in texts)
+        or candidate in environment
+        or candidate in deferred_branches
+    ):
+        candidate = f"_{candidate}"
+    return candidate
+
+
 def _execute_formula_text(
     formula_text: str,
     *,
@@ -36464,18 +38335,60 @@ def _execute_formula_text(
 ) -> _FormulaExecution | None:
     """Interpret formula control flow without evaluating the formula itself."""
 
+    result = _execute_formula_text_with_value(
+        formula_text,
+        environment=environment,
+        constant_environment=constant_environment,
+    )
+    return result[0] if result is not None else None
+
+
+def _execute_formula_text_with_value(
+    formula_text: str,
+    *,
+    environment: dict[str, Any],
+    constant_environment: dict[str, Any],
+    tracked_formula_text: str | None = None,
+    remaining_steps: int = 32,
+) -> tuple[_FormulaExecution, Any] | None:
     selected_text = formula_text.strip()
+    tracked_text = (
+        tracked_formula_text if tracked_formula_text is not None else formula_text
+    ).strip()
+    deferred_branches: dict[str, tuple[Any, set[str], str | None]] = (
+        dict(environment._deferred_branches)
+        if isinstance(environment, _FormulaReadEnvironment)
+        else {}
+    )
     trace: list[_FormulaTraceStep] = []
     unproven_trace_start: int | None = None
-    for _depth in range(32):
+
+    def current_eval_environment() -> dict[str, Any]:
+        if deferred_branches and isinstance(environment, _FormulaReadEnvironment):
+            return _FormulaReadEnvironment(
+                environment.untracked,
+                environment._read_names,
+                deferred_branches=deferred_branches,
+            )
+        return environment
+
+    for _depth in range(remaining_steps):
         node = _first_formula_branch_node(selected_text)
+        tracked_node = (
+            _first_formula_branch_node(tracked_text) if deferred_branches else node
+        )
         if node is None:
-            if _rule_text_has_branching_formula(selected_text):
+            if tracked_node is not None or _rule_text_has_branching_formula(
+                selected_text
+            ):
                 return None
             leaf = selected_text.strip()
             if not _formula_leaf_has_executable_syntax(leaf):
                 return None
-            evaluated = _evaluate_formula_selector(leaf, environment)
+            evaluated = _evaluate_formula_selector(
+                tracked_text.strip() if deferred_branches else leaf,
+                current_eval_environment(),
+            )
             value_signature = (
                 None
                 if evaluated is _UNRESOLVED_CONDITION_VALUE
@@ -36490,17 +38403,27 @@ def _execute_formula_text(
                 )
                 or _formula_expression_is_definitely_zero(
                     leaf,
-                    environment=environment,
+                    # Algebraic zero detection is separate from execution.
+                    environment=(
+                        environment.untracked
+                        if isinstance(environment, _FormulaReadEnvironment)
+                        else environment
+                    ),
                 )
             )
-            return _FormulaExecution(
-                tuple(trace),
-                leaf,
-                value_signature,
-                evaluates_to_zero,
-                constant_environment,
-                unproven_trace_start=unproven_trace_start,
+            return (
+                _FormulaExecution(
+                    tuple(trace),
+                    leaf,
+                    value_signature,
+                    evaluates_to_zero,
+                    constant_environment,
+                    unproven_trace_start=unproven_trace_start,
+                ),
+                evaluated,
             )
+        if tracked_node is None:
+            return None
         if not all(
             _formula_text_has_executable_branch_tree(selector)
             for selector in node.selectors
@@ -36510,22 +38433,70 @@ def _execute_formula_text(
             _formula_text_has_executable_branch_tree(choice) for choice in node.choices
         ):
             return None
+        spans_expression = _formula_branch_spans_expression(selected_text, node)
+        # Defer reads from embedded branches until the surrounding expression
+        # actually reaches them (e.g., not short-circuited by `and` or `or`).
+        if not spans_expression and isinstance(environment, _FormulaReadEnvironment):
+            branch_reads: set[str] = set()
+            branch_environment = _FormulaReadEnvironment(
+                environment.untracked,
+                branch_reads,
+                deferred_branches=deferred_branches,
+            )
+            branch_result = _execute_formula_text_with_value(
+                selected_text[node.start : node.end],
+                environment=branch_environment,
+                constant_environment=constant_environment,
+                tracked_formula_text=tracked_text[
+                    tracked_node.start : tracked_node.end
+                ],
+                remaining_steps=remaining_steps - _depth,
+            )
+            if branch_result is None:
+                return None
+            branch_execution, branch_value = branch_result
+            selected_body = branch_execution.leaf
+            if not selected_body:
+                return None
+            if unproven_trace_start is None:
+                unproven_trace_start = len(trace)
+            trace.extend(branch_execution.trace)
+            placeholder = _unique_embedded_branch_placeholder(
+                len(deferred_branches),
+                texts=(selected_text, tracked_text),
+                environment=environment.untracked,
+                deferred_branches=deferred_branches,
+            )
+            deferred_branches[placeholder] = (
+                branch_value,
+                branch_reads,
+                _formula_leaf_reference_name(selected_body),
+            )
+            selected_text = (
+                selected_text[: node.start] + selected_body + selected_text[node.end :]
+            )
+            tracked_text = (
+                tracked_text[: tracked_node.start]
+                + placeholder
+                + tracked_text[tracked_node.end :]
+            )
+            continue
         selected = _select_formula_branch(
             node,
-            environment=environment,
+            environment=current_eval_environment(),
             constant_environment=constant_environment,
+            tracked_node=tracked_node if deferred_branches else None,
         )
         if selected is None:
             return None
         choice, evaluated_selectors, selector_trace = selected
         selected_body = textwrap.dedent(node.choices[choice]).strip()
-        if not selected_body:
+        tracked_body = textwrap.dedent(tracked_node.choices[choice]).strip()
+        if not selected_body or not tracked_body:
             return None
         # Reduction finds embedded branches before the surrounding expression
         # runs. A lazy operand can skip that branch and its selectors entirely.
-        if unproven_trace_start is None and (
-            selector_trace or not _formula_branch_spans_expression(selected_text, node)
-        ):
+        if unproven_trace_start is None and (selector_trace or not spans_expression):
             unproven_trace_start = len(trace)
         trace.extend(selector_trace)
         trace.append(
@@ -36537,6 +38508,13 @@ def _execute_formula_text(
         )
         selected_text = (
             selected_text[: node.start] + selected_body + selected_text[node.end :]
+        )
+        tracked_text = (
+            tracked_text[: tracked_node.start]
+            + tracked_body
+            + tracked_text[tracked_node.end :]
+            if deferred_branches
+            else selected_text
         )
     return None
 
@@ -37265,24 +39243,28 @@ def _select_formula_branch(
     *,
     environment: dict[str, Any],
     constant_environment: dict[str, Any],
+    tracked_node: _FormulaBranchNode | None = None,
 ) -> tuple[int, tuple[str, ...], tuple[_FormulaTraceStep, ...]] | None:
+    eval_node = tracked_node if tracked_node is not None else node
     if node.kind == "if":
         evaluated: list[str] = []
         selector_trace: list[_FormulaTraceStep] = []
         for index, condition in enumerate(node.selectors):
             evaluated.append(condition)
-            reduced_condition = condition
+            eval_condition = eval_node.selectors[index]
             if _rule_text_has_branching_formula(condition):
-                condition_execution = _execute_formula_text(
+                condition_result = _execute_formula_text_with_value(
                     condition,
                     environment=environment,
                     constant_environment=constant_environment,
+                    tracked_formula_text=eval_condition,
                 )
-                if condition_execution is None:
+                if condition_result is None:
                     return None
+                condition_execution, value = condition_result
                 selector_trace.extend(condition_execution.trace)
-                reduced_condition = condition_execution.leaf
-            value = _evaluate_formula_selector(reduced_condition, environment)
+            else:
+                value = _evaluate_formula_selector(eval_condition, environment)
             if not isinstance(value, bool):
                 return None
             if value:
@@ -37291,12 +39273,12 @@ def _select_formula_branch(
             return len(node.selectors), tuple(evaluated), tuple(selector_trace)
         return None
 
-    selector = _evaluate_formula_selector(node.selectors[0], environment)
+    selector = _evaluate_formula_selector(eval_node.selectors[0], environment)
     if selector is _UNRESOLVED_CONDITION_VALUE:
         return None
     if not node.patterns:
         return None
-    for index, pattern in enumerate(node.patterns[:-1]):
+    for index, pattern in enumerate(eval_node.patterns[:-1]):
         expected = _match_arm_value(pattern.strip(), environment=environment)
         if expected is _UNRESOLVED_CONDITION_VALUE:
             return None
@@ -37325,8 +39307,16 @@ def _rule_text_has_branching_formula(formula_text: str) -> bool:
     )
 
 
-@functools.lru_cache(maxsize=4096)
 def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
+    # Stack exhaustion depends on caller depth, so it must escape the cache.
+    try:
+        return _cached_formula_text_has_executable_branch_tree(formula_text)
+    except RecursionError:
+        return False
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_formula_text_has_executable_branch_tree(formula_text: str) -> bool:
     """Validate every branch subtree without enumerating branch combinations."""
 
     def validate(candidate: str, *, depth: int) -> bool:
@@ -37337,7 +39327,7 @@ def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
         if node is None:
             return not _rule_text_has_branching_formula(
                 candidate
-            ) and _formula_leaf_has_executable_syntax(candidate)
+            ) and _parse_formula_leaf_syntax(candidate)
         if not all(validate(selector, depth=depth + 1) for selector in node.selectors):
             return False
         if node.kind == "match" and not all(
@@ -37353,7 +39343,19 @@ def _formula_text_has_executable_branch_tree(formula_text: str) -> bool:
     return validate(formula_text, depth=0)
 
 
+_formula_text_has_executable_branch_tree.cache_clear = (
+    _cached_formula_text_has_executable_branch_tree.cache_clear
+)
+
+
 def _formula_leaf_has_executable_syntax(text: str) -> bool:
+    try:
+        return _parse_formula_leaf_syntax(text)
+    except RecursionError:
+        return False
+
+
+def _parse_formula_leaf_syntax(text: str) -> bool:
     """Parse a reduced leaf with the pinned RuleSpec expression grammar."""
 
     tokens = _rulespec_formula_tokens(text)
@@ -37496,10 +39498,7 @@ def _formula_leaf_has_executable_syntax(text: str) -> bool:
             return True
         return False
 
-    try:
-        return parse_expression() and peek() == "EOF"
-    except RecursionError:
-        return False
+    return parse_expression() and peek() == "EOF"
 
 
 def _evaluate_rulespec_formula(
@@ -37538,6 +39537,14 @@ def _evaluate_rulespec_formula(
             and value[0] is reference_marker
         )
 
+    def reference_name(value: Any) -> str | None:
+        if not is_reference(value):
+            return None
+        name = value[1]
+        if isinstance(environment, _FormulaReadEnvironment):
+            return environment.reference_name(name)
+        return name
+
     def resolve(value: Any) -> Any:
         if is_reference(value):
             return environment.get(value[1], _UNRESOLVED_CONDITION_VALUE)
@@ -37546,46 +39553,47 @@ def _evaluate_rulespec_formula(
     def parse_expression() -> Any:
         return parse_or()
 
+    def skip_unused_operand(*operators: str) -> None:
+        # Syntax is already checked. Skip to the next operator at this
+        # precedence or the enclosing expression's delimiter.
+        nonlocal position
+        boundaries = {*operators, "RPAREN", "RBRACKET", "COMMA"}
+        depth = 0
+        while (kind := peek()) != "EOF":
+            if depth == 0 and kind in boundaries:
+                return
+            if kind in {"LPAREN", "LBRACKET"}:
+                depth += 1
+            elif kind in {"RPAREN", "RBRACKET"}:
+                depth -= 1
+            position += 1
+
     def parse_or() -> Any:
         value = parse_and()
         while peek() == "OR":
             consume("OR")
-            right = parse_and()
             left_value = resolve(value)
-            right_value = resolve(right)
-            if left_value is _UNRESOLVED_CONDITION_VALUE:
-                value = left_value
-            elif not isinstance(left_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
-            elif left_value:
-                value = True
-            elif right_value is _UNRESOLVED_CONDITION_VALUE:
-                value = right_value
-            elif not isinstance(right_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
+            if left_value is False:
+                value = resolve(parse_and())
             else:
-                value = right_value
+                skip_unused_operand("OR")
+                value = left_value
+            if not isinstance(value, bool):
+                value = _UNRESOLVED_CONDITION_VALUE
         return value
 
     def parse_and() -> Any:
         value = parse_comparison()
         while peek() == "AND":
             consume("AND")
-            right = parse_comparison()
             left_value = resolve(value)
-            right_value = resolve(right)
-            if left_value is _UNRESOLVED_CONDITION_VALUE:
-                value = left_value
-            elif not isinstance(left_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
-            elif not left_value:
-                value = False
-            elif right_value is _UNRESOLVED_CONDITION_VALUE:
-                value = right_value
-            elif not isinstance(right_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
+            if left_value is True:
+                value = resolve(parse_comparison())
             else:
-                value = right_value
+                skip_unused_operand("AND", "OR")
+                value = left_value
+            if not isinstance(value, bool):
+                value = _UNRESOLVED_CONDITION_VALUE
         return value
 
     def parse_comparison() -> Any:
@@ -37716,6 +39724,12 @@ def _evaluate_rulespec_formula(
         value = parse_primary()
         while True:
             if peek() == "LPAREN":
+                if (
+                    is_reference(value)
+                    and isinstance(environment, _FormulaReadEnvironment)
+                    and value[1] in environment._deferred_branches
+                ):
+                    resolve(value)
                 consume("LPAREN")
                 arguments: list[Any] = []
                 if peek() != "RPAREN":
@@ -37724,10 +39738,16 @@ def _evaluate_rulespec_formula(
                         consume("COMMA")
                         arguments.append(resolve(parse_expression()))
                 consume("RPAREN")
-                function_name = value[1] if is_reference(value) else ""
+                function_name = reference_name(value) or ""
                 value = evaluate_call(function_name, arguments)
                 continue
             if peek() == "DOT":
+                if (
+                    is_reference(value)
+                    and isinstance(environment, _FormulaReadEnvironment)
+                    and value[1] in environment._deferred_branches
+                ):
+                    resolve(value)
                 consume("DOT")
                 consume("IDENT")
                 value = _UNRESOLVED_CONDITION_VALUE
@@ -37741,10 +39761,8 @@ def _evaluate_rulespec_formula(
                 if type(base) is _DeclaredDateTable:
                     selected = _UNRESOLVED_CONDITION_VALUE
                     if (
-                        is_reference(value)
-                        and value[1] == base.name
-                        and is_reference(index_reference)
-                        and index_reference[1] == base.indexed_by
+                        reference_name(value) == base.name
+                        and reference_name(index_reference) == base.indexed_by
                         and type(index) is int
                         and bool(base.selected_index_atoms)
                         and index == base.selected_index_value
@@ -38005,6 +40023,7 @@ def _rulespec_string_token_is_executable(source: str) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=1024)
 def _rulespec_formula_tokens(
     text: str,
 ) -> tuple[tuple[str, str, int, int], ...] | None:
@@ -38566,6 +40585,8 @@ def _branch_boundary_test_witnesses(
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     numeric_value_is_grounded: NumericGroundingPredicate,
     formula_environment: dict[str, Any] | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+    local_module: str | None = None,
     source_bound_constant_occurrences: dict[str, tuple[NumericOccurrenceLike, ...]]
     | None = None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None = None,
@@ -38584,14 +40605,24 @@ def _branch_boundary_test_witnesses(
             if extract_numeric_occurrences is not None
             else (None, 0)
         )
+    allow_judgment_bridges = _has_imported_judgment(principal_rules)
     for rule_name in _rules_covering_branch(branch, principal_rule_paths):
         rule = principal_rules[rule_name]
-        for case in asserted_by_rule.get(rule_name, ()):
-            dependency_environment = _case_asserted_dependency_environment(
+        cases = (
+            (case, dependencies, judgments)
+            for case in asserted_by_rule.get(rule_name, ())
+            for dependencies, judgments in _case_asserted_replay_environments(
                 principal_rules,
                 case,
                 formula_environment=formula_environment or {},
+                allow_judgment_bridges=allow_judgment_bridges,
+                local_module=local_module,
             )
+        )
+        for case, dependency_environment, held_judgments in cases:
+            witness = (rule_name, f"case:{id(case)}")
+            if witness in witnesses:
+                continue
             execution = _case_formula_execution(
                 rule,
                 case,
@@ -38599,6 +40630,12 @@ def _branch_boundary_test_witnesses(
                 dependency_environment=dependency_environment,
             )
             if execution is None:
+                continue
+            if held_judgments and not _asserted_formula_runtime_values_equal(
+                rule,
+                _formula_execution_runtime_value(execution),
+                _test_case_asserted_output_value(case, rule_name),
+            ):
                 continue
             execution_environment = _case_formula_identifier_environment(
                 case,
@@ -38619,28 +40656,22 @@ def _branch_boundary_test_witnesses(
                 formula_environment=formula_environment or {},
             ):
                 selector_names = _rule_numeric_selector_names(controller_rule)
-                if selector_names and any(
-                    numeric_value_is_grounded(value, (boundary,))
-                    and _formula_execution_references_names(
-                        controller_execution,
-                        input_names,
-                    )
-                    and _formula_execution_binds_boundary(
-                        controller_execution,
-                        boundary,
-                        source_text=authoritative_numeric_recall_text(branch.text),
-                        input_names=input_names,
-                        formula_environment=(controller_execution.constant_environment),
-                        evaluation_environment=execution_environment,
-                        source_bound_constant_occurrences=(
-                            source_bound_constant_occurrences or {}
-                        ),
-                        source_interval=source_interval,
-                        source_boolean_polarity=source_boolean_polarity,
-                        extract_numeric_occurrences=(extract_numeric_occurrences),
-                        numeric_value_is_grounded=(numeric_value_is_grounded),
-                    )
-                    and _boundary_case_changes_formula_effect(
+
+                def witnesses_boundary(
+                    input_key: object,
+                    input_names: set[str],
+                    value: float,
+                    *,
+                    replay_interval: _NumericInterval | None = source_interval,
+                    replay_polarity: int = source_boolean_polarity,
+                    leaf_only: bool = False,
+                ) -> bool:
+                    if not _formula_execution_references_names(
+                        controller_execution, input_names
+                    ):
+                        return False
+                    replay_changes_effect = functools.partial(
+                        _boundary_case_changes_formula_effect,
                         controller_rule,
                         case,
                         input_key=input_key,
@@ -38649,12 +40680,42 @@ def _branch_boundary_test_witnesses(
                         execution=controller_execution,
                         principal_rules=principal_rules,
                         dependency_names=set(dependency_environment),
+                        dependency_environment=dependency_environment,
                         formula_environment=formula_environment or {},
-                        source_interval=source_interval,
-                        source_boolean_polarity=source_boolean_polarity,
+                        imported_input_reads=imported_input_reads,
+                        held_judgments=held_judgments,
+                        source_interval=replay_interval,
+                        source_boolean_polarity=replay_polarity,
                         root_rule=rule,
                         root_execution=execution,
                     )
+                    return _formula_execution_binds_boundary(
+                        controller_execution,
+                        boundary,
+                        source_text=authoritative_numeric_recall_text(branch.text),
+                        input_names=input_names,
+                        formula_environment=controller_execution.constant_environment,
+                        evaluation_environment=execution_environment,
+                        source_bound_constant_occurrences=(
+                            source_bound_constant_occurrences or {}
+                        ),
+                        source_interval=source_interval,
+                        source_boolean_polarity=source_boolean_polarity,
+                        extract_numeric_occurrences=extract_numeric_occurrences,
+                        numeric_value_is_grounded=numeric_value_is_grounded,
+                        leaf_only=leaf_only,
+                        comparison_replay=(
+                            lambda comparison: replay_changes_effect(
+                                matched_comparison=comparison
+                            )
+                        )
+                        if held_judgments
+                        else None,
+                    ) and (bool(held_judgments) or replay_changes_effect())
+
+                if selector_names and any(
+                    numeric_value_is_grounded(value, (boundary,))
+                    and witnesses_boundary(input_key, input_names, value)
                     for input_key, input_names, value in (
                         _case_numeric_selector_evidence(
                             case,
@@ -38663,7 +40724,7 @@ def _branch_boundary_test_witnesses(
                         )
                     )
                 ):
-                    witnesses.add((rule_name, f"case:{id(case)}"))
+                    witnesses.add(witness)
                     break
                 # Only a principal predicate whose reached leaf itself
                 # compares the scaled amount may use this fallback. A control
@@ -38673,43 +40734,15 @@ def _branch_boundary_test_witnesses(
                     controller_rule is rule
                     and boundary.has_rate_context
                     and any(
-                        _formula_execution_references_names(
-                            controller_execution, input_names
-                        )
-                        and _formula_execution_binds_boundary(
-                            controller_execution,
-                            boundary,
-                            source_text=authoritative_numeric_recall_text(branch.text),
-                            input_names=input_names,
-                            formula_environment=(
-                                controller_execution.constant_environment
-                            ),
-                            evaluation_environment=execution_environment,
-                            source_bound_constant_occurrences=(
-                                source_bound_constant_occurrences or {}
-                            ),
-                            source_interval=source_interval,
-                            source_boolean_polarity=source_boolean_polarity,
-                            extract_numeric_occurrences=extract_numeric_occurrences,
-                            numeric_value_is_grounded=numeric_value_is_grounded,
-                            leaf_only=True,
-                        )
-                        and _formula_execution_boolean_value(controller_execution)
+                        _formula_execution_boolean_value(controller_execution)
                         is comparison_boolean_at_boundary
-                        and _boundary_case_changes_formula_effect(
-                            controller_rule,
-                            case,
-                            input_key=input_key,
-                            selector_names=input_names,
-                            boundary_value=scaled_value,
-                            execution=controller_execution,
-                            principal_rules=principal_rules,
-                            dependency_names=set(dependency_environment),
-                            formula_environment=formula_environment or {},
-                            source_interval=scaled_source_interval,
-                            source_boolean_polarity=scaled_effect_polarity,
-                            root_rule=rule,
-                            root_execution=execution,
+                        and witnesses_boundary(
+                            input_key,
+                            input_names,
+                            scaled_value,
+                            replay_interval=scaled_source_interval,
+                            replay_polarity=scaled_effect_polarity,
+                            leaf_only=True,
                         )
                         for (
                             input_key,
@@ -38734,7 +40767,7 @@ def _branch_boundary_test_witnesses(
                         )
                     )
                 ):
-                    witnesses.add((rule_name, f"case:{id(case)}"))
+                    witnesses.add(witness)
                     break
     return witnesses
 
@@ -38992,6 +41025,7 @@ def _formula_execution_binds_boundary(
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
     numeric_value_is_grounded: NumericGroundingPredicate,
     leaf_only: bool = False,
+    comparison_replay: Callable[[ast.Compare], bool] | None = None,
 ) -> bool:
     boundary_names = {
         name
@@ -39035,6 +41069,7 @@ def _formula_execution_binds_boundary(
             source_interval=source_interval,
             extract_numeric_occurrences=extract_numeric_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
+            comparison_replay=comparison_replay,
         )
         for text, allow_complement_relation in checks
     )
@@ -39056,10 +41091,14 @@ def _formula_text_has_boundary_comparison(
     source_bound_constant_occurrences: (
         dict[str, tuple[NumericOccurrenceLike, ...]] | None
     ) = None,
+    comparison_replay: Callable[[ast.Compare], bool] | None = None,
 ) -> bool:
     expression = _parse_formula_expression(text)
     if expression is not None:
         for comparison, negated in _formula_comparisons_with_polarity(expression):
+            if comparison_replay is not None and len(comparison.ops) != 1:
+                # Flipping a whole chain cannot prove which bound changed.
+                continue
             operands = (comparison.left, *comparison.comparators)
             for operator, left, right in zip(
                 comparison.ops,
@@ -39089,32 +41128,42 @@ def _formula_text_has_boundary_comparison(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
                 )
-                if boundary_value is not None and (
-                    source_interval is None
-                    or _comparison_matches_source_interval(
-                        operator,
-                        input_on_left=left_is_input,
-                        compared_boundary_value=boundary_value,
-                        boundary_names=boundary_names,
-                        boundary=boundary,
-                        numeric_value_is_grounded=numeric_value_is_grounded,
-                        source_interval=source_interval,
-                        allow_complement_relation=allow_complement_relation,
-                        negated=negated,
+                if (
+                    boundary_value is not None
+                    and (
+                        source_interval is None
+                        or _comparison_matches_source_interval(
+                            operator,
+                            input_on_left=left_is_input,
+                            compared_boundary_value=boundary_value,
+                            boundary_names=boundary_names,
+                            boundary=boundary,
+                            numeric_value_is_grounded=numeric_value_is_grounded,
+                            source_interval=source_interval,
+                            allow_complement_relation=allow_complement_relation,
+                            negated=negated,
+                        )
                     )
+                    and (comparison_replay is None or comparison_replay(comparison))
                 ):
                     return True
-        if source_interval is not None and _formula_expression_has_boundary_clamp(
-            expression,
-            input_names=input_names,
-            boundary_names=boundary_names,
-            boundary=boundary,
-            formula_environment=formula_environment,
-            source_bound_boundary_names=source_bound_boundary_names or set(),
-            source_bound_constant_occurrences=(source_bound_constant_occurrences or {}),
-            source_interval=source_interval,
-            extract_numeric_occurrences=extract_numeric_occurrences,
-            numeric_value_is_grounded=numeric_value_is_grounded,
+        if (
+            comparison_replay is None
+            and source_interval is not None
+            and _formula_expression_has_boundary_clamp(
+                expression,
+                input_names=input_names,
+                boundary_names=boundary_names,
+                boundary=boundary,
+                formula_environment=formula_environment,
+                source_bound_boundary_names=source_bound_boundary_names or set(),
+                source_bound_constant_occurrences=(
+                    source_bound_constant_occurrences or {}
+                ),
+                source_interval=source_interval,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                numeric_value_is_grounded=numeric_value_is_grounded,
+            )
         ):
             return True
     return False
@@ -39852,6 +41901,10 @@ def _boundary_case_changes_formula_effect(
     source_boolean_polarity: int,
     root_rule: dict[str, Any] | None = None,
     root_execution: _FormulaExecution | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+    held_judgments: Mapping[str, _BridgedJudgment] | None = None,
+    dependency_environment: dict[str, Any] | None = None,
+    matched_comparison: ast.Compare | None = None,
 ) -> bool:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -39881,6 +41934,27 @@ def _boundary_case_changes_formula_effect(
         )
     ):
         return False
+    comparison_text = None
+    comparison_value = None
+    if matched_comparison is not None:
+        comparison_text = _formula_expression_source(matched_comparison)
+        comparison_value = _causal_boundary_comparison_value(
+            comparison_text,
+            rule,
+            case,
+            execution=execution,
+            root_rule=effect_rule,
+            root_execution=effect_execution,
+            principal_rules=principal_rules,
+            dependency_names=dependency_names,
+            dependency_environment=dependency_environment or {},
+            formula_environment=formula_environment,
+            held_judgments=held_judgments,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=set(),
+        )
+        if comparison_value is None:
+            return False
     for raw_key, raw_value in inputs.items():
         if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
             continue
@@ -39901,6 +41975,7 @@ def _boundary_case_changes_formula_effect(
             base_value - raw_step,
             base_value + raw_step,
         ):
+            changed_input_names = _input_key_names(raw_key)
             candidate_inputs = dict(inputs)
             candidate_inputs[raw_key] = candidate_value
             candidate_case = dict(case)
@@ -39911,6 +41986,9 @@ def _boundary_case_changes_formula_effect(
                 formula_environment=formula_environment,
                 require_asserted_value=False,
                 allowed_names=dependency_names,
+                held_judgments=held_judgments,
+                imported_input_reads=imported_input_reads,
+                changed_input_names=changed_input_names,
             )
             candidate_selector_values = tuple(
                 value
@@ -39947,6 +42025,19 @@ def _boundary_case_changes_formula_effect(
                 candidate_execution is not None
                 and candidate_root_execution is not None
                 and (
+                    not held_judgments
+                    or (
+                        _exception_effect_changes(
+                            _formula_execution_runtime_value(execution),
+                            _formula_execution_runtime_value(candidate_execution),
+                        )
+                        and _exception_effect_changes(
+                            _formula_execution_runtime_value(effect_execution),
+                            _formula_execution_runtime_value(candidate_root_execution),
+                        )
+                    )
+                )
+                and (
                     candidate_boolean is None
                     or source_interval is None
                     or not source_boolean_polarity
@@ -39968,8 +42059,143 @@ def _boundary_case_changes_formula_effect(
                 and _formula_execution_effect_signature(candidate_root_execution)
                 != root_signature
             ):
+                if comparison_text is not None:
+                    candidate_comparison_value = _causal_boundary_comparison_value(
+                        comparison_text,
+                        rule,
+                        candidate_case,
+                        execution=candidate_execution,
+                        root_rule=effect_rule,
+                        root_execution=candidate_root_execution,
+                        principal_rules=principal_rules,
+                        dependency_names=dependency_names,
+                        dependency_environment=candidate_dependencies,
+                        formula_environment=formula_environment,
+                        held_judgments=held_judgments,
+                        imported_input_reads=imported_input_reads,
+                        changed_input_names=changed_input_names,
+                    )
+                    if (
+                        candidate_comparison_value is None
+                        or candidate_comparison_value == comparison_value
+                    ):
+                        continue
                 return True
     return False
+
+
+def _causal_boundary_comparison_value(
+    comparison: str,
+    rule: dict[str, Any],
+    case: dict[str, Any],
+    *,
+    execution: _FormulaExecution,
+    root_rule: dict[str, Any],
+    root_execution: _FormulaExecution,
+    principal_rules: dict[str, dict[str, Any]],
+    dependency_names: set[str],
+    dependency_environment: dict[str, Any],
+    formula_environment: dict[str, Any],
+    held_judgments: Mapping[str, _BridgedJudgment] | None,
+    imported_input_reads: _ImportedInputReads | None,
+    changed_input_names: set[str],
+) -> bool | None:
+    """Isolate the matched comparison from other reads of the boundary input."""
+
+    environment = _case_formula_identifier_environment(
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=dependency_environment,
+    )
+    formula = _rule_formula_text_for_case(rule, case)
+    if environment is None or formula is None:
+        return None
+    value = _evaluate_formula_selector(comparison, environment)
+    if not isinstance(value, bool):
+        return None
+    changed_formula = _replace_unique_formula_comparison(
+        formula, comparison, replacement="false" if value else "true"
+    )
+    if changed_formula is None:
+        return None
+    changed_rule = copy.copy(rule)
+    changed_rule["versions"] = [{"formula": changed_formula}]
+    changed_controller = _case_formula_execution(
+        changed_rule,
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=dependency_environment,
+    )
+    if changed_controller is None or not _exception_effect_changes(
+        _formula_execution_runtime_value(execution),
+        _formula_execution_runtime_value(changed_controller),
+    ):
+        return None
+    if root_rule is rule:
+        return value
+    name = rule.get("name")
+    if principal_rules.get(name) is not rule:
+        return None
+
+    def replay_root(rules: dict[str, dict[str, Any]]) -> Any:
+        dependencies = _case_dependency_environment(
+            rules,
+            case,
+            formula_environment=formula_environment,
+            require_asserted_value=False,
+            # Forcing the comparison may restore a held judgment that the
+            # adjacent input alone made ineligible.
+            allowed_names=dependency_names,
+            held_judgments=held_judgments,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=changed_input_names,
+        )
+        replay = _case_formula_execution(
+            root_rule,
+            case,
+            formula_environment=formula_environment,
+            dependency_environment=dependencies,
+        )
+        return (
+            _formula_execution_runtime_value(replay)
+            if replay is not None
+            else _UNRESOLVED_CONDITION_VALUE
+        )
+
+    root_value = _formula_execution_runtime_value(root_execution)
+    if _formula_runtime_values_equal(
+        root_value, replay_root(principal_rules)
+    ) and _exception_effect_changes(
+        root_value, replay_root({**principal_rules, name: changed_rule})
+    ):
+        return value
+    return None
+
+
+def _replace_unique_formula_comparison(
+    formula: str, comparison: str, *, replacement: str
+) -> str | None:
+    """Map the reached comparison back to one authored token span."""
+
+    formula_tokens = _rulespec_formula_tokens(formula)
+    comparison_tokens = _rulespec_formula_tokens(comparison)
+    if formula_tokens is None or comparison_tokens is None:
+        return None
+    needle = tuple(token[:2] for token in comparison_tokens[:-1])
+    if not needle:
+        return None
+    haystack = tuple(token[:2] for token in formula_tokens[:-1])
+    matches = [
+        index
+        for index in range(len(haystack) - len(needle) + 1)
+        if haystack[index : index + len(needle)] == needle
+    ]
+    if len(matches) != 1:
+        return None
+    index = matches[0]
+    start = formula_tokens[index][2]
+    end = formula_tokens[index + len(needle) - 1][3]
+    return f"{formula[:start]}{replacement}{formula[end:]}"
 
 
 def _formula_execution_boolean_value(
@@ -41254,6 +43480,8 @@ def _source_exception_or_applicability_matches(
         )
         if match.span() != header_cue
         and not _is_concessive_condition_cue(source_text, match)
+        and not _is_cross_reference_pointer_cue(source_text, match)
+        and not _is_subject_to_predicate_consequence(source_text, match)
         and not _is_english_verb_falls(match)
         and not _is_uk_reference_title_cue(source_text, match)
         and not _is_coordinated_parenthetical_if_any_cue(
@@ -41371,6 +43599,118 @@ def _is_coordinated_parenthetical_if_any_cue(
     ):
         return False
     return True
+
+
+def _is_cross_reference_pointer_cue(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Exclude the noun "exceptions" in an imperative "See ..." pointer.
+
+    "See EXCEPTIONS on previous page." points the reader to exceptions
+    stated on another page; the sentence states no condition. Only the plural
+    noun in a sentence that is just the imperative "See" (or "See also"), the
+    noun, and optionally a page location ("on previous page", "on page") qualifies.
+    A pointer to a provision, a label or a number ("See the exceptions in
+    paragraph (c).", "See exceptions under section 5.") and "except",
+    "except that" and "exception to" keep their cue.
+    """
+
+    if source_text[match.start() : match.end() + 1].lower() != "exceptions":
+        return False
+    sentence_start = max(
+        (source_text.rfind(mark, 0, match.start()) for mark in ".;:\n"),
+        default=-1,
+    )
+    sentence_end_match = re.compile(r"[.;:\n]").search(source_text, match.end())
+    sentence_end = (
+        sentence_end_match.start() if sentence_end_match else len(source_text)
+    )
+    sentence = source_text[sentence_start + 1 : sentence_end]
+    return (
+        re.fullmatch(
+            r"\s*See\s+(?:also\s+)?(?:the\s+)?[A-Za-z]+"
+            r"(?:\s+(?:on|in|at)\s+(?:the\s+)?(?:[A-Za-z]+\s+){0,2}pages?)?\s*",
+            sentence,
+            flags=re.IGNORECASE,
+        )
+        is not None
+    )
+
+
+# A modal "be subject to" predicate that ends its sentence with the outcome
+# itself: "may be subject to a sanction.", "shall not be subject to
+# administrative or judicial review.". The object has no determiner that
+# points back, no number (digits or a numeral word), no section mark and no
+# parenthesized label, so it cannot name another rule or a limit ("subject to
+# the limit in (b)", "subject to paragraph (c)", "subject to a limit of $500",
+# "subject to more than one program" keep their cue). A "subject to" without a
+# modal before "be" states a status that can be a condition ("while the alien
+# is subject to deeming", "if an individual is subject to E&T") and keeps its
+# cue, and so does a modal predicate inside a relative clause ("an individual
+# who may be subject to sanction is ineligible"). The word lists are closed
+# grammatical classes: the English modal auxiliaries, the relative pronouns,
+# the finite auxiliaries and copulas, the pointing determiners and pronouns,
+# and the numerals.
+_SUBJECT_TO_PREDICATE_LEAD = re.compile(
+    r"\b(?:shall|may|must|will|would|should|can|could|might)\s+(?:not\s+)?be\s+$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_RELATIVE_LEAD = re.compile(
+    r"\b(?:who|whom|whose|which|that)\s+"
+    r"(?:(?:also|then|otherwise|thereby|thereafter|subsequently|not)\s+|"
+    r"(?:is|are|was|were|has|have)\s+(?:or|and)\s+)?$",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_FINITE_VERB = re.compile(
+    r"\b(?:is|are|was|were|be|has|have|had|does|do|did|shall|may|must|will|"
+    r"would|should|can|could|might)\b",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_TO_REFERENCE_OBJECT = re.compile(
+    r"\b(?:the|this|that|these|those|such|its|their|his|her|which|whose|"
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"(?:thir|four|fif|six|seven|eigh|nine)teen|"
+    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|"
+    r"hundred|thousand|million|billion|half|quarter|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b"
+    r"|\d|§|\(",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_subject_to_predicate_consequence(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Whether a "subject to" cue is the modal predicate that states the outcome."""
+
+    if not re.fullmatch(r"subject\s+to", match.group(0), flags=re.IGNORECASE):
+        return False
+    lead = _SUBJECT_TO_PREDICATE_LEAD.search(
+        source_text[max(0, match.start() - 40) : match.start()]
+    )
+    if lead is None:
+        return False
+    lead_start = max(0, match.start() - 40) + lead.start()
+    if _SUBJECT_TO_RELATIVE_LEAD.search(
+        source_text[max(0, lead_start - 60) : lead_start]
+    ):
+        return False
+    sentence_end = re.compile(r"[.;:!?](?:\s|$)|$").search(source_text, match.end())
+    phrase = source_text[match.end() : sentence_end.start()]
+    # The object runs to the end of the sentence: any comma or further clause
+    # may carry a condition or a reference, so the cue stays.
+    if not phrase.strip() or re.search(r"[,\n]", phrase):
+        return False
+    if (
+        _EXCEPTION_LANGUAGE.search(phrase)
+        or _APPLICABILITY_LANGUAGE.search(phrase)
+        or _SUBJECT_TO_FINITE_VERB.search(phrase)
+    ):
+        # A further cue or a finite verb: the object does not end the clause.
+        return False
+    return _SUBJECT_TO_REFERENCE_OBJECT.search(phrase) is None
 
 
 def _is_concessive_condition_cue(
@@ -43224,7 +45564,11 @@ def _source_rounding_obligations(
         )
         if nearest_lower_suffix is not None:
             matched_language += nearest_lower_suffix.group(0)
-        direction = _rounding_direction(matched_language) or "downward"
+        direction = (
+            _rounding_direction_at(source_text, match.start(), clause_end)
+            or _rounding_direction(matched_language)
+            or "downward"
+        )
         obligation_branch = SourceStructureBranch(
             owner.path,
             "rounding-clause",
@@ -45675,22 +48019,44 @@ def _source_exception_condition_text(text: str) -> str:
     notwithstanding_tail = _louisiana_notwithstanding_reference_tail(clause)
     if notwithstanding_tail is not None:
         return notwithstanding_tail
-    markers = _source_exception_or_applicability_matches(clause)
+    non_conditional_spans = _non_conditional_if_spans(clause)
+    markers = tuple(
+        match
+        for match in _source_exception_or_applicability_matches(clause)
+        if not _inside_spans(match.start(), non_conditional_spans)
+    )
     marker = next(iter(markers), None)
     if marker is None:
+        # Every cue lies in an "if" that states no condition of its own
+        # (`_non_conditional_if_spans`): the whole clause stays the
+        # condition region, as for an isolated ``(or, if greater, ...)``.
         return clause
     suffix = clause[marker.start() :]
     if _source_qualification_exception_idiom(clause, marker):
         return clause
-    unless_cue = re.search(r"\bunless\b", suffix, flags=re.IGNORECASE)
+    unless_cue = next(
+        (
+            cue
+            for cue in re.finditer(r"\bunless\b", suffix, flags=re.IGNORECASE)
+            if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
+        ),
+        None,
+    )
     if unless_cue is not None:
         return suffix[unless_cue.start() :]
-    condition_cue = re.search(
-        r"\b(?:vorausgesetzt\s*,?\s+dass|"
-        r"unter\s+der\s+voraussetzung\s*,?\s+dass|"
-        r"wenn|falls|sofern|soweit|when|if|bei|ohne|mangels)\b",
-        suffix,
-        flags=re.IGNORECASE,
+    condition_cue = next(
+        (
+            cue
+            for cue in re.finditer(
+                r"\b(?:vorausgesetzt\s*,?\s+dass|"
+                r"unter\s+der\s+voraussetzung\s*,?\s+dass|"
+                r"wenn|falls|sofern|soweit|when|if|bei|ohne|mangels)\b",
+                suffix,
+                flags=re.IGNORECASE,
+            )
+            if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
+        ),
+        None,
     )
     if condition_cue is not None:
         return suffix[condition_cue.start() :]
@@ -45728,6 +48094,92 @@ def _source_exception_condition_text(text: str) -> str:
     return suffix
 
 
+# An elliptical "if" that picks one of two stated alternatives: "the date of
+# release or, if earlier, the date he reaches age 22". The cue is followed by
+# one comparative adjective and the end of the parenthetical; the clause it
+# reduces is "if <that alternative> is <comparative>". The list holds the
+# comparative adjectives and adverbs English uses for this ellipsis; it is
+# grammar, closed and short, not a list of topics.
+_ELLIPTICAL_ALTERNATIVE_IF = re.compile(
+    r"\s+(?P<word>earlier|later|sooner|greater|larger|smaller|higher|lower|"
+    r"less|lesser|more|fewer)\s*[,)]",
+    flags=re.IGNORECASE,
+)
+_ELLIPTICAL_ALTERNATIVE_IF_LEAD = re.compile(
+    r"\bor\s*,?\s*\(?\s*$",
+    flags=re.IGNORECASE,
+)
+# A counterfactual "if" inside a relative clause on a hypothetical value:
+# "the amount that would apply to them if they were not subject to ...". The
+# subjunctive "were" (or "had been") with "that/which ... would" before it in
+# the same sentence states what the value would be in another world, not a
+# condition the case must meet.
+_COUNTERFACTUAL_IF_TAIL = re.compile(
+    r"\s+(?:[A-Za-z][A-Za-z’'-]*\s+){0,3}[A-Za-z][A-Za-z’'-]*\s+"
+    r"(?:were|had\s+been)\b",
+    flags=re.IGNORECASE,
+)
+_COUNTERFACTUAL_IF_LEAD = re.compile(
+    r"\b(?:that|which)\s+would\b[^.;:!?,]{0,120}$",
+    flags=re.IGNORECASE,
+)
+
+
+# The hypothetical's own clause ends at a comma, a sentence or clause end, the
+# next condition cue, or the main clause's finite verb (a closed class of
+# auxiliaries and copulas), so a real condition after it keeps its cue.
+_COUNTERFACTUAL_IF_END = re.compile(
+    r"[,;:!?]|\.(?:\s|$)|\b(?:if|unless|when|whenever|provided)\b|"
+    r"\s(?=(?:is|are|was|shall|must|may|will|does|do|has|have)\b)",
+    flags=re.IGNORECASE,
+)
+
+
+def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Spans of English "if" cues in ``text`` that state no condition.
+
+    Two closed grammatical forms qualify:
+
+    - an elliptical alternative, ``or, if earlier, <alternative>``: the "if"
+      picks between two stated values (as ``(or, if greater, ...)`` does).
+      Its span is the cue and the comparative word;
+    - a counterfactual inside a relative clause, ``that would ... if <subject>
+      were|had been ...``: it describes a hypothetical value. Its span runs
+      to the end of the hypothetical's own clause (the next comma, sentence
+      or clause end, or condition cue), so a cue inside it ("if they were not
+      subject to the limit") is not a condition either, and a real condition
+      after it keeps its cue.
+
+    The unparenthesized "or, if greater," reads the whole clause as its
+    region; only the parenthesized form binds a witness to the operand
+    comparison (`_source_has_greater_alternative_condition`).
+
+    A clause whose only cues lie in these spans keeps its whole text as the
+    condition region (`_source_exception_condition_text`), so the pair
+    obligation itself never disappears.
+    """
+
+    spans: list[tuple[int, int]] = []
+    for cue in re.finditer(r"\bif\b", text, flags=re.IGNORECASE):
+        tail = text[cue.end() : cue.end() + 160]
+        lead = text[max(0, cue.start() - 400) : cue.start()]
+        elliptical = _ELLIPTICAL_ALTERNATIVE_IF.match(tail)
+        if elliptical is not None and _ELLIPTICAL_ALTERNATIVE_IF_LEAD.search(lead):
+            spans.append((cue.start(), cue.end() + elliptical.end("word")))
+            continue
+        counterfactual = _COUNTERFACTUAL_IF_TAIL.match(tail)
+        if counterfactual is not None and _COUNTERFACTUAL_IF_LEAD.search(lead):
+            clause_end = _COUNTERFACTUAL_IF_END.search(
+                text, cue.end() + counterfactual.end()
+            )
+            spans.append((cue.start(), clause_end.start() if clause_end else len(text)))
+    return tuple(spans)
+
+
+def _inside_spans(position: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in spans)
+
+
 def _source_qualification_exception_idiom(
     text: str,
     marker: re.Match[str],
@@ -45749,10 +48201,47 @@ def _source_qualification_exception_idiom(
     )
 
 
+_REFERENCE_UNIT = r"(?:(?:sub)?(?:paragraph|clause|section)|part|chapter|title)"
+_REFERENCE_LABEL = r"(?:\d+[a-z]?(?:\([a-z0-9]+\))*|(?:\([a-z0-9]+\))+)"
+_BARE_REFERENCE_LEAD = re.compile(
+    r"except as (?:otherwise )?provided (?:in|by|under) "
+    rf"{_REFERENCE_UNIT}s? {_REFERENCE_LABEL}"
+    # Consume the entire list. Never backtrack to an earlier comma if the
+    # final citation has a qualifier such as "for members".
+    rf"(?:(?:, *(?:(?:and|or) )?| (?:and|or|through) )"
+    rf"(?:{_REFERENCE_UNIT}s? )?{_REFERENCE_LABEL})*+"
+    rf"(?: of this {_REFERENCE_UNIT})? *, *",
+    flags=re.IGNORECASE,
+)
+
+
 def _source_exception_effect_requirement(text: str) -> str:
     """Classify the minimum isolated effect expressly required by one clause."""
 
     collapsed = _collapse_text(text)
+    requirement = _clause_effect_requirement(collapsed)
+    if requirement != "exclude":
+        return requirement
+    lead = _BARE_REFERENCE_LEAD.match(collapsed)
+    if lead is None:
+        return requirement
+    remainder = collapsed[lead.end() :]
+    if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
+        r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
+    ):
+        return requirement
+    non_conditions = _non_conditional_if_spans(remainder)
+    if any(
+        cue.group().lower() in {"if", "when"}
+        and not _inside_spans(cue.start(), non_conditions)
+        for cue in _source_exception_or_applicability_matches(remainder)
+    ) and _clause_effect_requirement(remainder) in {"change", "enable"}:
+        # A citation alone cannot select a direction. Keep both toggles valid.
+        return "change"
+    return requirement
+
+
+def _clause_effect_requirement(collapsed: str) -> str:
     if _source_has_greater_alternative_condition(collapsed):
         # Selecting the greater amount is an arithmetic condition.  The
         # principal predicate can change in either direction, depending on
@@ -47443,43 +49932,104 @@ def _toggled_formula_boolean_selectors(
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     formula_environment: dict[str, Any],
     calendar_date_declarations: Mapping[str, bool] | None = None,
+    allow_judgment_bridges: bool = True,
+    local_module: str | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
 ) -> set[_ExceptionWitness]:
     asserted_by_rule = _asserted_cases_with_bound_formula_inputs(
         principal_rules, asserted_by_rule
     )
+    toggled = _boolean_selector_pair_witnesses(
+        principal_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment,
+        allow_judgment_bridges=False,
+    )
+    numeric_witnesses = _toggled_formula_numeric_selectors(
+        principal_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment,
+        allow_judgment_bridges=False,
+    )
+    toggled.update(_composed_numeric_dependency_witnesses(toggled, numeric_witnesses))
+    toggled.update(numeric_witnesses)
+    if allow_judgment_bridges and _has_imported_judgment(principal_rules):
+        toggled.update(
+            _boolean_selector_pair_witnesses(
+                principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                formula_environment=formula_environment,
+                allow_judgment_bridges=True,
+                local_module=local_module,
+                imported_input_reads=imported_input_reads,
+            )
+        )
+        toggled.update(
+            _numeric_selector_pair_witnesses(
+                principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                formula_environment=formula_environment,
+                allow_judgment_bridges=True,
+                local_module=local_module,
+            )
+        )
+    toggled.update(
+        _toggled_formula_calendar_age_selectors(
+            principal_rules,
+            asserted_by_rule=asserted_by_rule,
+            formula_environment=formula_environment,
+            calendar_date_declarations=calendar_date_declarations,
+        )
+    )
+    return toggled
+
+
+def _boolean_selector_pair_witnesses(
+    principal_rules: dict[str, dict[str, Any]],
+    *,
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool,
+    local_module: str | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
+) -> set[_ExceptionWitness]:
     toggled: set[_ExceptionWitness] = set()
     for rule_name, rule in principal_rules.items():
         selector_names = _rule_exception_selector_names(rule)
         if not selector_names:
             continue
-        records = [
-            (
-                case,
-                (
-                    dependency_environment := _case_asserted_dependency_environment(
-                        principal_rules,
-                        case,
-                        formula_environment=formula_environment,
-                        allow_bound_row_assertions=True,
-                    )
-                ),
-                _case_boolean_selector_environment(
-                    case,
-                    selector_names,
-                    dependency_environment=dependency_environment,
-                ),
+        records = []
+        for case in asserted_by_rule.get(rule_name, ()):
+            if allow_judgment_bridges and not _case_outputs_belong_to_local_module(
+                case, principal_rules, local_module
+            ):
+                continue
+            bridged: dict[str, _BridgedJudgment] | None = (
+                {} if allow_judgment_bridges else None
             )
-            for case in asserted_by_rule.get(rule_name, ())
-        ]
+            dependencies = _case_asserted_dependency_environment(
+                principal_rules,
+                case,
+                formula_environment=formula_environment,
+                allow_bound_row_assertions=True,
+                bridged_judgments=bridged,
+                local_module=local_module,
+            )
+            selectors = _case_boolean_selector_environment(
+                case, selector_names, dependency_environment=dependencies
+            )
+            records.append((case, dependencies, selectors, bool(bridged)))
         for left_index, (
             left_case,
             left_dependencies,
             left_selectors,
+            left_bridged,
         ) in enumerate(records):
             for (
                 right_case,
                 right_dependencies,
                 right_selectors,
+                right_bridged,
             ) in records[left_index + 1 :]:
                 if _normalized_case_period(left_case) != _normalized_case_period(
                     right_case
@@ -47487,6 +50037,8 @@ def _toggled_formula_boolean_selectors(
                     left_case,
                     right_case,
                 ):
+                    continue
+                if allow_judgment_bridges and not (left_bridged or right_bridged):
                     continue
                 if set(left_selectors) != set(right_selectors):
                     continue
@@ -47509,26 +50061,15 @@ def _toggled_formula_boolean_selectors(
                         left_selector_value=left_selectors[selector_name],
                         right_case=right_case,
                         right_dependencies=right_dependencies,
+                        # With assertion-supplied dependencies, intervene in
+                        # the ordinary case without borrowing the other closure.
+                        same_bridged_judgments=not (left_bridged or right_bridged),
                         formula_environment=formula_environment,
                         principal_rules=principal_rules,
+                        imported_input_reads=imported_input_reads,
                     )
                     if witness is not None:
                         toggled.add(witness)
-    numeric_witnesses = _toggled_formula_numeric_selectors(
-        principal_rules,
-        asserted_by_rule=asserted_by_rule,
-        formula_environment=formula_environment,
-    )
-    toggled.update(_composed_numeric_dependency_witnesses(toggled, numeric_witnesses))
-    toggled.update(numeric_witnesses)
-    toggled.update(
-        _toggled_formula_calendar_age_selectors(
-            principal_rules,
-            asserted_by_rule=asserted_by_rule,
-            formula_environment=formula_environment,
-            calendar_date_declarations=calendar_date_declarations,
-        )
-    )
     return toggled
 
 
@@ -47866,10 +50407,39 @@ def _toggled_formula_numeric_selectors(
     *,
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool = True,
+    local_module: str | None = None,
 ) -> set[_ExceptionWitness]:
     asserted_by_rule = _asserted_cases_with_bound_formula_inputs(
         principal_rules, asserted_by_rule
     )
+    witnesses = _numeric_selector_pair_witnesses(
+        principal_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment,
+        allow_judgment_bridges=False,
+    )
+    if allow_judgment_bridges and _has_imported_judgment(principal_rules):
+        witnesses.update(
+            _numeric_selector_pair_witnesses(
+                principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                formula_environment=formula_environment,
+                allow_judgment_bridges=True,
+                local_module=local_module,
+            )
+        )
+    return witnesses
+
+
+def _numeric_selector_pair_witnesses(
+    principal_rules: dict[str, dict[str, Any]],
+    *,
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+    allow_judgment_bridges: bool,
+    local_module: str | None = None,
+) -> set[_ExceptionWitness]:
     witnesses: set[_ExceptionWitness] = set()
     for rule_name, rule in principal_rules.items():
         selector_names = _rule_numeric_selector_names(rule)
@@ -47912,23 +50482,55 @@ def _toggled_formula_numeric_selectors(
                 derived_names = selector_names & set(principal_rules) - {rule_name}
                 if not direct_names and not derived_names:
                     continue
+                left_judgments: dict[str, _BridgedJudgment] | None = (
+                    {} if allow_judgment_bridges else None
+                )
+                right_judgments: dict[str, _BridgedJudgment] | None = (
+                    {} if allow_judgment_bridges else None
+                )
                 left_dependencies = _case_asserted_dependency_environment(
                     principal_rules,
                     left_case,
                     formula_environment=formula_environment,
                     allow_bound_row_assertions=True,
+                    bridged_judgments=left_judgments,
+                    local_module=local_module,
                 )
                 right_dependencies = _case_asserted_dependency_environment(
                     principal_rules,
                     right_case,
                     formula_environment=formula_environment,
                     allow_bound_row_assertions=True,
+                    bridged_judgments=right_judgments,
+                    local_module=local_module,
                 )
+                if allow_judgment_bridges:
+                    # A bridge can add credit for a direct input change with
+                    # all other dependencies fixed across the two cases.
+                    names = (left_dependencies.keys() | right_dependencies.keys()) - {
+                        rule_name
+                    }
+                    if (
+                        not direct_names
+                        or not left_judgments
+                        or not right_judgments
+                        or _bridged_judgment_values(left_judgments)
+                        != _bridged_judgment_values(right_judgments)
+                        or not all(
+                            name in left_dependencies
+                            and name in right_dependencies
+                            and _same_formula_value(
+                                left_dependencies[name], right_dependencies[name]
+                            )
+                            for name in names
+                        )
+                    ):
+                        continue
                 selector_values = {
                     name: (float(left_value), float(right_value))
                     for name in direct_names
                 }
-                if derived_names:
+                if derived_names and not allow_judgment_bridges:
                     # An asserted value alone is not execution evidence. Replay
                     # locally without opaque-import assertion fallbacks as well
                     # as requiring the entire reached chain to be asserted.
@@ -48573,7 +51175,9 @@ def _exception_witness_for_case_pair(
     left_selector_value: bool,
     right_case: dict[str, Any],
     right_dependencies: dict[str, Any],
+    same_bridged_judgments: bool,
     formula_environment: dict[str, Any],
+    imported_input_reads: _ImportedInputReads | None = None,
 ) -> _ExceptionWitness | None:
     if left_selector_value == active_value:
         exception_case = left_case
@@ -48598,7 +51202,9 @@ def _exception_witness_for_case_pair(
         dependency_environment=exception_dependencies,
     )
     counterfactual_dependencies = ordinary_dependencies
-    if _direct_boolean_intervention_matches_case(
+    # An assertion-backed Judgment is specific to its case. Only the legacy
+    # pair can reuse the exception case's dependency values.
+    if same_bridged_judgments and _direct_boolean_intervention_matches_case(
         ordinary_case,
         exception_case,
         selector_name=selector_name,
@@ -48614,6 +51220,8 @@ def _exception_witness_for_case_pair(
         selector_value=active_value,
         formula_environment=formula_environment,
         dependency_environment=counterfactual_dependencies,
+        frozen_dependency_rules=principal_rules if not same_bridged_judgments else None,
+        imported_input_reads=imported_input_reads,
     )
     if (
         ordinary_execution is None
@@ -48784,9 +51392,14 @@ def _case_formula_execution_with_boolean_selector(
     selector_value: bool,
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
+    frozen_dependency_rules: Mapping[str, dict[str, Any]] | None = None,
+    imported_input_reads: _ImportedInputReads | None = None,
 ) -> _FormulaExecution | None:
+    """Apply an intervention and reject stale values in a frozen closure."""
+
     dependencies = dict(dependency_environment)
     candidate_case = case
+    changed_input_names: set[str] = set()
     if selector_name in dependencies:
         dependencies[selector_name] = selector_value
     else:
@@ -48802,12 +51415,43 @@ def _case_formula_execution_with_boolean_selector(
         candidate_inputs[matching_keys[0]] = selector_value
         candidate_case = dict(case)
         candidate_case["input"] = candidate_inputs
-    return _case_formula_execution(
+        changed_input_names = _input_key_names(matching_keys[0])
+    pending: set[str] = set()
+    execution = _case_formula_execution(
         rule,
         candidate_case,
         formula_environment=formula_environment,
         dependency_environment=dependencies,
+        # A separate trace walk can miss RuleSpec coercions and match patterns.
+        read_names=pending if frozen_dependency_rules is not None else None,
     )
+    if execution is None or frozen_dependency_rules is None:
+        return execution
+    pending.intersection_update(dependencies, frozen_dependency_rules)
+    pending.discard(selector_name)
+    visited: set[str] = set()
+    changed_names = changed_input_names or {selector_name}
+    while pending:
+        name = pending.pop()
+        visited.add(name)
+        dependency_rule = frozen_dependency_rules[name]
+        formula = _rule_formula_text_for_case(dependency_rule, candidate_case)
+        if formula is None:
+            return None
+        # Look through the whole dependency formula. An opaque import may
+        # have stopped evaluation before it read the intervened input.
+        reads = _formula_read_names(formula)
+        if changed_names & reads:
+            return None
+        if changed_input_names and not _formula_imports_ignore_changed_inputs(
+            dependency_rule,
+            reads,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=changed_input_names,
+        ):
+            return None
+        pending.update(reads & frozen_dependency_rules.keys() - visited)
+    return execution
 
 
 def _formula_execution_runtime_value(execution: _FormulaExecution) -> Any:
@@ -49444,6 +52088,8 @@ def _fractional_rounding_case_witnesses(
     require_clause_binding: bool,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     numeric_value_is_grounded: NumericGroundingPredicate,
+    imported_input_reads: _ImportedInputReads | None = None,
+    local_module: str | None = None,
 ) -> set[tuple[str, str, str]]:
     evidence: set[tuple[str, str, str]] = set()
     functions = {
@@ -49451,19 +52097,34 @@ def _fractional_rounding_case_witnesses(
         if direction == "nearest"
         else ("ceil" if direction == "upward" else "floor")
     }
-    for case in asserted_by_rule.get(rule_name, ()):
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        parameter_environment = _closed_rounding_arithmetic_environment(
-            parameter_rules, case
-        )
-        case_formula_environment = {**formula_environment, **parameter_environment}
-        dependency_environment = _case_asserted_dependency_environment(
-            principal_rules,
-            case,
-            formula_environment=case_formula_environment,
-        )
+    # Distinct rounding clauses share an allocation. Keep its established
+    # witness choices when adding an edge could displace another clause.
+    allow_judgment_bridges = not require_clause_binding and _has_imported_judgment(
+        principal_rules
+    )
+
+    def case_environments():
+        for case in asserted_by_rule.get(rule_name, ()):
+            if not isinstance(case.get("input"), dict):
+                continue
+            parameters = _closed_rounding_arithmetic_environment(parameter_rules, case)
+            constants = {**formula_environment, **parameters}
+            for dependencies, judgments in _case_asserted_replay_environments(
+                principal_rules,
+                case,
+                formula_environment=constants,
+                allow_judgment_bridges=allow_judgment_bridges,
+                local_module=local_module,
+            ):
+                yield case, parameters, constants, dependencies, judgments
+
+    for (
+        case,
+        parameter_environment,
+        case_formula_environment,
+        dependency_environment,
+        held_judgments,
+    ) in case_environments():
         execution = _case_formula_execution(
             rule,
             case,
@@ -49479,7 +52140,9 @@ def _fractional_rounding_case_witnesses(
         metadata_rounding = _currency_rounding_matches_direction(
             execution.currency_rounding, direction
         )
-        if metadata_rounding and not _asserted_formula_runtime_values_equal(
+        if (
+            metadata_rounding or held_judgments
+        ) and not _asserted_formula_runtime_values_equal(
             rule,
             _formula_execution_runtime_value(execution),
             _test_case_asserted_output_value(case, rule_name),
@@ -49520,7 +52183,9 @@ def _fractional_rounding_case_witnesses(
             else _rounding_call_operands(
                 operative_leaf,
                 functions=functions,
-                root_only=rounding_refers_to_result,
+                # An unchanged leaf does not establish which nested calls its
+                # short-circuiting operators actually executed.
+                root_only=rounding_refers_to_result or bool(held_judgments),
                 environment=parameter_environment,
             )
         )
@@ -49571,6 +52236,8 @@ def _fractional_rounding_case_witnesses(
                         principal_rules=principal_rules,
                         formula_environment=case_formula_environment,
                         dependency_names=set(dependency_environment),
+                        imported_input_reads=imported_input_reads,
+                        held_judgments=held_judgments,
                     )
                 )
             ):
@@ -49774,6 +52441,8 @@ def _fractional_input_materially_affects_operand(
     principal_rules: dict[str, dict[str, Any]],
     formula_environment: dict[str, Any],
     dependency_names: set[str],
+    imported_input_reads: _ImportedInputReads | None = None,
+    held_judgments: Mapping[str, _BridgedJudgment] | None = None,
 ) -> bool:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -49799,6 +52468,9 @@ def _fractional_input_materially_affects_operand(
             formula_environment=formula_environment,
             require_asserted_value=False,
             allowed_names=dependency_names,
+            held_judgments=held_judgments,
+            imported_input_reads=imported_input_reads,
+            changed_input_names=_input_key_names(key),
         )
         changed_environment = _formula_environment_for_case(
             formula_environment,
@@ -49817,7 +52489,23 @@ def _fractional_input_materially_affects_operand(
             if _rulespec_runtime_decimal(
                 changed_value
             ) is not None and not math.isclose(float(changed_value), operand_value):
-                return True
+                if not held_judgments:
+                    return True
+                changed_execution = _case_formula_execution(
+                    rule,
+                    candidate_case,
+                    formula_environment=formula_environment,
+                    dependency_environment=candidate_dependencies,
+                )
+                if (
+                    changed_execution is not None
+                    and changed_execution.trace == execution.trace
+                    and changed_execution.leaf == execution.leaf
+                ):
+                    return True
+        # An augmented replay must still reach the changed numeric operand.
+        if held_judgments:
+            continue
         changed_execution = _case_formula_execution(
             rule,
             candidate_case,
@@ -50832,6 +53520,140 @@ def _imported_evidence_mapping(loader, node, deep=False):
 _ImportedEvidenceLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _imported_evidence_mapping
 )
+
+
+def _resolved_imported_input_reads(
+    principal_rules: Mapping[str, dict[str, Any]],
+    bindings: Sequence[ResolvedImportedExport],
+) -> dict[tuple[str, str, str], frozenset[str]]:
+    """Bind replay provenance to the same export and bytes named by its proof."""
+
+    wanted = {
+        identity
+        for rule in principal_rules.values()
+        if rule.get("dtype") == "Judgment"
+        for imports in _rule_external_imports(rule).values()
+        for identity in imports
+    }
+    reads: dict[tuple[str, str, str], frozenset[str]] = {}
+    for binding in bindings:
+        name = binding.export_name
+        digest = f"sha256:{binding.content_sha256}"
+        identities = {
+            (target, name, digest)
+            for target in (binding.import_uri, binding.canonical_target)
+            if target
+        } & wanted
+        if (
+            not identities
+            or hashlib.sha256(binding.content.encode()).hexdigest()
+            != binding.content_sha256
+            or sum(
+                item.rpartition("#")[2].strip() == name
+                for item in binding.consumer_imports
+            )
+            != 1
+        ):
+            continue
+        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
+            provider = yaml.load(binding.content, Loader=_ImportedEvidenceLoader)
+            provider_reads = _closed_provider_input_reads(provider, name)
+            if provider_reads is not None:
+                reads.update(dict.fromkeys(identities, provider_reads))
+    return reads
+
+
+def _closed_provider_input_reads(
+    provider: Any, export_name: str
+) -> frozenset[str] | None:
+    """Collect explicit input reads through all versions of a scalar export.
+
+    Imported, relational and other opaque calculations have no proved read
+    set. Inspect every formula arm because the intervention can change which
+    arm the provider selects.
+    """
+
+    if (
+        not isinstance(provider, dict)
+        or provider.get("format") != "rulespec/v1"
+        or provider.get("imports", []) != []
+    ):
+        return None
+    module = provider.get("module", {})
+    if not isinstance(module, dict) or module.get("kind") == "composition":
+        return None
+    rules: dict[str, dict[str, Any]] = {}
+    inputs: set[str] = set()
+    for field in ("inputs", "rules"):
+        declarations = provider.get(field, [])
+        if not isinstance(declarations, list):
+            return None
+        for item in declarations:
+            name = item.get("name") if isinstance(item, dict) else None
+            if (
+                not isinstance(name, str)
+                or not _FORMULA_IDENTIFIER.fullmatch(name)
+                or name in rules
+                or name in inputs
+            ):
+                return None
+            if field == "inputs":
+                inputs.add(name)
+            else:
+                rules[name] = item
+
+    resolved: dict[str, frozenset[str]] = {}
+
+    def collect(name: str, visiting: set[str]) -> frozenset[str] | None:
+        if name in inputs:
+            return frozenset({name})
+        if name in resolved:
+            return resolved[name]
+        if name in visiting or len(visiting) >= _TEMPORAL_WITNESS_NAME_LIMIT:
+            return None
+        rule = rules.get(name)
+        if rule is None or rule.get("kind") not in {"derived", "parameter"}:
+            return None
+        versions = rule.get("versions")
+        if (
+            not isinstance(versions, list)
+            or not 0 < len(versions) <= _TEMPORAL_WITNESS_VERSION_LIMIT
+        ):
+            return None
+        names: set[str] = set()
+        for version in versions:
+            formula = version.get("formula") if isinstance(version, dict) else None
+            if not isinstance(formula, (str, bool, int, float)):
+                return None
+            formula = str(formula)
+            tokens = _rulespec_formula_tokens(formula)
+            if (
+                tokens is None
+                or any(token[0] in {"DOT", "LBRACKET", "PATH"} for token in tokens)
+                or any(
+                    token[0] in {"IDENT", "RPAREN"} and following[0] == "LPAREN"
+                    for token, following in zip(tokens, tokens[1:])
+                )
+                or not _formula_text_has_executable_branch_tree(formula)
+            ):
+                return None
+            names.update(token[1] for token in tokens if token[0] == "IDENT")
+        result: set[str] = set()
+        for dependency in names:
+            if (
+                dependency == "period_start"
+                and dependency not in inputs
+                and dependency not in rules
+            ):
+                continue
+            dependency_reads = collect(dependency, visiting | {name})
+            if dependency_reads is None:
+                return None
+            result.update(dependency_reads)
+        resolved[name] = frozenset(result)
+        return resolved[name]
+
+    return collect(export_name, set()) if export_name in rules else None
 
 
 def _closed_imported_table_export(provider, export):

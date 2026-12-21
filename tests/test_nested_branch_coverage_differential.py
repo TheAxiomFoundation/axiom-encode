@@ -33,7 +33,16 @@ from tests.process_limits import HANG_TIMEOUT_SECONDS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BASE_CITATION = "us/statute/26/21"
-BASELINE_COMMIT = "e6872987ba05ac5aebfacb3e193b36dc8570c515"
+# Main at the last rebaseline. Every commit up to it is an accepted reading, so
+# move the pin forward when main changes an obligation on purpose: a stale pin
+# fails (or, worse, passes only by the generated seed) on the intended change.
+# It moved past #1896, which stopped reading German sentence markers (`Satz`)
+# in U.S. text.
+BASELINE_COMMIT = "dd3ace7006dd5c296566b8a46e625ea0be53bdec"
+# The parent of #1847, the commit this file first pinned. It predates the
+# repeal-waiver tightening of #1847 and the U.S. sentence-marker change of
+# #1896, and serves only the tests that prove head differs from it.
+HISTORICAL_BASELINE_COMMIT = "e6872987ba05ac5aebfacb3e193b36dc8570c515"
 
 
 class _BaselineWorker:
@@ -258,10 +267,7 @@ def test_baseline_worker_response_timeout_rejects_inactivity(monkeypatch, tmp_pa
     assert "worker stalled" in str(error.value)
 
 
-@pytest.fixture(scope="module")
-def baseline_worker(tmp_path_factory):
-    """Pin the historical baseline; explicit commits can verify newer baselines."""
-    commit = os.environ.get("AXIOM_DIFFERENTIAL_BASELINE_COMMIT", BASELINE_COMMIT)
+def _exported_baseline_worker(tmp_path_factory, commit):
     assert re.fullmatch(r"[0-9a-f]{40}", commit), "Use an explicit baseline commit"
     # The CI test shards check out full history and always run this; the
     # draft quick-test job checks out two commits only. Skip there, and only
@@ -302,6 +308,21 @@ def baseline_worker(tmp_path_factory):
         yield worker
     finally:
         worker.close()
+
+
+@pytest.fixture(scope="module")
+def baseline_worker(tmp_path_factory):
+    """Pin main at the last rebaseline; explicit commits can verify newer ones."""
+    yield from _exported_baseline_worker(
+        tmp_path_factory,
+        os.environ.get("AXIOM_DIFFERENTIAL_BASELINE_COMMIT", BASELINE_COMMIT),
+    )
+
+
+@pytest.fixture(scope="module")
+def historical_baseline_worker(tmp_path_factory):
+    """The first pinned commit, for the recorded differences from it only."""
+    yield from _exported_baseline_worker(tmp_path_factory, HISTORICAL_BASELINE_COMMIT)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -971,8 +992,10 @@ def test_repeal_waiver_cannot_expand_baseline_acceptance(
 
 
 def test_repeal_waiver_additional_authoritative_condition_refuses_missing_tombstone(
-    baseline_worker,
+    historical_baseline_worker,
 ):
+    # #1847 added the condition, so only the commit before it still waives.
+    baseline_worker = historical_baseline_worker
     source = (
         '(a) "benefit" means the amount payable.\n'
         "(2) Administrative details.\n(i) Operative provision.\n"
@@ -1148,6 +1171,76 @@ def _complete_source_obligations(module, complete_source_module, outline):
     return payload
 
 
+def _us_sentence_marker_example():
+    # `3Definitions` reads as a glued German sentence marker (`Satz 3`). Before
+    # #1896 it made a sentence branch in U.S. text; the generator reaches this
+    # outline under some derandomized seeds only, so it is an explicit example.
+    return Outline(
+        "(2) Prior numbered material.\n(a) Details. Section 3Definitions:\n"
+        "(c) ... 11 percent.\n",
+        BASE_CITATION + "/3",
+        (),
+        (),
+        (),
+    )
+
+
+def test_noncoverage_comparison_detects_the_us_sentence_branch(
+    baseline_worker, historical_baseline_worker
+):
+    """The comparison fails on a real obligation change, and names it exactly.
+
+    Against the first pinned commit the outline differs from head by one
+    sentence branch and its structure finding (#1896 removed both on purpose).
+    Against the current pin it is identical, which is why the pin had to move.
+    """
+
+    outline = _us_sentence_marker_example()
+    head = {
+        "segments": vp._top_level_source_subparagraph_segments(outline.source),
+        "cross_references": _cross_references(vp, outline.source),
+        "complete_source": _complete_source_obligations(vp, sc, outline),
+    }
+    # Head-only audit data, as in the generated test; nothing is discharged here.
+    assert not head["complete_source"].pop("numeric_recall_discharges")
+    head = json.loads(json.dumps(head))
+    assert head == baseline_worker.request("noncoverage", outline)
+    historical = historical_baseline_worker.request("noncoverage", outline)
+    assert head != historical
+    assert head["segments"] == historical["segments"]
+    assert head["cross_references"] == historical["cross_references"]
+    head_source = head["complete_source"]
+    historical_source = historical["complete_source"]
+    sentence_branch = {
+        "path": ["a", "satz-3"],
+        "kind": "sentence",
+        "label": "Satz 3",
+        "text": "3Definitions:",
+        "start": 50,
+        "end": 64,
+        "structural_numeric_spans": [],
+        "computation_chapeaux": [],
+        "required_principal_output": None,
+    }
+    sentence_finding = (
+        "[complete-source-unit:structure] Source branch Satz 3 at "
+        "us/statute/26/21/3<a/satz-3> is neither encoded nor precisely deferred."
+    )
+    assert sentence_branch in historical_source["branches"]
+    assert sentence_finding in historical_source["issues"]
+    assert head_source == {
+        **historical_source,
+        "branches": [
+            branch
+            for branch in historical_source["branches"]
+            if branch != sentence_branch
+        ],
+        "issues": [
+            issue for issue in historical_source["issues"] if issue != sentence_finding
+        ],
+    }
+
+
 @given(outline=constructed_outlines())
 @example(outline=_inline_heading_examples()[0])
 @example(outline=_inline_heading_examples()[1])
@@ -1162,6 +1255,7 @@ def _complete_source_obligations(module, complete_source_module, outline):
         (),
     )
 )
+@example(outline=_us_sentence_marker_example())
 @settings(max_examples=500, deadline=None, derandomize=True)
 def test_generated_noncoverage_obligations_are_identical_to_main(
     baseline_worker, outline
