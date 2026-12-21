@@ -606,13 +606,12 @@ def bare_outline(
         )
         stack = stack[:depth] + [token]
         numbered_letters = numbered_letters[:depth] + [numbering]
-        lead_ws = len(lines[index]) - len(lines[index].lstrip())
         labels.append(
             BareLabel(
                 token,
                 tuple(stack),
-                starts[index] + lead_ws,
-                starts[index] + lead_ws + len(token),
+                starts[index],
+                starts[index] + len(lines[index].rstrip(_LINE_ENDINGS)),
                 len(text),
             )
         )
@@ -795,9 +794,34 @@ _NZ_DEMONSTRATIVE_TEMPORAL = re.compile(
 _NZ_HEADING_FORBIDDEN_CHARS = re.compile(r"[$%×÷=+|\"\t“”‘’«»§¶]")
 _NZ_HEADING_BAD_END = re.compile(r"[.;:!?—–,-]\Z")
 _NZ_HEADING_VALUE_TAIL = re.compile(
-    r"\b(?:is|are|equals?|totals?|follows|following|below|shown|listed)\Z",
+    r"\b(?:is|are|equals?|totals?|follows|following|below|shown|listed|"
+    r"than|exceed|least|most|more|less|fewer|of|to|for|by|with|and|or)\Z",
     re.IGNORECASE,
 )
+_NZ_HEADING_CLAUSE_VERB = re.compile(
+    r"\b(?:must|shall|may|can|cannot|will|should|would|is|are|was|were|has|have|had)\b",
+    re.IGNORECASE,
+)
+_NZ_HEADING_COUNT_CAPTION = re.compile(
+    r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|tiers?|bands?|brackets?|"
+    r"rows?|columns?|household|family\s+size)\b",
+    re.IGNORECASE,
+)
+_NZ_VALUE_REFERENTIAL_WORDS = re.compile(
+    r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|above|indicated|"
+    r"tiers?|bands?|brackets?|rows?|columns?)\b",
+    re.IGNORECASE,
+)
+_NZ_QUANTITY_ASSIGNMENT = re.compile(
+    _QUANTITY_NOUN
+    + r"(?:[ \t]++of[ \t]++(?:[A-Za-z’'-]++[ \t]++){1,24}|[ \t]++)"
+    + r"(?:is|are|equals?|totals?)[ \t]++\$?[0-9]++(?:\.[0-9]++)?(?:%|\b)",
+    re.IGNORECASE,
+)
+_NZ_UNICODE_PARENTHETICAL = re.compile(
+    r"^\s*(?:[（(](?:[1-9]\d*[A-Z]?|[a-z]+)[）)](?:\ufeff?[（(][a-z]+[）)])*)(?:\s|\Z)"
+)
+_NZ_CHILD_REF_SUFFIX = re.compile(r"(?:\ufeff?\([a-z]{1,3}\))*", re.IGNORECASE)
 _NZ_HEADING_ALLOWED_CITATIONS = re.compile(
     r"\bsection\s+(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*\s+of\s+the\s+"
     r"(?:[A-Z][A-Za-z'-]*\s+){1,6}Act\s+(?:19|20)[0-9]{2}\b"
@@ -806,10 +830,11 @@ _NZ_HEADING_ALLOWED_CITATIONS = re.compile(
 _NZ_GLUED_FORMULA_HEADING = re.compile(
     r"\.\s+Definition of items in formula (?P<token>[1-9][0-9]*)\Z"
 )
+_NZ_SECTION_EXACT_CHAPEAU = frozenset({"The formula is—", "In the formula,—"})
 _NZ_SECTION_SUBSECTION_OPENER = re.compile(
-    r"^(?:For the purposes of\s+|In the formula,—\Z|In subsection\s+\(|"
+    r"^(?:For the purposes of\s+|In subsection\s+\(|"
     r"In this (?:section|subpart|Part|Act),\s+|Subject to\s+|Despite\s+|"
-    r"Under\s+|On\s+|The formula is—\Z|Sections?\s+|Subsections?\s+)"
+    r"Under\s+|Sections?\s+|Subsections?\s+)"
 )
 _NZ_SECTION_RELATIVE_SUBJECT_OPENER = re.compile(
     r"^(?:A|An|The)\s+(?:person|taxpayer|company|trustee|partner|applicant|"
@@ -964,7 +989,11 @@ def nz_example_prefix_label_spans(
 def _nz_has_bare_structure_blocker(lines: list[str]) -> bool:
     """Common fail-closed table, mixed-layout, and malformed-token blockers."""
     if any(
-        "\t" in line or "|" in line or _TABLE.search(line) or _PARENTHETICAL.match(line)
+        "\t" in line
+        or "|" in line
+        or _TABLE.search(line)
+        or _PARENTHETICAL.match(line)
+        or _NZ_UNICODE_PARENTHETICAL.match(line)
         for line in lines
     ):
         return True
@@ -1027,24 +1056,21 @@ def _nz_flat_regulation_spans(
             or not _PREDICATE.search(body)
             or _ROW_CAPTION.match(body)
             or _NUMERIC_CONTINUATION.match(body)
+            or _VALUE_INTRO.search(body)
+            or _VALUE_CONTEXT.search(body)
+            or _NZ_VALUE_REFERENTIAL_WORDS.search(body)
+            or any(
+                not _NZ_QUANTITY_ASSIGNMENT.match(body, quantity.start())
+                for quantity in _UNRESOLVED_QUANTITY.finditer(body)
+            )
+            or any(ch in _FOREIGN_REFERENCE_SYMBOLS for ch in body)
         ):
             return ()
         if pair_index == 0:
             if not body.startswith("This regulation "):
                 return ()
         else:
-            prev_body = lines[body_index - 2].strip()
-            if (
-                not prev_body.endswith(".")
-                or _VALUE_INTRO.search(prev_body)
-                or _VALUE_CONTEXT.search(prev_body)
-                or any(
-                    not _QUANTITY_ASSIGNMENT.match(prev_body, quantity.start())
-                    for quantity in _UNRESOLVED_QUANTITY.finditer(prev_body)
-                )
-                or _ROW_CAPTION.match(prev_body)
-                or not _numeric_follower_is_independent_prose(body)
-            ):
+            if not _numeric_follower_is_independent_prose(body):
                 return ()
         lead_ws = len(lines[label_index]) - len(lines[label_index].lstrip())
         spans.append(
@@ -1057,22 +1083,42 @@ def _nz_flat_regulation_spans(
 
 
 def _nz_regulation_self_cited_roots(
-    text: str, lines: list[str], starts: list[int], root_tokens: set[str]
+    text: str,
+    lines: list[str],
+    starts: list[int],
+    root_tokens: set[str],
+    root_line_indices: list[int],
+    root_starts: list[int],
 ) -> set[str] | None:
-    """Return subclause labels cleanly cited as this regulation's own subclauses."""
+    """Return subclause labels cleanly cited as this regulation's own subclauses.
+
+    Both the citing line and the enclosing root's chapeau line must be free of
+    foreign-reference context, cached per line so repeated citations scale in O(n).
+    """
     cited: set[str] = set()
-    cited_markers: set[int] = set()
+    line_clean_cache: dict[int, bool] = {}
+
+    def _line_is_clean(idx: int) -> bool:
+        clean = line_clean_cache.get(idx)
+        if clean is None:
+            clean = _NZ_REGULATION_FOREIGN_REFERENCE_CONTEXT.search(lines[idx]) is None
+            line_clean_cache[idx] = clean
+        return clean
+
     for reference in _NZ_SUBCLAUSE_REFERENCE.finditer(text):
-        if _QUALIFIED_REFERENCE_SUFFIX.match(text, reference.end()):
+        after_child = _NZ_CHILD_REF_SUFFIX.match(text, reference.end())
+        suffix_pos = after_child.end() if after_child else reference.end()
+        if _QUALIFIED_REFERENCE_SUFFIX.match(text, suffix_pos):
             continue
         line_index = bisect_right(starts, reference.start()) - 1
-        if line_index < 0:
+        root_pos = bisect_right(root_starts, reference.start()) - 1
+        if line_index < 0 or root_pos < 0:
             return None
-        if _NZ_REGULATION_FOREIGN_REFERENCE_CONTEXT.search(lines[line_index]):
+        chapeau_line = root_line_indices[root_pos] + 1
+        if not _line_is_clean(line_index) or not _line_is_clean(chapeau_line):
             continue
         for label in _REFERENCE_LABEL.finditer(reference.group("labels")):
             cited.add(label["label"])
-            cited_markers.add(reference.start("labels") + label.start())
     if not cited or not cited <= root_tokens:
         return None
     # Every parenthesized spelling of a root token in the regulation must belong
@@ -1105,6 +1151,7 @@ def _nz_nested_regulation_spans(
     stack: list[str] = []
     numbered_letters: list[bool] = []
     labels: list[BareLabel] = []
+    root_line_indices: list[int] = []
     quantity_relaxed_roots: set[str] = set()
     for candidate_number, index in enumerate(candidates):
         token = lines[index].strip()
@@ -1149,6 +1196,7 @@ def _nz_nested_regulation_spans(
                 or not independent
                 or _ROW_CAPTION.match(following)
                 or _NUMERIC_CONTINUATION.match(following)
+                or _NZ_VALUE_REFERENTIAL_WORDS.search(following)
                 or (index and not _SENTENCE_END.search(before))
                 or (index and _LIST_INTRO.search(before))
                 or (
@@ -1166,12 +1214,13 @@ def _nz_nested_regulation_spans(
             ):
                 return ()
             if index and any(
-                not _QUANTITY_ASSIGNMENT.match(before, quantity.start())
+                not _NZ_QUANTITY_ASSIGNMENT.match(before, quantity.start())
                 for quantity in _UNRESOLVED_QUANTITY.finditer(before)
             ):
                 # Alphanumeric insertions (e.g. `2A`) and directly self-cited
                 # subclauses can follow a sentence mentioning "amount"/"rate".
                 quantity_relaxed_roots.add(token)
+            root_line_indices.append(index)
         elif not stack and index and not _LIST_INTRO.search(before):
             return ()
         numbering = depth < len(stack) and (
@@ -1193,7 +1242,10 @@ def _nz_nested_regulation_spans(
         return ()
     roots = [label for label in labels if len(label.path) == 1]
     root_tokens = {root.token for root in roots}
-    cited = _nz_regulation_self_cited_roots(text, lines, starts, root_tokens)
+    root_starts = [root.start for root in roots]
+    cited = _nz_regulation_self_cited_roots(
+        text, lines, starts, root_tokens, root_line_indices, root_starts
+    )
     if cited is None:
         return ()
     for token in quantity_relaxed_roots:
@@ -1217,7 +1269,12 @@ def _is_nz_subsection_heading(line: str) -> bool:
         return False
     if _NZ_HEADING_FORBIDDEN_CHARS.search(line) or _NZ_HEADING_BAD_END.search(line):
         return False
-    if _NZ_HEADING_VALUE_TAIL.search(line) or _ROW_CAPTION.match(line):
+    if (
+        _NZ_HEADING_VALUE_TAIL.search(line)
+        or _NZ_HEADING_CLAUSE_VERB.search(line)
+        or _NZ_HEADING_COUNT_CAPTION.search(line)
+        or _ROW_CAPTION.match(line)
+    ):
         return False
     words = line.split()
     if not (1 <= len(words) <= 18):
@@ -1236,15 +1293,19 @@ def _is_nz_subsection_opener(following: str) -> bool:
         or _NUMERIC_CONTINUATION.match(following)
     ):
         return False
+    if following in _NZ_SECTION_EXACT_CHAPEAU:
+        return True
+    if (
+        not _SENTENCE_END.search(following)
+        or len(re.findall(r"[A-Za-z]+", following)) < 3
+        or not _PREDICATE.search(following)
+    ):
+        return False
     if _numeric_follower_is_independent_prose(following):
         return True
     if _NZ_SECTION_SUBSECTION_OPENER.match(following) is not None:
         return True
-    return bool(
-        _NZ_SECTION_RELATIVE_SUBJECT_OPENER.match(following)
-        and _PREDICATE.search(following)
-        and _SENTENCE_END.search(following)
-    )
+    return _NZ_SECTION_RELATIVE_SUBJECT_OPENER.match(following) is not None
 
 
 def _nz_headed_section_bare_label_spans(
@@ -1266,12 +1327,15 @@ def _nz_headed_section_bare_label_spans(
     for line in lines:
         starts.append(offset)
         offset += len(line)
-    if not _is_nz_subsection_heading(lines[0].strip()) or lines[1].strip() != "1":
+    first_heading = lines[0].strip()
+    if not _is_nz_subsection_heading(first_heading) or lines[1].strip() != "1":
         return ()
     if not _is_nz_subsection_opener(lines[2].strip()):
         return ()
 
     # Locate all headed root markers (standalone and glued formula headings).
+    # Require distinct subsection headings across roots (excluding repeated captions).
+    seen_headings: set[str] = {first_heading.casefold()}
     lead_ws_1 = len(lines[1]) - len(lines[1].lstrip())
     root_entries: list[tuple[int, str, int, int]] = [
         (1, "1", starts[1] + lead_ws_1, starts[1] + lead_ws_1 + 1)
@@ -1283,18 +1347,22 @@ def _nz_headed_section_bare_label_spans(
         glued = _NZ_GLUED_FORMULA_HEADING.search(stripped)
         if glued is not None:
             token = glued.group("token")
-            if (
+            glued_key = "definition of items in formula"
+            if not (
                 _successor(prev_root, token, "number")
+                and glued_key not in seen_headings
                 and index + 2 < len(lines)
                 and lines[index + 1].strip() == "In the formula,—"
                 and lines[index + 2].strip() == "a"
             ):
-                raw_line = lines[index]
-                lead_ws = len(raw_line) - len(raw_line.lstrip())
-                token_start = starts[index] + lead_ws + glued.start("token")
-                token_end = starts[index] + lead_ws + glued.end("token")
-                root_entries.append((index, token, token_start, token_end))
-                prev_root = token
+                return ()
+            raw_line = lines[index]
+            lead_ws = len(raw_line) - len(raw_line.lstrip())
+            token_start = starts[index] + lead_ws + glued.start("token")
+            token_end = starts[index] + lead_ws + glued.end("token")
+            root_entries.append((index, token, token_start, token_end))
+            seen_headings.add(glued_key)
+            prev_root = token
             continue
         if _NUMERIC_TOKEN.fullmatch(stripped):
             # Every standalone numeric token line must be the next headed root.
@@ -1307,6 +1375,10 @@ def _nz_headed_section_bare_label_spans(
                 or not _is_nz_subsection_opener(lines[index + 1].strip())
             ):
                 return ()
+            heading_key = lines[index - 1].strip().casefold()
+            if heading_key in seen_headings:
+                return ()
+            seen_headings.add(heading_key)
             lead_ws = len(lines[index]) - len(lines[index].lstrip())
             root_entries.append(
                 (
@@ -1323,7 +1395,7 @@ def _nz_headed_section_bare_label_spans(
         return ()
 
     # Validate that any alphabetic/roman bare markers between roots walk cleanly.
-    has_nested_children = False
+    nested_child_count = 0
     for entry_pos, (root_line, _tok, _s, _e) in enumerate(root_entries):
         section_end = (
             root_entries[entry_pos + 1][0]
@@ -1374,18 +1446,50 @@ def _nz_headed_section_bare_label_spans(
             )
             child_stack = child_stack[:depth] + [token]
             child_numbered = child_numbered[:depth] + [numbering]
-            has_nested_children = True
+            nested_child_count += 1
 
     root_tokens = {token for _idx, token, _s, _e in root_entries}
-    has_own_subsection_ref = any(
-        _QUALIFIED_REFERENCE_SUFFIX.match(text, ref.end()) is None
-        and any(
+    has_own_subsection_ref = False
+    sec_line_clean: dict[int, bool] = {}
+    for ref in _SUBSECTION_REFERENCE.finditer(text):
+        after_child = _NZ_CHILD_REF_SUFFIX.match(text, ref.end())
+        suffix_pos = after_child.end() if after_child else ref.end()
+        if _QUALIFIED_REFERENCE_SUFFIX.match(text, suffix_pos):
+            continue
+        line_idx = bisect_right(starts, ref.start()) - 1
+        if line_idx < 0:
+            continue
+        clean = sec_line_clean.get(line_idx)
+        if clean is None:
+            clean = _FOREIGN_REFERENCE_CONTEXT.search(lines[line_idx]) is None
+            sec_line_clean[line_idx] = clean
+        if not clean:
+            continue
+        if any(
             lbl["label"] in root_tokens
             for lbl in _REFERENCE_LABEL.finditer(ref.group("labels"))
-        )
+        ):
+            has_own_subsection_ref = True
+            break
+    if not (nested_child_count >= 2 or has_own_subsection_ref):
+        return ()
+
+    # Ensure no stray parenthesized root markers outside subsection references.
+    all_subsection_markers = {
+        ref.start("labels") + lbl.start()
         for ref in _SUBSECTION_REFERENCE.finditer(text)
+        for lbl in _REFERENCE_LABEL.finditer(ref.group("labels"))
+    }
+    root_marker = re.compile(
+        _ROOT_MARKER.format(
+            "|".join(map(re.escape, sorted(root_tokens, key=len)[::-1]))
+        )
     )
-    if not (has_nested_children or has_own_subsection_ref):
+    if not all(
+        marker.start() in all_subsection_markers
+        or (marker.start() > 0 and text[marker.start() - 1].isalnum())
+        for marker in root_marker.finditer(text)
+    ):
         return ()
 
     return tuple(
