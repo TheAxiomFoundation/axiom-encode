@@ -953,35 +953,88 @@ def test_a_sliced_unit_takes_no_date_from_a_sibling_paragraph(tmp_path):
     )
 
 
-def test_a_parent_atom_counts_for_a_text_inside_the_slice():
-    rule = module("2008-10-01", excerpt="  pays the\n expense. ", cite=PARENT)["rules"][
-        0
-    ]
+def test_only_own_atom_evidence_from_outside_the_unit_body_counts():
     paths = (SLICE, PARENT)
     slice_text = "(a) The household receives the allowance when it pays the expense."
-    assert sde.start_date_proof_texts(
-        rule, citation_paths=paths, unit_text=slice_text
-    ) == ("pays the\n expense.",)
-    assert sde.start_date_proof_texts(rule, citation_paths=paths, unit_text=None) == ()
-    blank = module("2008-10-01", excerpt="   ", cite=PARENT)["rules"][0]
-    assert (
-        sde.start_date_proof_texts(blank, citation_paths=paths, unit_text=slice_text)
-        == ()
-    )
-    # An atom that cites a third unit is no support, even when its text is
-    # also inside the slice.
-    other = module(
-        "2008-10-01", excerpt="pays the expense.", cite="us/statute/7/2012/a"
-    )["rules"][0]
+    history = "Amended effective October 1, 2008."
+    # An atom of the stored parent is no support, inside the slice or not.
+    for excerpt in ("pays the expense.", history):
+        parent = module("2008-10-01", excerpt=excerpt, cite=PARENT)["rules"][0]
+        assert (
+            sde.start_date_proof_texts(
+                parent, citation_paths=paths, unit_text=slice_text
+            )
+            == ()
+        )
+    # An atom that cites a third unit is no support either.
+    other = module("2008-10-01", excerpt=history, cite="us/statute/7/2012/a")["rules"][
+        0
+    ]
     assert (
         sde.start_date_proof_texts(other, citation_paths=paths, unit_text=slice_text)
         == ()
     )
-    # The requested unit's own atom is not limited to the unit text.
-    own = module("2008-10-01", excerpt="October 1, 2008", cite=SLICE)["rules"][0]
+    # The unit's own atom: a text inside the unit body adds nothing (the unit
+    # text is read already); a text from outside it (source history) counts.
+    inside = module("2008-10-01", excerpt="  pays the\n expense. ", cite=SLICE)[
+        "rules"
+    ][0]
+    assert (
+        sde.start_date_proof_texts(inside, citation_paths=paths, unit_text=slice_text)
+        == ()
+    )
+    own = module("2008-10-01", excerpt=history, cite=SLICE)["rules"][0]
     assert sde.start_date_proof_texts(
         own, citation_paths=paths, unit_text=slice_text
-    ) == ("October 1, 2008",)
+    ) == (history,)
+    blank = module("2008-10-01", excerpt="   ", cite=SLICE)["rules"][0]
+    assert (
+        sde.start_date_proof_texts(blank, citation_paths=paths, unit_text=slice_text)
+        == ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "excerpt", "start"),
+    [
+        # A month-level fragment cut from a day-level date.
+        ("The rate applies from 15 March 2026 on.", "March 2026", "2026-03-01"),
+        ("The rate applies from 15/03/2026 on.", "03/2026", "2026-03-01"),
+        # A fragment cut before a range: the text prints no single date.
+        (
+            "The rate holds for the 3/1/2026-27 season.",
+            "for the 3/1/2026",
+            "2026-03-01",
+        ),
+    ],
+    ids=["month-name", "month-number", "range"],
+)
+def test_a_fragment_of_the_unit_text_prints_no_date(body, excerpt, start):
+    ev = evidence(unit_citation_paths=(MANUAL,))
+    assert excerpt in body
+    assert found(module(start, excerpt=excerpt), ev, text=body) == [(WITHOUT, start)]
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "printed"),
+    [
+        ("Amended effective March 2026.", True),
+        ("Effective March 1, 2026.", True),
+        ("2026-03-01 amendment.", True),
+        # A month with a year, or a day-first date, at the very start of an
+        # excerpt may have lost its day number.
+        ("March 2026 amendment.", False),
+        ("03/2026 amendment.", False),
+        ("1 March 2026 amendment.", False),
+        ("May 2026 amendment.", False),
+    ],
+)
+def test_source_history_evidence_reads_the_excerpt_alone(excerpt, printed):
+    start = "2026-05-01" if excerpt.startswith("May") else "2026-03-01"
+    ev = evidence(unit_citation_paths=(MANUAL,))
+    result = found(module(start, excerpt=excerpt), ev)
+    assert (result == []) is printed
+    assert sde.excerpt_prints_date(excerpt, date.fromisoformat(start)) is printed
 
 
 @pytest.mark.parametrize(

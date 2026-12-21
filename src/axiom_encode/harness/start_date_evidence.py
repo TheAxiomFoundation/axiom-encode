@@ -1468,12 +1468,15 @@ def start_date_proof_texts(
     effective_period``. Atoms of another kind and atoms of another rule are
     not start-date evidence. The ``path`` is not examined (module docstring).
     With ``citation_paths`` (the start-basis rule of a new candidate), an
-    atom counts only when its ``source.corpus_citation_path`` is one of them:
-    a date quoted from another unit, or from no named unit, does not date
-    this unit's text. The first of ``citation_paths`` is the requested unit;
-    an atom that cites another of them (the stored parent of a sliced unit)
-    counts only for an evidence text inside ``unit_text``, the slice body: a
-    date from a sibling paragraph does not date this slice.
+    atom counts only when its ``source.corpus_citation_path`` is the first of
+    them, the requested unit: a date quoted from another unit (also the
+    stored parent of a sliced unit, whose other paragraphs do not date the
+    slice), or from no named unit, does not date this unit's text. An
+    evidence text inside ``unit_text`` adds nothing either: the unit text
+    itself is read for a printed date, and a fragment cut from it can print a
+    date the text does not (``March 2026`` cut from ``15 March 2026``). What
+    is left is evidence outside the unit body (such as its source history),
+    read by :func:`excerpt_prints_date`.
 
     The atoms and their texts come from the proof validator's reader. It reads
     ``rules[].metadata.proof.atoms``, or ``rules[].proof.atoms`` when the rule
@@ -1488,14 +1491,40 @@ def start_date_proof_texts(
         if str(atom.get("kind") or "").strip() != START_DATE_PROOF_KIND:
             continue
         cited = _atom_citation_path(atom)
-        if paths is not None and cited not in paths:
+        if paths is not None and (not paths or cited != paths[0]):
             continue
-        of_parent = paths is not None and cited != paths[0]
         for _field, text in proof_source_evidence_texts(atom.get("source")):
-            if of_parent and not _inside(text, unit_text):
+            if paths is not None and _inside(text, unit_text):
                 continue
             texts.append(text)
     return tuple(texts)
+
+
+# A date form at the very start of an excerpt that may be the tail of a longer
+# date whose day number the cut removed: a month with a year (``March 2026``,
+# ``03/2026``, cut from ``15 March 2026``, ``15/03/2026``) or a day-first date
+# (``1 March 2026`` cut from ``21 March 2026``).
+_EXCERPT_LEADING_TAIL = re.compile(
+    r"\s*(?:"
+    rf"(?:{_MONTH_WORD}|may\.?),?\s+\d{{4}}(?!\d)"
+    r"|\d{1,2}[/-]\d{4}(?![\d/-])"
+    rf"|\d{{1,2}}{_ORDINAL}\s+(?:{_MONTH_WORD}|may\.?),?\s+\d{{2,4}}(?!\d)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def excerpt_prints_date(text: str, value: date) -> bool:
+    """Whether an excerpt from outside the unit body prints ``value``.
+
+    As :func:`text_prints_date`, except that a date form at the very start
+    of the excerpt that may have lost a day number in front of it (a month
+    with a year, or a day-first date) does not count: the excerpt is read
+    without it.
+    """
+
+    match = _EXCERPT_LEADING_TAIL.match(text)
+    return text_prints_date(text[match.end() :] if match else text, value)
 
 
 def _inside(text: str, unit_text: str | None) -> bool:
@@ -2181,8 +2210,10 @@ def start_basis(
 ) -> str | None:
     """The code-computed basis of one start date, or ``None`` when it has none.
 
-    In order: ``printed`` (the unit text, or a start-date proof text of the
-    same rule whose atom cites this unit's corpus path, prints the date),
+    In order: ``printed`` (the unit text prints the date, or a start-date
+    proof text of the same rule from outside the unit body, whose atom cites
+    this unit's requested path, prints it: :func:`start_date_proof_texts`,
+    :func:`excerpt_prints_date`),
     ``heading`` (the witnessed heading states it
     in the effective-label shape), ``metadata`` (a date the corpus row
     metadata states, or the ``expression_date`` when it differs from
@@ -2194,7 +2225,7 @@ def start_basis(
     if start == SCAFFOLD_START:
         return None
     if text_prints_date(source_text, start) or any(
-        text_prints_date(text, start) for text in proof_texts
+        excerpt_prints_date(text, start) for text in proof_texts
     ):
         return START_BASIS_PRINTED
     if (
