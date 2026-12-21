@@ -1127,6 +1127,20 @@ admits and is never the central validator. The parser checks only the form
 of `review_binding` (an object with the binding schema). The writer verifies
 it (see "Writer" below and `docs/reviewed-replacement-review-record.md`).
 
+**Generator evidence.** `generator.identity` and `generator.evidence_sha256`
+are a dispatcher claim. No step of the lane can check them against an encoder
+run: a replacement candidate is a pull request, and nothing on the hosted
+runner names the run, trace or prompt that made its bytes. The new-module lane
+has no such field to bind either (its manifest names the fixed reviewed
+candidate runner, not a generator). The lane checks the form, binds the claim
+into the review binding (`generator_sha256`) and signs it into the receipt, so
+a later change of the claim is visible; it does not make the claim true. The
+parser (`reviewed_replacement_run.generator_problems`), the local review step
+and the receipt refuse a digest that stands for no evidence: 64 zeros and the
+SHA-256 of empty input. Binding the digest to verifiable evidence (for example
+the digest of a published encoder trace, read back by the preflight) is an open
+owner decision.
+
 **Preflight.** `prepare_reviewed_pr_promotion.py prepare` binds the candidate
 to the live signing run (`reviewed_replacement_run.verify_replacement_run`):
 the run, its enrolled dispatcher (or an exact-head owner approval, as the

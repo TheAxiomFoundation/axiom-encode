@@ -16234,6 +16234,13 @@ def _review_record_replacement_inputs(
     behavior_record = admission["behavior_change_record"]
     if not isinstance(generator, dict) or not generator:
         raise ValueError("the replacement admission has no generator")
+    from .reviewed_replacement_run import generator_problems
+
+    # The dispatch parser refuses the same generator later; refusing it here
+    # keeps a placeholder out of the review binding the record publishes.
+    generator_issues = generator_problems(generator)
+    if generator_issues:
+        raise ValueError("; ".join(generator_issues))
     if behavior_record is not None and not isinstance(behavior_record, dict):
         raise ValueError("the behaviour-change record must be an object or null")
 

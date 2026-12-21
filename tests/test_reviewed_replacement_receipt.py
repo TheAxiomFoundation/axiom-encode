@@ -684,6 +684,28 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
 
 
 @pytest.mark.parametrize(
+    "digest",
+    [
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    ],
+)
+def test_a_placeholder_generator_evidence_is_never_signed_or_read(
+    tmp_path, switch_on, digest
+):
+    case = Replacement(tmp_path, "v1-manual")
+    with pytest.raises(receipt.ReceiptError, match="placeholder digest"):
+        case.binding(generator={"identity": "codex:gpt-5", "evidence_sha256": digest})
+    # A signed manifest that carries one is refused by the reader too.
+    binding = case.binding()
+    binding["generator"]["evidence_sha256"] = digest
+    assert any(
+        "generator evidence is a placeholder digest" in str(issue)
+        for issue in receipt._shape_issues(binding)
+    )
+
+
+@pytest.mark.parametrize(
     "mutate",
     [
         lambda b: b.update(schema="other"),

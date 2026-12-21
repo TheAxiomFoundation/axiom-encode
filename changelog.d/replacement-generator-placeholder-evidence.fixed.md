@@ -1,0 +1,1 @@
+Reviewed replacement lane (switched off): the dispatch parser, the local review step and the receipt now refuse a generator evidence digest that stands for no evidence (all zeros, or the digest of empty input), and the docs state that the generator identity and evidence are a dispatcher claim the lane does not verify.

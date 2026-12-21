@@ -231,6 +231,14 @@ def test_the_parser_names_the_review_binding_schema_of_the_review_module():
         {**REQUEST, "generator": None},
         {**REQUEST, "generator": {"identity": "codex"}},
         {**REQUEST, "generator": {**GENERATOR, "evidence_sha256": "3" * 63}},
+        {**REQUEST, "generator": {**GENERATOR, "evidence_sha256": "0" * 64}},
+        {
+            **REQUEST,
+            "generator": {
+                **GENERATOR,
+                "evidence_sha256": hashlib.sha256(b"").hexdigest(),
+            },
+        },
         {**REQUEST, "generator": {**GENERATOR, "identity": "bad\nname"}},
         {**REQUEST, "generator": {**GENERATOR, "identity": "axiom-encode"}},
         {
@@ -251,6 +259,26 @@ def test_the_parser_names_the_review_binding_schema_of_the_review_module():
 )
 def test_a_malformed_request_is_refused(request_value):
     assert run_binding.replacement_request_problems(request_value)
+
+
+@pytest.mark.parametrize("digest", ["0" * 64, hashlib.sha256(b"").hexdigest()])
+def test_a_placeholder_evidence_digest_is_refused_by_name(digest):
+    # The generator evidence is a dispatcher claim no step can verify; a
+    # digest that stands for no evidence is never accepted as one.
+    generator = {**GENERATOR, "evidence_sha256": digest}
+    assert run_binding.generator_problems(generator) == [
+        "replacement generator evidence_sha256 is a placeholder digest"
+    ]
+    assert run_binding.replacement_request_problems(
+        {**REQUEST, "generator": generator}
+    ) == ["replacement generator evidence_sha256 is a placeholder digest"]
+    assert run_binding.generator_problems(GENERATOR) == []
+
+
+def test_the_receipt_refuses_the_placeholder_digests_of_the_parser():
+    assert (
+        receipt._PLACEHOLDER_EVIDENCE_SHA256 == run_binding.PLACEHOLDER_EVIDENCE_SHA256
+    )
 
 
 # --- The dispatch wrapper key -------------------------------------------------
