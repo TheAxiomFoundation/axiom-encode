@@ -1729,34 +1729,21 @@ def carried_start_sites(
 ) -> frozenset[tuple[str, str]]:
     """The ``(rule label, field)`` sites whose start a reviewed repair carries.
 
-    A site is carried only when the candidate and the signed ``predecessor``
-    state a start there, the engine reads the same start at the same rule
-    and version, and the start scalar is written byte for byte the same. No
-    predecessor, or one that cannot be read, carries nothing.
+    A site is carried only when the signed ``predecessor`` writes a start at
+    the same rule and the same version, under the same start key, as the same
+    YAML scalar: the same text, style and tag (so the engine reads the same
+    date). A start that changes, moves to another rule or version, or is new
+    is not carried. No predecessor, or one that cannot be read, carries
+    nothing.
     """
 
     if predecessor is None:
         return frozenset()
-    try:
-        before = {
-            (stated.rule_label, stated.field): stated.start
-            for stated in _stated_starts(_engine_start_payload(predecessor))
-        }
-        after = {
-            (stated.rule_label, stated.field): stated.start
-            for stated in _stated_starts(_engine_start_payload(content))
-        }
-    except (ValueError, yaml.YAMLError):
-        return frozenset()
-    before_texts = _start_scalar_texts(predecessor)
-    after_texts = _start_scalar_texts(content)
+    before = _start_scalar_texts(predecessor)
     return frozenset(
         site
-        for site, start in after.items()
-        if site in before
-        and before[site] == start
-        and site in after_texts
-        and before_texts.get(site) == after_texts[site]
+        for site, scalars in _start_scalar_texts(content).items()
+        if before.get(site) == scalars
     )
 
 
