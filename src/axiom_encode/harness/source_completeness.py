@@ -463,6 +463,9 @@ class _ExceptionWitness:
     case_pair_identity: tuple[int, ...] = ()
     calendar_attainment_age: int | None = None
     maximum_transitions: tuple[tuple[str, str, str], ...] = ()
+    # A pair proven only by `_structural_case_pair_toggle_key`. It binds a
+    # source condition through `_clause_comparison_witness` alone.
+    relaxed_pair: bool = False
 
 
 @dataclass(frozen=True)
@@ -31783,13 +31786,17 @@ def _companion_test_issues(
                 else ""
             )
             recognized_pair_feedback = ""
-            if toggled_exception_selectors:
+            shape_pair_witnesses = {
+                witness
+                for witness in toggled_exception_selectors
+                if not witness.relaxed_pair
+            }
+            if shape_pair_witnesses:
                 recognized_pairs = {
-                    witness.case_pair_identity
-                    for witness in toggled_exception_selectors
+                    witness.case_pair_identity for witness in shape_pair_witnesses
                 }
                 recognized_pair_feedback = (
-                    f" The evaluator recognized {len(toggled_exception_selectors)} "
+                    f" The evaluator recognized {len(shape_pair_witnesses)} "
                     "directional formula-toggle witnesses from "
                     f"{len(recognized_pairs)} distinct case pairs, but these do not "
                     "cover every listed source condition. Check affected rule/path, "
@@ -45751,7 +45758,11 @@ def _unwitnessed_exception_branches(
             | existing_witnesses(
                 certified_replacement,
                 branch,
-                toggled_exception_selectors,
+                {
+                    witness
+                    for witness in toggled_exception_selectors
+                    if not witness.relaxed_pair
+                },
                 principal_rules=principal_rules,
                 asserted_by_rule=asserted_by_rule,
             )
@@ -47769,6 +47780,12 @@ def _exception_witnesses_for_branch(
         _source_has_greater_alternative_condition(branch.text)
     ):
         return set()
+    # Pairs proven only by the module's reads bind through the clause-owned
+    # comparison route below, never through the name or cue routes.
+    candidate_selectors = toggled_exception_selectors
+    toggled_exception_selectors = {
+        witness for witness in toggled_exception_selectors if not witness.relaxed_pair
+    }
     affecting_rules = {
         rule_name
         for rule_name, paths in principal_rule_paths.items()
@@ -47859,11 +47876,53 @@ def _exception_witnesses_for_branch(
             )
         ):
             residence_witnesses.add(witness)
+    clause_relevant_witnesses = [
+        witness
+        for witness in candidate_selectors
+        if witness.rule_name in affecting_rules
+    ]
+    clause_lead_in = (
+        _clause_lead_in_text(source_text, branch) if clause_relevant_witnesses else ""
+    )
+    clause_list_lead_in = (
+        _clause_list_lead_in_text(source_text, branch)
+        if clause_relevant_witnesses
+        else ""
+    )
+    clause_comparison_witnesses = (
+        set()
+        if _source_has_greater_alternative_condition(branch.text)
+        or (
+            corpus_citation_path.startswith("ca/")
+            and _is_residence_applicability_candidate(branch.text)
+        )
+        else {
+            witness
+            for witness in clause_relevant_witnesses
+            if _clause_comparison_witness(
+                branch,
+                witness,
+                requirement=requirement,
+                condition_text=condition_text,
+                numeric_interval=numeric_interval,
+                rule=principal_rules[witness.rule_name],
+                principal_rules=principal_rules,
+                input_declarations=input_declarations or {},
+                asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
+                formula_environment=formula_environment or {},
+                corpus_citation_path=corpus_citation_path,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                lead_in_text=clause_lead_in,
+                list_lead_in_text=clause_list_lead_in,
+            )
+        }
+    )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
     return (
         equality_witnesses
         | residence_witnesses
+        | clause_comparison_witnesses
         | {
             witness
             for witness in toggled_exception_selectors
@@ -47952,6 +48011,1209 @@ def _exception_witnesses_for_branch(
                 rule=principal_rules[witness.rule_name],
             )
         }
+    )
+
+
+_CLAUSE_COMPARISON_OPERATORS: dict[type[ast.cmpop], Callable[[Any, Any], bool]] = {
+    ast.Gt: lambda left, right: left > right,
+    ast.GtE: lambda left, right: left >= right,
+    ast.Lt: lambda left, right: left < right,
+    ast.LtE: lambda left, right: left <= right,
+}
+
+
+def _selector_constant_comparisons(
+    expression: ast.AST,
+    selector_name: str,
+    *,
+    formula_environment: Mapping[str, Any],
+) -> tuple[tuple[ast.Compare, Callable[[float], bool], Decimal], ...]:
+    """Find ``selector <op> constant`` comparisons in one formula expression.
+
+    The constant side is a literal or a module parameter with one value. Each
+    result carries a predicate over the selector value. Chained, equality and
+    selector-to-selector comparisons are not returned.
+    """
+
+    found: list[tuple[ast.Compare, Callable[[float], bool], Decimal]] = []
+    for node in ast.walk(expression):
+        if (
+            not isinstance(node, ast.Compare)
+            or len(node.ops) != 1
+            or len(node.comparators) != 1
+            or type(node.ops[0]) not in _CLAUSE_COMPARISON_OPERATORS
+        ):
+            continue
+        operator = _CLAUSE_COMPARISON_OPERATORS[type(node.ops[0])]
+        left, right = node.left, node.comparators[0]
+        for selector_node, constant_node, selector_left in (
+            (left, right, True),
+            (right, left, False),
+        ):
+            if not (
+                isinstance(selector_node, ast.Name)
+                and selector_node.id == selector_name
+            ):
+                continue
+            values = _constant_node_values(
+                constant_node, formula_environment=formula_environment
+            )
+            if len(values) != 1:
+                continue
+            constant = next(iter(values))
+
+            def predicate(
+                value: float,
+                *,
+                operator: Callable[[Any, Any], bool] = operator,
+                constant: Decimal = constant,
+                selector_left: bool = selector_left,
+            ) -> bool:
+                number = Decimal(str(value))
+                return (
+                    operator(number, constant)
+                    if selector_left
+                    else operator(constant, number)
+                )
+
+            found.append((node, predicate, constant))
+    return tuple(found)
+
+
+# English comparison phrases that state which side of a number a bound
+# keeps. This closed grammar only narrows the clause-comparison route: a
+# number with no such phrase next to it cannot bind there.
+_STATED_BOUND_BEFORE = (
+    (
+        ">",
+        r"(?:more|greater)\s+than|in\s+excess\s+of|exceeds?|exceeding|over|above",
+    ),
+    (">=", r"at\s+least|(?:a\s+)?minimum\s+of"),
+    ("<", r"(?:less|fewer)\s+than|under|below"),
+    ("<=", r"at\s+most|up\s+to|only|(?:a\s+)?maximum\s+of"),
+)
+_STATED_BOUND_AFTER = (
+    (">=", r"or\s+more(?!\s+(?:often|frequent(?:ly)?|times?)\b)"),
+    ("<=", r"or\s+(?:less|fewer)(?!\s+(?:often|frequent(?:ly)?|times?)\b)"),
+)
+# A negation near a bounded number may reverse it ("does not exceed $145",
+# "not over $145"); such a number states no bound here.
+_STATED_BOUND_NEGATION = re.compile(
+    r"\b(?:not|no|never|nor|without|neither)\b|n['\u2019]t\b", flags=re.IGNORECASE
+)
+# A joined phrase may make a strict phrase inclusive ("equals or exceeds
+# $145", "at or below $145"); such a number states no bound here.
+_STATED_BOUND_ALTERNATIVE = re.compile(
+    r"\b(?:or|equals?|equal(?:ed|ing)|equivalent)\b", flags=re.IGNORECASE
+)
+_StatedBound = tuple[float, str, bool]
+# Narrowing only (the bare noun "disregard", as in "the $35 disregard", is
+# not a negative effect): a clause with a negative effect ("are disregarded", "no
+# deduction is allowed") turns the stated side into the blocked side, which
+# neither path of the clause-comparison route models. A negative verb this
+# list does not name is a known limit of the route.
+_NEGATIVE_EFFECT_CUE = re.compile(
+    r"\b(?:not|no|never|nor|neither|cannot|without|unless|except(?:ing)?|"
+    r"disregard(?:s|ed|ing)|"
+    r"ignor(?:e|es|ed|ing)|den(?:y|ies|ied|ying)|"
+    r"exclu(?:de|des|ded|ding)|disallow(?:s|ed|ing)?|ineligible|unavailable|"
+    r"withh(?:old|olds|olding|eld)|prohibit(?:s|ed|ing)?|forfeit(?:s|ed|ing)?|"
+    r"bar(?:s|red|ring)|refus(?:e|es|ed|ing)|los(?:e|es|t|ing)|"
+    r"terminat(?:e|es|ed|ing)|suspend(?:s|ed|ing)?|revok(?:e|es|ed|ing))\b"
+    r"|n['\u2019]t\b",
+    flags=re.IGNORECASE,
+)
+
+# The bare word "disregard" is a verb ("shall also disregard") unless it sits
+# in noun position right after an article or a determiner, with an optional
+# amount between ("the $35 disregard"); anything else resolves strict.
+_DISREGARD_WORD = re.compile(r"\bdisregard\b", flags=re.IGNORECASE)
+_DISREGARD_NOUN_POSITION = re.compile(
+    r"\b(?:the|a|an|this|that|each|any|such)\s+"
+    r"(?:(?:\$\d(?:[\d,.]*\d)?|\d(?:[\d,.]*\d)?%?)\s+)?$",
+    flags=re.IGNORECASE,
+)
+
+
+def _states_negative_effect(text: str) -> bool:
+    if _NEGATIVE_EFFECT_CUE.search(text):
+        return True
+    return any(
+        not _DISREGARD_NOUN_POSITION.search(
+            text[max(0, match.start() - 24) : match.start()]
+        )
+        for match in _DISREGARD_WORD.finditer(text)
+    )
+
+
+def _stated_bounds(
+    text: str,
+    *,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> tuple[_StatedBound, ...]:
+    """Return ``(value, relation, is_dollar_amount)`` for numbers that a
+    comparison phrase bounds. A number with a negation or a joined phrase
+    ("or", "equal") in the words before it, or with more than one phrase,
+    states no bound."""
+
+    bounds: list[_StatedBound] = []
+    for occurrence in extract_numeric_occurrences(text):
+        values = (float(occurrence.value), *map(float, occurrence.alternative_values))
+        before = text[max(0, occurrence.start - 48) : occurrence.start]
+        after = text[occurrence.end : occurrence.end + 48]
+        if _STATED_BOUND_NEGATION.search(before[-32:]) or (
+            _STATED_BOUND_ALTERNATIVE.search(before[-32:])
+        ):
+            continue
+        is_dollar_amount = bool(re.search(r"\$\s*$", before)) or bool(
+            re.match(r"\s*dollars?\b", after, flags=re.IGNORECASE)
+        )
+        relations = {
+            relation
+            for relation, pattern in _STATED_BOUND_BEFORE
+            if re.search(
+                rf"\b(?:{pattern})\s+(?:the\s+)?\$?\s*$", before, flags=re.IGNORECASE
+            )
+        } | {
+            relation
+            for relation, pattern in _STATED_BOUND_AFTER
+            if re.match(
+                rf"\s*(?:[A-Za-z]+\s+){{0,2}}?(?:{pattern})\b", after, flags=re.I
+            )
+        }
+        if len(relations) != 1:
+            continue
+        relation = next(iter(relations))
+        bounds.extend((value, relation, is_dollar_amount) for value in values)
+    return tuple(bounds)
+
+
+_NON_MONEY_NUMERIC_DTYPES = frozenset(
+    {"integer", "int", "count", "decimal", "number", "float", "quantity"}
+)
+
+
+_INTEGER_NUMERIC_DTYPES = frozenset({"integer", "int", "count"})
+
+
+def _numeric_name_step(
+    name: str,
+    *,
+    input_declarations: Mapping[str, dict[str, Any]],
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> float | None:
+    """The smallest step of a name's values: a cent or one; None otherwise."""
+
+    declaration = input_declarations.get(name) or principal_rules.get(name) or {}
+    dtype = str(declaration.get("dtype") or "").strip().lower()
+    if dtype == "money":
+        return 0.01
+    if dtype in _INTEGER_NUMERIC_DTYPES:
+        return 1.0
+    return None
+
+
+def _numeric_name_is_money(
+    name: str,
+    *,
+    input_declarations: Mapping[str, dict[str, Any]],
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> bool | None:
+    """True for a Money name, False for a plain number, None when unknown."""
+
+    declaration = input_declarations.get(name) or principal_rules.get(name) or {}
+    dtype = str(declaration.get("dtype") or "").strip().lower()
+    if dtype == "money":
+        return True
+    if dtype in _NON_MONEY_NUMERIC_DTYPES:
+        return False
+    return None
+
+
+_BOUND_PROBE = Decimal("0.0001")
+_STATED_RELATION_HOLDS: dict[str, Callable[[float, float], bool]] = {
+    ">": lambda number, bound: number > bound,
+    ">=": lambda number, bound: number >= bound,
+    "<": lambda number, bound: number < bound,
+    "<=": lambda number, bound: number <= bound,
+}
+
+
+def _predicate_keeps_bound(
+    predicate: Callable[[float], bool], value: float, relation: str
+) -> bool:
+    """True when ``predicate`` is the stated bound around ``value``."""
+
+    number = Decimal(str(value))
+    below, at, above = (
+        predicate(float(number - _BOUND_PROBE)),
+        predicate(float(number)),
+        predicate(float(number + _BOUND_PROBE)),
+    )
+    expected = {
+        ">": (False, False, True),
+        ">=": (False, True, True),
+        "<": (True, False, False),
+        "<=": (True, True, False),
+    }.get(relation)
+    return expected == (below, at, above)
+
+
+def _comparison_keeps_a_stated_bound(
+    predicate: Callable[[float], bool],
+    constant: Decimal,
+    bounds: Sequence[_StatedBound],
+    *,
+    is_money: bool | None,
+    negated: bool = False,
+) -> bool:
+    """The comparison is a stated bound: same number, same kind of number (a
+    dollar amount only for a Money name), and the same side kept."""
+
+    if is_money is None:
+        return False
+    return any(
+        is_dollar_amount == is_money
+        and math.isclose(float(constant), value, rel_tol=0.0, abs_tol=1e-9)
+        and _predicate_keeps_bound(
+            (lambda number: not predicate(number)) if negated else predicate,
+            value,
+            relation,
+        )
+        for value, relation, is_dollar_amount in bounds
+    )
+
+
+_LIST_ITEM_PARAGRAPH = re.compile(
+    r"^\s*(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[0-9A-Za-z]{1,3}[.)]|[\u25cf\u2022\u25aa\u25e6\-\*])\s"
+)
+
+
+_RUN_IN_LEAD_IN_END = re.compile(
+    r"((?:[:\uff1a\u2010\u2014\u2013\u2212]|(?<!\w)-{1,2}(?!\w)|--)"
+    r"[\"'\u201d\u2019)\]*_]*)\s*"
+    r"(?:(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[0-9]{1,2}[.)]|[A-Za-z][.)]"
+    r"|[\u25cf\u2022\u25aa\u25e6\-\*])\s|$)"
+)
+# Markup, footnote marks and zero-width characters that may trail a lead-in.
+_LEAD_IN_LINE_NOISE = re.compile(
+    r"<[^<>\n]{0,40}>|\[\^?\w{1,4}\]|[\u00b9\u00b2\u00b3\u2070-\u2079\u200b-\u200d\u2060\ufeff]"
+)
+_LEAD_IN_LINE_END = re.compile(
+    r"(?:[:\uff1a\u2010\u2014\u2013\u2212]|-{1,2})"
+    r"[\s\"'\u201d\u2019)\]*_0-9]*+(?:<br\s*/?>)?\s*$"
+)
+_RUN_IN_LIST_MARKER = re.compile(
+    r"(?:^|\s)(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[\u25cf\u2022\u25aa\u25e6])\s"
+)
+
+
+def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
+    """Every lead-in that may introduce the list holding ``branch``.
+
+    Read the raw text, the text with hard-wrapped lines joined, and the text
+    with hyphenated line breaks joined. In each, collect every earlier line
+    that ends with a colon or a dash (closing punctuation, markup or a
+    footnote number may follow), and the branch's own line before the branch
+    when it holds a list marker or any colon or dash. Collecting more
+    than the one lead-in that owns the branch is the strict side: the text is
+    only searched for a negative effect.
+    """
+
+    if not source_text or branch.start <= 0:
+        return ""
+    raw = source_text[: branch.start]
+    joined = re.sub(r"(?<!\n)\n(?![ \t]*\n)", " ", raw)
+    dehyphenated = re.sub(r"(?<=\w)-\n(?=\w)", "", raw)
+    dehyphenated = re.sub(r"(?<!\n)\n(?![ \t]*\n)", " ", dehyphenated)
+    collected: list[str] = []
+    for text in (raw, joined, dehyphenated):
+        lines = text.split("\n")
+        collected.extend(
+            line
+            for line in lines[:-1]
+            if _LEAD_IN_LINE_END.search(_LEAD_IN_LINE_NOISE.sub("", line))
+        )
+        # The branch's own line: read all of it when it holds a bracket or
+        # bullet marker; otherwise read it up to the last colon or dash that a
+        # list marker or the branch itself follows (a run-in lead-in). The
+        # longest prefix holds every shorter one, so one copy keeps the text
+        # linear in the size of the unit.
+        own_line = lines[-1]
+        if _RUN_IN_LIST_MARKER.search(own_line):
+            collected.append(own_line)
+            continue
+        run_in_ends = [match.end(1) for match in _RUN_IN_LEAD_IN_END.finditer(own_line)]
+        if run_in_ends:
+            collected.append(own_line[: max(run_in_ends)])
+    return " ".join(collected)
+
+
+def _condition_without_effect(condition: str) -> str:
+    """Drop a trailing effect ("..., the flat deduction is allowed.")."""
+
+    effect = _described_output_clause(condition)
+    if not effect or effect == condition or not condition.endswith(effect):
+        return condition
+    # Drop only the last segment: an earlier comma may separate a further
+    # condition ("If outlays exceed $40, and are paid within 30 days, ...").
+    separators = [
+        match.end()
+        for match in re.finditer(r"[,;]", condition)
+        if not (
+            match.group(0) == ","
+            and condition[match.start() - 1 : match.start()].isdigit()
+            and condition[match.end() : match.end() + 1].isdigit()
+        )
+    ]
+    return condition[: max(separators, default=len(condition))]
+
+
+def _effect_numbers_are_owned(
+    effect: str,
+    *,
+    edges: set[float],
+    names: set[str],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> bool:
+    """Whether each number in ``effect`` is an edge or spelled by a name.
+
+    A number is spelled by a name when the number's text and the next word,
+    joined by an underscore ("one_person"), occur in one of ``names``.
+    """
+
+    lowered_names = [name.lower() for name in names]
+    for occurrence in extract_numeric_occurrences(effect):
+        if any(
+            math.isclose(float(value), edge, rel_tol=0.0, abs_tol=1e-9)
+            for value in (occurrence.value, *occurrence.alternative_values)
+            for edge in edges
+        ):
+            continue
+        following = re.match(r"[\s-]*([a-z]+)", effect[occurrence.end :].lower())
+        spelled = re.sub(r"[^a-z0-9]+", "_", occurrence.raw.lower()).strip("_")
+        if (
+            following
+            and spelled
+            and any(f"{spelled}_{following.group(1)}" in name for name in lowered_names)
+        ):
+            continue
+        return False
+    return True
+
+
+def _numbers_are_edges(
+    text: str,
+    edges: set[float],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> bool:
+    """Whether every number in ``text`` is one of ``edges``."""
+
+    return all(
+        any(
+            math.isclose(float(value), edge, rel_tol=0.0, abs_tol=1e-9)
+            for value in (occurrence.value, *occurrence.alternative_values)
+            for edge in edges
+        )
+        for occurrence in extract_numeric_occurrences(text)
+    )
+
+
+def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
+    """The lead-in sentences of the list chain that holds ``branch``.
+
+    Walk back line by line from the branch: list items are skipped, a line
+    that ends with a colon or a dash is collected together with the wrapped
+    lines before it (up to a blank line, the line that opens a list item, or an
+    earlier lead-in), and
+    the first other line ends the walk. Earlier, unrelated lists stay out.
+    """
+
+    if not source_text or branch.start <= 0:
+        return ""
+    prefix = re.sub(r"(?<=\w)-\n(?=\w)", "", source_text[: branch.start])
+    lines = prefix.split("\n")
+    collected = [lines[-1]]
+    index = len(lines) - 2
+    while index >= 0:
+        text = _LEAD_IN_LINE_NOISE.sub("", lines[index]).strip()
+        index -= 1
+        if not text:
+            continue
+        if _LEAD_IN_LINE_END.search(text):
+            sentence = [text]
+            while index >= 0:
+                earlier = _LEAD_IN_LINE_NOISE.sub("", lines[index]).strip()
+                if not earlier or _LEAD_IN_LINE_END.search(earlier):
+                    break
+                sentence.insert(0, earlier)
+                index -= 1
+                # A list marker starts the wrapped item, so its line is the
+                # sentence's first, unless the line above runs on into it
+                # ("described in paragraph" / "(c) of this section").
+                if _LIST_ITEM_PARAGRAPH.match(earlier):
+                    above = (
+                        _LEAD_IN_LINE_NOISE.sub("", lines[index]).strip()
+                        if index >= 0
+                        else ""
+                    )
+                    if (
+                        not above
+                        or re.search(r"[.;:!?]\s*$", above)
+                        or (_LEAD_IN_LINE_END.search(above))
+                    ):
+                        break
+            # The lead-in proper is the sentence that ends with the colon. Only
+            # an all-lowercase word of three or more letters ends a sentence
+            # here, so "U.S.C.", "Sec." and "Admin. Code" do not cut it.
+            joined = " ".join(sentence)
+            ends = [
+                match.end()
+                for match in re.finditer(r"\b([A-Za-z]+)[.!?]\s+(?=[A-Z(])", joined)
+                if match.group(1).islower() and len(match.group(1)) >= 3
+            ]
+            collected.append(joined[max(ends, default=0) :])
+            continue
+        if _LIST_ITEM_PARAGRAPH.match(text):
+            continue
+        break
+    return " ".join(collected)
+
+
+def _rule_owned_clause_excerpts(
+    rule: dict[str, Any],
+    formula: str,
+    *,
+    corpus_citation_path: str,
+) -> tuple[str, ...]:
+    """Formula proof excerpts from this source for the formula version in use."""
+
+    versions = rule.get("versions")
+    if not isinstance(versions, list):
+        return ()
+    indices = {
+        index
+        for index, version in enumerate(versions)
+        if isinstance(version, dict) and str(version.get("formula")) == formula
+    }
+    citation = corpus_citation_path.strip("/").lower()
+    return tuple(
+        excerpt
+        for path, excerpt_citation, excerpt in _rule_source_excerpt_atoms(rule)
+        if _formula_proof_version_index(path) in indices
+        and excerpt_citation.strip("/").lower() == citation
+    )
+
+
+def _clause_comparison_witness(
+    branch: SourceStructureBranch,
+    witness: _ExceptionWitness,
+    *,
+    requirement: str,
+    condition_text: str,
+    numeric_interval: _NumericInterval | None,
+    rule: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+    input_declarations: Mapping[str, dict[str, Any]],
+    asserted_cases: Sequence[dict[str, Any]],
+    formula_environment: Mapping[str, Any],
+    corpus_citation_path: str,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    lead_in_text: str = "",
+    list_lead_in_text: str = "",
+) -> bool:
+    """Bind a numeric pair to a source condition through the module's structure.
+
+    All of the following must hold:
+
+    - the pair has the shape `_structural_case_pair_toggle_key` proves (this
+      also holds every same-key pair to equal side outputs);
+    - the pair's rule owns the clause: a formula proof excerpt of the formula
+      version the cases use, from this source unit, lies inside the clause and
+      contains the whole condition region;
+    - an interval: the one the condition region states, else the one bound
+      the condition region states with a comparison phrase; the ordinary value
+      lies outside it and the exception value inside it;
+    - every comparison that reads the selector is ``selector <op> constant``,
+      and exactly one of them changes between the two cases;
+    - the formula compares the toggled selector with a literal or parameter
+      whose value is that interval's bound, which the excerpt states with a
+      comparison phrase ("more than $145", "at least $35.01");
+    - the bound and the selector are the same kind of number: a dollar amount
+      for a Money selector, a plain number for a count or other number;
+    - the selector is a declared input, every comparison on it
+      keeps a stated bound in one direction or the other, and either the pair
+      is a near pair (both values within one cent for Money or one for a
+      count of the constant of the comparison that changes) or the output
+      reads the selector only through those comparisons;
+    - polarity: that comparison keeps the stated bound in the source's
+      direction, holds at the exception value and fails at the ordinary one,
+      the exception side neither blocks nor zeroes the output, and the
+      clause's requirement is ``change`` or ``enable`` and is met; or, for
+      ``enable``, the
+      rule is the implication form (`_clause_implication_enables`), whose
+      guard is the negated comparison.
+
+    The selector's name plays no part. A pair of any shape is bound only here
+    (`_ExceptionWitness.relaxed_pair`).
+    """
+
+    transition = witness.numeric_transition
+    if (
+        transition is None
+        or witness.calendar_attainment_age is not None
+        or any(relation == "==" for _, relation, _ in witness.relational_transitions)
+        or len(set(witness.case_pair_identity)) != 2
+    ):
+        return False
+    ordinary_value, exception_value = transition
+    clause = _collapse_text(_strip_source_clause_marker(branch.text))
+    condition = _collapse_text(condition_text)
+    if (
+        not clause
+        or not condition
+        or _states_negative_effect(clause)
+        or _states_negative_effect(lead_in_text)
+    ):
+        return False
+    pair_cases = tuple(
+        case for case in asserted_cases if id(case) in witness.case_pair_identity
+    )
+    if len(pair_cases) != 2 or (
+        _structural_case_pair_toggle_key(
+            pair_cases[0],
+            pair_cases[1],
+            rule_name=witness.rule_name,
+            principal_rules=principal_rules,
+        )
+        is None
+    ):
+        return False
+    formulas = {
+        _source_exception_formula_text_for_case(rule, case) for case in pair_cases
+    }
+    if len(formulas) != 1:
+        return False
+    formula = next(iter(formulas))
+    if formula is None:
+        return False
+    owned_excerpts = tuple(
+        collapsed
+        for excerpt in _rule_owned_clause_excerpts(
+            rule, formula, corpus_citation_path=corpus_citation_path
+        )
+        if (collapsed := _collapse_text(excerpt))
+        and collapsed in clause
+        and condition in collapsed
+    )
+    if not owned_excerpts:
+        return False
+    # Every other value (non-Boolean) rule that cites the clause, or a part of
+    # it, must be joined to the pair's rule through the module's reads; otherwise the
+    # clause's computed effect may sit in a rule the condition never gates.
+    # Sibling flags (for example a duty to verify) may stand apart.
+    witness_reads = _rule_transitive_read_names(witness.rule_name, principal_rules)
+    citation = corpus_citation_path.strip("/").lower()
+    for other_name, other_rule in principal_rules.items():
+        if (
+            other_name == witness.rule_name
+            or other_name in witness_reads
+            or other_rule.get("kind") == "parameter"
+            or str(other_rule.get("dtype", "")).strip().lower()
+            in {"boolean", "judgment"}
+        ):
+            continue
+        if not any(
+            (collapsed := _collapse_text(excerpt))
+            and (collapsed in clause or clause in collapsed)
+            for excerpt_citation, excerpt in _rule_formula_source_excerpts(other_rule)
+            if excerpt_citation.strip("/").lower() == citation
+        ):
+            continue
+        if witness.rule_name not in _rule_transitive_read_names(
+            other_name, principal_rules
+        ):
+            return False
+    witness_reads = _rule_transitive_read_names(witness.rule_name, principal_rules)
+    condition_read_names = {
+        name for name in witness_reads if name in input_declarations
+    } | {witness.selector_name}
+    condition_own_names = {witness.rule_name, *witness_reads}
+    # Narrowing only: a status the clause or its own list's lead-ins name ("if the
+    # household is elderly") is a further predicate a pair on the amount does
+    # not isolate, unless the rule reads a declared input for it.
+    if any(
+        not _word_names_a_token(match.group(0).lower(), condition_read_names)
+        for text in (clause, list_lead_in_text)
+        for match in _STATUS_PREDICATE_CUE.finditer(text)
+    ):
+        return False
+    if numeric_interval is not None:
+        if _interval_contains(numeric_interval, ordinary_value) or not (
+            _interval_contains(numeric_interval, exception_value)
+        ):
+            return False
+        interval_bounds = {
+            float(occurrence.value)
+            for occurrence in (numeric_interval.lower, numeric_interval.upper)
+            if occurrence is not None
+        }
+        # The parsed interval may merge separate conditions ("exceed $40 and
+        # income is less than $1,000"): a bound the region states outside the
+        # interval, or a two-sided interval the rule does not keep at both
+        # edges, leaves a condition no comparison here isolates.
+        direct_path_open = _numbers_are_edges(
+            _condition_without_effect(condition),
+            interval_bounds,
+            extract_numeric_occurrences,
+        )
+        required_edges = interval_bounds if len(interval_bounds) == 2 else set()
+    else:
+        direct_path_open = True
+        required_edges = set()
+        # No parsed interval: the condition region must bound exactly one
+        # number with a comparison phrase ("more than the $145 SMD amount").
+        # Failing that, the owned excerpt may ("at least $35.01 when using the
+        # SMD"), but such a number may be the effect's own cap, so the selector
+        # must also pass the source-selector relevance check on the clause.
+        # That word check only narrows.
+        found = set(
+            _stated_bounds(
+                condition, extract_numeric_occurrences=extract_numeric_occurrences
+            )
+        )
+        if (
+            not found
+            and _source_exception_selector_is_relevant(clause, witness.selector_name)
+            # The condition region must then only restate the pair's own
+            # output ("when using the flat deduction"), not add a predicate
+            # the pair does not isolate ("when the household is elderly").
+            and _condition_restates_rule_names(
+                condition,
+                read_names=condition_read_names - {witness.selector_name},
+                own_names=condition_own_names - {witness.selector_name},
+                allow_empty=False,
+            )
+        ):
+            found = {
+                bound
+                for excerpt in owned_excerpts
+                for bound in _stated_bounds(
+                    excerpt, extract_numeric_occurrences=extract_numeric_occurrences
+                )
+            }
+        if len(found) != 1:
+            return False
+        value, relation, _is_dollar_amount = next(iter(found))
+        # Every number in the condition region is the bound's: "within 30
+        # days" or "between $500 and $1,000" is a second condition.
+        if not _numbers_are_edges(
+            _condition_without_effect(condition), {value}, extract_numeric_occurrences
+        ):
+            return False
+        holds = _STATED_RELATION_HOLDS[relation]
+        if holds(ordinary_value, value) or not holds(exception_value, value):
+            return False
+        interval_bounds = {value}
+    # The trailing effect may also hold a number. It may be the rule's own
+    # amount or a number its names spell ("a one-person budgetary unit"); any
+    # other number there is a further condition ("... allowed when income is
+    # below $1,000"), checked once the returned amounts are known.
+    effect_segment = condition[len(_condition_without_effect(condition)) :]
+    # The clause sentence may also open with a further numeric condition
+    # before the condition region ("For the first 4 months, if ...").
+    region_start = clause.find(condition)
+    clause_prefix = clause[: max(region_start, 0)]
+    # Cut at a sentence end, or at a colon only where a list marker follows
+    # (the list's lead-in); a run-in heading inside the item stays.
+    clause_prefix = re.split(
+        r"(?<=[.!?])\s+(?=[A-Z(])|:\s*(?=[\u25cf\u2022\u25aa\u25e6*-]\s|\(\s*(?:\d{1,3}|[A-Za-z]|[ivxlcdm]{1,6}|[IVXLCDM]{1,6})\s*\)\s)",
+        clause_prefix,
+    )[-1]
+    case_environment = _formula_environment_for_case(
+        dict(formula_environment), pair_cases[0]
+    )
+    if case_environment != _formula_environment_for_case(
+        dict(formula_environment), pair_cases[1]
+    ):
+        return False
+    bounds = tuple(
+        bound
+        for excerpt in owned_excerpts
+        for bound in _stated_bounds(
+            excerpt, extract_numeric_occurrences=extract_numeric_occurrences
+        )
+    )
+    bounds = tuple(
+        (value, relation, is_dollar_amount)
+        for value, relation, is_dollar_amount in bounds
+        if any(
+            math.isclose(value, bound, rel_tol=0.0, abs_tol=1e-9)
+            for bound in interval_bounds
+        )
+    )
+    expressions = _parsed_formula_expressions(formula)
+    # A rule that returns the selector itself as the amount may read the
+    # stated bound as that amount's cap or floor ("outlays up to $145", "the
+    # part of outlays over $145"), not as a condition.
+    returned_nodes = [
+        node for expression in expressions for node in _returned_value_nodes(expression)
+    ]
+    # A local rule that reads the selector carries its amount just as well.
+    selector_carriers = {witness.selector_name} | {
+        name
+        for name in principal_rules
+        if name != witness.rule_name
+        and witness.selector_name in _rule_transitive_read_names(name, principal_rules)
+    }
+    if any(_is_wrapped_name(node, selector_carriers) for node in returned_nodes):
+        return False
+    # The same holds when the returned amount computes with the selector and
+    # the bound reads as a cap ("up to", "at most") or the clause speaks of a
+    # portion of the amount ("that portion of outlays in excess of $35").
+    if any(
+        isinstance(inner, ast.Name) and inner.id in selector_carriers
+        for node in returned_nodes
+        for inner in _nodes_outside_comparisons(node)
+    ) and (
+        any(relation in {"<", "<="} for _value, relation, _dollar in bounds)
+        or _AMOUNT_PORTION_CUE.search(clause)
+    ):
+        return False
+    # A stated bound that the rule also returns as an amount ("up to $150")
+    # is the effect's number, not the condition's.
+    returned_values = {
+        float(number)
+        for expression in expressions
+        for node in _nodes_outside_comparisons(expression)
+        for number in _constant_node_values(node, formula_environment=case_environment)
+    }
+    bounds = tuple(
+        bound
+        for bound in bounds
+        if not any(
+            math.isclose(bound[0], number, rel_tol=0.0, abs_tol=1e-9)
+            for number in returned_values
+        )
+    )
+    if not _effect_numbers_are_owned(
+        clause_prefix,
+        edges=interval_bounds | returned_values,
+        names=condition_own_names,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    ):
+        return False
+    effect_numbers_owned = _effect_numbers_are_owned(
+        effect_segment,
+        edges=interval_bounds | returned_values,
+        names=condition_own_names,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    )
+    resolved = tuple(
+        found
+        for expression in expressions
+        for found in _selector_constant_comparisons(
+            expression,
+            witness.selector_name,
+            formula_environment=case_environment,
+        )
+    )
+    selector_compares = [
+        node
+        for expression in expressions
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Compare)
+        and any(
+            isinstance(child, ast.Name) and child.id == witness.selector_name
+            for child in ast.walk(node)
+        )
+    ]
+    # Every comparison that reads the selector must be a plain
+    # ``selector <op> constant``, and only one of them may change between the
+    # two cases: a second comparison could be what decides the pair.
+    if len(selector_compares) != len(resolved) or (
+        sum(
+            predicate(ordinary_value) != predicate(exception_value)
+            for _node, predicate, _constant in resolved
+        )
+        != 1
+    ):
+        return False
+    comparisons = tuple(
+        (predicate, constant) for _node, predicate, constant in resolved
+    )
+    selector_is_money = _numeric_name_is_money(
+        witness.selector_name,
+        input_declarations=input_declarations,
+        principal_rules=principal_rules,
+    )
+    # The selector is a declared input (a derived selector can hold its own,
+    # unstated threshold), and every comparison on it keeps a stated bound in
+    # one direction or the other: an unstated cap may also decide the output.
+    # Either the pair is a near pair: the two values are one unit apart (a
+    # cent for Money, one for a count) and lie within that unit of the
+    # constant of the comparison that changes, so no other threshold can lie
+    # between them. (A near pair may still meet an unstated cap far from the
+    # bound; it does isolate the stated bound, which is what this check asks.) Or the output reads
+    # the selector only through its comparisons: no arithmetic on it and no
+    # other local rule on the target's path reads it.
+    selector_reads = sum(
+        isinstance(node, ast.Name) and node.id == witness.selector_name
+        for expression in expressions
+        for node in ast.walk(expression)
+    )
+    # The parsed expressions are capped in number and depth; every token of
+    # the selector in the whole formula text must be among the parsed reads.
+    if selector_reads != _FORMULA_IDENTIFIER.findall(formula).count(
+        witness.selector_name
+    ):
+        return False
+    read_only_in_comparisons = selector_reads == len(resolved) and not any(
+        witness.selector_name in _rule_transitive_read_names(name, principal_rules)
+        for name in witness_reads
+        if name in principal_rules and name != witness.rule_name
+    )
+    step = _numeric_name_step(
+        witness.selector_name,
+        input_declarations=input_declarations,
+        principal_rules=principal_rules,
+    )
+    changing_constants = {
+        constant
+        for _node, predicate, constant in resolved
+        if predicate(ordinary_value) != predicate(exception_value)
+    }
+    near_pair = (
+        step is not None
+        and len(changing_constants) == 1
+        and abs(ordinary_value - exception_value) <= step + 1e-9
+        and all(
+            abs(value - float(next(iter(changing_constants)))) <= step + 1e-9
+            for value in (ordinary_value, exception_value)
+        )
+    )
+    if not (near_pair or read_only_in_comparisons):
+        return False
+    if witness.selector_name not in input_declarations or not all(
+        _comparison_keeps_a_stated_bound(
+            predicate, constant, bounds, is_money=selector_is_money
+        )
+        or _comparison_keeps_a_stated_bound(
+            predicate, constant, bounds, is_money=selector_is_money, negated=True
+        )
+        for predicate, constant in comparisons
+    ):
+        return False
+    # Polarity from the rule body: the formula states the source's comparison
+    # in the source's direction, it holds at the exception value only, and the
+    # exception side carries the effect (it neither blocks nor zeroes).
+    if (
+        requirement in {"change", "enable"}
+        and direct_path_open
+        and effect_numbers_owned
+        and all(
+            any(
+                math.isclose(edge, float(constant), rel_tol=0.0, abs_tol=1e-9)
+                for _predicate, constant in comparisons
+            )
+            for edge in required_edges
+        )
+        and not witness.blocks
+        and not witness.zeroes
+        and any(
+            predicate(exception_value)
+            and not predicate(ordinary_value)
+            and _comparison_keeps_a_stated_bound(
+                predicate, constant, bounds, is_money=selector_is_money
+            )
+            for predicate, constant in comparisons
+        )
+        and _exception_witness_satisfies_requirement(witness, requirement, rule=rule)
+    ):
+        return True
+    return requirement == "enable" and _clause_implication_enables(
+        witness,
+        formula=formula,
+        clause=condition,
+        formula_environment=case_environment,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+        is_money=lambda name: _numeric_name_is_money(
+            name,
+            input_declarations=input_declarations,
+            principal_rules=principal_rules,
+        ),
+    )
+
+
+# Function words a condition region may hold besides the names it restates.
+_CONDITION_FUNCTION_WORDS = frozenset(
+    "when whenever if where while the a an this that using use uses used is are "
+    "be being has have of for with in on by to its their".split()
+)
+
+
+# Person and household statuses that a source states as a further predicate.
+_STATUS_PREDICATE_CUE = re.compile(
+    r"\b(?:elderly|aged|disabled|disability|disabilities|blind|blindness|"
+    r"student|students|veteran|veterans|pregnant|pregnancy|citizen|citizens|"
+    r"noncitizen|noncitizens|immigrant|immigrants|minor|minors|homeless|"
+    r"striker|strikers|institutionali[sz]ed)\b",
+    flags=re.IGNORECASE,
+)
+# Comparison words a condition region uses to state its bound.
+_CONDITION_BOUND_WORDS = frozenset(
+    "more than greater less fewer exceed exceeds exceeding excess over above "
+    "under below least most up only minimum maximum at".split()
+)
+# Words that open a further predicate after a "using" object.
+_CONDITION_CLAUSE_WORDS = frozenset(
+    "and or but unless except if when where while for with without who which "
+    "that whose".split()
+)
+
+
+def _condition_restates_rule_names(
+    condition: str,
+    *,
+    read_names: set[str],
+    own_names: set[str],
+    allow_empty: bool,
+) -> bool:
+    """Whether every content word of ``condition`` names what the rule reads.
+
+    A word matches a name token by its first five letters, or as the initials
+    of consecutive tokens of one name ("SMD" for standard_medical_deduction).
+    Comparison words and numbers are skipped. The noun run right after
+    "using" / "use of" (the method, "when using the flat deduction") or right
+    after a number (the bound's name, "the $145 SMD amount") may also match
+    the rule's own name and its parameters (``own_names``). Every other word
+    must match a declared input the rule reads (``read_names``), so a new
+    subject ("when the household is elderly") cannot hide in a name the
+    encoder chose. This only narrows the clause-comparison route.
+    """
+
+    tokens = re.findall(r"[a-z]+|\$?\d[\d,.]*|[^a-z\s\d]", condition.lower())
+    own_words: list[str] = []
+    read_words: list[str] = []
+    in_own_run = False
+    position = 0
+    while position < len(tokens):
+        token = tokens[position]
+        position += 1
+        if token == "using" or (
+            token == "use" and position < len(tokens) and tokens[position] == "of"
+        ):
+            position += token == "use"
+            in_own_run = True
+            continue
+        if token[:1].isdigit() or token[:1] == "$":
+            in_own_run = True
+            continue
+        if not token.isalpha():
+            in_own_run = False
+            continue
+        if token in {"the", "a", "an"}:
+            continue
+        if token in _CONDITION_FUNCTION_WORDS or token in _CONDITION_CLAUSE_WORDS:
+            in_own_run = False
+            continue
+        if token in _CONDITION_BOUND_WORDS:
+            continue
+        (own_words if in_own_run else read_words).append(token)
+    if not own_words and not read_words:
+        return allow_empty
+    return all(_word_names_a_token(word, read_names) for word in read_words) and all(
+        _word_names_a_token(word, own_names | read_names) for word in own_words
+    )
+
+
+def _condition_content_words(text: str) -> list[str]:
+    return [
+        word
+        for word in re.findall(r"[a-z]+", text)
+        if word not in _CONDITION_FUNCTION_WORDS
+    ]
+
+
+def _word_names_a_token(word: str, names: set[str]) -> bool:
+    token_lists = [name.lower().split("_") for name in names]
+    if any(
+        "".join(token[0] for token in tokens[start:end] if token) == word
+        for tokens in token_lists
+        for start in range(len(tokens))
+        for end in range(start + 2, len(tokens) + 1)
+    ):
+        return True
+    return any(
+        token[:5] == word[:5]
+        for tokens in token_lists
+        for token in tokens
+        if len(token) >= 3
+    )
+
+
+_AMOUNT_PORTION_CUE = re.compile(
+    r"\b(?:portion|part|share|remainder|balance|excess|amount)\s+of\b"
+    r"|\bin\s+excess\s+of\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_wrapped_name(node: ast.AST, names: set[str]) -> bool:
+    """Whether ``node`` is one of ``names``, or only wraps one in calls and signs."""
+
+    while True:
+        if isinstance(node, ast.Name):
+            return node.id in names
+        if isinstance(node, ast.UnaryOp):
+            node = node.operand
+            continue
+        if isinstance(node, ast.Call):
+            return any(_is_wrapped_name(argument, names) for argument in node.args)
+        return False
+
+
+def _returned_value_nodes(expression: ast.AST) -> Iterator[ast.AST]:
+    """Yield the nodes a conditional expression can return as its value."""
+
+    pending: list[ast.AST] = [expression]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.IfExp):
+            pending.extend((node.body, node.orelse))
+        else:
+            yield node
+
+
+def _nodes_outside_comparisons(expression: ast.AST) -> Iterator[ast.AST]:
+    """Yield literal and name nodes that no comparison contains."""
+
+    pending: list[ast.AST] = [expression]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Compare):
+            continue
+        if isinstance(node, (ast.Constant, ast.Name)):
+            yield node
+        pending.extend(ast.iter_child_nodes(node))
+
+
+def _clause_implication_enables(
+    witness: _ExceptionWitness,
+    *,
+    formula: str,
+    clause: str,
+    formula_environment: Mapping[str, Any],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    is_money: Callable[[str], bool | None],
+) -> bool:
+    """Read ``When C, E`` from a rule of the form ``not C or E``.
+
+    "When <condition>, only one allowance is allowed" enables a limit. A rule
+    that encodes it as ``count <= 1 or allowances <= 1`` is the implication
+    C -> E: activating C makes the output follow the limit E, so the output can
+    turn off. That is the enabled effect, not a blocking one. Required shape:
+
+    - the condition region (``clause``) is a preposed condition and its
+      effect (``When C, E``);
+    - the whole formula is one disjunction of exactly two comparisons, with
+      no control flow;
+    - the guard reads the selector: its negation keeps a bound C states on a
+      number ("more than one"), it holds at the ordinary value and fails at the
+      exception value;
+    - the limit compares another name with a number E bounds ("only one") and
+      keeps that bound;
+    - the selector also passes the source-selector relevance check on C. The
+      disjunction is symmetric, so structure alone cannot say which variable
+      is the condition's; this word check only narrows the route.
+    """
+
+    if _first_formula_branch_node(formula) is not None:
+        return False
+    effect = _described_output_clause(clause)
+    if not effect or effect == clause or not clause.endswith(effect):
+        return False
+    condition = clause[: len(clause) - len(effect)]
+    expressions = _parsed_formula_expressions(formula)
+    if len(expressions) != 1:
+        return False
+    expression = expressions[0]
+    if (
+        not isinstance(expression, ast.BoolOp)
+        or not isinstance(expression.op, ast.Or)
+        or len(expression.values) != 2
+    ):
+        return False
+    selector_name = witness.selector_name
+    if witness.numeric_transition is None:
+        return False
+    ordinary_value, exception_value = witness.numeric_transition
+
+    def reads_selector(node: ast.AST) -> bool:
+        return any(
+            isinstance(child, ast.Name) and child.id == selector_name
+            for child in ast.walk(node)
+        )
+
+    guards = [operand for operand in expression.values if reads_selector(operand)]
+    if len(guards) != 1:
+        return False
+    guard = guards[0]
+    limit = next(operand for operand in expression.values if operand is not guard)
+    guard_comparisons = _selector_constant_comparisons(
+        guard, selector_name, formula_environment=formula_environment
+    )
+    if not (
+        len(guard_comparisons) == 1
+        and guard_comparisons[0][0] is guard
+        and guard_comparisons[0][1](ordinary_value)
+        and not guard_comparisons[0][1](exception_value)
+        and _comparison_keeps_a_stated_bound(
+            guard_comparisons[0][1],
+            guard_comparisons[0][2],
+            _stated_bounds(
+                condition, extract_numeric_occurrences=extract_numeric_occurrences
+            ),
+            is_money=is_money(selector_name),
+            negated=True,
+        )
+        # Every number in C is the guard's: a second numeric condition ("and
+        # rent exceeds $500") would go untested.
+        and _numbers_are_edges(
+            condition, {float(guard_comparisons[0][2])}, extract_numeric_occurrences
+        )
+    ):
+        return False
+    if not isinstance(limit, ast.Compare):
+        return False
+    effect_bounds = _stated_bounds(
+        effect, extract_numeric_occurrences=extract_numeric_occurrences
+    )
+    limit_names = {
+        side.id
+        for side in (limit.left, *limit.comparators)
+        if isinstance(side, ast.Name)
+    } - {selector_name, *formula_environment}
+    limit_constants = {
+        float(constant)
+        for name in limit_names
+        for node, predicate, constant in _selector_constant_comparisons(
+            limit, name, formula_environment=formula_environment
+        )
+        if node is limit
+        and _comparison_keeps_a_stated_bound(
+            predicate, constant, effect_bounds, is_money=is_money(name)
+        )
+    }
+    # Every number in E is the limit's: "per 12 months" or "if rent exceeds
+    # $500" would be a further condition the rule does not test.
+    if not limit_constants or not _numbers_are_edges(
+        effect, limit_constants, extract_numeric_occurrences
+    ):
+        return False
+    # Narrowing only: the limit's variable must also match the clause words.
+    return _source_exception_selector_is_relevant(condition, selector_name) and all(
+        _source_exception_selector_is_relevant(clause, name) for name in limit_names
     )
 
 
@@ -49131,6 +50393,10 @@ def _numeric_exception_witness_matches_source(
     *,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> bool:
+    if witness.relaxed_pair:
+        # A pair proven only by the module's reads binds through the
+        # clause-owned comparison route (`_clause_comparison_witness`) alone.
+        return False
     source_text = _collapse_text(_strip_source_clause_marker(branch.text)).lower()
     if re.search(r"\(\s*or\s*,\s*if\s+greater\s*,", source_text):
         # Maximum evidence accounts only for its isolated operand comparison;
@@ -50390,6 +51656,8 @@ def _composed_numeric_dependency_witnesses(
                     dependency_witness.relational_transitions,
                     witness.case_pair_identity,
                     maximum_transitions=dependency_witness.maximum_transitions,
+                    relaxed_pair=witness.relaxed_pair
+                    or dependency_witness.relaxed_pair,
                 )
             )
     return composed
@@ -50445,11 +51713,8 @@ def _numeric_selector_pair_witnesses(
         selector_names = _rule_numeric_selector_names(rule)
         for left_index, left_case in enumerate(asserted_by_rule.get(rule_name, ())):
             for right_case in asserted_by_rule[rule_name][left_index + 1 :]:
-                if (
-                    _normalized_case_period(left_case)
-                    != _normalized_case_period(right_case)
-                    or not _cases_differ_by_one_input(left_case, right_case)
-                    or not _cases_have_same_output_keys(left_case, right_case)
+                if _normalized_case_period(left_case) != _normalized_case_period(
+                    right_case
                 ):
                     continue
                 left_inputs = left_case.get("input")
@@ -50459,14 +51724,32 @@ def _numeric_selector_pair_witnesses(
                     dict,
                 ):
                     continue
-                changed_key = next(
-                    key
-                    for key in left_inputs
-                    if not _formula_runtime_values_equal(
-                        left_inputs[key],
-                        right_inputs[key],
+                relaxed_pair = False
+                if _cases_differ_by_one_input(
+                    left_case, right_case
+                ) and _cases_have_same_output_keys(left_case, right_case):
+                    changed_key = next(
+                        key
+                        for key in left_inputs
+                        if not _formula_runtime_values_equal(
+                            left_inputs[key],
+                            right_inputs[key],
+                        )
                     )
-                )
+                elif not allow_judgment_bridges and (
+                    structural_key := _structural_case_pair_toggle_key(
+                        left_case,
+                        right_case,
+                        rule_name=rule_name,
+                        principal_rules=principal_rules,
+                    )
+                ):
+                    # Only the clause-owned comparison route can bind this
+                    # pair (`_clause_comparison_witness`).
+                    changed_key = structural_key
+                    relaxed_pair = True
+                else:
+                    continue
                 left_value = left_inputs[changed_key]
                 right_value = right_inputs[changed_key]
                 if (
@@ -50738,6 +52021,7 @@ def _numeric_selector_pair_witnesses(
                                 relational_transitions,
                                 _case_pair_identity(left_case, right_case),
                                 maximum_transitions=maximum_transitions,
+                                relaxed_pair=relaxed_pair,
                             )
                         )
     return witnesses
@@ -51329,6 +52613,131 @@ def _cases_have_same_output_keys(
         and isinstance(right_outputs, dict)
         and set(left_outputs) == set(right_outputs)
     )
+
+
+def _rule_transitive_read_names(
+    rule_name: str,
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> frozenset[str]:
+    """Every identifier a local rule reads, through local derived rules."""
+
+    if _TRANSITIVE_READ_CACHE.get("rules") is not principal_rules:
+        _TRANSITIVE_READ_CACHE.clear()
+        _TRANSITIVE_READ_CACHE["rules"] = principal_rules
+        _TRANSITIVE_READ_CACHE["reads"] = {}
+    cached = _TRANSITIVE_READ_CACHE["reads"].get(rule_name)
+    if cached is not None:
+        return cached
+    read: set[str] = set()
+    pending = [rule_name]
+    visited: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        rule = principal_rules.get(name)
+        if rule is None:
+            continue
+        for identifier in _FORMULA_IDENTIFIER.findall(_rule_formula_text(rule)):
+            read.add(identifier)
+            if identifier in principal_rules and identifier not in visited:
+                pending.append(identifier)
+    result = frozenset(read)
+    _TRANSITIVE_READ_CACHE["reads"][rule_name] = result
+    return result
+
+
+# Reads of the rule mapping last asked about. Only that one mapping is held,
+# and it is compared by identity, so a new analysis starts a new cache. Rule
+# mappings are built once per analysis and are not changed afterwards. Reads
+# cover every version's formula; for a one-sided input that is the strict
+# side.
+_TRANSITIVE_READ_CACHE: dict[str, Any] = {}
+
+
+def _input_key_module(key: object) -> str:
+    return str(key).rsplit("#", 1)[0] if "#" in str(key) else ""
+
+
+def _structural_case_pair_toggle_key(
+    left_case: dict[str, Any],
+    right_case: dict[str, Any],
+    *,
+    rule_name: str,
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> Any | None:
+    """Return the one toggled input of a pair proven by the module's reads.
+
+    A pair asserts the target output in both cases and changes the value of
+    exactly one stated input that the target rule reads (directly or through
+    local derived rules). Two relaxations of the shape rule are allowed, each
+    proven by the module's dependency structure:
+
+    - an input stated in only one of the two cases is allowed when it belongs
+      to the toggled input's module and neither the target rule nor any other
+      output asserted by both cases reads it;
+    - an output asserted by only one case is ignored, and an output asserted by
+      both cases must keep its value unless its local rule reads the toggled
+      input. An output of an unknown (imported) rule must keep its value.
+
+    Any other shape returns ``None``.
+    """
+
+    left_inputs = left_case.get("input")
+    right_inputs = right_case.get("input")
+    left_outputs = left_case.get("output")
+    right_outputs = right_case.get("output")
+    if not all(
+        isinstance(value, dict)
+        for value in (left_inputs, right_inputs, left_outputs, right_outputs)
+    ):
+        return None
+    changed = [
+        key
+        for key in left_inputs.keys() & right_inputs.keys()
+        if not _formula_runtime_values_equal(left_inputs[key], right_inputs[key])
+    ]
+    if len(changed) != 1:
+        return None
+    toggled_key = changed[0]
+    target_reads = _rule_transitive_read_names(rule_name, principal_rules)
+    toggled_names = _input_key_names(toggled_key)
+    if not toggled_names & target_reads:
+        return None
+    left_by_name = {str(key).rsplit("#", 1)[-1]: key for key in left_outputs}
+    right_by_name = {str(key).rsplit("#", 1)[-1]: key for key in right_outputs}
+    if rule_name not in left_by_name or rule_name not in right_by_name:
+        return None
+    shared_names = (left_by_name.keys() & right_by_name.keys()) - {rule_name}
+    shared_reads: set[str] = set()
+    for name in shared_names:
+        left_value = left_outputs[left_by_name[name]]
+        right_value = right_outputs[right_by_name[name]]
+        if name not in principal_rules:
+            if not _same_formula_value(left_value, right_value):
+                return None
+            # An imported output's reads are unknown: no one-sided input.
+            shared_reads.add("*")
+            continue
+        reads = _rule_transitive_read_names(name, principal_rules)
+        shared_reads.update(reads)
+        if not _same_formula_value(left_value, right_value) and not (
+            toggled_names & reads
+        ):
+            return None
+    one_sided = left_inputs.keys() ^ right_inputs.keys()
+    toggled_module = _input_key_module(toggled_key)
+    for key in one_sided:
+        names = _input_key_names(key)
+        if (
+            "*" in shared_reads
+            or _input_key_module(key) != toggled_module
+            or names & target_reads
+            or names & shared_reads
+        ):
+            return None
+    return toggled_key
 
 
 def _exception_effect_is_zero(value: Any) -> bool:
