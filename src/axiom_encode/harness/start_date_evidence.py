@@ -1446,6 +1446,7 @@ def start_date_proof_texts(
     rule: Mapping[str, Any],
     *,
     citation_paths: Sequence[str] | None = None,
+    unit_text: str | None = None,
 ) -> tuple[str, ...]:
     """The start-date proof evidence of ``rule``.
 
@@ -1455,7 +1456,10 @@ def start_date_proof_texts(
     With ``citation_paths`` (the start-basis rule of a new candidate), an
     atom counts only when its ``source.corpus_citation_path`` is one of them:
     a date quoted from another unit, or from no named unit, does not date
-    this unit's text.
+    this unit's text. The first of ``citation_paths`` is the requested unit;
+    an atom that cites another of them (the stored parent of a sliced unit)
+    counts only for an evidence text inside ``unit_text``, the slice body: a
+    date from a sibling paragraph does not date this slice.
 
     The atoms and their texts come from the proof validator's reader. It reads
     ``rules[].metadata.proof.atoms``, or ``rules[].proof.atoms`` when the rule
@@ -1464,12 +1468,28 @@ def start_date_proof_texts(
     against the corpus. An ``excerpt`` anywhere else is not proof evidence.
     """
 
-    return tuple(
-        text
-        for atom in rule_proof_atoms(rule)
-        if str(atom.get("kind") or "").strip() == START_DATE_PROOF_KIND
-        and (citation_paths is None or _atom_citation_path(atom) in set(citation_paths))
-        for _field, text in proof_source_evidence_texts(atom.get("source"))
+    paths = None if citation_paths is None else tuple(citation_paths)
+    texts: list[str] = []
+    for atom in rule_proof_atoms(rule):
+        if str(atom.get("kind") or "").strip() != START_DATE_PROOF_KIND:
+            continue
+        cited = _atom_citation_path(atom)
+        if paths is not None and cited not in paths:
+            continue
+        of_parent = paths is not None and cited != paths[0]
+        for _field, text in proof_source_evidence_texts(atom.get("source")):
+            if of_parent and not _inside(text, unit_text):
+                continue
+            texts.append(text)
+    return tuple(texts)
+
+
+def _inside(text: str, unit_text: str | None) -> bool:
+    """Whether ``text`` (whitespace folded) is a nonblank part of ``unit_text``."""
+
+    needle = " ".join(text.split())
+    return (
+        bool(needle) and unit_text is not None and needle in " ".join(unit_text.split())
     )
 
 
@@ -2130,7 +2150,9 @@ def module_start_bases(
                 source_text=source_text,
                 proof_texts=(
                     start_date_proof_texts(
-                        proof_rule, citation_paths=evidence.unit_citation_paths
+                        proof_rule,
+                        citation_paths=evidence.unit_citation_paths,
+                        unit_text=source_text,
                     )
                     if isinstance(proof_rule, Mapping)
                     else ()

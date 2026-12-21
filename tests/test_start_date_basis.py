@@ -898,21 +898,58 @@ def test_a_proof_atom_counts_only_when_it_cites_the_unit():
     assert sde.start_date_proof_texts(rule, citation_paths=(STATUTE,)) == ()
 
 
-def test_a_sliced_unit_accepts_a_proof_atom_citing_its_parent(tmp_path):
+SIBLING_DATED_BODY = (
+    "(a) The household receives the allowance when it pays the expense.\n"
+    "(b) The agency pays it monthly, effective October 1, 2008."
+)
+
+
+def test_a_sliced_unit_takes_no_date_from_a_sibling_paragraph(tmp_path):
     _release, _att, body, ev = _candidate(
-        tmp_path, [_row(PARENT, body=PARENT_BODY)], SLICE
+        tmp_path, [_row(PARENT, body=SIBLING_DATED_BODY)], SLICE
     )
-    quote = "effective October 1, 2008"
-    for cite in (SLICE, PARENT):
-        assert (
-            found(
-                module("2008-10-01", excerpt=quote, cite=cite),
-                ev,
-                citation=SLICE,
-                text=body,
-            )
-            == []
+    assert "2008" not in body
+    sibling = "(b) The agency pays it monthly, effective October 1, 2008."
+    # An atom that cites the stored parent counts only inside the slice body.
+    assert found(
+        module("2008-10-01", excerpt=sibling, cite=PARENT),
+        ev,
+        citation=SLICE,
+        text=body,
+    ) == [(WITHOUT, "2008-10-01")]
+    # An atom that cites the slice itself is read as before (proof validation
+    # authenticates its text against the slice).
+    assert (
+        found(
+            module("2008-10-01", excerpt=sibling, cite=SLICE),
+            ev,
+            citation=SLICE,
+            text=body,
         )
+        == []
+    )
+
+
+def test_a_parent_atom_counts_for_a_text_inside_the_slice():
+    rule = module("2008-10-01", excerpt="  pays the\n expense. ", cite=PARENT)["rules"][
+        0
+    ]
+    paths = (SLICE, PARENT)
+    slice_text = "(a) The household receives the allowance when it pays the expense."
+    assert sde.start_date_proof_texts(
+        rule, citation_paths=paths, unit_text=slice_text
+    ) == ("pays the\n expense.",)
+    assert sde.start_date_proof_texts(rule, citation_paths=paths, unit_text=None) == ()
+    blank = module("2008-10-01", excerpt="   ", cite=PARENT)["rules"][0]
+    assert (
+        sde.start_date_proof_texts(blank, citation_paths=paths, unit_text=slice_text)
+        == ()
+    )
+    # The requested unit's own atom is not limited to the unit text.
+    own = module("2008-10-01", excerpt="October 1, 2008", cite=SLICE)["rules"][0]
+    assert sde.start_date_proof_texts(
+        own, citation_paths=paths, unit_text=slice_text
+    ) == ("October 1, 2008",)
 
 
 @pytest.mark.parametrize(

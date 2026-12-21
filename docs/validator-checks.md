@@ -321,7 +321,10 @@ versions), in this order (`start_basis`):
 - `printed`: the unit text, or the evidence text of an `effective_period`
   proof atom of the same rule whose `source.corpus_citation_path` is the
   unit's own requested or resolved path, prints the date (`text_prints_date`).
-  An atom that cites another unit, or no unit, is no support. A date derived
+  An atom that cites another unit, or no unit, is no support. For a sliced
+  unit, an atom that cites the stored parent counts only for an evidence
+  text inside the slice body: a sibling paragraph does not date the slice.
+  A date derived
   from a printed one (the day after it, the first day of a printed year or
   fiscal year) is not printed.
 - `heading`: the unit's witnessed publisher heading states it in the
