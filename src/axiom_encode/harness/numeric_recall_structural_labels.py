@@ -72,30 +72,32 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     a sentence, a second header line and ``10/24`` in body text keep their
     demand.
 ``footnote/table-cell-marker`` and ``footnote/definition-label``
-    A table flattened into running text with its footnotes after it: a bare
-    one-digit cell between two two-decimal amounts, with one space on each side
-    (``540.10 1 0.00 540.10``), and paragraphs that open with ``N``,
-    whitespace and a capital letter (``1 Not the base; ...``). The paragraph
-    labels in text order must be exactly ``1..k`` (k <= 9). All or nothing for
-    the unit: every bare integer between two amounts within one line must be
-    one of ``1..k`` and stand before the first footnote, and every footnote
+    One narrow layout, the one of the stored flattened tables: the rows of a
+    table on one physical line, each a capitalized row key and its amounts, a
+    bare one-digit cell between two two-decimal amounts with one space on each
+    side (``B All 540.10 1 0.00 540.10``), and footnote paragraphs that open
+    with ``N``, whitespace and a capital letter (``1 Not the base; ...``). The
+    paragraph labels in text order must be exactly ``1..k``. All or nothing
+    for the unit: every bare integer between two amounts within one line must
+    be one of ``1..k`` and stand before the first footnote, and every footnote
     must have a marker; one other such integer (a household-size column,
-    ``24.00 1 310.00 9 2,050.00``) voids the release. Each row with a marker (a
-    run of amounts and bare integers on one line) needs a data row with the
-    same number of amounts and no bare integer in the same table block
-    (markers are sparse, so a marker is an extra cell and not a column). A data
-    row opens after a row key word with no digit that is no total word
-    (``Total``, ``Subtotal``, ``Sum``, ``Grand``); a total row or a shorter row
-    proves nothing. Rows share a block when the text between them holds no
-    blank line, no sentence end and at most ``TABLE_ROW_GAP_WORDS`` words. A
-    blank cell shortens its row, so a table whose unmarked rows all have a
-    blank cell keeps its demand. Refusals only: a marker whose left amount
-    times it is the right amount, or the reverse (``45.00 2 90.00``, a rate, a
-    count and a total), a footnote that opens with a number word (``1 One
-    visit.``), footnotes whose first words agree in number (``1 Dependent
-    ...``, ``2 Dependents ...``) and a footnote whose first three words hold a
-    count or unit word (``1 Person households ...``, ``1 Additional person adds
-    ...``).
+    ``24.00 1 310.00 9 2,050.00``) voids the release. Each row with a marker
+    needs an unmarked data row with the same number of amounts in its table
+    block (markers are sparse, so a marker is an extra cell and not a column).
+    A data row opens after a row key that starts with a capital letter, has no
+    digit and is no total word (``Total``, ``Subtotal``, ``Sum``, ``Grand``).
+    Two rows share a block when the text between them stays on the line and
+    holds at most ``TABLE_ROW_GAP_WORDS`` words, each capitalized or ``or``,
+    and no sentence end; a run of bare integers with no amount is no row and
+    bridges no gap. A blank cell shortens its row, so a table whose unmarked
+    rows all have a blank cell keeps its demand. Refusals only: a marker n >= 2
+    that times one amount of its row gives another amount of the row (within
+    0.01 per unit, ``45.00 2 90.00``, ``90.00 2 10.00 45.00``), a marker 1
+    between two equal amounts, a footnote that opens with a number word (``1
+    One visit.``), two footnotes whose first words agree in number (``1
+    Dependent ...``, ``2 Dependents ...``; also ``-ies``, ``-es``, ``-ves`` and
+    irregular plurals) and a footnote whose first three words hold a count or
+    unit word (``1 Person households ...``, ``1 Additional person adds ...``).
     Only the markers and the paragraph labels are discharged; other numbers of
     the footnote text keep their demand.
 ``list-ordinal/sentence-enumeration``
@@ -109,9 +111,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     list position (``household size is 2. 3) Bob``), a gap, a repeat, a lower
     case item, a lead-in that names a quantity or items that count or key the
     labels (a count noun, unit word or number word as the first word of an
-    item, ``1) Child ...``, ``1) One child ...``; number agreement, also with
-    irregular plurals, ``1) Adult ... 2) Adults``; one masked template) void
-    it. A label that ``list-ordinal/consecutive-run`` discharges
+    item, ``1) Child ...``, ``1) One child ...``; two items whose first words
+    agree in number, ``1) Adult ... 2) Adults``, also with ``-ies``, ``-es``,
+    ``-ves`` and irregular plurals; one masked template) void it. A label that ``list-ordinal/consecutive-run`` discharges
     already is recorded under that rule only.
 ``caption/chart-table-label``
     A paragraph whose whole text is ``Chart``, ``Table`` or ``Exhibit`` (or the
@@ -998,13 +1000,17 @@ def running_header_discharges(
 # a bare one-digit token between two amounts (`540.10 1 0.00 540.10`), and the
 # footnotes follow as paragraphs (`1 Not the base; ...`). Only the position
 # proves a marker: a bare integer in a table of amounts can be a household size
-# or another key column (`24.00 1 310.00 9 2,050.00 2 520.00`). So the release
-# is all or nothing for the unit: the footnote paragraphs are exactly 1..k,
-# every bare integer between two amounts is one of 1..k, stands before the
-# first footnote with one space on each side, every footnote is referenced, and
-# each marked row has an unmarked data row of the same width in its own table
-# block. A marker that reads as a count between a rate and its total, or
-# footnotes that open with a count or number word, void it.
+# or another key column (`24.00 1 310.00 9 2,050.00 2 520.00`). The rule reads
+# one narrow layout, the one of the stored flattened tables: the rows of one
+# table stand on one physical line, each row is a capitalized row key and its
+# amounts (`B All 540.10 1 0.00 540.10 C Blind 45.00 ...`), and the footnotes
+# follow as paragraphs. The release is all or nothing for the unit: the
+# footnote paragraphs are exactly 1..k, every bare integer between two amounts
+# is one of 1..k, stands before the first footnote with one space on each side,
+# every footnote is referenced, and each marked row has an unmarked data row of
+# the same width in its own table block. A marker that reads as a count (it
+# times one amount of its row is another), or footnotes that open with a count
+# or number word or agree in number, void it.
 
 # A two-decimal amount, with an optional dollar sign and thousands commas.
 _FOOTNOTE_AMOUNT = re.compile(r"\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2}")
@@ -1019,6 +1025,25 @@ _FOOTNOTE_PARAGRAPH = re.compile(
 class _TableToken:
     text: str
     span: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class _TableRow:
+    """A run of amounts and bare integers on one line, with one amount or more."""
+
+    span: tuple[int, int]
+    cells: tuple[_TableToken, ...]
+    key: _TableToken | None
+
+    @property
+    def amounts(self) -> tuple[_TableToken, ...]:
+        return tuple(
+            cell for cell in self.cells if _FOOTNOTE_AMOUNT.fullmatch(cell.text)
+        )
+
+    @property
+    def unmarked_data_row(self) -> bool:
+        return len(self.amounts) == len(self.cells) and _is_data_row_key(self.key)
 
 
 def _line_tokens(text: str) -> Iterable[list[_TableToken]]:
@@ -1036,11 +1061,11 @@ _TOTAL_ROW_KEY = re.compile(r"(?i:(?:sub)?totals?|sums?|grand)[:.]?")
 
 
 def _is_data_row_key(token: _TableToken | None) -> bool:
-    """A row key of a data row: a word with no digit that is no total word."""
+    """The key of a data row: a capitalized word with no digit, no total word."""
 
     return (
         token is not None
-        and re.search(r"[^\W\d_]", token.text) is not None
+        and token.text[:1].isupper()
         and re.search(r"[0-9]", token.text) is None
         and _TOTAL_ROW_KEY.fullmatch(token.text) is None
     )
@@ -1052,10 +1077,75 @@ def _amount_value(token: _TableToken) -> float:
 
 #: A number word as a whole word (refusal only).
 _NUMBER_WORD = r"(?i:one|two|three|four|five|six|seven|eight|nine)(?![A-Za-z])"
-#: Rows of one table block: the text between two rows holds no blank line, no
-#: sentence end and at most this many words (the next row's key, the end of a
-#: wrapped cell).
+#: Rows of one table block: the text between two rows stays on the line and
+#: holds at most this many words, each a capitalized row key or cell word
+#: (`D A or B`, `Children Private Insurance`) or `or`.
 TABLE_ROW_GAP_WORDS = 4
+_TABLE_GAP_WORD = re.compile(r"[^\sA-Z]*[A-Z]\S*|or")
+
+
+def _same_table_block(gap: str) -> bool:
+    words = gap.split()
+    return (
+        "\n" not in gap
+        and len(words) <= TABLE_ROW_GAP_WORDS
+        and all(_TABLE_GAP_WORD.fullmatch(word) for word in words)
+        and re.search(r"[.!?;:](?=\s)", gap) is None
+    )
+
+
+def _table_rows(text: str, end: int) -> list[_TableRow]:
+    """The rows before `end`, in text order."""
+
+    rows = []
+    for tokens in _line_tokens(text):
+        cells: list[_TableToken] = []
+        key: _TableToken | None = None
+        previous: _TableToken | None = None
+        for token in [*tokens, None]:
+            if (
+                token is not None
+                and token.span[0] < end
+                and (
+                    _FOOTNOTE_AMOUNT.fullmatch(token.text)
+                    or re.fullmatch(r"[0-9]+", token.text)
+                )
+            ):
+                if not cells:
+                    key = previous
+                cells.append(token)
+                previous = token
+                continue
+            # A run of bare integers alone is no row: its tokens are gap words.
+            if any(_FOOTNOTE_AMOUNT.fullmatch(cell.text) for cell in cells):
+                rows.append(
+                    _TableRow((cells[0].span[0], cells[-1].span[1]), tuple(cells), key)
+                )
+            cells = []
+            previous = token
+    return rows
+
+
+def _marker_counts(
+    middle: _TableToken, left: _TableToken, right: _TableToken, row: _TableRow
+) -> bool:
+    """The marker reads as a count of its row (refusal only).
+
+    For n >= 2: n times one amount of the row is another amount of it, in
+    either order (`45.00 2 90.00`, `90.00 2 10.00 45.00`), within 0.01 per unit.
+    For 1 every repeated amount would match, so only the two cells around the
+    marker are compared (`45.00 1 45.00`).
+    """
+
+    n = int(middle.text)
+    if n == 1:
+        return abs(_amount_value(left) - _amount_value(right)) < 0.005
+    values = [_amount_value(amount) for amount in row.amounts]
+    return any(
+        index != other and abs(value * n - values[other]) <= 0.01 * n
+        for index, value in enumerate(values)
+        for other in range(len(values))
+    )
 
 
 def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
@@ -1068,7 +1158,9 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
 
     definitions = list(_FOOTNOTE_PARAGRAPH.finditer(text))
     labels = [int(match["n"]) for match in definitions]
-    if not labels or labels != list(range(1, len(labels) + 1)) or len(labels) > 9:
+    # Labels above 9 need a marker of two digits, which voids the release
+    # below, so no cap on k is needed here.
+    if not labels or labels != list(range(1, len(labels) + 1)):
         return ()
     # Refusal only: a paragraph whose first three words hold a count or unit
     # word (`1 Person households ...`, `1 Additional person adds ...`) counts,
@@ -1086,7 +1178,7 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
                 r"[ \t]+[\"“‘'(]?" + _US_MANUAL_QUANTITY_WORD, text[start:]
             ):
                 return ()
-    # Refusal only: the first words agree in number (`1 Dependent ...`, `2
+    # Refusal only: two first words agree in number (`1 Dependent ...`, `2
     # Dependents ...`), so the labels count them.
     if _words_agree_in_number(
         [
@@ -1099,50 +1191,26 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
     ):
         return ()
     first_definition = definitions[0].start("n")
-    markers: list[tuple[_TableToken, _TableToken, _TableToken]] = []
-    # Rows: maximal runs of amounts and bare integers on one line. The width
-    # of a row is its number of amounts. A row with a marker needs a data row
-    # of the same width with no bare integer at all in its own table block:
-    # the table has unmarked rows of that shape, so the integer is an extra
-    # cell, not a column. A data row opens after its row key, a word that is
-    # no total word (`All`, `Blind`); a total, sum or summary row, a shorter
-    # row and a row of another block or of prose prove nothing. A blank cell
+    # A row with a marker needs an unmarked data row of the same width (number
+    # of amounts) in its own table block: the table has unmarked rows of that
+    # shape, so the integer is an extra cell, not a column. A total, sum or
+    # summary row, a shorter row, a row with a lower case or numeric key and a
+    # row of another line, table or sentence prove nothing. A blank cell
     # shortens its row, so a table whose unmarked rows all have a blank cell
     # keeps its demand.
-    rows: list[tuple[tuple[int, int], int, bool]] = []
-    row_width: dict[tuple[int, int], tuple[tuple[int, int], int]] = {}
+    rows = _table_rows(text, first_definition)
+    row_of = {cell.span: row for row in rows for cell in row.cells}
+    block_of: dict[tuple[int, int], int] = {}
+    block = 0
+    for index, row in enumerate(rows):
+        if index and not _same_table_block(text[rows[index - 1].span[1] : row.span[0]]):
+            block += 1
+        block_of[row.span] = block
+    unmarked = {
+        (block_of[row.span], len(row.amounts)) for row in rows if row.unmarked_data_row
+    }
+    markers: list[tuple[_TableToken, _TableToken, _TableToken]] = []
     for tokens in _line_tokens(text):
-        row: list[_TableToken] = []
-        key: _TableToken | None = None
-        previous: _TableToken | None = None
-        for token in [*tokens, None]:
-            if (
-                token is not None
-                and token.span[0] < first_definition
-                and (
-                    _FOOTNOTE_AMOUNT.fullmatch(token.text)
-                    or re.fullmatch(r"[0-9]+", token.text)
-                )
-            ):
-                if not row:
-                    key = previous
-                row.append(token)
-                previous = token
-                continue
-            if row:
-                width = sum(1 for item in row if _FOOTNOTE_AMOUNT.fullmatch(item.text))
-                span = (row[0].span[0], row[-1].span[1])
-                for item in row:
-                    row_width[item.span] = (span, width)
-                rows.append(
-                    (
-                        span,
-                        width,
-                        width >= 2 and width == len(row) and _is_data_row_key(key),
-                    )
-                )
-            row = []
-            previous = token
         for left, middle, right in zip(tokens, tokens[1:], tokens[2:]):
             if not (
                 re.fullmatch(r"[0-9]+", middle.text)
@@ -1151,46 +1219,20 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
             ):
                 continue
             # A bare integer between two amounts is a marker only in the proven
-            # shape; any other one voids the whole release.
+            # shape; any other one voids the whole release. A value above k
+            # voids it below (every marker value must be a label).
+            row = row_of.get(middle.span)
             if (
-                re.fullmatch(r"[1-9]", middle.text) is None
-                or int(middle.text) > len(labels)
-                or middle.span[0] >= first_definition
+                row is None  # after the first footnote
+                or re.fullmatch(r"[1-9]", middle.text) is None
                 or text[left.span[1] : middle.span[0]] != " "
                 or text[middle.span[1] : right.span[0]] != " "
+                or (block_of[row.span], len(row.amounts)) not in unmarked
+                or _marker_counts(middle, left, right, row)
             ):
                 return ()
             markers.append((left, middle, right))
     if {int(middle.text) for _, middle, _ in markers} != set(labels):
-        return ()
-    # Table blocks: rows in text order, split where the text between two rows
-    # is no row key.
-    block_of: dict[tuple[int, int], int] = {}
-    unmarked_widths: set[tuple[int, int]] = set()
-    block = 0
-    for index, (span, width, unmarked) in enumerate(rows):
-        if index:
-            gap = text[rows[index - 1][0][1] : span[0]]
-            if (
-                re.search(r"\n[ \t]*\n", gap)
-                or re.search(r"[.!?;:](?=\s)", gap)
-                or len(gap.split()) > TABLE_ROW_GAP_WORDS
-            ):
-                block += 1
-        block_of[span] = block
-        if unmarked:
-            unmarked_widths.add((block, width))
-    for _, middle, _ in markers:
-        span, width = row_width[middle.span]
-        if (block_of[span], width) not in unmarked_widths:
-            return ()
-    # Refusal only: `45.00 2 90.00` reads as a rate, a count and their
-    # product, `90.00 2 45.00` as a total, a count and the share of each.
-    if any(
-        abs(_amount_value(left) * int(middle.text) - _amount_value(right)) < 0.005
-        or abs(_amount_value(right) * int(middle.text) - _amount_value(left)) < 0.005
-        for left, middle, right in markers
-    ):
         return ()
     found = [
         StructuralLabelDischarge(
@@ -1308,7 +1350,7 @@ _IRREGULAR_PLURALS: Mapping[str, str] = {
 def _enumeration_counts_its_items(run: Sequence[_EnumerationToken]) -> bool:
     """The numbers of the run count or key its items (refusal only).
 
-    Number agreement (`1) Adult ... 2) Adults`: one stem, different words), one
+    Number agreement of two items (`1) Adult ... 2) Adults`: a stem in common), one
     template (the first sentences of all items are the same text when digits
     are masked) or a count or unit word after a label.
     """
@@ -1320,14 +1362,36 @@ def _enumeration_counts_its_items(run: Sequence[_EnumerationToken]) -> bool:
     return _words_agree_in_number([token.word.lower() for token in run])
 
 
-def _words_agree_in_number(words: Sequence[str]) -> bool:
-    """All words present, one stem, different forms (`adult`, `adults`)."""
+def _number_stems(word: str) -> set[str]:
+    """The word and every singular it may be the plural of."""
 
-    stems = {
-        _IRREGULAR_PLURALS.get(word, word[:-1] if word.endswith("s") else word)
-        for word in words
-    }
-    return all(words) and len(stems) == 1 and len(set(words)) > 1
+    stems = {word}
+    if word in _IRREGULAR_PLURALS:
+        stems.add(_IRREGULAR_PLURALS[word])
+    if word.endswith("ies"):
+        stems.add(word[:-3] + "y")
+    if word.endswith("ves"):
+        stems.update({word[:-3] + "f", word[:-3] + "fe"})
+    if word.endswith("es"):
+        stems.add(word[:-2])
+    if word.endswith("s"):
+        stems.add(word[:-1])
+    return stems
+
+
+def _words_agree_in_number(words: Sequence[str]) -> bool:
+    """Two different words that are forms of one stem (`adult`, `adults`).
+
+    Refusal only, so a stem in common is enough: `babies` and `baby`, `classes`
+    and `class`, `wives` and `wife`, `children` and `child`.
+    """
+
+    present = sorted({word for word in words if word})
+    return any(
+        _number_stems(first) & _number_stems(second)
+        for index, first in enumerate(present)
+        for second in present[index + 1 :]
+    )
 
 
 def sentence_enumeration_discharges(

@@ -150,6 +150,7 @@ TABLE = (
     "Code Category Base Supplement Total A All 812.50 101.25 913.75 "
     "B All 540.10 1 0.00 540.10 C All 45.00 2 120.30 165.30"
 )
+F2 = "\n\n1 Office visit.\n\n2 Home visit."
 FOOTNOTES = (
     "\n\n1 Not the base; the amount is the base less the offset."
     "\n\n2 Not the base; the amount is a cap with a $7 fee for a shared home."
@@ -287,13 +288,36 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "Code Base Cap X 100.00 200.00 Y 150.00 250.00\n\n"
         "Rate Total A 45.00 1 50.00 B 30.00 2 70.00"
         "\n\n1 Office visit.\n\n2 Home visit.",
-        "The caps are 100.00 200.00 per case. A 45.00 1 50.00 B 30.00 2 70.00"
-        "\n\n1 Office visit.\n\n2 Home visit.",
-        "Code Base Cap X 100.00 200.00 and the rows below follow it "
-        "A 45.00 1 50.00 B 30.00 2 70.00\n\n1 Office visit.\n\n2 Home visit.",
+        "Code Base Cap X 100.00 200.00 Per Case. A 45.00 1 50.00 B 30.00 2 70.00" + F2,
+        "Code Base Cap X 100.00 200.00 Alpha Beta Gamma Delta Epsilon "
+        "A 45.00 1 50.00 B 30.00 2 70.00" + F2,
         # A total, a count and the share of each.
-        "Service Rate Units Total A 90.00 2 45.00 B 31.00 1 40.00 C 12.00 13.00"
-        "\n\n1 Office visit.\n\n2 Home visit.",
+        "Service Rate Units Total A 90.00 2 45.00 B 31.00 1 40.00 C 12.00 13.00" + F2,
+        # The other table one line before or after the marked rows.
+        "Code Base Cap X 100.00 200.00\nRate Total A 45.00 1 50.00 B 30.00 2 70.00"
+        + F2,
+        "Rate Total A 45.00 1 50.00 B 30.00 2 70.00\nCode Base Cap X 100.00 200.00"
+        + F2,
+        # Prose words between the rows.
+        "Caps of 100.00 200.00 apply to A 45.00 1 50.00 B 30.00 2 70.00" + F2,
+        "The cap X is 100.00 200.00 for rows of 4 or 5 kinds and 6 or 7 types "
+        "A 45.00 1 50.00 B 30.00 2 70.00" + F2,
+        # Runs of bare integers bridge no gap.
+        "Code Base Cap X 100.00 200.00 Kinds 4 Types 5 Sizes 6 "
+        "A 45.00 1 50.00 B 30.00 2 70.00" + F2,
+        # The marker times one amount of its row is another one.
+        "Code Base Units Rate Total A All 12.00 30.00 30.00 "
+        "B All 10.00 1 15.00 15.00 C All 8.00 2 45.00 90.00" + F2,
+        "Code Total Units Fee Rate A All 30.00 12.00 30.00 "
+        "B All 90.00 2 10.00 45.00 C All 15.00 1 3.00 15.00" + F2,
+        "Service Rate Units Total A 45.00 1 50.00 B 16.67 2 33.33 C 12.00 13.00" + F2,
+        # A row key in lower case.
+        "Code Base Cap x 100.00 200.00 A 45.00 1 50.00 B 30.00 2 70.00" + F2,
+        # A marker 1 between two equal amounts.
+        "Service Rate Units Total A 45.00 1 45.00 B 30.00 2 70.00 C 12.00 13.00" + F2,
+        # A sum or grand total row of the marked rows' width.
+        TABLE.replace("A All 812.50", "A Sum 812.50") + FOOTNOTES,
+        TABLE.replace("A All 812.50", "A Grand 812.50") + FOOTNOTES,
     ],
     ids=[
         "rate-units-total",
@@ -313,6 +337,18 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "prose-row",
         "long-gap",
         "reverse-product",
+        "other-line-before",
+        "other-line-after",
+        "prose-words",
+        "integer-words",
+        "integer-bridge",
+        "any-amount-product",
+        "any-amount-share",
+        "rounded-product",
+        "lower-case-key",
+        "equal-around-one",
+        "sum-row",
+        "grand-row",
     ],
 )
 def test_a_count_column_is_no_marker(readings, source):
@@ -340,6 +376,20 @@ def test_a_count_column_is_no_marker(readings, source):
         TABLE + "\n\n1 Spouse receives $310.\n\n2 Spouses receive $520.",
         # A quantity word among the first three words.
         TABLE + "\n\n1 Percentage of the base.\n\n2 Not the base; a cap.",
+        # A count noun among the first three words.
+        TABLE + "\n\n1 Adult receives $310.\n\n2 Not the base; a cap.",
+        # Regular plurals in -ies, -es and -ves.
+        TABLE + "\n\n1 Baby gets $310.\n\n2 Babies get $520.",
+        TABLE + "\n\n1 Party gets $310.\n\n2 Parties get $520.",
+        TABLE + "\n\n1 Class gets $310.\n\n2 Classes get $520.",
+        TABLE + "\n\n1 Wife gets $310.\n\n2 Wives get $520.",
+        # Two of three footnotes agree.
+        TABLE.replace(
+            "C All 45.00 2 120.30 165.30",
+            "C All 45.00 2 120.30 165.30 D All 12.00 3 1.00 13.00",
+        )
+        + "\n\n1 Dependent gets $310.\n\n2 Dependents get $520."
+        "\n\n3 Each additional dependent gets $50.",
     ],
     ids=[
         "household-sizes",
@@ -350,6 +400,12 @@ def test_a_count_column_is_no_marker(readings, source):
         "dependent-agreement",
         "spouse-agreement",
         "quantity-word",
+        "count-noun",
+        "babies",
+        "parties",
+        "classes",
+        "wives",
+        "two-of-three",
     ],
 )
 def test_a_label_that_counts_is_no_footnote(readings, source):
@@ -495,8 +551,26 @@ def test_enumeration_look_alikes_keep_their_demand(readings, source, kept):
         # A number word before the count noun.
         "The grant pays: 1) One child gets $10 a month. 2) Two children get $20 "
         "a month.",
+        # Regular plurals in -ies, -es and -ves.
+        "Use these labels: 1) Baby. 2) Babies.",
+        "Use these labels: 1) Party. 2) Parties.",
+        "Use these labels: 1) Class. 2) Classes.",
+        "Use these labels: 1) Wife. 2) Wives.",
+        # Two of three items agree.
+        "Apply these rules: 1) Dependent pays. 2) Dependents pay. 3) Each "
+        "additional dependent pays.",
     ],
-    ids=["child-children", "count-noun-first", "irregular-agreement", "number-word"],
+    ids=[
+        "child-children",
+        "count-noun-first",
+        "irregular-agreement",
+        "number-word",
+        "babies",
+        "parties",
+        "classes",
+        "wives",
+        "two-of-three",
+    ],
 )
 def test_items_that_count_void_the_enumeration(readings, source):
     _assert_kept(readings, source, REG, {1.0, 2.0})
@@ -585,8 +659,21 @@ def test_a_split_form_code_is_released(readings, source, released):
         ("Form Q-  512 is the notice.", 512.0),
         ("Form Q- 512% is the rate.", 5.12),
         ("Form Qx- 512 is the notice.", 512.0),
+        ("Form Q- 30 calendar days apply.", 30.0),
+        ("EForm Q- 512 is the notice.", 512.0),
+        ("Form (abc) Q- 512 is the notice.", 512.0),
     ],
-    ids=["no-cue", "unit-word", "decimal", "two-spaces", "percent", "long-prefix"],
+    ids=[
+        "no-cue",
+        "unit-word",
+        "decimal",
+        "two-spaces",
+        "percent",
+        "long-prefix",
+        "quantity-word",
+        "cue-in-word",
+        "lower-case-acronym",
+    ],
 )
 def test_form_code_look_alikes_keep_their_demand(readings, source, kept):
     _assert_kept(readings, source, REG, {kept})
