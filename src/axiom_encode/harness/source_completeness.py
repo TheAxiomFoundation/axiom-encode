@@ -48100,7 +48100,7 @@ _StatedBound = tuple[float, str, bool]
 # list does not name is a known limit of the route.
 _NEGATIVE_EFFECT_CUE = re.compile(
     r"\b(?:not|no|never|nor|neither|cannot|without|unless|except(?:ing)?|"
-    r"disregard(?:s|ed|ing)|(?:shall|must|will|may|to|should|would)\s+disregard|"
+    r"disregard(?:s|ed|ing)|"
     r"ignor(?:e|es|ed|ing)|den(?:y|ies|ied|ying)|"
     r"exclu(?:de|des|ded|ding)|disallow(?:s|ed|ing)?|ineligible|unavailable|"
     r"withh(?:old|olds|olding|eld)|prohibit(?:s|ed|ing)?|forfeit(?:s|ed|ing)?|"
@@ -48109,6 +48109,26 @@ _NEGATIVE_EFFECT_CUE = re.compile(
     r"|n['\u2019]t\b",
     flags=re.IGNORECASE,
 )
+
+# The bare word "disregard" is a verb ("shall also disregard") unless it sits
+# in noun position right after an article, a determiner or an amount ("the
+# $35 disregard"); anything else resolves strict.
+_DISREGARD_WORD = re.compile(r"\bdisregard\b", flags=re.IGNORECASE)
+_DISREGARD_NOUN_POSITION = re.compile(
+    r"(?:\b(?:the|a|an|this|that|each|any|such)|\$[\d,.]+|\d[\d,.]*%?)\s+$",
+    flags=re.IGNORECASE,
+)
+
+
+def _states_negative_effect(text: str) -> bool:
+    if _NEGATIVE_EFFECT_CUE.search(text):
+        return True
+    return any(
+        not _DISREGARD_NOUN_POSITION.search(
+            text[max(0, match.start() - 24) : match.start()]
+        )
+        for match in _DISREGARD_WORD.finditer(text)
+    )
 
 
 def _stated_bounds(
@@ -48252,13 +48272,17 @@ _LIST_ITEM_PARAGRAPH = re.compile(
 
 
 _RUN_IN_LEAD_IN_END = re.compile(
-    r"((?:[:\uff1a\u2014\u2013\u2212]|(?<!\w)-{1,2}(?!\w)|--)"
+    r"((?:[:\uff1a\u2010\u2014\u2013\u2212]|(?<!\w)-{1,2}(?!\w)|--)"
     r"[\"'\u201d\u2019)\]*_]*)\s*"
     r"(?:(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[0-9]{1,2}[.)]|[A-Za-z][.)]"
     r"|[\u25cf\u2022\u25aa\u25e6\-\*])\s|$)"
 )
+# Markup, footnote marks and zero-width characters that may trail a lead-in.
+_LEAD_IN_LINE_NOISE = re.compile(
+    r"<[^<>\n]{0,40}>|\[\^?\w{1,4}\]|[\u00b9\u00b2\u00b3\u2070-\u2079\u200b-\u200d\u2060\ufeff]"
+)
 _LEAD_IN_LINE_END = re.compile(
-    r"(?:[:\uff1a\u2014\u2013\u2212]|-{1,2})"
+    r"(?:[:\uff1a\u2010\u2014\u2013\u2212]|-{1,2})"
     r"[\s\"'\u201d\u2019)\]*_0-9]*+(?:<br\s*/?>)?\s*$"
 )
 _RUN_IN_LIST_MARKER = re.compile(
@@ -48287,7 +48311,11 @@ def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str
     collected: list[str] = []
     for text in (raw, joined, dehyphenated):
         lines = text.split("\n")
-        collected.extend(line for line in lines[:-1] if _LEAD_IN_LINE_END.search(line))
+        collected.extend(
+            line
+            for line in lines[:-1]
+            if _LEAD_IN_LINE_END.search(_LEAD_IN_LINE_NOISE.sub("", line))
+        )
         # The branch's own line: read all of it when it holds a bracket or
         # bullet marker; otherwise read it up to the last colon or dash that a
         # list marker or the branch itself follows (a run-in lead-in). The
@@ -48394,8 +48422,8 @@ def _clause_comparison_witness(
     if (
         not clause
         or not condition
-        or _NEGATIVE_EFFECT_CUE.search(clause)
-        or _NEGATIVE_EFFECT_CUE.search(lead_in_text)
+        or _states_negative_effect(clause)
+        or _states_negative_effect(lead_in_text)
     ):
         return False
     pair_cases = tuple(

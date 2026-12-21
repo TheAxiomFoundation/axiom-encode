@@ -704,6 +704,11 @@ LAYOUTS = {
     "hyphen_lead_in": "Outlay deduction.\n\n(a) {lead} -\n\n(1) {leaf}\n",
     "colon_in_quotes": 'Outlay deduction.\n\n(a) "{lead}:"\n\n(1) {leaf}\n',
     "bold_colon": "Outlay deduction.\n\n(a) **{lead}:**\n\n(1) {leaf}\n",
+    "footnote_after_colon": "Outlay deduction.\n\n(a) {lead}:[1]\n\n(1) {leaf}\n",
+    "closing_tag_after_colon": (
+        "Outlay deduction.\n\n(a) <strong>{lead}:</strong>\n\n(1) {leaf}\n"
+    ),
+    "superscript_after_colon": "Outlay deduction.\n\n(a) {lead}:\u00b9\n\n(1) {leaf}\n",
     "full_width_colon": "Outlay deduction.\n\n(a) {lead}\uff1a\n\n(1) {leaf}\n",
     "run_in_with_en_dash": (
         "Outlay deduction.\n\n(a) {lead}: (1) Notices of Jan. 1\u2013Mar. 31. "
@@ -738,6 +743,9 @@ def test_positive_lead_in_binds_in_every_list_layout(layout):
     [
         "The agency shall disregard the flat deduction in this case",
         "The agency denies the flat deduction in this case",
+        "The agency can disregard the flat deduction in this case",
+        "The agency shall also disregard the flat deduction in this case",
+        "The agency shall count income and disregard the flat deduction in this case",
     ],
 )
 def test_active_voice_negative_lead_in_is_refused(lead):
