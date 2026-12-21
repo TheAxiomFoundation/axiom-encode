@@ -44,6 +44,17 @@
    "status_at": "2026-12-17T18:42:23Z",
    "status_by": "PavelMakarchuk",
    "unblock": ""
+  },
+  {
+   "added_at": "2026-12-21T14:38:20Z",
+   "added_by": "PavelMakarchuk",
+   "id": "snap-us-al",
+   "jurisdiction": "us-al",
+   "note": "",
+   "program": "snap",
+   "rank": 4,
+   "status": "active",
+   "unblock": ""
   }
  ],
  "schema": "axiom-encode/central-queue/packages/v1"
