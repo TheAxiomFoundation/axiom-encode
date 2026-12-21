@@ -1255,7 +1255,7 @@
       "fix": "Read the step's log; this is a runner fault, so dispatch again.",
       "gate": "workflow",
       "id": "infra:prepare-retired-source-metadata-measurement-arguments",
-      "requires": "The runner temp directory takes the NUL-separated engine checkout path, and the verified composer path when one is provisioned.",
+      "requires": "The runner temp directory takes the NUL-separated engine checkout path, the verified composer path when one is provisioned, and the measurement worker count.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Prepare retired source metadata measurement arguments",
       "title": "The migration measurement arguments could not be written",
