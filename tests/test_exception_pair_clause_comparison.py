@@ -1087,3 +1087,23 @@ def test_condition_region_with_a_new_predicate_is_refused(clause):
     module = _net_module().replace(NET_CLAUSE, clause)
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=source)
+
+
+def test_new_predicate_in_the_rule_name_is_refused():
+    """A name the encoder chose is not something the rule reads."""
+
+    clause = "At least $40.01 if the household is elderly."
+    renamed = "elderly_household_deduction"
+    module = _net_module().replace(NET_CLAUSE, clause).replace(TARGET, renamed)
+    cases = [
+        {
+            **case,
+            "output": {
+                key.replace(f"#{TARGET}", f"#{renamed}"): value
+                for key, value in case["output"].items()
+            },
+        }
+        for case in NET_CASES
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)

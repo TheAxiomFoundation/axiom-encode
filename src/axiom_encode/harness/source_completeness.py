@@ -48526,7 +48526,15 @@ def _clause_comparison_witness(
             # the pair does not isolate ("when the household is elderly").
             and _condition_restates_rule_names(
                 condition,
-                {
+                read_names={
+                    name
+                    for name in _rule_transitive_read_names(
+                        witness.rule_name, principal_rules
+                    )
+                    if name != witness.selector_name
+                    and (name in input_declarations or name in principal_rules)
+                },
+                own_names={
                     witness.rule_name,
                     *_rule_transitive_read_names(witness.rule_name, principal_rules),
                 }
@@ -48747,35 +48755,56 @@ _CONDITION_FUNCTION_WORDS = frozenset(
 )
 
 
-def _condition_restates_rule_names(condition: str, names: set[str]) -> bool:
-    """Whether every content word of ``condition`` names a token of ``names``.
+def _condition_restates_rule_names(
+    condition: str, *, read_names: set[str], own_names: set[str]
+) -> bool:
+    """Whether every content word of ``condition`` names what the rule reads.
 
     A word matches a name token by its first five letters, or as the initials
     of consecutive tokens of one name ("SMD" for standard_medical_deduction).
-    The region then only restates what the pair's rule already reads ("when
-    using the flat deduction"); a new subject ("when the household is
-    elderly") does not match. This only narrows the excerpt-bound fallback.
+    Words in the object of "using" or "use of" may also match the rule's own
+    name and its parameters (``own_names``): that object names the method the
+    rule computes ("when using the flat deduction"). Every other word must
+    match an input or another rule the rule reads (``read_names``), so a new
+    subject ("when the household is elderly") cannot hide in a name the
+    encoder chose. This only narrows the excerpt-bound fallback.
     """
 
-    words = [
+    lowered = condition.lower()
+    method = re.search(r"\b(?:using|use\s+of)\b(.*)$", lowered)
+    method_words = _condition_content_words(method.group(1)) if method else []
+    other_words = _condition_content_words(
+        lowered[: method.start()] if method else lowered
+    )
+    if not method_words and not other_words:
+        return False
+    return all(_word_names_a_token(word, read_names) for word in other_words) and all(
+        _word_names_a_token(word, own_names) for word in method_words
+    )
+
+
+def _condition_content_words(text: str) -> list[str]:
+    return [
         word
-        for word in re.findall(r"[A-Za-z]+", condition.lower())
+        for word in re.findall(r"[a-z]+", text)
         if word not in _CONDITION_FUNCTION_WORDS
     ]
-    if not words:
-        return False
+
+
+def _word_names_a_token(word: str, names: set[str]) -> bool:
     token_lists = [name.lower().split("_") for name in names]
-    tokens = {token for tokens in token_lists for token in tokens if token}
-    initials = {
-        "".join(token[0] for token in tokens[start:end] if token)
+    if any(
+        "".join(token[0] for token in tokens[start:end] if token) == word
         for tokens in token_lists
         for start in range(len(tokens))
         for end in range(start + 2, len(tokens) + 1)
-    }
-    return all(
-        word in initials
-        or any(token[:5] == word[:5] for token in tokens if len(token) >= 3)
-        for word in words
+    ):
+        return True
+    return any(
+        token[:5] == word[:5]
+        for tokens in token_lists
+        for token in tokens
+        if len(token) >= 3
     )
 
 
