@@ -629,8 +629,11 @@ def test_a_computed_parameter_gives_no_row_proof(parameter):
         # The runner takes entity_id, then id, then payment_id.
         ({"id": "a"}, {"payment_id": "a"}),
         ({"entity_id": "a", "id": "x"}, {"entity_id": "a", "id": "y"}),
-        # A stated id equal to the id the runner makes for another row.
-        ({"id": "payment-1"}, {}),
+        # A stated id equal to the id the runner makes for another row (the
+        # runners count rows from 1).
+        ({}, {"id": "payment-1"}),
+        ({"id": "payment-2"}, {}),
+        ({}, {"payment_id": "payment-1"}),
     ],
 )
 def test_rows_with_one_runner_id_are_not_split(ids):
@@ -652,3 +655,34 @@ def test_any_import_in_the_module_stops_the_split_end_to_end():
         payload=_payload("not exemption_applies and resident"),
     )
     assert _paired_issues([_table_case(rows, PAIR_VALUES)], payload=payload)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{}, {}],
+        [{"id": "payment-1"}, {}],
+        [{"id": "a"}, {"id": "b"}],
+        [{"entity_id": "a", "id": "x"}, {"entity_id": "b", "id": "x"}],
+    ],
+)
+def test_rows_with_distinct_runner_ids_are_split(rows):
+    rows = [{**row, EXEMPT: index == 1} for index, row in enumerate(rows)]
+    assert _split(_table_case(rows, PAIR_VALUES)) is not None
+
+
+@pytest.mark.parametrize("entity", ["Payment", "TaxUnit", "Tax-Unit", "SPMUnit"])
+@pytest.mark.parametrize(
+    "row",
+    [{}, {"id": "a"}, {"entity_id": "b", "id": "c"}, {"tax_unit_id": "d"}],
+)
+def test_runner_row_ids_cover_both_runners(entity, row):
+    from axiom_encode import cli
+    from axiom_encode.harness import validator_pipeline
+
+    ids = sc._runner_row_entity_ids(entity, row, 3)
+    assert cli._rulespec_table_row_entity_id(entity, row, 3) in ids
+    runner = validator_pipeline.ValidatorPipeline.__new__(
+        validator_pipeline.ValidatorPipeline
+    )
+    assert runner._rulespec_table_row_entity_id(entity, row, 3) in ids

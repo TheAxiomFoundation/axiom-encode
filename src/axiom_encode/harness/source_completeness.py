@@ -51602,16 +51602,29 @@ def _parameter_is_constant(rule: Mapping[str, Any]) -> bool:
     return True
 
 
-def _runner_row_entity_id(entity: str, row: Mapping[str, Any], index: int) -> str:
-    """The entity id the companion runner gives a ``tables`` row."""
+def _runner_row_entity_ids(entity: str, row: Mapping[str, Any], index: int) -> set[str]:
+    """The entity ids the companion runners can give a ``tables`` row.
 
-    snake = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", entity)
-    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", snake)
-    snake = re.sub(r"[^a-zA-Z0-9]+", "_", snake).strip("_").lower()
-    for key in ("entity_id", "id", f"{snake}_id"):
-        if key in row:
-            return str(row[key])
-    return f"{snake}-{index}"
+    ``index`` counts rows from 1, as the runners do. The runners spell the
+    ``<entity>_id`` key in two ways for unusual entity labels, so both are
+    kept; a row has one id per spelling.
+    """
+
+    camel = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", entity)
+    camel = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", camel)
+    spellings = {
+        re.sub(r"[^a-zA-Z0-9]+", "_", camel).strip("_").lower(),
+        camel.replace("-", "_").lower(),
+    }
+    ids: set[str] = set()
+    for snake in spellings:
+        for key in ("entity_id", "id", f"{snake}_id"):
+            if key in row:
+                ids.add(str(row[key]))
+                break
+        else:
+            ids.add(f"{snake}-{index}")
+    return ids
 
 
 def _rule_reads_only_its_row(
@@ -51738,11 +51751,12 @@ def _row_local_table_rows(
         or not all(isinstance(row, dict) for row in rows)
     ):
         return None
-    row_ids = [
-        _runner_row_entity_id(entity, row, index) for index, row in enumerate(rows)
-    ]
-    if len(set(row_ids)) != len(row_ids):
-        return None
+    seen_ids: set[str] = set()
+    for index, row in enumerate(rows, 1):
+        row_ids = _runner_row_entity_ids(entity, row, index)
+        if row_ids & seen_ids:
+            return None
+        seen_ids |= row_ids
     for key, value in outputs.items():
         name = str(key).rsplit("#", 1)[-1]
         rule = principal_rules.get(name)
