@@ -415,6 +415,8 @@ def test_a_count_column_is_no_marker(readings, source):
         )
         + "\n\n1 Dependent gets $310.\n\n2 Dependents get $520."
         "\n\n3 Each additional dependent gets $50.",
+        # A count noun as the second word.
+        TABLE + "\n\n1 Additional person adds $150.\n\n2 Extra children add $280.",
         # Footnotes that open with one shared word key the labels.
         TABLE + "\n\n1 Bedroom unit gets $310.\n\n2 Bedroom unit gets $520.",
     ],
@@ -433,6 +435,7 @@ def test_a_count_column_is_no_marker(readings, source):
         "classes",
         "wives",
         "two-of-three",
+        "second-word-count",
         "shared-first-word",
     ],
 )
