@@ -21,6 +21,7 @@ from axiom_encode.harness.validator_pipeline import (
     _canonical_rulespec_compile_path,
 )
 from axiom_encode.repo_routing import (
+    _path_mutation_stamp,
     _rulespec_routing_cache_scope,
     candidate_jurisdiction_content_dirs,
     canonical_rulespec_repo_name,
@@ -967,3 +968,20 @@ def test_cli_relation_request_preserves_country_subdir_canonical_refs(tmp_path):
         "us:regulations/7-cfr/275/23/d/1"
         "#relation.state_agencies_for_quality_control_fiscal_year"
     )
+
+
+@pytest.mark.parametrize("hash_regular_file", [False, True])
+def test_path_mutation_stamp_is_the_same_for_a_path_and_its_string(
+    tmp_path, hash_regular_file
+):
+    regular = tmp_path / "file.yaml"
+    regular.write_text("format: rulespec/v1\n", encoding="utf-8")
+    link = tmp_path / "link.yaml"
+    link.symlink_to(regular)
+    for path in (tmp_path, regular, link, tmp_path / "missing.yaml"):
+        stamp = _path_mutation_stamp(path, hash_regular_file=hash_regular_file)
+        assert stamp == _path_mutation_stamp(
+            str(path), hash_regular_file=hash_regular_file
+        )
+    assert _path_mutation_stamp(tmp_path / "missing.yaml") is None
+    assert _path_mutation_stamp(link).mode != _path_mutation_stamp(regular).mode
