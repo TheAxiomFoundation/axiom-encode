@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -284,22 +284,24 @@ def text_prints_date(text: str, value: date) -> bool:
 
 
 def _printed_date_spans(
-    text: str, value: date, *, numeric_two_digit_year: bool = True
+    text: str, value: date, *, two_digit_year: bool = True
 ) -> list[tuple[int, int]]:
     """The spans where ``text`` prints ``value`` in a form of :func:`text_prints_date`.
 
-    ``numeric_two_digit_year=False`` leaves out the all-digit form with a
-    two-digit year (``06-05-03``), which a heading also uses as an identifier.
+    ``two_digit_year=False`` leaves out every form with a two-digit year
+    (``06-05-03``, ``1 October 25``): a heading also uses the all-digit form
+    as an identifier, and a two-digit year names no century.
     """
 
     year, month, day = value.year, value.month, value.day
     name = _month_alternatives(month)
     ordinal = _ORDINAL
-    year_forms = rf"(?:{year:04d}|{year % 100:02d})"
-    numeric_years = year_forms if numeric_two_digit_year else f"{year:04d}"
+    year_forms = (
+        rf"(?:{year:04d}|{year % 100:02d})" if two_digit_year else f"{year:04d}"
+    )
     patterns = [
         rf"(?<![\d/-]){year:04d}-0?{month}-0?{day}(?![\d/-])",
-        rf"(?<![\d/-])0?{month}[/-]0?{day}[/-]{numeric_years}(?![\d/-])",
+        rf"(?<![\d/-])0?{month}[/-]0?{day}[/-]{year_forms}(?![\d/-])",
         rf"\b{name}\s+0?{day}{ordinal},?\s+{year:04d}(?!\d)",
         rf"(?<![\d/-])0?{day}{ordinal}\s+{name},?\s+{year_forms}(?!\d)",
     ]
@@ -324,13 +326,14 @@ def heading_prints_only_date(heading: str, value: date) -> bool:
     """Whether a heading prints ``value`` and nothing else that reads as a date.
 
     The heading must print ``value`` in a form of :func:`text_prints_date`
-    other than the all-digit form with a two-digit year (a heading such as
-    ``PM 06-05-03`` is an identifier as often as a date). With every such
-    span blanked, :func:`text_prints_any_date` must find nothing: a heading
-    that prints two dates, a range or a stray year names no single start.
+    with a four-digit year (a heading such as ``PM 06-05-03`` is an
+    identifier as often as a date, and ``1 October 25`` names no century).
+    With every such span blanked, :func:`text_prints_any_date` must find
+    nothing: a heading that prints two dates, a range or a stray year names
+    no single start.
     """
 
-    spans = _printed_date_spans(heading, value, numeric_two_digit_year=False)
+    spans = _printed_date_spans(heading, value, two_digit_year=False)
     if not spans:
         return False
     rest = list(heading)
@@ -364,8 +367,9 @@ def _names_a_position(heading: str, row: RecordedHeadingRow) -> bool:
 
     The position is the last segment of the citation path and the source
     page number the row records. Extractors label positional cuts with them
-    ("Page 12", "HTS 7201"); a heading that prints one is not shown to be
-    the publisher's own text.
+    ("Page 12", "HTS 7201", "Section 3" for ``section-3``); a heading that
+    prints one is not shown to be the publisher's own text. A separator
+    (``-``, ``_``, ``.`` or a space) in the position matches any run of them.
     """
 
     positions = {row.citation_path.rpartition("/")[2]}
@@ -374,15 +378,16 @@ def _names_a_position(heading: str, row: RecordedHeadingRow) -> bool:
         positions.add(str(page))
     elif isinstance(page, str) and page.strip():
         positions.add(page.strip())
-    return any(
-        re.search(
-            rf"(?<![0-9A-Za-z]){re.escape(position)}(?![0-9A-Za-z])",
-            heading,
-            re.IGNORECASE,
-        )
-        for position in positions
-        if position
-    )
+    for position in positions:
+        parts = [part for part in re.split(r"[-_.\s]+", position) if part]
+        if not parts:
+            continue
+        joined = r"[-_.\s]+".join(re.escape(part) for part in parts)
+        if re.search(
+            rf"(?<![0-9A-Za-z]){joined}(?![0-9A-Za-z])", heading, re.IGNORECASE
+        ):
+            return True
+    return False
 
 
 def recorded_publisher_heading(
@@ -443,18 +448,61 @@ def recorded_publisher_heading(
     return heading
 
 
+def _heading_row(record: Any) -> RecordedHeadingRow:
+    return RecordedHeadingRow(
+        citation_path=record.row.citation_path,
+        version=record.row.version,
+        source_path=record.row.source_path,
+        heading=record.heading if isinstance(record.heading, str) else None,
+        metadata=record.metadata if isinstance(record.metadata, Mapping) else {},
+    )
+
+
+def publisher_heading_in_records(unit: Any, records: Iterable[Any]) -> str | None:
+    """The witnessed publisher heading of ``unit`` among its release's rows.
+
+    ``records`` are the active rows of the unit's jurisdiction and document
+    class (bodyless rows included). The unit's citation path and its parent's
+    must each name exactly one row there; the witness is
+    :func:`recorded_publisher_heading`. The encoder and the start-date check
+    both read the heading through this function.
+    """
+
+    citation_path = unit.row.citation_path
+    parent_path = citation_path.rpartition("/")[0]
+    if not parent_path:
+        return None
+    family = [
+        record
+        for record in records
+        if record.row.citation_path == parent_path
+        or record.row.citation_path.rpartition("/")[0] == parent_path
+    ]
+    units = [r for r in family if r.row.citation_path == citation_path]
+    parents = [r for r in family if r.row.citation_path == parent_path]
+    if len(units) != 1 or len(parents) != 1 or units[0].row != unit.row:
+        return None
+    return recorded_publisher_heading(
+        _heading_row(unit),
+        parent=_heading_row(parents[0]),
+        siblings=tuple(_heading_row(r) for r in family if r is not units[0]),
+    )
+
+
 def corpus_publisher_heading(
     corpus_citation_path: str,
     release: object,
     *,
-    attested_row: Mapping[str, Any] | None,
+    attestation: object,
 ) -> str | None:
     """The unit's recorded publisher heading in a bound release, or ``None``.
 
-    The unit row must be the row the source attestation names (same
-    ``record_id``, provision file digest and citation path): a heading read
-    for any other row is never this unit's evidence. Without a release, an
-    attestation or a readable scope there is no heading.
+    The source attestation must have resolved this citation in this release
+    (same release name, content digest and selector digest), and the unit
+    row must be the row it names (same ``record_id``, provision file digest
+    and citation path): a heading read for any other row or release is never
+    this unit's evidence. Without a release, an attestation or a readable
+    scope there is no heading.
     """
 
     from axiom_encode.corpus_resolver import (
@@ -465,53 +513,42 @@ def corpus_publisher_heading(
     if (
         not corpus_citation_path
         or not isinstance(release, LocalCorpusRelease)
-        or not isinstance(attested_row, Mapping)
+        or not isinstance(attestation, Mapping)
+    ):
+        return None
+    attested_row = attestation.get("row")
+    if (
+        not isinstance(attested_row, Mapping)
+        or attestation.get("resolved_corpus_citation_path") != corpus_citation_path
+        or attestation.get("corpus_release") != release.name
+        or attestation.get("corpus_release_content_sha256") != release.content_sha256
+        or attestation.get("corpus_release_selector_sha256") != release.selector_sha256
+        or attested_row.get("citation_path") != corpus_citation_path
     ):
         return None
     parts = corpus_citation_path.split("/")
     if len(parts) < 3 or not all(parts):
         return None
-    parent_path = corpus_citation_path.rpartition("/")[0]
     try:
-        records = [
-            record
-            for record in iter_active_local_corpus_rows(
+        records = tuple(
+            iter_active_local_corpus_rows(
                 release,
                 jurisdiction=parts[0],
                 document_class=parts[1],
                 include_bodyless=True,
             )
-            if record.row.citation_path == parent_path
-            or record.row.citation_path.rpartition("/")[0] == parent_path
-        ]
+        )
     except Exception:  # noqa: BLE001 - no heading is never a pass
         return None
-
-    def read(record: Any) -> RecordedHeadingRow:
-        return RecordedHeadingRow(
-            citation_path=record.row.citation_path,
-            version=record.row.version,
-            source_path=record.row.source_path,
-            heading=record.heading if isinstance(record.heading, str) else None,
-            metadata=record.metadata if isinstance(record.metadata, Mapping) else {},
-        )
-
     units = [r for r in records if r.row.citation_path == corpus_citation_path]
-    parents = [r for r in records if r.row.citation_path == parent_path]
-    if len(units) != 1 or len(parents) != 1:
-        return None
-    unit = units[0]
     if (
-        attested_row.get("citation_path") != corpus_citation_path
-        or attested_row.get("record_id") != unit.row.record_id
-        or attested_row.get("provision_file_sha256") != unit.row.provision_file_sha256
+        len(units) != 1
+        or attested_row.get("record_id") != units[0].row.record_id
+        or attested_row.get("provision_file_sha256")
+        != units[0].row.provision_file_sha256
     ):
         return None
-    return recorded_publisher_heading(
-        read(unit),
-        parent=read(parents[0]),
-        siblings=tuple(read(r) for r in records if r is not unit),
-    )
+    return publisher_heading_in_records(units[0], records)
 
 
 # --------------------------------------------------------------------------

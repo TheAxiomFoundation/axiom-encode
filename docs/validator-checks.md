@@ -341,8 +341,22 @@ dates:
   starts on or after `source_as_of` (2026-07-17 gives 2026-08-01; 2026-07-01
   gives 2026-07-01);
 - a date that the evidence text of a proof atom of the same rule with
-  `kind: effective_period` prints; or
+  `kind: effective_period` prints;
+- the one date, with a four-digit year, that the unit's recorded publisher
+  heading prints (see below); or
 - a version start of an export that the module verifiably imports.
+
+The recorded publisher heading is the corpus row's `heading` when a structural
+witness in the bound release shows that it is the unit's own text cut from
+the publisher document (`recorded_publisher_heading`): the heading is not
+empty; the unit's parent row (same version) records the same `source_path`;
+the heading is not the parent's heading or the title of the unit or the
+parent; it does not print the unit's position (its last citation segment, with
+any separator, or its `page_number`); and no sibling records the same heading.
+The check reads it only for the row that the source attestation resolved for
+this citation in this release. The heading must print no other date. The
+encoder shows the same heading as `heading` in `provision-metadata.txt` (when
+the unit has manifest metadata), and the prompt's start rule then names it.
 
 The check uses the floor as a proposed calendar convention. Its calculation
 establishes no legal commencement, first corpus custody or text continuity,

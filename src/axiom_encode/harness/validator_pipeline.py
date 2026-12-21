@@ -39759,20 +39759,16 @@ class ValidatorPipeline:
         """Add the unit's recorded publisher heading from the bound release.
 
         Only for a manual unit (the scope of the check), and only for the row
-        the attestation resolved for this citation: a heading of any other
-        row is never this unit's evidence.
+        the attestation resolved for this citation in this release: a heading
+        of any other row or release is never this unit's evidence.
         """
 
-        if not is_manual_citation(corpus_citation_path) or not isinstance(
-            attestation, Mapping
-        ):
-            return evidence
-        if attestation.get("resolved_corpus_citation_path") != corpus_citation_path:
+        if not is_manual_citation(corpus_citation_path):
             return evidence
         heading = corpus_publisher_heading(
             corpus_citation_path,
             self.local_corpus_release,
-            attested_row=attestation.get("row"),
+            attestation=attestation,
         )
         if heading is None:
             return evidence

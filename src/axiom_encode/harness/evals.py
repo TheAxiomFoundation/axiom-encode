@@ -248,6 +248,7 @@ from .source_completeness import (
 )
 from .start_date_evidence import (
     is_manual_citation,
+    publisher_heading_in_records,
     start_date_evidence_from_metadata,
 )
 from .validator_pipeline import (
@@ -1298,6 +1299,9 @@ class EvalWorkspace:
     source_metadata: dict[str, object] | None = None
     provision_metadata_file: Path | None = None
     provision_metadata_text: str | None = None
+    # The witnessed publisher heading that `provision-metadata.txt` shows
+    # (`CorpusSourceUnit.publisher_heading`); the start-date rule names it.
+    publisher_heading: str | None = None
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     dropped_amendment_documents: tuple[dict[str, object], ...] = ()
     context_files: list[EvalContextFile] = field(default_factory=list)
@@ -1350,6 +1354,10 @@ class CorpusSourceUnit:
     provision_metadata: dict[str, object] = field(default_factory=dict)
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     amendment_request: str | None = None
+    # The unit row's heading when the structural witness shows it is the
+    # publisher's own text and `provision_metadata` shows it
+    # (`start_date_evidence.publisher_heading_in_records`).
+    publisher_heading: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2159,6 +2167,7 @@ def run_source_eval(
                     policy_path=policy_path,
                     source_metadata_payload=source_metadata_payload,
                     provision_metadata=source_unit.provision_metadata,
+                    publisher_heading=source_unit.publisher_heading,
                     amendment_documents=source_unit.amendment_documents,
                     runtime_axiom_rules_path=runtime_axiom_rules_path,
                     mode=mode,
@@ -2284,23 +2293,34 @@ def _curated_provision_metadata(
 
 def _with_recorded_heading(
     provision_metadata: dict[str, object],
-    row: _corpus_resolver.ActiveCorpusBodyRow | None,
-) -> dict[str, object]:
-    """Add the unit row's recorded ``heading`` under its corpus field name.
+    publisher_heading: str | None,
+) -> tuple[dict[str, object], str | None]:
+    """Show the unit's witnessed publisher heading under its corpus field name.
 
-    The resolver binds the body alone into ``source.txt``; the row's heading
-    (for example a table block headed "Effective: October 1, 2025") is
-    otherwise dropped. The heading is added as recorded, unless the metadata
-    already shows the same text as ``title`` or ``heading``. Whether a date
-    in it supports a start date is decided by the start-date check, not here.
+    ``publisher_heading`` is the row's heading when the structural witness
+    shows it is the publisher's own text
+    (:func:`start_date_evidence.publisher_heading_in_records`); the resolver
+    binds the body alone into ``source.txt``, so the heading is otherwise
+    dropped. Metadata that is empty stays empty (an empty mapping keeps the
+    source-text-only prompt). Metadata that already shows the same text as
+    ``title`` or ``heading`` is kept as is; metadata whose own ``heading``
+    differs is kept, and the heading is then not shown. Returns the metadata
+    and the heading it shows, or ``None``.
     """
 
-    heading = row.heading if row is not None else None
-    if not isinstance(heading, str) or not heading.strip():
-        return provision_metadata
-    if "heading" in provision_metadata or provision_metadata.get("title") == heading:
-        return provision_metadata
-    return {**provision_metadata, "heading": heading}
+    if publisher_heading is None or not provision_metadata:
+        return provision_metadata, None
+    key = " ".join(publisher_heading.split()).casefold()
+    shown = {
+        " ".join(value.split()).casefold()
+        for name in ("title", "heading")
+        if isinstance(value := provision_metadata.get(name), str)
+    }
+    if key in shown:
+        return provision_metadata, publisher_heading
+    if "heading" in provision_metadata:
+        return provision_metadata, None
+    return {**provision_metadata, "heading": publisher_heading}, publisher_heading
 
 
 def _drop_mechanical_metadata(value: object) -> object:
@@ -7370,6 +7390,7 @@ def prepare_eval_workspace(
     extra_context_paths: list[Path] | None = None,
     review_findings_paths: list[Path] | None = None,
     target_relative_output: Path | None = None,
+    publisher_heading: str | None = None,
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
@@ -7845,6 +7866,15 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
+        # Named by the start-date rule only when the written file shows it
+        # (the metadata render is bounded and can be truncated).
+        publisher_heading=(
+            publisher_heading
+            if publisher_heading is not None
+            and json.dumps(publisher_heading, ensure_ascii=False)
+            in (provision_metadata_text or "")
+            else None
+        ),
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
         amendment_documents=rendered_context.amendment_documents,
@@ -8265,7 +8295,12 @@ def resolve_corpus_source_unit(
                     },
                     **provision_metadata,
                 }
-        provision_metadata = _with_recorded_heading(provision_metadata, target_row)
+        provision_metadata, publisher_heading = _with_recorded_heading(
+            provision_metadata,
+            publisher_heading_in_records(target_row, active_records)
+            if target_row is not None and target_row.row == resolved.row
+            else None,
+        )
         return CorpusSourceUnit(
             requested=resolved.requested,
             citation_path=resolved.citation_path,
@@ -8274,6 +8309,7 @@ def resolve_corpus_source_unit(
             source_attestation=resolved.to_attestation(),
             resolved_source=resolved,
             provision_metadata=provision_metadata,
+            publisher_heading=publisher_heading,
             amendment_documents=_discover_amendment_documents(
                 active_records,
                 release=release,
@@ -13003,6 +13039,7 @@ def _run_single_eval_once(
         mode=mode,
         source_metadata_payload=source_metadata_payload,
         provision_metadata=source_unit.provision_metadata,
+        publisher_heading=source_unit.publisher_heading,
         amendment_documents=source_unit.amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
@@ -13590,6 +13627,7 @@ def _run_single_source_eval(
     review_findings_paths: list[Path] | None = None,
     require_complete_source_unit: bool = False,
     amendment_request: str | None = None,
+    publisher_heading: str | None = None,
 ) -> EvalResult:
     """Run one eval on a corpus-backed source unit rather than a USC citation."""
     workspace = prepare_eval_workspace(
@@ -13601,6 +13639,7 @@ def _run_single_source_eval(
         mode=mode,
         source_metadata_payload=source_metadata_payload,
         provision_metadata=provision_metadata,
+        publisher_heading=publisher_heading,
         amendment_documents=amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
@@ -15397,6 +15436,7 @@ Preferred principal output:
                 expression_date=start_date_evidence.expression_date,
                 evidence_floor=start_date_evidence.evidence_floor,
                 preferred_start=start_date_evidence.preferred_start,
+                publisher_heading=workspace.publisher_heading,
             )
         )
     elif (

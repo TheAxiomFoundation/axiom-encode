@@ -17,7 +17,12 @@ import pytest
 import yaml
 
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.evals import resolve_corpus_source_unit
+from axiom_encode.harness.evals import (
+    _build_eval_prompt,
+    parse_runner_spec,
+    prepare_eval_workspace,
+    resolve_corpus_source_unit,
+)
 from axiom_encode.harness.start_date_evidence import (
     RecordedHeadingRow,
     StartDateEvidence,
@@ -27,7 +32,7 @@ from axiom_encode.harness.start_date_evidence import (
     text_prints_date,
 )
 from tests.test_evals import (
-    _workspace_prompt_for_source_unit,
+    _canonical_rulespec_content_root,
     _write_test_corpus_release,
 )
 
@@ -151,6 +156,9 @@ def test_document_label_is_not_a_publisher_heading(heading, unit):
         ("page-7", "Page 7", {"page_number": "7"}),
         # A label built from the citation segment.
         ("7201", "HTS 7201 effective October 1, 2025", {}),
+        # A slug segment printed with a space for its separator.
+        ("section-3", "Section 3 (Rev. October 1, 2025)", {}),
+        ("chapter_3.1", "CHAPTER 3 1", {}),
     ],
 )
 def test_position_label_is_not_a_publisher_heading(citation_segment, heading, unit):
@@ -186,6 +194,10 @@ def test_heading_shared_with_a_sibling_is_not_the_units_own():
         ("Effective: October 1, 20 20", date(2020, 10, 1), False),
         # An all-digit form with a two-digit year is an identifier as often.
         ("PM 06-05-03", date(2003, 6, 5), False),
+        # A two-digit year names no century, in any form.
+        ("Effective 1 October 25", date(2025, 10, 1), False),
+        ("Effective 1 October 25", date(1925, 10, 1), False),
+        ("Effective 1 October 2025", date(2025, 10, 1), True),
         # Two dates or a stray year name no single start.
         ("October 1, 2024 - September 30, 2025", date(2024, 10, 1), False),
         ("Effective October 1, 2025 (revised 2026)", date(2025, 10, 1), False),
@@ -374,14 +386,20 @@ def test_encode_reads_the_heading_of_the_attested_row_only(tmp_path):
         evidence = pipeline._complete_source_start_date_evidence(block(1))
         assert evidence is not None and evidence.publisher_heading is None, field
 
-    # The row is this unit's, but the attestation resolved another citation.
-    resolved_elsewhere = json.loads(json.dumps(unit.source_attestation))
-    resolved_elsewhere["resolved_corpus_citation_path"] = block(2)
-    pipeline = _pipeline(
-        release, source_metadata={"source_attestation": resolved_elsewhere}
-    )
-    evidence = pipeline._complete_source_start_date_evidence(block(1))
-    assert evidence is not None and evidence.publisher_heading is None
+    # The row is this unit's, but the attestation resolved another citation,
+    # or names another release.
+    for field, value in (
+        ("resolved_corpus_citation_path", block(2)),
+        ("corpus_release", "us-rulespec-other"),
+        ("corpus_release_content_sha256", "1" * 64),
+        ("corpus_release_selector_sha256", "2" * 64),
+    ):
+        elsewhere = json.loads(json.dumps(unit.source_attestation))
+        assert elsewhere[field]
+        elsewhere[field] = value
+        pipeline = _pipeline(release, source_metadata={"source_attestation": elsewhere})
+        evidence = pipeline._complete_source_start_date_evidence(block(1))
+        assert evidence is not None and evidence.publisher_heading is None, field
 
     # Without a bound release there is no heading.
     pipeline = vp.ValidatorPipeline(
@@ -411,51 +429,119 @@ def test_statute_units_get_no_publisher_heading(tmp_path):
     assert evidence is not None and evidence.publisher_heading is None
 
 
+def _workspace_and_prompt(tmp_path: Path, unit):
+    workspace = prepare_eval_workspace(
+        citation=unit.requested,
+        runner=parse_runner_spec("openai:gpt-5.4"),
+        output_root=tmp_path / "out",
+        source_text=unit.body,
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "dk"),
+        mode="cold",
+        source_metadata_payload={"source_attestation": unit.source_attestation},
+        provision_metadata=unit.provision_metadata,
+        publisher_heading=unit.publisher_heading,
+        amendment_documents=unit.amendment_documents,
+        extra_context_paths=[],
+    )
+    prompt = _build_eval_prompt(
+        unit.requested,
+        "cold",
+        workspace,
+        workspace.context_files,
+        target_file_name="target.yaml",
+        include_tests=True,
+        runner_backend="openai",
+    )
+    return workspace, prompt
+
+
 def test_encoder_sees_the_heading_and_source_txt_keeps_its_bytes(tmp_path):
     release = _write_test_corpus_release(tmp_path, _release_rows())
     unit = resolve_corpus_source_unit(block(1), release)
     assert unit.body == BODY
+    assert unit.publisher_heading == HEADINGS[1]
     assert unit.provision_metadata["heading"] == HEADINGS[1]
     assert unit.provision_metadata["title"] == TITLE
 
-    workspace, _prompt = _workspace_prompt_for_source_unit(tmp_path, unit)
+    workspace, prompt = _workspace_and_prompt(tmp_path, unit)
     source_bytes = Path(workspace.source_text_file).read_bytes()
     assert source_bytes == BODY.encode("utf-8")
     digest = hashlib.sha256(source_bytes).hexdigest()
     assert unit.source_attestation["resolved_text_sha256"] == digest
     metadata = json.loads(Path(workspace.provision_metadata_file).read_text())
     assert metadata["heading"] == HEADINGS[1]
+    # The start-date rule names the heading as support and prefers its date.
+    assert workspace.publisher_heading == HEADINGS[1]
+    assert f"recorded publisher heading {json.dumps(HEADINGS[1])}" in prompt
+    assert "Prefer a printed date (in `./source.txt` or in that heading)." in prompt
 
 
-def test_encoder_adds_no_heading_that_the_title_already_shows(tmp_path):
+def test_start_rule_is_unchanged_without_a_witnessed_heading(tmp_path):
+    shared = {1: HEADINGS[2], 2: HEADINGS[2]}
+    release = _write_test_corpus_release(tmp_path, _release_rows(shared))
+    unit = resolve_corpus_source_unit(block(1), release)
+    assert unit.publisher_heading is None
+    assert "heading" not in unit.provision_metadata
+    workspace, prompt = _workspace_and_prompt(tmp_path, unit)
+    assert workspace.publisher_heading is None
+    assert "recorded publisher heading" not in prompt
+    assert "Prefer a printed date. Without one, use the evidence floor" in prompt
+
+
+def test_encoder_shows_only_a_witnessed_heading(tmp_path):
+    def unit_row(n: int, heading: str, metadata: dict | None = None) -> dict:
+        return {
+            "citation_path": f"us-zz/manual/doc/block-{n}",
+            "body": "Text.",
+            "heading": heading,
+            "metadata": {"title": "Doc", "program": "SNAP"}
+            if metadata is None
+            else metadata,
+        }
+
     rows = [
         {
-            "citation_path": "us-zz/statute/1/2",
-            "body": "Text.",
-            "heading": "Short title",
+            "citation_path": "us-zz/manual/doc",
+            "heading": "Doc",
+            "metadata": {"title": "Doc"},
         },
+        unit_row(1, "Own heading"),
+        unit_row(2, "Shared heading"),
+        unit_row(3, "Shared heading"),
+        unit_row(4, "Block 4"),  # a position label
+        unit_row(5, "Empty metadata", {}),
+        unit_row(6, "Publisher heading", {"title": "Doc", "heading": "Other text"}),
+        # No manifest title: the resolver shows the heading as `title`.
+        unit_row(7, "Shown as title", {"program": "SNAP"}),
+        # The manifest title is the heading: a label, not witnessed.
+        unit_row(8, "Own title", {"title": "Own title"}),
+        # No parent row: a document-level unit.
         {
-            "citation_path": "us-zz/statute/1/3",
+            "citation_path": "us-zz/manual/lone",
             "body": "Text.",
-            "heading": "Same",
-            "metadata": {"title": "Same"},
-        },
-        {
-            "citation_path": "us-zz/statute/1/4",
-            "body": "Text.",
-            "heading": "Recorded",
-            "metadata": {"heading": "Publisher field", "title": "Title"},
+            "heading": "Lone",
+            "metadata": {"title": "Lone doc"},
         },
     ]
     release = _write_test_corpus_release(tmp_path, rows)
 
-    def metadata(path: str) -> dict:
-        return resolve_corpus_source_unit(path, release).provision_metadata
+    def resolved(path: str):
+        unit = resolve_corpus_source_unit(path, release)
+        return unit.provision_metadata, unit.publisher_heading
 
-    # Empty manifest metadata: the heading is the only metadata.
-    assert metadata("us-zz/statute/1/2") == {"heading": "Short title"}
-    # Already shown as the title.
-    assert "heading" not in metadata("us-zz/statute/1/3")
-    assert metadata("us-zz/statute/1/3")["title"] == "Same"
-    # A manifest field of the same name wins.
-    assert metadata("us-zz/statute/1/4")["heading"] == "Publisher field"
+    metadata, heading = resolved("us-zz/manual/doc/block-1")
+    assert metadata["heading"] == heading == "Own heading"
+    for path in ("doc/block-2", "doc/block-4", "lone"):
+        metadata, heading = resolved(f"us-zz/manual/{path}")
+        assert "heading" not in metadata and heading is None, path
+    # Empty metadata stays empty: the prompt keeps its source-text-only form.
+    assert resolved("us-zz/manual/doc/block-5") == ({}, None)
+    # A manifest field of the same name wins, and the heading is then not shown.
+    metadata, heading = resolved("us-zz/manual/doc/block-6")
+    assert metadata["heading"] == "Other text" and heading is None
+    # Already shown as the title: no second key, but it is the shown heading.
+    metadata, heading = resolved("us-zz/manual/doc/block-7")
+    assert metadata["title"] == heading == "Shown as title"
+    assert "heading" not in metadata
+    metadata, heading = resolved("us-zz/manual/doc/block-8")
+    assert "heading" not in metadata and heading is None
