@@ -150,11 +150,13 @@ CURRENCY_DATE_FIELDS = (
     "nmac_current_through",
 )
 STATED_DATE_FIELDS = EFFECTIVE_DATE_FIELDS + CURRENCY_DATE_FIELDS
-# Metadata fields whose date records how the corpus captured the text, not
-# what the text says: they never bar the snapshot. ``expression_date`` is
-# mechanical only while it equals ``source_as_of``.
+# Metadata keys (at any depth) whose date records how the corpus captured the
+# text, not what the text says: they never bar the snapshot. Any other date
+# bars it unless it equals ``source_as_of`` (it then restates the snapshot,
+# as an ``expression_date`` equal to ``source_as_of`` does).
 MECHANICAL_DATE_FIELDS = (
     "source_as_of",
+    "retrieved",
     "retrieved_at",
     "retrieval_date",
     "retrieved_date",
@@ -195,14 +197,30 @@ class MetadataStartDates:
         return bool(self.dates or self.unreadable_fields)
 
 
-def _holds_iso_date(value: object) -> bool:
+def _states_another_date(value: object, source_as_of: date | None) -> bool:
+    """Whether ``value`` holds an ISO date other than ``source_as_of``.
+
+    Mappings and lists are read at every depth; a key in
+    :data:`MECHANICAL_DATE_FIELDS` is skipped at every depth. A date that
+    is not a calendar date is never ``source_as_of``.
+    """
+
     if isinstance(value, str):
-        return bool(_ANY_ISO_DATE.search(value))
+        return any(
+            _strict_iso_date(found) != source_as_of or source_as_of is None
+            for found in _ANY_ISO_DATE.findall(value)
+        )
     if isinstance(value, Mapping):
-        return any(_holds_iso_date(item) for item in value.values())
+        return any(
+            _states_another_date(item, source_as_of)
+            for key, item in value.items()
+            if str(key) not in MECHANICAL_DATE_FIELDS
+        )
     if isinstance(value, (list, tuple)):
-        return any(_holds_iso_date(item) for item in value)
-    return isinstance(value, date)
+        return any(_states_another_date(item, source_as_of) for item in value)
+    if isinstance(value, date):
+        return value != source_as_of
+    return False
 
 
 def metadata_start_dates(
@@ -214,10 +232,10 @@ def metadata_start_dates(
 
     A stated field with a strict ``YYYY-MM-DD`` value is a stated date. A
     stated field with any other value, a note field that prints a date, and
-    any other field whose value holds an ISO date (except the mechanical
-    fields, and ``expression_date`` while it equals ``source_as_of``: the
-    argument, else the metadata's own ``source_as_of``) are unreadable: they
-    bar the snapshot and support nothing.
+    any other field whose value holds an ISO date other than ``source_as_of``
+    (the argument, else the metadata's own ``source_as_of``; the keys in
+    :data:`MECHANICAL_DATE_FIELDS` are skipped at every depth) are
+    unreadable: they bar the snapshot and support nothing.
     """
 
     if not isinstance(metadata, Mapping):
@@ -245,14 +263,7 @@ def metadata_start_dates(
     for name in sorted(str(key) for key in metadata):
         if name in listed or name in MECHANICAL_DATE_FIELDS:
             continue
-        value = metadata.get(name)
-        if (
-            name == "expression_date"
-            and source_as_of is not None
-            and _strict_iso_date(value) == source_as_of
-        ):
-            continue
-        if _holds_iso_date(value):
+        if _states_another_date(metadata.get(name), source_as_of):
             unreadable.append(name)
     return MetadataStartDates(tuple(dates), tuple(unreadable))
 

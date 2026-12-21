@@ -908,6 +908,38 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
 
 
 @pytest.mark.parametrize(
+    "metadata",
+    [
+        # A renderer provenance block: its retrieval timestamp is a capture
+        # field at any depth, and its URL carries only the snapshot date.
+        {
+            "paragraph_evidence": {
+                "renderer_url": "https://example.test/renderer/2026-07-17/title-7",
+                "retrieved": "2026-12-03",
+            }
+        },
+        {"verified": "2026-07-17", "source_as_of": "2026-07-17"},
+        {"capture": [{"fetched_at": "2026-12-03T10:00:00Z"}]},
+    ],
+)
+def test_capture_dates_and_the_snapshot_date_leave_the_snapshot(metadata):
+    read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
+    assert read == MetadataStartDates()
+    assert found(module("2026-08-01"), evidence(stated_metadata=read)) == []
+
+
+def test_a_file_creation_date_apart_from_the_snapshot_bars_it():
+    # A statute row's `created_date` (the date its file was made) is not a
+    # capture field: it dates the text apart from the snapshot.
+    read = metadata_start_dates({"created_date": "2026-04-17"}, source_as_of=SNAPSHOT)
+    assert read.unreadable_fields == ("created_date",)
+    ev = evidence(stated_metadata=read, unit_citation_paths=(STATUTE,))
+    assert found(module("2026-08-01"), ev, citation=STATUTE) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+
+
+@pytest.mark.parametrize(
     "entry, problem",
     [
         (dict(GOOD_ENTRY, effective_from="2024-02-30"), "effective_from"),
