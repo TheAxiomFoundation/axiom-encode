@@ -51672,6 +51672,10 @@ def _rule_reads_only_its_row(
         if not formulas:
             return False
         for formula in formulas:
+            # The engine lexes a module's formulas as one text, so an open
+            # triple quote could run on into another rule's formula.
+            if '"""' in formula:
+                return False
             tokens = _rulespec_formula_tokens(formula)
             if tokens is None:
                 return False

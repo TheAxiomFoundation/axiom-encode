@@ -712,3 +712,7 @@ def test_a_sets_relation_in_the_module_stops_the_split_end_to_end():
 
     assert not _paired_issues([_table_case(rows, PAIR_VALUES)])
     assert _paired_issues([_table_case(rows, PAIR_VALUES)], payload=payload)
+
+
+def test_a_triple_quote_in_a_formula_gives_no_row_proof():
+    assert not _proof(_rules('not exemption_applies """'))
