@@ -48488,9 +48488,11 @@ def _clause_comparison_witness(
     # The selector is a declared input (a derived selector can hold its own,
     # unstated threshold), and every comparison on it keeps a stated bound in
     # one direction or the other: an unstated cap may also decide the output.
-    # Either the pair is a near pair: both values lie within one unit (a cent
-    # for Money, one for a count) of the constant of the comparison that
-    # changes, so no other threshold can lie between them. Or the output reads
+    # Either the pair is a near pair: the two values are one unit apart (a
+    # cent for Money, one for a count) and lie within that unit of the
+    # constant of the comparison that changes, so no other threshold can lie
+    # between them. (A near pair may still meet an unstated cap far from the
+    # bound; it does isolate the stated bound, which is what this check asks.) Or the output reads
     # the selector only through its comparisons: no arithmetic on it and no
     # other local rule on the target's path reads it.
     selector_reads = sum(
@@ -48498,6 +48500,12 @@ def _clause_comparison_witness(
         for expression in expressions
         for node in ast.walk(expression)
     )
+    # The parsed expressions are capped in number and depth; every token of
+    # the selector in the whole formula text must be among the parsed reads.
+    if selector_reads != _FORMULA_IDENTIFIER.findall(formula).count(
+        witness.selector_name
+    ):
+        return False
     read_only_in_comparisons = selector_reads == len(resolved) and not any(
         witness.selector_name in _rule_transitive_read_names(name, principal_rules)
         for name in witness_reads
@@ -48516,6 +48524,7 @@ def _clause_comparison_witness(
     near_pair = (
         step is not None
         and len(changing_constants) == 1
+        and abs(ordinary_value - exception_value) <= step + 1e-9
         and all(
             abs(value - float(next(iter(changing_constants)))) <= step + 1e-9
             for value in (ordinary_value, exception_value)

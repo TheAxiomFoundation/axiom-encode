@@ -536,6 +536,47 @@ def test_far_pair_binds_when_the_selector_is_read_only_in_its_comparison():
     assert PAIR not in _net_variant_checks(NET_CLAUSE, formula, _low_far_cases())
 
 
+def test_pair_two_steps_apart_is_not_a_near_pair():
+    """40.00 and 40.02 straddle a helper gate at exactly the minimum."""
+
+    formula = (
+        f"if {TOGGLE} >= flat_minimum and outlay_gate > 0: flat_amount\n"
+        "          else: 0"
+    )
+    gate = _derived(
+        NET_CITATION,
+        NET_NOTICE,
+        "outlay_gate",
+        "Money",
+        f"max(0, {TOGGLE} - flat_minimum)",
+    )
+    cases = [
+        _net("two_cents_above", {TOGGLE: 40.02}, {TARGET: 150, "outlay_gate": 0.01}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 0, "outlay_gate": 0}),
+    ]
+    assert PAIR in _net_checks([*cases, *SIDE_CASES], module=_net_rule(formula) + gate)
+
+
+def test_selector_read_beyond_the_parsed_expressions_is_refused():
+    """The expression scan is capped; a read past the cap still counts."""
+
+    padding = "".join("          elif flat_amount < 1: 0\n" for _ in range(130))
+    formula = (
+        "if flat_amount < 1: 0\n"
+        + padding
+        + f"          elif {TOGGLE} >= flat_minimum: "
+        f"flat_amount * min(1, max(0, {TOGGLE} - 450))\n"
+        "          else: 0"
+    )
+    # The far case asserts what the capped scan reads (150), not the full
+    # formula's 50: the scan is what the route must not trust.
+    cases = [
+        _net("far_above", {TOGGLE: 500}, {TARGET: 150}),
+        _net("well_below", {TOGGLE: 10}, {TARGET: 0}),
+    ]
+    assert PAIR in _net_variant_checks(NET_CLAUSE, formula, cases)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)
