@@ -77,14 +77,16 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     (``943.34 1 0.00 943.34``), and paragraphs that open with ``N``, whitespace
     and a capital letter (``1 Not the FBR; ...``). The paragraph labels in text
     order must be exactly ``1..k``. All or nothing for the unit: every bare
-    integer between two amounts (any spacing) must be one of ``1..k`` and stand
+    integer between two amounts within one line must be one of ``1..k`` and stand
     before the first footnote, and every footnote must have a marker; one other
     such integer (a household-size column, ``24.00 1 298.00 9 2,007.00``) voids
-    the release. The table must also hold a row of two amounts or more with no
-    bare integer (markers are sparse, so a marker is an extra cell and not a
-    column). Refusals only: a marker whose left amount times it is the right
-    amount (``45.00 2 90.00``, a rate, a count and a total), and a footnote
-    label that a count or unit word follows (``1 Person households ...``).
+    the release. Each row with a marker (a run of amounts and bare integers on
+    one line) needs a row with the same number of amounts and no bare integer
+    (markers are sparse, so a marker is an extra cell and not a column; a
+    shorter total row proves nothing). Refusals only: a marker whose left
+    amount times it is the right amount (``45.00 2 90.00``, a rate, a count
+    and a total), and a footnote whose first three words hold a count or unit
+    word (``1 Person households ...``, ``1 Additional person adds ...``).
     Only the markers and the paragraph labels are discharged; other numbers of
     the footnote text keep their demand.
 ``list-ordinal/sentence-enumeration``
@@ -990,8 +992,9 @@ def running_header_discharges(
 # is all or nothing for the unit: the footnote paragraphs are exactly 1..k,
 # every bare integer between two amounts is one of 1..k, stands before the
 # first footnote with one space on each side, every footnote is referenced, and
-# the table has a row with no marker. A marker that reads as a count between a
-# rate and its total, or a footnote label that a count word follows, voids it.
+# each marked row has an unmarked row of the same width. A marker that reads as
+# a count between a rate and its total, or a footnote that opens with a count
+# word, voids it.
 
 # A two-decimal amount, with an optional dollar sign and thousands commas.
 _FOOTNOTE_AMOUNT = re.compile(r"\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2}")
@@ -1035,19 +1038,27 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
     labels = [int(match["n"]) for match in definitions]
     if not labels or labels != list(range(1, len(labels) + 1)) or len(labels) > 9:
         return ()
-    # Refusal only: a label that a count or unit word follows (`1 Person
-    # households receive ...`) is a quantity, not a footnote label.
-    if any(
-        _MORE_VALUE_AFTER.match(text, match.end("n"))
-        or re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end("n") :])
-        for match in definitions
-    ):
-        return ()
+    # Refusal only: a paragraph whose first three words hold a count or unit
+    # word (`1 Person households ...`, `1 Additional person adds ...`) counts,
+    # it is no footnote.
+    for match in definitions:
+        for word in list(
+            re.finditer(r"[ \t]+\S+", text[: match.end()][match.end("n") :])
+        )[:3]:
+            start = match.end("n") + word.start()
+            if _MORE_VALUE_AFTER.match(text, start) or re.match(
+                r"[ \t]+[\"“‘'(]?" + _US_MANUAL_QUANTITY_WORD, text[start:]
+            ):
+                return ()
     first_definition = definitions[0].start("n")
     markers: list[tuple[_TableToken, _TableToken, _TableToken]] = []
-    # A row of two amounts or more with no bare integer in it: the table has
-    # unmarked rows, so a bare integer is an extra cell, not a column.
-    unmarked_row = False
+    # Rows: maximal runs of amounts and bare integers on one line. The width
+    # of a row is its number of amounts. A row with a marker needs a row of
+    # the same width with no bare integer at all: the table has unmarked rows
+    # of that shape, so the integer is an extra cell, not a column. A shorter
+    # total or summary row proves nothing.
+    row_width: dict[tuple[int, int], int] = {}
+    unmarked_widths: set[int] = set()
     for tokens in _line_tokens(text):
         row: list[_TableToken] = []
         for token in [*tokens, None]:
@@ -1061,10 +1072,11 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
             ):
                 row.append(token)
                 continue
-            if len(row) >= 2 and all(
-                _FOOTNOTE_AMOUNT.fullmatch(item.text) for item in row
-            ):
-                unmarked_row = True
+            width = sum(1 for item in row if _FOOTNOTE_AMOUNT.fullmatch(item.text))
+            for item in row:
+                row_width[item.span] = width
+            if width >= 2 and width == len(row):
+                unmarked_widths.add(width)
             row = []
         for left, middle, right in zip(tokens, tokens[1:], tokens[2:]):
             if not (
@@ -1086,7 +1098,9 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
             markers.append((left, middle, right))
     if {int(middle.text) for _, middle, _ in markers} != set(labels):
         return ()
-    if not unmarked_row:
+    if any(
+        row_width.get(middle.span) not in unmarked_widths for _, middle, _ in markers
+    ):
         return ()
     # Refusal only: `45.00 2 90.00` reads as a rate, a count and their product.
     if any(
@@ -1236,6 +1250,8 @@ def sentence_enumeration_discharges(
         if discharge.rule == RULE_SECTION_LABEL
     )
     found: list[StructuralLabelDischarge] = []
+    # A label that a line grammar discharges already keeps that rule's record.
+    covered = {item.span for item in list_ordinal_discharges(text)}
     for form in (_LIST_FORMS["close"], _LIST_FORMS["paren"]):
         tokens = _enumeration_tokens(text, form, section_label_ends)
         index = 0
@@ -1265,9 +1281,6 @@ def sentence_enumeration_discharges(
                 and all(token.capital for token in run)
                 and not _enumeration_counts_its_items(run)
             ):
-                # A label that a line grammar discharges already keeps that
-                # rule's record.
-                covered = {item.span for item in list_ordinal_discharges(text)}
                 found.extend(
                     StructuralLabelDischarge(
                         RULE_SENTENCE_ENUMERATION, token.digits, token.label

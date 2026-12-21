@@ -196,7 +196,7 @@ def test_an_interleaved_key_column_voids_every_marker(readings):
     # 1 nor 2 is proven a marker.
     source = (
         "Size Need Size Limit 24.00 1 298.00 9 2,007.00 2 546.00 "
-        "Total 310.00 2,849.00"
+        "Total 310.00 320.00 330.00 2,849.00"
         "\n\n1 Not the base; the amount is the base less the offset."
         "\n\n2 Not the base; the amount is a cap."
     )
@@ -252,11 +252,26 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         # Every row has its integer: no unmarked row proves an extra cell.
         "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00"
         "\n\n1 One visit.\n\n2 Two visits.",
+        # A total row is shorter than the marked rows: no unmarked row of
+        # their width proves an extra cell.
+        "Service Rate Units Discount Total A 45.00 1 0.00 45.00 "
+        "B 30.00 2 5.00 55.00 Total 5.00 100.00"
+        "\n\n1 Office visit.\n\n2 Home visit.",
+        "Service Rate Units Discount Total A 45.00 1 0.00 45.00 Total 0.00 45.00"
+        "\n\n1 Office visit.",
     ],
-    ids=["rate-units-total", "amount-months-total", "product", "every-row-marked"],
+    ids=[
+        "rate-units-total",
+        "amount-months-total",
+        "product",
+        "every-row-marked",
+        "short-total-row",
+        "short-total-row-one-footnote",
+    ],
 )
 def test_a_count_column_is_no_marker(readings, source):
-    _assert_kept(readings, source, MANUAL, {1.0, 2.0})
+    # `_assert_kept` also checks that the marker rules change no demand.
+    _assert_kept(readings, source, MANUAL, {1.0})
     assert labels.footnote_marker_discharges(source) == ()
 
 
@@ -267,8 +282,17 @@ def test_a_count_column_is_no_marker(readings, source):
         "\n\n1 Person households receive $291.\n\n2 Persons receive $535.",
         # With an unmarked row: the count word alone refuses.
         TABLE + "\n\n1 Person households receive $291.\n\n2 Persons receive $535.",
+        # A count word among the first three words.
+        TABLE + "\n\n1 Additional person adds $150.\n\n2 Additional people add $280.",
+        TABLE
+        + "\n\n1 Dependent households receive $291.\n\n2 Dependents receive $535.",
     ],
-    ids=["household-sizes", "household-sizes-unmarked-row"],
+    ids=[
+        "household-sizes",
+        "household-sizes-unmarked-row",
+        "additional-person",
+        "dependent-households",
+    ],
 )
 def test_a_label_that_counts_is_no_footnote(readings, source):
     _assert_kept(readings, source, MANUAL, {1.0, 2.0})
