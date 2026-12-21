@@ -1,0 +1,127 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us-ar/manual/dhs/snap-policy-manual/page-412
+    source_sha256: 86a3b1db236bb71ffc0ffa8df9ff5511a4973356a7d447a9b28cbb494b88e5e4
+  summary: |-
+    A household submitting an untimely recertification form loses the right to uninterrupted benefits.
+    Benefits will be prorated for eligible households that reapply after their certification period expires, even though the application is classified as a recertification.
+inputs:
+  - name: recertification_application_received_after_timely_filing_deadline
+    entity: Household
+    dtype: Boolean
+    period: Month
+  - name: application_receipt_days_after_expiration_month_end
+    entity: Household
+    dtype: Integer
+    period: Month
+  - name: applies_before_end_of_current_certification_period
+    entity: Household
+    dtype: Boolean
+    period: Month
+  - name: application_processing_has_delays
+    entity: Household
+    dtype: Boolean
+    period: Month
+  - name: household_is_eligible
+    entity: Household
+    dtype: Boolean
+    period: Month
+  - name: reapplies_after_certification_period_expires
+    entity: Household
+    dtype: Boolean
+    period: Month
+rules:
+  - name: untimely_recertification_receipt_limit_days
+    kind: parameter
+    dtype: Integer
+    source: SNAP Certification Manual §10400, untimely application receipt window.
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us-ar/manual/dhs/snap-policy-manual/page-412
+              excerpt: A recertification application received after the household’s deadline to timely file, but within thirty (30) days of the last day of the month in which the household’s certification period expired, is classified as an untimely application.
+    versions:
+      - effective_from: '2021-01-01'
+        formula: |-
+          30
+  - name: untimely_recertification_application
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: SNAP Certification Manual §10400, untimely application classification.
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: definition
+            source:
+              corpus_citation_path: us-ar/manual/dhs/snap-policy-manual/page-412
+              excerpt: A recertification application received after the household’s deadline to timely file, but within thirty (30) days of the last day of the month in which the household’s certification period expired, is classified as an untimely application.
+    versions:
+      - effective_from: '2021-01-01'
+        formula: |-
+          recertification_application_received_after_timely_filing_deadline
+          and application_receipt_days_after_expiration_month_end <= untimely_recertification_receipt_limit_days
+  - name: untimely_recertification_loses_uninterrupted_benefits_right
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: SNAP Certification Manual §10400, loss of uninterrupted benefits right.
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-ar/manual/dhs/snap-policy-manual/page-412
+              excerpt: A household submitting an untimely recertification form loses the right to uninterrupted benefits.
+    versions:
+      - effective_from: '2021-01-01'
+        formula: |-
+          untimely_recertification_application
+  - name: recertification_first_month_proration_barred
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: SNAP Certification Manual §10400, first-month nonproration.
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-ar/manual/dhs/snap-policy-manual/page-412
+              excerpt: Supplemental Nutrition Assistance Program (SNAP) benefits for the first month of the certification period will not be prorated if the household applies before the end of its current certification period and there are no delays in the processing of the application.
+    versions:
+      - effective_from: '2021-01-01'
+        formula: |-
+          applies_before_end_of_current_certification_period
+          and not application_processing_has_delays
+  - name: postexpiration_reapplication_proration_required
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    source: SNAP Certification Manual §10400, eligible postexpiration reapplications.
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-ar/manual/dhs/snap-policy-manual/page-412
+              excerpt: Benefits will be prorated for eligible households that reapply after their certification period expires, even though the application is classified as a recertification.
+    versions:
+      - effective_from: '2021-01-01'
+        formula: |-
+          household_is_eligible
+          and reapplies_after_certification_period_expires

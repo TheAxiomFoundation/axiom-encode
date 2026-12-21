@@ -93,6 +93,7 @@
 /cmd/axiom-encode-apply-signer/ @PavelMakarchuk @MaxGhenis
 /cmd/axiom-encode-signing-supervisor/ @PavelMakarchuk @MaxGhenis
 /scripts/provision_verification_supervisor.py @PavelMakarchuk @MaxGhenis
+/scripts/install_retired_apply_inventory.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/entrypoint.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/runtime_attestation.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/signing_cli.py @PavelMakarchuk @MaxGhenis

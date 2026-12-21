@@ -1,0 +1,31 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usc-7-2025-d-4-subject-to-predicate-20261215",
+  "citation": "us/statute/7/2025/d/4",
+  "module_path": "statutes/7/2025/d/4.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "6b8b9a34a398575f050d90d554d57d114c110418",
+  "encoder_tree": "3639386cd47c82445586c13b69e94cb99cec26e7",
+  "encoder_version": "0.2.2446",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/usc-7-2025-d-4-subject-to-predicate/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/usc-7-2025-d-4-subject-to-predicate/candidate.test.yaml",
+    "source.txt": "tests/fixtures/usc-7-2025-d-4-subject-to-predicate/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.yaml": "8587d9e61c068391f03fdb8d81b0f97e186c2f58f064c47a0209c8e1fd5d1980",
+    "candidate.test.yaml": "3c29a826379b17fab19cf2c3123ec8d470baf4605bf94792ab95fb7250cbb65f",
+    "source.txt": "e915be6471e7e9ea21be88ae07dbff1f5900eb7ccb99bbb4a58625c8687e62da",
+    "issues.json": "bfb2b689063283798ca4abd9ef5ac853a38f32725db2ade49c4278812441fdf3"
+  }
+}

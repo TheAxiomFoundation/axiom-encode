@@ -206,6 +206,17 @@ _PUBLISH_WHY = (
     "The step publishes verified changes. The encode itself finished; a "
     "failure here means no pull request or no signed artifact for this run."
 )
+_APP_TOKEN_WHY = (
+    "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. "
+    "It mints the short-lived signing App token of the next repository step, "
+    "which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+)
+_APP_TOKEN_FIX = (
+    "Check that the signing App is installed on that repository with that "
+    "permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or "
+    "delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then "
+    "dispatch again."
+)
 _READ_LOG_FIX = (
     "Read the step's log for the exact refusal, correct that, and dispatch again."
 )
@@ -251,6 +262,18 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "again from the new main head.",
     ),
     (
+        "Expand source bundle input",
+        "The source bundle input could not be read",
+        "`source_bundle_json` is either a plain input, written byte for byte, "
+        "or one compact object (gzip+base64 of a retired source metadata "
+        "migration plan) whose key set, sha256 of the expanded bytes, single "
+        "gzip member and 8 MiB limit all hold.",
+        _INPUT_WHY,
+        "Build the compact form with `python3 -I "
+        "scripts/expand_source_bundle_input.py compact <plan.json>` and "
+        "dispatch that text unchanged, or send a plain input under 65 KB.",
+    ),
+    (
         "Refuse a reviewed candidate without a source pin",
         "The reviewed candidate has no source pin",
         "For a reviewed-candidate promotion, the candidate primary at the "
@@ -277,6 +300,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "for a reviewed retry.",
     ),
     (
+        "Create App token for checkout canonical RuleSpec country",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Checkout canonical RuleSpec country",
         "The RuleSpec country checkout failed",
         "`rulespec-<country>` exists and contains the commit in `rulespec_ref`.",
@@ -284,11 +314,25 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "Check the `country` and `rulespec_ref` inputs and dispatch again.",
     ),
     (
+        "Create App token for checkout axiom-corpus",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Checkout axiom-corpus",
         "The axiom-corpus checkout failed",
         "axiom-corpus contains the commit in `corpus_ref`.",
         _SETUP_WHY,
         "Check the `corpus_ref` input and dispatch again.",
+    ),
+    (
+        "Create App token for checkout axiom-rules-engine",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-rules-engine and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Checkout axiom-rules-engine",
@@ -349,6 +393,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "repository.",
     ),
     (
+        "Create App token for checkout RuleSpec-pinned axiom-compose",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-compose and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Checkout RuleSpec-pinned axiom-compose",
         "The pinned axiom-compose checkout failed",
         "axiom-compose contains the commit that the RuleSpec workflow "
@@ -368,6 +419,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _SETUP_WHY,
         "Dispatch with a `rulespec_ref` whose workflow toolchain pins the "
         "program engine, or correct the pin in the RuleSpec repository.",
+    ),
+    (
+        "Create App token for fetch RuleSpec-pinned program engine",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-rules-engine and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Fetch RuleSpec-pinned program engine",
@@ -504,6 +562,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "dispatch again.",
     ),
     (
+        "Create App token for download corpus export metadata",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Download corpus export metadata",
         "The corpus export run metadata cannot be downloaded",
         "The corpus export run named in the source bundle exists in "
@@ -523,6 +588,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "or run the export again.",
     ),
     (
+        "Create App token for download authenticated corpus export archive",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Download authenticated corpus export archive",
         "The corpus export archive cannot be downloaded",
         "The authenticated export artifact is still available.",
@@ -537,6 +609,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "reviewed shape.",
         _CORPUS_WHY,
         "Correct the provision run ids in `source_bundle_json`.",
+    ),
+    (
+        "Create App token for download authenticated provision export metadata",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Download authenticated provision export metadata",
@@ -556,6 +635,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _CORPUS_WHY,
         "Name successful, unexpired provision export runs of the pinned "
         "corpus commit, or run the export again.",
+    ),
+    (
+        "Create App token for download authenticated provision export archives",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Download authenticated provision export archives",
@@ -687,6 +773,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "dispatch a new promotion.",
     ),
     (
+        "Create App token for verify reviewed lane pull request base",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Verify reviewed lane pull request base",
         "The pull request base moved away from the encoded ref",
         "A publication token is available, and `pr_base_branch` still points "
@@ -701,6 +794,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The country and run identity give one canonical lane branch name.",
         _PUBLISH_WHY,
         _READ_LOG_FIX,
+    ),
+    (
+        "Create App token for push lane branch and open draft pull request",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents write and pull-requests write.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Push lane branch and open draft pull request",
@@ -719,6 +819,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _READ_LOG_FIX,
     ),
     (
+        "Create App token for check retired source metadata publication token",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Check retired source metadata publication token",
         "The publication token is not available",
         "The run has a token that can publish to the RuleSpec repository.",
@@ -733,6 +840,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _READ_LOG_FIX,
     ),
     (
+        "Create App token for verify retired source metadata pull request base",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Verify retired source metadata pull request base",
         "The migration pull request base moved away from the encoded ref",
         "`pr_base_branch` still points at `rulespec_ref`.",
@@ -745,6 +859,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The country and run identity give one canonical branch name.",
         _PUBLISH_WHY,
         _READ_LOG_FIX,
+    ),
+    (
+        "Create App token for push retired source metadata migration branch and open draft pull request",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents write and pull-requests write.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Push retired source metadata migration branch and open draft pull request",
