@@ -1,3 +1,7 @@
+## 0.2.2489
+
+- Pass the pinned rules engine to the retired source metadata migration (#2742)
+
 ## 0.2.2488
 
 - Witness branches through imported Judgments and derived rate-times-base limits (#2741)
