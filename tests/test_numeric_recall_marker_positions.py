@@ -259,6 +259,10 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "\n\n1 Office visit.\n\n2 Home visit.",
         "Service Rate Units Discount Total A 45.00 1 0.00 45.00 Total 0.00 45.00"
         "\n\n1 Office visit.",
+        # A data row shorter than the marked rows.
+        "Service Rate Units Discount Total A 45.00 1 0.00 45.00 "
+        "B 30.00 2 5.00 55.00 C 5.00 100.00"
+        "\n\n1 Office visit.\n\n2 Home visit.",
         # A total row of the marked rows' width is no data row.
         "Size Need Size Limit 24.00 1 298.00 2 546.00 Total 310.00 320.00 2,849.00"
         "\n\n1 Not the base; the amount is the base less the offset."
@@ -278,6 +282,7 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "every-row-marked",
         "short-total-row",
         "short-total-row-one-footnote",
+        "short-data-row",
         "same-width-total-row",
         "same-width-total-row-number-words",
         "same-width-total-row-rates",
