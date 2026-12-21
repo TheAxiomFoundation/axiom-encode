@@ -328,6 +328,13 @@ class StartDateEvidence:
     basis. ``unit_citation_paths`` are the unit's requested and resolved
     corpus paths: an ``effective_period`` proof atom is start-date evidence of
     a new candidate only when it cites one of them.
+
+    ``predecessor_rulespec`` is the signed predecessor module of a reviewed
+    repair (``apply-reviewed-repair`` only; ``None`` everywhere else). A
+    start that is byte-equal to the predecessor's start of the same rule and
+    version is carried, not encoded: the start-basis rule leaves it alone
+    (:func:`carried_start_sites`). Every changed, added or moved start is
+    checked as a new candidate's.
     """
 
     source_as_of: date | None
@@ -339,6 +346,7 @@ class StartDateEvidence:
     stated_metadata: MetadataStartDates | None = None
     row_heading: str | None = None
     unit_citation_paths: tuple[str, ...] = ()
+    predecessor_rulespec: str | None = None
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -1672,6 +1680,108 @@ class _EngineStartLoader(yaml.SafeLoader):
         return payload
 
 
+def _node_value(node: object, key: str) -> object | None:
+    """The value node of the one ``key`` of a mapping node, else ``None``."""
+
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    values = [
+        value
+        for name, value in node.value
+        if isinstance(name, yaml.ScalarNode) and name.value == key
+    ]
+    return values[0] if len(values) == 1 else None
+
+
+def _start_scalar_texts(content: str) -> dict[tuple[str, str], tuple[object, ...]]:
+    """``(rule label, field) -> the start scalars as written`` (text, style, tag).
+
+    Read from the YAML nodes, so two starts are equal only when their bytes
+    spell the same scalar. A site whose start key is repeated, or is not a
+    scalar, has no entry.
+    """
+
+    try:
+        root = yaml.compose(content, Loader=_EngineStartLoader)
+    except yaml.YAMLError:
+        return {}
+    rules = _node_value(root, "rules")
+    if not isinstance(rules, yaml.SequenceNode):
+        return {}
+    texts: dict[tuple[str, str], tuple[object, ...]] = {}
+    for rule_index, rule in enumerate(rules.value):
+        if not isinstance(rule, yaml.MappingNode):
+            continue
+        name = _node_value(rule, "name")
+        label = (
+            name.value.strip()
+            if isinstance(name, yaml.ScalarNode) and name.value.strip()
+            else f"rules[{rule_index}]"
+        )
+        versions = _node_value(rule, "versions")
+        if isinstance(versions, yaml.SequenceNode) and versions.value:
+            sites = [
+                (f"versions[{index}].", version)
+                for index, version in enumerate(versions.value)
+            ]
+        else:
+            sites = [("", rule)]
+        for prefix, node in sites:
+            if not isinstance(node, yaml.MappingNode):
+                continue
+            keys = [
+                key
+                for key in ("effective_from", "from")
+                if any(
+                    isinstance(name, yaml.ScalarNode) and name.value == key
+                    for name, _value in node.value
+                )
+            ]
+            values = [_node_value(node, key) for key in keys]
+            if not keys or not all(isinstance(v, yaml.ScalarNode) for v in values):
+                continue
+            texts[(label, prefix + "/".join(keys))] = tuple(
+                (value.value, value.style, value.tag) for value in values
+            )
+    return texts
+
+
+def carried_start_sites(
+    content: str, predecessor: str | None
+) -> frozenset[tuple[str, str]]:
+    """The ``(rule label, field)`` sites whose start a reviewed repair carries.
+
+    A site is carried only when the candidate and the signed ``predecessor``
+    state a start there, the engine reads the same start at the same rule
+    and version, and the start scalar is written byte for byte the same. No
+    predecessor, or one that cannot be read, carries nothing.
+    """
+
+    if predecessor is None:
+        return frozenset()
+    try:
+        before = {
+            (stated.rule_label, stated.field): stated.start
+            for stated in _stated_starts(_engine_start_payload(predecessor))
+        }
+        after = {
+            (stated.rule_label, stated.field): stated.start
+            for stated in _stated_starts(_engine_start_payload(content))
+        }
+    except (ValueError, yaml.YAMLError):
+        return frozenset()
+    before_texts = _start_scalar_texts(predecessor)
+    after_texts = _start_scalar_texts(content)
+    return frozenset(
+        site
+        for site, start in after.items()
+        if site in before
+        and before[site] == start
+        and site in after_texts
+        and before_texts.get(site) == after_texts[site]
+    )
+
+
 def _engine_start_payload(content: str) -> Mapping[str, Any]:
     payload = yaml.load(content, Loader=_EngineStartLoader)
     if not isinstance(payload, Mapping):
@@ -2264,9 +2374,14 @@ def start_basis_issues(
         payload, source_text, evidence=evidence, raw_content=raw_content
     )
     snapshot_values = {value.isoformat() for value in evidence.snapshot_dates}
+    carried = (
+        carried_start_sites(raw_content, evidence.predecessor_rulespec)
+        if raw_content is not None
+        else frozenset()
+    )
     refused: dict[tuple[bool, str], list[StartBasisRecord]] = {}
     for record in records:
-        if record.basis is not None:
+        if record.basis is not None or (record.rule, record.field) in carried:
             continue
         if (
             evidence.amendment_context

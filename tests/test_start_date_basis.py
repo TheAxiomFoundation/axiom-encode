@@ -1398,3 +1398,246 @@ def test_verifier_admits_the_signed_output_of_the_writer(
     verified, _root, _digest, issues = _verify(repo, promotion, expected)
     assert issues == []
     assert verified[sbm.FIELD] == written[sbm.FIELD]
+
+
+# --------------------------------------------------------------------------
+# Repair and replacement lanes (owner decision 2026-12-21): a reviewed repair
+# carries a start byte-equal to its signed predecessor's start of the same
+# rule and version; a reviewed replacement is a new encode and stays strict.
+# --------------------------------------------------------------------------
+
+# The shape of 7 CFR 273.7 on main: two starts the unit's evidence does not
+# support.
+PREDECESSOR = """format: rulespec/v1
+rules:
+  - name: work_requirement_applies
+    kind: derived
+    dtype: Boolean
+    entity: Person
+    period: Month
+    versions:
+      - effective_from: 2025-07-04
+        formula: is_able_bodied
+      - effective_from: 2025-10-01
+        formula: is_able_bodied and not exempt
+  - name: exemption_applies
+    kind: derived
+    dtype: Boolean
+    entity: Person
+    period: Month
+    versions:
+      - effective_from: 2025-10-01
+        formula: exempt
+"""
+REGULATION_UNIT = "us/regulation/7/273/7"
+
+
+def _repair_issues(candidate: str, predecessor: str | None):
+    ev = evidence(unit_citation_paths=(REGULATION_UNIT,))
+    ev = dataclasses.replace(ev, predecessor_rulespec=predecessor)
+    return [
+        (issue.check, issue.found)
+        for issue in date_silent_start_issues(
+            yaml.safe_load(candidate),
+            SILENT,
+            corpus_citation_path=REGULATION_UNIT,
+            evidence=ev,
+            raw_content=candidate,
+        )
+    ]
+
+
+def test_a_repair_that_keeps_its_predecessor_starts_passes():
+    # The formula changes; every start is byte-equal at its rule and version.
+    candidate = PREDECESSOR.replace("is_able_bodied and not exempt", "is_able_bodied")
+    assert _repair_issues(candidate, PREDECESSOR) == []
+
+
+def test_a_repair_that_changes_one_digit_of_a_start_is_refused():
+    candidate = PREDECESSOR.replace(
+        "      - effective_from: 2025-07-04", "      - effective_from: 2025-07-05"
+    )
+    assert _repair_issues(candidate, PREDECESSOR) == [(WITHOUT, "2025-07-05")]
+
+
+def test_a_start_that_moves_to_another_rule_is_refused():
+    # The 2025-07-04 start leaves the first rule and appears on the second.
+    candidate = PREDECESSOR.replace(
+        """      - effective_from: 2025-07-04
+        formula: is_able_bodied
+      - effective_from: 2025-10-01
+        formula: is_able_bodied and not exempt
+""",
+        """      - effective_from: 2025-10-01
+        formula: is_able_bodied and not exempt
+""",
+    ).replace(
+        """      - effective_from: 2025-10-01
+        formula: exempt
+""",
+        """      - effective_from: 2025-07-04
+        formula: exempt
+""",
+    )
+    assert _repair_issues(candidate, PREDECESSOR) == [
+        (WITHOUT, "2025-07-04"),
+        (WITHOUT, "2025-10-01"),
+    ]
+
+
+def test_a_start_that_moves_to_another_version_is_refused():
+    # The same start, written the same way, at another version index.
+    candidate = PREDECESSOR.replace(
+        """    versions:
+      - effective_from: 2025-10-01
+        formula: exempt
+""",
+        """    versions:
+      - effective_from: 2025-07-04
+        formula: never
+      - effective_from: 2025-10-01
+        formula: exempt
+""",
+    )
+    assert _repair_issues(candidate, PREDECESSOR) == [
+        (WITHOUT, "2025-07-04"),
+        (WITHOUT, "2025-10-01"),
+    ]
+
+
+def test_a_respelled_start_is_not_byte_equal():
+    candidate = PREDECESSOR.replace(
+        "      - effective_from: 2025-07-04", "      - effective_from: '2025-07-04'"
+    )
+    assert _repair_issues(candidate, PREDECESSOR) == [(WITHOUT, "2025-07-04")]
+
+
+def test_a_repair_without_a_signed_predecessor_gets_no_exemption():
+    assert _repair_issues(PREDECESSOR, None) == [
+        (WITHOUT, "2025-07-04"),
+        (WITHOUT, "2025-10-01"),
+    ]
+    # A predecessor that cannot be read carries nothing.
+    assert sde.carried_start_sites(PREDECESSOR, "rules: [") == frozenset()
+    assert sde.carried_start_sites(PREDECESSOR, "- not a mapping") == frozenset()
+
+
+def test_carried_sites_need_one_scalar_start_key():
+    repeated = PREDECESSOR.replace(
+        "      - effective_from: 2025-07-04\n",
+        "      - effective_from: 2025-07-04\n        from: 2025-07-04\n",
+    )
+    assert ("work_requirement_applies", "versions[0].effective_from") in (
+        sde.carried_start_sites(PREDECESSOR, PREDECESSOR)
+    )
+    assert sde._start_scalar_texts(repeated)[
+        ("work_requirement_applies", "versions[0].effective_from/from")
+    ] == (
+        ("2025-07-04", None, "tag:yaml.org,2002:timestamp"),
+        ("2025-07-04", None, "tag:yaml.org,2002:timestamp"),
+    )
+    assert sde._node_value(yaml.compose("a: 1\na: 2\n"), "a") is None
+
+
+def test_a_reviewed_replacement_carries_no_exemption():
+    # A reviewed replacement is a new encode: the validator gets no
+    # predecessor, so a start carried over from the replaced module is
+    # refused like any other.
+    from pathlib import Path
+
+    from axiom_encode.harness import validator_pipeline as vp
+
+    pipeline = vp.ValidatorPipeline(
+        Path("/tmp/rulespec-us/us"),
+        Path("/tmp/unused"),
+        enable_oracles=False,
+        local_corpus_release=None,
+        require_complete_source_unit=True,
+        source_metadata={"source_attestation": {}},
+    )
+    assert pipeline.repair_predecessor_rulespec is None
+    assert (
+        pipeline._complete_source_start_date_evidence(
+            REGULATION_UNIT
+        ).predecessor_rulespec
+        is None
+    )
+    assert _repair_issues(PREDECESSOR, None) != []
+    repair = vp.ValidatorPipeline(
+        Path("/tmp/rulespec-us/us"),
+        Path("/tmp/unused"),
+        enable_oracles=False,
+        local_corpus_release=None,
+        require_complete_source_unit=True,
+        source_metadata={"source_attestation": {}},
+        repair_predecessor_rulespec=PREDECESSOR,
+    )
+    assert (
+        repair._complete_source_start_date_evidence(
+            REGULATION_UNIT
+        ).predecessor_rulespec
+        == PREDECESSOR
+    )
+    with pytest.raises(TypeError):
+        vp.ValidatorPipeline(
+            Path("/tmp/rulespec-us/us"),
+            Path("/tmp/unused"),
+            enable_oracles=False,
+            local_corpus_release=None,
+            repair_predecessor_rulespec=PREDECESSOR.encode(),
+        )
+
+
+def test_the_replacement_lane_validates_with_no_repair_predecessor(
+    tmp_path, monkeypatch
+):
+    # The reviewed-candidate validation of both promotion lanes (new module and
+    # replacement) passes no predecessor: a start carried over from the
+    # replaced module meets the full start rule, and is refused above.
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from axiom_encode import cli
+
+    relative = Path("us/regulation/7/273/7.yaml")
+    companion = relative.with_name("7.test.yaml")
+    (tmp_path / relative).parent.mkdir(parents=True)
+    (tmp_path / relative).write_text(PREDECESSOR)
+    (tmp_path / companion).write_text("[]\n")
+    seen = []
+
+    def validate(result, **kwargs):
+        seen.append(kwargs)
+        return False, ["fixture stop"], {}
+
+    monkeypatch.setattr(
+        cli, "_manifest_primary_source_verifications", lambda **_: ([], "us")
+    )
+    monkeypatch.setattr(
+        cli,
+        "resolve_corpus_source_unit",
+        lambda *_: SimpleNamespace(
+            body=SILENT, amendment_documents=(), source_attestation={}
+        ),
+    )
+    monkeypatch.setattr(cli, "_run_generated_encoding_overlay_validation", validate)
+    for baseline in (None, tmp_path / "base"):
+        with pytest.raises(RuntimeError, match="fixture stop"):
+            cli._validate_reviewed_candidate_unit(
+                repo_path=tmp_path,
+                citation=REGULATION_UNIT,
+                rulespec_relative=relative,
+                companion_relative=companion,
+                before={relative: PREDECESSOR.encode()},
+                local_corpus_release=None,
+                axiom_rules_path=tmp_path,
+                axiom_compose_path=None,
+                dependency_roots=(),
+                replacement_baseline_root=baseline,
+            )
+    assert len(seen) == 2
+    assert all("repair_predecessor_rulespec" not in kwargs for kwargs in seen)
+    assert _repair_issues(PREDECESSOR, None) == [
+        (WITHOUT, "2025-07-04"),
+        (WITHOUT, "2025-10-01"),
+    ]

@@ -414,6 +414,20 @@ attestation or turns on the complete-source analysis that holds the check. An
 existing module of main with a start that has no basis is re-signed as on
 base.
 
+The two reviewed lanes that change a module of main differ (owner decision
+2026-12-21). `apply-reviewed-repair` is not a new encode: it passes the
+verified bytes of the signed predecessor module to the target's validation
+(`repair_predecessor_rulespec`), and a start that is byte-equal to the
+predecessor's start of the same rule and the same version is carried
+(`carried_start_sites`): the same rule label, the same field
+(`versions[N].effective_from`, `versions[N].from` or the rule-level field),
+the same date for the engine, and the same scalar text, style and tag in the
+YAML. Every changed, added or moved start is a new candidate's start and gets
+the full rule; a repair with no signed predecessor, or one that cannot be
+read, carries nothing. A reviewed-replacement promotion is a new encode and
+stays strict: its validation gets no predecessor, so a start carried over
+from the replaced module needs a basis like any other.
+
 ## Start date of a date-silent unit
 
 `complete-source-unit:effective-date/start-unsupported`

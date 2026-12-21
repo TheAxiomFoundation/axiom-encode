@@ -73229,6 +73229,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate and bind the successful overlay for the signed apply transaction.
 
@@ -73255,6 +73256,11 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
         apply_validation_observer=validation_observer,
         capture_companion_actuals=capture_companion_actuals,
         record_apply_snapshot=True,
+        **(
+            {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+            if repair_predecessor_rulespec is not None
+            else {}
+        ),
     )
 
 
@@ -73386,6 +73392,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     capture_companion_actuals: bool = False,
     normalize_staging_paths: bool = False,
     record_apply_snapshot: bool = False,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate generated artifacts in a temporary policy-repo overlay.
 
@@ -73396,6 +73403,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
 
     ``record_apply_snapshot`` records the signed apply transaction's
     validation snapshot on success. Only the apply entry point sets it.
+
+    ``repair_predecessor_rulespec`` is the signed predecessor module of a
+    reviewed repair; only ``apply-reviewed-repair`` passes it, and only the
+    target's validation reads it (its byte-equal starts are carried).
     """
     amendment_documents = copy.deepcopy(tuple(amendment_documents))
     setattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
@@ -73795,6 +73806,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             amendment_source_texts=amendment_source_texts,
             amendment_documents=amendment_documents,
             require_complete_source_unit=require_complete_source_unit,
+            **(
+                {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+                if repair_predecessor_rulespec is not None
+                else {}
+            ),
             existing_target_oracle_contract=existing_target_oracle_contract,
             capture_companion_actuals_for=(
                 overlay_target if capture_companion_actuals else None
@@ -74491,6 +74507,7 @@ def _run_generated_encoding_overlay_validation(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
 
@@ -74516,6 +74533,11 @@ def _run_generated_encoding_overlay_validation(
         retired_source_admission=retired_source_admission,
         **({"validation_observer": validation_observer} if validation_observer else {}),
         **({"capture_companion_actuals": True} if capture_companion_actuals else {}),
+        **(
+            {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+            if repair_predecessor_rulespec is not None
+            else {}
+        ),
     )
 
 
