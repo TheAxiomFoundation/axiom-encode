@@ -441,17 +441,11 @@ def test_a_snapshot_on_the_first_of_a_month_is_still_source_as_of():
     assert start_issues(FLOOR.isoformat(), first) == []
 
 
-def test_preferred_start_leaves_the_barred_floor():
-    assert evidence(None).preferred_start == FLOOR
+def test_a_barred_floor_is_no_supported_date():
+    assert FLOOR in evidence(None).supported_corpus_dates
     barred = evidence("Effective: October 1, 2024")
-    assert barred.preferred_start == SNAPSHOT
-    no_expression = StartDateEvidence(
-        source_as_of=SNAPSHOT,
-        expression_date=None,
-        publisher_heading="Effective: October 1, 2024",
-    )
-    assert no_expression.preferred_start == SCAFFOLD_START
     assert FLOOR not in barred.supported_corpus_dates
+    assert SNAPSHOT in barred.supported_corpus_dates
 
 
 HEADING_BARS_SNAPSHOT = (

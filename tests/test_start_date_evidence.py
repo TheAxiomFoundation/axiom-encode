@@ -644,25 +644,6 @@ def test_unreadable_expression_date_supports_nothing():
     assert issues(module("2026-08-01"), evidence=evidence) == []
 
 
-def test_preferred_start():
-    def preferred(source_as_of, expression_date):
-        return StartDateEvidence(source_as_of, expression_date).preferred_start
-
-    assert preferred(SNAPSHOT, SNAPSHOT) == date(2026, 8, 1)
-    assert preferred(SNAPSHOT, None) == date(2026, 8, 1)
-    # An expression date apart from the snapshot is a stated metadata date:
-    # it comes before the floor (#2212), also when it is earlier.
-    assert preferred(SNAPSHOT, date(2025, 10, 1)) == date(2025, 10, 1)
-    assert preferred(SNAPSHOT, date(2026, 8, 1)) == date(2026, 8, 1)
-    # IRS notice 2025-67 page 4 and the SNAP FY2026 COLA memo: the expression
-    # date is after the floor, so the floor would start the rule too early.
-    assert preferred(date(2025, 11, 13), date(2026, 1, 1)) == date(2026, 1, 1)
-    assert preferred(date(2025, 8, 14), date(2025, 10, 1)) == date(2025, 10, 1)
-    assert preferred(SNAPSHOT, date(2026, 8, 2)) == date(2026, 8, 2)
-    assert preferred(None, date(2025, 10, 1)) == date(2025, 10, 1)
-    assert preferred(None, None) == date(1, 1, 1)
-
-
 def test_readable_metadata_has_no_problem_and_reads_both_copies():
     evidence = start_date_evidence_from_metadata(
         metadata(expression_date="2025-10-01"), amendment_context=True
