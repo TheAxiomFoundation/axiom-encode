@@ -770,6 +770,10 @@ _NZ_SUBCLAUSE_REFERENCE = re.compile(
     r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to)\s+)\([1-9]\d*[A-Z]?\))*)",
     re.IGNORECASE,
 )
+_NZ_ABBREVIATED_FOREIGN_UNITS = (
+    r"regs?|rr?|cls?|paras?|secs?|ch|pt|sched|"
+    r"(?:regs?|secs?|cls?|paras?|ss?|sch|pt|ch)\d+[A-Za-z]?"
+)
 _NZ_REGULATION_FOREIGN_REFERENCE_CONTEXT = re.compile(
     r"\b(?:"
     + "|".join(
@@ -777,7 +781,19 @@ _NZ_REGULATION_FOREIGN_REFERENCE_CONTEXT = re.compile(
         for word in _FOREIGN_REFERENCE_WORDS
         if word not in {"subclause", "subclauses"}
     )
-    + r"|regs?|rr?|cls?|paras?|secs?|ch|pt|sched)\b|["
+    + r"|"
+    + _NZ_ABBREVIATED_FOREIGN_UNITS
+    + r")\b|["
+    + re.escape(_FOREIGN_REFERENCE_SYMBOLS)
+    + "]",
+    re.IGNORECASE,
+)
+_NZ_SECTION_FOREIGN_REFERENCE_CONTEXT = re.compile(
+    r"\b(?:"
+    + "|".join(_FOREIGN_REFERENCE_WORDS)
+    + r"|"
+    + _NZ_ABBREVIATED_FOREIGN_UNITS
+    + r")\b|["
     + re.escape(_FOREIGN_REFERENCE_SYMBOLS)
     + "]",
     re.IGNORECASE,
@@ -806,30 +822,34 @@ _NZ_HEADING_CLAUSE_VERB = re.compile(
 _NZ_HEADING_COUNT_CAPTION = re.compile(
     r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|tiers?|bands?|brackets?|"
     r"rows?|columns?|household|family\s+size|maximums?|minimums?|permitted|"
-    r"allowed|totals?|subtotals?|limits?|caps?|ceilings?|thresholds?|"
-    r"amendments?|per\s+(?:claim|applicant|household|family|person|child))\b",
+    r"allowed|totals?|subtotals?|amendments?|"
+    r"per\s+(?:claim|claimant|applicant|household|family|person|child|grant))\b",
+    re.IGNORECASE,
+)
+_NZ_FLAT_REG_CURRENCY = re.compile(
+    r"[$%]|(?<![\d.,])\d++(?:[.,]\d++)*+[ \t-]++(?:dollars?|cents?|percent|per\s+cent)\b",
     re.IGNORECASE,
 )
 _NZ_FLAT_REG_FORBIDDEN_WORDS = re.compile(
-    r"[$%]|\b\d[\d.,]*\s+(?:dollars?|cents?|percent|per\s+cent)\b|"
     r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|integers?|values?|"
-    r"how\s+many|initial|above|indicated|tiers?|bands?|brackets?|rows?|"
-    r"columns?|levels?|entries|entry|digits?|preceding|previous|ages?|"
-    r"(?:days?|weeks?|months?|years?)\s+old|"
+    r"how\s+many|initial|leading|keys?|above|indicated|tiers?|bands?|brackets?|"
+    r"rows?|columns?|levels?|entries|entry|digits?|preceding|previous|ages?|"
+    r"(?:days?|weeks?|months?|years?)\s+(?:old|of\s+life)|"
     r"steps?|grades?|ranks?|scores?|points?|scales?)\b",
     re.IGNORECASE,
 )
 _NZ_VALUE_REFERENTIAL_WORDS = re.compile(
-    r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|integers?|how\s+many|"
-    r"initial|before\s+this|above|indicated|tiers?|bands?|brackets?|rows?|"
-    r"columns?|entries|entry|digits?|preceding|previous|ages?)\b",
+    r"\b(?:sizes?|counts?|numbers?|numerals?|figures?|integers?|values?|totals?|"
+    r"how\s+many|initial|leading|keys?|before\s+this|above|indicated|tiers?|"
+    r"bands?|brackets?|rows?|columns?|entries|entry|digits?|preceding|previous|ages?)\b",
     re.IGNORECASE,
 )
 _NZ_SECTION_VALUE_REFERENTIAL = re.compile(
     r"\b(?:figures?|digits?|numerals?|integers?|preceding|above|indicated|"
     r"entries|tiers?|bands?|brackets?|rows?|columns?|maximum\s+number|"
     r"minimum\s+number|household\s+size|family\s+size|the\s+count\s+of|"
-    r"initial\s+values?|required\s+counts?|(?:this|that|as|so)\s+many)\b",
+    r"how\s+many|leading\s+values?|initial\s+values?|required\s+counts?|"
+    r"each\s+key|(?:this|that|as|so)\s+many)\b",
     re.IGNORECASE,
 )
 _NZ_QUANTITY_ASSIGNMENT = re.compile(
@@ -839,14 +859,23 @@ _NZ_QUANTITY_ASSIGNMENT = re.compile(
     re.IGNORECASE,
 )
 _NZ_UNICODE_PARENTHETICAL = re.compile(
-    r"^\s*(?:[（(][ \t]*(?:\d+[A-Z]?|[a-z]+)[ \t]*[）)](?:\ufeff?[（(][a-z]+[）)])*)(?:\s|\Z)",
+    r"^\s*(?:[（(][^\S\r\n]*+(?:\d++[A-Z]?|[a-z]++)[^\S\r\n]*+[）)]"
+    r"(?:\ufeff?[（(][^\S\r\n]*+[a-z]++[^\S\r\n]*+[）)])*)(?:\s|\Z)",
+    re.UNICODE,
+)
+_NZ_WRAPPED_LINE_PARENTHETICAL = re.compile(
+    r"(?:^|\n)[^\S\r\n]*+[（(][^\S\r\n]*+(?:\d++[A-Z]?|[a-z]++)[^\S\r\n]*+"
+    r"\r?\n[^\S\r\n]*+[）)](?:\s|\Z)",
     re.UNICODE,
 )
 _NZ_ANY_PARENTHESIZED_ROOT = re.compile(
     r"[(（]\s*+(?P<digits>\d++)(?P<letter>[A-Z]?)\s*+[)）]",
     re.UNICODE,
 )
-_NZ_CHILD_REF_SUFFIX = re.compile(r"(?:\ufeff?\([a-z]{1,3}\))*", re.IGNORECASE)
+_NZ_CHILD_REF_SUFFIX = re.compile(
+    r"(?:[^\S\r\n]*+\ufeff?+[^\S\r\n]*+\([a-z]{1,3}\))*+",
+    re.IGNORECASE | re.UNICODE,
+)
 _NZ_HEADING_ALLOWED_CITATIONS = re.compile(
     r"\bsection\s+(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*\s+of\s+the\s+"
     r"(?:[A-Z][A-Za-z'-]*\s+){1,6}Act\s+(?:19|20)[0-9]{2}\b"
@@ -854,6 +883,10 @@ _NZ_HEADING_ALLOWED_CITATIONS = re.compile(
 )
 _NZ_GLUED_FORMULA_HEADING = re.compile(
     r"(?:^|\.\s+)Definition\s+of\s+items\s+in\s+formula\s+(?P<token>\d[0-9A-Za-z]*)\Z",
+    re.UNICODE,
+)
+_NZ_ANY_FORMULA_HEADING_NUMBER = re.compile(
+    r"\bDefinition\s+of\s+items\s+in\s+formula\s+\d",
     re.UNICODE,
 )
 _NZ_SECTION_EXACT_CHAPEAU = frozenset({"The formula is—", "In the formula,—"})
@@ -876,13 +909,11 @@ _NZ_SECTION_LEGAL_SUBJECT_OPENER = re.compile(
     r"|Sections?\s+(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*(?:\ufeff?\([0-9A-Za-z]+\))*"
     r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to)\s+)(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*(?:\ufeff?\([0-9A-Za-z]+\))*)*)\s+"
 )
-_NZ_RELATIVE_IMMEDIATE_PREDICATE = re.compile(
-    r"\b(?:who|that|which|whom|whose)\s+\Z", re.IGNORECASE
-)
 _NZ_SECTION_RELATIVE_SUBJECT_OPENER = re.compile(
     r"^(?:A|An|The)\s+(?:person|taxpayer|company|trustee|partner|applicant|"
-    r"beneficiary|recipient|child|spouse|employer|employee)\s+(?:who|that|whose)\s+"
+    r"beneficiary|recipient|child|spouse|employer|employee)\s+(?P<pronoun>who|that|whose)\s+"
 )
+_NZ_PARENTHETICAL_STRIP = re.compile(r"\([^()]*\)")
 _NZ_HEADED_PREV_END = re.compile(r"[.;:]\Z")
 
 
@@ -1029,8 +1060,10 @@ def nz_example_prefix_label_spans(
     )
 
 
-def _nz_has_bare_structure_blocker(lines: list[str]) -> bool:
+def _nz_has_bare_structure_blocker(lines: list[str], text: str = "") -> bool:
     """Common fail-closed table, mixed-layout, and malformed-token blockers."""
+    if text and _NZ_WRAPPED_LINE_PARENTHETICAL.search(text) is not None:
+        return True
     if any(
         "\t" in line
         or "|" in line
@@ -1101,6 +1134,7 @@ def _nz_flat_regulation_spans(
             or _NUMERIC_CONTINUATION.match(body)
             or _VALUE_INTRO.search(body)
             or _VALUE_CONTEXT.search(body)
+            or _NZ_FLAT_REG_CURRENCY.search(body)
             or _NZ_FLAT_REG_FORBIDDEN_WORDS.search(body)
             or any(
                 not _NZ_QUANTITY_ASSIGNMENT.match(body, quantity.start())
@@ -1384,16 +1418,33 @@ def _is_nz_subsection_opener(following: str) -> bool:
         )
     rel_subject = _NZ_SECTION_RELATIVE_SUBJECT_OPENER.match(following)
     if rel_subject is not None:
-        # Require a main-clause predicate outside the relative clause
-        # (rejects fragments like "A child who is resident in New Zealand.").
+        # Require a main-clause predicate outside the relative clause (rejects
+        # fragments like "A child who is resident..." or "A child whose parent is...").
+        tail = _NZ_PARENTHETICAL_STRIP.sub(" ", following[rel_subject.end() :]).lstrip()
+        if not tail:
+            return False
+        preds = list(_PREDICATE.finditer(tail))
+        if not preds:
+            return False
+        pronoun = rel_subject.group("pronoun").lower()
+        first_word = tail.split(None, 1)[0]
+        if pronoun == "whose" or _PREDICATE.fullmatch(first_word) is not None:
+            return len(preds) >= 2
         return any(
-            _NZ_RELATIVE_IMMEDIATE_PREDICATE.search(
-                following, max(rel_subject.start(), pred.start() - 12), pred.start()
-            )
-            is None
-            for pred in _PREDICATE.finditer(following, rel_subject.end())
+            not _preceded_by_relative_pronoun(tail, pred.start()) for pred in preds
         )
     return False
+
+
+def _preceded_by_relative_pronoun(text: str, pos: int) -> bool:
+    """Whether ``text[:pos]`` ends with a relative pronoun across arbitrary whitespace."""
+    end = pos
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    start = end
+    while start > 0 and text[start - 1].isalpha():
+        start -= 1
+    return text[start:end].lower() in {"who", "that", "which", "whom", "whose"}
 
 
 def _nz_normalized_heading_key(heading: str) -> str:
@@ -1415,10 +1466,17 @@ def _nz_headed_section_bare_label_spans(
     lines = text.splitlines(keepends=True)
     if (
         len(lines) < 5
-        or _nz_has_bare_structure_blocker(lines)
+        or _nz_has_bare_structure_blocker(lines, text)
         or _NZ_SECTION_VALUE_REFERENTIAL.search(text) is not None
     ):
         return ()
+    # Fail closed if a "Definition of items in formula N" heading wraps inside its words.
+    for fmatch in _NZ_ANY_FORMULA_HEADING_NUMBER.finditer(text):
+        phrase = fmatch.group(0)
+        if "\n" in phrase:
+            before_digit = phrase[:-1].rstrip(" \t\r")
+            if "\n" in before_digit[:-1]:
+                return ()
     starts: list[int] = []
     offset = 0
     for line in lines:
@@ -1587,13 +1645,16 @@ def _nz_headed_section_bare_label_spans(
         if clean is None:
             root_line = root_entries[root_pos][0]
             heading_clean = (
-                _FOREIGN_REFERENCE_CONTEXT.search(lines[root_line - 1]) is None
+                _NZ_SECTION_FOREIGN_REFERENCE_CONTEXT.search(lines[root_line - 1])
+                is None
                 if root_line in root_line_indices and root_line > 0
                 else True
             )
             clean = (
                 heading_clean
-                and _FOREIGN_REFERENCE_CONTEXT.search(text, *root_spans[root_pos])
+                and _NZ_SECTION_FOREIGN_REFERENCE_CONTEXT.search(
+                    text, *root_spans[root_pos]
+                )
                 is None
             )
             sec_root_clean[root_pos] = clean
@@ -1639,7 +1700,7 @@ def nz_bare_structural_label_spans(
     """
     if _NZ_COMPLETE_REGULATION.fullmatch(corpus_citation_path or ""):
         lines = text.splitlines(keepends=True)
-        if len(lines) < 4 or _nz_has_bare_structure_blocker(lines):
+        if len(lines) < 4 or _nz_has_bare_structure_blocker(lines, text):
             return ()
         starts: list[int] = []
         offset = 0
