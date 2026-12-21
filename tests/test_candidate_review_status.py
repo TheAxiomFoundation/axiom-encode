@@ -146,7 +146,9 @@ def test_an_incomplete_read_refuses_in_the_gate(
     assert gate.decide(
         gate_cases.facts(statuses=statuses, statuses_complete=complete)
     ) == gate.Decision(True, ())
-    flood = tuple([good] + [entry(creator={"id": 7})] * 99 for _ in range(3))
+    # Complete statuses of another account: only the page bound stops them.
+    other = {"id": 7, "login": "contributor", "type": "User"}
+    flood = tuple([good] + [entry(creator=other)] * 99 for _ in range(3))
     statuses, complete = crs.read_statuses(pages(*flood), REPOSITORY, HEAD)
     decision = gate.decide(
         gate_cases.facts(statuses=statuses, statuses_complete=complete)
@@ -197,6 +199,7 @@ def test_a_passed_review_plans_one_success_status(enrolled: None) -> None:
     assert len(publication.payload["description"]) <= 140
     assert publication.ledger["entries"] == [
         {
+            "citation": CITATION,
             "module_path": MODULE,
             "module_sha256": gate_cases.MODULE_SHA,
             "companion_sha256": gate_cases.COMPANION_SHA,
@@ -298,7 +301,7 @@ BAD_PLANS = [
     ({"records": lambda: [record(), record()]}, "exactly one plain JSON review"),
     ({"records": [None]}, "exactly one plain JSON review record"),
     ({"records": lambda: [_malformed()]}, "malformed"),
-    ({"records": lambda: [_unjudged()]}, "was not judged"),
+    ({"records": lambda: [_unjudged()]}, "malformed"),
     (
         {"records": lambda: [record(gate_cases.SECOND_CITATION, gate_cases.SECOND)]},
         "no review record",
@@ -516,19 +519,24 @@ def checkout(tmp_path: Path) -> tuple[Path, str]:
 def scripted_api(
     head: str,
     *,
-    user: dict | None = None,
+    user: object = None,
     body: str | None = None,
     statuses: object = (),
     number: int = 3556,
     on_post: object = None,
     pull: dict | None = None,
+    pull_reply: object = None,
 ):
     calls: list[tuple[str, str, dict | None]] = []
 
     def api(path: str, *, method: str = "GET", fields: dict | None = None) -> object:
         calls.append((method, path, fields))
         if path == "/user":
-            return user or {"id": PUBLISHER_ID, "login": PUBLISHER, "type": "User"}
+            if user is None:
+                return {"id": PUBLISHER_ID, "login": PUBLISHER, "type": "User"}
+            return user
+        if "/pulls/" in path and pull_reply is not None:
+            return pull_reply
         if "/pulls/" in path:
             shown = crr.render_blocks([record()]) if body is None else body
             return {
@@ -637,7 +645,11 @@ def test_the_script_passes_the_statuses_of_the_head_to_the_plan(
     with pytest.raises(crs.PublishRefused, match="not completely read"):
         run(tmp_path, api, head, repo)
     assert not [call for call in api.calls if call[0] == "POST"]
-    assert not (tmp_path / "ledger.json").exists()
+    # The review was made: it is counted although nothing was published.
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert [item["record_sha256"] for item in ledger["entries"]] == [
+        crr.record_sha256(record())
+    ]
 
 
 def test_the_script_refuses_another_pull_request_number(
@@ -748,7 +760,7 @@ def test_the_command_line_passes_the_new_ledger_flag(
     assert (tmp_path / "ledger.json").exists()
 
 
-def test_the_script_refuses_another_head_and_writes_nothing(
+def test_the_script_refuses_another_head_and_still_counts_the_review(
     enrolled: None, tmp_path: Path
 ) -> None:
     repo, head = checkout(tmp_path)
@@ -756,7 +768,26 @@ def test_the_script_refuses_another_head_and_writes_nothing(
     with pytest.raises(crs.PublishRefused, match="head is not this head"):
         run(tmp_path, api, head, repo)
     assert not [call for call in api.calls if call[0] == "POST"]
-    assert not (tmp_path / "ledger.json").exists()
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1
+
+
+def test_a_refused_publication_does_not_allow_a_second_review_of_the_bytes(
+    enrolled: None, tmp_path: Path
+) -> None:
+    """A failed review is shown; the author pushes a new head before the
+    publisher runs, then pushes the same bytes again. The second review of
+    the same bytes is not published."""
+
+    repo, head = checkout(tmp_path)
+    failed = record(output=records.FAIL)
+    shown = crr.render_blocks([failed])
+    with pytest.raises(crs.PublishRefused, match="head is not this head"):
+        run(tmp_path, scripted_api("c" * 40, body=shown), head, repo, failed)
+    api = scripted_api(head)
+    with pytest.raises(crs.PublishRefused, match="already reviewed"):
+        run(tmp_path, api, head, repo)
+    assert not [call for call in api.calls if call[0] == "POST"]
 
 
 def test_the_script_refuses_a_body_without_the_records(
@@ -918,7 +949,7 @@ def test_a_ledger_with_one_entry_twice_refuses(enrolled: None) -> None:
         {"head": "fork"},
     ],
 )
-def test_the_script_refuses_a_closed_or_fork_candidate_and_spends_no_entry(
+def test_the_script_refuses_a_closed_or_fork_candidate_and_counts_the_review(
     enrolled: None, tmp_path: Path, pull: dict
 ) -> None:
     repo, head = checkout(tmp_path)
@@ -927,7 +958,8 @@ def test_the_script_refuses_a_closed_or_fork_candidate_and_spends_no_entry(
     api = scripted_api(head, pull=pull)
     with pytest.raises(crs.PublishRefused, match="not open with its head and base"):
         run(tmp_path, api, head, repo)
-    assert not (tmp_path / "ledger.json").exists()
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1
     assert not [call for call in api.calls if call[0] == "POST"]
 
 
@@ -1007,3 +1039,134 @@ def test_the_script_refuses_a_record_that_names_no_module(
     )
     with pytest.raises(crs.PublishRefused, match=reason):
         run(tmp_path, scripted_api(head), head, repo)
+
+
+# --- Review of the refresh (2026-12-20) ---------------------------------------
+
+
+def test_a_status_entry_without_a_creator_makes_the_list_incomplete() -> None:
+    """Absent is not ``null``: only ``null`` is a deleted account."""
+
+    listed = entry()
+    del listed["creator"]
+    assert crs.read_statuses(pages([listed]), REPOSITORY, HEAD) == ((), False)
+
+
+def _versions(citation: str, path: str) -> dict:
+    ledger = crs.empty_ledger()
+    for index in range(crs.MAX_REVIEWS_PER_MODULE):
+        stored = crs._ledger_entry(record(citation, path, output=records.FAIL))
+        stored["module_sha256"] = f"{index}" * 64
+        ledger["entries"].append(stored)
+    return ledger
+
+
+@pytest.mark.parametrize(
+    ("citation", "path"),
+    [
+        # Renamed, same citation.
+        (CITATION, "us-ks/statutes/79-32-296a.yaml"),
+        # Another letter case of the same path, another citation.
+        ("us-ks/statute/79-32-999", MODULE.replace("statutes", "Statutes")),
+    ],
+)
+def test_a_renamed_module_does_not_start_a_new_count(
+    enrolled: None, citation: str, path: str
+) -> None:
+    ledger = _versions(citation, path)
+    with pytest.raises(crs.PublishRefused, match="needs a person"):
+        plan(ledger=ledger)
+
+
+def test_another_module_has_its_own_count(enrolled: None) -> None:
+    ledger = _versions("us-ks/statute/79-32-999", "us-ks/statutes/79-32-999.yaml")
+    assert plan(ledger=ledger).payload["state"] == "success"
+
+
+def test_count_reviews_enters_each_well_formed_review_once() -> None:
+    failed = record(output=records.FAIL)
+    counted = crs.count_reviews(crs.empty_ledger(), [failed, failed, None, {}])
+    assert counted["entries"] == [crs._ledger_entry(failed)]
+    assert crs.count_reviews(counted, [failed]) == counted
+    assert crs.load_ledger(json.dumps(counted)) == counted
+
+
+def test_a_counted_second_review_of_the_same_bytes_is_not_published(
+    enrolled: None,
+) -> None:
+    failed = record(output=records.FAIL)
+    counted = crs.count_reviews(crs.empty_ledger(), [failed, record()])
+    with pytest.raises(crs.PublishRefused, match="already reviewed"):
+        plan(ledger=counted)
+    # The first review of the bytes is still the one published again.
+    again = plan(records=[failed], body_records=[failed], ledger=counted)
+    assert again.payload["state"] == "failure"
+    assert again.ledger == counted
+
+
+def test_a_counted_fourth_version_is_refused_and_the_first_stays(
+    enrolled: None,
+) -> None:
+    def version(index: int) -> dict:
+        edited = record(output=records.FAIL)
+        edited["reviewed"]["rulespec_sha256"] = f"{index}" * 64
+        return edited
+
+    later = [version(index) for index in range(1, crs.MAX_REVIEWS_PER_MODULE + 1)]
+    ledger = crs.count_reviews(crs.empty_ledger(), [])
+    ledger["entries"] = [crs._ledger_entry(record())] + [
+        crs._ledger_entry(item) for item in later
+    ]
+    # The first version is still published again after a fourth was counted.
+    assert plan(ledger=ledger).payload["state"] == "success"
+    # The fourth version itself was counted, and is not published.
+    with pytest.raises(crs.PublishRefused, match="needs a person"):
+        crs._ledger_step(ledger, later[-1])
+    # The third is.
+    assert crs._ledger_step(ledger, later[-2]) is None
+
+
+def test_a_record_reader_that_raises_refuses_the_plan(
+    enrolled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_record: object) -> list[str]:
+        raise TypeError("unhashable type: 'list'")
+
+    monkeypatch.setattr(crr, "record_issues", fail)
+    with pytest.raises(crs.PublishRefused, match="was not judged"):
+        plan()
+    # And count_reviews enters no review that it cannot judge.
+    assert crs.count_reviews(crs.empty_ledger(), [record()])["entries"] == []
+
+
+@pytest.mark.parametrize("user", [[], "someone", 7])
+def test_the_script_refuses_an_account_that_cannot_be_read(
+    enrolled: None, tmp_path: Path, user: object
+) -> None:
+    repo, head = checkout(tmp_path)
+    api = scripted_api(head, user=user)
+    with pytest.raises(crs.PublishRefused, match="account could not be read"):
+        run(tmp_path, api, head, repo)
+    assert [call[1] for call in api.calls] == ["/user"]
+
+
+@pytest.mark.parametrize("reply", [[], "text", 3556])
+def test_the_script_refuses_a_pull_request_that_cannot_be_read(
+    enrolled: None, tmp_path: Path, reply: object
+) -> None:
+    repo, head = checkout(tmp_path)
+    api = scripted_api(head, pull_reply=reply)
+    with pytest.raises(crs.PublishRefused, match="could not be read"):
+        run(tmp_path, api, head, repo)
+    assert not [call for call in api.calls if call[0] == "POST"]
+
+
+def test_the_script_refuses_a_damaged_record_block_in_the_body(
+    enrolled: None, tmp_path: Path
+) -> None:
+    repo, head = checkout(tmp_path)
+    damaged = crr.render_blocks([record()]).replace('{"calls"', '{"calls')
+    api = scripted_api(head, body=damaged)
+    with pytest.raises(crs.PublishRefused, match="not valid JSON"):
+        run(tmp_path, api, head, repo)
+    assert not [call for call in api.calls if call[0] == "POST"]

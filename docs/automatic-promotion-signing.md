@@ -92,21 +92,24 @@ The trusted review step (recommended form, "R2"):
    a ledger by file digests and encoder version and publishes a stored result
    again for a new head with the same bytes; it does not review them again.
    An author who changes one byte gets a new review, so the ledger also
-   counts the different sets of bytes of one module path and stops at three
-   (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. The same
-   bytes may be reviewed again only when the stored review is from before
-   the encoder version floor; such a review still counts toward the three.
-   These are rules of the publisher
+   counts the different sets of bytes of one module and stops at three
+   (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. One module
+   is the same path in any letter case or the same citation, so a renamed
+   file keeps its count. The same bytes may be reviewed again only when the
+   stored review is from before the encoder version floor; such a review
+   still counts toward the three. These are rules of the publisher
    (`candidate_review_status.plan_publication`), not of the gate. They stop
    a second trusted status, not the review itself. The publisher refuses
    only after the record is in the body, because the status must name what
    the body shows: after a refusal the machine removes that record block
-   from the body. A candidate that is closed, or whose head or base is in
-   another repository, gets no status and spends no ledger entry.
-   The readers of lists (statuses, files, reviews) ask for 100 entries a
-   page and take a shorter page as the last one, as the signing admission
-   does: completeness rests on GitHub serving the page size it was asked
-   for.
+   from the body. So the publisher first enters every review it was given
+   in the ledger (`count_reviews`), before it reads the candidate: a refusal
+   afterwards (a new head, a closed candidate or one from a fork, a list
+   that was not read) gets no status, and the review still counts. The
+   machine runs the publisher for every review it makes.
+   The status reader asks for 100 entries a page and takes a shorter page
+   as the last one, as the signing admission does for its lists:
+   completeness rests on GitHub serving the page size it was asked for.
 
 The publisher, on the review machine, for one head:
 
@@ -268,7 +271,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A contributor with write access forges a `passed` record | The status must be created by an enrolled publisher; the record digest must equal the status. |
 | The same record for other bytes | File digests in the record; the status is on one commit and names one records digest. |
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
-| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module path. The cap is by module path: a renamed module starts a new count. |
+| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module (same path in any letter case, or same citation). Every review is counted before the publisher reads the candidate, so a refusal does not leave a shown review uncounted. A review is counted only when the machine runs the publisher for it. |
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |

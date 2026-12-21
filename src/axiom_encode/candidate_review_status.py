@@ -17,11 +17,14 @@ need no credential of their own:
 Both are pure: the caller passes the function that reads GitHub and the data
 that was read. ``scripts/publish_candidate_review.py`` is the only caller.
 
-One review for one set of bytes, and a bounded number for one module:
-``Ledger`` is the review machine's own record. The same bytes are not
-reviewed twice, and a module path gets at most ``MAX_REVIEWS_PER_MODULE``
-different sets of bytes reviewed, so a contributor cannot repeat the review
-by changing a byte until it passes.
+One review for one set of bytes, and a bounded number for one module: the
+ledger is the review machine's own record. The same bytes are not published
+with a second review, and one module (the same path in any letter case, or
+the same citation) gets at most ``MAX_REVIEWS_PER_MODULE`` different sets of
+bytes published, so a contributor cannot repeat the review by changing a byte
+or by renaming the file until it passes. ``count_reviews`` enters every
+review the machine made before any other check, so a refusal afterwards does
+not leave a review that was shown but not counted.
 """
 
 from __future__ import annotations
@@ -38,11 +41,12 @@ STATUSES_PER_PAGE: Final = 100
 # account with write access can add statuses; the bound keeps a flood from
 # costing more than this many requests.
 MAX_STATUS_PAGES: Final = 3
-# The most different sets of bytes of one module path that are reviewed.
+# The most different sets of bytes of one module that are reviewed.
 MAX_REVIEWS_PER_MODULE: Final = 3
-LEDGER_SCHEMA: Final = "axiom-encode/candidate-review-ledger/v1"
+LEDGER_SCHEMA: Final = "axiom-encode/candidate-review-ledger/v2"
 _LEDGER_ENTRY_FIELDS: Final = frozenset(
     {
+        "citation",
         "module_path",
         "module_sha256",
         "companion_sha256",
@@ -66,9 +70,11 @@ def _text(value: object) -> bool:
 def _status(entry: object) -> gate.CommitStatus | None:
     """One list entry as a fact, or ``None`` when it has another shape."""
 
-    if type(entry) is not dict:
+    if type(entry) is not dict or "creator" not in entry:
+        # A missing creator is not a deleted account: the entry has another
+        # shape, so the list is not completely read.
         return None
-    creator = entry.get("creator")
+    creator = entry["creator"]
     # GitHub gives ``null`` for a creator whose account no longer exists.
     # Such a status has no identity and can never be a trusted one.
     if creator is None:
@@ -173,6 +179,7 @@ def load_ledger(text: str) -> dict:
 
 def _ledger_entry(record: dict) -> dict:
     return {
+        "citation": record["citation"],
         "module_path": record["rulespec_path"],
         "module_sha256": record["reviewed"]["rulespec_sha256"],
         "companion_sha256": record["reviewed"]["companion_sha256"],
@@ -190,8 +197,26 @@ def _same_bytes(entry: dict, other: dict) -> bool:
     )
 
 
+def _same_module(entry: dict, other: dict) -> bool:
+    """One module for the cap: the same path in any letter case, or the same
+    citation. A renamed file keeps its citation; a path that differs only by
+    letter case is one file on a checkout that ignores case."""
+
+    return (
+        entry["module_path"].lower() == other["module_path"].lower()
+        or entry["citation"] == other["citation"]
+    )
+
+
 def _ledger_step(ledger: dict, record: dict) -> dict | None:
-    """The entry to add for ``record``, ``None`` for a known one, or refuse."""
+    """The entry to add for ``record``, ``None`` for a known one, or refuse.
+
+    The ledger is read in its order, so a review that ``count_reviews``
+    entered before the plan has its place and no more: the first current
+    review of a set of bytes is the one that is published, and a set of
+    bytes is published only when it is among the first
+    ``MAX_REVIEWS_PER_MODULE`` sets of its module.
+    """
 
     entry = _ledger_entry(record)
     floor = gate._version(gate.REVIEW_MIN_ENCODER_VERSION)
@@ -203,28 +228,59 @@ def _ledger_step(ledger: dict, record: dict) -> dict | None:
         for item in earlier
         if (gate._version(item["encoder_version"]) or (0, 0, 0)) >= floor
     ]
-    if any(item["record_sha256"] == entry["record_sha256"] for item in current):
-        return None
-    if current:
+    if current and current[0]["record_sha256"] != entry["record_sha256"]:
         raise PublishRefused(
             f"{entry['module_path']}: these bytes were already reviewed; the "
             "stored record is published again, not a second review"
         )
-    reviewed_bytes = {
-        (item["module_sha256"], item["companion_sha256"])
-        for item in ledger["entries"]
-        if item["module_path"] == entry["module_path"]
-    }
-    these_bytes = (entry["module_sha256"], entry["companion_sha256"])
-    if (
-        these_bytes not in reviewed_bytes
-        and len(reviewed_bytes) >= MAX_REVIEWS_PER_MODULE
-    ):
+    versions: list[tuple[str, str, str]] = []
+    for item in ledger["entries"]:
+        version = (
+            item["module_path"],
+            item["module_sha256"],
+            item["companion_sha256"],
+        )
+        if _same_module(item, entry) and version not in versions:
+            versions.append(version)
+    these_bytes = (
+        entry["module_path"],
+        entry["module_sha256"],
+        entry["companion_sha256"],
+    )
+    place = versions.index(these_bytes) if these_bytes in versions else len(versions)
+    if place >= MAX_REVIEWS_PER_MODULE:
         raise PublishRefused(
             f"{entry['module_path']}: {MAX_REVIEWS_PER_MODULE} versions of this "
             "module were already reviewed; a further review needs a person"
         )
-    return entry
+    return None if current else entry
+
+
+def count_reviews(ledger: dict, records: Sequence[object]) -> dict:
+    """The ledger with every well-formed review of ``records`` entered.
+
+    The review machine calls this first, before it reads the candidate: a
+    review that was made counts toward the limits even when the publication
+    is refused afterwards (a new head, a closed candidate, a list that was
+    not read). It refuses nothing and adds no entry twice; the plan then
+    decides with this ledger. A record that is not well formed is not
+    entered: the plan refuses it.
+    """
+
+    entries = list(ledger["entries"])
+    for record in records:
+        plain = gate._plain_record(record)
+        if plain is None:
+            continue
+        try:
+            if candidate_review_record.record_issues(plain):
+                continue
+        except Exception:  # noqa: BLE001 - a record that is not judged is not entered
+            continue
+        entry = _ledger_entry(plain)
+        if entry not in entries:
+            entries.append(entry)
+    return {"schema": LEDGER_SCHEMA, "entries": entries}
 
 
 # --- The plan of one publication ---------------------------------------------
