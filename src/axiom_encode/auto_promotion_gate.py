@@ -412,6 +412,29 @@ def _unit_reasons(
     return reasons, admitted
 
 
+def _readable_status(status: object) -> bool:
+    """A status whose every field has its type: text, and an identity that
+    is either complete (``int`` id, text login and type) or absent (all
+    ``None``, a deleted account). Anything else is not read, and a list
+    that holds it is not completely read: a malformed earlier status must
+    not be skipped as if it were another account's."""
+
+    if type(status) is not CommitStatus:
+        return False
+    if not (_text(status.context) and _text(status.state)):
+        return False
+    if status.description is not None and not _text(status.description):
+        return False
+    identity = (status.creator_id, status.creator_login, status.creator_type)
+    if all(part is None for part in identity):
+        return True
+    return (
+        type(status.creator_id) is int
+        and _text(status.creator_login)
+        and _text(status.creator_type)
+    )
+
+
 def _enrolled_publisher(status: CommitStatus) -> bool:
     identity = status.creator_id
     if type(identity) is not int:
@@ -433,7 +456,7 @@ def _review_status_reasons(
     unread = ["the commit statuses of the candidate head were not completely read"]
     if facts.statuses_complete is not True or statuses is None:
         return unread
-    if not all(type(status) is CommitStatus for status in statuses):
+    if not all(_readable_status(status) for status in statuses):
         return unread
     # Statuses of the review context by an account that is not enrolled carry
     # no weight in either direction: every account with write access can

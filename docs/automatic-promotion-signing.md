@@ -200,8 +200,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   attempt 1, and the gate decides `dispatch` from live facts. A manual run by
   an account that is not enrolled stays refused.
 - **Environment.** The automatic lane signs in an environment that has no
-  required reviewer, allows the branch `main` only and that no earlier
-  revision of the workflow names. `apply-signing` meets this. A job before the
+  required reviewer, allows the branch `main` only and that no revision of
+  the workflow on `main` names. `apply-signing` meets this: a draft branch
+  revision names it, and the branch rule refuses a run from that branch. A job before the
   signing job, with no secret, selects the environment: the automatic one only
   for a bot-started promotion while the switch is on, `production-signing`
   with its reviewers for every other run. A re-run of an old run cannot reach
