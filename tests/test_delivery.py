@@ -7,6 +7,7 @@ import os
 import random
 import re
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from axiom_encode.delivery.landings import (
     replay_done_events,
 )
 from axiom_encode.delivery.projection import (
+    FULL_TIER_REASON,
     project_milestone,
     project_scope,
     weekly_landed,
@@ -67,13 +69,42 @@ def test_packaged_config_holds_the_decided_programs_and_milestones():
     assert bundles["ssp"] == ("ssi", "state")
     assert all(p.bundle is not None for p in config.programs)
     dated = {
-        m.id: (m.programs, m.states, m.stage, m.due.isoformat(), m.firmness)
+        m.id: (m.programs, m.states, m.stage, m.due.isoformat(), m.firmness, m.tier)
         for m in config.milestones
     }
-    assert dated["ssi-all-states"] == (("ssi",), None, "parity", "2027-10-31", "hard")
-    assert dated["ssi-full-bundle"] == (("ssi",), None, "parity", "2027-11-30", "hard")
-    assert dated["ssp-all-states"] == (("ssp",), None, "parity", "2028-03-31", "hard")
-    assert dated["ssp-full-bundle"] == (("ssp",), None, "parity", "2028-04-30", "hard")
+    assert dated["ssi-all-states"] == (
+        ("ssi",),
+        None,
+        "parity",
+        "2027-10-31",
+        "hard",
+        "screener",
+    )
+    assert dated["ssi-full-bundle"] == (
+        ("ssi",),
+        None,
+        "parity",
+        "2027-11-30",
+        "hard",
+        "full",
+    )
+    assert dated["ssp-all-states"] == (
+        ("ssp",),
+        None,
+        "parity",
+        "2028-03-31",
+        "hard",
+        "screener",
+    )
+    assert dated["ssp-full-bundle"] == (
+        ("ssp",),
+        None,
+        "parity",
+        "2028-04-30",
+        "hard",
+        "full",
+    )
+    assert dated["core-programs-all-states"][-1] == "screener"
     first = next(m for m in config.milestones if m.id == "snap-first-states")
     assert (first.states, first.due.isoformat(), first.firmness) == (
         2,
@@ -121,6 +152,7 @@ def test_config_has_no_free_text_so_no_names():
         (lambda d: d.update(owner="someone"), "unknown keys"),
         (lambda d: d["milestones"][0].update(programs=["nope"]), "declared"),
         (lambda d: d["milestones"][0].update(due="end of January"), "ISO date"),
+        (lambda d: d["milestones"][0].update(tier="tier2"), "tier: one of"),
     ],
 )
 def test_config_schema_is_closed(mutate, message):
@@ -353,6 +385,23 @@ def test_milestone_parity_has_no_date_and_landed_part_waits_for_federal():
     assert result["stage_date"]["status"] == "no_date"
     # Arizona is done; the federal layer (8 left at 2 a week) sets the landed part.
     assert result["landed_part"]["p50_weeks"] == 4
+    assert result["tier"] == "screener"
+
+    # The same milestone on the full bundle tier has no measured scope: the
+    # screener-tier date must not be shown for it.
+    full = project_milestone(
+        config,
+        replace(milestone, tier="full"),
+        {"p": scope},
+        events,
+        T0 + 6 * WEEK,
+        T0,
+        rng=random.Random(0),
+        simulations=200,
+    )
+    assert full["tier"] == "full"
+    assert full["landed_part"] == {"status": "no_date", "reason": FULL_TIER_REASON}
+    assert FULL_TIER_REASON in full["stage_date"]["reason"]
 
 
 # --- backtest: it must be able to fail -------------------------------------
