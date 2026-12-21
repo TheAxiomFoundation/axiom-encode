@@ -107,6 +107,7 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     StructuralLabelDischarge,
     digit_joiner_records,
     discharge_covering,
+    running_header_discharges,
     structural_label_discharges,
 )
 from axiom_encode.harness.partnership_reporting_evidence import (
@@ -761,6 +762,17 @@ _US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.Conte
 # same unit read alike.
 _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_ADMINISTRATIVE_WORD_PROSE", default=False
+)
+# The proven running header line of the unit under analysis, or None. A page
+# unit of a document with a recorded header grammar prints one header line at
+# the top of the page (`10/24 VOLUME V, PART II, PAGE 12`); its `MM/YY` is a
+# revision date, not a division. `_proven_running_header_scope` sets the line
+# only when numeric recall's `running-header/document-page-line` rule proves
+# it for the whole unit and the line's text occurs nowhere else in the unit.
+# The arithmetic masker then blanks that line wherever it stands as a whole
+# line, so a clause, a proof excerpt and the whole unit read alike.
+_PROVEN_RUNNING_HEADER_LINE: contextvars.ContextVar[str | None] = (
+    contextvars.ContextVar("_PROVEN_RUNNING_HEADER_LINE", default=None)
 )
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
@@ -9111,6 +9123,8 @@ def _without_manual_typography_operators(source_text: str) -> str:
     """Blank manual typography that only looks like arithmetic, keeping offsets."""
 
     masked = list(source_text)
+    for start, end in _proven_running_header_line_spans(source_text):
+        masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     for pattern in (_SLASH_MONTH_YEAR, _WEB_ADDRESS, _FOOTNOTE_ASTERISK):
         for match in pattern.finditer(source_text):
             masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
@@ -9191,6 +9205,77 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
     r"(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|DC\b|Guam\b|"
     r"Virgin[ \t]+Islands\b)|(?:Alaska|Hawaii|Guam|Virgin[ \t]+Islands)\b)"
 )
+
+
+def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the proven running header text where it stands as a whole line.
+
+    The match is by text, not by position: any text read in the scope (the
+    unit, a clause, a proof excerpt) has the line blanked where it is a whole
+    line. The scope proves the text only when it occurs once in the unit, so in
+    a part of the unit the match is the proven line. A line with the same text
+    elsewhere is the same page header. A header form that is not a whole line
+    keeps its reading.
+    """
+
+    header = _PROVEN_RUNNING_HEADER_LINE.get()
+    if not header or header not in source_text:
+        return []
+    return [
+        match.span("header")
+        for match in re.finditer(
+            rf"^[ \t]*(?P<header>{re.escape(header)})[ \t]*$",
+            source_text,
+            flags=re.MULTILINE,
+        )
+    ]
+
+
+def _without_proven_running_header_line(source_text: str) -> str:
+    """Blank the proven header line with spaces before a text rewrite.
+
+    `authoritative_numeric_recall_text` rewrites page labels, so the masker
+    after it would no longer find the header text. Spaces in place of a whole
+    line join an expression across it only inside parentheses; the topology
+    then reads more operations, which is stricter, not looser.
+    """
+
+    spans = _proven_running_header_line_spans(source_text)
+    if not spans:
+        return source_text
+    masked = list(source_text)
+    for start, end in spans:
+        masked[start:end] = " " * (end - start)
+    return "".join(masked)
+
+
+@contextlib.contextmanager
+def _proven_running_header_scope(
+    corpus_citation_path: str, unit_source_text: str
+) -> Iterator[None]:
+    """Read the unit's proven running header line as typography, not arithmetic.
+
+    The proof is numeric recall's `running-header/document-page-line` rule
+    over the whole unit: a page unit of a document with a recorded header
+    grammar, one whole header line at the top of the page, and exactly one
+    such line. The line's text must also occur nowhere else in the unit.
+    Without that proof nothing changes.
+    """
+
+    header: str | None = None
+    discharges = running_header_discharges(
+        unit_source_text, corpus_citation_path=corpus_citation_path
+    )
+    if len(discharges) == 1:
+        start, end = discharges[0].span
+        text = unit_source_text[start:end]
+        if text and unit_source_text.count(text) == 1:
+            header = text
+    token = _PROVEN_RUNNING_HEADER_LINE.set(header)
+    try:
+        yield
+    finally:
+        _PROVEN_RUNNING_HEADER_LINE.reset(token)
 
 
 def _has_substantive_arithmetic_expression(source_text: str) -> bool:
@@ -9467,6 +9552,7 @@ def analyze_complete_source_unit(
         _us_manual_prose_scope(
             corpus_citation_path, unit_source_text=authoritative_source_text
         ),
+        _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
@@ -20479,7 +20565,10 @@ def manual_outcome_exception_advice(
     if not body:
         return ()
     body_start = len(source_text) - len(source_text.lstrip())
-    with _us_manual_prose_scope(corpus_citation_path):
+    with (
+        _us_manual_prose_scope(corpus_citation_path),
+        _proven_running_header_scope(corpus_citation_path, body),
+    ):
         branches = recognize_source_structure(
             body, corpus_citation_path=corpus_citation_path
         )
@@ -36728,7 +36817,9 @@ def _formula_execution_matches_source_branch(
             return False
     source_topology = _explicit_source_arithmetic_topology(
         _without_manual_typography_operators(
-            authoritative_numeric_recall_text(operation_text)
+            authoritative_numeric_recall_text(
+                _without_proven_running_header_line(operation_text)
+            )
         )
     )
     if source_topology is not None and source_topology != _formula_arithmetic_topology(
