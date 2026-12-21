@@ -22786,8 +22786,9 @@ _US_LETTERHEAD_OPERATOR_WORD_BEFORE = re.compile(
 def _us_letterhead_continues_amount(text: str, start: int) -> bool:
     """Whether the number at `start` continues an amount from the line above.
 
-    The last character before it (across white space) is a digit, a sign,
-    dash or currency, or a comma or period directly after a digit (`$1,`
+    The last character before it (across white space) is a digit, a binding
+    character (`_us_locator_binding_character`: a currency sign, sign,
+    operator or dash), or a comma or period directly after a digit (`$1,`
     then `500 Cox Road`), or the line above ends in `plus`, `minus` or
     `times`. Inspection walks back without copying a prefix of the text.
     """
