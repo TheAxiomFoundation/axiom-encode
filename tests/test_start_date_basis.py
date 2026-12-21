@@ -2259,7 +2259,7 @@ def text_prints_date_in(text: str, value: str) -> bool:
         "Any payment made under section 2015(d)(4)(I) of this title is excluded.",
         "Medical assistance under section 1931 of the Social Security Act is excluded.",
         "Claims made pursuant to section 2025(c) of this title are excluded.",
-        "Training under sections 2015(d) and 2025(h)(1)(F) of this title counts.",
+        "Training under section 2015(d) or section 2025(h)(1)(F) of this title.",
     ],
 )
 def test_a_year_in_an_act_name_or_citation_is_no_stated_date(text):

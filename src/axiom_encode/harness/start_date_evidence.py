@@ -709,9 +709,8 @@ _METADATA_DATE = re.compile(
 #   then "Act of" and the year ("the Railroad Retirement Act of 1974");
 # - the year of a public law citation: "Public Law 93-647 (1974)",
 #   "Pub. L. 93-647 (1974)";
-# - a section number in a citation: "section 2015(d)", "sections 2015(d) and
-#   2025(h)", "section 1931 of the Social Security Act", "section 2025(c) of
-#   this title".
+# - a section number in a citation: "section 2015(d)", "section 1931 of the
+#   Social Security Act", "section 2025(c) of this title".
 # A year anywhere else (also next to these forms) still dates the text.
 # The section-number context: a parenthesized subsection or "of this title"
 # / "of the <Name> Act" follows the number.
@@ -724,9 +723,7 @@ _CITATION_YEARS = tuple(
         r"\s+Act\s+of\s+(?P<year>(?:19|20)\d{2})(?!\d)",
         r"\b(?:Public\s+Law|Pub\.\s*L\.)\s+\d{1,3}-\d{1,4}\s*"
         r"\((?P<year>(?:19|20)\d{2})\)",
-        rf"\b[Ss]ections?\s+(?P<year>\d{{4}}){_CITATION_SECTION_END}",
-        r"\b[Ss]ections\s+\d{4}(?:\([\w.]+\))*\s+(?:and|or)\s+"
-        rf"(?P<year>\d{{4}}){_CITATION_SECTION_END}",
+        rf"\b[Ss]ection\s+(?P<year>\d{{4}}){_CITATION_SECTION_END}",
     )
 )
 
