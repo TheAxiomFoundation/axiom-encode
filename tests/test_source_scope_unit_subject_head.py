@@ -236,7 +236,7 @@ UNIT_SUBJECT_TEXTS = [
     "counted for it.",
     "A person who is in a household with a disabled member is counted toward "
     "the participant's income.",
-    "The Office of Family Assistance Programs counts income toward eligibility.",
+    "The Office of Family Assistance Programs counts the client's income.",
     "A member who lives in a household that receives SNAP is counted toward "
     "the member's income.",
     "A person who is a participant in the household is counted toward the "
@@ -251,13 +251,94 @@ UNIT_SUBJECT_TEXTS = [
     "member's income.",
     "Income for Households With Elderly Members counts toward eligibility.",
     "Income is counted for Households With Elderly Members toward eligibility.",
-    "Countable income is reported to the Family Health Plan office for eligibility.",
-    "All individuals who are not benefit recipients are verified as though the "
-    "households were eligible.",
-    "Though these households must be eligible, all individuals who are not "
-    "benefit recipients must have their identity verified.",
+    "Countable income is reported to the Family Health Plan office for the "
+    "client's eligibility.",
+    "All individuals who are students are verified as though the households "
+    "were eligible.",
+    "Though these households must be eligible, all individuals who are students "
+    "must have identity verified.",
     "Even though their households are considered eligible, all individuals who "
-    "are not benefit recipients must have identity verified.",
+    "are students must have identity verified.",
+    "Income for Household With Elderly Member cases counts toward the member's "
+    "eligibility.",
+    "Income is counted for Household With Elderly Member cases toward the "
+    "member's eligibility.",
+    "A participant who is in the home and the household must report the "
+    "participant's income.",
+    "A person who is counted in the household-size group is counted toward the "
+    "member's income.",
+    "A participant who is listed is counted. And who is in the household is "
+    "counted toward the member's income.",
+    "A participant who is listed is counted, and whose household is counted "
+    "toward the member's income.",
+    # A back-reference or a test word after a released concessive clause or
+    # Title Case name can state the unit test.
+    "Even though the household is eligible, individuals who are students are "
+    "counted, and it must meet the gross income test.",
+    "Even though the household is eligible, children who are under six are "
+    "counted; it must meet the income test.",
+    "Even though the household is categorically eligible, members who are "
+    "students are counted and its allotment is reduced.",
+    "For Family Health Plan cases, income is reported timely when the client "
+    "reports it.",
+    "Income for Family Health Plan cases counts toward eligibility when the "
+    "client reports it.",
+    "Even though these households are considered categorically eligible, all "
+    "individuals who are not benefit recipients must have their identity "
+    "verified.",
+    # A concessive clause that holds another clause or a coordination.
+    "Each member is counted although the household's income is below the "
+    "limit when the household's resources exceed the standard.",
+    "Each member is counted although the household's income exceeds the limit "
+    "and the household's allotment is reduced.",
+    "Although the household's income is below the limit because the "
+    "household's resources exceed the standard, persons who are absent are not "
+    "counted.",
+    # A verb is no person-noun subject of the main clause.
+    "Even though the household is eligible, the agency counts members who are "
+    "students.",
+    # A second verb group ends the relative clause.
+    "Even though these households are eligible, all individuals who are "
+    "students are counted toward the size of the household.",
+    # A plural Title Case unit word, or a participle after it, names a class
+    # of units.
+    "The allotment for Households Containing Elderly Members is computed "
+    "using the net income standard.",
+    "Benefits are issued to Eligible Households Receiving Public Assistance "
+    "at the maximum allotment.",
+    "The allotment is reduced for Households Receiving Public Assistance "
+    "whose income exceeds the limit.",
+    "Rules for Households Receiving Public Assistance\nThe income test is waived.",
+    # A person noun that no auxiliary or relative pronoun follows is no
+    # clause subject that the check reads.
+    "Even though these households are eligible, children attend school.",
+    # A plural unit word or a participle in a Title Case run.
+    "Reports for Rural Households Program Office cases list the client's income.",
+    "Reports for Household Receiving Assistance Program cases list the client's "
+    "income.",
+    # A back-reference alone, or an unowned test word alone, after a
+    # concessive clause.
+    "Even though the household is eligible, individuals who are students are "
+    "counted, and it is notified.",
+    "Even though the household is eligible, individuals who are students are "
+    "counted toward the income limit.",
+    # A family noun before a released unit noun.
+    "The family's members' combined income must not exceed the limit for a "
+    "person who is in the household.",
+    # A comma ends the relative clause before a coordinated "who".
+    "A participant who is listed is counted, and who is in the household is "
+    "counted toward the member's income.",
+    # "Eligible" or "ineligible" in a Title Case run names a unit test.
+    "Reports for Eligible Household Program Office cases list the client's income.",
+    "Reports for Ineligible Household Program Office cases list the client's income.",
+    # A unit reading from a word that the head check does not read is kept.
+    "The SNAP unitary income standard applies.",
+    # Every family noun that the scope pattern reads goes through the check.
+    "The family's members' combined income must not exceed the limit.",
+    "If the family's members' combined income exceeds the limit, the benefit "
+    "is denied.",
+    "Benefits are denied when the family's members have income above the "
+    "eligibility standard.",
     # "as though" is no concessive clause.
     "The income is counted as though the household were eligible for the benefit.",
     # A concessive clause with a modal states a test of its own.
@@ -304,16 +385,14 @@ UNIT_NOT_SUBJECT_TEXTS = [
     # A person possessor owns the unit quantity.
     "A deduction from the income of a participant who is counted under the "
     "member's household resource limit is described below.",
-    # A Title Case name after a preposition, outside the clause subject.
-    "For Family Health Plan cases, income is reported timely when the client "
-    "reports it.",
-    "Income for Family Health Plan cases counts toward eligibility when the "
-    "client reports it.",
-    # A concessive clause without a modal or a pronoun, before a main clause
-    # with a person-noun subject.
-    "Even though these households are considered categorically eligible, all "
-    "individuals who are not benefit recipients must have their identity "
-    "verified.",
+    # A Title Case name after a preposition, outside the clause subject, with
+    # no later unowned test word.
+    "For Family Health Plan cases, the client's income is reported timely.",
+    # A concessive clause without a modal, a pronoun or an inner clause,
+    # before a main clause with a person-noun subject, with no later unowned
+    # test word.
+    "Even though these households are considered eligible, all individuals "
+    "who are students must have identity verified.",
 ]
 RELEASED_TEXT = UNIT_NOT_SUBJECT_TEXTS[0]
 PERSON_TEXT = "Each individual who fails the work requirement is ineligible."
@@ -462,7 +541,10 @@ def test_a_released_unit_keeps_the_aggregate_helper_exemption():
         ("Even though its household is eligible, the member is not.", True),
         ("A person in the household is listed.", True),
         ("The agency counts the household's income.", True),
-        ("", False),
+        # No unit noun that the head check reads: the reading is kept.
+        ("", True),
+        ("The SNAP unitary income standard applies.", True),
+        ("The family's members' combined income is counted.", True),
     ],
 )
 def test_unit_subject_head_helper(text, expected):

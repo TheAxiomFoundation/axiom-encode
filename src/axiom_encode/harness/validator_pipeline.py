@@ -25578,7 +25578,10 @@ _SUBJECT_UNIT_NOUN_PATTERN = re.compile(
     r"(?:"
     + _HOUSEHOLD_UNIT_SOURCE_TOKEN
     + r"|\b(?:snap|food\s+assistance|assistance|tax|filing|spm)\s+units?\b"
-    rf"|\bfamil(?:y|ies)\b(?!{_UNIT_POSSESSIVE}\s+members?\b)"
+    # The same lookahead as `_UNIT_SCOPE_SOURCE_PATTERN`, so every family
+    # noun that the scope pattern reads ("the family's members ...") goes
+    # through the head check.
+    r"|\bfamil(?:y|ies)\b(?!\s+members?\b)"
     r"|\b(?:applicable\s+)?taxpayers?\b)" + _UNIT_POSSESSIVE,
     flags=re.IGNORECASE,
 )
@@ -25680,14 +25683,22 @@ _TITLE_CASE_RUN_OPENERS = _SUBJECT_HEAD_PREPOSITIONS | frozenset({"of", "and"})
 # quantity ("Household Gross Income Test", "Family Resources"), so it is read.
 _TITLE_CASE_UNIT_TEST_WORDS = frozenset(
     (
-        "income test limit standard size resource resources eligibility allotment "
-        "benefit requirement"
+        "income test limit standard size resource resources eligibility eligible "
+        "ineligible allotment benefit requirement"
     ).split()
 )
 # A concessive clause, up to its closing comma or the clause end. "as though"
 # is a comparison, not a concessive clause.
 _CONCESSIVE_CLAUSE_PATTERN = re.compile(
     r"\b(?P<as>as\s+)?(?:even\s+though|although|though)\b[^,.;:!?\n]*",
+    flags=re.IGNORECASE,
+)
+# A concessive clause that holds another clause or a coordination ("although
+# the household's income is below the limit when ...", "... and the
+# household's allotment is reduced") is read.
+_CONCESSIVE_INNER_CLAUSE_PATTERN = re.compile(
+    r"\b(?:when|whenever|because|if|unless|while|where|since|until|once|after|"
+    r"before|that|which|who|whom|whose|and|or)\b",
     flags=re.IGNORECASE,
 )
 # A concessive clause with a modal states a test of its own ("Though the
@@ -25763,8 +25774,9 @@ def _title_case_run_start(text: str, start: int) -> int:
     return start
 
 
-def _title_case_run_words(text: str, start: int, end: int) -> list[str]:
-    """The words of the run of Title Case words from `start`, past `end`."""
+def _title_case_run_words(text: str, start: int, end: int) -> tuple[list[str], int]:
+    """The words of the run of Title Case words from `start`, past `end`, and
+    the end of the run."""
     words = [match.group(0) for match in re.finditer(r"[A-Za-z'’\-]+", text[start:end])]
     for _ in range(_SUBJECT_HEAD_MAX_TITLE_CASE_RUN):
         match = _TITLE_CASE_RUN_RIGHT_PATTERN.match(text, end)
@@ -25779,7 +25791,7 @@ def _title_case_run_words(text: str, start: int, end: int) -> list[str]:
             break
         words.append(match.group("word"))
         end = match.end()
-    return words
+    return words, end
 
 
 def _title_case_run_is_clause_subject(
@@ -25802,7 +25814,12 @@ def _title_case_run_is_clause_subject(
 
 
 def _mask_title_case_unit_names(text: str) -> str:
-    """Blank the unit word of each Title Case name that is no clause subject."""
+    """Blank the unit word of each Title Case name that is no clause subject.
+
+    The unit word must be singular, no participle may follow it, no word of
+    the run may name a unit test, and the rest of the excerpt must hold no
+    back-reference or unowned test word.
+    """
     matches = list(_TITLE_CASE_UNIT_NAME_PATTERN.finditer(text))
     if not matches:
         return text
@@ -25827,6 +25844,12 @@ def _mask_title_case_unit_names(text: str) -> str:
             ):
                 continue
             unit_group = "unit"
+        unit_word = match.group(unit_group)
+        next_word = match.group("inner_next" if unit_group == "inner_unit" else "next")
+        if unit_word.lower().endswith("s") or next_word.lower().endswith(("ing", "ed")):
+            # A plural unit word or a participle after it names a class of
+            # units ("Households Receiving Public Assistance"), so it is read.
+            continue
         # The run of Title Case words that holds the unit word.
         run_start = _title_case_run_start(text, match.start(unit_group))
         previous = _TITLE_CASE_PREVIOUS_WORD_PATTERN.search(
@@ -25838,10 +25861,10 @@ def _mask_title_case_unit_names(text: str) -> str:
             # Only a preposition or a name function word opens a name
             # ("the monthly Household Gross Income ..." is read).
             continue
-        run_words = [
-            word.lower().rstrip("'’")
-            for word in _title_case_run_words(text, run_start, match.end(unit_group))
-        ]
+        raw_run_words, run_end = _title_case_run_words(
+            text, run_start, match.end(unit_group)
+        )
+        run_words = [word.lower().rstrip("'’") for word in raw_run_words]
         if any(
             word in _TITLE_CASE_UNIT_TEST_WORDS
             or word.removesuffix("s") in _TITLE_CASE_UNIT_TEST_WORDS
@@ -25853,6 +25876,9 @@ def _mask_title_case_unit_names(text: str) -> str:
             continue
         if _title_case_run_is_clause_subject(text, run_start, boundary_ends):
             # The name is inside the clause subject: its unit word is read.
+            continue
+        if not _release_rest_is_clear(text, match.start(unit_group), run_end):
+            # A later back-reference or unowned test word can state the test.
             continue
         start, end = match.span(unit_group)
         characters[start:end] = " " * (end - start)
@@ -25867,9 +25893,10 @@ def _concessive_main_clause_subject_is_person(
     A fronted concessive clause ("Even though ..., all individuals ...") is
     followed by its main clause after a comma; otherwise the main clause comes
     before it in the sentence. The subject is read as a person noun only when
-    determiners and at most four modifiers come before it and an auxiliary or
-    a relative pronoun directly follows it ("all individuals who ...", "each
-    member must ..."); "child support payments count ..." is not.
+    only determiners come before it and an auxiliary or a relative pronoun
+    directly follows it ("all individuals who ...", "each member must ...");
+    "child support payments count ..." and "the agency counts members who
+    ..." are not.
     """
     sentence_index = bisect_right(sentence_ends, match.start())
     sentence_start = sentence_ends[sentence_index - 1] if sentence_index else 0
@@ -25893,27 +25920,24 @@ def _concessive_main_clause_subject_is_person(
     index = 0
     while index < len(main_tokens) and main_tokens[index] in _SUBJECT_HEAD_DETERMINERS:
         index += 1
-    for offset in range(_SUBJECT_HEAD_MAX_MODIFIERS + 1):
-        position = index + offset
-        if position + 1 >= len(main_tokens):
-            return False
-        token = main_tokens[position]
-        if token in _SUBJECT_HEAD_STOP_WORDS or token in _SUBJECT_HEAD_DETERMINERS:
-            return False
-        if token in _SUBJECT_HEAD_PERSON_NOUNS:
-            following = main_tokens[position + 1]
-            return (
-                following in _SUBJECT_HEAD_AUXILIARIES
-                or following in _SUBJECT_HEAD_PERSON_RELATIVE_PRONOUNS
-            )
-    return False
+    if index + 1 >= len(main_tokens) or main_tokens[index] not in (
+        _SUBJECT_HEAD_PERSON_NOUNS
+    ):
+        return False
+    following = main_tokens[index + 1]
+    return (
+        following in _SUBJECT_HEAD_AUXILIARIES
+        or following in _SUBJECT_HEAD_PERSON_RELATIVE_PRONOUNS
+    )
 
 
 def _mask_concessive_clauses(text: str) -> str:
     """Blank each concessive clause that the reading can leave out.
 
     The clause states no modal test of its own, holds no pronoun that can
-    refer back to a unit noun, and the main-clause subject is a person noun.
+    refer back to a unit noun and no other clause or coordination, the
+    main-clause subject is a person noun, and the rest of the excerpt holds
+    no back-reference or unowned test word.
     """
     characters: list[str] | None = None
     sentence_ends: list[int] | None = None
@@ -25922,6 +25946,7 @@ def _mask_concessive_clauses(text: str) -> str:
             match.group("as")
             or _CONCESSIVE_MODAL_PATTERN.search(match.group(0))
             or _SUBJECT_HEAD_UNIT_PRONOUN_PATTERN.search(match.group(0))
+            or _CONCESSIVE_INNER_CLAUSE_PATTERN.search(match.group(0))
         ):
             continue
         if sentence_ends is None:
@@ -25929,6 +25954,9 @@ def _mask_concessive_clauses(text: str) -> str:
                 end.end() for end in _SUBJECT_HEAD_SENTENCE_END_PATTERN.finditer(text)
             ]
         if not _concessive_main_clause_subject_is_person(text, match, sentence_ends):
+            continue
+        if not _release_rest_is_clear(text, match.start(), match.end()):
+            # A later back-reference or unowned test word can state the test.
             continue
         if characters is None:
             characters = list(text)
@@ -25979,6 +26007,27 @@ def _rest_names_unit_test(text: str, unit_start: int, unit_end: int, end: int) -
         if not owned:
             return True
     return False
+
+
+def _auxiliary_groups(tokens: list[str]) -> int:
+    """The number of runs of auxiliaries in the tokens."""
+    groups = 0
+    previous = False
+    for token in tokens:
+        current = token in _SUBJECT_HEAD_AUXILIARIES
+        if current and not previous:
+            groups += 1
+        previous = current
+    return groups
+
+
+def _release_rest_is_clear(text: str, start: int, end: int) -> bool:
+    """Whether the excerpt after a released span holds no back-reference to a
+    unit ("it", "its", "the unit's") and no test word without a person
+    possessor."""
+    return _SUBJECT_HEAD_UNIT_BACK_REFERENCE_PATTERN.search(
+        text, end
+    ) is None and not _rest_names_unit_test(text, start, end, len(text))
 
 
 def _noun_phrase_tokens_fit(tokens: list[str], *, determiner_first: bool) -> bool:
@@ -26042,6 +26091,10 @@ def _source_unit_noun_heads_clause_subject(text: str) -> bool:
     head of a prepositional object inside a relative clause on a person noun.
     Any other position keeps the unit reading.
     """
+    if _SUBJECT_UNIT_NOUN_PATTERN.search(text) is None:
+        # The unit reading comes from a word that the head check does not
+        # read, so it is kept.
+        return True
     masked = _mask_concessive_clauses(_mask_title_case_unit_names(text))
     if _SUBJECT_UNIT_NOUN_PATTERN.search(masked) is None:
         # Every unit noun is inside a name or a concessive clause.
@@ -26060,7 +26113,7 @@ def _source_unit_noun_heads_clause_subject(text: str) -> bool:
     for index, (opener_start, start, opener) in enumerate(boundaries[:-1]):
         end = boundaries[index + 1][1]
         next_opener = boundaries[index + 1][2]
-        if opener and opener not in _SUBJECT_HEAD_CLAUSE_OPENERS and opener != ",":
+        if opener and opener not in _SUBJECT_HEAD_CLAUSE_OPENERS:
             last_person_relative = False
         # A relative clause on a person noun: "a participant who ...". A
         # coordinated relative clause ("... but whose ...") shares the
@@ -26142,6 +26195,11 @@ def _source_unit_noun_heads_clause_subject(text: str) -> bool:
                 # person noun is released. Elsewhere it can state the unit
                 # test ("deny eligibility to the household if its income
                 # ...", "No benefits are issued to the household ...").
+                return True
+            if _auxiliary_groups(tokens[:stop_index]) > 1:
+                # A second verb group ends the relative clause: "all
+                # individuals who are students are counted toward the size of
+                # the household" names the unit in the main clause.
                 return True
             heads_noun_phrase = following.group("hyphen") is None and (
                 not next_word
