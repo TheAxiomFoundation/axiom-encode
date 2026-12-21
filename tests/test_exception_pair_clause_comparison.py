@@ -499,6 +499,43 @@ def test_unstated_upper_cap_on_the_selector_is_refused():
     assert PAIR in _net_variant_checks(NET_CLAUSE, formula, cases)
 
 
+def _low_far_cases(**extra_outputs):
+    return [
+        _net("well_below", {TOGGLE: 10}, {TARGET: 0, **extra_outputs}),
+        _net("far_above", {TOGGLE: 500}, {TARGET: 150}),
+    ]
+
+
+def test_far_pair_with_a_lower_helper_threshold_is_refused():
+    """10 also fails a helper gate at 20, so the pair does not isolate the
+    stated minimum: it is neither a near pair nor a sole comparison read."""
+
+    formula = (
+        f"if {TOGGLE} >= flat_minimum and outlay_gate > 0: flat_amount\n"
+        "          else: 0"
+    )
+    gate = _derived(
+        NET_CITATION, NET_NOTICE, "outlay_gate", "Money", f"max(0, {TOGGLE} - 20)"
+    )
+    cases = _low_far_cases(outlay_gate=0)
+    cases[1]["output"][f"{NET_PREFIX}#outlay_gate"] = 480
+    assert PAIR in _net_checks([*cases, *SIDE_CASES], module=_net_rule(formula) + gate)
+
+
+def test_far_pair_with_selector_arithmetic_is_refused():
+    formula = (
+        f"if {TOGGLE} >= flat_minimum: "
+        f"flat_amount * min(1, max(0, {TOGGLE} - 20))\n"
+        "          else: 0"
+    )
+    assert PAIR in _net_variant_checks(NET_CLAUSE, formula, _low_far_cases())
+
+
+def test_far_pair_binds_when_the_selector_is_read_only_in_its_comparison():
+    formula = f"if {TOGGLE} >= flat_minimum: flat_amount\n          else: 0"
+    assert PAIR not in _net_variant_checks(NET_CLAUSE, formula, _low_far_cases())
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)
