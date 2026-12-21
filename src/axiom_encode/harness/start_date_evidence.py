@@ -653,14 +653,17 @@ _ANY_DATE = re.compile(
     re.IGNORECASE,
 )
 _MAY_DATE = re.compile("|".join(_month_forms("May")))
-# The date forms of ``_ANY_DATE`` without the bare year: in row metadata a
-# bare number such as a section (``2014``) or an identifier
-# (``/us/usc/t7/s2014``) is no date.
+# The date forms of ``_ANY_DATE`` without the bare year, and a numeric date
+# only with a four-digit year: in row metadata a bare number such as a section
+# (``2014``) or an identifier (``/us/usc/t7/s2014``) is no date, and neither
+# is a memo or outline number (``PM 06-24-07``, ``WAG 03-16-02``). A short
+# date after a temporal label (``Rev. 10-24``) is read by
+# :func:`metadata_text_prints_date`.
 _METADATA_DATE = re.compile(
     "|".join(
         (
             r"(?<![\d/-])\d{4}-\d{1,2}-\d{1,2}(?![\d/-])",
-            r"(?<![\d/-])\d{1,2}[/-]\d{1,2}[/-]\d{2,4}(?![\d/-])",
+            r"(?<![\d/-])\d{1,2}[/-]\d{1,2}[/-]\d{4}(?![\d/-])",
             r"(?<![\d/-])\d{1,2}/\d{4}(?![\d/-])",
             *_month_forms(_MONTH_WORD),
             r"\bFY\s?\d{2}(?:\d{2})?\b",

@@ -350,7 +350,9 @@ versions), in this order (`start_basis`):
   any other form (`metadata_text_prints_date`: a calendar date, a month with
   a year, a fiscal year, or a short date after a temporal label such as
   `Rev. 10-24`; a bare year is not a date there, so a section number or an
-  identifier does not count); only the capture fields in
+  identifier does not count, and a numeric date needs a four-digit year, so
+  a memo number such as `PM 06-24-07` does not count); only the capture
+  fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
   and on a US Code row the top-level `created_date` are exempt), and the
   `expression_date` equals `source_as_of`.

@@ -1041,6 +1041,7 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
         {"source_credit": "(Pub. L. 88-525, Aug. 31, 1964)"},
         {"history": "Amended effective October 1, 2024."},
         {"approved": "10/01/2024"},
+        {"pdf_blob_name": "475 NAC 1 (12-24-2025).pdf"},
         {"stamps": ["Rev. 10-24"]},
         {"blocks": [{"caption": "Revised March 2025"}]},
         {"title": "Income Limits FY 2026"},
@@ -1051,6 +1052,7 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
         "source-credit",
         "note",
         "numeric",
+        "file-name",
         "short-stamp",
         "nested",
         "fy",
@@ -1075,10 +1077,21 @@ def test_a_metadata_string_that_prints_a_date_bars_the_snapshot(metadata):
             "statute_reference": "7 USC 2015(f)",
             "heading": "Food and Nutrition Act of 2008",
         },
+        # Memo and outline numbers in a page title.
+        {"title": "PM 06-24-07 Premiums and Co-Pays"},
+        {"title": "WAG 03-16-02: Meeting the SNAP Work Requirement"},
         # Exactly the ISO snapshot date restates the snapshot.
         {"verified": " 2026-07-17 "},
     ],
-    ids=["section", "parent-path", "references", "act-name", "exact-echo"],
+    ids=[
+        "section",
+        "parent-path",
+        "references",
+        "act-name",
+        "memo-number",
+        "outline-number",
+        "exact-echo",
+    ],
 )
 def test_numbers_and_an_exact_snapshot_echo_leave_the_snapshot(metadata):
     read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
