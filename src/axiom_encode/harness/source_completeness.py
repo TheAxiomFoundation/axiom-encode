@@ -48378,10 +48378,21 @@ def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -
                     break
                 sentence.insert(0, earlier)
                 index -= 1
-                # A list marker starts the wrapped item: its line is the
-                # sentence's first.
+                # A list marker starts the wrapped item, so its line is the
+                # sentence's first, unless the line above runs on into it
+                # ("described in paragraph" / "(c) of this section").
                 if _LIST_ITEM_PARAGRAPH.match(earlier):
-                    break
+                    above = (
+                        _LEAD_IN_LINE_NOISE.sub("", lines[index]).strip()
+                        if index >= 0
+                        else ""
+                    )
+                    if (
+                        not above
+                        or re.search(r"[.;:!?]\s*$", above)
+                        or (_LEAD_IN_LINE_END.search(above))
+                    ):
+                        break
             # The lead-in proper is the sentence that ends with the colon. Only
             # an all-lowercase word of three or more letters ends a sentence
             # here, so "U.S.C.", "Sec." and "Admin. Code" do not cut it.

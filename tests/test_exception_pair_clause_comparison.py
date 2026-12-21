@@ -1197,6 +1197,12 @@ def test_status_predicate_in_the_list_lead_in_is_refused():
         "2012(j), the flat deduction is allowed in this case:\n\n(1) {leaf}\n",
         "Outlay deduction.\n\n(a) For an elderly household as defined in Sec.\n"
         "273.1, the flat deduction is allowed in this case:\n\n(1) {leaf}\n",
+        "Outlay deduction.\n(a) For an elderly household described in paragraph\n"
+        "(c) of this section and living in the State, the flat\n"
+        "deduction is allowed in this case:\n(1) {notice}\n(2) {leaf}\n",
+        "Outlay deduction.\n(a) For an elderly household described in\n"
+        "Sec. 273.1 and living in the State, the flat deduction\n"
+        "is allowed in this case:\n(1) {notice}\n(2) {leaf}\n",
         "Outlay deduction.\n\n(a) For an elderly household as defined in Ariz. "
         "Admin. Code R6-14-101, the flat deduction is allowed in this case:\n\n"
         "(1) {leaf}\n",
