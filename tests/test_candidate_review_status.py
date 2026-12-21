@@ -1273,7 +1273,9 @@ def test_a_review_is_counted_when_the_account_read_fails(
     repo, head = checkout(tmp_path)
     failed = record(output=records.FAIL)
 
-    def no_account(path: str, **_kwargs: object) -> object:
+    def no_account(
+        path: str, *, method: str = "GET", fields: dict | None = None
+    ) -> object:
         raise RuntimeError("HTTP 403: rate limit exceeded")
 
     with pytest.raises(RuntimeError, match="rate limit"):
