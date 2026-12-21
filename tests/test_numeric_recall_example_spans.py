@@ -2,9 +2,10 @@
 
 A manual marks a worked example (`EXAMPLE:`, `EXAMPLE 2:`). The amounts of the
 example are facts of an invented case. They leave complete-source numeric
-recall only inside a span that opens with the marker, ends at the next
-structural boundary and holds no proof excerpt of any rule of the module.
-Every look-alike below keeps its demand.
+recall only inside a span that opens with the marker, ends at the first
+sentence stop or an earlier boundary, and holds no proof evidence (``excerpt``
+or ``quote``) of any rule of the module. Every look-alike below, and all rule
+text after the example, keeps its demand.
 
 All source text here is synthetic.
 """
@@ -32,7 +33,7 @@ VALUE_UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
 EXAMPLE = labels.RULE_EXAMPLE_SPAN
 
 RULE_TEXT = "The office excludes a vehicle worth less than $4,650."
-CASE = "EXAMPLE: A household owns a car worth $7,050. Only $2,400 is counted."
+CASE = "EXAMPLE: A household owns a car worth $7,050 and only $2,400 is counted."
 
 
 def _module(*excerpts: str, citation: str = UNIT) -> str:
@@ -143,11 +144,12 @@ RELEASED = [
         id="example-after-the-rule",
     ),
     pytest.param(
-        f"{RULE_TEXT} EXAMPLE 2: A household owns a car worth $7,050. Only "
+        f"{RULE_TEXT} EXAMPLE 2: A household owns a car worth $7,050 and only "
         "$2,400 is counted. EXAMPLE 3: A household owns a boat worth $1,000.",
         [RULE_TEXT],
         [
-            "EXAMPLE 2: A household owns a car worth $7,050. Only $2,400 is counted.",
+            "EXAMPLE 2: A household owns a car worth $7,050 and only $2,400 is "
+            "counted.",
             "EXAMPLE 3: A household owns a boat worth $1,000.",
         ],
         [4650.0],
@@ -183,6 +185,22 @@ RELEASED = [
         [4650.0, 7050.0],
         id="same-value-outside-the-span-stays",
     ),
+    pytest.param(
+        f"{RULE_TEXT}\nExample B: A household owns a car worth $7,050 and only "
+        "$2,400\nis counted. The office counts a boat worth more than $900.",
+        [RULE_TEXT],
+        ["Example B: A household owns a car worth $7,050 and only $2,400"],
+        [900.0, 4650.0],
+        id="letter-label-span-ends-at-the-line-end",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A household pays $2,400.50 a year for a car worth "
+        "$7,050. The office counts a boat worth more than $900.",
+        [RULE_TEXT],
+        ["EXAMPLE: A household pays $2,400.50 a year for a car worth $7,050."],
+        [900.0, 4650.0],
+        id="decimal-point-is-no-sentence-stop",
+    ),
 ]
 
 
@@ -198,8 +216,9 @@ def test_marked_example_span_is_released(
         assert set(demanded) <= set(on_view) and set(demanded) <= on_typed
         assert len(on_view) < len(off_view), (profile, on_view, off_view)
         assert on_typed <= off_typed and set(on_view) <= set(off_view)
-        assert 2400.0 not in on_view and 2400.0 not in on_typed
-        assert 1000.0 not in on_view and 1000.0 not in on_typed
+        for value in (2400.0, 2400.5, 1000.0, 7050.0):
+            if value not in demanded:
+                assert value not in on_view and value not in on_typed
 
 
 # (source, the proof excerpts of the module, citation): nothing is released.
@@ -248,12 +267,32 @@ KEPT = [
         id="marker-with-no-colon",
     ),
     pytest.param(
-        f"{RULE_TEXT} EXAMPLE: A household owns a car worth $7,050. "
-        + "The household reports the car to the office. " * 20
-        + "Only $2,400 is counted.",
+        f"{RULE_TEXT} EXAMPLE: A household owns a car worth $7,050"
+        + " and reports the car to the office" * 30
+        + " and only $2,400 is counted.",
         [RULE_TEXT],
         UNIT,
-        id="span-with-no-proven-end",
+        id="sentence-longer-than-the-window",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A household owns a car worth $7,050 and only "
+        "$2,400 is counted",
+        [RULE_TEXT],
+        UNIT,
+        id="span-reaches-the-end-of-the-unit-without-a-stop",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A household owns a car worth $7,050 4520 Boats "
+        "FOOD Manual 07/01/98 The office counts a boat worth more than $900.",
+        [RULE_TEXT],
+        UNIT,
+        id="stamped-section-heading-inside-the-sentence",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE:\tA household owns a car worth $7,050.",
+        [RULE_TEXT],
+        UNIT,
+        id="tab-after-the-marker-leaves-no-span",
     ),
     pytest.param(
         f"{RULE_TEXT} EXAMPLE: 4520 Boats FOOD Manual 07/01/98 The office counts "
@@ -355,27 +394,335 @@ TRAILING_RULE = (
 )
 
 
-def test_rule_sentence_that_the_module_quotes_voids_the_example_span():
+def test_quoted_rule_sentence_after_the_example_keeps_its_demand():
     """A rule sentence that follows the example in its paragraph, and that a
-    rule quotes, keeps the whole span demanded."""
+    rule quotes, is outside the span and keeps its demand."""
 
     content = _module("Count it.", "The standard deduction is $300 for each unit.")
-    assert _spans(TRAILING_RULE, UNIT, content) == []
+    assert _spans(TRAILING_RULE, UNIT, content) == ["Example: The child receives $600."]
     for profile in PROFILES:
         view, typed = _readings(TRAILING_RULE, UNIT, profile, content)
-        assert view == [300.0, 600.0] and typed == {300.0, 600.0}
+        assert view == [300.0] and typed == {300.0}
 
 
-def test_documented_residual_unquoted_sentence_before_the_next_boundary():
-    """Documents current behaviour: the span runs to the next structural
-    boundary. A sentence that follows the example in the same paragraph, and
-    that no rule quotes, is inside the span (PR body, residual for review)."""
+def test_unquoted_rule_sentence_after_the_example_keeps_its_demand():
+    """A rule sentence that follows the example in its paragraph, and that no
+    rule quotes, is outside the span: only the example sentence is released."""
 
     content = _module("Count it.")
-    assert _spans(TRAILING_RULE, UNIT, content) == [
-        "Example: The child receives $600. The standard deduction is $300 for "
-        "each unit."
-    ]
+    assert _spans(TRAILING_RULE, UNIT, content) == ["Example: The child receives $600."]
     for profile in PROFILES:
         view, typed = _readings(TRAILING_RULE, UNIT, profile, content)
-        assert view == [] and typed == set()
+        assert view == [300.0] and typed == {300.0}
+
+
+# (source, the values that rule text after the example keeps demanded). The
+# module quotes only the rule sentence before the example.
+AFTER_THE_EXAMPLE = [
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050. Note: The office counts boats "
+        "over $900.",
+        [900.0],
+        id="mixed-case-label",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050 note: boats over $900 count.",
+        [900.0],
+        id="lower-case-label-without-a-stop",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050.  NOTE: Boats over $900 count.",
+        [900.0],
+        id="two-spaces-before-the-label",
+    ),
+    pytest.param(
+        f'{RULE_TEXT} EXAMPLE: The worker said "a car worth $7,050." NOTE: Boats '
+        "over $900 count.",
+        [900.0],
+        id="label-after-a-closing-quote",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: Is a car worth $7,050 counted? NOTE: Boats over "
+        "$900 count.",
+        [900.0],
+        id="label-after-a-question-mark",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050 is counted! NOTE: Boats over "
+        "$900 count.",
+        [900.0],
+        id="label-after-an-exclamation-mark",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: The car counts as follows: NOTE: Boats over $900 count.",
+        [900.0],
+        id="label-after-a-colon",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050.\n2. The office counts boats "
+        "over $900.",
+        [900.0],
+        id="list-ordinal-after-a-single-newline",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050\n2. The office counts boats "
+        "over $900.",
+        [900.0],
+        id="list-ordinal-after-a-newline-without-a-stop",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050\nBoats\nThe office counts "
+        "boats over $900.",
+        [900.0],
+        id="unstamped-heading-after-a-newline",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050; the office counts boats over $900.",
+        [900.0],
+        id="semicolon",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050 (b) The office counts boats "
+        "over $900.",
+        [900.0],
+        id="inline-list-label",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050    The office counts boats "
+        "over $900.",
+        [900.0],
+        id="column-gap",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050 \u2022 The office counts boats "
+        "over $900.",
+        [900.0],
+        id="bullet",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A car worth $7,050\u2014the office counts boats "
+        "over $900.",
+        [900.0],
+        id="em-dash",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A household owns a car worth $7,050. Only $2,400 "
+        "is counted.",
+        [2400.0],
+        id="second-sentence-of-the-example",
+    ),
+    pytest.param(
+        f"{RULE_TEXT} EXAMPLE: A U.S. citizen owns a car worth $7,050.",
+        [7050.0],
+        id="abbreviation-ends-the-span-early",
+    ),
+]
+
+
+@pytest.mark.parametrize(("source", "demanded"), AFTER_THE_EXAMPLE)
+def test_text_after_the_example_sentence_keeps_its_demand(
+    switched_off, source, demanded
+):
+    content = _module(RULE_TEXT)
+    for profile in PROFILES:
+        off_view, off_typed = switched_off(source, UNIT, profile, content)
+        on_view, on_typed = _readings(source, UNIT, profile, content)
+        assert {4650.0, *demanded} <= set(on_view), (profile, on_view)
+        assert {4650.0, *demanded} <= on_typed, (profile, on_typed)
+        assert on_typed <= off_typed and set(on_view) <= set(off_view)
+
+
+# -- proof evidence of the module: `excerpt` and `quote` ----------------------
+
+
+def _atom(text: str | None = None, *, field: str = "excerpt", **extra) -> dict:
+    source = {"corpus_citation_path": UNIT}
+    if text is not None:
+        source[field] = text
+    source.update(extra.pop("source", {}))
+    return {"path": "versions[0].formula", "source": source, **extra}
+
+
+def _atoms_module(*rules) -> str:
+    """A module of ``rules``: each is a list of atoms or a raw rule value."""
+
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {},
+            "rules": [
+                {"name": f"rule_{index}", "proof": {"atoms": rule}}
+                if isinstance(rule, list)
+                else rule
+                for index, rule in enumerate(rules)
+            ],
+        },
+        allow_unicode=True,
+    )
+
+
+INSIDE = "only $2,400 is counted"
+SOURCE = f"{RULE_TEXT} {CASE}"
+
+# Modules whose proof evidence touches the example span: nothing is released.
+EVIDENCE_IN_THE_SPAN = [
+    pytest.param(
+        _atoms_module([_atom(RULE_TEXT)], [_atom(INSIDE, field="quote")]),
+        id="quote-only-atom-inside-the-span",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT, source={"quote": INSIDE})],
+        ),
+        id="excerpt-outside-and-quote-inside",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(INSIDE, source={"quote": RULE_TEXT})],
+        ),
+        id="excerpt-inside-and-quote-outside",
+    ),
+    pytest.param(
+        _atoms_module(
+            [
+                _atom(RULE_TEXT),
+                {"path": "", "source": {"corpus_citation_path": UNIT, "quote": INSIDE}},
+            ],
+        ),
+        id="atom-with-an-empty-path",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT)],
+            [_atom(INSIDE, source={"corpus_citation_path": f"{UNIT}/a"})],
+        ),
+        id="child-path-citation-inside-the-span",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT)],
+            [_atom(INSIDE, source={"corpus_citation_path": "us-zz/other/page-3"})],
+        ),
+        id="other-unit-citation-whose-text-is-inside-the-span",
+    ),
+    pytest.param(
+        _atoms_module(
+            {
+                "name": "rule_meta",
+                "metadata": {"proof": {"atoms": [_atom(INSIDE, field="quote")]}},
+                "proof": {"atoms": [_atom(RULE_TEXT)]},
+            },
+        ),
+        id="metadata-proof-quote-inside-the-span",
+    ),
+]
+
+
+@pytest.mark.parametrize("content", EVIDENCE_IN_THE_SPAN)
+def test_proof_evidence_in_the_span_keeps_every_demand(switched_off, content):
+    assert sc._module_proof_excerpt_spans(content, SOURCE, corpus_citation_path=UNIT)
+    assert _spans(SOURCE, UNIT, content) == []
+    for profile in PROFILES:
+        view, typed = _readings(SOURCE, UNIT, profile, content)
+        assert {2400.0, 4650.0, 7050.0} <= set(view)
+        assert (view, typed) == switched_off(SOURCE, UNIT, profile, content)
+
+
+# Modules whose proof evidence positions are not known: ``None``.
+EVIDENCE_UNKNOWN = [
+    pytest.param(
+        _atoms_module([_atom(RULE_TEXT)], "not a rule"),
+        id="non-dict-rule",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT)],
+            [
+                _atom(
+                    "The office counts every boat.",
+                    source={"corpus_citation_path": f"{UNIT}/a"},
+                )
+            ],
+        ),
+        id="child-path-citation-whose-text-is-absent",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT, source={"quote": "The office counts every boat."})]
+        ),
+        id="quote-of-this-unit-that-is-absent",
+    ),
+    pytest.param(
+        _atoms_module(
+            [
+                _atom(RULE_TEXT),
+                {"source": {"excerpt": "The office counts every boat."}},
+            ]
+        ),
+        id="atom-without-a-citation-whose-text-is-absent",
+    ),
+    pytest.param(
+        _atoms_module([_atom(RULE_TEXT), "not an atom"]),
+        id="non-dict-atom",
+    ),
+    pytest.param(
+        _atoms_module([_atom(RULE_TEXT), {"source": "not a source"}]),
+        id="non-dict-source",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT)], {"name": "rule_x", "proof": {"atoms": "none"}}
+        ),
+        id="atoms-that-are-no-list",
+    ),
+    pytest.param(
+        _atoms_module([_atom(RULE_TEXT)], {"name": "rule_x", "proof": "none"}),
+        id="proof-that-is-no-mapping",
+    ),
+]
+
+
+@pytest.mark.parametrize("content", EVIDENCE_UNKNOWN)
+def test_unknown_proof_evidence_releases_nothing(switched_off, content):
+    assert (
+        sc._module_proof_excerpt_spans(content, SOURCE, corpus_citation_path=UNIT)
+        is None
+    )
+    assert _spans(SOURCE, UNIT, content) == []
+    for profile in PROFILES:
+        assert _readings(SOURCE, UNIT, profile, content) == switched_off(
+            SOURCE, UNIT, profile, content
+        )
+
+
+def test_excerpt_that_occurs_twice_counts_both_occurrences(switched_off):
+    """An excerpt found both before the example and inside it touches the
+    span through its second occurrence."""
+
+    source = (
+        f"{RULE_TEXT} EXAMPLE: A household owns a vehicle worth less than "
+        "$4,650 and a car worth $7,050."
+    )
+    excerpt = "a vehicle worth less than $4,650"
+    content = _atoms_module([_atom(excerpt)])
+    spans = sc._module_proof_excerpt_spans(content, source, corpus_citation_path=UNIT)
+    assert spans is not None and len(spans) == 2
+    assert _spans(source, UNIT, content) == []
+    for profile in PROFILES:
+        view, typed = _readings(source, UNIT, profile, content)
+        assert 7050.0 in view and 7050.0 in typed
+        assert (view, typed) == switched_off(source, UNIT, profile, content)
+
+
+def test_evidence_outside_the_span_still_releases_it():
+    """The control for the cases above: the same atom shapes, with every
+    evidence text outside the span, release the example sentence."""
+
+    for content in (
+        _atoms_module([_atom(RULE_TEXT)], [_atom(RULE_TEXT, field="quote")]),
+        _atoms_module([_atom(RULE_TEXT, source={"quote": RULE_TEXT})]),
+        _atoms_module(
+            [{"path": "", "source": {"corpus_citation_path": UNIT, "quote": RULE_TEXT}}]
+        ),
+    ):
+        assert _spans(SOURCE, UNIT, content) == [CASE]

@@ -107,6 +107,7 @@ from axiom_encode.harness.proof_validator import (
     WRAP_SPACE_FRAGMENT,
     _normalize_atom_path,
     _source_proof_evidence_spans,
+    proof_source_evidence_texts,
 )
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
@@ -3550,11 +3551,18 @@ def _module_proof_excerpt_spans(
     *,
     corpus_citation_path: str,
 ) -> tuple[tuple[int, int], ...] | None:
-    """Where the proof excerpts of a module's rules lie in ``source_text``.
+    """Where the proof evidence of a module's rules lies in ``source_text``.
 
-    ``None`` when the positions are not known: no module, a module that does
-    not parse, or an excerpt of this unit that the source does not hold. An
-    example span is discharged only against known positions.
+    Every evidence text that proof validation authenticates (``excerpt`` and
+    ``quote``, `proof_source_evidence_texts`) of every atom of every rule is
+    located, whatever its atom path, and each occurrence counts. ``None`` when
+    the positions are not known: no module, a module that does not parse, a
+    rule, proof, atom list or atom of the wrong shape, or an evidence text of
+    an atom that cites this unit (or a path under it, or has no citation
+    path) that the source does not hold. Empty when no atom that cites this unit has an
+    evidence text: such a module proves nothing about which text of the unit
+    its rules encode. An example span is discharged only against known
+    positions.
     """
 
     if module is None:
@@ -3569,20 +3577,50 @@ def _module_proof_excerpt_spans(
         return None
     unit = corpus_citation_path.strip("/").casefold()
     spans: list[tuple[int, int]] = []
+    quotes_unit = False
     for rule in rules:
         if not isinstance(rule, dict):
             return None
-        for _path, citation_path, excerpt in _rule_source_excerpt_atoms(rule):
-            cited = citation_path.strip("/").casefold()
-            if cited != unit and not cited.startswith(unit + "/"):
+        metadata = rule.get("metadata")
+        if metadata is not None and not isinstance(metadata, dict):
+            return None
+        for proof in (
+            metadata.get("proof") if isinstance(metadata, dict) else None,
+            rule.get("proof"),
+        ):
+            if proof is None:
                 continue
-            located = _source_proof_evidence_spans(
-                source_text=source_text, evidence_text=excerpt
-            )
-            if not located:
+            if not isinstance(proof, dict):
                 return None
-            spans.extend(located)
-    return tuple(spans)
+            atoms = proof.get("atoms")
+            if atoms is None:
+                continue
+            if not isinstance(atoms, list):
+                return None
+            for atom in atoms:
+                if not isinstance(atom, dict):
+                    return None
+                source = atom.get("source")
+                if source is None:
+                    continue
+                if not isinstance(source, dict):
+                    return None
+                cited = (
+                    str(source.get("corpus_citation_path") or "")
+                    .strip()
+                    .strip("/")
+                    .casefold()
+                )
+                of_unit = not cited or cited == unit or cited.startswith(unit + "/")
+                for _field, evidence in proof_source_evidence_texts(source):
+                    located = _source_proof_evidence_spans(
+                        source_text=source_text, evidence_text=evidence
+                    )
+                    if of_unit and not located:
+                        return None
+                    quotes_unit = quotes_unit or of_unit
+                    spans.extend(located)
+    return tuple(spans) if quotes_unit else ()
 
 
 def complete_source_numeric_recall_occurrences(
