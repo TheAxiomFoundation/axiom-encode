@@ -52,33 +52,46 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
 @pytest.mark.parametrize(
     ("heading", "dated"),
     [
+        # (a) a month name with a year, also a split year
         ("Effective: October 1, 2024", True),
         ("Effective: October 1, 20 20", True),
+        ("Standards effective May 2025", True),
+        ("Repayment of overpayments occurring prior to April 3, 1982", True),
+        ("Standards Oct-25", True),
+        ("Standards Oct/25", True),
+        ("Standards Oct '25", True),
+        # (a) a number run of exactly a month and a year
+        ("Effective 10-2025", True),
+        ("Standards 10.2025", True),
+        ("Household Composition (Change #2-2023)", True),
+        ("Counties Exempt 12/96 Through 12/98", True),
+        ("(TN 12 - 10/2024)", True),
+        # (b) a full numeric date
+        ("Effective 2024/10/01", True),
+        ("Effective 2024-10-01", True),
+        ("Effective 10.1.2024", True),
+        ("Effective 10-01-2025", True),
+        ("Rates 10/01/25", True),
+        # (c) a year or a month-year stamp right after a temporal label
         ("Effective 20 20", True),
-        ("October Rates", True),
-        ("Rates for Oct.", True),
-        ("Rates from Dec 1", True),
-        ("Effective MAY 1", True),
-        ("Effective May. 1", True),
-        ("2024-2025 Income Limits", True),
-        ("Income Limits 2024-25", True),
+        ("Rates (Rev. 10-24)", True),
+        ("Revised 10-24", True),
         ("FFY25 Standards", True),
         ("FFY 25 Standards", True),
         ("SFY25 Rates", True),
-        ("Effective 2024/10/01", True),
-        ("Effective 10.1.2024", True),
-        ("Rates (Rev. 10-24)", True),
-        ("TN 12 (10-24)", True),
-        ("Counties Exempt 12/96 Through 12/98", True),
-        ("Household Composition (Change #2-2023)", True),
-        ("Revised 10-24", True),
-        ("Effective 10-2025", True),
-        ("Standards 10.2025", True),
-        ("Standards Oct-25", True),
-        ("Standards Oct/25", True),
-        ("Effective 10/1", True),
-        # Strict: a month name is a date word also in a name.
-        ("March of Dimes Deduction", True),
+        # A month or a day without a year does not date the text.
+        ("October Rates", False),
+        ("Rates for Oct.", False),
+        ("Rates from Dec 1", False),
+        ("Effective MAY 1", False),
+        ("Effective 10/1", False),
+        ("March of Dimes Deduction", False),
+        # A year range or a bare year without a temporal label names no date.
+        ("2024-2025 Income Limits", False),
+        ("Income Limits 2024-25", False),
+        ("Income Limits 2025", False),
+        # A month-year stamp with a dash and no label reads as a range.
+        ("TN 12 (10-24)", False),
         # An acronym or a name that only starts like a month is not.
         ("SEP Participants", False),
         ("Self-Employment Plan (SEP)", False),
@@ -88,11 +101,9 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Section 4-3", False),
         ("Household of 1-3", False),
         ("Standards Oct-250", False),
-        ("Standards effective May 2025", True),
-        ("Repayment of overpayments occurring prior to April 3, 1982", True),
-        ("(TN 12 - 10/2024)", True),
         ("Standard deductions by household size", False),
         ("Rates that may apply", False),
+        ("Notify 25 Households", False),
         ("Table 12", False),
         ("Block 4", False),
         ("", False),
@@ -101,6 +112,107 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
 )
 def test_heading_looks_dated(heading, dated):
     assert heading_looks_dated(heading) is dated
+
+
+# Each label is caught with a bare year right after it (known-bad: a year
+# that a temporal label dates must bar the floor).
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Effective",
+        "Effective:",
+        "Effective Date:",
+        "Effective on",
+        "Eff.",
+        "Prior to",
+        "Before",
+        "After",
+        "Through",
+        "Thru",
+        "Until",
+        "Till",
+        "As of",
+        "Since",
+        "From",
+        "Beginning",
+        "Starting",
+        "Ending",
+        "Ended",
+        "Expires",
+        "Revised",
+        "Rev.",
+        "Updated",
+        "Amended",
+        "Issued",
+        "Dated",
+    ],
+)
+@pytest.mark.parametrize("year", ["2024", "20 24", "1982"])
+def test_bare_year_after_a_temporal_label_is_dated(label, year):
+    heading = f"Income Limits {label} {year}"
+    assert heading_looks_dated(heading)
+    assert evidence(heading).floor_barred_by_heading
+
+
+# The stored headings whose floor start the earlier strict test refused: the
+# outline or section number, a law named by its year and a memo identifier
+# are not dates; a limit date is.
+@pytest.mark.parametrize(
+    "heading",
+    [
+        pytest.param("1900.3.3 Verification", id="section-1900.3.3"),
+        pytest.param(
+            "2000.3.2.1 Procedure to Calculate Income", id="section-2000.3.2.1"
+        ),
+        pytest.param(
+            "2000.3.2.4 Allowable Self-Employment Expenses", id="section-2000.3.2.4"
+        ),
+        pytest.param(
+            "550.527 The Radiation Exposure Compensation Act of 1990",
+            id="act-of-1990",
+        ),
+        pytest.param(
+            "550.530 AmeriCorps and the National and Community Service Trust Act"
+            " of 1993",
+            id="act-of-1993",
+        ),
+        pytest.param(
+            "1. \u201cCuban-Haitian\u201d Adjustment Under the Immigration Reform"
+            " and Control Act of 1986 (IRCA)",
+            id="act-of-1986",
+        ),
+        pytest.param("WAG 06-38-04", id="memo-06-38-04"),
+        pytest.param("PM 17-01-02", id="memo-17-01-02"),
+        pytest.param("1900.8.3 Verification at Recertification", id="section-1900.8.3"),
+        pytest.param(
+            "3100.1.2 Qualifying Work Quarters for 1978 and Later", id="for-1978"
+        ),
+    ],
+)
+def test_marker_or_name_heading_keeps_the_floor(heading):
+    assert not heading_looks_dated(heading)
+    assert not evidence(heading).floor_barred_by_heading
+    assert start_issues(FLOOR.isoformat(), evidence(heading)) == []
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        pytest.param(
+            "2. The Exclusion - Months Prior To December 1988",
+            id="prior-to-december-1988",
+        ),
+        pytest.param(
+            "2. Conditional Entry Pursuant to Section 203(a)(7) of the Immigration"
+            " and Nationality Act (INA) as in Effect Prior to 4/1/80",
+            id="prior-to-4/1/80",
+        ),
+    ],
+)
+def test_limit_date_heading_still_bars_the_floor(heading):
+    assert heading_looks_dated(heading)
+    assert evidence(heading).floor_barred_by_heading
+    assert len(start_issues(FLOOR.isoformat(), evidence(heading))) == 1
 
 
 @pytest.mark.parametrize(
@@ -112,7 +224,8 @@ def test_heading_looks_dated(heading, dated):
         "Effective: October 1, 20 20",
         # A limit is not a start, but it still dates the text.
         "Repayment of overpayments occurring prior to April 3, 1982",
-        "October Rates",
+        # A bare year right after a temporal label.
+        "Rates Effective 2024",
     ],
 )
 def test_dated_heading_bars_the_evidence_floor(heading):
@@ -145,6 +258,10 @@ def test_heading_start_still_supports_the_start_when_the_floor_is_barred():
     [
         None,
         "Standard deductions by household size",
+        # A month without a year, a section number, a year in a name.
+        "October Rates",
+        "1900.3.3 Verification",
+        "Trust Act of 1993",
         # The heading states the floor itself.
         "Effective: August 1, 2026",
     ],

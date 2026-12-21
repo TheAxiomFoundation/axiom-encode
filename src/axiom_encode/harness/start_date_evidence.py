@@ -115,9 +115,9 @@ class StartDateEvidence:
     def floor_barred_by_heading(self) -> bool:
         """Whether the unit's own recorded heading rules out the evidence floor.
 
-        A witnessed publisher heading that prints a date, or looks dated but
-        does not parse (:func:`heading_looks_dated`), dates this unit's text
-        itself; the calendar floor, which only rounds the snapshot date, then
+        A witnessed publisher heading that prints a month with a year, a full
+        numeric date, or a year after a temporal label, readable as one start
+        or not (:func:`heading_looks_dated`), dates this unit's text itself; the calendar floor, which only rounds the snapshot date, then
         supports no start. A heading that states the floor itself in the
         effective-label shape does not bar it.
         """
@@ -477,47 +477,77 @@ def heading_effective_date(heading: str | None) -> date | None:
     return value
 
 
-# A heading that looks dated without a readable date: a split year ("20 20",
-# "19 99"), a year range ("2024-25", "2024-2025"), a fiscal year with a
-# two-digit year ("FFY25", "SFY 25"), a year-first or dotted numeric date
-# ("2024/10/01", "10.1.2024"), a parenthesized month-year stamp ("(10-24)",
-# "(Rev. 10-24)") or a bare one ("12/96", "Rev 2-24", "10-2025", "10.2025"),
-# a numeric month and day ("10/1"), a month name as a word ("October Rates"; "May" only before
-# a number, since it is also a modal verb), or a month abbreviation followed
-# by a period, a number or a dash, slash or apostrophe and a two-digit year
-# ("Oct.", "Dec 1", "Oct-25"; "SEP Participants" is an acronym).
-_LOOKS_DATED = re.compile(
-    r"(?<!\d)(?:19|20)\s+\d{2}(?!\d)"
-    r"|(?<!\d)(?:19|20)\d{2}\s*[-\u2013/]\s*(?:(?:19|20)?\d{2})(?!\d)"
-    r"|(?<![A-Za-z])[A-Za-z]{0,2}FY\s?'?\d{2}(?!\d)"
-    r"|(?<!\d)(?:19|20)\d{2}[/.]\d{1,2}[/.]\d{1,2}(?!\d)"
-    r"|(?<![\d.])\d{1,2}\.\d{1,2}\.\d{2,4}(?![\d.])"
-    r"|\(\s*(?:rev\.?\s*)?\d{1,2}[-/]\d{2}\s*\)"
-    r"|(?<![\d/.\-])\d{1,2}[-/]\d{2}(?![\d/\-])"
-    r"|(?<![\d.\-])\d{1,2}[-.](?:19|20)\d{2}(?!\d)"
-    r"|(?<![\d/.])\d{1,2}/\d{1,2}(?![\d/])"
-    r"|\b(?:january|february|march|april|june|july|august|september|october|"
-    r"november|december)\b"
-    r"|\bmay\.?\s+\d"
-    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)"
-    r"(?:\.|\s*\d|[-/']\d{2}(?!\d))",
+# What makes a heading dated (:func:`heading_looks_dated`). A positive
+# structure, never a list of exceptions:
+#   (a) a month with a year: a month name with a four-digit or split year
+#       ("October 1, 2024", "December 1988", "October 1, 20 20"), a month
+#       abbreviation with a two-digit year ("Oct-25", "Oct '25"), or a number
+#       run of exactly a month and a year ("10/2024", "10-2025", "10.2025",
+#       "12/96");
+#   (b) a full numeric date, read as one whole number run: month, day and
+#       year with slashes ("4/1/80", "10/01/2025"), with dashes or periods and
+#       a four-digit year ("10-01-2025", "10.1.2024"), or year first with a
+#       four-digit year ("2024/10/01", "2024-10-01");
+#   (c) a year, or a month-year stamp, right after a temporal label
+#       ("Effective 2024", "Prior to 1982", "Revised 10-24", "FFY25").
+# A number run of any other shape is an outline, section or memo marker, not
+# a date ("1900.3.3", "2000.3.2.4", "06-38-04", "17-01-02"), and a year with
+# no temporal label before it names something else ("Act of 1990"). A split
+# year ("20 20") counts wherever a four-digit year counts.
+_HEADING_YEAR = r"(?:19|20)\s?\d{2}(?!\d)"
+_HEADING_MONTH = (
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\b\.?"
+)
+# A number run starts and ends at the run's own edge: no digit, slash, dash
+# or period joins it to more numbers.
+_RUN_START = r"(?<![\d/.\-])"
+_RUN_END = r"(?![\d/\-]|\.\d)"
+_MONTH_NUMBER = r"(?:0?[1-9]|1[0-2])"
+_TEMPORAL_LABEL = (
+    r"\b(?:effective(?:\s+date)?|eff\.|prior\s+to|before|after|through|thru|"
+    r"until|till|as\s+of|since|from|beginning|starting|ending|ended|expires?|"
+    r"revised|rev\.?|updated|amended|issued|dated)"
+    r"\s*:?\s*(?:on\s+|in\s+)?"
+)
+_HEADING_DATED = re.compile(
+    "|".join(
+        (
+            # (a) a month name with a year
+            rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+{_HEADING_YEAR}",
+            rf"{_HEADING_MONTH}\s?['\u2019/\-]\s?\d{{2}}(?!\d)",
+            # (a) a month number with a year
+            rf"{_RUN_START}{_MONTH_NUMBER}[/.\-](?:19|20)\d{{2}}{_RUN_END}",
+            rf"{_RUN_START}{_MONTH_NUMBER}/\d{{2}}{_RUN_END}",
+            # (b) a full numeric date
+            rf"{_RUN_START}\d{{1,2}}/\d{{1,2}}/(?:\d{{4}}|\d{{2}}){_RUN_END}",
+            rf"{_RUN_START}\d{{1,2}}([.\-])\d{{1,2}}\1(?:19|20)\d{{2}}{_RUN_END}",
+            rf"{_RUN_START}(?:19|20)\d{{2}}([/\-])\d{{1,2}}\2\d{{1,2}}{_RUN_END}",
+            # (c) a year or a month-year stamp after a temporal label
+            rf"{_TEMPORAL_LABEL}(?:(?<!\d){_HEADING_YEAR}"
+            rf"|{_RUN_START}{_MONTH_NUMBER}[/\-]\d{{2}}{_RUN_END})",
+            r"(?<![A-Za-z])[A-Za-z]{0,2}FY\s?'?(?:(?:19|20)\d{2}|\d{2})(?!\d)",
+        )
+    ),
     re.IGNORECASE | re.ASCII,
 )
 
 
 def heading_looks_dated(heading: str | None) -> bool:
-    """Whether a heading prints a date, or looks dated but does not parse.
+    """Whether a heading dates the unit's text, readable as one start or not.
 
-    Strict on purpose: :func:`text_prints_any_date` (any date, year or
-    revision stamp), a split year such as ``October 1, 20 20``, or any month
-    name as a word. A heading this function cannot read as one start still
-    dates the unit's text, so it bars the evidence floor.
+    True when the heading prints a month with a year, a full numeric date,
+    or a year or month-year stamp right after a temporal label (see
+    ``_HEADING_DATED``), also when it does not parse as one date (a split
+    year such as ``October 1, 20 20``, a limit such as ``prior to April 3,
+    1982``). Outline and section markers (``1900.3.3``, ``06-38-04``), a year
+    in a name (``Act of 1990``), and a month or day without a year are not.
     """
 
     if not isinstance(heading, str):
         return False
-    text = " ".join(heading.split())
-    return bool(text_prints_any_date(text) or _LOOKS_DATED.search(text))
+    return bool(_HEADING_DATED.search(" ".join(heading.split())))
 
 
 # --------------------------------------------------------------------------
