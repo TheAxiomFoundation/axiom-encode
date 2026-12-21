@@ -4,7 +4,8 @@ Run on the review machine, after ``axiom-encode review-record create`` wrote
 one record file for each unit and the candidate pull request body shows the
 rendered records. NOBODY IS ENROLLED: until an account is in
 ``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS`` this script refuses before
-it writes anything.
+it reads the candidate or posts anything. It still enters the reviews it was
+given in the ledger first: a review that was made counts.
 
 It creates exactly one status on the exact head commit (context
 ``axiom/candidate-review``): ``success`` when every record passed, otherwise
@@ -101,13 +102,15 @@ def publish(
         raise crs.PublishRefused("the repository is not a RuleSpec repository")
     if _SHA.fullmatch(head) is None:
         raise crs.PublishRefused("the head is not a full commit SHA")
-    try:
-        records = [
-            crr.load_record_file_text(path.read_text(encoding="utf-8"))
-            for path in record_files
-        ]
-    except crr.ReviewRecordError as exc:
-        raise crs.PublishRefused(str(exc)) from exc
+    # Every record file that loads is counted below, also when another one
+    # does not load: one unreadable file must not leave the others uncounted.
+    records = []
+    unreadable: list[str] = []
+    for path in record_files:
+        try:
+            records.append(crr.load_record_file_text(path.read_text(encoding="utf-8")))
+        except (crr.ReviewRecordError, OSError, UnicodeDecodeError) as exc:
+            unreadable.append(f"{path.name}: {exc}")
     # A symlink and its target must share one lock and one file.
     ledger_path = ledger_path.resolve()
     # One publisher at a time, from the existence check and the read of the
@@ -138,6 +141,10 @@ def publish(
         counted = crs.count_reviews(ledger, records)
         if new_ledger or counted != ledger:
             _write_ledger(ledger_path, counted)
+        if unreadable:
+            raise crs.PublishRefused(
+                "a record file could not be read: " + "; ".join(unreadable)
+            )
         user = api("/user")
         if type(user) is not dict:
             raise crs.PublishRefused("the logged-in account could not be read")

@@ -190,12 +190,11 @@ def _ledger_entry(record: dict) -> dict:
 
 
 def _same_bytes(entry: dict, other: dict) -> bool:
-    """The same bytes of one module (``_same_module``): a renamed file or a
-    path in another letter case with these bytes is not a new set."""
+    """The same module and companion bytes, at any path and citation: the
+    same content under another name is not reviewed again."""
 
     return (
-        _same_module(entry, other)
-        and entry["module_sha256"] == other["module_sha256"]
+        entry["module_sha256"] == other["module_sha256"]
         and entry["companion_sha256"] == other["companion_sha256"]
     )
 

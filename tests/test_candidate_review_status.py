@@ -9,6 +9,7 @@ import copy
 import importlib.util
 import json
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -164,9 +165,30 @@ def committed(rec: dict | None = None) -> crs.CommittedUnit:
     return crs.CommittedUnit(
         citation=rec["citation"],
         module_path=rec["rulespec_path"],
-        module_sha256=gate_cases.MODULE_SHA,
-        companion_sha256=gate_cases.COMPANION_SHA,
+        module_sha256=rec["reviewed"]["rulespec_sha256"],
+        companion_sha256=rec["reviewed"]["companion_sha256"],
     )
+
+
+SECOND_RULE = records.RULE.replace(b"rules: []", b"rules: [] # second")
+
+
+def second_record(output: str = records.PASS) -> dict:
+    """A review of the second unit, of other bytes than the first.
+
+    Two units with the same bytes are the same content: the ledger publishes
+    one review for it.
+    """
+
+    with tempfile.TemporaryDirectory() as folder:
+        return records.make_record(
+            Path(folder),
+            output=output,
+            citation=gate_cases.SECOND_CITATION,
+            rulespec_path=gate_cases.SECOND,
+            rule=SECOND_RULE,
+            encoder_version=gate_cases.VERSION,
+        )
 
 
 def plan(**changes: object) -> crs.Publication:
@@ -230,7 +252,7 @@ def test_a_failed_review_is_published_as_failure(enrolled: None) -> None:
 
 
 def test_two_units_are_digested_in_module_path_order(enrolled: None) -> None:
-    second = record(gate_cases.SECOND_CITATION, gate_cases.SECOND)
+    second = second_record()
     both = [second, record()]
     publication = plan(
         units=[committed(second), committed()], records=both, body_records=both
@@ -342,11 +364,7 @@ def test_one_failed_unit_of_two_publishes_failure(
     """Whichever module path the failed unit has."""
 
     first = record(output=records.FAIL if failed_first else records.PASS)
-    second = record(
-        gate_cases.SECOND_CITATION,
-        gate_cases.SECOND,
-        output=records.PASS if failed_first else records.FAIL,
-    )
+    second = second_record(records.PASS if failed_first else records.FAIL)
     both = [first, second]
     publication = plan(
         units=[committed(first), committed(second)], records=both, body_records=both
@@ -1199,6 +1217,8 @@ def test_a_review_is_counted_when_the_account_read_fails(
     [
         (CITATION, "us-ks/statutes/79-32-296a.yaml"),
         ("us-ks/statute/79-32-999", MODULE.replace("statutes", "Statutes")),
+        # Both changed: still the same content.
+        ("us-ks/statute/79-32-999", "us-ks/statutes/79-32-999.yaml"),
     ],
 )
 def test_the_same_bytes_under_another_name_are_not_reviewed_again(
@@ -1209,3 +1229,37 @@ def test_the_same_bytes_under_another_name_are_not_reviewed_again(
     ledger["entries"] = [failed]
     with pytest.raises(crs.PublishRefused, match="already reviewed"):
         plan(ledger=ledger)
+
+
+def test_one_unreadable_record_file_does_not_leave_the_others_uncounted(
+    enrolled: None, tmp_path: Path
+) -> None:
+    repo, head = checkout(tmp_path)
+    good = tmp_path / "record.json"
+    good.write_text(json.dumps(record(output=records.FAIL)), encoding="utf-8")
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    api = scripted_api(head)
+    with pytest.raises(crs.PublishRefused, match="could not be read"):
+        script.publish(
+            new_ledger=True,
+            repository=REPOSITORY,
+            pull_request=3556,
+            head=head,
+            repo=repo,
+            record_files=[broken, good, tmp_path / "missing.json"],
+            ledger_path=tmp_path / "ledger.json",
+            api=api,
+        )
+    assert api.calls == []
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1
+
+
+def test_two_units_of_the_same_bytes_get_one_review(enrolled: None) -> None:
+    """Two records of the same content in one head: the second is refused."""
+
+    second = record(gate_cases.SECOND_CITATION, gate_cases.SECOND)
+    both = [second, record()]
+    with pytest.raises(crs.PublishRefused, match="already reviewed"):
+        plan(units=[committed(second), committed()], records=both, body_records=both)
