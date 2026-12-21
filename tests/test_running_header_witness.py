@@ -863,3 +863,22 @@ def test_designator_prefix_from_an_earlier_path_segment_proves_nothing():
     document = "us-zz/regulation/title-7/chapter-500"
     pages = {page: f"7-{page}\n\nBody {page}." for page in range(1, 10)}
     assert _readings(f"7-4\n\n{BODY}", _page(document, 4), pages)[0] == []
+
+
+def test_two_digit_fiscal_year_in_the_path_is_never_released():
+    document = "us-zz/manual/agency/fy-26"
+    line = "FY 26 Sample Standards Page {n} of 9"
+    pages = {page: f"{line.format(n=page)}\n\nBody {page}." for page in range(1, 10)}
+    source = f"{line.format(n=5)}\n\n{BODY}"
+    assert _released(source, _page(document, 5), pages) == ["5", "9"]
+
+
+def test_footer_that_states_an_operation_in_words_keeps_its_reading():
+    footer = "Annual income divided by 12 Page {n}"
+    pages = {page: _footer_unit(footer, page) for page in range(1, 10)}
+    source = _footer_unit(footer, 4)
+    citation = _page(DATE_DOC, 4)
+    with witness.document_pages_scope(_provider(pages)):
+        assert _proven(source, citation) == [footer.format(n=4)]
+        with sc._proven_running_header_scope(citation, source):
+            assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()

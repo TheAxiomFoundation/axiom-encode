@@ -15,8 +15,8 @@ corpus release) and proves an *edge item* of the unit when all of these hold:
 1. The item is a whole line among the first `EDGE_LINES` or the last
    `EDGE_LINES` lines with text of the page (the top or the bottom edge; the
    two edges do not overlap). It has no ``$`` and no ``%``, no date with a
-   month name (``March 1, 2020``, ``March 2020``) and no word "effective", and at most `MAX_ITEM_CHARS`
-   characters.
+   month name (``March 1, 2020``, ``March 2020``) and no word "effective",
+   and at most `MAX_ITEM_CHARS` characters.
 2. Its *shape* is the item with one run of ASCII digits replaced by a slot.
    The slot reads as a page counter: a page word before it (``Page 4``), a
    page total after it (``4 of 9``), or a designator prefix that is a number
@@ -113,7 +113,8 @@ _MONTH = (
 )
 #: A date with a month name, or the word "effective": a dated edge line.
 _DATED = re.compile(
-    rf"\b{_MONTH}\.?[ \t]+[0-9]{{1,2}}(?:st|nd|rd|th)?,?[ \t]+[0-9]{{2}}(?:[0-9]{{2}})?\b"
+    rf"\b{_MONTH}\.?[ \t]+[0-9]{{1,2}}(?:st|nd|rd|th)?,?"
+    r"[ \t]+[0-9]{2}(?:[0-9]{2})?\b"
     rf"|\b{_MONTH}\.?,?[ \t]+[0-9]{{4}}\b"
     rf"|\b[0-9]{{1,2}}[ \t]+{_MONTH}\.?,?[ \t]+[0-9]{{4}}\b"
     r"|\beffective\b",
@@ -307,8 +308,8 @@ def _path_designators(document: str) -> frozenset[tuple[str, int]]:
     """(word, number) designators of a document path.
 
     ``item-900`` gives (item, 900); ``bem/554`` gives (bem, 554). A year
-    (``standards/2026``, ``fy-2026``) is no designator: it can state the
-    period the page's rules apply to.
+    (``standards/2026``, ``fy-2026``, ``fy-26``) is no designator: it can
+    state the period the page's rules apply to.
     """
 
     found: set[tuple[str, int]] = set()
@@ -319,7 +320,14 @@ def _path_designators(document: str) -> frozenset[tuple[str, int]]:
             found.add((joined.group("word").lower(), int(joined.group("number"))))
         elif segment.isdigit() and index and segments[index - 1].isalpha():
             found.add((segments[index - 1].lower(), int(segment)))
-    return frozenset(item for item in found if not _is_year(item[1]))
+    return frozenset(
+        (word, number)
+        for word, number in found
+        if not _is_year(number) and word not in _YEAR_WORDS
+    )
+
+
+_YEAR_WORDS = frozenset({"fy", "sfy", "ffy", "cy", "py", "year"})
 
 
 def _is_year(number: int) -> bool:
@@ -338,8 +346,9 @@ def _released_runs(
     The slot must read as a page counter: a page word before it, a page
     total after it, or a designator prefix that is the number of the last
     segment of the document's path (``500-`` on the pages of
-    ``.../chapter-500``). A number that only advances with the page (a table for household size N on page N) is no
-    page counter, and no run of a numeric date is one.
+    ``.../chapter-500``). A number that only advances with the page (a
+    table for household size N on page N) is no page counter, and no run of
+    a numeric date is one.
 
     Released: the counter, the page total, the designator prefix, and a
     number of the document's path where its path word stands before it

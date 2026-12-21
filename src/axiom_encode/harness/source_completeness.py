@@ -9270,7 +9270,8 @@ def _proven_running_header_scope(
     line, or the sibling-page witness of `running_header_witness`. Each item's
     text must also occur once in the unit. A sibling-page item that reads as
     arithmetic once its page counter runs and its numeric dates are blanked
-    (``Line 3 = line 1 - line 2 Page 4 of 9``) keeps its reading. Without that proof nothing
+    (``Line 3 = line 1 - line 2 Page 4 of 9``), or that states an operation
+    in words (``divided by 12``), keeps its reading. Without that proof nothing
     changes.
 
     The proof reads the stripped unit text, as numeric recall does.
@@ -9295,7 +9296,16 @@ def _proven_running_header_scope(
                     *numeric_date_spans(text),
                 ):
                     blanked[run_start:run_end] = " " * (run_end - run_start)
-                if _has_substantive_arithmetic_expression("".join(blanked)):
+                blanked_text = "".join(blanked)
+                # Words alone: every number group of the item is blanked.
+                words = re.sub(
+                    r"[0-9]+(?:[-/.][0-9]+)*",
+                    lambda match: " " * len(match.group()),
+                    text,
+                )
+                if _has_substantive_arithmetic_expression(
+                    blanked_text
+                ) or _formula_operation_kinds(words):
                     continue
             line_start = unit_source_text.rfind("\n", 0, start) + 1
             line_end = unit_source_text.find("\n", end)
