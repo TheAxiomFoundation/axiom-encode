@@ -627,9 +627,10 @@ def _run_dated(run: str, label: str | None) -> bool:
     seps = re.findall(r"[./\-]", run)
     if _run_is_date(parts, seps, label):
         return True
-    # A run that joins a full date to more numbers by "-" or "/"
-    # ("10/1-9/30/2026", "10/1/2025-9/30/2026", "10/2025-9/2026") prints that
-    # date: a full three-part date on one side, or a date on both sides.
+    # A run that joins a date to more numbers by "-" or "/"
+    # ("10/1-9/30/2026", "10/1/2025-9/30/2026", "TN 3-10/2024") prints that
+    # date: a full three-part date or a month and a four-digit year on one
+    # side, or a date on both sides.
     for index, sep in enumerate(seps):
         if sep == ".":
             continue
@@ -638,8 +639,12 @@ def _run_dated(run: str, label: str | None) -> bool:
         dates = [
             len(side[0]) > 1 and _run_is_date(*side, label) for side in (left, right)
         ]
+        # A full three-part date, or a month and a four-digit year
+        # ("TN 3-10/2024", "RTN 425/06-2013"), prints a date on its own.
         full = [
-            len(side[0]) == 3 and dated for side, dated in zip((left, right), dates)
+            dated
+            and (len(side[0]) == 3 or (_is_month(side[0][0]) and _is_year(side[0][1])))
+            for side, dated in zip((left, right), dates)
         ]
         if any(full) or all(dates):
             return True

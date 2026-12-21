@@ -147,6 +147,9 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         # section number otherwise.
         ("Effective 10.2025", True),
         ("Rev. 10.24", False),
+        # A month and a four-digit year joined to a transmittal number.
+        ("Overpayment - More than $35,000 (TN 3-10/2024)", True),
+        ("Temporary Assistance (RTN 425/06-2013)", True),
         # A full date joined to a month and day.
         ("Effective 10/1-9/30/2026", True),
         ("Rates 1/1/2025-12/31", True),
