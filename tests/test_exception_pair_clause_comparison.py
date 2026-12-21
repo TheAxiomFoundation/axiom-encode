@@ -692,6 +692,12 @@ LAYOUTS = {
     "run_in_with_abbreviation": (
         "Outlay deduction.\n\n(a) {lead} under 7 U.S.C. 2014: (1) {notice} (2) {leaf}\n"
     ),
+    "first_item_unmarked_lead_in": "Outlay deduction.\n{lead}:\n(1) {leaf}\n(2) {notice}\n",
+    "wrapped_first_item_unmarked_lead_in": (
+        "Outlay deduction.\n{lead_wrapped}:\n(1) {leaf}\n(2) {notice}\n"
+    ),
+    "number_dot_markers": "Outlay deduction.\n{lead}:\n1. {notice}\n2. {leaf}\n",
+    "dash_markers": "Outlay deduction.\n{lead}:\n- {notice}\n- {leaf}\n",
     "run_in_with_en_dash": (
         "Outlay deduction.\n\n(a) {lead}: (1) Notices of Jan. 1\u2013Mar. 31. "
         "(2) {leaf}\n"

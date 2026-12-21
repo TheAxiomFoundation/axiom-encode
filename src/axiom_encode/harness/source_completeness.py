@@ -48240,6 +48240,7 @@ _LIST_ITEM_PARAGRAPH = re.compile(
 )
 
 
+_LEAD_IN_TERMINATOR = re.compile(r":|\u2014|\u2013|--")
 _RUN_IN_LIST_MARKER = re.compile(
     r"(?:^|\s)(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[\u25cf\u2022\u25aa\u25e6])\s"
 )
@@ -48248,24 +48249,41 @@ _RUN_IN_LIST_MARKER = re.compile(
 def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
     """Every lead-in that may introduce the list holding ``branch``.
 
-    Hard-wrapped lines are joined first. Then collect every earlier line that
-    ends with a colon or a dash, and, when the branch's own line holds a
-    run-in list marker, that whole line before the branch. Collecting more
+    Read the raw text and the text with hard-wrapped lines joined. In each,
+    collect every earlier line that ends with a colon or a dash; on the
+    branch's own line, collect the whole line before the branch when it holds
+    a bracket or bullet marker, and the text up to every colon or dash that a
+    list marker follows. Collecting more
     than the one lead-in that owns the branch is the strict side: the text is
     only searched for a negative effect.
     """
 
     if not source_text or branch.start <= 0:
         return ""
-    before = re.sub(r"(?<!\n)\n(?![ \t]*\n)", " ", source_text[: branch.start])
-    lines = before.split("\n")
-    collected = [
-        line.strip()
-        for line in lines[:-1]
-        if re.search(r"(?::|\u2014|\u2013|--)\s*$", line.strip())
-    ]
-    if _RUN_IN_LIST_MARKER.search(lines[-1]):
-        collected.append(lines[-1])
+    raw = source_text[: branch.start]
+    joined = re.sub(r"(?<!\n)\n(?![ \t]*\n)", " ", raw)
+    collected: list[str] = []
+    for text in (raw, joined):
+        lines = text.split("\n")
+        collected.extend(
+            line.strip()
+            for line in lines[:-1]
+            if re.search(rf"(?:{_LEAD_IN_TERMINATOR.pattern})\s*$", line.strip())
+        )
+        own_line = lines[-1]
+        if _RUN_IN_LIST_MARKER.search(own_line):
+            collected.append(own_line)
+        # A lead-in run into its list: a colon or dash followed by a marker,
+        # or by the branch itself.
+        collected.extend(
+            own_line[: match.end(1)]
+            for match in re.finditer(
+                rf"({_LEAD_IN_TERMINATOR.pattern})\s*"
+                r"(?:(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[0-9]{1,2}[.)]|[A-Za-z][.)]"
+                r"|[\u25cf\u2022\u25aa\u25e6\-\*])\s|$)",
+                own_line,
+            )
+        )
     return " ".join(collected)
 
 
