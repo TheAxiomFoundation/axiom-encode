@@ -1652,28 +1652,49 @@ def _nz_has_balanced_main_predicate(
     tail: str, *, has_initial_lexical_verb: bool
 ) -> bool:
     """Single-pass O(n) check for a balanced main-clause predicate in ``tail``."""
-    extra_subordinators = 0
-    finite_verbs = 1 if has_initial_lexical_verb else 0
-    seen_predicates = 0
-    prev_word = ""
-    for match in re.finditer(r"[A-Za-z]+", tail):
+    pending_subordinators = 0 if has_initial_lexical_verb else 1
+    last_non_adverb = ""
+    raw_prev = ""
+    for token_idx, match in enumerate(re.finditer(r"[A-Za-z]+", tail)):
         raw_word = match.group(0)
         word = raw_word.lower()
-        if _PREDICATE.fullmatch(raw_word) is not None:
-            if (
-                (has_initial_lexical_verb or seen_predicates >= 1)
-                and _nz_is_main_clause_predicate(tail, match.start())
-                and finite_verbs >= 1 + extra_subordinators
+        if token_idx == 0 and has_initial_lexical_verb:
+            last_non_adverb = word
+            raw_prev = word
+            continue
+        is_adverb = word in _NZ_PREDICATE_ADVERBS or (
+            len(word) > 4 and word.endswith("ly")
+        )
+        if (
+            _PREDICATE.fullmatch(raw_word) is not None
+            and last_non_adverb not in _NZ_NONFINITE_PRED_PREFIX
+        ):
+            if pending_subordinators == 0 and _nz_is_main_clause_predicate(
+                tail, match.start()
             ):
                 return True
-            seen_predicates += 1
-            if prev_word not in _NZ_NONFINITE_PRED_PREFIX:
-                finite_verbs += 1
-        if word in _NZ_EXTRA_SUBORDINATORS:
-            extra_subordinators += 1
-        elif word == "that" and prev_word not in _NZ_PREPOSITIONS_BEFORE_THAT:
-            extra_subordinators += 1
-        prev_word = word
+            if pending_subordinators > 0 and last_non_adverb not in {
+                "and",
+                "or",
+                "nor",
+                "but",
+            }:
+                pending_subordinators -= 1
+        elif (
+            pending_subordinators > 0
+            and raw_prev in {"who", "that", "which"}
+            and _NZ_FINITE_LEXICAL_VERB.fullmatch(word) is not None
+            and word not in _NZ_NON_VERB_S_ED
+            and not is_adverb
+        ):
+            pending_subordinators -= 1
+        if word in _NZ_EXTRA_SUBORDINATORS or (
+            word == "that" and raw_prev not in _NZ_PREPOSITIONS_BEFORE_THAT
+        ):
+            pending_subordinators += 1
+        if not is_adverb:
+            last_non_adverb = word
+        raw_prev = word
     return False
 
 
@@ -1697,7 +1718,10 @@ def _nz_is_main_clause_predicate(tail: str, pos: int) -> bool:
         if word in _NZ_PREDICATE_ADVERBS or (len(word) > 4 and word.endswith("ly")):
             cursor = start
             continue
-        return word not in _NZ_SUBORDINATE_OR_COORD_BEFORE_PRED
+        return (
+            word not in _NZ_SUBORDINATE_OR_COORD_BEFORE_PRED
+            and word not in _NZ_NONFINITE_PRED_PREFIX
+        )
     return False
 
 

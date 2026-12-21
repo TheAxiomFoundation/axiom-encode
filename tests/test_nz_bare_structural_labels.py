@@ -562,6 +562,20 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
     )
     assert [lexical_multi_pred[s:e] for s, e in lex_spans] == ["1", "2"]
 
+    # Genuine nested relative clause with secondary lexical verb ('and who qualifies').
+    nested_lexical = (
+        "Entitlement\n"
+        "1\n"
+        "The grant is payable under subsection (2).\n"
+        "Eligibility\n"
+        "2\n"
+        "A person who is resident, and who qualifies under this subpart, is eligible.\n"
+    )
+    nested_lex_spans = nz_bare_structural_label_spans(
+        nested_lexical, corpus_citation_path=NZ_SEC
+    )
+    assert [nested_lexical[s:e] for s, e in nested_lex_spans] == ["1", "2"]
+
 
 @pytest.mark.parametrize(
     ("valid_control", "invalid_variant"),
@@ -735,6 +749,30 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Child eligibility\n2\nA child who has income that the parent has received is eligible.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Child eligibility\n2\nA child who has income that the parent has received.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who does not have income is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who does not have income.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who must have a guardian is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who must have a guardian.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who may apply for support is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who may apply for support.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is resident and has an allowance if the parent is unemployed is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is resident and has an allowance if the parent is unemployed.\n",
         ),
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
