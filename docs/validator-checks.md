@@ -346,7 +346,8 @@ dates:
   a date or looks dated but does not parse (`heading_looks_dated`: any date,
   year or stamp, a split year such as `20 20`, or a month name) and does not
   state the floor itself: such a heading dates the unit's own text, and the
-  prompt then does not offer the floor;
+  prompt then does not offer the floor (a `source_as_of` or `expression_date`
+  on the first of a month still supports that date as itself);
 - a date that the evidence text of a proof atom of the same rule with
   `kind: effective_period` prints;
 - the start date that the unit's recorded publisher heading states in the

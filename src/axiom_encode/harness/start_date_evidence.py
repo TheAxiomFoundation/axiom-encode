@@ -481,9 +481,11 @@ def heading_effective_date(heading: str | None) -> date | None:
 # "19 99"), a year range ("2024-25", "2024-2025"), a fiscal year with a
 # two-digit year ("FFY25", "SFY 25"), a year-first or dotted numeric date
 # ("2024/10/01", "10.1.2024"), a parenthesized month-year stamp ("(10-24)",
-# "(Rev. 10-24)"), a month name as a word ("October Rates"; "May" only before
+# "(Rev. 10-24)") or a bare one ("12/96", "Rev 2-24", "10-2025", "10.2025"),
+# a numeric month and day ("10/1"), a month name as a word ("October Rates"; "May" only before
 # a number, since it is also a modal verb), or a month abbreviation followed
-# by a period or a number ("Oct.", "Dec 1"; "SEP Participants" is an acronym).
+# by a period, a number or a dash, slash or apostrophe and a two-digit year
+# ("Oct.", "Dec 1", "Oct-25"; "SEP Participants" is an acronym).
 _LOOKS_DATED = re.compile(
     r"(?<!\d)(?:19|20)\s+\d{2}(?!\d)"
     r"|(?<!\d)(?:19|20)\d{2}\s*[-\u2013/]\s*(?:(?:19|20)?\d{2})(?!\d)"
@@ -491,10 +493,14 @@ _LOOKS_DATED = re.compile(
     r"|(?<!\d)(?:19|20)\d{2}[/.]\d{1,2}[/.]\d{1,2}(?!\d)"
     r"|(?<![\d.])\d{1,2}\.\d{1,2}\.\d{2,4}(?![\d.])"
     r"|\(\s*(?:rev\.?\s*)?\d{1,2}[-/]\d{2}\s*\)"
+    r"|(?<![\d/.\-])\d{1,2}[-/]\d{2}(?![\d/\-])"
+    r"|(?<![\d.\-])\d{1,2}[-.](?:19|20)\d{2}(?!\d)"
+    r"|(?<![\d/.])\d{1,2}/\d{1,2}(?![\d/])"
     r"|\b(?:january|february|march|april|june|july|august|september|october|"
     r"november|december)\b"
     r"|\bmay\.?\s+\d"
-    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)(?:\.|\s*\d)",
+    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)"
+    r"(?:\.|\s*\d|[-/']\d{2}(?!\d))",
     re.IGNORECASE | re.ASCII,
 )
 
@@ -741,7 +747,8 @@ CHECK_START_UNSUPPORTED = declare_check(
         "is the `0001-01-01` scaffold, the corpus `expression_date` or "
         "`source_as_of`, the evidence floor (the first day of the first full "
         "calendar month on or after `source_as_of`; not when the unit's "
-        "recorded publisher heading prints or looks to print another date), "
+        "recorded publisher heading prints or looks to print a date and does "
+        "not state the floor itself), "
         "a date printed in the "
         "evidence text of an `effective_period` proof atom of the same rule, "
         "or the start date that the unit's recorded publisher heading "
@@ -1152,6 +1159,11 @@ def date_silent_start_issues(
                 "not support; it is not "
                 f"the corpus `source_as_of` `{evidence.source_as_of}` or the "
                 f"corpus `expression_date`, and {no_proof}"
+            )
+        elif evidence.floor_barred_by_heading:
+            reason = (
+                f"it is not the corpus `source_as_of` `{evidence.source_as_of}` "
+                f"or the corpus `expression_date`, and {no_proof}"
             )
         elif evidence.source_as_of is not None:
             reason = (

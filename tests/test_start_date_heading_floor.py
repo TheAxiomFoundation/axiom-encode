@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import date
+from unittest.mock import patch
 
 import pytest
 
+from axiom_encode.harness import evals
 from axiom_encode.harness.eval_prompt_surface import (
     render_date_silent_start_guidance,
 )
@@ -67,6 +69,14 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Effective 10.1.2024", True),
         ("Rates (Rev. 10-24)", True),
         ("TN 12 (10-24)", True),
+        ("Counties Exempt 12/96 Through 12/98", True),
+        ("Household Composition (Change #2-2023)", True),
+        ("Revised 10-24", True),
+        ("Effective 10-2025", True),
+        ("Standards 10.2025", True),
+        ("Standards Oct-25", True),
+        ("Standards Oct/25", True),
+        ("Effective 10/1", True),
         # Strict: a month name is a date word also in a name.
         ("March of Dimes Deduction", True),
         # An acronym or a name that only starts like a month is not.
@@ -75,6 +85,9 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Jan Smith Exemption", False),
         ("Table 120 10", False),
         ("Effective 20 249", False),
+        ("Section 4-3", False),
+        ("Household of 1-3", False),
+        ("Standards Oct-250", False),
         ("Standards effective May 2025", True),
         ("Repayment of overpayments occurring prior to April 3, 1982", True),
         ("(TN 12 - 10/2024)", True),
@@ -124,6 +137,7 @@ def test_heading_start_still_supports_the_start_when_the_floor_is_barred():
     other = start_issues("2019-01-01", evidence(heading))
     assert len(other) == 1
     assert "so the evidence floor" not in str(other[0])
+    assert "it is not the evidence floor" not in str(other[0])
 
 
 @pytest.mark.parametrize(
@@ -252,3 +266,72 @@ def test_encoder_offers_the_floor_for_a_dateless_heading(tmp_path):
     unit = resolve_corpus_source_unit(block(1), release)
     _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
     assert "Without one, use the evidence floor `2026-08-01`." in prompt
+
+
+class _Stop(Exception):
+    pass
+
+
+def _dated_unit_hidden_by_empty_metadata(tmp_path):
+    rows = _release_rows()
+    rows[2]["metadata"] = {}  # block 2: "Effective: October 1, 2024"
+    release = _write_test_corpus_release(tmp_path, rows)
+    return release, resolve_corpus_source_unit(block(2), release)
+
+
+def _captured_workspace_kwargs(run) -> dict:
+    seen: dict = {}
+
+    def capture(**kwargs):
+        seen.update(kwargs)
+        raise _Stop
+
+    with (
+        patch.object(evals, "prepare_eval_workspace", side_effect=capture),
+        pytest.raises(_Stop),
+    ):
+        run()
+    return seen
+
+
+def test_model_eval_passes_the_witnessed_heading_to_the_workspace(tmp_path):
+    release, unit = _dated_unit_hidden_by_empty_metadata(tmp_path)
+    seen = _captured_workspace_kwargs(
+        lambda: evals.run_model_eval(
+            citations=[block(2)],
+            runner_specs=["openai:fake"],
+            output_root=tmp_path / "out",
+            policy_path=tmp_path / "rulespec-us" / "us",
+            runtime_axiom_rules_path=tmp_path / "engine",
+            corpus_release=release,
+            mode="cold",
+        )
+    )
+    assert seen["publisher_heading"] is None
+    assert seen["witnessed_heading"] == unit.witnessed_heading
+
+
+def test_source_eval_passes_the_witnessed_heading_to_the_workspace(tmp_path):
+    release, unit = _dated_unit_hidden_by_empty_metadata(tmp_path)
+    seen = _captured_workspace_kwargs(
+        lambda: evals.run_source_eval(
+            unit,
+            ["openai:fake"],
+            tmp_path / "out",
+            tmp_path / "rulespec-us" / "us",
+            release,
+            tmp_path / "engine",
+            mode="cold",
+        )
+    )
+    assert seen["publisher_heading"] is None
+    assert seen["witnessed_heading"] == unit.witnessed_heading
+
+
+def test_workspace_falls_back_to_the_shown_heading(tmp_path):
+    release = _write_test_corpus_release(tmp_path, _release_rows())
+    unit = resolve_corpus_source_unit(block(2), release)
+    shown_only = dataclasses.replace(unit, witnessed_heading=None)
+    workspace, prompt = _workspace_and_prompt(tmp_path, shown_only)
+    assert workspace.witnessed_heading == unit.publisher_heading
+    assert "so the evidence floor is not support" in prompt
