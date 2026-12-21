@@ -175,17 +175,34 @@ JSON `fetch` as `verify_reviewed_pr`):
   shrinks silently. Coverage is the set of `applied_files` paths not marked
   `deleted: true`, resolved for the layout as the existing readers resolve
   them (root `.axiom`: repository paths; `<jurisdiction>/.axiom`: relative to
-  the jurisdiction), compared with the pair (primary and companion):
+  the jurisdiction), compared with the pair (primary and companion). A
+  manifest at the historical-root position may be a pre-monorepo owner that
+  lists paths without the jurisdiction (`statutes/7/2014/a.yaml` for
+  `us/statutes/7/2014/a.yaml`): an entry that is not a path of the pair and
+  does not start with a jurisdiction directory is read under the primary's
+  jurisdiction, as the merge guard's old-layout owner check reads it (that
+  check refuses a change of the module while such an owner stays):
   - `exact` (covers a path of the pair and nothing else): listed in `owners`
-    for supersession;
+    for supersession. A pre-monorepo owner is `exact` only when its
+    `citation` is exactly the replacement citation and no other file of the
+    base tree has the same relative path (at the root or under another
+    jurisdiction); the receipt then deletes it. Owner decision D1 (strict
+    direction): the deletion on main is decided at the canary;
+  - `ambiguous` (a historical-root manifest that names the pair only through
+    a relative entry, and whose citation differs, or another file has the
+    same relative path): refused. Superseding it could retire another
+    module's owner; leaving it would leave a second owner. A pinner of a pin
+    cascade has no admitted citation, so such an owner of a pinner refuses;
   - `partial` (covers the pair and other paths): refused, naming the other
     paths. Shrinking such a manifest needs its remainder signed, a later
     slice;
-  - `unrelated` (covers no path of the pair, for example another
-    jurisdiction's module at the historical-root position, or a pre-monorepo
-    manifest whose paths no longer name this module): never touched; listed in
+  - `unrelated` (covers no path of the pair in either reading, for example
+    another jurisdiction's module named by its full path at the
+    historical-root position): never touched; listed in
     `ignored_at_position` with its digest so the receipt and the guard can
-    require it unchanged;
+    require it unchanged. The receipt's persistent check
+    (`reviewed_replacement_receipt.covers_pair`) reads a historical-root
+    manifest both ways and refuses one that comes to name this module;
   - `unreadable` (not strict JSON, for example a duplicate key or a
     non-finite number, no `applied_files` list, or an entry without a string
     `path`): refused in every layout. A manifest whose coverage cannot be read

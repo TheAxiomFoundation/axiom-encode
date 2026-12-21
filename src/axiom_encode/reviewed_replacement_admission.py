@@ -27,7 +27,7 @@ import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Callable, Final, Iterable, Mapping, Sequence
+from typing import Callable, Collection, Final, Iterable, Mapping, Sequence
 
 from .legacy_replacement import (
     LEGACY_GENERATED_BACKENDS,
@@ -82,6 +82,13 @@ COVERAGE_EXACT: Final = "exact"  # covers only paths of the pair
 COVERAGE_PARTIAL: Final = "partial"  # covers the pair and other paths
 COVERAGE_UNRELATED: Final = "unrelated"  # covers no path of the pair
 COVERAGE_UNREADABLE: Final = "unreadable"  # coverage cannot be determined
+# A historical-root manifest that names a path of the pair only when its
+# jurisdiction-relative entries are read under the primary's jurisdiction,
+# and is not beyond doubt this module's owner (see ``owner_coverage``).
+COVERAGE_AMBIGUOUS: Final = "ambiguous"
+# A first path part that names a jurisdiction directory, as the merge guard
+# reads one (``cli._OWNER_LAYOUT_JURISDICTION``; a test keeps them equal).
+_JURISDICTION_PART: Final = re.compile(r"[a-z]{2}(?:-[a-z0-9_]+)*")
 LABELS: Final = frozenset(
     {
         LABEL_V5_SIGNED_SHAPE,
@@ -778,7 +785,12 @@ def owner_evidence(
 
 
 def owner_coverage(
-    raw: bytes, *, layout: str, primary: str
+    raw: bytes,
+    *,
+    layout: str,
+    primary: str,
+    citation: str | None = None,
+    tree_paths: Collection[str] | None = None,
 ) -> tuple[str, tuple[str, ...]]:
     """What a manifest at an owner position covers, and the paths outside the pair.
 
@@ -787,17 +799,34 @@ def owner_coverage(
     them), resolved for the layout as the existing readers resolve them: a
     root ``.axiom`` manifest lists repository paths; a
     ``<jurisdiction>/.axiom`` manifest lists paths relative to that
-    jurisdiction. The pair is the primary and its companion.
+    jurisdiction. A historical-root manifest (``.axiom/encoding-manifests/
+    <path without the jurisdiction>``) may be a pre-monorepo owner that lists
+    paths without the jurisdiction (``statutes/7/2014/a.yaml``): an entry
+    that is not a path of the pair and does not start with a jurisdiction
+    directory is read under the primary's jurisdiction, as the merge guard's
+    old-layout owner reader reads it (``cli._old_layout_owner_coverage``). The
+    pair is the primary and its companion.
 
     - ``exact``: covers at least one path of the pair and nothing else;
     - ``partial``: covers a path of the pair and other paths (returned);
-    - ``unrelated``: covers no path of the pair (for example a manifest at the
-      historical-root position of another jurisdiction's module, or a stale
-      pre-monorepo manifest whose paths no longer name this module);
+    - ``unrelated``: covers no path of the pair (for example a manifest of
+      another jurisdiction's module that names it by its full path);
+    - ``ambiguous``: a historical-root manifest that names a path of the pair
+      only through a jurisdiction-relative entry, and is not beyond doubt
+      this module's owner: its ``citation`` is not exactly ``citation`` (or
+      ``citation`` is not given), or the base tree (``tree_paths``, every
+      path of it; not given counts as unknown) holds another file at that
+      relative path, at the repository root or under another jurisdiction
+      (two candidate modules; those paths are returned). Refused: superseding
+      it could retire another module's owner, and leaving it would leave a
+      second owner that the merge guard counts for this module;
     - ``unreadable``: not strict UTF-8 JSON, not an object, no
       ``applied_files`` list, or an entry without a string ``path``. Refused
       in every layout: a manifest whose coverage cannot be read may also claim
       other files, so superseding it whole could retire an unrelated claim.
+
+    ``reviewed_replacement_receipt.covers_pair`` reads an owner position with
+    the same paths; a test keeps the two in agreement.
     """
     _require_enabled()
     if layout not in LAYOUTS:
@@ -809,18 +838,72 @@ def owner_coverage(
     entries = payload.get("applied_files") if isinstance(payload, dict) else None
     if not isinstance(entries, list):
         return COVERAGE_UNREADABLE, ()
-    prefix = primary.split("/", 1)[0] + "/" if layout == LAYOUT_JURISDICTION else ""
+    jurisdiction = primary.split("/", 1)[0]
+    prefix = jurisdiction + "/" if layout == LAYOUT_JURISDICTION else ""
+    pair = {primary, primary.removesuffix(".yaml") + ".test.yaml"}
     covered = set()
+    relative = {}  # resolved path -> the entry as written
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             return COVERAGE_UNREADABLE, ()
-        if entry.get("deleted") is not True:
-            covered.add(prefix + entry["path"])
-    pair = {primary, primary.removesuffix(".yaml") + ".test.yaml"}
+        if entry.get("deleted") is True:
+            continue
+        path = entry["path"]
+        if (
+            layout == LAYOUT_HISTORICAL_ROOT
+            and path not in pair
+            and not _JURISDICTION_PART.fullmatch(path.split("/", 1)[0])
+        ):
+            relative[f"{jurisdiction}/{path}"] = path
+            path = f"{jurisdiction}/{path}"
+        covered.add(prefix + path)
     if not covered & pair:
         return COVERAGE_UNRELATED, ()
+    named_relatively = sorted(set(relative) & pair)
+    if named_relatively:
+        if citation is None or payload.get("citation") != citation:
+            return COVERAGE_AMBIGUOUS, ()
+        if tree_paths is None:
+            return COVERAGE_AMBIGUOUS, ()
+        present = frozenset(tree_paths)
+        others_jurisdictions = sorted(
+            {
+                path.split("/", 1)[0]
+                for path in present
+                if "/" in path
+                and path.split("/", 1)[0] != jurisdiction
+                and _JURISDICTION_PART.fullmatch(path.split("/", 1)[0])
+            }
+        )
+        rivals = sorted(
+            candidate
+            for resolved in named_relatively
+            for candidate in [
+                relative[resolved],
+                *(f"{other}/{relative[resolved]}" for other in others_jurisdictions),
+            ]
+            if candidate in present
+        )
+        if rivals:
+            return COVERAGE_AMBIGUOUS, tuple(rivals)
     others = tuple(sorted(covered - pair))
     return (COVERAGE_PARTIAL if others else COVERAGE_EXACT), others
+
+
+def ambiguous_owner_refusal(path: str, rivals: Sequence[str]) -> str:
+    """The refusal of a manifest whose coverage is ``ambiguous``."""
+    return (
+        f"owner manifest {path} names this module only through paths without "
+        "the jurisdiction (a pre-monorepo owner), and it is not this module's "
+        "owner beyond doubt: "
+        + (
+            f"another file has the same relative path ({', '.join(rivals)})"
+            if rivals
+            else "its citation is not exactly the citation of the replaced "
+            "module (or no citation is known)"
+        )
+        + "; a replacement can neither supersede it nor leave it"
+    )
 
 
 # --- Record ------------------------------------------------------------------
@@ -1175,8 +1258,14 @@ def verify_replacement_candidate(
         if collision is not None:
             raise AdmissionError(collision)
         coverage, others = owner_coverage(
-            owner["raw"], layout=owner["layout"], primary=primary
+            owner["raw"],
+            layout=owner["layout"],
+            primary=primary,
+            citation=selector.citation,
+            tree_paths=base_entries,
         )
+        if coverage == COVERAGE_AMBIGUOUS:
+            raise AdmissionError(ambiguous_owner_refusal(owner["path"], others))
         if coverage == COVERAGE_PARTIAL:
             # No silent coverage shrink (cli._require_applied_manifest_not_shrunk):
             # superseding this manifest would retire ownership of other files.
@@ -1356,9 +1445,20 @@ def _admit_pin_cascade(
             collision = _case_collision_issue((owner["path"],), head_tree)
             if collision is not None:
                 raise AdmissionError(collision)
+            # No citation of a pinner is admitted here, so a pre-monorepo
+            # owner that names a pinner only by a relative path is ambiguous.
             coverage, others = owner_coverage(
-                owner["raw"], layout=owner["layout"], primary=pinner.path
+                owner["raw"],
+                layout=owner["layout"],
+                primary=pinner.path,
+                citation=None,
+                tree_paths=base_entries,
             )
+            if coverage == COVERAGE_AMBIGUOUS:
+                raise AdmissionError(
+                    f"pinner {pinner.path}: "
+                    + ambiguous_owner_refusal(owner["path"], others)
+                )
             entry = {
                 "path": owner["path"],
                 "layout": owner["layout"],
