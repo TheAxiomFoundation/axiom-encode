@@ -1119,6 +1119,7 @@ class Kit:
             return BatchResult(name, [], [], [], Counter(), [], False, None)
         if not dry_run:
             self.journal(name, leases)
+        previewed = leases
         try:
             leases = self.screen(leases, dry_run=dry_run)
         except KitError as error:
@@ -1145,11 +1146,14 @@ class Kit:
                 # A preview has no claim to move past the screened units.
                 return BatchResult(
                     name,
+                    previewed,
                     [],
                     [],
-                    [],
-                    Counter(),
-                    ["every previewed unit was screened out"],
+                    Counter(screened=len(previewed)),
+                    [
+                        "every previewed unit was screened out (an open RuleSpec "
+                        "pull request, on main, or a citation the runner refuses)"
+                    ],
                     True,
                     None,
                 )
@@ -1287,8 +1291,10 @@ class Kit:
                 result = self.batch(number, packages, dry_run)
             except KeyboardInterrupt:
                 self.out(
-                    "kit: interrupted between steps; held leases expire (a started "
-                    "unit counts as attempted)"
+                    "kit: interrupted between steps (dry run: nothing was claimed)"
+                    if dry_run
+                    else "kit: interrupted between steps; held leases expire (a "
+                    "started unit counts as attempted)"
                 )
                 break
             if not result.claimed:
@@ -1312,7 +1318,11 @@ class Kit:
                 {
                     "name": b.name,
                     "claimed": [
-                        {k: x[k] for k in ("citation", "package", "lease_id")}
+                        {
+                            k: x[k]
+                            for k in ("citation", "package", "lease_id", "preview")
+                            if k in x
+                        }
                         for x in b.claimed
                     ],
                     "outcomes": dict(b.outcomes),

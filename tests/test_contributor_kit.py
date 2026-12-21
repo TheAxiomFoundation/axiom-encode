@@ -735,6 +735,80 @@ def test_a_dry_run_reports_nothing_for_a_screened_unit(
     assert record["batches"][0]["outcomes"] == {"previewed": 3}
 
 
+def test_a_dry_run_with_every_unit_screened_says_so_and_writes_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    monkeypatch.setattr(
+        kit, "units_on_main", lambda rulespec, citations: set(citations)
+    )
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T120004Z",
+        out=lines.append,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before
+    assert runner.calls == []
+    [batch] = record["batches"]
+    assert batch["outcomes"] == {"screened": 4}
+    assert "screened out" in batch["stop"][0]
+    assert all(x["preview"] for x in batch["claimed"])
+    assert not any("nothing left to claim" in line for line in lines)
+
+
+def test_a_dry_run_that_cannot_list_pull_requests_writes_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+
+    def broken() -> dict:
+        raise RuntimeError("gh is down")
+
+    monkeypatch.setattr(kit, "rulespec_open_prs", broken)
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T120005Z",
+        out=lambda _: None,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before
+    assert runner.calls == []
+    assert "cannot be listed" in record["batches"][0]["stop"][0]
+
+
+def test_a_preview_claim_skips_what_a_claim_skips(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    # A unit held by a live lease, and an attempted unit under one_attempt.
+    held = claim(queue, HELPER, 1, package="income_tax-us-pa")
+    [refused] = claim(queue, HELPER, 1, package="income_tax-us-pa")
+    queue.report(
+        **HELPER,
+        citation=refused["citation"],
+        lease_id=refused["lease_id"],
+        state="refused",
+        category="ci:check/x",
+    )
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    preview = queue.preview_claim(
+        **HELPER, encoder_version=VERSION, count=3, packages=["income_tax-us-pa"]
+    )
+    assert store.snapshot().revision == before
+    real = claim(queue, HELPER, 3, package="income_tax-us-pa")
+    assert [x["citation"] for x in preview] == [x["citation"] for x in real]
+    assert held[0]["citation"] not in [x["citation"] for x in preview]
+    assert refused["citation"] not in [x["citation"] for x in preview]
+
+
 def test_a_preview_claim_matches_a_claim_and_commits_nothing(
     queue: EncodeQueue, tmp_path: Path, clock: Clock
 ) -> None:
