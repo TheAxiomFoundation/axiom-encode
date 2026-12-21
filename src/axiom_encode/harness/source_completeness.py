@@ -48111,12 +48111,12 @@ _NEGATIVE_EFFECT_CUE = re.compile(
 )
 
 # The bare word "disregard" is a verb ("shall also disregard") unless it sits
-# in noun position right after an article, a determiner or an amount ("the
-# $35 disregard"); anything else resolves strict.
+# in noun position right after an article or a determiner, with an optional
+# amount between ("the $35 disregard"); anything else resolves strict.
 _DISREGARD_WORD = re.compile(r"\bdisregard\b", flags=re.IGNORECASE)
 _DISREGARD_NOUN_POSITION = re.compile(
-    r"(?:\b(?:the|a|an|this|that|each|any|such)|\$\d(?:[\d,.]*\d)?"
-    r"|\b\d(?:[\d,.]*\d)?%?)\s+$",
+    r"\b(?:the|a|an|this|that|each|any|such)\s+"
+    r"(?:(?:\$\d(?:[\d,.]*\d)?|\d(?:[\d,.]*\d)?%?)\s+)?$",
     flags=re.IGNORECASE,
 )
 

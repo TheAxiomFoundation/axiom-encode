@@ -748,6 +748,7 @@ def test_positive_lead_in_binds_in_every_list_layout(layout):
         "The agency shall count income and disregard the flat deduction in this case",
         "Beginning October 1, 2025, disregard the flat deduction in this case",
         "The resource limit is $3,000. Disregard the flat deduction in this case",
+        "Effective October 1, 2025 disregard the flat deduction in this case",
     ],
 )
 def test_active_voice_negative_lead_in_is_refused(lead):
