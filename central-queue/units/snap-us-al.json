@@ -1,10 +1,10 @@
 {
- "built_at": "2026-12-21T14:38:26Z",
+ "built_at": "2026-12-21T14:39:23Z",
  "inputs": {
   "corpus_ref": "7822462a7bb07222decc2896a86650f1208ca354",
   "open_prs_listed": true,
   "rulespec_ref": "cabb10782c6d6de937ed08cbbd8f6d019ca16f57",
-  "worklist_sha256": "c7a91750c7b22a395de1d4c5e5d33a1198ded2a487210d8e325ffe39e42191f0"
+  "worklist_sha256": "1e5b56f020dfef26d2daee5e592b15b9c4146de9fa2cb7cc57c033220d323d67"
  },
  "on_main": 0,
  "package": "snap-us-al",
@@ -35,7 +35,7 @@
    "rank": 6
   },
   {
-   "citation": "us-al/regulation/660-4/4/03/block-1",
+   "citation": "us-al/manual/dhr/poe/chapter-05-students/501",
    "rank": 7
   },
   {
