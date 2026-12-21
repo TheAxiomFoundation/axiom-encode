@@ -463,6 +463,9 @@ class _ExceptionWitness:
     case_pair_identity: tuple[int, ...] = ()
     calendar_attainment_age: int | None = None
     maximum_transitions: tuple[tuple[str, str, str], ...] = ()
+    # (ordinary value, exception value) of a direct String input toggle. The
+    # exception value is a literal the executed formula compares the input to.
+    string_transition: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -31275,6 +31278,7 @@ def _companion_test_issues(
             calendar_date_declarations=calendar_date_declarations,
             local_module=local_module,
             imported_input_reads=imported_input_reads,
+            include_string_selectors=True,
             # An extra edge in a shared allocation can displace an existing
             # match. Bare outlines can split even one branch across outputs.
             allow_judgment_bridges=(
@@ -31783,13 +31787,20 @@ def _companion_test_issues(
                 else ""
             )
             recognized_pair_feedback = ""
-            if toggled_exception_selectors:
+            # String toggles are not counted, so this text is unchanged for
+            # every unit that has no bound String toggle.
+            counted_exception_selectors = {
+                witness
+                for witness in toggled_exception_selectors
+                if not witness.string_transition
+            }
+            if counted_exception_selectors:
                 recognized_pairs = {
                     witness.case_pair_identity
-                    for witness in toggled_exception_selectors
+                    for witness in counted_exception_selectors
                 }
                 recognized_pair_feedback = (
-                    f" The evaluator recognized {len(toggled_exception_selectors)} "
+                    f" The evaluator recognized {len(counted_exception_selectors)} "
                     "directional formula-toggle witnesses from "
                     f"{len(recognized_pairs)} distinct case pairs, but these do not "
                     "cover every listed source condition. Check affected rule/path, "
@@ -47830,9 +47841,38 @@ def _exception_witnesses_for_branch(
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
     }
+    # A String toggle binds only through its own rule below: the exception
+    # value must be stated in the condition. It never reaches name relevance.
+    string_candidates = {
+        witness for witness in toggled_exception_selectors if witness.string_transition
+    }
+    string_witnesses = {
+        witness
+        for witness in string_candidates
+        if witness.rule_name in affecting_rules
+        and numeric_interval is None
+        and not (
+            requirement == "change"
+            and _string_claim_has_negative_effect(branch.text, condition_text)
+        )
+        and _string_selector_witness_matches_source(
+            condition_text,
+            witness,
+            rule=principal_rules[witness.rule_name],
+            corpus_citation_path=corpus_citation_path,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+        )
+        # Under "change", the stated literal must give the non-blocking
+        # output: the source names the values the condition is met for.
+        and _exception_witness_satisfies_requirement(
+            witness,
+            "enable" if requirement == "change" else requirement,
+            rule=principal_rules[witness.rule_name],
+        )
+    }
     residence_candidates = {
         witness
-        for witness in toggled_exception_selectors
+        for witness in toggled_exception_selectors - string_candidates
         if corpus_citation_path.startswith("ca/")
         and _is_residence_applicability_candidate(branch.text)
     }
@@ -47864,11 +47904,13 @@ def _exception_witnesses_for_branch(
     return (
         equality_witnesses
         | residence_witnesses
+        | string_witnesses
         | {
             witness
             for witness in toggled_exception_selectors
             - residence_candidates
             - equality_candidates
+            - string_candidates
             if witness.rule_name in affecting_rules
             and (
                 _calendar_age_witness_matches_source(condition_text, witness)
@@ -49935,6 +49977,7 @@ def _toggled_formula_boolean_selectors(
     allow_judgment_bridges: bool = True,
     local_module: str | None = None,
     imported_input_reads: _ImportedInputReads | None = None,
+    include_string_selectors: bool = False,
 ) -> set[_ExceptionWitness]:
     asserted_by_rule = _asserted_cases_with_bound_formula_inputs(
         principal_rules, asserted_by_rule
@@ -49981,7 +50024,612 @@ def _toggled_formula_boolean_selectors(
             calendar_date_declarations=calendar_date_declarations,
         )
     )
+    if include_string_selectors:
+        toggled.update(
+            _string_selector_pair_witnesses(
+                principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                formula_environment=formula_environment,
+            )
+        )
     return toggled
+
+
+def _bare_string_equality_literal(node: ast.AST, name: str) -> str | None:
+    """Return ``"x"`` when ``node`` is exactly ``name == "x"`` or ``"x" == name``."""
+
+    if not (
+        isinstance(node, ast.Compare)
+        and len(node.ops) == 1
+        and isinstance(node.ops[0], ast.Eq)
+    ):
+        return None
+    for read, other in (
+        (node.left, node.comparators[0]),
+        (node.comparators[0], node.left),
+    ):
+        if (
+            isinstance(read, ast.Name)
+            and read.id == name
+            and isinstance(other, ast.Constant)
+            and isinstance(other.value, str)
+        ):
+            return other.value
+    return None
+
+
+def _formula_string_selector_choice(text: str, name: str) -> frozenset[str] | None:
+    """Return the literals of the one choice that reads ``name`` in a formula.
+
+    Exact positive shape on the parsed expression (comments are not code):
+    every read of ``name`` is an operand of ONE ``or`` node, every operand of
+    that node is a bare ``name == "literal"`` with a distinct literal, and only
+    ``and`` nodes lie between that node and the root. Then each literal
+    decides the formula in the same way, so none is dead or guarded by an
+    extra condition. Any other shape, or a formula that does not parse,
+    returns ``None``.
+    """
+
+    expression = _parse_formula_expression(text)
+    if expression is None:
+        return None
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(expression):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    reads = [
+        node
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Name) and node.id == name
+    ]
+    if not reads:
+        return None
+    choice = parents.get(parents.get(reads[0]))
+    if not (isinstance(choice, ast.BoolOp) and isinstance(choice.op, ast.Or)):
+        return None
+    literals = [
+        _bare_string_equality_literal(operand, name) for operand in choice.values
+    ]
+    if (
+        any(literal is None for literal in literals)
+        or len(literals) != len(reads)
+        or len(set(literals)) != len(literals)
+    ):
+        return None
+    ancestor = parents.get(choice)
+    while ancestor is not None:
+        if not (isinstance(ancestor, ast.BoolOp) and isinstance(ancestor.op, ast.And)):
+            return None
+        ancestor = parents.get(ancestor)
+    return frozenset(literal for literal in literals if literal is not None)
+
+
+def _rule_string_selector_choice(
+    rule: Mapping[str, Any], name: str
+) -> frozenset[str] | None:
+    """The same exact String choice in every version formula of the rule."""
+
+    versions = rule.get("versions")
+    if not isinstance(versions, list) or not versions:
+        return None
+    choices = {
+        _formula_string_selector_choice(version["formula"], name)
+        if isinstance(version, dict) and isinstance(version.get("formula"), str)
+        else None
+        for version in versions
+    }
+    if len(choices) != 1:
+        return None
+    return next(iter(choices))
+
+
+def _string_selector_pair_witnesses(
+    principal_rules: dict[str, dict[str, Any]],
+    *,
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+) -> set[_ExceptionWitness]:
+    """Recognize a same-period pair that toggles one direct String input.
+
+    Exactly one input differs between the two cases, both values are strings,
+    and exactly one of them is a literal that the formula path executed for
+    that case compares the input to with ``==``. Both executions must reach the
+    input and reproduce their asserted outputs, and the outputs must differ.
+    The witness is bound to a source condition only by
+    ``_string_selector_witness_matches_source``.
+    """
+
+    witnesses: set[_ExceptionWitness] = set()
+    for rule_name, rule in principal_rules.items():
+        cases = asserted_by_rule.get(rule_name, ())
+        executions: dict[int, _FormulaExecution | None] = {}
+
+        def case_execution(
+            index: int, rule: dict[str, Any] = rule, cases: Sequence[Any] = cases
+        ) -> _FormulaExecution | None:
+            if index not in executions:
+                executions[index] = _case_formula_execution(
+                    rule,
+                    cases[index],
+                    formula_environment=formula_environment,
+                    dependency_environment=_case_asserted_dependency_environment(
+                        principal_rules,
+                        cases[index],
+                        formula_environment=formula_environment,
+                        allow_bound_row_assertions=True,
+                        bridged_judgments=None,
+                    ),
+                )
+            return executions[index]
+
+        for left_index, left_case in enumerate(cases):
+            for right_index in range(left_index + 1, len(cases)):
+                right_case = cases[right_index]
+                if _normalized_case_period(left_case) != _normalized_case_period(
+                    right_case
+                ) or not _cases_differ_by_one_input(left_case, right_case):
+                    continue
+                left_inputs = left_case["input"]
+                right_inputs = right_case["input"]
+                changed_key = next(
+                    key
+                    for key in left_inputs
+                    if not _formula_runtime_values_equal(
+                        left_inputs[key], right_inputs[key]
+                    )
+                )
+                left_value = left_inputs[changed_key]
+                right_value = right_inputs[changed_key]
+                if type(left_value) is not str or type(right_value) is not str:
+                    continue
+                records = [
+                    execution
+                    for execution in (
+                        case_execution(left_index),
+                        case_execution(right_index),
+                    )
+                    if execution is not None
+                ]
+                if len(records) != 2:
+                    continue
+                selector_names = {
+                    name
+                    for name in _input_key_names(changed_key)
+                    if _FORMULA_IDENTIFIER.fullmatch(name)
+                    and all(
+                        _formula_execution_reaches_selector(execution, name)
+                        for execution in records
+                    )
+                }
+                if len(selector_names) != 1:
+                    continue
+                selector_name = next(iter(selector_names))
+                # Another local rule that reads the input (``reason != "x"``
+                # behind a helper) could decide the pair through a dependency.
+                if any(
+                    re.search(
+                        r"(?<![A-Za-z0-9_.])"
+                        + re.escape(selector_name)
+                        + r"(?![A-Za-z0-9_])",
+                        _mask_formula_strings(_rule_formula_text(other_rule)),
+                    )
+                    for other_name, other_rule in principal_rules.items()
+                    if other_name != rule_name
+                ):
+                    continue
+                # Every version formula reads the input only through one
+                # exact choice of bare ``==`` literals (no ``!=``, ``not``,
+                # dead or guarded literal), and exactly one value is listed.
+                literals = _rule_string_selector_choice(rule, selector_name)
+                if literals is None:
+                    continue
+                compared = [left_value in literals, right_value in literals]
+                if compared.count(True) != 1:
+                    continue
+                if compared[0]:
+                    exception_case, ordinary_case = left_case, right_case
+                    exception_execution, ordinary_execution = records
+                    transition = (right_value, left_value)
+                else:
+                    exception_case, ordinary_case = right_case, left_case
+                    ordinary_execution, exception_execution = records
+                    transition = (left_value, right_value)
+                ordinary_asserted = _test_case_asserted_output_value(
+                    ordinary_case, rule_name, principal_rules=principal_rules
+                )
+                exception_asserted = _test_case_asserted_output_value(
+                    exception_case, rule_name, principal_rules=principal_rules
+                )
+                ordinary_runtime = _formula_execution_runtime_value(ordinary_execution)
+                exception_runtime = _formula_execution_runtime_value(
+                    exception_execution
+                )
+                if (
+                    ordinary_asserted is _UNRESOLVED_CONDITION_VALUE
+                    or exception_asserted is _UNRESOLVED_CONDITION_VALUE
+                    or not _exception_effect_changes(
+                        ordinary_asserted, exception_asserted
+                    )
+                    or not _formula_runtime_values_equal(
+                        ordinary_runtime, ordinary_asserted
+                    )
+                    or not _formula_runtime_values_equal(
+                        exception_runtime, exception_asserted
+                    )
+                    or not _exception_effect_changes(
+                        ordinary_runtime, exception_runtime
+                    )
+                ):
+                    continue
+                witnesses.add(
+                    _ExceptionWitness(
+                        rule_name,
+                        selector_name,
+                        True,
+                        _exception_effect_is_blocking(
+                            ordinary_runtime, exception_runtime
+                        ),
+                        (
+                            _boolean_value(ordinary_runtime) is not None
+                            and _boolean_value(exception_runtime) is not None
+                        ),
+                        _exception_effect_is_zero(exception_runtime),
+                        None,
+                        case_pair_identity=_case_pair_identity(left_case, right_case),
+                        string_transition=transition,
+                    )
+                )
+    return witnesses
+
+
+# Extra narrowing only: the coordinated-list rule below is the binding.
+_STRING_LITERAL_NEGATION_WORDS = frozenset(
+    {"not", "no", "non", "never", "neither", "nor", "other", "than", "except"}
+    | {"excluding", "without", "unless", "besides", "but", "apart", "save"}
+    | {"instead", "excepted", "aside", "beyond", "outside", "rather"}
+)
+_STRING_LIST_SEPARATORS = frozenset({",", "or", "and"})
+# Inside the list only commas and ``or``: ``A, B, and C`` is a conjunction.
+_STRING_LIST_INTERIOR_SEPARATORS = frozenset({",", "or"})
+_STRING_LIST_EXAMPLE_LEADS = frozenset(
+    {"such", "including", "include", "includes", "example", "instance", "like"}
+)
+_STRING_CLAUSE_END_TOKENS = frozenset({".", ";", ":"})
+# The closed set of leads that a coordinated list of causes may follow.
+_STRING_LIST_CAUSAL_LEADS = (
+    ["because", "of"],
+    ["due", "to"],
+    ["by", "reason", "of"],
+    ["on", "account", "of"],
+)
+# An opening single quote (not an apostrophe inside or after a word).
+_STRING_OPENING_SINGLE_QUOTE = re.compile(r"(?:^|[\s,;:(])['\u2018][A-Za-z0-9]")
+_STRING_SELECTOR_VALUE_CARRIER_TOKENS = frozenset(
+    {"reason", "type", "code", "category", "status", "kind", "value", "name"}
+    | {"class", "label", "option", "choice"}
+)
+_SOURCE_NUMBER_WORDS = re.compile(
+    r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+    r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|"
+    r"million|billion|first|second|third|fourth|fifth|sixth|seventh|eighth|"
+    r"ninth|tenth|half|halves|quarter|quarters|percent|percentage|dozen|"
+    r"fortnight|fortnightly|twice|thrice|once|single|double|triple|biweekly|"
+    r"semimonthly|bimonthly|annual|annually|several|few|many|multiple)\b",
+    flags=re.IGNORECASE,
+)
+
+
+_STRING_CLAIM_NEGATIVE_EFFECT = re.compile(
+    r"n't\b|\b(?:not|no|never|none|nor|neither|cannot|without|unless|except\w*|"
+    r"exclud\w*|disregard\w*|ignor\w*|den(?:y|ies|ied)|ineligible|"
+    r"disqualif\w*|reduc\w*|withh[eo]ld\w*|prohibit\w*|forbid\w*|"
+    r"terminat\w*|los[et]s?|offset\w*|subtract\w*)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _string_claim_has_negative_effect(branch_text: str, condition_text: str) -> bool:
+    """Read a negation or negative effect in the clause outside the condition.
+
+    Under a "change" requirement the String path takes the stated literal as
+    the non-blocking side. A claim such as "is not included if" or "are
+    disregarded if" inverts that, so such a clause (or one whose condition
+    region cannot be located) is refused.
+    """
+
+    clause = _collapse_text(_strip_source_clause_marker(branch_text))
+    condition = _collapse_text(condition_text)
+    index = clause.find(condition) if condition else -1
+    if index < 0:
+        return True
+    claim = clause[:index] + " " + clause[index + len(condition) :]
+    return bool(
+        _STRING_CLAIM_NEGATIVE_EFFECT.search(claim)
+        or tuple(_source_negative_effect_matches(claim))
+    )
+
+
+def _string_literal_words(literal: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", literal.lower())
+
+
+def _string_condition_tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+|[,;.:]", _collapse_text(text).lower())
+
+
+def _string_literal_occurrences(
+    tokens: Sequence[str], literal: str
+) -> list[tuple[int, ...]]:
+    """Return every in-order, close occurrence of the literal's words.
+
+    One occurrence per position of the literal's first word: the later words
+    follow in order within ``len(words) + 5`` tokens (``employment ... away
+    from home`` in ``employment or training away from home``). A literal needs
+    an alphabetic word of four or more letters; otherwise it has none.
+    """
+
+    words = _string_literal_words(literal)
+    if not words or not any(len(word) >= 4 and word.isalpha() for word in words):
+        return []
+    limit = len(words) + 5
+    occurrences: list[tuple[int, ...]] = []
+    for start, token in enumerate(tokens):
+        if token != words[0]:
+            continue
+        matched = [start]
+        for word in words[1:]:
+            window = tokens[matched[-1] + 1 : start + limit]
+            if word not in window:
+                break
+            matched.append(matched[-1] + 1 + window.index(word))
+        if len(matched) == len(words):
+            occurrences.append(tuple(matched))
+    return occurrences
+
+
+def _string_literal_source_span(text: str, literal: str) -> tuple[int, int] | None:
+    """Return the token span of the literal's first occurrence in ``text``."""
+
+    occurrences = _string_literal_occurrences(_string_condition_tokens(text), literal)
+    return (occurrences[0][0], occurrences[0][-1]) if occurrences else None
+
+
+def _string_literal_occurrence_is_one_item(
+    tokens: Sequence[str],
+    occurrence: tuple[int, ...],
+    other_literal_words: Sequence[list[str]],
+) -> bool:
+    """One literal occurrence names one list item, with a shared head or tail.
+
+    A contiguous occurrence is one item. An occurrence with a gap is allowed
+    only as a distributed modifier: the gap is one block with exactly one
+    ``or`` and no other separator, and another compared literal is the
+    occurrence's head plus the gap before ``or`` (``abandonment caused by`` +
+    ``a natural disaster``) or the gap after ``or`` plus the occurrence's tail
+    (``training`` + ``away from home``).
+    """
+
+    span = range(occurrence[0], occurrence[-1] + 1)
+    gap = [index for index in span if index not in occurrence]
+    if not gap:
+        return True
+    if gap != list(range(gap[0], gap[-1] + 1)):
+        return False
+    gap_tokens = [tokens[index] for index in gap]
+    if gap_tokens.count("or") != 1 or any(
+        token in _STRING_LIST_SEPARATORS or token in _STRING_CLAUSE_END_TOKENS
+        for token in gap_tokens
+        if token != "or"
+    ):
+        return False
+    split = gap_tokens.index("or")
+    head = list(tokens[occurrence[0] : gap[0]])
+    tail = list(tokens[gap[-1] + 1 : occurrence[-1] + 1])
+    before, after = gap_tokens[:split], gap_tokens[split + 1 :]
+    # Shared head: the gap is "<other item end> or" (nothing after ``or``).
+    # Shared tail: the gap is "or <other item start>" (nothing before it).
+    if before and not after:
+        partner = head + before
+    elif after and not before:
+        partner = after + tail
+    else:
+        return False
+    return partner in other_literal_words
+
+
+def _string_literal_list_region(
+    condition_text: str, literals: set[str]
+) -> tuple[int, int] | None:
+    """Return the coordinated list that the compared literals tile exactly.
+
+    Every compared literal (two or more) is stated, and the tokens from the
+    first to the last word of all their occurrences are literal words, commas
+    and ``or`` only. The list starts right after a causal lead ("because
+    of", "due to", "by reason of", "on account of"). Each literal names one
+    list item (its words hold no
+    ``or`` / ``and`` and an occurrence crosses no separator except a
+    distributed ``or``, see ``_string_literal_occurrence_is_one_item``). The
+    list is the end of its clause (only ``.``, ``;`` or
+    ``:`` follow), no negation word is among the three words
+    before it, and it is not an example list. A condition with a quotation
+    mark is refused.
+    """
+
+    if (
+        len(literals) < 2
+        or re.search(r"[\"\u201c\u201d\u00ab\u00bb]", condition_text)
+        or _STRING_OPENING_SINGLE_QUOTE.search(condition_text)
+    ):
+        return None
+    tokens = _string_condition_tokens(condition_text)
+    covered: set[int] = set()
+    word_lists = {literal: _string_literal_words(literal) for literal in literals}
+    edges: list[tuple[int, int]] = []
+    distributed = False
+    for literal in literals:
+        words = set(word_lists[literal])
+        occurrences = _string_literal_occurrences(tokens, literal)
+        if (
+            not occurrences
+            or words & _STRING_LITERAL_NEGATION_WORDS
+            or words & {"or", "and"}
+        ):
+            return None
+        others = [word_lists[other] for other in literals if other != literal]
+        for occurrence in occurrences:
+            if not _string_literal_occurrence_is_one_item(tokens, occurrence, others):
+                return None
+            distributed = distributed or (
+                occurrence[-1] - occurrence[0] + 1 != len(occurrence)
+            )
+            edges.append((occurrence[0], occurrence[-1]))
+            covered.update(occurrence)
+    first, last = min(covered), max(covered)
+    if any(
+        index not in covered and tokens[index] not in _STRING_LIST_INTERIOR_SEPARATORS
+        for index in range(first, last + 1)
+    ):
+        return None
+    # Each occurrence is a whole item: it starts at the list start or right
+    # after a comma or ``or``, and ends at the list end or right before one.
+    if any(
+        (start != first and tokens[start - 1] not in _STRING_LIST_INTERIOR_SEPARATORS)
+        or (end != last and tokens[end + 1] not in _STRING_LIST_INTERIOR_SEPARATORS)
+        for start, end in edges
+    ):
+        return None
+    # A distributed ``or`` is read only in a two-item list (no comma) or in a
+    # list whose final coordinator is ", or"; "A, B or C D" is refused.
+    region_tokens = tokens[first : last + 1]
+    if (
+        distributed
+        and "," in region_tokens
+        and not any(
+            region_tokens[index : index + 2] == [",", "or"]
+            for index in range(len(region_tokens))
+        )
+    ):
+        return None
+    if any(token not in _STRING_CLAUSE_END_TOKENS for token in tokens[last + 1 :]):
+        return None
+    # The list starts right after a closed causal lead, so the first item
+    # cannot drop a head word ("self-employment" as "employment").
+    if not any(
+        first >= len(lead) and list(tokens[first - len(lead) : first]) == lead
+        for lead in _STRING_LIST_CAUSAL_LEADS
+    ):
+        return None
+    # Only the three words before the list: a negation farther back in the
+    # condition is not seen here (a known limit; the name link below must
+    # still come from the list's own conjunct).
+    if set(tokens[max(0, first - 3) : first]) & _STRING_LITERAL_NEGATION_WORDS:
+        return None
+    lead = tokens[max(0, first - 4) : first]
+    # An example list ("such as", "including", "for example", "e.g.") does
+    # not enumerate the values.
+    if set(lead) & _STRING_LIST_EXAMPLE_LEADS or any(
+        lead[index : index + 3] == ["e", ".", "g"] for index in range(len(lead))
+    ):
+        return None
+    return first, last
+
+
+def _string_selector_name_is_relevant(
+    condition_text: str,
+    selector_name: str,
+    *,
+    region: tuple[int, int],
+    literal_words: set[str],
+) -> bool:
+    """Link the input name to the condition through a word outside its list.
+
+    At least one distinctive name token, other than a generic value carrier
+    such as ``reason`` or ``type`` and other than a literal word, must match a
+    condition word of the list's own conjunct, before the list.
+    """
+
+    tokens = _string_condition_tokens(condition_text)
+    # The list's own conjunct: back from the list to the nearest ``and``,
+    # ``;`` or ``,``. A word of another conjunct cannot link the name.
+    start = region[0]
+    while start > 0 and tokens[start - 1] not in {"and", ";", ","}:
+        start -= 1
+    remaining = " ".join(
+        token for token in tokens[start : region[0]] if token not in literal_words
+    )
+    selector_tokens = _source_selector_distinctive_tokens(
+        _normalized_selector_name(selector_name)
+    )
+    for token in selector_tokens:
+        if token in _STRING_SELECTOR_VALUE_CARRIER_TOKENS or token in literal_words:
+            continue
+        adverbs = {f"{token}ly"}
+        if token.endswith("y"):
+            adverbs.add(f"{token[:-1]}ily")
+        if _source_selector_token_matches(
+            remaining, token, selector_tokens=selector_tokens
+        ) or any(re.search(rf"\b{adverb}\b", remaining) for adverb in adverbs):
+            return True
+    return False
+
+
+def _string_selector_witness_matches_source(
+    condition_text: str,
+    witness: _ExceptionWitness,
+    *,
+    rule: Mapping[str, Any],
+    corpus_citation_path: str,
+    extract_numeric_occurrences: NumericOccurrenceExtractor | None = None,
+) -> bool:
+    """Bind a String toggle only to a condition whose stated list it encodes.
+
+    The witness rule's own formula proof quotes the whole condition. The
+    condition states no number. The literals the formula compares the input
+    to tile one coordinated list that ends the condition clause, and every
+    occurrence of their words lies in it (``_string_literal_list_region``).
+    The exception value is one of them, the ordinary value is not stated in
+    the condition, and the input name is linked to the condition by a word
+    outside that list.
+    """
+
+    if len(witness.string_transition) != 2:
+        return False
+    condition = _collapse_text(condition_text).lower()
+    if not condition or _SOURCE_NUMBER_WORDS.search(condition):
+        return False
+    if extract_numeric_occurrences is not None and tuple(
+        extract_numeric_occurrences(condition_text)
+    ):
+        return False
+    if not any(
+        citation_path == corpus_citation_path
+        and condition in _collapse_text(excerpt).lower()
+        for citation_path, excerpt in _rule_formula_source_excerpts(dict(rule))
+    ):
+        return False
+    ordinary_value, exception_value = witness.string_transition
+    literals = _rule_string_selector_choice(rule, witness.selector_name)
+    if (
+        literals is None
+        or exception_value not in literals
+        or ordinary_value in literals
+    ):
+        return False
+    region = _string_literal_list_region(condition_text, set(literals))
+    if region is None or _string_literal_occurrences(
+        _string_condition_tokens(condition_text), ordinary_value
+    ):
+        return False
+    literal_words = {
+        word for literal in literals for word in _string_literal_words(literal)
+    }
+    return _string_selector_name_is_relevant(
+        condition_text,
+        witness.selector_name,
+        region=region,
+        literal_words=literal_words,
+    )
 
 
 def _boolean_selector_pair_witnesses(
