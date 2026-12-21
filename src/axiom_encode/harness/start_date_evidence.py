@@ -517,28 +517,6 @@ class StartDateEvidence:
             dates.add(self.evidence_floor)
         return frozenset(item for item in dates if item is not None)
 
-    @property
-    def preferred_start(self) -> date:
-        """The start to prefer when nothing prints a date.
-
-        A date the corpus metadata states (:attr:`preferred_metadata_start`)
-        comes before the floor: it dates the text, the floor only rounds the
-        snapshot. Without one, the evidence floor, or the ``expression_date``
-        when that is later. Without a snapshot, or when the unit's recorded
-        heading bars the floor, the ``expression_date``; without it, the
-        scaffold.
-        """
-
-        stated = self.preferred_metadata_start
-        if stated is not None:
-            return stated
-        floor = self.evidence_floor
-        if floor is None or self.floor_barred_by_heading:
-            return self.expression_date or SCAFFOLD_START
-        if self.expression_date is not None and self.expression_date > floor:
-            return self.expression_date
-        return floor
-
 
 def evidence_floor(source_as_of: date) -> date:
     """First day of the first full calendar month on or after ``source_as_of``.

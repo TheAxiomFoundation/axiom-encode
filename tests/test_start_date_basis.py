@@ -373,13 +373,14 @@ def test_metadata_start_dates_reads_only_stated_fields():
     assert metadata_start_dates(None) == MetadataStartDates()
 
 
-def test_preferred_start_takes_the_stated_metadata_date_over_the_floor():
-    assert evidence().preferred_start == FLOOR
+def test_the_preferred_metadata_start_is_a_stated_date_never_the_floor():
+    # The prompt names the floor itself, and only when nothing bars it.
+    assert evidence().preferred_metadata_start is None
     ssa = evidence(
         expression_date=date(2024, 12, 16),
         stated_metadata=metadata_start_dates({"effective_date_printed": "2024-12-16"}),
     )
-    assert ssa.preferred_start == date(2024, 12, 16)
+    assert ssa.preferred_metadata_start == date(2024, 12, 16)
     two = evidence(
         stated_metadata=metadata_start_dates(
             {"effective_date": "2020-07-04", "manual_revision_date": "2026-07-01"}
@@ -388,7 +389,7 @@ def test_preferred_start_takes_the_stated_metadata_date_over_the_floor():
     # An effective date comes before a revision or current-through date.
     assert two.preferred_metadata_start == date(2020, 7, 4)
     # An expression date apart from the snapshot (AR, MD, OR, VT pages).
-    assert evidence(expression_date=date(2023, 7, 1)).preferred_start == date(
+    assert evidence(expression_date=date(2023, 7, 1)).preferred_metadata_start == date(
         2023, 7, 1
     )
 
