@@ -3,9 +3,10 @@
 A table block whose witnessed heading prints a date ("Effective: October 1,
 2024") dates its own text. The calendar evidence floor only rounds the
 corpus snapshot date, so for such a unit it is no support: a start that is
-the floor is refused. A heading that looks dated but does not parse (a split
-year, "October 1, 20 20") bars the floor too. Every heading here is
-synthetic; none is corpus text.
+the floor is refused. A heading that dates the text but does not parse (a
+split year, "October 1, 20 20") bars the floor too; an outline, section or
+memo number, a year without a temporal label and a month without a year do
+not. Every heading here is synthetic or a stored heading shape.
 """
 
 from __future__ import annotations
@@ -93,6 +94,40 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Revised Oct-25", True),
         # After a label, a month and two digits read as a month and a year.
         ("Effective Jun-30", True),
+        # Two dates joined by a dash or a slash.
+        ("Income Standards 10/1/2025-9/30/2026", True),
+        ("Standards 10/01/2025\u201309/30/2026", True),
+        ("Effective 10/1/24-9/30/25", True),
+        ("Standards 10/2025-9/2026", True),
+        ("Rates 10.1.2024-9.30.2025", True),
+        ("Standards 2025-10-01/2026-09-30", True),
+        # A run right after an abbreviation period.
+        ("Rev.10-24", True),
+        ("Rev.10/2024", True),
+        ("Eff.10/01/2025", True),
+        # A month name, a dash or slash and a four-digit year.
+        ("Revised Oct-2024", True),
+        ("Jan-2025 Standards", True),
+        ("Rates Oct/2024", True),
+        ("October-2024 Rates", True),
+        # Every dash is a dash; every single quote is an apostrophe.
+        ("Rates 10\u201301\u20132025", True),
+        ("Rates 2024\u201310\u201301", True),
+        ("Effective 10\u201101\u20112025", True),
+        ("Standards Oct \u201825", True),
+        ("FY\u201825", True),
+        ("October 1, \u201924", True),
+        ("Effective October of 2024", True),
+        ("Fiscal Year 25 Standards", True),
+        ("Fiscal Years 2024 and 2025", True),
+        # A section run after a label stays a section number.
+        ("Revised 1900-3-3 Verification", False),
+        ("Exceptions From 1900-3-3", False),
+        ("Changes Since 2000-3-2-4", False),
+        ("Revised 1900/3/3", False),
+        ("Revised 2024-1", False),
+        ("Sections 4.10 Through 4.15", False),
+        ("Exceptions From 4.12", False),
         # A month or a day without a year does not date the text.
         ("October Rates", False),
         ("Rates for Oct.", False),

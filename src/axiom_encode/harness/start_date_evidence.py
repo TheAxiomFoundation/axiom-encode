@@ -15,8 +15,9 @@ starts on or after ``source_as_of``. It is a proposed calendar convention, not
 a claimed legal commencement date: the calculation only rounds a date. It
 establishes no legal commencement, first corpus custody or text continuity,
 and the other supported dates can lie before it. A unit whose recorded
-publisher heading prints a date, or looks dated but does not parse, dates its
-own text: for it the floor is no support (:func:`heading_looks_dated`).
+publisher heading prints a month with a year, a full numeric date, or a year
+after a temporal label dates its own text: for it the floor is no support
+(:func:`heading_looks_dated`).
 
 The check is the narrow form of that rule, to keep false refusals low. It
 looks only at a unit that is all of: a corpus ``manual`` document, date-silent
@@ -479,92 +480,164 @@ def heading_effective_date(heading: str | None) -> date | None:
 
 
 # What makes a heading dated (:func:`heading_looks_dated`). A positive
-# structure, never a list of exceptions:
+# structure, never a list of exceptions. The heading is read as words and
+# whole number runs (digits joined by "/", "-" or "."; every dash is a "-").
+# It is dated when it prints:
 #   (a) a month with a year: a month name with a four-digit or split year
-#       ("October 1, 2024", "December 1988", "October 1, 20 20") or with an
-#       apostrophe year ("Oct '25"), or a number run of exactly a month and a
-#       year: a four-digit year after a slash or dash ("10/2024", "10-2025"),
-#       or after a slash a two-digit year that cannot be a day ("12/96");
-#   (b) a full numeric date, read as one whole number run with a month and a
-#       day in range: with slashes ("4/1/80", "10/01/2025"), with dashes or
-#       periods and a four-digit year ("10-01-2025", "10.1.2024"), or year
-#       first with a two-digit month and day ("2024/10/01", "2024-10-01");
+#       ("October 1, 2024", "December 1988", "Oct-2024", "October 1, 20 20")
+#       or an apostrophe year ("Oct '25"); or a run of exactly a month and a
+#       year, the year four digits after "/" or "-" ("10/2024", "10-2025"),
+#       or after "/" two digits that cannot be a day ("12/96");
+#   (b) a full numeric date as one run, its month and day in range: with
+#       slashes ("4/1/80", "10/01/2025"), with dashes or periods and a
+#       four-digit year ("10-01-2025", "10.1.2024"), year first with a
+#       two-digit month and day ("2024-10-01"), or two such dates joined by
+#       "-" or "/" ("10/1/2025-9/30/2026");
 #   (c) right after a temporal label ("Effective", "Prior to", "Revised",
-#       "Fiscal Year"): a year ("Effective 2024"), a month and two digits,
-#       read as a month and a year ("Revised 10-24", "Rev. Oct-25"), or a
-#       month, day and two-digit year ("Effective 10-01-24"); a fiscal-year
-#       token with its year ("FFY25", "FY 2025").
-# A number run of any other shape is an outline, section or memo marker, not
-# a date ("1900.3.3", "2000.3.2.4", "06-38-04", "17-01-02", "7.2010"); a
-# year without a temporal label names something else ("Act of 1990"); a
-# month or a day without a year ("October Rates", "9/11") dates nothing. A
-# split year ("20 20") counts wherever a four-digit year counts.
-_HEADING_YEAR = r"(?:19|20)\s?\d{2}(?!\d)"
+#       "Fiscal Year", "FFY"): a year or a year range ("Effective 2024",
+#       "FFY 2024-25"); a month and two digits, read as a month and a year
+#       ("Revised 10-24", "Rev. Oct-25"); a month, day and two-digit year
+#       ("Effective 10-01-24"). A fiscal-year label also takes a two-digit
+#       year ("FFY25").
+# Any other run is an outline, section or memo number, not a date ("1900.3.3",
+# "1900-3-3", "06-38-04", "17-01-02", "7.2010"); a year without a temporal
+# label names something else ("Act of 1990", "Income Limits 2025"); a month or
+# a day without a year ("October Rates", "9/11") dates nothing.
 _HEADING_MONTH = (
     r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
     r"\b\.?"
 )
-# A number run starts and ends at the run's own edge: no digit, slash, dash
-# or period joins it to more numbers.
-_RUN_START = r"(?<![\d/.\-\u2013])"
-_RUN_END = r"(?![\d/\-\u2013]|\.\d)"
-_DASH = r"[\-\u2013]"
-_MONTH_NUMBER = r"(?:0?[1-9]|1[0-2])"
-_DAY_NUMBER = r"(?:0?[1-9]|[12]\d|3[01])"
-_TWO_DIGIT_NON_DAY = r"(?:3[2-9]|[4-9]\d)"
 _TEMPORAL_LABEL = (
     r"(?:\b(?:effective(?:\s+date)?|eff\b\.?|prior\s+to|before|after|through|"
     r"thru|until|till|as\s+of|since|from|beginning|starting|ending|ended|"
-    r"expires?|revised|rev\b\.?|updated|amended|issued|dated|"
-    r"(?:(?:federal|state)\s+)?fiscal\s+year|calendar\s+year|program\s+year))"
-    r"\s*:?\s*(?:on\s+|in\s+)?"
+    r"expires?|revised|rev\b\.?|updated|amended|issued|dated)"
+    r"|(?P<fiscal>\b(?:(?:federal|state)\s+)?fiscal\s+years?|\bcalendar\s+years?"
+    r"|\bprogram\s+years?|(?<![A-Za-z])[FSC]?FY))"
+    r"\s*[:'\-]?\s*(?:(?:on|in)\s+)?"
 )
-_HEADING_DATED = re.compile(
+_LABEL_BEFORE = re.compile(rf"{_TEMPORAL_LABEL}$", re.IGNORECASE | re.ASCII)
+_SPLIT_YEAR = r"(?:19|20)\s?\d{2}(?!\d)"
+_HEADING_DATED_WORDS = re.compile(
     "|".join(
         (
-            # (a) a month name with a year
-            rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+{_HEADING_YEAR}",
-            rf"{_HEADING_MONTH}\s?['\u2019]\d{{2}}(?!\d)",
-            # (a) a month number with a year
-            rf"{_RUN_START}{_MONTH_NUMBER}(?:/|{_DASH})(?:19|20)\d{{2}}{_RUN_END}",
-            rf"{_RUN_START}{_MONTH_NUMBER}/{_TWO_DIGIT_NON_DAY}{_RUN_END}",
-            # (b) a full numeric date
-            rf"{_RUN_START}{_DAY_NUMBER}/{_DAY_NUMBER}/(?:\d{{4}}|\d{{2}}){_RUN_END}",
-            rf"{_RUN_START}{_DAY_NUMBER}(?P<sep>[.\-]){_DAY_NUMBER}(?P=sep)"
-            rf"(?:19|20)\d{{2}}{_RUN_END}",
-            rf"{_RUN_START}(?:19|20)\d{{2}}(?P<iso>[/\-])(?:0[1-9]|1[0-2])(?P=iso)"
-            rf"(?:0[1-9]|[12]\d|3[01]){_RUN_END}",
-            # (c) a year, a month-year or a full short date after a temporal
-            # label
-            rf"{_TEMPORAL_LABEL}(?:"
-            rf"(?<!\d){_HEADING_YEAR}(?!\.\d)"
-            rf"|{_RUN_START}{_MONTH_NUMBER}(?:/|{_DASH}|\.)\d{{2}}{_RUN_END}"
-            rf"|{_HEADING_MONTH}\s?(?:/|{_DASH})\s?\d{{2}}(?!\d)"
-            rf"|{_RUN_START}{_MONTH_NUMBER}(?P<short>[/.\-]){_DAY_NUMBER}(?P=short)"
-            rf"\d{{2}}{_RUN_END})",
-            # (c) a fiscal-year token is a label with its year ("FFY25")
-            r"(?<![A-Za-z])[FSC]?FY\s?['\u2019\-]?(?:(?:19|20)\d{2}|\d{2})(?!\d)",
+            # (a) a month name with a four-digit, split or apostrophe year
+            rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+(?:of\s+)?"
+            rf"{_SPLIT_YEAR}",
+            rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s*'\d{{2}}(?!\d)",
+            rf"{_HEADING_MONTH}\s?[/\-]\s?(?:19|20)\d{{2}}(?!\d)",
+            # (c) after a label: a month name and two digits, a split year
+            rf"{_TEMPORAL_LABEL}(?:{_HEADING_MONTH}\s?[/\-]\s?\d{{2}}(?!\d)"
+            r"|(?:19|20)\s\d{2}(?!\d))",
         )
     ),
     re.IGNORECASE | re.ASCII,
 )
+_NUMBER_RUN = re.compile(r"\d+(?:[./\-]\d+)*")
+_HEADING_DASHES = str.maketrans(
+    {
+        **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
+        **dict.fromkeys("\u2018\u2019\u02bc", "'"),
+    }
+)
+
+
+def _is_year(part: str) -> bool:
+    return len(part) == 4 and part[:2] in ("19", "20")
+
+
+def _is_month(part: str) -> bool:
+    return len(part) <= 2 and 1 <= int(part) <= 12
+
+
+def _is_day(part: str) -> bool:
+    return len(part) <= 2 and 1 <= int(part) <= 31
+
+
+def _run_is_date(parts: list[str], seps: list[str], label: str | None) -> bool:
+    """Whether one whole number run is a date; ``label`` is "fiscal", "time" or None."""
+
+    if len(parts) == 1:
+        (only,) = parts
+        return (label is not None and _is_year(only)) or (
+            label == "fiscal" and len(only) == 2
+        )
+    if len(parts) == 2:
+        first, second = parts
+        if seps[0] == ".":
+            return False
+        if _is_month(first) and _is_year(second):
+            return True
+        if seps[0] == "/" and _is_month(first) and len(second) == 2:
+            return label is not None or int(second) >= 32
+        if label is not None and _is_month(first) and len(second) == 2:
+            return True
+        return (
+            label is not None
+            and _is_year(first)
+            and (len(second) == 2 or _is_year(second))
+        )
+    if len(parts) != 3 or seps[0] != seps[1]:
+        return False
+    first, second, third = parts
+    if _is_year(first):
+        return (
+            seps[0] != "."
+            and len(second) == 2
+            and len(third) == 2
+            and _is_month(second)
+            and _is_day(third)
+        )
+    if not (_is_day(first) and _is_day(second)):
+        return False
+    if not (_is_month(first) or _is_month(second)):
+        return False
+    if seps[0] == "/":
+        return len(third) in (2, 4)
+    return _is_year(third) or (label is not None and len(third) == 2)
+
+
+def _run_dated(run: str, label: str | None) -> bool:
+    parts = re.split(r"[./\-]", run)
+    seps = re.findall(r"[./\-]", run)
+    if _run_is_date(parts, seps, label):
+        return True
+    # Two dates joined by "-" or "/" ("10/1/2025-9/30/2026") date the text.
+    return any(
+        sep != "."
+        and len(parts[: index + 1]) > 1
+        and len(parts[index + 1 :]) > 1
+        and _run_is_date(parts[: index + 1], seps[:index], label)
+        and _run_is_date(parts[index + 1 :], seps[index + 1 :], label)
+        for index, sep in enumerate(seps)
+    )
 
 
 def heading_looks_dated(heading: str | None) -> bool:
     """Whether a heading dates the unit's text, readable as one start or not.
 
     True when the heading prints a month with a year, a full numeric date,
-    or a year or month-year stamp right after a temporal label (see
-    ``_HEADING_DATED``), also when it does not parse as one date (a split
-    year such as ``October 1, 20 20``, a limit such as ``prior to April 3,
-    1982``). Outline and section markers (``1900.3.3``, ``06-38-04``), a year
-    in a name (``Act of 1990``), and a month or day without a year are not.
+    or a year or short date right after a temporal label (see the rule
+    above), also when it does not parse as one date (a split year such as
+    ``October 1, 20 20``, a limit such as ``prior to April 3, 1982``). An
+    outline, section or memo number (``1900.3.3``, ``06-38-04``), a year
+    without a temporal label (``Act of 1990``), and a month or day without a
+    year are not.
     """
 
     if not isinstance(heading, str):
         return False
-    return bool(_HEADING_DATED.search(" ".join(heading.split())))
+    text = " ".join(heading.translate(_HEADING_DASHES).split())
+    if _HEADING_DATED_WORDS.search(text):
+        return True
+    for match in _NUMBER_RUN.finditer(text):
+        before = _LABEL_BEFORE.search(text[: match.start()])
+        label = None
+        if before is not None:
+            label = "fiscal" if before.group("fiscal") else "time"
+        if _run_dated(match.group(), label):
+            return True
+    return False
 
 
 # --------------------------------------------------------------------------

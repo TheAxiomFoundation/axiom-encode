@@ -346,9 +346,11 @@ dates:
   the text (`heading_looks_dated`: a month with a year, a full numeric date,
   a year or short date right after a temporal label such as `Effective`,
   `Prior to`, `Revised` or `Fiscal Year`, or a fiscal-year token such as
-  `FFY25`, also a split year such as `20 20`;
-  not an outline, section or memo number such as `1900.3.3` or `06-38-04`, a
-  year in a name such as `Act of 1990`, or a month without a year) and does not
+  `FFY25`, also a split year such as `20 20`; after a label a month and two
+  digits read as a month and a year; not an outline, section or memo number
+  such as `1900.3.3` or `06-38-04`, a bare year or year range without a
+  temporal label such as `Act of 1990` or `Income Limits 2025`, or a month or
+  day without a year) and does not
   state the floor itself: such a heading dates the unit's own text, and the
   prompt then does not offer the floor (a `source_as_of` or `expression_date`
   on the first of a month still supports that date as itself);
