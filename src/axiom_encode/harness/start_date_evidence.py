@@ -341,16 +341,41 @@ class StartDateEvidence:
     unit_citation_paths: tuple[str, ...] = ()
 
     @property
+    def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
+        """The stated metadata dates that are a ``metadata`` basis.
+
+        Every readable stated field, except that a revision or
+        current-through date (:data:`CURRENCY_DATE_FIELDS`) is no basis while
+        an effective-date field (:data:`EFFECTIVE_DATE_FIELDS`) states a date:
+        the effective date then dates the text.
+        """
+
+        stated = (self.stated_metadata or MetadataStartDates()).dates
+        effective = any(name in EFFECTIVE_DATE_FIELDS for name, _value in stated)
+        return tuple(
+            (name, value)
+            for name, value in stated
+            if not (effective and name in CURRENCY_DATE_FIELDS)
+        )
+
+    @property
+    def overridden_currency_dates(self) -> frozenset[date]:
+        """Revision or current-through dates that an effective date overrides."""
+
+        stated = (self.stated_metadata or MetadataStartDates()).dates
+        kept = set(self.metadata_basis_fields)
+        return frozenset(value for name, value in stated if (name, value) not in kept)
+
+    @property
     def metadata_dates(self) -> frozenset[date]:
         """The dates the corpus metadata states for this unit's text.
 
-        The readable stated fields, and the ``expression_date`` when it
-        differs from ``source_as_of``: the corpus then dates the text apart
-        from the snapshot.
+        The stated fields that are a basis (:attr:`metadata_basis_fields`),
+        and the ``expression_date`` when it differs from ``source_as_of``:
+        the corpus then dates the text apart from the snapshot.
         """
 
-        stated = self.stated_metadata or MetadataStartDates()
-        dates = {value for _name, value in stated.dates}
+        dates = {value for _name, value in self.metadata_basis_fields}
         if (
             self.expression_date is not None
             and self.source_as_of is not None
@@ -2165,7 +2190,7 @@ def module_start_bases(
 
 def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     fields: dict[date, list[str]] = {}
-    for name, value in (evidence.stated_metadata or MetadataStartDates()).dates:
+    for name, value in evidence.metadata_basis_fields:
         fields.setdefault(value, []).append(name)
     if (
         evidence.expression_date is not None
@@ -2273,8 +2298,15 @@ def start_basis_issues(
                 if start == SCAFFOLD_START.isoformat()
                 else "a start"
             )
+            overridden = start in {
+                value.isoformat() for value in evidence.overridden_currency_dates
+            }
             reason = (
-                f"{where}: {what} with no basis in this unit's evidence. It "
+                f"{where}: a revision or current-through date of the corpus "
+                "metadata, which is no basis while the metadata also states an "
+                "effective date: the effective date dates the text"
+                if overridden
+                else f"{where}: {what} with no basis in this unit's evidence. It "
                 "is not printed in the unit text or in an "
                 f"`{START_DATE_PROOF_KIND}` proof atom of the same rule that "
                 "cites this unit, it "

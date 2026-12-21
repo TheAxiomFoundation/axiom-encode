@@ -982,9 +982,36 @@ def test_a_parent_atom_counts_for_a_text_inside_the_slice():
 def test_preferred_metadata_start_order(metadata, preferred):
     ev = evidence(stated_metadata=metadata_start_dates(metadata))
     assert ev.preferred_metadata_start == preferred
-    # Every stated date is still a metadata basis.
-    for value in {value for _name, value in ev.stated_metadata.dates}:
-        assert _basis(value, ev) == "metadata"
+    # Every stated date is a metadata basis, except a revision or
+    # current-through date while an effective date is stated.
+    effective = any(name in sde.EFFECTIVE_DATE_FIELDS for name in metadata)
+    for name, value in ev.stated_metadata.dates:
+        overridden = effective and name in sde.CURRENCY_DATE_FIELDS
+        assert (_basis(value, ev) == "metadata") is not overridden
+
+
+def test_a_current_through_date_is_no_basis_beside_an_effective_date():
+    metadata = {"effective_date": "2020-07-04", "compiled_through_date": "2026-06-30"}
+    ev = evidence(stated_metadata=metadata_start_dates(metadata))
+    assert _basis(date(2020, 7, 4), ev) == "metadata"
+    assert _basis(date(2026, 6, 30), ev) is None
+    assert ev.overridden_currency_dates == frozenset({date(2026, 6, 30)})
+    issues = date_silent_start_issues(
+        module("2026-06-30"),
+        SILENT,
+        corpus_citation_path=MANUAL,
+        evidence=ev,
+        raw_content=yaml.safe_dump(module("2026-06-30"), sort_keys=False),
+    )
+    assert [(i.check, i.found) for i in issues] == [(WITHOUT, "2026-06-30")]
+    assert "no basis while the metadata also states an effective date" in str(issues[0])
+    # The bases the unit offers name only the effective date.
+    assert "2026-06-30" not in issues[0].expected
+    # Without an effective date, the current-through date is a basis.
+    alone = evidence(
+        stated_metadata=metadata_start_dates({"compiled_through_date": "2026-06-30"})
+    )
+    assert _basis(date(2026, 6, 30), alone) == "metadata"
 
 
 @pytest.mark.parametrize(

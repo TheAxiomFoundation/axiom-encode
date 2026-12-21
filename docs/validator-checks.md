@@ -336,7 +336,9 @@ versions), in this order (`start_basis`):
   `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
   strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
-  differs from `source_as_of`.
+  differs from `source_as_of`. A `CURRENCY_DATE_FIELDS` date is no basis
+  while an `EFFECTIVE_DATE_FIELDS` field states a date: the effective date
+  dates the text (`start-without-basis` names this case).
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`), no heading
   recorded on the unit's row dates the unit's text, witnessed or not (it
