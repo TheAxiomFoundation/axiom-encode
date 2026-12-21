@@ -1824,11 +1824,7 @@ def _attested_unit_record(
     except Exception:  # noqa: BLE001 - an unread row is never a pass
         return None
     record = resolved.selected_record
-    if (
-        record is None
-        or resolved.citation_path != resolved_path
-        or not _is_attested_row(record.row, attestation, resolved_path)
-    ):
+    if record is None or not _is_attested_row(record.row, attestation, resolved_path):
         return None
     return record
 

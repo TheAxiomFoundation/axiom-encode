@@ -920,6 +920,7 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
         },
         {"verified": "2026-07-17", "source_as_of": "2026-07-17"},
         {"capture": [{"fetched_at": "2026-12-03T10:00:00Z"}]},
+        {"retrieved_at": "2026-12-03T10:00:00Z", "fetch_date": "2026-12-04"},
     ],
 )
 def test_capture_dates_and_the_snapshot_date_leave_the_snapshot(metadata):
