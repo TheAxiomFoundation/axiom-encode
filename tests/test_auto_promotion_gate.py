@@ -523,8 +523,8 @@ def test_a_bad_unit_never_raises(opened: None) -> None:
 BAD_STATUSES = [
     # Forged: an account with write access that is not enrolled.
     ({"creator_id": 7}, "no review status by an enrolled publisher"),
-    ({"creator_id": True}, "no review status by an enrolled publisher"),
-    ({"creator_id": str(PUBLISHER_ID)}, "no review status by an enrolled publisher"),
+    ({"creator_id": True}, "not completely read"),
+    ({"creator_id": str(PUBLISHER_ID)}, "not completely read"),
     # A recycled login under another id, and the enrolled id under another login.
     ({"creator_login": "someone-else"}, "no review status by an enrolled publisher"),
     ({"creator_type": "Bot"}, "no review status by an enrolled publisher"),
@@ -532,7 +532,7 @@ BAD_STATUSES = [
     ({"state": "failure"}, "trusted review status is not success"),
     ({"state": "pending"}, "trusted review status is not success"),
     ({"state": "error"}, "trusted review status is not success"),
-    ({"state": Text("failure")}, "trusted review status is not success"),
+    ({"state": Text("failure")}, "not completely read"),
     # Replayed: a passed status for other records.
     (
         {"description": gate.REVIEW_DESCRIPTION_PREFIX + "9" * 64},
@@ -541,6 +541,39 @@ BAD_STATUSES = [
     ({"description": "9" * 64}, "for other review records"),
     ({"description": None}, "for other review records"),
 ]
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        {"context": None},
+        {"state": None},
+        {"description": 7},
+        {"creator_id": str(PUBLISHER_ID)},
+        {"creator_id": True},
+        {"creator_login": None},
+        {"creator_type": None},
+        {"creator_id": None},
+    ],
+)
+def test_a_malformed_earlier_status_beside_a_good_one_refuses(
+    opened: None, malformed: dict
+) -> None:
+    """A trusted failure with one field of another type is not skipped."""
+
+    earlier = status(**({"state": "failure"} | malformed))
+    decision = gate.decide(facts(statuses=(earlier, status())))
+    assert decision.dispatch is False
+    assert decision.reasons == (
+        "the commit statuses of the candidate head were not completely read",
+    )
+
+
+def test_a_status_of_a_deleted_account_is_read_and_has_no_weight(
+    opened: None,
+) -> None:
+    gone = status(creator_id=None, creator_login=None, creator_type=None)
+    assert gate.decide(facts(statuses=(gone, status()))) == gate.Decision(True, ())
 
 
 @pytest.mark.parametrize(("changes", "reason"), BAD_STATUSES)
