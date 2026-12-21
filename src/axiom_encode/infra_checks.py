@@ -262,6 +262,18 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "again from the new main head.",
     ),
     (
+        "Expand source bundle input",
+        "The source bundle input could not be read",
+        "`source_bundle_json` is either a plain input, written byte for byte, "
+        "or one compact object (gzip+base64 of a retired source metadata "
+        "migration plan) whose key set, sha256 of the expanded bytes, single "
+        "gzip member and 8 MiB limit all hold.",
+        _INPUT_WHY,
+        "Build the compact form with `python3 -I "
+        "scripts/expand_source_bundle_input.py compact <plan.json>` and "
+        "dispatch that text unchanged, or send a plain input under 65 KB.",
+    ),
+    (
         "Refuse a reviewed candidate without a source pin",
         "The reviewed candidate has no source pin",
         "For a reviewed-candidate promotion, the candidate primary at the "

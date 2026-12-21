@@ -75,11 +75,56 @@ PUBLIC_ENV_NAMES = (
     "AXIOM_CORPUS_RELEASE_PUBLIC_KEY",
 )
 SIGNATURE_DOMAIN = b"axiom-encode/external-signer-sign/v2\0"
+# Consumer steps get the expanded source bundle input as a file path and sha256.
+SOURCE_BUNDLE_FILE_ENV = {
+    "ATOMIC_SOURCE_JSON_FILE": "${{ steps.source_bundle_input.outputs.path }}",
+    "ATOMIC_SOURCE_JSON_SHA256": "${{ steps.source_bundle_input.outputs.sha256 }}",
+}
+SOURCE_BUNDLE_LOADER = (
+    'test -r "${ATOMIC_SOURCE_JSON_FILE:?}"\n'
+    "IFS= read -r -d '' ATOMIC_SOURCE_JSON < \"$ATOMIC_SOURCE_JSON_FILE\" || true\n"
+)
+
+
+def _reads_source_bundle_file(step: dict) -> bool:
+    """The step gets the verified file, never the raw input variable."""
+    env = step.get("env", {})
+    return (
+        all(env.get(name) == value for name, value in SOURCE_BUNDLE_FILE_ENV.items())
+        and "ATOMIC_SOURCE_JSON" not in env
+        and "SOURCE_BUNDLE_JSON" not in env
+    )
+
+
+@hides_environment
+def _with_source_bundle_file(env, directory: Path) -> Names:
+    """Hand a step the source bundle input the way the workflow does.
+
+    The workflow expands ``source_bundle_json`` once into a file and passes
+    consumer steps only its path and sha256 (``ATOMIC_SOURCE_JSON_FILE`` and
+    ``ATOMIC_SOURCE_JSON_SHA256``). A fixture that sets ``ATOMIC_SOURCE_JSON``
+    and names no file gets that exact text written to a file, and the variable
+    replaced by the file's path and sha256.
+    """
+    if "ATOMIC_SOURCE_JSON" not in env or env.get("ATOMIC_SOURCE_JSON_FILE"):
+        return Names(env)
+    data = env["ATOMIC_SOURCE_JSON"].encode("utf-8")
+    digest = hashlib.sha256(data).hexdigest()
+    path = Path(directory) / f"source-bundle-input-{digest}.json"
+    path.write_bytes(data)
+    environment = {
+        name: value for name, value in env.items() if name != "ATOMIC_SOURCE_JSON"
+    }
+    environment["ATOMIC_SOURCE_JSON_FILE"] = str(path)
+    environment["ATOMIC_SOURCE_JSON_SHA256"] = digest
+    return Names(environment)
 
 
 @hides_environment
 def _run_targeted_inline_package(*args, **kwargs):
     """Give legacy packaging fixtures the workflow event present on a real runner."""
+    # The packaging fragment runs after the step's source bundle loader, which
+    # exports ATOMIC_SOURCE_JSON, so the fixture's variable is passed as it is.
     env = kwargs["env"]
     event_path = Path(kwargs["cwd"]) / "original-inline-workflow-event.json"
     inputs = {
@@ -2574,15 +2619,11 @@ def test_provision_prefetch_is_authenticated_before_release_fetch() -> None:
     assert "validate-export \\" in steps[validate]["run"]
     assert '--provision-run-id "$export_run"' in steps[validate]["run"]
     assert "GH_TOKEN" not in steps[validate].get("env", {})
-    assert steps[validate]["env"]["ATOMIC_SOURCE_JSON"] == (
-        "${{ inputs.source_bundle_json }}"
-    )
+    assert _reads_source_bundle_file(steps[validate])
     assert "materialize \\" in steps[prefetch]["run"]
     assert "env -u GH_TOKEN" in steps[prefetch]["run"]
     assert "GH_TOKEN" not in steps[prefetch].get("env", {})
-    assert steps[prefetch]["env"]["ATOMIC_SOURCE_JSON"] == (
-        "${{ inputs.source_bundle_json }}"
-    )
+    assert _reads_source_bundle_file(steps[prefetch])
     assert "GH_TOKEN" in steps[metadata]["env"]
     assert "GH_TOKEN" in steps[archives]["env"]
     assert steps[prefetch]["env"]["TRUST_CORPUS_RELEASE_ROOT"] == (
@@ -2863,8 +2904,10 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
         step for step in steps if step.get("name") == "Validate atomic source inputs"
     )
     source_bundle_command = source_bundle_step["run"]
-    assert source_bundle_step["env"]["ATOMIC_SOURCE_JSON"] == (
-        "${{ inputs.source_bundle_json }}"
+    assert _reads_source_bundle_file(source_bundle_step)
+    assert SOURCE_BUNDLE_LOADER in source_bundle_command
+    assert source_bundle_command.index(SOURCE_BUNDLE_LOADER) < (
+        source_bundle_command.index("split-atomic-source-input")
     )
     assert source_bundle_step["env"]["EXISTING_SIGNED_IMPORTS_JSON"] == (
         "${{ inputs.existing_signed_imports_json }}"
@@ -2943,7 +2986,7 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
         if step.get("name") == "Fetch pinned signed corpus release object"
     )
     assert release_step["env"] == {
-        "ATOMIC_SOURCE_JSON": "${{ inputs.source_bundle_json }}",
+        **SOURCE_BUNDLE_FILE_ENV,
         "CITATION": "${{ inputs.citation }}",
         "REPLACE_RULESPEC_PATH": "${{ inputs.replace_rulespec_path }}",
         "REPAIR_RUN_ID": "${{ inputs.repair_run_id }}",
@@ -3063,7 +3106,10 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
     assert "merge-base --is-ancestor" in repair_command
     assert '"$repair_encoder_commit" "$GITHUB_SHA"' in repair_command
     assert "legacy replay also requires its exact target path" in repair_command
-    assert 'resolve-atomic-repair-mode "${ATOMIC_SOURCE_JSON:-[]}"' in repair_command
+    assert _reads_source_bundle_file(repair_step)
+    assert repair_command.index(SOURCE_BUNDLE_LOADER) < repair_command.index(
+        'resolve-atomic-repair-mode "${ATOMIC_SOURCE_JSON:-[]}"'
+    )
     assert "repair_tests_only=\"$(jq -r '.tests_only'" in repair_command
     assert 'echo "tests_only=$repair_tests_only" >> "$GITHUB_OUTPUT"' in (
         repair_command
@@ -3392,7 +3438,8 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
         "COMMIT_RETIRED_SOURCE_METADATA_MIGRATION_OUTCOME",
         "PUBLISH_RETIRED_SOURCE_METADATA_PULL_REQUEST_CONCLUSION",
         "PUBLISH_RETIRED_SOURCE_METADATA_PULL_REQUEST_OUTCOME",
-        "ATOMIC_SOURCE_JSON",
+        "ATOMIC_SOURCE_JSON_FILE",
+        "ATOMIC_SOURCE_JSON_SHA256",
         "CITATION",
         "CORPUS_REF",
         "COUNTRY",
@@ -3626,9 +3673,8 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
         if step.get("name") == "Commit reviewed lane changes locally"
     )
     assert commit_step["id"] == "commit_reviewed_lane_changes"
-    assert (
-        commit_step["env"]["ATOMIC_SOURCE_JSON"] == "${{ inputs.source_bundle_json }}"
-    )
+    assert _reads_source_bundle_file(commit_step)
+    assert SOURCE_BUNDLE_LOADER in commit_step["run"]
     assert 'manifest_only_refresh="$(jq -r \\' in commit_step["run"]
     assert '[ "$manifest_only_refresh" = "true" ] || \\' in commit_step["run"]
     assert f"workflow_python=({trusted_python} -I)" in commit_step["run"]
@@ -4024,7 +4070,7 @@ def test_repair_preflight_splits_atomic_source(
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": atomic_source_json,
@@ -4042,7 +4088,8 @@ def test_repair_preflight_splits_atomic_source(
                 "REPLACE_RULESPEC_PATH": "us-ri/statutes/44-30-2.6.yaml",
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -4169,7 +4216,7 @@ def test_signed_head_tests_only_preflight_binds_exact_reviewed_files(
             check=False,
             capture_output=True,
             text=True,
-            env=Names(env),
+            env=_with_source_bundle_file(env, tmp_path),
         )
 
     valid = run_preflight()
@@ -4215,7 +4262,7 @@ def test_repair_preflight_accepts_one_bound_dependent_lane(tmp_path: Path) -> No
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": "[]",
@@ -4234,7 +4281,8 @@ def test_repair_preflight_accepts_one_bound_dependent_lane(tmp_path: Path) -> No
                 "REPLACE_RULESPEC_PATH": "us/guidance/primary/source.yaml",
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -4299,7 +4347,7 @@ def test_repair_preflight_accepts_bound_legacy_transport(tmp_path: Path) -> None
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": atomic_source,
@@ -4317,7 +4365,8 @@ def test_repair_preflight_accepts_bound_legacy_transport(tmp_path: Path) -> None
                 "REPLACE_RULESPEC_PATH": legacy_path,
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
     assert completed.returncode == 0, completed.stderr
@@ -4353,7 +4402,7 @@ def test_repair_preflight_accepts_new_source_target(
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": "[]",
@@ -4373,7 +4422,8 @@ def test_repair_preflight_accepts_new_source_target(
                 if second_without_first
                 else "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -4428,7 +4478,7 @@ def test_repair_preflight_rejects_tests_only_new_source(tmp_path: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": json.dumps(
@@ -4452,7 +4502,8 @@ def test_repair_preflight_rejects_tests_only_new_source(tmp_path: Path) -> None:
                 "REPLACE_RULESPEC_PATH": "",
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -4509,7 +4560,7 @@ def test_fresh_v2_required_test_cases_do_not_require_a_repair_run(
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": required_cases_payload,
@@ -4528,7 +4579,8 @@ def test_fresh_v2_required_test_cases_do_not_require_a_repair_run(
                 ).strip(),
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -4585,7 +4637,7 @@ def test_repair_required_test_cases_do_not_enable_canonical_refresh(
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": required_cases_payload,
@@ -4603,7 +4655,8 @@ def test_repair_required_test_cases_do_not_enable_canonical_refresh(
                 "RULESPEC_CHECKOUT": str(checkout),
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -5662,6 +5715,11 @@ def _run_prepared_signed_reencode(
         environment.pop(name, None)
     assert not any(name in environment for name in PRIVATE_ENV_NAMES)
     runner_temp = Path(environment["RUNNER_TEMP"])
+    # After the "${{" blanking above, so the step's blank file name is replaced.
+    # A fixture that sets no source bundle gets the empty input, as before.
+    if "ATOMIC_SOURCE_JSON_FILE" in initialization["env"]:
+        environment.setdefault("ATOMIC_SOURCE_JSON", "")
+    environment = dict(_with_source_bundle_file(environment, runner_temp))
     shutil.rmtree(runner_temp / "signed-encode", ignore_errors=True)
     output = runner_temp / "prepared-step-output"
     environment["GITHUB_OUTPUT"] = str(output)
@@ -6743,7 +6801,7 @@ def test_targeted_signed_reencode_rejects_nonatomic_source_bundle_replacements_e
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "CITATION": "us-ri/statute/44-30-2.6",
@@ -6758,7 +6816,8 @@ def test_targeted_signed_reencode_rejects_nonatomic_source_bundle_replacements_e
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
                 "ATOMIC_SOURCE_JSON": '["us-ri/statute/44-30-1"]',
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -6801,7 +6860,7 @@ def test_targeted_signed_reencode_rejects_existing_source_add_targets_early(
         check=False,
         capture_output=True,
         text=True,
-        env=Names(
+        env=_with_source_bundle_file(
             {
                 **os.environ,
                 "ATOMIC_SOURCE_JSON": '["us-la/statute/47:295"]',
@@ -6817,7 +6876,8 @@ def test_targeted_signed_reencode_rejects_existing_source_add_targets_early(
                 "RULESPEC_CHECKOUT": str(checkout),
                 "SECOND_DEPENDENT_CITATION": "",
                 "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH": "",
-            }
+            },
+            tmp_path,
         ),
     )
 
@@ -7200,7 +7260,7 @@ def test_targeted_signed_reencode_rejects_invalid_second_dependent_inputs(
         check=False,
         capture_output=True,
         text=True,
-        env=Names(environment),
+        env=_with_source_bundle_file(environment, tmp_path),
     )
 
     assert completed.returncode != 0

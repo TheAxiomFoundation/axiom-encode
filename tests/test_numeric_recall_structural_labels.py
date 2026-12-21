@@ -175,6 +175,7 @@ def test_every_rule_is_registered():
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_SECTION_LABEL,
         labels.RULE_DIGIT_JOINER,
+        labels.RULE_REQUIREMENT_REFERENCE,
     }
 
 
