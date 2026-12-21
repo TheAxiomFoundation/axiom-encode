@@ -957,7 +957,9 @@ class Kit:
                 entry = {k: lease[k] for k in ("citation", "package", "lease_id")}
                 handle.write(json.dumps({"batch": name, **entry}) + "\n")
 
-    def screen(self, leases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def screen(
+        self, leases: list[dict[str, Any]], *, dry_run: bool = False
+    ) -> list[dict[str, Any]]:
         """Before the runner: report units that must not be encoded here.
 
         A unit with an open RuleSpec pull request for its target is a
@@ -1008,7 +1010,7 @@ class Kit:
                 )
             else:
                 keep.append(x)
-        if ops:
+        if ops and not dry_run:
             self.queue.apply(ops)
         return keep
 
@@ -1044,9 +1046,20 @@ class Kit:
             )
         return chosen
 
-    def claim(self, batch: int, packages: list[str]) -> list[dict[str, Any]]:
+    def claim(
+        self, batch: int, packages: list[str], *, dry_run: bool = False
+    ) -> list[dict[str, Any]]:
         from axiom_encode import __version__
 
+        if dry_run:
+            # Read only: the units a claim would give, with no claim commit.
+            return self.queue.preview_claim(
+                **self.owner,
+                encoder_version=__version__,
+                count=self.cfg.batch_size,
+                packages=packages,
+                lease_seconds=self.cfg.lease_seconds,
+            )
         claimed: list[dict[str, Any]] = []
         for index, package in enumerate(packages):
             want = self.cfg.batch_size - len(claimed)
@@ -1101,13 +1114,18 @@ class Kit:
     # -- one batch
     def batch(self, number: int, packages: list[str], dry_run: bool) -> BatchResult:
         name = f"b{number:03d}"
-        leases = self.claim(number, packages)
+        leases = self.claim(number, packages, dry_run=dry_run)
         if not leases:
             return BatchResult(name, [], [], [], Counter(), [], False, None)
-        self.journal(name, leases)
+        if not dry_run:
+            self.journal(name, leases)
         try:
-            leases = self.screen(leases)
+            leases = self.screen(leases, dry_run=dry_run)
         except KitError as error:
+            if dry_run:
+                return BatchResult(
+                    name, leases, [], [], Counter(), [str(error)], True, None
+                )
             self.queue.apply(
                 [
                     {
@@ -1123,6 +1141,18 @@ class Kit:
                 name, leases, [], [], Counter(), [str(error)], True, None
             )
         if not leases:
+            if dry_run:
+                # A preview has no claim to move past the screened units.
+                return BatchResult(
+                    name,
+                    [],
+                    [],
+                    [],
+                    Counter(),
+                    ["every previewed unit was screened out"],
+                    True,
+                    None,
+                )
             return self.batch(number, packages, dry_run)
         root = self.run_root / name
         root.parent.mkdir(parents=True, exist_ok=True)
@@ -1189,7 +1219,11 @@ class Kit:
                         False,
                         None,
                     )
-        self.out(f"kit: {name}: {len(leases)} units claimed; runner starts")
+        self.out(
+            f"kit: {name}: {len(leases)} units "
+            + ("previewed (dry run: nothing claimed)" if dry_run else "claimed")
+            + "; runner starts"
+        )
         try:
             code: int | None = self.runner(call, on_wait, self.cfg.heartbeat_seconds)
         except KeyboardInterrupt:
@@ -1215,6 +1249,9 @@ class Kit:
                     started=lease["citation"] in started,
                 )
             )
+            if dry_run:
+                outcomes["previewed"] += 1
+                continue  # nothing was claimed, so nothing is reported
             if lease["citation"] in lost:
                 outcomes["lease_lost"] += 1
                 continue  # "Stop this unit": the result is not reported

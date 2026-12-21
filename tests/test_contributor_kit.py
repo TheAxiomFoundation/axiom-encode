@@ -686,20 +686,74 @@ def test_a_rate_limited_batch_stops_the_run(queue: EncodeQueue, tmp_path: Path) 
     assert state_of(queue, cite("pa", 1))["state"] == "ready"
 
 
-def test_a_dry_run_claims_and_releases_everything(
-    queue: EncodeQueue, tmp_path: Path
+def test_a_dry_run_writes_nothing_to_the_queue(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
 ) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
     runner = FakeRunner({})
+    lines: list[str] = []
     record = kit.Kit(
         make_cfg(tmp_path),
         queue,
         runner=runner,
         stamp="20261211T120002Z",
+        out=lines.append,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before  # no claim, no release, no report
+    assert "--dry-run" in runner.calls[0].argv
+    [batch] = record["batches"]
+    assert batch["operations"] == [] and batch["answers"] == []
+    assert batch["outcomes"] == {"previewed": 4}
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert only.split(",") == [cite("pa", n) for n in range(1, 5)]
+    assert all(state_of(queue, cite("pa", n))["state"] == "ready" for n in range(1, 5))
+    assert not (tmp_path / "results" / "run-20261211T120002Z" / "claims.jsonl").exists()
+    assert any("nothing claimed" in line for line in lines)
+
+
+def test_a_dry_run_reports_nothing_for_a_screened_unit(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    monkeypatch.setattr(
+        kit, "units_on_main", lambda rulespec, citations: {cite("pa", 1)}
+    )
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T120003Z",
         out=lambda _: None,
     ).run(dry_run=True)
-    assert "--dry-run" in runner.calls[0].argv
-    assert {op["op"] for op in record["batches"][0]["operations"]} == {"release"}
-    assert all(state_of(queue, cite("pa", n))["state"] == "ready" for n in range(1, 5))
+    assert store.snapshot().revision == before
+    assert state_of(queue, cite("pa", 1))["state"] == "ready"
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert cite("pa", 1) not in only.split(",")
+    assert record["batches"][0]["outcomes"] == {"previewed": 3}
+
+
+def test_a_preview_claim_matches_a_claim_and_commits_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    preview = queue.preview_claim(
+        **HELPER,
+        encoder_version=VERSION,
+        count=8,
+        packages=["income_tax-us-pa", "income_tax-us-ny"],
+    )
+    assert store.snapshot().revision == before
+    assert all(x["preview"] for x in preview)
+    claimed = []
+    for package, want in (("income_tax-us-pa", 8), ("income_tax-us-ny", 2)):
+        claimed += queue.claim(
+            **HELPER, encoder_version=VERSION, count=want, package=package
+        )
+    assert [x["citation"] for x in preview] == [x["citation"] for x in claimed]
 
 
 def test_a_lost_lease_is_not_reported(
