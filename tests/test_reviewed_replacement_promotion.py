@@ -2439,9 +2439,10 @@ def test_a_git_command_that_does_not_finish_refuses(tmp_path, monkeypatch):
     local = _reader(run, monkeypatch)
     seen = []
 
-    def stuck(command, **options):
-        seen.append(options.get("timeout"))
-        raise subprocess.TimeoutExpired(command, options.get("timeout"))
+    # Named arguments only: the reader passes no environment of its own.
+    def stuck(command, *, capture_output, check, timeout):
+        seen.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
 
     monkeypatch.setattr(admission.subprocess, "run", stuck)
     with pytest.raises(AdmissionError, match="cannot run git ls-tree: TimeoutExpired"):
