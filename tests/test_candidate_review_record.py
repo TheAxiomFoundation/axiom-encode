@@ -301,6 +301,18 @@ def test_a_malformed_or_contradictory_record_admits_nothing(tmp_path, change):
 
 
 @pytest.mark.parametrize("output", [PASS, FAIL])
+@pytest.mark.parametrize("score", [10**400, -(10**400), float("nan"), True, "9"])
+def test_a_call_score_that_is_not_a_finite_number_refuses_and_does_not_raise(
+    tmp_path, output, score
+):
+    # An integer too large for a float used to raise ``OverflowError``.
+    record = make_record(tmp_path, output=output)
+    record["calls"][0]["score"] = score
+    assert crr.record_issues(record) != []
+    assert admit(record) != []
+
+
+@pytest.mark.parametrize("output", [PASS, FAIL])
 @pytest.mark.parametrize("value", [["blocking"], {"non_blocking": 1}, ["passed"]])
 @pytest.mark.parametrize(
     "where",

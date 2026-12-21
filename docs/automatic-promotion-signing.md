@@ -297,7 +297,11 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   one address; the status read adds one page in the normal case. The reader
   stops at a fixed number of pages and refuses beyond it. The automatic lane
   keeps `k` at most 5 (`MAX_AUTO_UNITS`) until authenticated reads exist
-  (#2369, #2392).
+  (#2369, #2392). The facts that the signing run adds for the `harness`
+  basis are not in this count: the RuleSpec merge queue is read through the
+  GraphQL API, which needs a token, and the earlier automatic runs of the
+  head through the Actions API of the encoder repository. Pull request 3
+  names the token for each read; a fact it cannot read refuses.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
   pass reads one list of pull requests and about six requests for each
