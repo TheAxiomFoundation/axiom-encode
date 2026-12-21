@@ -1,3 +1,7 @@
+## 0.2.2486
+
+- Add SSI and SSP delivery targets; map Head Start and housing bundles (#2738)
+
 ## 0.2.2485
 
 - Keep the waiver audit test expiry in the future (#2736)
