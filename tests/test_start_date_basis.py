@@ -2032,3 +2032,26 @@ def test_a_day_first_date_with_of_prints_that_day_not_the_month(text):
     assert not sde.excerpt_prints_date(
         "15th day of March, 2026 amendment.", date(2026, 3, 15)
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "printed"),
+    [
+        # The verb "may" is no month.
+        ("Benefits may 2026 be reduced.", date(2026, 5, 1), False),
+        ("The State agency may, 2026 notwithstanding, act.", date(2026, 5, 1), False),
+        ("Each member may 1, 2026 apply.", date(2026, 5, 1), False),
+        ("Any 2 may 1 2026 be excluded.", date(2026, 5, 1), False),
+        # The month May, capitalized.
+        ("Effective May 2026.", date(2026, 5, 1), True),
+        ("Effective May 1, 2026.", date(2026, 5, 1), True),
+        ("Effective 1 May 2026.", date(2026, 5, 1), True),
+        # Other months: capitalized or all capitals; lower case is no month.
+        ("EFFECTIVE MARCH 1, 2026", date(2026, 3, 1), True),
+        ("Effective Mar. 1, 2026.", date(2026, 3, 1), True),
+        ("effective march 1, 2026", date(2026, 3, 1), False),
+    ],
+)
+def test_month_names_are_read_with_their_capital(text, value, printed):
+    assert sde.text_prints_date(text, value) is printed
+    assert sde.excerpt_prints_date(text, value) is printed

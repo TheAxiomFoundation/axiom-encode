@@ -623,10 +623,10 @@ _MONTH_WORD = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 )
-_ORDINAL = r"(?:st|nd|rd|th)?"
+_ORDINAL = r"(?i:st|nd|rd|th)?"
 # The words that may stand between a day number and its month name:
 # "15th of March", "the 15th day of March".
-_DAY_OF = r"(?:\s+day)?\s+of"
+_DAY_OF = r"(?i:(?:\s+day)?\s+of)"
 
 
 def _month_forms(month: str) -> tuple[str, ...]:
@@ -696,10 +696,19 @@ def text_prints_any_date(text: str) -> bool:
 
 
 def _month_alternatives(month: int) -> str:
+    """The month's name as a pattern that is matched case-sensitively.
+
+    The full name and its first three letters (``Sept`` too), capitalized
+    or in capitals. May only as ``May``: the verb "may" (also "MAY" in a
+    heading in capitals) is everywhere in a manual.
+    """
+
     full = calendar.month_name[month]
     names = [full] if len(full) <= 3 else [full, rf"{full[:3]}\.?"]
     if month == 9:
         names.append(r"Sept\.?")
+    if month != 5:
+        names += [name.upper() for name in names]
     return "(?:" + "|".join(names) + ")"
 
 
@@ -724,13 +733,13 @@ def text_prints_date(text: str, value: date) -> bool:
         rf"\b{name}\s+0?{day}{ordinal},?\s+{year:04d}(?!\d)",
         rf"(?<![\d/-])0?{day}{ordinal}(?:{_DAY_OF})?\s+{name},?\s+{year_forms}(?!\d)",
     ]
-    if any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns):
+    if any(re.search(pattern, text) for pattern in patterns):
         return True
     if day != 1:
         return False
     if re.search(rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])", text):
         return True
-    for match in re.finditer(rf"\b{name},?\s+{year:04d}(?!\d)", text, re.IGNORECASE):
+    for match in re.finditer(rf"\b{name},?\s+{year:04d}(?!\d)", text):
         if not re.search(
             rf"\d{{1,2}}{ordinal}(?:{_DAY_OF})?\s+$",
             text[: match.start()],

@@ -719,7 +719,10 @@ def test_text_without_a_date_is_date_silent(text):
         ("Rev. 11 Aug 25", date(2025, 8, 11), True),
         ("Rev. 11 Aug 25", date(2025, 8, 1), False),
         ("Sept. 1, 2025", date(2025, 9, 1), True),
-        ("may 1, 2026", date(2026, 5, 1), True),
+        # A month name is read with its capital: "may" is the verb.
+        ("may 1, 2026", date(2026, 5, 1), False),
+        ("May 1, 2026", date(2026, 5, 1), True),
+        ("MARCH 1, 2026", date(2026, 3, 1), True),
         ("2026-03-01", date(2026, 3, 1), True),
         ("12026-03-01", date(2026, 3, 1), False),
         ("2026-03-015", date(2026, 3, 1), False),
