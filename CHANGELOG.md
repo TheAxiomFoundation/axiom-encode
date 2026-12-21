@@ -1,3 +1,8 @@
+## 0.2.2487
+
+- Release plural person-subject scope and named requirement-reference numbers (#2740)
+- Accept structurally witnessed exception pairs (clause comparison) (#2739)
+
 ## 0.2.2486
 
 - Add SSI and SSP delivery targets; map Head Start and housing bundles (#2738)
