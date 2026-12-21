@@ -337,8 +337,12 @@ jobs:
     # A replacement with a composed source bundle performs a target preflight,
     # each source lane, and the final target validation serially. Keep the
     # fail-closed per-lane retry bounds, but allow enough wall time for all of
-    # those bounded retries to finish.
-    timeout-minutes: 240
+    # those bounded retries to finish. A retired source metadata migration
+    # with a waiver transition measures every changed file and every waived
+    # importer serially after the transaction; on the 2026-12 SNAP plan (53
+    # modules) two composed benefit-calculation modules each took more than
+    # two hours in a local rehearsal. 360 is the hosted-runner maximum.
+    timeout-minutes: 360
     env:
       # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
       # compiles the programs that rulespec-us publishes. ON only for a lane
@@ -2661,6 +2665,28 @@ jobs:
           PY
           fi
 
+      # A plan with a waiver transition is measured in the lane with the inputs
+      # that validation-waivers audit takes: the rules engine checkout (pinned
+      # to inputs.rules_engine_ref, built and bound above; the command refuses
+      # it unless it is the base's workflow_toolchain.axiom_rules_engine_ref)
+      # and the verified composer when the base pins one. A plan without a
+      # transition ignores them. The key-bearing step below holds only simple
+      # commands, so this step without the key writes them as NUL-separated
+      # arguments.
+      - name: Prepare retired source metadata measurement arguments
+        id: retired_source_metadata_measurement_arguments
+        if: steps.retired_source_metadata_request.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          arguments="$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          rm -f "$arguments"
+          printf '%s\0' --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
+            > "$arguments"
+          if [ -x /opt/axiom-compose-verification/axiom-compose ]; then
+            printf '%s\0' --axiom-compose-path /opt/axiom-compose-verification/axiom-compose \
+              >> "$arguments"
+          fi
+
       - name: Migrate retired source metadata
         id: retired_source_metadata_migration
         if: steps.retired_source_metadata_request.outputs.enabled == 'true'
@@ -2674,6 +2700,13 @@ jobs:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          [ ! -L "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          [ -f "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          args=()
+          while IFS= read -r -d '' argument; do
+            args+=("$argument")
+          done < "$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          test "${#args[@]}" -gt 0
           # The workflow-bound signer is the same apply authority used by the
           # model lane. This step carries no model or telemetry credential.
           exec /opt/axiom-verification/axiom-encode-apply-signer run \
@@ -2691,6 +2724,7 @@ jobs:
             --plan "$RUNNER_TEMP/retired-source-metadata-plan.json" \
             --policy-repo-path "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
+            "${args[@]}" \
             > "$RUNNER_TEMP/retired-source-metadata-report.json"
 
       - name: Encode, review, validate, and apply
