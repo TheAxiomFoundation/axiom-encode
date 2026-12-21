@@ -16,9 +16,11 @@ the rows with text at or under the cited paths. Each row gets one state:
                   carry it
 ``too_small``     under the floor and no unit above it
 
-``needs_split`` and ``too_small`` rows are not units. They are reported apart
-so that a caller can count them in a program's total; this module does not
-decide that. A long row whose rows in scope are all too small is a
+``needs_split`` and ``too_small`` rows are not units. The total of a program
+(``owed``) is its units and its ``needs_split`` rows: a rule in a long row is
+law that the program owes, also while no unit can carry it (decided
+2026-12-21). ``too_small`` rows are not in the total; they are reported apart.
+A long row whose rows in scope are all too small is a
 ``split_parent`` with no unit under it: its text is in the ``too_small`` count
 only.
 
@@ -130,6 +132,11 @@ class EncodeUnits:
     @property
     def too_small(self) -> set[str]:
         return self.of(TOO_SMALL)
+
+    @property
+    def owed(self) -> set[str]:
+        """The total of a program: its units and the rows that need a split."""
+        return self.units | self.needs_split
 
     def counts(self) -> dict[str, int]:
         found = Counter(self.states.values())

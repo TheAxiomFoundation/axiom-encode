@@ -66,6 +66,12 @@ def test_a_long_row_gives_its_place_to_the_rows_under_it():
     assert found.of(SPLIT_PARENT) == {"us/statute/7/2014", "us/statute/7/2014/b"}
     assert found.needs_split == {"us/statute/7/2014/b/2"}
     assert found.too_small == {"us/statute/7/2014/c"}
+    # the total of a program: units and long rows, not parents or short rows
+    assert found.owed == {
+        "us/statute/7/2014/a",
+        "us/statute/7/2014/b/1",
+        "us/statute/7/2014/b/2",
+    }
 
 
 def test_the_limit_follows_the_source_class_of_the_row():
