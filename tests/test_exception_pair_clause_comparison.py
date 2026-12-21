@@ -679,11 +679,33 @@ LAYOUTS = {
     ),
     "em_dash": "Outlay deduction.\n\n(a) {lead}\u2014\n\n(1) {leaf}\n",
     "run_in": "Outlay deduction.\n\n(a) {lead}: (1) {notice} (2) {leaf}\n",
+    "wrapped_lead_in": (
+        "Outlay deduction.\n(a) {lead_wrapped}:\n(1) {notice}\n(2) {leaf}\n"
+    ),
+    "wrapped_item": (
+        "Outlay deduction.\n(a) {lead}:\n(1) The flat amount is shown\n"
+        "on the notice.\n(2) {leaf}\n"
+    ),
+    "prose_between_items": (
+        "Outlay deduction.\n(a) {lead}:\n(1) {notice}\nStaff keep a copy.\n(2) {leaf}\n"
+    ),
+    "run_in_with_abbreviation": (
+        "Outlay deduction.\n\n(a) {lead} under 7 U.S.C. 2014: (1) {notice} (2) {leaf}\n"
+    ),
+    "run_in_with_en_dash": (
+        "Outlay deduction.\n\n(a) {lead}: (1) Notices of Jan. 1\u2013Mar. 31. "
+        "(2) {leaf}\n"
+    ),
 }
 
 
 def _layout_checks(layout, lead):
-    source = LAYOUTS[layout].format(lead=lead, notice=NET_NOTICE, leaf=LEAF)
+    source = LAYOUTS[layout].format(
+        lead=lead,
+        lead_wrapped=lead.replace(" in this", "\nin this"),
+        notice=NET_NOTICE,
+        leaf=LEAF,
+    )
     module = _net_module().replace(NET_CLAUSE, LEAF)
     return _checks(module, NET_CASES, citation=NET_CITATION, source=source)
 

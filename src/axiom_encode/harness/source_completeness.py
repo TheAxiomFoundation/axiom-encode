@@ -48240,45 +48240,32 @@ _LIST_ITEM_PARAGRAPH = re.compile(
 )
 
 
-def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
-    """The lead-ins that may introduce the list holding ``branch``.
+_RUN_IN_LIST_MARKER = re.compile(
+    r"(?:^|\s)(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[\u25cf\u2022\u25aa\u25e6])\s"
+)
 
-    Read a run-in lead-in on the branch's own line, then walk
-    back line by line over list items and lead-ins (lines that end with a
-    colon or a dash), and collect every lead-in until a line that is neither.
-    Collecting more lead-ins than the one that owns the branch is the strict
-    side: they are only searched for a negative effect.
+
+def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
+    """Every lead-in that may introduce the list holding ``branch``.
+
+    Hard-wrapped lines are joined first. Then collect every earlier line that
+    ends with a colon or a dash, and, when the branch's own line holds a
+    run-in list marker, that whole line before the branch. Collecting more
+    than the one lead-in that owns the branch is the strict side: the text is
+    only searched for a negative effect.
     """
 
     if not source_text or branch.start <= 0:
         return ""
-    before = source_text[: branch.start]
+    before = re.sub(r"(?<!\n)\n(?![ \t]*\n)", " ", source_text[: branch.start])
     lines = before.split("\n")
-    # On the branch's own line, only a run-in lead-in counts: the sentence
-    # that ends in the last colon or dash before the branch.
-    own_line = lines[-1]
-    terminators = list(re.finditer(r":|\u2014|\u2013|--", own_line))
-    collected = []
-    if terminators:
-        end = terminators[-1].end()
-        start = max(
-            (
-                m.end()
-                for m in re.finditer(r"[.!?]\s", own_line[: terminators[-1].start()])
-            ),
-            default=0,
-        )
-        collected.append(own_line[start:end])
-    for line in reversed(lines[:-1]):
-        text = line.strip()
-        if not text:
-            continue
-        if re.search(r"(?::|\u2014|\u2013|--)\s*$", text):
-            collected.append(text)
-            continue
-        if _LIST_ITEM_PARAGRAPH.match(text):
-            continue
-        break
+    collected = [
+        line.strip()
+        for line in lines[:-1]
+        if re.search(r"(?::|\u2014|\u2013|--)\s*$", line.strip())
+    ]
+    if _RUN_IN_LIST_MARKER.search(lines[-1]):
+        collected.append(lines[-1])
     return " ".join(collected)
 
 
