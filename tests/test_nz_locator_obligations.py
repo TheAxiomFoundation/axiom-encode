@@ -88,6 +88,14 @@ def test_nz_locator_mask_keeps_unbound_amounts(amount):
             {3},
         ),
         (
+            "See sections MC 3 – MC 6.",
+            {3},
+        ),
+        (
+            "The applicant qualifies under section ME 3, if 5 conditions are met.",
+            {3},
+        ),
+        (
             "The formula is given in section ME 3, and the threshold may be adjusted under section MF 7 (Orders in Council).",
             {3, 7},
         ),
@@ -161,26 +169,39 @@ def test_nz_part_of_schedule_direct_discharge_spans():
         ("Use section MC 3\nweeks for the review window.", {3}),
         ("Use section MC 3% of the grant.", {3}),
         ("Use sections MC 3, MC 4, and MC 6 weeks for the window.", {3}),
-        # Ordinary uppercase English words after determiners / operators are not ITA codes.
+        # Ordinary uppercase English words after determiners / operators / idioms.
         ("Apply this section IF 3 or more children qualify.", {3}),
         ("The allowance under this section IS 3 × the weekly rate.", {3}),
         ("Under section IF 3 children qualify.", {3}),
+        ("Under section IF 3\nchildren qualify.", {3}),
+        ("A worker may move from section to section IF 3 of the supervisors agree.", {3}),
         # ALL-CAPS heading or lowercase prefix does not match ITA section citations.
         ("SECTION OF 12 APPLIES HERE.", {12}),
         ("See section mc 3 for details.", {3}),
-        # Bare trailing numbers after plural ITA sections discharge nothing.
+        # Bare trailing numbers after plural ITA sections (including across line wraps / thin spaces).
         ("Compare sections MC 3 and 50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4, and 50 dollars.", {3, 50}),
+        ("Compare sections MC 3, MF 4, and\n50 dollars.", {3, 50}),
+        ("Compare sections MC 3, MF 4,\u2009and 50 dollars.", {3, 50}),
         # Lowercase, out-of-range, determiner-preceded, or operand-followed Income Test.
         ("Apply income test 3 to the household.", {3}),
         ("Apply Income Test 6 to the household.", {6}),
         ("Apply Income Test 3 weeks to the household.", {3}),
+        ("Use Income Test 3\nconsecutive weeks.", {3}),
         ("An applicant who fails the Income Test 3 times is disqualified.", {3}),
+        ("An applicant who fails Income Test 3 (three) times is disqualified.", {3}),
+        ("An applicant must pass Income Test 3 to 4 times each year.", {3, 4}),
         ("Under the Income Test 3 / 4 of gross income is counted.", {3, 4}),
         ("Under the Income Test 3\u2009% of income is disregarded.", {3}),
-        # Attached Unicode word characters must not satisfy word boundaries.
+        (
+            "An applicant must pass the" + " " * 24 + "Income Test 3 of the last 5 years.",
+            {3, 5},
+        ),
+        # Attached Unicode word characters (precomposed and decomposed combining marks).
         ("See caféPart 7 of Schedule 4 of the Act.", set()),
         ("See caféIncome Test 3.", {3}),
+        ("See cafe\u0301Income Test 3.", {3}),
+        ("See cafe\u0301section MC 3.", {3}),
     ],
 )
 def test_nz_extended_locators_retain_ambiguous_and_adversarial_numbers(
@@ -224,21 +245,37 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
     )
     assert 3 in {int(o.value) for o in occs_double}
 
-    # Outer Part-of-Schedule heading shields an inner clause-of-Part-of-Schedule locator.
-    source_nested_locator = (
-        "See Part 7 of Schedule 4 "
-        "(clause 83 of Part 2 of Schedule 9, as applied) of the Act."
+    # Intermediate Part heading + closing Schedule heading both stay shielded.
+    source_triple_headed = (
+        "See clause 47 (How Income Test 3 applies) "
+        "of Part 7 (fee basis) of Schedule 4 (housing support) of the Act."
     )
-    spans_nested = _nz_numeric_recall_discharge_spans(
-        source_nested_locator, corpus_citation_path=NZ
+    spans_triple = _nz_numeric_recall_discharge_spans(
+        source_triple_headed, corpus_citation_path=NZ
     )
-    assert {source_nested_locator[s:e] for s, e in spans_nested} == {"7", "4"}
-    occs_nested = complete_source_numeric_recall_occurrences(
-        source_nested_locator,
+    assert {source_triple_headed[s:e] for s, e in spans_triple} == {"47", "7", "4"}
+    occs_triple = complete_source_numeric_recall_occurrences(
+        source_triple_headed,
         corpus_citation_path=NZ,
         extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
     )
-    assert 83 in {int(o.value) for o in occs_nested}
+    assert 3 in {int(o.value) for o in occs_triple}
+
+    # Outer Part-of-Schedule heading shields both multi-link and simple inner locators.
+    for source_nested in (
+        "See Part 7 of Schedule 4 (clause 83 of Part 2 of Schedule 9, as applied) of the Act.",
+        "See Part 7 of Schedule 4 (clause 83 of Schedule 9, as applied) of the Act.",
+    ):
+        spans_nested = _nz_numeric_recall_discharge_spans(
+            source_nested, corpus_citation_path=NZ
+        )
+        assert {source_nested[s:e] for s, e in spans_nested} == {"7", "4"}
+        occs_nested = complete_source_numeric_recall_occurrences(
+            source_nested,
+            corpus_citation_path=NZ,
+            extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+        )
+        assert 83 in {int(o.value) for o in occs_nested}
 
 
 def test_nz_unclosed_part_of_schedule_whitespace_scales_linearly():
@@ -248,6 +285,9 @@ def test_nz_unclosed_part_of_schedule_whitespace_scales_linearly():
         text = "Part 7 of Schedule 4" + " " * size + "weeks"
         return _nz_numeric_recall_discharge_spans(text, corpus_citation_path=NZ)
 
-    small = lowest_work(lambda: _run(1_000), check=lambda r: r == frozenset())
-    large = lowest_work(lambda: _run(8_000), check=lambda r: r == frozenset())
+    def _assert_empty(result: frozenset[tuple[int, int]]) -> None:
+        assert result == frozenset()
+
+    small = lowest_work(lambda: _run(1_000), check=_assert_empty)
+    large = lowest_work(lambda: _run(8_000), check=_assert_empty)
     assert_linear_growth(small, large, input_ratio=8.0)
