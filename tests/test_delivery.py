@@ -56,10 +56,24 @@ def _config(**minimums):
 
 def test_packaged_config_holds_the_decided_programs_and_milestones():
     config = load_config()
-    assert len(config.programs) == 13
+    assert len(config.programs) == 15
     ids = {p.id for p in config.programs}
-    assert {"head-start", "housing-assistance", "ui", "snap"} <= ids
-    assert "ssi" not in ids
+    assert {"head-start", "housing-assistance", "ui", "snap", "ssi", "ssp"} <= ids
+    bundles = {p.id: (p.bundle, p.layers) for p in config.programs}
+    assert bundles["head-start"] == ("head_start", "all")
+    assert bundles["housing-assistance"] == ("housing_assistance", "all")
+    # the ssi bundle's `us` layer is SSI, its state layers are SSP
+    assert bundles["ssi"] == ("ssi", "federal")
+    assert bundles["ssp"] == ("ssi", "state")
+    assert all(p.bundle is not None for p in config.programs)
+    dated = {
+        m.id: (m.programs, m.states, m.stage, m.due.isoformat(), m.firmness)
+        for m in config.milestones
+    }
+    assert dated["ssi-all-states"] == (("ssi",), None, "parity", "2027-10-31", "hard")
+    assert dated["ssi-full-bundle"] == (("ssi",), None, "parity", "2027-11-30", "hard")
+    assert dated["ssp-all-states"] == (("ssp",), None, "parity", "2028-03-31", "hard")
+    assert dated["ssp-full-bundle"] == (("ssp",), None, "parity", "2028-04-30", "hard")
     first = next(m for m in config.milestones if m.id == "snap-first-states")
     assert (first.states, first.due.isoformat(), first.firmness) == (
         2,
