@@ -80,6 +80,10 @@ def test_nz_locator_mask_keeps_unbound_amounts(amount):
             {10, 7},
         ),
         (
+            "See subpart 10 of Part 2 and Part 7 (fee basis) of Schedule 4 (housing support) of the Act.",
+            {10, 7},
+        ),
+        (
             "The credit follows sections MC 3 to MC 6 (qualifying rules).",
             {3},
         ),
@@ -92,7 +96,23 @@ def test_nz_locator_mask_keeps_unbound_amounts(amount):
             {3},
         ),
         (
+            "The applicant qualifies under sections MC 3 to MC 6, if 5 conditions are met.",
+            {3},
+        ),
+        (
             "The applicant qualifies under section ME 3, if 5 conditions are met.",
+            {3},
+        ),
+        (
+            "The applicant qualifies under section ME 3 if 5 conditions are met.",
+            {3},
+        ),
+        (
+            "Section ME 3 of the Income Tax Act 2007 applies.",
+            {3},
+        ),
+        (
+            "This rule applies pursuant to section ME 3 of the Income Tax Act 2007.",
             {3},
         ),
         (
@@ -106,6 +126,14 @@ def test_nz_locator_mask_keeps_unbound_amounts(amount):
         (
             "The rate applies as if Income Test 3 applied instead of Income Test 1.",
             {3, 1},
+        ),
+        (
+            "The rate applies as if\nIncome Test 3 applied instead of Income Test 1.",
+            {3, 1},
+        ),
+        (
+            "The rate is subject to Income Test 3 for the alternative case and subject to Income Test 3 in any other case.",
+            {3},
         ),
     ],
 )
@@ -168,21 +196,30 @@ def test_nz_part_of_schedule_direct_discharge_spans():
         ("Use section MC 3 weeks for the review window.", {3}),
         ("Use section MC 3\nweeks for the review window.", {3}),
         ("Use section MC 3% of the grant.", {3}),
+        ("Use section MC 3 (three) weeks.", {3}),
+        ("Use section MC 3 (or more) children.", {3}),
         ("Use sections MC 3, MC 4, and MC 6 weeks for the window.", {3}),
         # Ordinary uppercase English words after determiners / operators / idioms.
         ("Apply this section IF 3 or more children qualify.", {3}),
         ("The allowance under this section IS 3 × the weekly rate.", {3}),
         ("Under section IF 3 children qualify.", {3}),
         ("Under section IF 3\nchildren qualify.", {3}),
+        ("Under section IF 3 (or more) children qualify.", {3}),
+        ("See sections MC 3 and IF 4 of the children qualify.", {3}),
         ("A worker may move from section to section IF 3 of the supervisors agree.", {3}),
+        ("The committee votes section by section IF 3 (or more) members request it.", {3}),
+        # Operative counts after singular ITA references stay demanded.
+        ("Each applicant must complete section MC 3 to 4 times a year.", {3, 4}),
+        ("Each applicant must complete section MC 3, 4 or 5 times a year.", {3, 4, 5}),
         # ALL-CAPS heading or lowercase prefix does not match ITA section citations.
         ("SECTION OF 12 APPLIES HERE.", {12}),
         ("See section mc 3 for details.", {3}),
-        # Bare trailing numbers after plural ITA sections (including across line wraps / thin spaces).
+        # Bare trailing numbers or malformed codes after plural ITA sections discharge nothing.
         ("Compare sections MC 3 and 50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4, and 50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4, and\n50 dollars.", {3, 50}),
         ("Compare sections MC 3, MF 4,\u2009and 50 dollars.", {3, 50}),
+        ("Compare sections MC 3, MF 4, and mg 7.", {3, 7}),
         # Lowercase, out-of-range, determiner-preceded, or operand-followed Income Test.
         ("Apply income test 3 to the household.", {3}),
         ("Apply Income Test 6 to the household.", {6}),
@@ -199,6 +236,7 @@ def test_nz_part_of_schedule_direct_discharge_spans():
         ),
         # Attached Unicode word characters (precomposed and decomposed combining marks).
         ("See caféPart 7 of Schedule 4 of the Act.", set()),
+        ("See cafe\u0301Part 7 of Schedule 4 of the Act.", set()),
         ("See caféIncome Test 3.", {3}),
         ("See cafe\u0301Income Test 3.", {3}),
         ("See cafe\u0301section MC 3.", {3}),
@@ -277,6 +315,32 @@ def test_nz_heading_shield_blocks_inner_locators_and_headed_schedule_chains():
         )
         assert 83 in {int(o.value) for o in occs_nested}
 
+    # Unclosed outer chain must not swallow an independently valid inner reference.
+    source_unclosed_outer = (
+        "See clause 47 of Part 2 "
+        "(see clause 83 of Part 7 of Schedule 9, as applied) for details."
+    )
+    occs_unclosed = complete_source_numeric_recall_occurrences(
+        source_unclosed_outer,
+        corpus_citation_path=NZ,
+        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+    )
+    assert 83 not in {int(o.value) for o in occs_unclosed}
+
+    # Decomposed combining mark attached to outer clause retains 47 while still
+    # permitting the independent Part 7 of Schedule 4 reference after it.
+    source_combining_clause = "See cafe\u0301clause 47 of Part 7 (fee basis) of Schedule 4."
+    spans_combining = _nz_numeric_recall_discharge_spans(
+        source_combining_clause, corpus_citation_path=NZ
+    )
+    assert {source_combining_clause[s:e] for s, e in spans_combining} == {"7", "4"}
+    occs_combining = complete_source_numeric_recall_occurrences(
+        source_combining_clause,
+        corpus_citation_path=NZ,
+        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+    )
+    assert 47 in {int(o.value) for o in occs_combining}
+
 
 def test_nz_unclosed_part_of_schedule_whitespace_scales_linearly():
     from tests.scaling import assert_linear_growth, lowest_work
@@ -291,3 +355,19 @@ def test_nz_unclosed_part_of_schedule_whitespace_scales_linearly():
     small = lowest_work(lambda: _run(1_000), check=_assert_empty)
     large = lowest_work(lambda: _run(8_000), check=_assert_empty)
     assert_linear_growth(small, large, input_ratio=8.0)
+
+
+def test_nz_repeated_income_test_definitions_scale_linearly():
+    from tests.scaling import assert_linear_growth, lowest_work
+
+    def _run(lines: int):
+        text = "Income Test 3 means something.\n" * lines
+        return _nz_numeric_recall_discharge_spans(text, corpus_citation_path=NZ)
+
+    small = lowest_work(lambda: _run(1_000), check=lambda r: _assert_len(r, 1_000))
+    large = lowest_work(lambda: _run(8_000), check=lambda r: _assert_len(r, 8_000))
+    assert_linear_growth(small, large, input_ratio=8.0)
+
+
+def _assert_len(result: frozenset[tuple[int, int]], expected: int) -> None:
+    assert len(result) == expected

@@ -3871,13 +3871,11 @@ _NZ_RECALL_OF_SCHEDULE = re.compile(
     rf"(?P<schedule>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
     flags=re.ASCII,
 )
-_NZ_RECALL_COORDINATED_SUBPART_OF_PART = re.compile(
+_NZ_RECALL_COORDINATED_SUBPART_LEAD = re.compile(
     rf"(?u:\b)(?i:sub-?part){_SAME_LINE_SPACE}+(?P<subpart>{_NZ_RECALL_ORDINAL})"
     rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+(?-i:Part){_SAME_LINE_SPACE}+"
     rf"(?P<part>{_NZ_RECALL_ORDINAL}){_SAME_LINE_SPACE}+(?i:and|or){_SAME_LINE_SPACE}+"
-    rf"(?-i:Part){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}"
-    rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+(?-i:Schedule){_SAME_LINE_SPACE}+"
-    rf"{_NZ_RECALL_ORDINAL}(?!\w|[.,]\d)",
+    rf"(?-i:Part){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}(?!\w|[.,]\d)",
     flags=re.ASCII,
 )
 # Match Unicode whitespace (including newlines, U+2009 thin space, etc.) before
@@ -3910,16 +3908,29 @@ _NZ_RECALL_ITA_STRONG_INTRO_WORDS = frozenset(
     }
 )
 _NZ_RECALL_ITA_SECTION_CLOSER = re.compile(
-    r"(?:\Z|[ \t]*+(?:[,.;:)!?]|[(]|"
+    r"(?:\Z|[ \t]*+(?:[,.;:)!?]|"
     r"(?i:of|for|in|to|by|on|at|with|as|and|or|from|that|which|where|when|"
     r"if|unless|except|applies|applied|apply|does|do|is|are|was|were|must|"
     r"may|shall|will|can|cannot|means?|includes?|relates?|overrides?|"
     r"determines?|calculates?|specifies?|provides?|sets?|gives?)\b))",
     flags=re.ASCII,
 )
+_NZ_RECALL_ITA_OF_ACT_CLOSER = re.compile(
+    r"[ \t]++(?i:of)[ \t]++(?i:the|this)[ \t]++(?i:Act|Income[ \t]+Tax[ \t]+Act)\b",
+    flags=re.ASCII,
+)
+_NZ_RECALL_ITA_SUBSECTION_SUFFIX = re.compile(
+    r"(?:\([0-9]+[a-z]?\)|\((?!(?i:or|if|of|in|at|by|to|as|is|an|no|up|so)\))[a-z]{1,3}\))+",
+    flags=re.ASCII,
+)
+_NZ_RECALL_ITA_NON_HEADING_PAREN = re.compile(
+    r"[ \t]*+\([ \t]*+(?:[0-9]|(?i:or|and|more|less|fewer|at[ \t]+least|"
+    r"at[ \t]+most|up[ \t]+to|one|two|three|four|five|six|seven|eight|nine|ten)\b)",
+    flags=re.ASCII,
+)
 _NZ_RECALL_ITA_AMBIGUOUS_CLOSER = re.compile(
     r"(?:\Z|[ \t]*+(?:[,.;:)!?]|"
-    r"\((?:[0-9]+[a-z]?|[a-z]{1,3}|(?-i:[A-Z])[A-Za-z])|"
+    r"(?i:if|unless|when|where|applies|applied|apply)\b|"
     r"(?i:of)[ \t]++(?i:the|this)[ \t]++(?i:Act|Income[ \t]+Tax[ \t]+Act)\b))",
     flags=re.ASCII,
 )
@@ -3942,11 +3953,17 @@ _NZ_RECALL_ITA_SECTION_CONTINUATION = re.compile(
     flags=re.ASCII,
 )
 # Detect any broken/unprefixed continuation (bare digit, currency, or
-# quantity-followed code) across arbitrary Unicode whitespace/newlines after a
-# plural ITA section list.
+# quantity-followed uppercase code) across arbitrary Unicode whitespace/newlines.
 _NZ_RECALL_ITA_BROKEN_CONTINUATION = re.compile(
     r"(?:\s*,\s*(?:(?i:and|or)\s+)?|\s+(?i:and|or|to|through)\s+|\s*[-–—]\s*)"
     r"(?:(?-i:[A-Z]{2})\s+)?\$?[0-9]",
+    flags=re.UNICODE,
+)
+# On plural lists, also reject lowercase/mixed-case 2-letter codes like "and mg 7"
+# without rejecting ordinary clauses like ", if 5 conditions are met".
+_NZ_RECALL_ITA_PLURAL_BROKEN_CODE = re.compile(
+    r"(?:\s*,\s*(?:(?i:and|or)\s+)?|\s+(?i:and|or|to|through)\s+|\s*[-–—]\s*)"
+    r"(?:(?!(?i:if|in|at|on|by|of|as|to)\s)[A-Za-z]{2}\s+[0-9]|\$?[0-9])",
     flags=re.UNICODE,
 )
 _NZ_RECALL_INCOME_TEST = re.compile(
@@ -3954,9 +3971,10 @@ _NZ_RECALL_INCOME_TEST = re.compile(
     r"(?P<ordinal>[1-5])(?![\w/-]|[.,]\d)",
     flags=re.ASCII,
 )
+_NZ_RECALL_MEANS_AFTER = re.compile(r"[ \t]++(?i:means)\b", flags=re.ASCII)
 _NZ_RECALL_INCOME_TEST_CLOSER = re.compile(
     r"(?:\Z|[ \t]*+[,.;:)!?]|"
-    r"[ \t]++(?i:means|applies|applied|apply|if|instead[ \t]+of)\b|"
+    r"[ \t]++(?i:means|applies|applied|apply|if|for|in|under|on|as|instead[ \t]+of)\b|"
     r"[ \t]++\([a-z]\)[ \t]*+\||"
     r"[\r\n]++(?=(?:[1-9][0-9]*+[\r\n]|[a-z][\r\n]|"
     r"\([a-z]+\)[ \t]*+\||[1-9][0-9]*+[ \t]*+\|)))",
@@ -22998,21 +23016,28 @@ def _nz_recall_locator_spans(
 ) -> Iterable[tuple[int, tuple[int, int]]]:
     end = 0
     for lead in _NZ_RECALL_LOCATOR_LEAD.finditer(text):
-        if lead.start() < end:
+        if lead.start() < end or _preceded_by_word_or_combining(text, lead.start()):
             # Parent labels belong to the same reference.
             continue
         kind = lead["kind"].lower().replace("-", "")
         if lead["plural"]:
-            end, spans = _nz_recall_plural_list(text, lead, kind, heading_positions)
-            for span in spans:
-                yield lead.start(), span
+            tail_end, spans = _nz_recall_plural_list(
+                text, lead, kind, heading_positions
+            )
+            if spans:
+                end = tail_end
+                for span in spans:
+                    yield lead.start(), span
             continue
         heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
         suffix = _NZ_RECALL_PARAGRAPH_ID.match(text, lead.end())
         detail = heading or suffix
         tail_start = detail.end() if detail else lead.end()
-        end, links = _nz_recall_parent_tail(text, tail_start, {kind}, heading_positions)
+        tail_end, links = _nz_recall_parent_tail(
+            text, tail_start, {kind}, heading_positions
+        )
         if links >= 2 or (detail and links):
+            end = tail_end
             if heading:
                 heading_positions.update(range(*heading.span()))
             yield lead.start(), lead.span("ordinal")
@@ -23042,17 +23067,25 @@ def _nz_recall_part_of_schedule_spans(
                 heading_positions.update(range(*sched_heading.span()))
         yield lead.start(), lead.span("part")
         yield lead.start(), sched.span("schedule")
-    for match in _NZ_RECALL_COORDINATED_SUBPART_OF_PART.finditer(text):
-        if _preceded_by_word_or_combining(text, match.start()):
+    for lead in _NZ_RECALL_COORDINATED_SUBPART_LEAD.finditer(text):
+        if _preceded_by_word_or_combining(text, lead.start()):
             continue
-        heading = _NZ_RECALL_LOCATOR_HEADING.match(text, match.end())
-        tail_start = heading.end() if heading else match.end()
+        part_heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
+        after_part = part_heading.end() if part_heading else lead.end()
+        sched = _NZ_RECALL_OF_SCHEDULE.match(text, after_part)
+        if sched is None:
+            continue
+        sched_heading = _NZ_RECALL_LOCATOR_HEADING.match(text, sched.end())
+        tail_start = sched_heading.end() if sched_heading else sched.end()
         if _NZ_RECALL_PART_OF_SCHEDULE_CLOSER.match(text, tail_start) is None:
             continue
-        if heading and match.start() not in heading_positions:
-            heading_positions.update(range(*heading.span()))
-        yield match.start(), match.span("subpart")
-        yield match.start(), match.span("part")
+        if lead.start() not in heading_positions:
+            if part_heading:
+                heading_positions.update(range(*part_heading.span()))
+            if sched_heading:
+                heading_positions.update(range(*sched_heading.span()))
+        yield lead.start(), lead.span("subpart")
+        yield lead.start(), lead.span("part")
 
 
 def _nz_recall_ita_section_spans(
@@ -23071,12 +23104,22 @@ def _nz_recall_ita_section_spans(
         prev_word, prev_start = _preceding_word_before(text, lead.start())
         if prev_word in _NZ_RECALL_DETERMINER_WORDS:
             continue
+        prev_prev_word, _ = _preceding_word_before(text, prev_start)
+        # Reject prose idioms like "section by section IF 3 ..." or "section to section IF 3 ...".
+        if prev_word in {"by", "to", "after", "per"} and prev_prev_word == "section":
+            continue
+        two_words = f"{prev_prev_word} {prev_word}" if prev_prev_word else prev_word
+        before_ws = lead.start()
+        while before_ws > 0 and text[before_ws - 1].isspace():
+            before_ws -= 1
+        at_sentence_start = before_ws == 0 or text[before_ws - 1] in ".;:"
+        has_strong_intro = (
+            prev_word in _NZ_RECALL_ITA_STRONG_INTRO_WORDS
+            or two_words == "pursuant to"
+        )
         is_ambiguous = lead["prefix"] in _NZ_RECALL_ITA_AMBIGUOUS_CODES
-        if is_ambiguous:
-            # Guard against prose idioms like "from section to section IF 3 ..."
-            # by requiring a strong statutory introducer and strict statutory closer.
-            if prev_word not in _NZ_RECALL_ITA_STRONG_INTRO_WORDS:
-                continue
+        if is_ambiguous and not has_strong_intro and not at_sentence_start:
+            continue
         if _NZ_RECALL_OPERAND_FOLLOWER.match(text, lead.end()):
             continue
         items: list[tuple[tuple[int, int], bool, int]] = [
@@ -23084,28 +23127,49 @@ def _nz_recall_ita_section_spans(
         ]
         cursor = lead.end()
         if lead["plural"]:
+            broken_plural = False
             while cont := _NZ_RECALL_ITA_SECTION_CONTINUATION.match(text, cursor):
                 if cont.start() in heading_positions:
                     break
                 if _NZ_RECALL_OPERAND_FOLLOWER.match(text, cont.end()):
+                    broken_plural = True
                     break
+                is_ambiguous |= cont["prefix"] in _NZ_RECALL_ITA_AMBIGUOUS_CODES
                 items.append((cont.span("ordinal"), not cont["letter"], cont.end()))
                 cursor = cont.end()
-            if len(items) < 2 or _NZ_RECALL_ITA_BROKEN_CONTINUATION.match(text, cursor):
+            if (
+                broken_plural
+                or len(items) < 2
+                or _NZ_RECALL_ITA_PLURAL_BROKEN_CODE.match(text, cursor)
+            ):
+                continue
+            if is_ambiguous and not has_strong_intro and not at_sentence_start:
                 continue
         else:
             if text[cursor : cursor + 1] in {"-", "–", "—"}:
                 continue
-        if _NZ_RECALL_OPERAND_FOLLOWER.match(text, cursor):
+            if _NZ_RECALL_ITA_BROKEN_CONTINUATION.match(text, cursor):
+                continue
+        sub_suffix = _NZ_RECALL_ITA_SUBSECTION_SUFFIX.match(text, cursor)
+        closer_pos = sub_suffix.end() if sub_suffix else cursor
+        if _NZ_RECALL_OPERAND_FOLLOWER.match(text, closer_pos):
             continue
-        closer = (
-            _NZ_RECALL_ITA_AMBIGUOUS_CLOSER
-            if is_ambiguous
-            else _NZ_RECALL_ITA_SECTION_CLOSER
-        )
-        if closer.match(text, cursor) is None:
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(text, closer_pos)
+        if heading is not None and not _NZ_RECALL_ITA_NON_HEADING_PAREN.match(
+            text, closer_pos
+        ):
+            closer_pos = heading.end()
+            if _NZ_RECALL_OPERAND_FOLLOWER.match(text, closer_pos):
+                continue
+        if is_ambiguous:
+            if not has_strong_intro:
+                if _NZ_RECALL_ITA_OF_ACT_CLOSER.match(text, closer_pos) is None:
+                    continue
+            elif _NZ_RECALL_ITA_AMBIGUOUS_CLOSER.match(text, closer_pos) is None:
+                continue
+        elif _NZ_RECALL_ITA_SECTION_CLOSER.match(text, closer_pos) is None:
             continue
-        end = cursor
+        end = closer_pos
         for span, is_plain_ordinal, _item_end in items:
             if is_plain_ordinal and span[0] not in heading_positions:
                 yield span
@@ -23126,25 +23190,21 @@ def _nz_recall_income_test_spans(
         prev_word, prev_start = _preceding_word_before(text, match.start())
         if prev_word in _NZ_RECALL_DETERMINER_WORDS:
             continue
+        prev_prev_word, _ = _preceding_word_before(text, prev_start)
+        two_words = f"{prev_prev_word} {prev_word}" if prev_prev_word else prev_word
+        has_statutory_intro = two_words in {
+            "subject to",
+            "reference to",
+            "as if",
+            "instead of",
+        } or prev_word in {"under", "of"}
         line_start = match.start() == 0 or text[match.start() - 1] in "\r\n"
-        if not line_start:
-            # Check positive statutory phrase immediately preceding Income Test
-            # (without truncating across arbitrary whitespace).
-            prev_prev_word, _ = _preceding_word_before(text, prev_start)
-            two_words = f"{prev_prev_word} {prev_word}" if prev_prev_word else prev_word
-            if two_words not in {
-                "subject to",
-                "reference to",
-                "as if",
-                "instead of",
-            } and prev_word not in {"under", "of"}:
+        if not has_statutory_intro:
+            if not (line_start and _NZ_RECALL_MEANS_AFTER.match(text, match.end())):
                 continue
         if _NZ_RECALL_OPERAND_FOLLOWER.match(text, match.end()):
             continue
         if _NZ_RECALL_INCOME_TEST_CLOSER.match(text, match.end()) is None:
-            continue
-        # At line start (definition heading), require "means" directly after.
-        if line_start and not re.match(r"[ \t]+(?i:means)\b", text[match.end() :]):
             continue
         yield match.span("ordinal")
 
