@@ -704,7 +704,7 @@ def _fake_tests(monkeypatch, outcomes):
 
     monkeypatch.setattr(universe, "run_companion_tests", fake)
     # Not a composition module: no owners to look up.
-    monkeypatch.setattr(universe, "composition_owners", lambda *a, **k: None)
+    monkeypatch.setattr(universe, "is_composition_module", lambda *a, **k: False)
     return calls
 
 
@@ -3747,3 +3747,347 @@ def test_r7_a_quote_at_the_start_of_the_path_is_read_as_the_engine_reads_it(
     b, _c = _trees(tmp_path, _base_files(), {})
     with pytest.raises(universe.UniverseError, match="would read it differently"):
         universe.engine_closure(b, ["us:'statutes/1/rate"])
+
+
+# --- Which companion tests run: the input closure (whole-tree run time) -----------
+
+TN_TEST = """\
+- name: tn_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/1/amount#input.demo_income: 1000
+  output:
+    us-tn:statutes/1/tn#tn_amount: 251
+"""
+X_ALONE_TEST = """\
+- name: x_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input: {}
+  output:
+    us:statutes/9/x#p: 1
+"""
+
+
+def _closure_files(**overrides: str) -> dict[str, str]:
+    return _base_files(
+        **{
+            "us-tn/statutes/1/tn.test.yaml": TN_TEST,
+            "us/statutes/9/x.yaml": X_MODULE,
+            "us/statutes/9/x.test.yaml": X_ALONE_TEST,
+        },
+        **overrides,
+    )
+
+
+def test_a_test_with_byte_identical_inputs_is_skipped_and_listed(
+    tools, real_engine, tmp_path
+):
+    b, c = _trees(
+        tmp_path, _closure_files(), {PRIMARY: RATE.format(value="0.25") + "# c\n"}
+    )
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert report["passed"], report["refusals"]
+    skipped = _unit(report, "us/statutes/9/x.yaml")["tests"]
+    assert skipped["skipped"] == "inputs byte-identical"
+    assert skipped["inputs"] == 2
+    # The test of a module two imports away from the primary still runs.
+    tn = _unit(report, "us-tn/statutes/1/tn.yaml")["tests"]
+    assert tn["candidate"]["cases"] == {"0:tn_case": "pass"}
+    selection = report["companion_test_selection"]
+    assert (selection["mode"], selection["runs"], selection["skipped"]) == (
+        "affected",
+        1,
+        1,
+    )
+
+
+def test_a_change_two_imports_away_still_runs_the_test_and_refuses(
+    tools, real_engine, tmp_path
+):
+    # Known-bad: tn imports amount, which imports the primary. A selection
+    # that followed only direct imports would skip tn's test.
+    b, c = _trees(tmp_path, _closure_files(), {PRIMARY: RATE.format(value="0.3")})
+    report = _validate(tools, b, c, {"demo_rate"})
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert (
+        "us-tn/statutes/1/tn.yaml: companion case tn_case fails on C"
+        in (report["refusals"])
+    )
+    assert _unit(report, "us/statutes/9/x.yaml")["tests"]["skipped"]
+
+
+def test_the_full_mode_runs_every_test(tools, real_engine, tmp_path):
+    b, c = _trees(
+        tmp_path, _closure_files(), {PRIMARY: RATE.format(value="0.25") + "# c\n"}
+    )
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root,
+        b,
+        c,
+        report,
+        composer=tools.composer,
+        tests=universe.TESTS_ALL,
+    )
+    assert report["passed"], report["refusals"]
+    x = _unit(report, "us/statutes/9/x.yaml")["tests"]
+    assert x["base"]["cases"] == x["candidate"]["cases"] == {"0:x_case": "pass"}
+    assert report["companion_test_selection"]["skipped"] == 0
+
+
+def test_an_unknown_test_mode_refuses(tmp_path):
+    with pytest.raises(universe.UniverseError, match="companion-test mode"):
+        universe.check_companion_tests(
+            Path("/engine"),
+            tmp_path,
+            tmp_path,
+            {"refusals": [], "units": []},
+            composer=Path("/c"),
+            tests="some",
+        )
+
+
+def _record_tests(monkeypatch) -> list[Path]:
+    trees: list[Path] = []
+
+    def fake(checkout, tree, module, composer=None, owner=None):
+        trees.append(Path(tree))
+        return _PASSING
+
+    monkeypatch.setattr(universe, "run_companion_tests", fake)
+    monkeypatch.setattr(universe, "is_composition_module", lambda *a, **k: False)
+    return trees
+
+
+def _selection_trees(tmp_path, test_text: str, candidate_test: str | None = None):
+    files = {
+        "us/statutes/1/amount.yaml": X_MODULE,
+        "us/statutes/1/amount.test.yaml": test_text,
+        "us/statutes/1/other.yaml": X_MODULE,
+    }
+    changes = {}
+    if candidate_test is not None:
+        changes["us/statutes/1/amount.test.yaml"] = candidate_test
+    return _trees(tmp_path, files, changes)
+
+
+@pytest.mark.parametrize(
+    "test_text",
+    [
+        "- name: 'case #1'\n  output: {}\n",
+        "- name: x\n  output: {\n",
+        "- name: x\n  name: y\n  output: {}\n",
+    ],
+    ids=["inexact-reference", "does-not-parse", "duplicate-key"],
+)
+def test_a_test_whose_closure_cannot_be_computed_still_runs(
+    monkeypatch, tmp_path, test_text
+):
+    # Known-bad: a ``#`` string that is not an exact module reference, a test
+    # file that does not parse, or a duplicate key leaves the closure
+    # unknown; identical bytes everywhere must not skip it.
+    b, c = _selection_trees(tmp_path, test_text)
+    calls = _record_tests(monkeypatch)
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("identical")
+    )
+    assert sorted(calls) == sorted([b, c])
+    assert report["refusals"] == []
+    assert report["companion_test_selection"]["skipped"] == 0
+
+
+def test_a_skipped_test_of_a_module_whose_artifact_changed_refuses(
+    monkeypatch, tmp_path
+):
+    # Byte-identical inputs and a changed compile result: the closure missed
+    # a file the engine reads, so the selection cannot be trusted.
+    b, c = _selection_trees(tmp_path, "- name: x\n  output: {}\n")
+    calls = _record_tests(monkeypatch)
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("changed")
+    )
+    assert calls == []
+    assert report["refusals"] == [
+        "us/statutes/1/amount.yaml: every input of its companion test is "
+        "byte-identical, but its compile result is changed: the input closure "
+        "missed a file the engine reads"
+    ]
+
+
+@pytest.mark.parametrize("reads_other", [False, True])
+def test_a_run_test_that_reads_outside_its_closure_refuses(
+    monkeypatch, tmp_path, reads_other
+):
+    # The candidate's test file differs, so the test runs on both trees; a
+    # read of a tree file outside its closure refuses the selection.
+    b, c = _selection_trees(
+        tmp_path, "- name: x\n  output: {}\n", "- name: x\n  output: {}\n# c\n"
+    )
+
+    def fake(checkout, tree, module, composer=None, owner=None):
+        (Path(tree) / module).read_text()
+        if reads_other:
+            (Path(tree) / "us/statutes/1/other.yaml").read_text()
+        return _PASSING
+
+    monkeypatch.setattr(universe, "run_companion_tests", fake)
+    monkeypatch.setattr(universe, "is_composition_module", lambda *a, **k: False)
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("identical")
+    )
+    expected = [
+        f"us/statutes/1/amount.yaml: its companion test on the {label} tree read "
+        "us/statutes/1/other.yaml outside its input closure, so the closure "
+        "cannot select tests"
+        for label in ("candidate", "base")
+    ]
+    assert report["refusals"] == (expected if reads_other else [])
+    assert (
+        "tree_reads" not in _unit(report, "us/statutes/1/amount.yaml")["tests"]["base"]
+    )
+
+
+def test_the_closure_follows_every_named_module_and_the_test_references(tmp_path):
+    b, _c = _trees(tmp_path, _closure_files(), {})
+    closures = universe._InputClosures(b)
+    assert closures.closure("us-tn/statutes/1/tn.yaml") == {
+        "us-tn/statutes/1/tn.test.yaml",
+        "us-tn/statutes/1/tn.yaml",
+        "us/statutes/1/amount.yaml",
+        PRIMARY,
+    }
+    assert closures.closure("us/statutes/9/x.yaml") == {
+        "us/statutes/9/x.test.yaml",
+        "us/statutes/9/x.yaml",
+    }
+
+
+def _owner_trees(tmp_path):
+    """Composition layouts of the owner tests, as (name, base, candidate)."""
+    importing = RATE.format(value="0.25").replace(
+        "rules:", "imports:\n  - us:statutes/9/s\nrules:"
+    )
+    layouts = {
+        "two-owners": (_d1_files("us:statutes/9/xp#p", "1"), {}),
+        "unowned": (_d1_files("us:statutes/9/xp#p", "1", owners=()), {}),
+        "owned-on-c": (
+            {
+                **_d1_files("us:statutes/9/xp#p", "1", owners=("two",)),
+                "programs/us/one/fy-2026.yaml": BENEFIT_PROGRAM,
+            },
+            {PRIMARY: importing},
+        ),
+        "implicit": (
+            _base_files(
+                **{
+                    "us/statutes/9/xp.yaml": X_PARAMETER,
+                    "us/statutes/9/x.yaml": X_IMPLICIT,
+                    "programs/us/x-implicit/fy-2026.yaml": X_IMPLICIT_PROGRAM,
+                    "programs/us/two/fy-2026.yaml": X_PROGRAM.replace("us/x", "us/two"),
+                }
+            ),
+            {},
+        ),
+        "unreadable-program": (
+            _base_files(
+                **{
+                    "us/statutes/9/xp.yaml": X_PARAMETER,
+                    "us/statutes/9/x.yaml": X_COMPOSITION,
+                    "programs/us/x/fy-2026.yaml": MERGE_KEY_PROGRAM,
+                    "programs/us/two/fy-2026.yaml": X_PROGRAM.replace("us/x", "us/two"),
+                }
+            ),
+            {},
+        ),
+    }
+    for name, (files, changes) in layouts.items():
+        b, c = _trees(tmp_path / name, files, changes)
+        yield name, b, c
+
+
+def test_the_owner_index_gives_the_resolver_answer_for_every_module(
+    tools, real_engine, tmp_path
+):
+    found = {}
+    for name, b, c in _owner_trees(tmp_path):
+        for label, tree in (("b", b), ("c", c)):
+            modules = [
+                module
+                for module in universe.enumerate_units(tree).modules
+                if universe.is_composition_module(tree, module)
+            ]
+            assert modules, name
+            index = universe.composition_owner_index(
+                real_engine.root, tree, modules, tools.composer
+            )
+            for module in modules:
+                assert index[module] == universe.composition_owners(
+                    real_engine.root, tree, module, tools.composer
+                ), (name, label, module)
+                found[(name, label, module)] = index[module]
+    # The layouts reach every kind of answer: several owners, none, an
+    # owner on one tree only, and an owner through an implicit scope.
+    assert found[("two-owners", "b", "us/statutes/9/s.yaml")] == [
+        "programs/us/one/fy-2026.yaml",
+        "programs/us/two/fy-2026.yaml",
+    ]
+    assert found[("unowned", "b", "us/statutes/9/s.yaml")] == []
+    assert found[("owned-on-c", "b", "us/statutes/9/s.yaml")] == [
+        "programs/us/two/fy-2026.yaml"
+    ]
+    assert (
+        "programs/us/one/fy-2026.yaml"
+        in (found[("owned-on-c", "c", "us/statutes/9/s.yaml")])
+    )
+    assert found[("unreadable-program", "b", "us/statutes/9/x.yaml")] == [
+        "programs/us/two/fy-2026.yaml"
+    ]
+
+
+@pytest.mark.parametrize("when", ["before-its-read", "after-its-read"])
+def test_the_owner_index_refuses_a_tree_that_changes_while_it_reads(
+    real_engine, tools, tmp_path, monkeypatch, when
+):
+    b, _c = _trees(tmp_path, _d1_files("us:statutes/9/xp#p", "1"), {})
+    from axiom_encode.harness import validator_pipeline as vp
+
+    real = vp._safe_load_unique_keys
+    touched = []
+
+    def mutate(text):
+        if touched:
+            return real(text)
+        touched.append(True)
+        if when == "before-its-read":
+            # The module was stamped before any file is parsed; it changes
+            # while the programs are read.
+            path = b / "us/statutes/9/s.yaml"
+            path.write_text(path.read_text() + "# changed\n")
+            return real(text)
+        # The first file parsed changes after it was read and parsed: no
+        # later read sees it, only the final recheck of every stamp.
+        payload = real(text)
+        changed = [
+            path for path in sorted(b.rglob("*.yaml")) if path.read_text() == text
+        ]
+        assert changed
+        for path in changed:
+            path.write_text(text + "# changed\n")
+        return payload
+
+    monkeypatch.setattr(vp, "_safe_load_unique_keys", mutate)
+    with pytest.raises(universe.UniverseError, match="changed while"):
+        universe.composition_owner_index(
+            real_engine.root, b, ["us/statutes/9/s.yaml"], tools.composer
+        )
