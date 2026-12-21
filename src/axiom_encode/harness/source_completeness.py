@@ -10697,21 +10697,25 @@ def _analyze_rulespec_payload(
             missing_source_values.append(float(occurrence.value))
             missing_occurrences.append(occurrence)
     missing_values = sorted(set(missing_source_values))
-    obligation_shadow = numeric_recall_obligation_shadow(
-        source_text,
-        demanded=[
-            (
-                occurrence,
-                source_recall_map.source_span(occurrence.start, occurrence.end),
-            )
-            for occurrence in source_occurrences
-        ],
-        missing=[
-            (occurrence, recall_map.source_span(occurrence.start, occurrence.end))
-            for occurrence in missing_occurrences
-        ],
-        corpus_citation_path=corpus_citation_path,
-    )
+    # Report-only: a failure here never touches the analysis.
+    try:
+        obligation_shadow = numeric_recall_obligation_shadow(
+            source_text,
+            demanded=[
+                (
+                    occurrence,
+                    source_recall_map.source_span(occurrence.start, occurrence.end),
+                )
+                for occurrence in source_occurrences
+            ],
+            missing=[
+                (occurrence, recall_map.source_span(occurrence.start, occurrence.end))
+                for occurrence in missing_occurrences
+            ],
+            corpus_citation_path=corpus_citation_path,
+        )
+    except Exception:
+        obligation_shadow = None
     repair_context = _numeric_recall_repair_context(
         missing_occurrences,
         recall_text=unrepresented_recall_text,

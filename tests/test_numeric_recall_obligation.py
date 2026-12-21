@@ -1,14 +1,16 @@
 """The report-only positive-obligation reading of numeric recall.
 
-All source text here is synthetic. Each signal has a shape that makes the
-number an obligation; the must-be-obligation cases cover the strict rules
-(ambiguity is an obligation). The shadow never changes an issue.
+All source text here is synthetic. A number is an obligation unless a layout
+proof holds; each value signal names why a number is an obligation, each
+layout proof has a shape, and the shadow never changes an analysis.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import re
+import time
 
 import pytest
 import yaml
@@ -24,15 +26,22 @@ from axiom_encode.harness.validator_pipeline import (
 
 REG = "us-zz/regulation/agency/chapter-9/block-4"
 VALUE_UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
+NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
 def _read(text: str, number: str, nth: int = 0) -> ob.ObligationReading:
-    matches = [m for m in re.finditer(re.escape(number), text)]
-    match = matches[nth]
+    match = list(re.finditer(re.escape(number), text))[nth]
     return ob.classify_numeric_occurrence(text, (match.start(), match.end()))
 
 
-# -- one shape per positive signal ----------------------------------------------
+def _every_number(text: str) -> list[tuple[str, ob.ObligationReading]]:
+    return [
+        (m.group(0), ob.classify_numeric_occurrence(text, (m.start(), m.end())))
+        for m in NUMBER.finditer(text)
+    ]
+
+
+# -- value signals ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -51,73 +60,14 @@ def _read(text: str, number: str, nth: int = 0) -> ob.ObligationReading:
         ("The result 5 + 7 is carried.", "5", "operand:sign"),
         ("The rule took effect January 1, 2024.", "2024", "date"),
         ("The rule took effect on 10/01/2024 statewide.", "2024", "date"),
-    ],
-)
-def test_each_positive_signal(text, number, signal):
-    reading = _read(text, number)
-    assert reading.obligation
-    assert reading.signal == signal
-
-
-def test_quantity_header_table_cell_is_an_obligation():
-    text = "Household size Maximum allotment\n1 291\n2 535\n3 766\n"
-    reading = _read(text, "535")
-    assert reading == ob.ObligationReading(True, "table:quantity-header")
-
-
-def test_non_quantity_header_table_cell_has_no_signal():
-    text = "Section Page\n1 14\n2 15\n3 16\n"
-    assert _read(text, "15") == ob.ObligationReading(False, "table:non-quantity-header")
-
-
-def test_table_without_a_header_is_an_obligation():
-    text = "1 14\n2 15\n3 16\n"
-    assert _read(text, "15") == ob.ObligationReading(
-        True, "ambiguous:table-without-header"
-    )
-
-
-# -- must be an obligation (strict) --------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("text", "number", "nth"),
-    [
-        # A condition verb or person attribute before a bare number.
-        ("If the person turns 21 (or 25 under the next rule), stop.", "21", 0),
-        ("If the person turns 21 (or 25 under the next rule), stop.", "25", 0),
-        ("A member who is 70 or older is exempt.", "70", 0),
-        ("Any person aged 62 is exempt.", "62", 0),
-        ("A child under age 19 is counted.", "19", 0),
-        ("The payment is due on the 10th of each month.", "10", 0),
-        # A noun or abbreviation the reader cannot type after the number.
-        ("The worker must earn 4 XYs before the claim.", "4", 0),
-        ("A worker with only 1 XY. The rest wait.", "1", 0),
-        ("Each member receives 3 meals daily.", "3", 0),
-        # A number joined by a hyphen to a word.
-        ("The 12-XY rule applies.", "12", 0),
-        # Former known-bad shapes: years of age, a hyphenated period, cents,
-        # and a spelled-out month count.
-        ("A person 18 years of age or older is an adult.", "18", 0),
-        ("The rule lasts for a five-year period.", "five", 0),
-        ("The household pays $20.01 or more.", "20.01", 0),
-        ("Count income from month five onward.", "five", 0),
-    ],
-)
-def test_must_be_obligation(text, number, nth):
-    assert _read(text, number, nth).obligation, (text, number)
-
-
-@pytest.mark.parametrize(
-    ("text", "number", "signal"),
-    [
         ("If the person turns 21, stop.", "21", "operand:after-predicate"),
         ("Rule 4 widgets each.", "4", "ambiguous:untyped-noun-after"),
         ("Rule 4 XYs each.", "4", "ambiguous:untyped-abbreviation-after"),
         ("Rule 12-XY applies.", "12", "ambiguous:hyphen-compound"),
+        ("See Chart 7 for the table.", "7", "default:no-layout-proof"),
     ],
 )
-def test_each_strict_rule(text, number, signal):
+def test_each_value_signal(text, number, signal):
     assert _read(text, number) == ob.ObligationReading(True, signal)
 
 
@@ -128,31 +78,173 @@ def test_currency_sign_inside_the_span_is_an_obligation():
     assert reading == ob.ObligationReading(True, "unit:currency")
 
 
-def test_unmapped_span_is_an_obligation():
-    assert ob.classify_numeric_occurrence("abc", None).obligation
-    assert ob.classify_numeric_occurrence("abc", (2, 9)).obligation
+def test_table_cells():
+    quantity = "Household size Maximum allotment\n1 291\n2 535\n3 766\n"
+    assert _read(quantity, "535") == ob.ObligationReading(True, "table:quantity-header")
+    headerless = "1 14\n2 15\n3 16\n"
+    assert _read(headerless, "15") == ob.ObligationReading(
+        True, "ambiguous:table-without-header"
+    )
+    unknown = "Item Value\nA 1,580 1,700\nB 2,137 2,300\n"
+    assert _read(unknown, "2,137") == ob.ObligationReading(True, "table:value-header")
+
+
+# -- the strict default: every one of these numbers is an obligation -------------
+
+MUST_BE_OBLIGATIONS = (
+    # Tables whose header is not all layout words.
+    "Number of persons Income\n1 1,580\n2 2,137",
+    "Family size Gross Net\n1 1580 1215\n2 2137 1644",
+    "Persons Gross Net\n1 1580 1215\n2 2137 1644",
+    "Item Value\nA 1,580 1,700\nB 2,137 2,300",
+    "Category Amount\nElderly 535\nDisabled 600",
+    "| Item | Value |\n| --- | --- |\n| A | 1,580 |\n| B | 2,137 |",
+    # A colon or appositive label before the value.
+    "Resources: 2,750 for most households; 4,250 for elderly households.",
+    "The standard deduction: 175.",
+    "The standard deduction, 175, is allowed.",
+    "Utility allowance \u2014 350.",
+    # Glued-dash range endpoints.
+    "Persons 16-59 must register.",
+    "Members aged 18\u201349 are covered.",
+    "Children 0-5 are exempt.",
+    # Arithmetic and complement verbs.
+    "Deduct 50 from income.",
+    "Subtract 20 from the total.",
+    "Add 10 to the amount.",
+    "The member gets 40.",
+    "The worker is paid 200.",
+    "The household pays 75.",
+    "When income reaches 900, stop.",
+    "A credit worth 30 applies.",
+    # Comparison tails.
+    "Persons 60 and higher qualify.",
+    "Ages 18 and above.",
+    "Income 500 and below.",
+    "Members 65 and over.",
+    "Earnings 100 and under.",
+    "Units 3 and more.",
+    "Units 3 and less.",
+    # Dates without a year.
+    "Effective October 1 the rule applies.",
+    "On Oct. 1 the rule applies.",
+    # A condition verb or person attribute before a bare number.
+    "If the person turns 21 (or 25 under the next rule), stop.",
+    "A member who is 70 or older is exempt.",
+    "Any person aged 62 is exempt.",
+    "A child under age 19 is counted.",
+    "The payment is due on the 10th of each month.",
+    # A noun or abbreviation the reader cannot type after the number.
+    "The worker must earn 4 XYs before the claim.",
+    "A worker with only 1 XY. The rest wait.",
+    "Each member receives 3 meals daily.",
+    "The 12-XY rule applies.",
+    # Years of age and cents.
+    "A person 18 years of age or older is an adult.",
+    "The household pays $20.01 or more.",
+    # Labels that no reader structure proves to be layout.
+    "See Chart 7 for the table.",
+    "See Example 3 below.",
+    "Per Sections 100-5 or 100-8 of the code.",
+)
+
+
+@pytest.mark.parametrize("text", MUST_BE_OBLIGATIONS)
+def test_must_be_obligation(text):
+    readings = _every_number(text)
+    assert readings
+    assert all(reading.obligation for _, reading in readings), readings
 
 
 @pytest.mark.parametrize(
     ("text", "number"),
     [
-        ("See Example 1 below.", "1"),
-        ("Step 4 Determine the household size.", "4"),
-        ("1. The household reports the change.", "1"),
-        ("Level 2 Domiciliary Care is listed.", "2"),
+        ("The rule lasts for a five-year period.", "five"),
+        ("Count income from month five onward.", "five"),
     ],
 )
-def test_layout_numbers_have_no_signal(text, number):
-    assert _read(text, number) == ob.ObligationReading(False, "none")
+def test_spelled_numbers_must_be_obligations(text, number):
+    assert _read(text, number).obligation
 
 
-def test_coordinated_locators_inherit_no_signal():
-    text = "See Charts 1 and 2 for the list."
-    assert not _read(text, "1").obligation
-    assert not _read(text, "2").obligation
+def test_unmapped_span_is_an_obligation():
+    assert ob.classify_numeric_occurrence("abc", None).obligation
+    assert ob.classify_numeric_occurrence("abc", (2, 9)).obligation
 
 
-# -- the shadow never changes a refusal ----------------------------------------
+# -- layout proofs ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "number", "signal"),
+    [
+        ("Step 4 Determine the household size.", "4", "layout:reference"),
+        ("See section 5 of the act.", "5", "layout:reference"),
+        ("See sections 1 and 2 for the list.", "2", "layout:reference"),
+        ("Complete line 12 of the form.", "12", "layout:reference"),
+        ("Use Form XY-12 for that.", "12", "layout:reference"),
+        ("Page 3 of 9", "3", "layout:reference"),
+        ("Section Page\n1 14\n2 15\n3 16\n", "15", "layout:table-header"),
+        ("Item No. Page\n1 14\n2 15\n3 16\n", "15", "layout:table-header"),
+        (
+            "The end of part one.\n\n13\n\nThe next part.",
+            "13",
+            "layout:no-lexical-context",
+        ),
+    ],
+)
+def test_each_layout_proof(text, number, signal):
+    assert _read(text, number) == ob.ObligationReading(False, signal)
+
+
+def test_all_capitals_designator_is_not_a_layout_proof():
+    assert _read("The SUA 350 applies.", "350").obligation
+
+
+# -- cost --------------------------------------------------------------------------
+
+
+def test_context_is_a_bounded_window():
+    """A number reads the same in a long paragraph and in its own window."""
+
+    filler = "word " * 4000
+    text = filler + "The standard deduction: 175." + filler
+    start = text.index("175")
+    long_reading = ob.classify_numeric_occurrence(text, (start, start + 3))
+    assert long_reading == ob.classify_numeric_occurrence(
+        "The standard deduction: 175.", (24, 27)
+    )
+
+
+def test_shadow_cost_stays_linear_in_the_numbers():
+    sentence = "The household of 3 pays $25 each month and 12 more under rule 7. "
+    text = sentence * 2000  # 8,000 numbers, about 130 KB, one paragraph
+    spans = [(m.start(), m.end()) for m in NUMBER.finditer(text)]
+    occurrences = [(_Occ(float(text[a:b])), (a, b)) for a, b in spans]
+    started = time.perf_counter()
+    shadow = ob.numeric_recall_obligation_shadow(
+        text, demanded=occurrences, missing=occurrences, corpus_citation_path=REG
+    )
+    assert time.perf_counter() - started < ob.SHADOW_TIME_BUDGET_SECONDS
+    assert shadow["demanded_count"] == len(spans) == 8000
+    assert not any(item["signal"] == "ambiguous:budget" for item in shadow["demanded"])
+    assert len(shadow["demanded"]) == ob.SHADOW_ITEM_LIMIT
+    assert shadow["demanded_truncated"] is True
+
+
+def test_shadow_over_budget_records_obligations(monkeypatch):
+    monkeypatch.setattr(ob, "SHADOW_TIME_BUDGET_SECONDS", -1.0)
+    shadow = ob.numeric_recall_obligation_shadow(
+        "13",
+        demanded=[(_Occ(13.0), (0, 2))],
+        missing=[(_Occ(13.0), (0, 2))],
+        corpus_citation_path=REG,
+    )
+    assert shadow["demanded"][0]["signal"] == "ambiguous:budget"
+    assert shadow["would_lift_values"] == []
+
+
+# -- the shadow never changes an analysis ---------------------------------------
 
 
 def _analysis(source: str, scalars: tuple[float, ...] = ()):
@@ -182,52 +274,54 @@ def _analysis(source: str, scalars: tuple[float, ...] = ()):
     )
 
 
+LIFT_SOURCE = "The fee is $40.\n\n13\n\nThe end of the notice."
 SOURCES = (
+    LIFT_SOURCE,
     "The household pays $25 each month. See Chart 7 for the table.",
     "If the person turns 21 (or 25 under the next rule), benefits stop.",
     "Household size Maximum allotment\n1 291\n2 535\n3 766\n",
-    "See Example 3 below. The fee is $40.",
 )
 
 
+def _without_shadow(analysis):
+    return dataclasses.replace(analysis, numeric_recall_obligation_shadow=None)
+
+
 @pytest.mark.parametrize("source", SOURCES)
-def test_shadow_never_changes_an_issue(source, monkeypatch):
+def test_shadow_never_changes_the_analysis(source, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(sc, "numeric_recall_obligation_shadow", lambda *a, **k: None)
+        without = _analysis(source)
+    assert without.numeric_recall_obligation_shadow is None
     with_shadow = _analysis(source)
     assert with_shadow.numeric_recall_obligation_shadow is not None
+    assert _without_shadow(with_shadow) == without
 
-    def _raising(*args, **kwargs):
-        raise AssertionError("shadow must not be needed")
 
-    monkeypatch.setattr(sc, "numeric_recall_obligation_shadow", lambda *a, **k: None)
-    without = _analysis(source)
-    assert without.numeric_recall_obligation_shadow is None
-    assert without.issues == with_shadow.issues
-    assert (
-        without.missing_source_numeric_occurrence_count,
-        without.covered_source_numeric_occurrence_count,
-        without.source_numeric_occurrence_count,
-        without.numeric_recall_discharges,
-    ) == (
-        with_shadow.missing_source_numeric_occurrence_count,
-        with_shadow.covered_source_numeric_occurrence_count,
-        with_shadow.source_numeric_occurrence_count,
-        with_shadow.numeric_recall_discharges,
-    )
-    # A classifier that fails is recorded as an obligation, never raised.
-    monkeypatch.setattr(
-        sc, "numeric_recall_obligation_shadow", ob.numeric_recall_obligation_shadow
-    )
-    monkeypatch.setattr(ob, "classify_numeric_occurrence", _raising)
-    failing = _analysis(source)
-    assert failing.issues == with_shadow.issues
+@pytest.mark.parametrize("source", SOURCES)
+def test_failing_shadow_never_changes_the_analysis(source, monkeypatch):
+    baseline = _analysis(source)
+
+    def _simulated_failure(*args, **kwargs):
+        raise RuntimeError("simulated shadow failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ob, "classify_numeric_occurrence", _simulated_failure)
+        failing = _analysis(source)
+    assert _without_shadow(failing) == _without_shadow(baseline)
     shadow = failing.numeric_recall_obligation_shadow
     assert shadow["non_obligation_count"] == 0
-    assert not shadow["would_lift_values"]
+    assert shadow["would_lift_values"] == []
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sc, "numeric_recall_obligation_shadow", _simulated_failure)
+        raised = _analysis(source)
+    assert raised.numeric_recall_obligation_shadow is None
+    assert _without_shadow(raised) == _without_shadow(baseline)
 
 
 def test_shadow_reports_signals_and_lifts():
-    source = "The household pays $25 each month. See Chart 7 for the table."
-    analysis = _analysis(source)
+    analysis = _analysis(LIFT_SOURCE)
     refused = {
         float(issue.expected.removeprefix("named scalar for "))
         for issue in analysis.issues
@@ -236,40 +330,57 @@ def test_shadow_reports_signals_and_lifts():
     shadow = analysis.numeric_recall_obligation_shadow
     assert shadow["schema"] == ob.SHADOW_SCHEMA
     by_value = {item["value"]: item for item in shadow["demanded"]}
-    assert by_value[25.0]["obligation"] and by_value[25.0]["signal"] == "unit:currency"
-    assert set(shadow["refused_values"]) == refused
-    assert 25.0 in refused and 25.0 not in shadow["would_lift_values"]
-    # The label number has no positive signal: the shadow would lift it.
-    assert 7.0 in refused and shadow["would_lift_values"] == [7.0]
+    assert by_value[40.0]["signal"] == "unit:currency"
+    assert by_value[13.0]["obligation"] is False
+    assert by_value[13.0]["signal"] == "layout:no-lexical-context"
+    assert set(shadow["refused_values"]) == refused == {13.0, 40.0}
+    assert shadow["would_lift_values"] == [13.0]
+    assert shadow["would_lift_count"] == 1
+    assert shadow["refused_count"] == 2
     assert shadow["would_lift_refusal"] is False
     assert shadow["demanded_count"] == (
         shadow["obligation_count"] + shadow["non_obligation_count"]
     )
 
 
-def test_shadow_would_lift_a_refusal_with_no_signal():
+def test_shadow_would_lift_a_refusal_with_a_layout_proof():
     shadow = ob.numeric_recall_obligation_shadow(
-        "See Chart 7 for the table.",
-        demanded=[(_Occ(7.0), (10, 11))],
-        missing=[(_Occ(7.0), (10, 11))],
+        "13",
+        demanded=[(_Occ(13.0), (0, 2))],
+        missing=[(_Occ(13.0), (0, 2))],
         corpus_citation_path=REG,
     )
-    assert shadow["refused_values"] == [7.0]
-    assert shadow["would_lift_values"] == [7.0]
+    assert shadow["refused_values"] == [13.0]
+    assert shadow["would_lift_values"] == [13.0]
     assert shadow["would_lift_refusal"] is True
 
 
 def test_shadow_keeps_a_value_with_one_obligated_occurrence():
-    text = "Pay 7 dollars. See Chart 7 for the table."
-    spans = [(m.start(), m.end()) for m in re.finditer("7", text)]
+    text = "Pay 13 dollars.\n\n13\n\nThe end."
+    spans = [(m.start(), m.end()) for m in re.finditer("13", text)]
     shadow = ob.numeric_recall_obligation_shadow(
         text,
-        demanded=[(_Occ(7.0), span) for span in spans],
-        missing=[(_Occ(7.0), span) for span in spans],
+        demanded=[(_Occ(13.0), span) for span in spans],
+        missing=[(_Occ(13.0), span) for span in spans],
         corpus_citation_path=REG,
     )
+    assert [item["obligation"] for item in shadow["demanded"]] == [True, False]
     assert shadow["would_lift_values"] == []
     assert shadow["would_lift_refusal"] is False
+
+
+def test_shadow_caps_the_value_lists():
+    text = "\n\n".join(str(n) for n in range(1, ob.SHADOW_ITEM_LIMIT + 11))
+    occurrences = [
+        (_Occ(float(m.group(0))), (m.start(), m.end())) for m in NUMBER.finditer(text)
+    ]
+    shadow = ob.numeric_recall_obligation_shadow(
+        text, demanded=occurrences, missing=occurrences, corpus_citation_path=REG
+    )
+    assert shadow["refused_count"] == ob.SHADOW_ITEM_LIMIT + 10
+    assert len(shadow["refused_values"]) == ob.SHADOW_ITEM_LIMIT
+    assert len(shadow["would_lift_values"]) == ob.SHADOW_ITEM_LIMIT
+    assert shadow["values_truncated"] is True
 
 
 class _Occ:

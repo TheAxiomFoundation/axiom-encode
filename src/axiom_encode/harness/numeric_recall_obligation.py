@@ -1,29 +1,41 @@
 """Positive-obligation reading of numeric recall (report-only shadow).
 
 Numeric recall works by exclusion: every source number is an obligation
-unless a shape rule proves it is layout. This module reads the opposite
-way, for report only. A source number is an obligation when a positive
-structural signal, read with the reader's existing structures, shows that it
-is a legal value:
+unless a shape rule proves it is layout. This module reads every number that
+recall still demands, for report only, and asks whether a layout proof would
+release it. The default is strict: a number is an obligation unless a
+positive LAYOUT proof holds, or unless the number has no lexical context at
+all.
+
+Value signals are read first and only name the reason for the obligation:
 
 1. ``unit``: a currency sign or word, a percent or rate marker, or a unit or
    quantity noun bound to the number (before or after it).
-2. ``operand``: the number is an operand of a comparison, limit, range,
-   fraction or arithmetic phrase, or the complement of a verb, function word
-   or person attribute.
-3. ``date``: the number is a date component.
-4. ``table``: the number sits in a table block whose header names a quantity.
+2. ``operand``: an operand of a comparison, limit, range, fraction or
+   arithmetic phrase, or the complement of a verb, function word or person
+   attribute.
+3. ``date``: a date component.
+4. ``table``: a cell in a table whose header names a quantity, a table
+   without a header, or a table whose header is not all layout words.
+5. ``ambiguous``: an unmapped position, a number joined to a word by a
+   hyphen, or a noun or abbreviation after the number that the reader cannot
+   type.
 
-When the context cannot be read the number is an obligation too: an
-unmapped position, a table block without a header, a number joined by a
-hyphen to a word, or a number directly followed by a noun or abbreviation
-that the reader cannot type. Every other number has no positive signal.
+A number with no value signal is still an obligation (``default``) unless a
+layout proof holds:
 
-The word and sign sets come from structures the reader already uses
-(``validator_pipeline`` currency, rate, date, limitation and fraction
-patterns; ``source_completeness`` recall-unit, quantity-caption,
-locator-quantity, locator-arithmetic, quantity-continuation, gate-predicate
-and noun-head structures; the CLI's source-quantity unit body).
+- ``layout:reference``: the number is inside a reference or locator the
+  reader already recognizes (section, paragraph, part, chapter, schedule,
+  article, subsection, column, step and title references, statute and code
+  citations, form numbers and form lines, page counters, Federal Register,
+  Public Law and Statutes at Large citations).
+- ``layout:table-header``: a table cell whose header holds only layout words.
+- ``layout:no-lexical-context``: no letter stands near the number in its
+  paragraph.
+
+Context is a bounded window around the number (`_WINDOW` characters each
+side, clipped at the paragraph), so the cost per number does not grow with
+the source.
 
 `numeric_recall_obligation_shadow` builds the per-attempt record. It never
 raises and never changes an issue, a check outcome or a refusal.
@@ -32,20 +44,49 @@ raises and never changes an issue, a check outcome or a refusal.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
 SHADOW_SCHEMA = "numeric-recall-obligation-shadow/v1"
-# At most this many demanded numbers are listed; the counts cover all.
+# At most this many demanded numbers and values are listed; the counts cover
+# all.
 SHADOW_ITEM_LIMIT = 400
+# The shadow stops reading after this many seconds; every number left is
+# recorded as an obligation (`ambiguous:budget`).
+SHADOW_TIME_BUDGET_SECONDS = 5.0
+# Characters of context read on each side of a number, before the paragraph
+# clip.
+_WINDOW = 250
+# Header words that only name a layout column (from the review of the
+# shadow: page, section, line, code, item number), and the function words a
+# header may join them with.
+_LAYOUT_HEADER_WORDS = frozenset(
+    {
+        "code",
+        "codes",
+        "item",
+        "items",
+        "line",
+        "lines",
+        "no",
+        "number",
+        "numbers",
+        "page",
+        "pages",
+        "section",
+        "sections",
+    }
+)
+_HEADER_FUNCTION_WORDS = frozenset({"and", "of", "the"})
 
 
 @dataclass(frozen=True)
 class ObligationReading:
     obligation: bool
-    signal: str  # e.g. "unit:currency", "operand:before", "none"
+    signal: str  # e.g. "unit:currency", "layout:reference", "default:..."
 
 
 @lru_cache(maxsize=1)
@@ -59,12 +100,6 @@ def _structures() -> dict[str, Any]:
     unit_word = re.compile(
         rf"(?:{sc._RECALL_UNIT_WORD}|{sc._US_MANUAL_QUANTITY_WORD})\Z"
     )
-    try:  # the CLI's source-quantity unit body (units after a number)
-        from axiom_encode import cli
-
-        quantity_body = cli._SOURCE_QUANTITY_BODY_PATTERN
-    except Exception:  # pragma: no cover - optional
-        quantity_body = None
     month_year = re.compile(
         rf"(?<![\d/])(?:0?[1-9]|1[0-2])/{vp._TEMPORAL_YEAR_BODY}{vp._TEMPORAL_YEAR_END}"
     )
@@ -92,7 +127,22 @@ def _structures() -> dict[str, Any]:
         "can_head_noun": sc._excepted_item_can_head_noun,
         "following_ok": frozenset(sc._US_LOCATOR_FOLLOWING_WORDS),
         "unit_word_before": unit_word,
-        "quantity_body": quantity_body,
+        # References and locators the reader already recognizes. The
+        # all-capitals designator form (`[A-Z]{2,6} N`) is left out: an
+        # abbreviation before a number can name an amount.
+        "layout_patterns": tuple(
+            pattern
+            for pattern in vp._SOURCE_REFERENCE_PATTERNS
+            if "[A-Z]{2,6}" not in pattern.pattern
+        )
+        + (
+            vp._STRUCTURAL_SOURCE_SECTION_PATTERN,
+            vp._STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN,
+            vp._STRUCTURAL_SOURCE_FORM_LINE_PATTERN,
+            vp._STRUCTURAL_SOURCE_FORM_LINES_PATTERN,
+            vp._STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN,
+        )
+        + tuple(sc._US_BIBLIOGRAPHIC_NUMERIC_RECALL_LOCATORS),
         "date_patterns": (
             vp._ENGLISH_MONTH_DAY_YEAR_PATTERN,
             vp._ENGLISH_DAY_MONTH_YEAR_PATTERN,
@@ -255,6 +305,17 @@ def classify_numeric_occurrence(
     start, end = span
     if not (0 <= start < end <= len(source_text)):
         return ObligationReading(True, "ambiguous:unmapped")
+    low = max(0, start - _WINDOW)
+    high = min(len(source_text), end + _WINDOW)
+    if low or high < len(source_text):
+        # Read only a bounded window: the cost per number stays constant.
+        return classify_numeric_occurrence(
+            source_text[low:high],
+            (start - low, end - low),
+            profile=profile,
+            occurrence=occurrence,
+            _coordination=_coordination,
+        )
     s = _structures()
     sc, vp = s["sc"], s["vp"]
     raw = source_text[start:end]
@@ -291,10 +352,6 @@ def classify_numeric_occurrence(
         rf"[ \t]*-?{sc._US_LOCATOR_UNIT_AFTER.pattern}", unit_after
     ):
         return ObligationReading(True, "unit:after")
-    if s["quantity_body"] is not None:
-        tail = re.match(r"[ \t]*-?[ \t]*", unit_after)
-        if s["quantity_body"].match(unit_after[tail.end() :]):
-            return ObligationReading(True, "unit:after")
     continuation = sc._LEADING_PAGE_NUMBER_QUANTITY_CONTINUATION.match(unit_after)
     if continuation and not re.match(
         r"\s*(?:or|and)\s+\$?\d", continuation.group(0), re.IGNORECASE
@@ -340,7 +397,9 @@ def classify_numeric_occurrence(
     if vp._WORD_QUANTITY_FRACTION_PATTERN.search(
         window[max(0, offset - 12) : offset + len(raw) + 12]
     ):
-        for match in vp._WORD_QUANTITY_FRACTION_PATTERN.finditer(window):
+        for match in vp._WORD_QUANTITY_FRACTION_PATTERN.finditer(
+            window, max(0, offset - 40), offset + len(raw) + 40
+        ):
             if match.start() <= offset and offset + len(raw) <= match.end():
                 return ObligationReading(True, "operand:fraction")
     stripped_before = before.rstrip(" \t")
@@ -357,7 +416,7 @@ def classify_numeric_occurrence(
                 operator = match.group(0)
                 # A hyphen glued to letters is a compound word, not minus.
                 if re.search(
-                    r"[+*/=×·∙∗]|\s[−–-]\s|plus|minus|less|mal", operator, re.IGNORECASE
+                    r"[+*/=×·∙∗]|\s[−–-]\s|plus|minus|less", operator, re.IGNORECASE
                 ):
                     return ObligationReading(True, "operand:arithmetic")
 
@@ -399,7 +458,7 @@ def classify_numeric_occurrence(
         ):
             return ObligationReading(True, "ambiguous:untyped-noun-after")
 
-    # 4. Table value cell under a quantity header.
+    # 4. Table cell: only a header of layout words releases it.
     in_table, header = _table_header(source_text, start, end)
     if in_table:
         if header is None:
@@ -408,9 +467,28 @@ def classify_numeric_occurrence(
             header
         ) or vp._TABLE_RATE_HEADER_PATTERN.search(header):
             return ObligationReading(True, "table:quantity-header")
-        return ObligationReading(False, "table:non-quantity-header")
+        if _is_layout_header(header):
+            return ObligationReading(False, "layout:table-header")
+        return ObligationReading(True, "table:value-header")
 
-    return ObligationReading(False, "none")
+    # 5. Layout proofs. Without one the number is an obligation.
+    for pattern in s["layout_patterns"]:
+        for match in pattern.finditer(
+            window, max(0, offset - 80), min(len(window), offset + len(raw) + 80)
+        ):
+            if match.start() <= offset and offset + len(raw) <= match.end():
+                return ObligationReading(False, "layout:reference")
+    if not re.search(r"[^\W\d_]", before[-80:] + after[:80]):
+        return ObligationReading(False, "layout:no-lexical-context")
+    return ObligationReading(True, "default:no-layout-proof")
+
+
+def _is_layout_header(header: str) -> bool:
+    """Whether every word of ``header`` names a layout column."""
+
+    words = [word.lower() for word in re.findall(r"[^\W\d_]+", header)]
+    content = [word for word in words if word not in _HEADER_FUNCTION_WORDS]
+    return bool(content) and all(word in _LAYOUT_HEADER_WORDS for word in content)
 
 
 def citation_profile(corpus_citation_path: str) -> str:
@@ -442,17 +520,28 @@ def numeric_recall_obligation_shadow(
     ``demanded`` are the source occurrences numeric recall demands and
     ``missing`` the ones it refuses (no named scalar), each with its span in
     ``source_text``. ``would_lift_values`` are the refused values whose every
-    refused occurrence has no positive signal; ``would_lift_refusal`` is true
+    refused occurrence has a layout proof; ``would_lift_refusal`` is true
     when that holds for every refused value. Returns ``None`` instead of
     raising.
     """
 
     try:
         profile = citation_profile(corpus_citation_path)
+        deadline = time.monotonic() + SHADOW_TIME_BUDGET_SECONDS
+        readings: dict[tuple[int, int] | None, ObligationReading] = {}
+
+        def read(span, occurrence) -> ObligationReading:
+            key = tuple(span) if span is not None else None
+            if key not in readings:
+                if time.monotonic() > deadline:
+                    return ObligationReading(True, "ambiguous:budget")
+                readings[key] = _reading(source_text, key, profile, occurrence)
+            return readings[key]
+
         items = []
         obligations = 0
         for occurrence, span in demanded:
-            reading = _reading(source_text, span, profile, occurrence)
+            reading = read(span, occurrence)
             obligations += reading.obligation
             items.append(
                 {
@@ -465,7 +554,7 @@ def numeric_recall_obligation_shadow(
         refused: dict[float, bool] = {}
         for occurrence, span in missing:
             value = float(getattr(occurrence, "value", 0.0))
-            reading = _reading(source_text, span, profile, occurrence)
+            reading = read(span, occurrence)
             refused[value] = refused.get(value, False) or reading.obligation
         refused_values = sorted(refused)
         lifted = [value for value in refused_values if not refused[value]]
@@ -476,8 +565,11 @@ def numeric_recall_obligation_shadow(
             "non_obligation_count": len(items) - obligations,
             "demanded": items[:SHADOW_ITEM_LIMIT],
             "demanded_truncated": len(items) > SHADOW_ITEM_LIMIT,
-            "refused_values": refused_values,
-            "would_lift_values": lifted,
+            "refused_count": len(refused_values),
+            "refused_values": refused_values[:SHADOW_ITEM_LIMIT],
+            "would_lift_count": len(lifted),
+            "would_lift_values": lifted[:SHADOW_ITEM_LIMIT],
+            "values_truncated": len(refused_values) > SHADOW_ITEM_LIMIT,
             "would_lift_refusal": bool(refused_values)
             and len(lifted) == len(refused_values),
         }
