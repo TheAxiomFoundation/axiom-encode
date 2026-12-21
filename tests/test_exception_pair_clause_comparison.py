@@ -669,6 +669,35 @@ def test_lettered_leaf_under_a_negative_parent_is_refused(parent):
     assert PAIR in _parent_checks(parent)
 
 
+NEG = "The flat deduction is not allowed in this case"
+POS = "The flat deduction is allowed in this case"
+LAYOUTS = {
+    "single_newline_second_item": "Outlay deduction.\n(a) {lead}:\n(1) {notice}\n(2) {leaf}\n",
+    "grandparent": (
+        "Outlay deduction.\n\n(a) {lead}:\n\n(1) For a household with these "
+        "features:\n\n(A) {leaf}\n"
+    ),
+    "em_dash": "Outlay deduction.\n\n(a) {lead}\u2014\n\n(1) {leaf}\n",
+    "run_in": "Outlay deduction.\n\n(a) {lead}: (1) {notice} (2) {leaf}\n",
+}
+
+
+def _layout_checks(layout, lead):
+    source = LAYOUTS[layout].format(lead=lead, notice=NET_NOTICE, leaf=LEAF)
+    module = _net_module().replace(NET_CLAUSE, LEAF)
+    return _checks(module, NET_CASES, citation=NET_CITATION, source=source)
+
+
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+def test_negative_lead_in_is_read_in_every_list_layout(layout):
+    assert PAIR in _layout_checks(layout, NEG)
+
+
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+def test_positive_lead_in_binds_in_every_list_layout(layout):
+    assert PAIR not in _layout_checks(layout, POS)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)

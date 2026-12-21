@@ -48241,26 +48241,45 @@ _LIST_ITEM_PARAGRAPH = re.compile(
 
 
 def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
-    """The lead-in that introduces the list holding ``branch``, if any.
+    """The lead-ins that may introduce the list holding ``branch``.
 
-    Walk back over the paragraphs before the branch: list items are skipped,
-    the first paragraph that ends with a colon is the lead-in, and any other
-    paragraph ends the walk with no lead-in.
+    Read a run-in lead-in on the branch's own line, then walk
+    back line by line over list items and lead-ins (lines that end with a
+    colon or a dash), and collect every lead-in until a line that is neither.
+    Collecting more lead-ins than the one that owns the branch is the strict
+    side: they are only searched for a negative effect.
     """
 
     if not source_text or branch.start <= 0:
         return ""
-    paragraphs = re.split(r"\n\s*\n", source_text[: branch.start])
-    for paragraph in reversed(paragraphs):
-        text = paragraph.strip()
+    before = source_text[: branch.start]
+    lines = before.split("\n")
+    # On the branch's own line, only a run-in lead-in counts: the sentence
+    # that ends in the last colon or dash before the branch.
+    own_line = lines[-1]
+    terminators = list(re.finditer(r":|\u2014|\u2013|--", own_line))
+    collected = []
+    if terminators:
+        end = terminators[-1].end()
+        start = max(
+            (
+                m.end()
+                for m in re.finditer(r"[.!?]\s", own_line[: terminators[-1].start()])
+            ),
+            default=0,
+        )
+        collected.append(own_line[start:end])
+    for line in reversed(lines[:-1]):
+        text = line.strip()
         if not text:
             continue
-        if text.endswith(":"):
-            return text
+        if re.search(r"(?::|\u2014|\u2013|--)\s*$", text):
+            collected.append(text)
+            continue
         if _LIST_ITEM_PARAGRAPH.match(text):
             continue
-        return ""
-    return ""
+        break
+    return " ".join(collected)
 
 
 def _rule_owned_clause_excerpts(
