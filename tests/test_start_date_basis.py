@@ -2238,3 +2238,60 @@ def test_a_fragment_cut_inside_a_token_gives_no_printed_basis(
 
 def text_prints_date_in(text: str, value: str) -> bool:
     return sde.text_prints_date(text, date.fromisoformat(value))
+
+
+# --------------------------------------------------------------------------
+# A year in an Act's name or citation (review round 4, part B)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Act names.
+        "Benefits under section 3(a)(1) of the Railroad Retirement Act of 1974 "
+        "( 45 U.S.C. 231b(a)(1) ) are excluded.",
+        "Assistance under the Food and Nutrition Act of 2008 is excluded.",
+        # Public law citations.
+        "Benefits under Public Law 93-647 (1974) are excluded.",
+        "Benefits under Pub. L. 93-647 (1974) are excluded.",
+        # Section numbers in a citation.
+        "Any payment made under section 2015(d)(4)(I) of this title is excluded.",
+        "Medical assistance under section 1931 of the Social Security Act is excluded.",
+        "Claims made pursuant to section 2025(c) of this title are excluded.",
+        "Training under sections 2015(d) and 2025(h)(1)(F) of this title counts.",
+    ],
+)
+def test_a_year_in_an_act_name_or_citation_is_no_stated_date(text):
+    assert not sde.text_prints_any_date(text)
+    ev = evidence()
+    assert ev.snapshot_barriers(text) == ()
+    assert found(module("2026-08-01"), ev, text=text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The exclusion is effective 1974.",
+        "Beginning in fiscal year 2008, the exclusion applies.",
+        "The Railroad Retirement Act of 1974 was amended in 2008 to add the exclusion.",
+        "Benefits under the Railroad Retirement Act of 1974 paid after October "
+        "2008 are excluded.",
+        "This paragraph applies to benefits under the Social Security Act paid "
+        "after 2008.",
+        "As amended by an act of 2008, the exclusion applies.",
+        "As Amended By An Act of 2008, the exclusion applies.",
+        "The Act of 2008 added the exclusion.",
+        "Under Public Law 110-246, enacted in 2008, the exclusion applies.",
+        "Section 2015 was added in 1977.",
+        "In section 2026 the State agency acts.",
+        "Payments made in 2015 under this section are excluded.",
+    ],
+)
+def test_a_year_outside_an_act_name_or_citation_still_bars_the_snapshot(text):
+    assert sde.text_prints_any_date(text)
+    ev = evidence()
+    assert "the unit text prints a date" in ev.snapshot_barriers(text)
+    assert found(module("2026-08-01"), ev, text=text) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]

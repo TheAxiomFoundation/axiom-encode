@@ -465,7 +465,16 @@ Known limits of the rule:
 - The unit text and the metadata strings use different date readers. The unit
   text bars the snapshot when it prints any date or a bare year
   (`text_prints_any_date`), so a date-silent paragraph that names a year
-  ("taxable years beginning after 2025") loses the snapshot. In the metadata
+  ("taxable years beginning after 2025") loses the snapshot. A four-digit
+  number that is structurally part of an Act's name or of a citation is no
+  year there (`_CITATION_YEARS`): a capitalized name word, then `Act of`
+  and the year ("Railroad Retirement Act of 1974", not "an act of 2008" or
+  "The Act of 2008"); `Public Law 93-647 (1974)` or `Pub. L. 93-647 (1974)`;
+  and a section number followed by a parenthesized subsection or by
+  `of this title` / `of the <Name>` ("section 2015(d)", "section 1931 of the
+  Social Security Act"). Every other year still bars the snapshot, also in
+  the same sentence ("the Act of 1974 was amended in 2008"), and so does a
+  month next to a year ("October 2008"). In the metadata
   strings a bare year is no date (`metadata_text_prints_date`), so a section
   number or an identifier does not bar the snapshot.
 - The snapshot basis has two values, `source_as_of` and the evidence floor.

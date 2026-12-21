@@ -703,6 +703,47 @@ _METADATA_DATE = re.compile(
 )
 
 
+# A four-digit number that is structurally part of an Act's name or of a
+# citation, not a stated date (#2212, review round 4). Exactly three forms:
+# - the year of an Act's name: a capitalized name word (not an article),
+#   then "Act of" and the year ("the Railroad Retirement Act of 1974");
+# - the year of a public law citation: "Public Law 93-647 (1974)",
+#   "Pub. L. 93-647 (1974)";
+# - a section number in a citation: "section 2015(d)", "sections 2015(d) and
+#   2025(h)", "section 1931 of the Social Security Act", "section 2025(c) of
+#   this title".
+# A year anywhere else (also next to these forms) still dates the text.
+# The section-number context: a parenthesized subsection or "of this title"
+# / "of the <Name> Act" follows the number.
+_CITATION_SECTION_END = r"(?=\s*\(|\s+of\s+(?:this\s+title|the\s+[A-Z]))"
+_CITATION_YEARS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        # A capitalized name word (no article: "An Act of 2008" is no name).
+        r"\b(?!(?:A|An|The|This|That|Such|Each|Any|Every)\s)[A-Z][\w'\u2019.-]*"
+        r"\s+Act\s+of\s+(?P<year>(?:19|20)\d{2})(?!\d)",
+        r"\b(?:Public\s+Law|Pub\.\s*L\.)\s+\d{1,3}-\d{1,4}\s*"
+        r"\((?P<year>(?:19|20)\d{2})\)",
+        rf"\b[Ss]ections?\s+(?P<year>\d{{4}}){_CITATION_SECTION_END}",
+        r"\b[Ss]ections\s+\d{4}(?:\([\w.]+\))*\s+(?:and|or)\s+"
+        rf"(?P<year>\d{{4}}){_CITATION_SECTION_END}",
+    )
+)
+
+
+def _without_citation_years(text: str) -> str:
+    """``text`` with each year of an Act name or citation blanked out."""
+
+    spans = {
+        match.span("year")
+        for pattern in _CITATION_YEARS
+        for match in pattern.finditer(text)
+    }
+    for start, end in sorted(spans, reverse=True):
+        text = text[:start] + "#" * (end - start) + text[end:]
+    return text
+
+
 def text_prints_any_date(text: str) -> bool:
     """Whether ``text`` prints anything that reads as a calendar date or year.
 
@@ -710,10 +751,14 @@ def text_prints_any_date(text: str) -> bool:
     (:func:`metadata_text_prints_date`: one shared pattern set), and also a
     bare year and a numeric date with a two-digit year (``07-17-26``), which
     in metadata are identifiers. Such a unit text is not date-silent: it bars
-    the snapshot.
+    the snapshot. A four-digit number that is part of an Act's name or of a
+    citation (``Railroad Retirement Act of 1974``, ``Public Law 93-647
+    (1974)``, ``section 2015(d)``: ``_CITATION_YEARS``) is not read as a year.
     """
 
-    return _legacy_text_prints_any_date(text) or metadata_text_prints_date(text)
+    return _legacy_text_prints_any_date(
+        _without_citation_years(text)
+    ) or metadata_text_prints_date(text)
 
 
 def _legacy_text_prints_any_date(text: str) -> bool:
