@@ -14,8 +14,9 @@ corpus release) and proves an *edge item* of the unit when all of these hold:
 
 1. The item is a whole line among the first `EDGE_LINES` or the last
    `EDGE_LINES` lines with text of the page (the top or the bottom edge; the
-   two edges do not overlap). It has no ``$`` and no ``%`` and at most
-   `MAX_ITEM_CHARS` characters.
+   two edges do not overlap). It has no ``$`` and no ``%``, no date with a
+   month name and no word "effective", and at most `MAX_ITEM_CHARS`
+   characters.
 2. Its *shape* is the item with one run of ASCII digits replaced by a slot;
    the rest of the shape holds a letter or a digit.
 3. At least `MIN_SUPPORTING_PAGES` other pages of the document hold exactly
@@ -33,6 +34,11 @@ to the first line of the page body (``676-24 (e) In the food stamp program``).
 It must meet 1-5, and at least one supporting page must hold the same shape as
 a whole line at that edge (the label printed alone). Only the token is
 proven; the rest of the line keeps its reading.
+
+A dated edge line (``Effective Date: March 1, 2020 Page 3``, ``Revised
+February 13, 2026``) proves nothing even with a page counter: its date can be
+the start date of the rules on the page, so each of its numbers keeps its
+demand.
 
 Identical lines with no counter prove nothing: repeated form blocks and
 duplicated pages print real values the same way on many pages. A counter that
@@ -85,6 +91,17 @@ _DIGIT_RUN = re.compile(r"[0-9]+")
 _HEAD_TOKEN = re.compile(r"(?P<token>[^ \t]+)[ \t]+[^ \t]")
 _SHAPE_TEXT = re.compile(r"[A-Za-z0-9]")
 _SLOT = "\x00"
+_MONTH = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?"
+    r"|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+)
+#: A date with a month name, or the word "effective": a dated edge line.
+_DATED = re.compile(
+    rf"\b{_MONTH}\.?[ \t]+[0-9]{{1,2}}(?:st|nd|rd|th)?,?[ \t]+[0-9]{{4}}\b"
+    rf"|\b[0-9]{{1,2}}[ \t]+{_MONTH}\.?,?[ \t]+[0-9]{{4}}\b"
+    r"|\beffective\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -214,6 +231,8 @@ def _shapes(text: str) -> list[tuple[str, int]]:
     """Each one-slot shape of an item, with the slot's value."""
 
     if "$" in text or "%" in text or len(text) > MAX_ITEM_CHARS:
+        return []
+    if _DATED.search(text) is not None:
         return []
     shapes = []
     for run in _DIGIT_RUN.finditer(text):

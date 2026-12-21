@@ -280,6 +280,32 @@ KEPT = [
         TITLE_PAGES,
         id="header-in-the-middle-of-the-page",
     ),
+    pytest.param(
+        f"{BODY}\nSecond line.\nThird line.\nFourth line.\n"
+        "TN No. 20-0001 Effective Date: March 1, 2020 Page 4",
+        {
+            page: f"Body {page}.\nSecond line.\nThird line.\nFourth line.\n"
+            f"TN No. 20-0001 Effective Date: March 1, 2020 Page {page}"
+            for page in range(1, 10)
+        },
+        id="dated-footer-with-a-page-counter",
+    ),
+    pytest.param(
+        f"SAMPLE MANUAL Page 4 Revised February 13, 2026\n\n{BODY}",
+        {
+            page: f"SAMPLE MANUAL Page {page} Revised February 13, 2026\n\nBody."
+            for page in range(1, 10)
+        },
+        id="dated-header-with-a-page-counter",
+    ),
+    pytest.param(
+        f"SAMPLE MANUAL Page 4 effective 3/1/20\n\n{BODY}",
+        {
+            page: f"SAMPLE MANUAL Page {page} effective 3/1/20\n\nBody."
+            for page in range(1, 10)
+        },
+        id="effective-date-line-with-a-page-counter",
+    ),
 ]
 
 
