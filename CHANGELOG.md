@@ -1,3 +1,7 @@
+## 0.2.2492
+
+- Measure the retired-source-metadata migration in parallel workers (#2760)
+
 ## 0.2.2491
 
 - Release table footnote markers, sentence list labels, captions and split form codes from numeric recall by position (#2749)
