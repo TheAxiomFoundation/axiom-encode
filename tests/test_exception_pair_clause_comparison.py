@@ -970,3 +970,35 @@ def test_inclusive_joined_phrase_does_not_bind_a_strict_rule(phrase):
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+def test_rule_that_returns_the_selector_does_not_bind_a_cap_phrase():
+    """ "Up to $40.01" may cap the amount: a cliff on the amount is not proven."""
+
+    clause = "Outlays up to $40.01 when using the flat deduction."
+    module = _net_rule(
+        f"if {TOGGLE} <= flat_minimum: {TOGGLE}\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 40.01}),
+        _net("above_minimum", {TOGGLE: 40.02}, {TARGET: 0}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+def test_frequency_or_more_is_not_a_stated_bound():
+    clause = (
+        "Outlays of $40.01 billed monthly or more often when using the flat deduction."
+    )
+    module = _net_rule(
+        f"if {TOGGLE} >= flat_minimum: flat_amount\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 150}),
+        _net("below_minimum", {TOGGLE: 40}, {TARGET: 0}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)

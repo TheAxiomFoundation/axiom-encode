@@ -48086,7 +48086,10 @@ _STATED_BOUND_BEFORE = (
     ("<", r"(?:less|fewer)\s+than|under|below"),
     ("<=", r"at\s+most|up\s+to|only|(?:a\s+)?maximum\s+of"),
 )
-_STATED_BOUND_AFTER = ((">=", r"or\s+more"), ("<=", r"or\s+(?:less|fewer)"))
+_STATED_BOUND_AFTER = (
+    (">=", r"or\s+more(?!\s+(?:often|frequent(?:ly)?|times?)\b)"),
+    ("<=", r"or\s+(?:less|fewer)(?!\s+(?:often|frequent(?:ly)?|times?)\b)"),
+)
 # A negation near a bounded number may reverse it ("does not exceed $145",
 # "not over $145"); such a number states no bound here.
 _STATED_BOUND_NEGATION = re.compile(
@@ -48555,6 +48558,15 @@ def _clause_comparison_witness(
         )
     )
     expressions = _parsed_formula_expressions(formula)
+    # A rule that returns the selector itself as the amount may read the
+    # stated bound as that amount's cap or floor ("outlays up to $145", "the
+    # part of outlays over $145"), not as a condition.
+    if any(
+        isinstance(node, ast.Name) and node.id == witness.selector_name
+        for expression in expressions
+        for node in _returned_value_nodes(expression)
+    ):
+        return False
     # A stated bound that the rule also returns as an amount ("up to $150")
     # is the effect's number, not the condition's.
     returned_values = {
@@ -48696,6 +48708,18 @@ def _clause_comparison_witness(
             principal_rules=principal_rules,
         ),
     )
+
+
+def _returned_value_nodes(expression: ast.AST) -> Iterator[ast.AST]:
+    """Yield the nodes a conditional expression can return as its value."""
+
+    pending: list[ast.AST] = [expression]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.IfExp):
+            pending.extend((node.body, node.orelse))
+        else:
+            yield node
 
 
 def _nodes_outside_comparisons(expression: ast.AST) -> Iterator[ast.AST]:
