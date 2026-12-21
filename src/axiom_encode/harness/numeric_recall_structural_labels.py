@@ -70,7 +70,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     whole line at the top of the page (at most two lines of text before it),
     and the unit must hold exactly one such line. A header inside
     a sentence, a second header line and ``10/24`` in body text keep their
-    demand.
+    demand. The same proof keeps the line out of the complete-source
+    arithmetic reading (`source_completeness._proven_running_header_scope`),
+    so its ``MM/YY`` is not read as a division.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
