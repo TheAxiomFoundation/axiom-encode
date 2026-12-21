@@ -214,6 +214,7 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Jan Smith Exemption", False),
         ("Table 120 10", False),
         ("Effective 20 249", False),
+        ("Standards October 1, 20 249", False),
         ("Section 4-3", False),
         ("Household of 1-3", False),
         ("Standards Oct-250", False),
