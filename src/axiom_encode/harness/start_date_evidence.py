@@ -463,21 +463,24 @@ class StartDateEvidence:
     def preferred_metadata_start(self) -> date | None:
         """The stated metadata date to prefer over the floor, or ``None``.
 
-        The effective-date fields come first: their one date when they agree.
-        The revision and current-through fields count only when they are a
-        basis (:attr:`metadata_basis_fields`). When the fields of that group
-        disagree, no single date is named (every stated date is still a
-        ``metadata`` basis). Without a stated field, the ``expression_date``
-        when it differs from ``source_as_of``.
+        The stated date fields that are a basis
+        (:attr:`metadata_basis_fields`: the effective-date fields, or the
+        revision and current-through fields only when no effective date is
+        stated), their one date when they agree. When they disagree, no
+        single date is named (every stated date is still a ``metadata``
+        basis). Without a stated field, the ``expression_date`` when it
+        differs from ``source_as_of``.
         """
 
-        stated = self.metadata_basis_fields
-        for group in (EFFECTIVE_DATE_FIELDS, CURRENCY_DATE_FIELDS):
-            values = {value for name, value in stated if name in group}
-            if len(values) == 1:
-                return next(iter(values))
-            if values:
-                return None
+        values = {
+            value
+            for name, value in self.metadata_basis_fields
+            if name in STATED_DATE_FIELDS
+        }
+        if len(values) == 1:
+            return next(iter(values))
+        if values:
+            return None
         if (
             self.expression_date is not None
             and self.source_as_of is not None

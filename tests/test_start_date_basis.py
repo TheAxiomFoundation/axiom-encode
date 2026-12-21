@@ -837,6 +837,8 @@ def test_the_dates_of_a_component_row_bar_the_snapshot(
     assert attestation["source_as_of"] == "2026-07-17"
     assert ev.expression_date == ev.source_as_of == SNAPSHOT
     assert ev.stated_metadata == MetadataStartDates(dates, unreadable)
+    # One child's expression date is a basis, not the start the prompt names.
+    assert ev.preferred_metadata_start is None
     assert "the unit's corpus row metadata states a date" in ev.snapshot_barriers(body)
     assert found(module("2026-08-01", cite=PARENT), ev, citation=PARENT, text=body) == [
         (SNAPSHOT_CHECK, "2026-08-01")
