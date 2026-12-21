@@ -321,6 +321,20 @@ BAD_PLANS = [
         },
         "same citation",
     ),
+    (
+        {
+            "units": lambda: [
+                committed(),
+                crs.CommittedUnit(
+                    gate_cases.SECOND_CITATION,
+                    MODULE.replace(".yaml", ".TEST.yaml"),
+                    gate_cases.MODULE_SHA,
+                    gate_cases.COMPANION_SHA,
+                ),
+            ]
+        },
+        "same module",
+    ),
     ({"statuses_complete": False}, "not completely read"),
     ({"statuses_complete": None}, "not completely read"),
     ({"statuses_complete": 1}, "not completely read"),

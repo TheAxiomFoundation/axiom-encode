@@ -383,7 +383,12 @@ def plan_publication(
         raise PublishRefused(f"a head holds 1 to {gate.MAX_AUTO_UNITS} units")
     # Also by letter case, as the gate refuses them: a status for a head the
     # gate always refuses would spend the head's one trusted status.
-    if len({str(unit.module_path).lower() for unit in units}) != len(units):
+    files = {
+        path.lower()
+        for unit in units
+        for path in (str(unit.module_path), gate._companion_of(str(unit.module_path)))
+    }
+    if len(files) != 2 * len(units):
         raise PublishRefused("two units name the same module")
     if len({str(unit.citation).lower() for unit in units}) != len(units):
         raise PublishRefused("two units name the same citation")

@@ -105,8 +105,9 @@ The trusted review step (recommended form, "R2"):
    the body shows: after a refusal the machine removes that record block
    from the body. So the publisher first enters every review it was given
    in the ledger (`count_reviews`), before any network read: a refusal
-   afterwards (an account or candidate that cannot be read, a new head, a
-   closed candidate or one from a fork, a list that was not read) gets no
+   afterwards (a malformed repository or head, an account or candidate that
+   cannot be read, a new head, a closed candidate or one from a fork, a list
+   that was not read) gets no
    status, and the review still counts. "The same bytes" means the same
    module and companion digests at any path and citation, so the same
    content under another name is not reviewed again. The cap groups the
