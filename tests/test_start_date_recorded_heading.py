@@ -723,6 +723,7 @@ def _workspace_and_prompt(tmp_path: Path, unit):
         source_metadata_payload={"source_attestation": unit.source_attestation},
         provision_metadata=unit.provision_metadata,
         publisher_heading=unit.publisher_heading,
+        witnessed_heading=unit.witnessed_heading,
         amendment_documents=unit.amendment_documents,
         extra_context_paths=[],
     )
@@ -767,7 +768,7 @@ def test_start_rule_is_unchanged_without_a_witnessed_heading(tmp_path):
     assert "heading" not in unit.provision_metadata
     workspace, prompt = _workspace_and_prompt(tmp_path, unit)
     assert workspace.publisher_heading is None
-    assert "recorded publisher heading \"" not in prompt
+    assert 'recorded publisher heading "' not in prompt
     assert "Prefer a printed date. Without one, use the evidence floor" in prompt
 
 
@@ -839,7 +840,7 @@ def test_start_rule_names_only_a_heading_that_prints_a_date(tmp_path):
     workspace, prompt = _workspace_and_prompt(tmp_path, unit)
     assert workspace.publisher_heading == dateless[1]
     # ... but the start rule names no heading that prints no date.
-    assert "recorded publisher heading \"" not in prompt
+    assert 'recorded publisher heading "' not in prompt
     assert "Prefer a printed date. Without one, use the evidence floor" in prompt
 
 
@@ -849,7 +850,7 @@ def test_start_rule_names_no_limit_heading(tmp_path):
     unit = resolve_corpus_source_unit(block(1), release)
     assert unit.publisher_heading == limit[1]
     _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
-    assert "recorded publisher heading \"" not in prompt
+    assert 'recorded publisher heading "' not in prompt
     assert "1982-04-03" not in prompt
 
 
@@ -866,7 +867,7 @@ def test_start_rule_names_only_a_heading_shown_in_the_metadata_file(tmp_path):
     )
     workspace, prompt = _workspace_and_prompt(tmp_path, hidden)
     assert workspace.publisher_heading is None
-    assert "recorded publisher heading \"" not in prompt
+    assert 'recorded publisher heading "' not in prompt
 
 
 def test_heading_needs_exactly_one_unit_row_and_one_parent_row():

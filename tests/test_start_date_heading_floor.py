@@ -26,9 +26,12 @@ from axiom_encode.harness.start_date_evidence import (
 )
 from tests.test_evals import _write_test_corpus_release
 from tests.test_start_date_recorded_heading import (
+    _pipeline,
+    _pipeline_start_issues,
     _release_rows,
     _workspace_and_prompt,
     block,
+    module,
     start_issues,
 )
 
@@ -51,7 +54,27 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Effective: October 1, 20 20", True),
         ("Effective 20 20", True),
         ("October Rates", True),
-        ("Rates for Oct", True),
+        ("Rates for Oct.", True),
+        ("Rates from Dec 1", True),
+        ("Effective MAY 1", True),
+        ("Effective May. 1", True),
+        ("2024-2025 Income Limits", True),
+        ("Income Limits 2024-25", True),
+        ("FFY25 Standards", True),
+        ("FFY 25 Standards", True),
+        ("SFY25 Rates", True),
+        ("Effective 2024/10/01", True),
+        ("Effective 10.1.2024", True),
+        ("Rates (Rev. 10-24)", True),
+        ("TN 12 (10-24)", True),
+        # Strict: a month name is a date word also in a name.
+        ("March of Dimes Deduction", True),
+        # An acronym or a name that only starts like a month is not.
+        ("SEP Participants", False),
+        ("Self-Employment Plan (SEP)", False),
+        ("Jan Smith Exemption", False),
+        ("Table 120 10", False),
+        ("Effective 20 249", False),
         ("Standards effective May 2025", True),
         ("Repayment of overpayments occurring prior to April 3, 1982", True),
         ("(TN 12 - 10/2024)", True),
@@ -83,7 +106,10 @@ def test_dated_heading_bars_the_evidence_floor(heading):
     found = start_issues(FLOOR.isoformat(), evidence(heading))
     assert len(found) == 1
     message = str(found[0])
-    assert "prints a date, so the evidence floor `2026-08-01` is not support" in message
+    assert (
+        "prints or looks to print a date, so the evidence floor `2026-08-01` "
+        "is not support" in message
+    )
     assert "the evidence floor `2026-08-01` (first day" not in message
     # The corpus snapshot dates and the scaffold still support a start.
     for start in (SNAPSHOT, SCAFFOLD_START):
@@ -94,6 +120,10 @@ def test_heading_start_still_supports_the_start_when_the_floor_is_barred():
     heading = "Effective: October 1, 2024"
     assert evidence(heading).floor_barred_by_heading
     assert start_issues("2024-10-01", evidence(heading)) == []
+    # Another refused start keeps the ordinary reason: it is not the floor.
+    other = start_issues("2019-01-01", evidence(heading))
+    assert len(other) == 1
+    assert "so the evidence floor" not in str(other[0])
 
 
 @pytest.mark.parametrize(
@@ -150,9 +180,9 @@ def test_start_rule_does_not_offer_a_barred_floor():
     )
     assert "the evidence floor `2026-08-01`" not in text
     assert (
-        "The unit's recorded publisher heading prints a date, so the evidence "
-        "floor is not support: without a printed date, use the corpus "
-        "`expression_date` `2026-07-21`." in text
+        "The unit's recorded publisher heading in the corpus prints or looks "
+        "to print a date, so the evidence floor is not support: without a "
+        "printed date, use the corpus `expression_date` `2026-07-21`." in text
     )
     unbarred = render_date_silent_start_guidance(
         source_as_of=SNAPSHOT,
@@ -174,9 +204,34 @@ def test_encoder_prompt_matches_the_check_for_a_dated_heading(tmp_path):
     assert "Without one, use the evidence floor" not in prompt
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {},  # empty manifest metadata: the file stays empty
+        {"title": "Doc", "heading": "Manifest heading"},  # a different heading
+    ],
+)
 def test_encoder_bars_the_floor_also_when_the_file_does_not_show_the_heading(
-    tmp_path,
+    tmp_path, metadata
 ):
+    rows = _release_rows()
+    rows[2]["metadata"] = metadata  # block 2: "Effective: October 1, 2024"
+    release = _write_test_corpus_release(tmp_path, rows)
+    unit = resolve_corpus_source_unit(block(2), release)
+    assert unit.publisher_heading is None
+    assert unit.witnessed_heading == "Effective: October 1, 2024"
+    workspace, prompt = _workspace_and_prompt(tmp_path, unit)
+    assert workspace.publisher_heading is None
+    assert workspace.witnessed_heading == unit.witnessed_heading
+    assert "so the evidence floor is not support" in prompt
+    assert "Without one, use the evidence floor" not in prompt
+    # The check bars the same floor for the same unit.
+    pipeline = _pipeline(release)
+    refused = _pipeline_start_issues(pipeline, module("2026-08-01", block(2)), block(2))
+    assert len(refused) == 1 and "so the evidence floor" in refused[0]
+
+
+def test_encoder_bars_the_floor_when_a_cut_render_hides_the_heading(tmp_path):
     release = _write_test_corpus_release(tmp_path, _release_rows())
     unit = resolve_corpus_source_unit(block(3), release)
     hidden = dataclasses.replace(
@@ -187,7 +242,7 @@ def test_encoder_bars_the_floor_also_when_the_file_does_not_show_the_heading(
     )
     workspace, prompt = _workspace_and_prompt(tmp_path, hidden)
     assert workspace.publisher_heading is None
-    assert workspace.witnessed_heading == unit.publisher_heading
+    assert workspace.witnessed_heading == unit.witnessed_heading
     assert "so the evidence floor is not support" in prompt
 
 

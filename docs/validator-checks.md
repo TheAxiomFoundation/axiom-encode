@@ -310,6 +310,9 @@ the rule in its prompt, with dates that code computes from the corpus
 metadata; encodes of other document classes get the earlier prompt text. The
 prompt asks the encoder to prefer a date that the unit text prints, then the
 evidence floor, or the `expression_date` when that date falls after the floor.
+When the unit's recorded publisher heading bars the floor (see below), the
+prompt does not offer it and prefers the `expression_date`, or the scaffold
+without one.
 
 The maintainer has not decided the six design choices that issue #2212 lists:
 
@@ -400,7 +403,8 @@ one issue for each distinct value it refuses. It does not examine
 
 Each issue names up to five rules that use the value. Its message and its
 `expected` field list the scaffold and, when the check can read them, the
-corpus `expression_date`, `source_as_of` and the evidence floor. They mention
+corpus `expression_date`, `source_as_of` and the evidence floor (not a floor
+that the unit's dated heading bars). They mention
 dates in the unit text or in an `effective_period` proof atom of the same
 rule only as a kind and name no imported start. The check's `fix` text names no import either. The message gives the
 field as `rules[].versions[].effective_from` at every site; the issue's

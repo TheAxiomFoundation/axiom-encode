@@ -478,13 +478,23 @@ def heading_effective_date(heading: str | None) -> date | None:
 
 
 # A heading that looks dated without a readable date: a split year ("20 20",
-# "19 99"), or a month name as a word ("October Rates"; "May" only before a
-# number, since it is also a modal verb).
+# "19 99"), a year range ("2024-25", "2024-2025"), a fiscal year with a
+# two-digit year ("FFY25", "SFY 25"), a year-first or dotted numeric date
+# ("2024/10/01", "10.1.2024"), a parenthesized month-year stamp ("(10-24)",
+# "(Rev. 10-24)"), a month name as a word ("October Rates"; "May" only before
+# a number, since it is also a modal verb), or a month abbreviation followed
+# by a period or a number ("Oct.", "Dec 1"; "SEP Participants" is an acronym).
 _LOOKS_DATED = re.compile(
     r"(?<!\d)(?:19|20)\s+\d{2}(?!\d)"
+    r"|(?<!\d)(?:19|20)\d{2}\s*[-\u2013/]\s*(?:(?:19|20)?\d{2})(?!\d)"
+    r"|(?<![A-Za-z])[A-Za-z]{0,2}FY\s?'?\d{2}(?!\d)"
+    r"|(?<!\d)(?:19|20)\d{2}[/.]\d{1,2}[/.]\d{1,2}(?!\d)"
+    r"|(?<![\d.])\d{1,2}\.\d{1,2}\.\d{2,4}(?![\d.])"
+    r"|\(\s*(?:rev\.?\s*)?\d{1,2}[-/]\d{2}\s*\)"
     r"|\b(?:january|february|march|april|june|july|august|september|october|"
-    r"november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b"
-    r"|\bmay\.?\s+\d",
+    r"november|december)\b"
+    r"|\bmay\.?\s+\d"
+    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)(?:\.|\s*\d)",
     re.IGNORECASE | re.ASCII,
 )
 
@@ -1134,11 +1144,12 @@ def date_silent_start_issues(
         # A rule without a name is named by its position (`rules[2]`).
         named = ", ".join(f"`{site.rule_label}`" for site in sites[:5])
         more = f" and {len(sites) - 5} more" if len(sites) > 5 else ""
-        if evidence.floor_barred_by_heading:
+        if evidence.floor_barred_by_heading and start == str(evidence.evidence_floor):
             reason = (
                 "the unit's recorded publisher heading "
-                f"`{evidence.publisher_heading}` prints a date, so the evidence "
-                f"floor `{evidence.evidence_floor}` is not support; it is not "
+                f"`{evidence.publisher_heading}` prints or looks to print a "
+                f"date, so the evidence floor `{evidence.evidence_floor}` is "
+                "not support; it is not "
                 f"the corpus `source_as_of` `{evidence.source_as_of}` or the "
                 f"corpus `expression_date`, and {no_proof}"
             )

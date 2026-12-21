@@ -252,8 +252,9 @@ def render_date_silent_start_guidance(
     )
     if evidence_floor is not None and floor_barred_by_heading:
         preference = (
-            f"{printed} The unit's recorded publisher heading prints a date, "
-            "so the evidence floor is not support: without a printed date, use "
+            f"{printed} The unit's recorded publisher heading in the corpus "
+            "prints or looks to print a date, so the evidence floor is not "
+            "support: without a printed date, use "
             + (
                 f"the corpus `expression_date` {chosen}."
                 if expression_date is not None

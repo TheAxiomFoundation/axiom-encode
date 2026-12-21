@@ -1303,9 +1303,10 @@ class EvalWorkspace:
     # The witnessed publisher heading that `provision-metadata.txt` shows
     # (`CorpusSourceUnit.publisher_heading`); the start-date rule names it.
     publisher_heading: str | None = None
-    # The witnessed publisher heading whether or not the file shows it: when
-    # it looks dated, the start-date check refuses the evidence floor, so the
-    # start rule does not offer the floor either.
+    # The witnessed publisher heading whether or not the file shows it
+    # (`CorpusSourceUnit.witnessed_heading`): when it looks dated, the
+    # start-date check refuses the evidence floor, so the start rule does not
+    # offer the floor either.
     witnessed_heading: str | None = None
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     dropped_amendment_documents: tuple[dict[str, object], ...] = ()
@@ -1363,6 +1364,10 @@ class CorpusSourceUnit:
     # publisher's own text and `provision_metadata` shows it
     # (`start_date_evidence.publisher_heading_in_records`).
     publisher_heading: str | None = None
+    # The witnessed heading also when `provision_metadata` does not show it
+    # (empty metadata, a different manifest `heading`): a dated one bars the
+    # evidence floor in the start-date check and in the start rule.
+    witnessed_heading: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2173,6 +2178,7 @@ def run_source_eval(
                     source_metadata_payload=source_metadata_payload,
                     provision_metadata=source_unit.provision_metadata,
                     publisher_heading=source_unit.publisher_heading,
+                    witnessed_heading=source_unit.witnessed_heading,
                     amendment_documents=source_unit.amendment_documents,
                     runtime_axiom_rules_path=runtime_axiom_rules_path,
                     mode=mode,
@@ -7396,6 +7402,7 @@ def prepare_eval_workspace(
     review_findings_paths: list[Path] | None = None,
     target_relative_output: Path | None = None,
     publisher_heading: str | None = None,
+    witnessed_heading: str | None = None,
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
@@ -7880,7 +7887,9 @@ def prepare_eval_workspace(
             in (provision_metadata_text or "")
             else None
         ),
-        witnessed_heading=publisher_heading,
+        witnessed_heading=(
+            witnessed_heading if witnessed_heading is not None else publisher_heading
+        ),
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
         amendment_documents=rendered_context.amendment_documents,
@@ -8301,11 +8310,13 @@ def resolve_corpus_source_unit(
                     },
                     **provision_metadata,
                 }
-        provision_metadata, publisher_heading = _with_recorded_heading(
-            provision_metadata,
+        witnessed_heading = (
             publisher_heading_in_records(target_row, active_records)
             if target_row is not None and target_row.row == resolved.row
-            else None,
+            else None
+        )
+        provision_metadata, publisher_heading = _with_recorded_heading(
+            provision_metadata, witnessed_heading
         )
         return CorpusSourceUnit(
             requested=resolved.requested,
@@ -8316,6 +8327,7 @@ def resolve_corpus_source_unit(
             resolved_source=resolved,
             provision_metadata=provision_metadata,
             publisher_heading=publisher_heading,
+            witnessed_heading=witnessed_heading,
             amendment_documents=_discover_amendment_documents(
                 active_records,
                 release=release,
@@ -13046,6 +13058,7 @@ def _run_single_eval_once(
         source_metadata_payload=source_metadata_payload,
         provision_metadata=source_unit.provision_metadata,
         publisher_heading=source_unit.publisher_heading,
+        witnessed_heading=source_unit.witnessed_heading,
         amendment_documents=source_unit.amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
@@ -13634,6 +13647,7 @@ def _run_single_source_eval(
     require_complete_source_unit: bool = False,
     amendment_request: str | None = None,
     publisher_heading: str | None = None,
+    witnessed_heading: str | None = None,
 ) -> EvalResult:
     """Run one eval on a corpus-backed source unit rather than a USC citation."""
     workspace = prepare_eval_workspace(
@@ -13646,6 +13660,7 @@ def _run_single_source_eval(
         source_metadata_payload=source_metadata_payload,
         provision_metadata=provision_metadata,
         publisher_heading=publisher_heading,
+        witnessed_heading=witnessed_heading,
         amendment_documents=amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
