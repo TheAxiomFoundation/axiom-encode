@@ -188,3 +188,44 @@ def test_header_text_found_twice_proves_nothing():
     with sc._proven_running_header_scope(PAGE, source):
         assert sc._PROVEN_RUNNING_HEADER_LINE.get() is None
         assert sc._proven_running_header_line_spans(f"{TITLE}\n\n{HEADER}\n") == []
+
+
+def test_header_after_three_text_lines_proves_nothing(switched_off):
+    """Two lines of text may stand before the header; a third keeps it strict."""
+
+    two = f"{TITLE}\nPART TITLE\n\n{HEADER}\n\n{DUTY}"
+    three = f"{TITLE}\nPART TITLE\nSUBTITLE\n\n{HEADER}\n\n{DUTY}"
+    assert _readings(two, PAGE) == (False, 0, 0)
+    assert _readings(three, PAGE) == switched_off(three, PAGE) == (True, 1, 1)
+
+
+def test_crlf_unit_keeps_its_reading(switched_off):
+    source = f"{TITLE}\r\n\r\n{HEADER}\r\n\r\n{DUTY}"
+    with sc._proven_running_header_scope(PAGE, source):
+        assert sc._PROVEN_RUNNING_HEADER_LINE.get() is None
+    assert _readings(source, PAGE) == switched_off(source, PAGE)
+
+
+def test_nested_scope_restores_the_outer_proof():
+    outer = f"{TITLE}\n\n{HEADER}\n\n{DUTY}"
+    inner = f"{TITLE}\n\n{DIVISION}"
+    with sc._proven_running_header_scope(PAGE, outer):
+        with sc._proven_running_header_scope(PAGE, inner):
+            assert sc._PROVEN_RUNNING_HEADER_LINE.get() is None
+            assert sc.source_states_explicit_computation(f"{TITLE}\n\n{HEADER}\n")
+        assert sc._PROVEN_RUNNING_HEADER_LINE.get() == HEADER
+        assert not sc.source_states_explicit_computation(f"{TITLE}\n\n{HEADER}\n")
+
+
+def test_topology_reading_blanks_the_header_before_the_recall_rewrite():
+    """The page-label rewrite would hide the header from the masker."""
+
+    source = f"{TITLE}\n\n{HEADER}\n\n{DUTY}"
+    rewritten = sc.authoritative_numeric_recall_text(source)
+    with sc._proven_running_header_scope(PAGE, source):
+        assert HEADER not in rewritten
+        assert sc._proven_running_header_line_spans(rewritten) == []
+        blanked = sc._without_proven_running_header_line(source)
+        assert len(blanked) == len(source)
+        assert "10/24" not in blanked and DUTY in blanked
+    assert sc._without_proven_running_header_line(source) == source

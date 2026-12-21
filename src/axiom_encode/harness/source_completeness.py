@@ -9185,11 +9185,14 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
-    """Spans of the unit's proven running header where it is a whole line.
+    """Spans of the proven running header text where it stands as a whole line.
 
-    The text is the unit itself or a part of it (a clause, a proof excerpt).
-    The header text occurs once in the unit, so a whole line with that text is
-    the proven line. A header form that is not a whole line keeps its reading.
+    The match is by text, not by position: any text read in the scope (the
+    unit, a clause, a proof excerpt) has the line blanked where it is a whole
+    line. The scope proves the text only when it occurs once in the unit, so in
+    a part of the unit the match is the proven line. A line with the same text
+    elsewhere is the same page header. A header form that is not a whole line
+    keeps its reading.
     """
 
     header = _PROVEN_RUNNING_HEADER_LINE.get()
@@ -9203,6 +9206,23 @@ def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]
             flags=re.MULTILINE,
         )
     ]
+
+
+def _without_proven_running_header_line(source_text: str) -> str:
+    """Blank the proven header line with spaces before a text rewrite.
+
+    `authoritative_numeric_recall_text` rewrites page labels, so the masker
+    after it would no longer find the header text. The line is whole, so
+    spaces join nothing across it.
+    """
+
+    spans = _proven_running_header_line_spans(source_text)
+    if not spans:
+        return source_text
+    masked = list(source_text)
+    for start, end in spans:
+        masked[start:end] = " " * (end - start)
+    return "".join(masked)
 
 
 @contextlib.contextmanager
@@ -20517,7 +20537,10 @@ def manual_outcome_exception_advice(
     if not body:
         return ()
     body_start = len(source_text) - len(source_text.lstrip())
-    with _us_manual_prose_scope(corpus_citation_path):
+    with (
+        _us_manual_prose_scope(corpus_citation_path),
+        _proven_running_header_scope(corpus_citation_path, body),
+    ):
         branches = recognize_source_structure(
             body, corpus_citation_path=corpus_citation_path
         )
@@ -36680,7 +36703,9 @@ def _formula_execution_matches_source_branch(
             return False
     source_topology = _explicit_source_arithmetic_topology(
         _without_manual_typography_operators(
-            authoritative_numeric_recall_text(operation_text)
+            authoritative_numeric_recall_text(
+                _without_proven_running_header_line(operation_text)
+            )
         )
     )
     if source_topology is not None and source_topology != _formula_arithmetic_topology(
