@@ -2,8 +2,8 @@
 
 A source unit that is one PDF page (``<document>/page-<n>``) holds the lines
 that the document prints at the top or the foot of every page: a title with a
-page counter (``BEM 554 12 of 37 FAP ALLOWABLE EXPENSES ...``), a page label
-(``676-24``), a running footer (``Page 3 of 9``). Their numbers place the page
+page counter (``ITEM 900 12 of 37 SAMPLE TOPIC ...``), a page label
+(``500-24``), a running footer (``Page 3 of 9``). Their numbers place the page
 in the document; they state no rule. The gates that read numbers from source
 text (numeric recall and the arithmetic reading of complete-source units)
 must not demand them.
@@ -17,20 +17,30 @@ corpus release) and proves an *edge item* of the unit when all of these hold:
    two edges do not overlap). It has no ``$`` and no ``%``, no date with a
    month name and no word "effective", and at most `MAX_ITEM_CHARS`
    characters.
-2. Its *shape* is the item with one run of ASCII digits replaced by a slot;
-   the rest of the shape holds a letter or a digit.
+2. Its *shape* is the item with one run of ASCII digits replaced by a slot.
+   The slot reads as a page counter: a page word before it (``Page 4``), a
+   page total after it (``4 of 9``), or a designator prefix that is a number
+   of the document's path before it (``500-4`` on the pages of
+   ``.../chapter-500``). A number that only advances with the page (a table
+   for household size N on page N) is no page counter.
 3. At least `MIN_SUPPORTING_PAGES` other pages of the document hold exactly
    one item of the same shape at the same edge, and on each of them the slot
    value minus the page ordinal is the same as on the unit. The slot is a
    page counter: it advances with the page, one for one.
 4. The unit holds that shape once at that edge, and the item's text occurs
-   once in the unit (as a token: ``676-24`` inside ``17-676-24`` is not an
+   once in the unit (as a token: ``500-24`` inside ``9-500-24`` is not an
    occurrence).
 5. One proven item per edge. Two proven items at one edge prove neither.
 
+The proof releases only the page counter, the page total after it and the
+numbers of the document's own path (``900`` in ``ITEM 900 4 of 9`` on the
+pages of ``.../item-900``). Every other number of a proven item (a revision
+date, an amount) keeps its demand. The arithmetic reading masks the whole
+item.
+
 A *head token* (the first run of characters without a space of an edge line,
 with a digit) is an item too, for a page label that the text extraction joined
-to the first line of the page body (``676-24 (e) In the food stamp program``).
+to the first line of the page body (``500-24 (e) The office keeps ...``).
 It must meet 1-5, and at least one supporting page must hold the same shape as
 a whole line at that edge (the label printed alone). Only the token is
 proven; the rest of the line keeps its reading.
@@ -44,7 +54,7 @@ Identical lines with no counter prove nothing: repeated form blocks and
 duplicated pages print real values the same way on many pages. A counter that
 does not advance with the page (a section number) proves nothing either.
 
-The ``N of N`` counter of a document's last page (``BEM 554 37 of 37``) needs
+The ``N of N`` counter of a document's last page (``ITEM 900 37 of 37``) needs
 no special case: the slot is the first ``37``, and the rest of the line is the
 same text as on every other page.
 
@@ -60,7 +70,9 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import re
+import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -89,7 +101,6 @@ _DOCUMENT_PAGES_PROVIDER: contextvars.ContextVar[DocumentPagesProvider | None] =
 _PAGE_PATH = re.compile(r"(?P<document>[^\s]+)/page-(?P<page>[1-9][0-9]{0,5})")
 _DIGIT_RUN = re.compile(r"[0-9]+")
 _HEAD_TOKEN = re.compile(r"(?P<token>[^ \t]+)[ \t]+[^ \t]")
-_SHAPE_TEXT = re.compile(r"[A-Za-z0-9]")
 _SLOT = "\x00"
 _MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?"
@@ -102,6 +113,13 @@ _DATED = re.compile(
     r"|\beffective\b",
     re.IGNORECASE,
 )
+#: Cues that name the slot a page counter: a page word before it, a page
+#: total after it, or a designator prefix from the document's path before it.
+_PAGE_WORD_BEFORE = re.compile(r"(?:\bpages?|\bpg\.?|\bp\.)[ \t]*$", re.IGNORECASE)
+_PAGE_TOTAL_AFTER = re.compile(
+    r"[ \t]+of[ \t]+(?P<total>[0-9]+)(?![0-9])", re.IGNORECASE
+)
+_DESIGNATOR_BEFORE = re.compile(r"(?:^|[ \t])(?P<prefix>[0-9]+)-$")
 
 
 @dataclass(frozen=True)
@@ -113,6 +131,11 @@ class RunningHeaderItem:
     #: Position of the item in the text that was read.
     span: tuple[int, int]
     text: str
+    #: Positions of the numbers the proof releases: the page counter, the page
+    #: total after it (``of 37``) and the numbers of the document's own path
+    #: (``900`` of ``.../item-900``). Every other number of the item keeps its
+    #: demand.
+    released: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,8 +166,11 @@ def page_document(corpus_citation_path: str) -> tuple[str, int] | None:
     return match.group("document"), int(match.group("page"))
 
 
-_PAGES_MEMO: OrderedDict[tuple[object, ...], Mapping[int, str]] = OrderedDict()
-_PAGES_MEMO_SIZE = 32
+_BUCKET_MEMO: OrderedDict[tuple[object, ...], Mapping[str, Mapping[int, str]]] = (
+    OrderedDict()
+)
+_BUCKET_MEMO_SIZE = 8
+_BUCKET_MEMO_LOCK = threading.Lock()
 
 
 def corpus_document_pages(release: object) -> DocumentPagesProvider:
@@ -170,27 +196,32 @@ def corpus_document_pages(release: object) -> DocumentPagesProvider:
         parts = document.split("/")
         if len(parts) < 3:
             return None
+        # One scan of the bucket serves every document in it.
         key = (
             release.name,
             release.content_sha256,
             str(release.root),
-            document,
+            parts[0],
+            parts[1],
         )
-        cached = _PAGES_MEMO.get(key)
-        if cached is not None:
-            _PAGES_MEMO.move_to_end(key)
-            return cached
-        found: dict[int, str] = {}
-        for record in iter_active_local_corpus_rows(
-            release, jurisdiction=parts[0], document_class=parts[1]
-        ):
-            row = page_document(record.row.citation_path)
-            if row is not None and row[0] == document:
-                found[row[1]] = record.body
-        _PAGES_MEMO[key] = found
-        while len(_PAGES_MEMO) > _PAGES_MEMO_SIZE:
-            _PAGES_MEMO.popitem(last=False)
-        return found
+        with _BUCKET_MEMO_LOCK:
+            documents = _BUCKET_MEMO.get(key)
+            if documents is not None:
+                _BUCKET_MEMO.move_to_end(key)
+        if documents is None:
+            found: dict[str, dict[int, str]] = {}
+            for record in iter_active_local_corpus_rows(
+                release, jurisdiction=parts[0], document_class=parts[1]
+            ):
+                row = page_document(record.row.citation_path)
+                if row is not None:
+                    found.setdefault(row[0], {})[row[1]] = record.body
+            documents = found
+            with _BUCKET_MEMO_LOCK:
+                _BUCKET_MEMO[key] = documents
+                while len(_BUCKET_MEMO) > _BUCKET_MEMO_SIZE:
+                    _BUCKET_MEMO.popitem(last=False)
+        return documents.get(document)
 
     return pages
 
@@ -227,8 +258,8 @@ def _edge_items(text: str) -> list[_EdgeItem]:
     return items
 
 
-def _shapes(text: str) -> list[tuple[str, int]]:
-    """Each one-slot shape of an item, with the slot's value."""
+def _shapes(text: str) -> list[tuple[str, int, int, int]]:
+    """Each one-slot shape of an item, with the slot's value and position."""
 
     if "$" in text or "%" in text or len(text) > MAX_ITEM_CHARS:
         return []
@@ -236,13 +267,45 @@ def _shapes(text: str) -> list[tuple[str, int]]:
         return []
     shapes = []
     for run in _DIGIT_RUN.finditer(text):
-        fixed = text[: run.start()] + text[run.end() :]
-        if _SHAPE_TEXT.search(fixed) is None:
-            continue
         shapes.append(
-            (text[: run.start()] + _SLOT + text[run.end() :], int(run.group()))
+            (
+                text[: run.start()] + _SLOT + text[run.end() :],
+                int(run.group()),
+                run.start(),
+                run.end(),
+            )
         )
     return shapes
+
+
+def _released_runs(
+    text: str, start: int, end: int, path_numbers: frozenset[int]
+) -> tuple[tuple[int, int], ...] | None:
+    """The runs a page counter at ``text[start:end]`` releases, or None.
+
+    The slot must read as a page counter: a page word before it, a page
+    total after it, or a designator prefix that is a number of the document's
+    path (``500-`` on the pages of ``.../chapter-500``). A number that only
+    advances with the page (a table for household size N on page N) is no
+    page counter.
+    """
+
+    before, after = text[:start], text[end:]
+    total = _PAGE_TOTAL_AFTER.match(after)
+    prefix = _DESIGNATOR_BEFORE.search(before)
+    if not (
+        _PAGE_WORD_BEFORE.search(before)
+        or total
+        or (prefix and int(prefix.group("prefix")) in path_numbers)
+    ):
+        return None
+    runs = {(start, end)}
+    if total:
+        runs.add((end + total.start("total"), end + total.end("total")))
+    for run in _DIGIT_RUN.finditer(text):
+        if int(run.group()) in path_numbers:
+            runs.add(run.span())
+    return tuple(sorted(runs))
 
 
 def token_occurrences(text: str, item: str) -> int:
@@ -258,20 +321,21 @@ def token_occurrences(text: str, item: str) -> int:
     )
 
 
+@functools.lru_cache(maxsize=4096)
 def _page_shapes(
     text: str,
-) -> dict[tuple[str, str], list[tuple[int, str]]]:
-    """(edge, shape) -> [(slot value, item kind)] for one page."""
+) -> Mapping[tuple[str, str], tuple[tuple[int, str], ...]]:
+    """(edge, shape) -> ((slot value, item kind), ...) for one page."""
 
     found: dict[tuple[str, str], list[tuple[int, str]]] = {}
     for item in _edge_items(text):
-        for shape, value in _shapes(item.text):
+        for shape, value, _start, _end in _shapes(item.text):
             found.setdefault((item.edge, shape), []).append((value, item.kind))
-    return found
+    return {key: tuple(values) for key, values in found.items()}
 
 
 def _proven_items(
-    text: str, page: int, pages: Mapping[int, str]
+    text: str, page: int, pages: Mapping[int, str], document: str = ""
 ) -> tuple[RunningHeaderItem, ...]:
     if "\r" in text:
         return ()
@@ -283,15 +347,16 @@ def _proven_items(
     if len(others) < MIN_SUPPORTING_PAGES:
         return ()
     own = _page_shapes(text)
+    path_numbers = frozenset(int(run) for run in _DIGIT_RUN.findall(document))
     proven: dict[tuple[str, tuple[int, int]], RunningHeaderItem] = {}
     for item in _edge_items(text):
-        for shape, value in _shapes(item.text):
+        for shape, value, run_start, run_end in _shapes(item.text):
             if len(own[(item.edge, shape)]) != 1:
                 continue
             offset = value - page
             support = []
             for ordinal, shapes in others.items():
-                found = shapes.get((item.edge, shape), [])
+                found = shapes.get((item.edge, shape), ())
                 if len(found) == 1 and found[0][0] - ordinal == offset:
                     support.append(found[0][1])
             if len(support) < MIN_SUPPORTING_PAGES:
@@ -300,8 +365,15 @@ def _proven_items(
                 continue
             if token_occurrences(text, item.text) != 1:
                 continue
+            runs = _released_runs(item.text, run_start, run_end, path_numbers)
+            if runs is None:
+                continue
             proven[(item.edge, item.span)] = RunningHeaderItem(
-                item.edge, item.kind, item.span, item.text
+                item.edge,
+                item.kind,
+                item.span,
+                item.text,
+                tuple((item.span[0] + a, item.span[0] + b) for a, b in runs),
             )
             break
     lines = [item for item in proven.values() if item.kind == KIND_LINE]
@@ -344,4 +416,4 @@ def running_header_items(
         return ()
     if not pages:
         return ()
-    return _proven_items(text, located[1], pages)
+    return _proven_items(text, located[1], pages, located[0])

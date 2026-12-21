@@ -118,13 +118,29 @@ def _typed(source: str, citation: str) -> set[float]:
 
 
 def _proven(source: str, citation: str) -> list[str]:
-    return [
-        source[item.span[0] : item.span[1]]
+    """The proven items (the whole item, once each)."""
+
+    found = [
+        item.matched
         for item in labels.structural_label_discharges(
             source, corpus_citation_path=citation
         )
         if item.rule == RULE
     ]
+    return [source[a:b] for a, b in sorted(set(found))]
+
+
+def _released(source: str, citation: str, pages) -> list[str]:
+    """The number runs the proof releases."""
+
+    with witness.document_pages_scope(_provider(pages)):
+        return [
+            source[item.span[0] : item.span[1]]
+            for item in labels.structural_label_discharges(
+                source, corpus_citation_path=citation
+            )
+            if item.rule == RULE
+        ]
 
 
 def _readings(source: str, citation: str, pages):
@@ -305,6 +321,19 @@ KEPT = [
             for page in range(1, 10)
         },
         id="effective-date-line-with-a-page-counter",
+    ),
+    pytest.param(
+        f"Income limits for household size 4\n\n{BODY}",
+        {
+            page: f"Income limits for household size {page}\n\nBody {page}."
+            for page in range(1, 10)
+        },
+        id="content-keyed-to-the-page-without-a-page-cue",
+    ),
+    pytest.param(
+        f"300-4\n\n{BODY}",
+        {page: f"300-{page}\n\nBody {page}." for page in range(1, 10)},
+        id="designator-prefix-not-in-the-document-path",
     ),
 ]
 
@@ -618,3 +647,79 @@ def test_source_eval_runs_bind_the_release_pages(tmp_path, monkeypatch):
     )
     assert len(seen) == 1 and callable(seen[0])
     assert witness._DOCUMENT_PAGES_PROVIDER.get() is None
+
+
+# -- only the page counter is released -----------------------------------------
+
+
+def test_release_is_the_counter_total_and_path_numbers_only():
+    source = f"{_title(LAST)}\n\n{BODY}"
+    assert _released(source, _page(DOC, LAST), TITLE_PAGES) == ["900", "9", "9"]
+    label = f"SAMPLE RULES\n\n500-6 (a) The office acts within 30 days.\n\n{BODY}"
+    assert _released(label, _page(LABEL_DOC, 6), LABEL_PAGES) == ["500", "6"]
+
+
+@pytest.mark.parametrize(
+    ("line", "kept"),
+    [
+        pytest.param("SAMPLE MANUAL Rev. 5-1-2026 Page {n}", 2026.0, id="numeric-date"),
+        pytest.param(
+            "Standard utility allowance 451 - page {n}", 451.0, id="fixed-amount"
+        ),
+    ],
+)
+def test_other_numbers_of_a_proven_line_keep_their_demand(line, kept):
+    pages = {page: f"{line.format(n=page)}\n\nBody {page}." for page in range(1, 10)}
+    source = f"{line.format(n=4)}\n\n{BODY}"
+    citation = _page(DOC, 4)
+    proven, view, typed = _readings(source, citation, pages)
+    assert proven == [line.format(n=4)]
+    assert _released(source, citation, pages) == ["4"]
+    assert kept in view and kept in typed
+    assert 4.0 not in view
+
+
+def test_bottom_edge_head_token_is_released():
+    pages = {
+        page: f"Top line.\nSecond line.\nThird line.\n\nBody {page}.\n"
+        + (f"500-{page}" if page == 2 else f"500-{page} Note {chr(64 + page)} text.")
+        for page in range(1, 11)
+    }
+    source = f"Top line.\nSecond line.\nThird line.\n\n{BODY}\n500-6 Note F text."
+    citation = _page(LABEL_DOC, 6)
+    assert _readings(source, citation, pages)[0] == ["500-6"]
+    assert _released(source, citation, pages) == ["500", "6"]
+
+
+def test_provider_keeps_releases_apart(tmp_path):
+    """Two releases with different pages of one document do not share pages."""
+
+    from tests.test_corpus_resolver import _release, _write_rows, _write_selector
+
+    document = "us/manual/agency/item-900"
+    found = []
+    for name, marker in (("a", "first"), ("b", "second")):
+        root = tmp_path / name
+        version = f"2026-01-01-{name}"
+        _write_selector(
+            root,
+            [{"jurisdiction": "us", "document_class": "manual", "version": version}],
+        )
+        rows = [{"citation_path": document, "heading": "Item 900", "body": None}]
+        rows += [
+            {
+                "citation_path": _page(document, page),
+                "heading": f"Page {page}",
+                "body": f"{marker} {page}",
+            }
+            for page in range(1, 4)
+        ]
+        _write_rows(
+            root,
+            version,
+            [{"id": f"row-{index}", **row} for index, row in enumerate(rows)],
+            document_class="manual",
+        )
+        found.append(witness.corpus_document_pages(_release(root))(_page(document, 1)))
+    assert found[0] == {page: f"first {page}" for page in range(1, 4)}
+    assert found[1] == {page: f"second {page}" for page in range(1, 4)}

@@ -766,7 +766,7 @@ _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.Contex
 )
 # The proven running header and footer items of the unit under analysis, as
 # (text, kind) pairs. A page unit prints a header at the top of the page (`10/24
-# VOLUME V, PART II, PAGE 12`, `BEM 554 12 of 37 ... 5-1-2026`) and may print a
+# VOLUME V, PART II, PAGE 12`, `ITEM 900 12 of 37 ... 5-1-2026`) and may print a
 # footer; their `MM/YY` and dashes are typography, not a division or a
 # subtraction. `_proven_running_header_scope` sets the items that numeric
 # recall's running-header rules prove for the whole unit (the recorded
@@ -9269,10 +9269,13 @@ def _proven_running_header_scope(
 
     items: list[tuple[str, str]] = []
     if "\r" not in unit_source_text:
-        for discharge in running_header_discharges(
-            unit_source_text, corpus_citation_path=corpus_citation_path
-        ):
-            start, end = discharge.span
+        matched = {
+            discharge.matched
+            for discharge in running_header_discharges(
+                unit_source_text, corpus_citation_path=corpus_citation_path
+            )
+        }
+        for start, end in sorted(matched):
             text = unit_source_text[start:end]
             line_start = unit_source_text.rfind("\n", 0, start) + 1
             line_end = unit_source_text.find("\n", end)

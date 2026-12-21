@@ -953,27 +953,35 @@ def running_header_discharges(
 ) -> tuple[StructuralLabelDischarge, ...]:
     """The proven running header and footer items of a page unit.
 
-    The recorded grammar (`RUNNING_HEADER_DOCUMENTS`) proves a top line; the
-    sibling-page witness (`running_header_witness`) proves at most one item
-    per page edge. A top line that the grammar proves and a different top
-    item that the witness proves contradict each other: neither is proven.
+    The recorded grammar (`RUNNING_HEADER_DOCUMENTS`) proves a top line and
+    discharges the whole line. The sibling-page witness
+    (`running_header_witness`) proves at most one item per page edge and
+    discharges only its page counter, the page total and the numbers of the
+    document's own path; `matched` is the whole item. A top line that the
+    grammar proves and a different top item that the witness proves
+    contradict each other: neither is proven.
     """
 
     recorded = _recorded_header_discharge(
         text, corpus_citation_path=corpus_citation_path
     )
-    by_edge: dict[str, StructuralLabelDischarge] = {}
+    by_edge: dict[str, tuple[StructuralLabelDischarge, ...]] = {}
     for item in running_header_items(text, corpus_citation_path=corpus_citation_path):
-        by_edge[item.edge] = StructuralLabelDischarge(
-            RULE_SIBLING_PAGE_HEADER, item.span, item.span
+        by_edge[item.edge] = tuple(
+            StructuralLabelDischarge(RULE_SIBLING_PAGE_HEADER, run, item.span)
+            for run in item.released
         )
     if recorded:
         top = by_edge.pop(EDGE_TOP, None)
-        if top is None or top.span == recorded[0].span:
-            by_edge[EDGE_TOP] = recorded[0]
+        if top is None or all(found.matched == recorded[0].span for found in top):
+            by_edge[EDGE_TOP] = recorded
     return tuple(
         sorted(
-            (by_edge[edge] for edge in (EDGE_TOP, EDGE_BOTTOM) if edge in by_edge),
+            (
+                discharge
+                for edge in (EDGE_TOP, EDGE_BOTTOM)
+                for discharge in by_edge.get(edge, ())
+            ),
             key=lambda item: item.span,
         )
     )
