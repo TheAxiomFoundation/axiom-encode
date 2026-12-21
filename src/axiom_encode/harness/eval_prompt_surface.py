@@ -1,5 +1,6 @@
 """Narrow, editable prompt surfaces for eval-suite tuning experiments."""
 
+import json
 from datetime import date
 
 
@@ -189,12 +190,16 @@ def render_date_silent_start_guidance(
     expression_date: date | None,
     evidence_floor: date | None,
     preferred_start: date,
+    publisher_heading: str | None = None,
+    heading_start: date | None = None,
 ) -> str:
     """Return the start-date rule for a date-silent manual unit (#2212).
 
     The dates come from the resolver attestation and are computed in code; the
     ``complete-source-unit:effective-date/start-unsupported`` check enforces
-    the same rule for the same units.
+    the same rule for the same units. ``publisher_heading`` is the unit's
+    witnessed publisher heading that ``./provision-metadata.txt`` shows;
+    without it the text is unchanged.
     """
     supported = [
         "a date printed in `./source.txt`, or printed in the excerpt of a "
@@ -204,6 +209,13 @@ def render_date_silent_start_guidance(
         "other proof atom (another kind, or an atom of another rule) is not "
         "support"
     ]
+    if publisher_heading is not None and heading_start is not None:
+        supported.append(
+            f"the start date `{heading_start.isoformat()}` that the unit's "
+            "recorded publisher heading "
+            f"{json.dumps(publisher_heading, ensure_ascii=False)} (shown in "
+            "`./provision-metadata.txt`) states after its effective label"
+        )
     if source_as_of is not None and evidence_floor is not None:
         supported.append(
             f"the evidence floor `{evidence_floor.isoformat()}`: the first day "
@@ -225,9 +237,14 @@ def render_date_silent_start_guidance(
         f"  {index}. {item};" for index, item in enumerate(supported, start=1)
     )
     chosen = f"`{preferred_start.isoformat()}`"
+    printed = (
+        "Prefer a printed date (in `./source.txt` or in that heading)."
+        if publisher_heading is not None and heading_start is not None
+        else "Prefer a printed date."
+    )
     if evidence_floor is None:
         preference = (
-            "Prefer a printed date. The corpus metadata gives no `source_as_of`, "
+            f"{printed} The corpus metadata gives no `source_as_of`, "
             "so there is no evidence floor: without a printed date, use "
             + (
                 f"the corpus `expression_date` {chosen}."
@@ -236,12 +253,10 @@ def render_date_silent_start_guidance(
             )
         )
     elif preferred_start == evidence_floor:
-        preference = (
-            f"Prefer a printed date. Without one, use the evidence floor {chosen}."
-        )
+        preference = f"{printed} Without one, use the evidence floor {chosen}."
     else:
         preference = (
-            "Prefer a printed date. Without one, use the corpus "
+            f"{printed} Without one, use the corpus "
             f"`expression_date` {chosen}: it is later than the evidence floor, "
             "so the corpus does not show this text in force before it."
         )

@@ -341,8 +341,37 @@ dates:
   starts on or after `source_as_of` (2026-07-17 gives 2026-08-01; 2026-07-01
   gives 2026-07-01);
 - a date that the evidence text of a proof atom of the same rule with
-  `kind: effective_period` prints; or
+  `kind: effective_period` prints;
+- the start date that the unit's recorded publisher heading states in the
+  effective-label shape (see below); or
 - a version start of an export that the module verifiably imports.
+
+The recorded publisher heading is the corpus row's `heading` when a structural
+witness in the bound release shows that it is the unit's own text cut from
+the publisher document (`recorded_publisher_heading`): the heading is not
+empty; the unit's parent row (same version) records the same `source_path`;
+the heading is not the parent's heading or any text field of the unit's or
+the parent's metadata (a title, a sheet name); it does not print the unit's position (its last citation segment, with
+any separator, or its `page_number`); and no sibling records the same heading.
+The check reads it only for the row that the source attestation resolved for
+this citation in this release.
+
+The heading states a start only in the effective-label shape
+(`heading_effective_date`), a positive structure: an optional short subject,
+then a commencement label (`Effective`, `Effective:`, `Effective Date:`,
+`Effective on`), then the heading's only date, which ends the heading (only
+closing punctuation follows). The subject is an optional outline marker
+(`C.`, `2.`), a short noun phrase that names a table, a rate or a policy and
+ends with its noun (`Policy`, `Income Limits`, `Basis-of-Issuance Tables`;
+not `Maximum Effective Date`), and an optional separator. Any
+other word before the label states no start: a limit (`prior to`, `before`),
+an end, a negation, a condition, a revision or transmittal stamp, an
+identifier, or another date or year. The year has four digits, from 1900 to
+2099. A numeric day and month that can be read either way (`10/01/2025`)
+state no start, and a letter or digit outside ASCII refuses the shape. The
+encoder shows a witnessed heading as `heading` in `provision-metadata.txt`
+(when the unit has manifest metadata), and the prompt's start rule names the
+heading and its date only when the heading has this shape.
 
 The check uses the floor as a proposed calendar convention. Its calculation
 establishes no legal commencement, first corpus custody or text continuity,
