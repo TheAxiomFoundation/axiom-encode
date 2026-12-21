@@ -14,7 +14,9 @@ The *evidence floor* is the first day of the first full calendar month that
 starts on or after ``source_as_of``. It is a proposed calendar convention, not
 a claimed legal commencement date: the calculation only rounds a date. It
 establishes no legal commencement, first corpus custody or text continuity,
-and the other supported dates can lie before it.
+and the other supported dates can lie before it. A unit whose recorded
+publisher heading prints a date, or looks dated but does not parse, dates its
+own text: for it the floor is no support (:func:`heading_looks_dated`).
 
 The check is the narrow form of that rule, to keep false refusals low. It
 looks only at a unit that is all of: a corpus ``manual`` document, date-silent
@@ -110,11 +112,35 @@ class StartDateEvidence:
         return None if self.source_as_of is None else evidence_floor(self.source_as_of)
 
     @property
+    def floor_barred_by_heading(self) -> bool:
+        """Whether the unit's own recorded heading rules out the evidence floor.
+
+        A witnessed publisher heading that prints a date, or looks dated but
+        does not parse (:func:`heading_looks_dated`), dates this unit's text
+        itself; the calendar floor, which only rounds the snapshot date, then
+        supports no start. A heading that states the floor itself in the
+        effective-label shape does not bar it.
+        """
+
+        heading = self.publisher_heading
+        return (
+            heading is not None
+            and self.evidence_floor is not None
+            and heading_looks_dated(heading)
+            and heading_effective_date(heading) != self.evidence_floor
+        )
+
+    @property
     def supported_corpus_dates(self) -> frozenset[date]:
-        """The scaffold and every date the corpus metadata itself supports."""
+        """The scaffold and every date the corpus metadata itself supports.
+
+        The evidence floor counts unless the unit's own recorded heading bars
+        it (:attr:`floor_barred_by_heading`).
+        """
 
         dates = {SCAFFOLD_START, self.expression_date, self.source_as_of}
-        dates.add(self.evidence_floor)
+        if not self.floor_barred_by_heading:
+            dates.add(self.evidence_floor)
         return frozenset(item for item in dates if item is not None)
 
     @property
@@ -123,11 +149,12 @@ class StartDateEvidence:
 
         The evidence floor, or the ``expression_date`` when that is later: the
         corpus then says that the text is not in force before it. Without a
-        snapshot, the ``expression_date``; without either, the scaffold.
+        snapshot, or when the unit's recorded heading bars the floor, the
+        ``expression_date``; without it, the scaffold.
         """
 
         floor = self.evidence_floor
-        if floor is None:
+        if floor is None or self.floor_barred_by_heading:
             return self.expression_date or SCAFFOLD_START
         if self.expression_date is not None and self.expression_date > floor:
             return self.expression_date
@@ -450,6 +477,33 @@ def heading_effective_date(heading: str | None) -> date | None:
     return value
 
 
+# A heading that looks dated without a readable date: a split year ("20 20",
+# "19 99"), or a month name as a word ("October Rates"; "May" only before a
+# number, since it is also a modal verb).
+_LOOKS_DATED = re.compile(
+    r"(?<!\d)(?:19|20)\s+\d{2}(?!\d)"
+    r"|\b(?:january|february|march|april|june|july|august|september|october|"
+    r"november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b"
+    r"|\bmay\.?\s+\d",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def heading_looks_dated(heading: str | None) -> bool:
+    """Whether a heading prints a date, or looks dated but does not parse.
+
+    Strict on purpose: :func:`text_prints_any_date` (any date, year or
+    revision stamp), a split year such as ``October 1, 20 20``, or any month
+    name as a word. A heading this function cannot read as one start still
+    dates the unit's text, so it bars the evidence floor.
+    """
+
+    if not isinstance(heading, str):
+        return False
+    text = " ".join(heading.split())
+    return bool(text_prints_any_date(text) or _LOOKS_DATED.search(text))
+
+
 # --------------------------------------------------------------------------
 # The recorded publisher heading
 # --------------------------------------------------------------------------
@@ -676,7 +730,9 @@ CHECK_START_UNSUPPORTED = declare_check(
         "(including its `from` alias and rule-level implicit versions) "
         "is the `0001-01-01` scaffold, the corpus `expression_date` or "
         "`source_as_of`, the evidence floor (the first day of the first full "
-        "calendar month on or after `source_as_of`), a date printed in the "
+        "calendar month on or after `source_as_of`; not when the unit's "
+        "recorded publisher heading prints or looks to print another date), "
+        "a date printed in the "
         "evidence text of an `effective_period` proof atom of the same rule, "
         "or the start date that the unit's recorded publisher heading "
         "states as a commencement label followed by its only date (for "
@@ -697,7 +753,8 @@ CHECK_START_UNSUPPORTED = declare_check(
         "the unit's recorded publisher heading states (`Effective: <date>`, "
         "shown in `./provision-metadata.txt`, when the check names it as "
         "support), the "
-        "corpus `expression_date` or `source_as_of`, the evidence floor, or "
+        "corpus `expression_date` or `source_as_of`, the evidence floor "
+        "(unless the check says the unit's dated heading bars it), or "
         "the `0001-01-01` scaffold. A date quoted by any other proof atom is "
         "not support. Do not copy the start date of a neighbouring "
         "module. The evidence floor is a proposed calendar convention, not a "
@@ -994,12 +1051,13 @@ def _permitted_dates_text(evidence: StartDateEvidence) -> str:
         parts.append(f"the corpus `expression_date` `{evidence.expression_date}`")
     if evidence.source_as_of is not None:
         parts.append(f"the corpus `source_as_of` `{evidence.source_as_of}`")
-        parts.append(
-            f"the evidence floor `{evidence.evidence_floor}` (first day of the "
-            "first full calendar month on or after `source_as_of`; a "
-            "proposed calendar convention, not a claimed legal commencement "
-            "date)"
-        )
+        if not evidence.floor_barred_by_heading:
+            parts.append(
+                f"the evidence floor `{evidence.evidence_floor}` (first day of "
+                "the first full calendar month on or after `source_as_of`; a "
+                "proposed calendar convention, not a claimed legal "
+                "commencement date)"
+            )
     parts.append(f"the `{SCAFFOLD_START.isoformat()}` scaffold")
     return "; ".join(parts)
 
@@ -1076,7 +1134,15 @@ def date_silent_start_issues(
         # A rule without a name is named by its position (`rules[2]`).
         named = ", ".join(f"`{site.rule_label}`" for site in sites[:5])
         more = f" and {len(sites) - 5} more" if len(sites) > 5 else ""
-        if evidence.source_as_of is not None:
+        if evidence.floor_barred_by_heading:
+            reason = (
+                "the unit's recorded publisher heading "
+                f"`{evidence.publisher_heading}` prints a date, so the evidence "
+                f"floor `{evidence.evidence_floor}` is not support; it is not "
+                f"the corpus `source_as_of` `{evidence.source_as_of}` or the "
+                f"corpus `expression_date`, and {no_proof}"
+            )
+        elif evidence.source_as_of is not None:
             reason = (
                 "it is not the evidence floor "
                 f"`{evidence.evidence_floor}`, the corpus `source_as_of` "

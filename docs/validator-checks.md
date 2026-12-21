@@ -339,7 +339,11 @@ dates:
 - the corpus `expression_date` or `source_as_of`;
 - the evidence floor, the first day of the first full calendar month that
   starts on or after `source_as_of` (2026-07-17 gives 2026-08-01; 2026-07-01
-  gives 2026-07-01);
+  gives 2026-07-01), except when the unit's recorded publisher heading prints
+  a date or looks dated but does not parse (`heading_looks_dated`: any date,
+  year or stamp, a split year such as `20 20`, or a month name) and does not
+  state the floor itself: such a heading dates the unit's own text, and the
+  prompt then does not offer the floor;
 - a date that the evidence text of a proof atom of the same rule with
   `kind: effective_period` prints;
 - the start date that the unit's recorded publisher heading states in the

@@ -1,0 +1,199 @@
+"""The evidence floor yields to a dated recorded publisher heading.
+
+A table block whose witnessed heading prints a date ("Effective: October 1,
+2024") dates its own text. The calendar evidence floor only rounds the
+corpus snapshot date, so for such a unit it is no support: a start that is
+the floor is refused. A heading that looks dated but does not parse (a split
+year, "October 1, 20 20") bars the floor too. Every heading here is
+synthetic; none is corpus text.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import date
+
+import pytest
+
+from axiom_encode.harness.eval_prompt_surface import (
+    render_date_silent_start_guidance,
+)
+from axiom_encode.harness.evals import resolve_corpus_source_unit
+from axiom_encode.harness.start_date_evidence import (
+    SCAFFOLD_START,
+    StartDateEvidence,
+    heading_looks_dated,
+)
+from tests.test_evals import _write_test_corpus_release
+from tests.test_start_date_recorded_heading import (
+    _release_rows,
+    _workspace_and_prompt,
+    block,
+    start_issues,
+)
+
+SNAPSHOT = date(2026, 7, 21)
+FLOOR = date(2026, 8, 1)
+
+
+def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
+    return StartDateEvidence(
+        source_as_of=source_as_of,
+        expression_date=kwargs.get("expression_date", source_as_of),
+        publisher_heading=heading,
+    )
+
+
+@pytest.mark.parametrize(
+    ("heading", "dated"),
+    [
+        ("Effective: October 1, 2024", True),
+        ("Effective: October 1, 20 20", True),
+        ("Effective 20 20", True),
+        ("October Rates", True),
+        ("Rates for Oct", True),
+        ("Standards effective May 2025", True),
+        ("Repayment of overpayments occurring prior to April 3, 1982", True),
+        ("(TN 12 - 10/2024)", True),
+        ("Standard deductions by household size", False),
+        ("Rates that may apply", False),
+        ("Table 12", False),
+        ("Block 4", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_heading_looks_dated(heading, dated):
+    assert heading_looks_dated(heading) is dated
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        # The PA pattern: each block's heading names its own year.
+        "Effective: October 1, 2024",
+        # A split year that does not parse still dates the text.
+        "Effective: October 1, 20 20",
+        # A limit is not a start, but it still dates the text.
+        "Repayment of overpayments occurring prior to April 3, 1982",
+        "October Rates",
+    ],
+)
+def test_dated_heading_bars_the_evidence_floor(heading):
+    found = start_issues(FLOOR.isoformat(), evidence(heading))
+    assert len(found) == 1
+    message = str(found[0])
+    assert "prints a date, so the evidence floor `2026-08-01` is not support" in message
+    assert "the evidence floor `2026-08-01` (first day" not in message
+    # The corpus snapshot dates and the scaffold still support a start.
+    for start in (SNAPSHOT, SCAFFOLD_START):
+        assert start_issues(start.isoformat(), evidence(heading)) == []
+
+
+def test_heading_start_still_supports_the_start_when_the_floor_is_barred():
+    heading = "Effective: October 1, 2024"
+    assert evidence(heading).floor_barred_by_heading
+    assert start_issues("2024-10-01", evidence(heading)) == []
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        None,
+        "Standard deductions by household size",
+        # The heading states the floor itself.
+        "Effective: August 1, 2026",
+    ],
+)
+def test_floor_still_supports_the_start(heading):
+    assert not evidence(heading).floor_barred_by_heading
+    assert start_issues(FLOOR.isoformat(), evidence(heading)) == []
+
+
+def test_without_a_snapshot_there_is_no_floor_to_bar():
+    unknown = StartDateEvidence(
+        source_as_of=None,
+        expression_date=SNAPSHOT,
+        publisher_heading="Effective: October 1, 2024",
+    )
+    assert not unknown.floor_barred_by_heading
+
+
+def test_a_snapshot_on_the_first_of_a_month_is_still_source_as_of():
+    # The floor of 2026-08-01 is 2026-08-01, which is also `source_as_of`:
+    # the snapshot date itself stays support (only the rounded floor yields).
+    first = evidence("Effective: October 1, 2024", source_as_of=FLOOR)
+    assert first.floor_barred_by_heading
+    assert start_issues(FLOOR.isoformat(), first) == []
+
+
+def test_preferred_start_leaves_the_barred_floor():
+    assert evidence(None).preferred_start == FLOOR
+    barred = evidence("Effective: October 1, 2024")
+    assert barred.preferred_start == SNAPSHOT
+    no_expression = StartDateEvidence(
+        source_as_of=SNAPSHOT,
+        expression_date=None,
+        publisher_heading="Effective: October 1, 2024",
+    )
+    assert no_expression.preferred_start == SCAFFOLD_START
+    assert FLOOR not in barred.supported_corpus_dates
+
+
+def test_start_rule_does_not_offer_a_barred_floor():
+    text = render_date_silent_start_guidance(
+        source_as_of=SNAPSHOT,
+        expression_date=SNAPSHOT,
+        evidence_floor=FLOOR,
+        preferred_start=SNAPSHOT,
+        floor_barred_by_heading=True,
+    )
+    assert "the evidence floor `2026-08-01`" not in text
+    assert (
+        "The unit's recorded publisher heading prints a date, so the evidence "
+        "floor is not support: without a printed date, use the corpus "
+        "`expression_date` `2026-07-21`." in text
+    )
+    unbarred = render_date_silent_start_guidance(
+        source_as_of=SNAPSHOT,
+        expression_date=SNAPSHOT,
+        evidence_floor=FLOOR,
+        preferred_start=FLOOR,
+    )
+    assert "Without one, use the evidence floor `2026-08-01`." in unbarred
+
+
+def test_encoder_prompt_matches_the_check_for_a_dated_heading(tmp_path):
+    release = _write_test_corpus_release(tmp_path, _release_rows())
+    # Block 2 is headed "Effective: October 1, 2024": its start is 2024, not
+    # the floor of the snapshot.
+    unit = resolve_corpus_source_unit(block(2), release)
+    _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
+    assert "the evidence floor `2026-08-01`: the first day" not in prompt
+    assert "so the evidence floor is not support" in prompt
+    assert "Without one, use the evidence floor" not in prompt
+
+
+def test_encoder_bars_the_floor_also_when_the_file_does_not_show_the_heading(
+    tmp_path,
+):
+    release = _write_test_corpus_release(tmp_path, _release_rows())
+    unit = resolve_corpus_source_unit(block(3), release)
+    hidden = dataclasses.replace(
+        unit,
+        provision_metadata={
+            k: v for k, v in unit.provision_metadata.items() if k != "heading"
+        },
+    )
+    workspace, prompt = _workspace_and_prompt(tmp_path, hidden)
+    assert workspace.publisher_heading is None
+    assert workspace.witnessed_heading == unit.publisher_heading
+    assert "so the evidence floor is not support" in prompt
+
+
+def test_encoder_offers_the_floor_for_a_dateless_heading(tmp_path):
+    dateless = {1: "Standard deductions by household size", 2: "Other block"}
+    release = _write_test_corpus_release(tmp_path, _release_rows(dateless))
+    unit = resolve_corpus_source_unit(block(1), release)
+    _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
+    assert "Without one, use the evidence floor `2026-08-01`." in prompt

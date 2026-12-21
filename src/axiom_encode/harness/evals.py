@@ -1303,6 +1303,10 @@ class EvalWorkspace:
     # The witnessed publisher heading that `provision-metadata.txt` shows
     # (`CorpusSourceUnit.publisher_heading`); the start-date rule names it.
     publisher_heading: str | None = None
+    # The witnessed publisher heading whether or not the file shows it: when
+    # it looks dated, the start-date check refuses the evidence floor, so the
+    # start rule does not offer the floor either.
+    witnessed_heading: str | None = None
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     dropped_amendment_documents: tuple[dict[str, object], ...] = ()
     context_files: list[EvalContextFile] = field(default_factory=list)
@@ -7876,6 +7880,7 @@ def prepare_eval_workspace(
             in (provision_metadata_text or "")
             else None
         ),
+        witnessed_heading=publisher_heading,
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
         amendment_documents=rendered_context.amendment_documents,
@@ -15428,8 +15433,9 @@ Preferred principal output:
             guidance_parts.append(
                 render_date_silent_scaffold_guidance(precedent_dates=False)
             )
-        start_date_evidence = start_date_evidence_from_metadata(
-            workspace.source_metadata
+        start_date_evidence = replace(
+            start_date_evidence_from_metadata(workspace.source_metadata),
+            publisher_heading=workspace.witnessed_heading,
         )
         guidance_parts.append(
             render_date_silent_start_guidance(
@@ -15441,6 +15447,7 @@ Preferred principal output:
                 # effective-label shape, the same condition as the check.
                 publisher_heading=workspace.publisher_heading,
                 heading_start=heading_effective_date(workspace.publisher_heading),
+                floor_barred_by_heading=start_date_evidence.floor_barred_by_heading,
             )
         )
     elif (
