@@ -1700,31 +1700,41 @@ def _node_value(node: object, key: str) -> object | None:
     return values[0] if len(values) == 1 else None
 
 
-def _start_scalar_texts(content: str) -> dict[tuple[str, str], tuple[object, ...]]:
-    """``(rule label, field) -> the start scalars as written`` (text, style, tag).
+def _start_scalar_texts(
+    content: str,
+) -> dict[tuple[int, str, str], tuple[object, ...]] | None:
+    """``(rule index, rule label, field) -> the start scalars as written``.
 
-    Read from the YAML nodes, so two starts are equal only when their bytes
-    spell the same scalar. A site whose start key is repeated, or is not a
-    scalar, has no entry.
+    Each scalar is read from the YAML nodes as (text, style, tag), so two
+    starts are equal only when their bytes spell the same scalar. A site
+    whose start key is repeated, or is not a scalar, has no entry. ``None``
+    when the content cannot be read, or when two rules have the same label
+    (a repeated name, or a name such as ``rules[3]`` that is also the label
+    of an unnamed rule): a label then does not name one rule.
     """
 
     try:
         root = yaml.compose(content, Loader=_EngineStartLoader)
     except yaml.YAMLError:
-        return {}
+        return None
     rules = _node_value(root, "rules")
     if not isinstance(rules, yaml.SequenceNode):
-        return {}
-    texts: dict[tuple[str, str], tuple[object, ...]] = {}
+        return None
+    labels: list[str] = []
     for rule_index, rule in enumerate(rules.value):
-        if not isinstance(rule, yaml.MappingNode):
-            continue
-        name = _node_value(rule, "name")
-        label = (
+        name = _node_value(rule, "name") if isinstance(rule, yaml.MappingNode) else None
+        labels.append(
             name.value.strip()
             if isinstance(name, yaml.ScalarNode) and name.value.strip()
             else f"rules[{rule_index}]"
         )
+    if len(set(labels)) != len(labels):
+        return None
+    texts: dict[tuple[int, str, str], tuple[object, ...]] = {}
+    for rule_index, rule in enumerate(rules.value):
+        if not isinstance(rule, yaml.MappingNode):
+            continue
+        label = labels[rule_index]
         versions = _node_value(rule, "versions")
         if isinstance(versions, yaml.SequenceNode) and versions.value:
             sites = [
@@ -1747,7 +1757,7 @@ def _start_scalar_texts(content: str) -> dict[tuple[str, str], tuple[object, ...
             values = [_node_value(node, key) for key in keys]
             if not keys or not all(isinstance(v, yaml.ScalarNode) for v in values):
                 continue
-            texts[(label, prefix + "/".join(keys))] = tuple(
+            texts[(rule_index, label, prefix + "/".join(keys))] = tuple(
                 (value.value, value.style, value.tag) for value in values
             )
     return texts
@@ -1755,24 +1765,28 @@ def _start_scalar_texts(content: str) -> dict[tuple[str, str], tuple[object, ...
 
 def carried_start_sites(
     content: str, predecessor: str | None
-) -> frozenset[tuple[str, str]]:
-    """The ``(rule label, field)`` sites whose start a reviewed repair carries.
+) -> frozenset[tuple[int, str]]:
+    """The ``(rule index, field)`` sites whose start a reviewed repair carries.
 
     A site is carried only when the signed ``predecessor`` writes a start at
     the same rule and the same version, under the same start key, as the same
     YAML scalar: the same text, style and tag (so the engine reads the same
-    date). A start that changes, moves to another rule or version, or is new
-    is not carried. No predecessor, or one that cannot be read, carries
-    nothing.
+    date). The rule is the same only at the same index with the same label.
+    A start that changes, moves to another rule or version, or is new is not
+    carried. No predecessor, a file that cannot be read, or a file where two
+    rules have the same label (:func:`_start_scalar_texts`) carries nothing.
     """
 
     if predecessor is None:
         return frozenset()
     before = _start_scalar_texts(predecessor)
+    after = _start_scalar_texts(content)
+    if before is None or after is None:
+        return frozenset()
     return frozenset(
-        site
-        for site, scalars in _start_scalar_texts(content).items()
-        if before.get(site) == scalars
+        (index, field)
+        for (index, label, field), scalars in after.items()
+        if before.get((index, label, field)) == scalars
     )
 
 
@@ -2248,6 +2262,8 @@ class StartBasisRecord:
     field: str
     effective_from: str
     basis: str | None
+    # The rule's position in ``rules``; not part of a manifest entry.
+    rule_index: int = -1
 
 
 def module_start_bases(
@@ -2293,7 +2309,11 @@ def module_start_bases(
                 ),
             )
             start = start.isoformat()
-        records.append(StartBasisRecord(stated.rule_label, stated.field, start, basis))
+        records.append(
+            StartBasisRecord(
+                stated.rule_label, stated.field, start, basis, stated.rule_index
+            )
+        )
     return tuple(records)
 
 
@@ -2377,7 +2397,7 @@ def start_basis_issues(
     )
     refused: dict[tuple[bool, str], list[StartBasisRecord]] = {}
     for record in records:
-        if record.basis is not None or (record.rule, record.field) in carried:
+        if record.basis is not None or (record.rule_index, record.field) in carried:
             continue
         if (
             evidence.amendment_context

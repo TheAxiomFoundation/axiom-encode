@@ -1615,16 +1615,81 @@ def test_carried_sites_need_one_scalar_start_key():
         "      - effective_from: 2025-07-04\n",
         "      - effective_from: 2025-07-04\n        from: 2025-07-04\n",
     )
-    assert ("work_requirement_applies", "versions[0].effective_from") in (
+    assert (0, "versions[0].effective_from") in (
         sde.carried_start_sites(PREDECESSOR, PREDECESSOR)
     )
     assert sde._start_scalar_texts(repeated)[
-        ("work_requirement_applies", "versions[0].effective_from/from")
+        (0, "work_requirement_applies", "versions[0].effective_from/from")
     ] == (
         ("2025-07-04", None, "tag:yaml.org,2002:timestamp"),
         ("2025-07-04", None, "tag:yaml.org,2002:timestamp"),
     )
     assert sde._node_value(yaml.compose("a: 1\na: 2\n"), "a") is None
+
+
+_EXEMPTION_RULE = PREDECESSOR[PREDECESSOR.index("  - name: exemption_applies") :]
+_WORK_RULE = PREDECESSOR[
+    PREDECESSOR.index("  - name: work_requirement_applies") : PREDECESSOR.index(
+        "  - name: exemption_applies"
+    )
+]
+_UNNAMED_RULE = """  - kind: derived
+    dtype: Boolean
+    entity: Person
+    period: Month
+    versions:
+      - effective_from: 2025-10-01
+        formula: exempt
+"""
+
+
+def test_a_repeated_rule_name_carries_nothing():
+    # A new rule under the name of a carried one (before it, or after it)
+    # would take its exemption: with a repeated label nothing is carried, in
+    # the candidate or in the predecessor.
+    header = "format: rulespec/v1\nrules:\n"
+    for candidate in (
+        header + _EXEMPTION_RULE + _WORK_RULE + _EXEMPTION_RULE,
+        PREDECESSOR + _EXEMPTION_RULE,
+    ):
+        assert sde._start_scalar_texts(candidate) is None
+        assert sde.carried_start_sites(candidate, PREDECESSOR) == frozenset()
+        assert sde.carried_start_sites(PREDECESSOR, candidate) == frozenset()
+        assert _repair_issues(candidate, PREDECESSOR) == [
+            (WITHOUT, "2025-07-04"),
+            (WITHOUT, "2025-10-01"),
+        ]
+    assert sde.carried_start_sites(PREDECESSOR, PREDECESSOR + _EXEMPTION_RULE) == (
+        frozenset()
+    )
+
+
+def test_a_rule_name_equal_to_an_index_label_carries_nothing():
+    # An unnamed rule is labelled by its index: a rule named ``rules[2]``
+    # would share the label of the unnamed rule at index 2.
+    predecessor = PREDECESSOR + _UNNAMED_RULE
+    assert (2, "versions[0].effective_from") in sde.carried_start_sites(
+        predecessor, predecessor
+    )
+    named = _EXEMPTION_RULE.replace("name: exemption_applies", 'name: "rules[2]"')
+    candidate = predecessor + named
+    assert sde._start_scalar_texts(candidate) is None
+    assert sde.carried_start_sites(candidate, predecessor) == frozenset()
+    assert sde.carried_start_sites(predecessor, candidate) == frozenset()
+    # A rule named ``rules[2]`` at another index does not take the place of
+    # the unnamed rule at index 2.
+    moved = "format: rulespec/v1\nrules:\n" + named + _WORK_RULE + _EXEMPTION_RULE
+    assert sde.carried_start_sites(moved, predecessor) == frozenset()
+
+
+def test_a_rule_that_moves_carries_nothing():
+    # The same rule at another index is a changed site: its start is judged.
+    moved = "format: rulespec/v1\nrules:\n" + _EXEMPTION_RULE + _WORK_RULE
+    assert sde.carried_start_sites(moved, PREDECESSOR) == frozenset()
+    assert _repair_issues(moved, PREDECESSOR) == [
+        (WITHOUT, "2025-07-04"),
+        (WITHOUT, "2025-10-01"),
+    ]
 
 
 def test_a_reviewed_replacement_carries_no_exemption():
