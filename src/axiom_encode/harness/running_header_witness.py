@@ -36,9 +36,10 @@ corpus release) and proves an *edge item* of the unit when all of these hold:
 The proof releases only the page counter, the page total after it, the
 designator prefix before it, and a number of the document's path after its
 path word (``900`` in ``ITEM 900 4 of 9`` on the pages of ``.../item-900``);
-never a run of a numeric date. Every other number of a proven item (a revision
-date, an amount) keeps its demand. The arithmetic reading masks the whole
-item.
+never a run of a numeric date and never a year. Every other number of a
+proven item (a revision date, an amount) keeps its demand. The arithmetic
+reading masks the whole item, unless the item reads as arithmetic once those
+runs and its numeric dates are blanked.
 
 A *head token* (the first run of characters without a space of an edge line,
 with a digit) is an item too, for a page label that the text extraction joined
@@ -47,10 +48,12 @@ It must meet 1-5, and at least one supporting page must hold the same shape as
 a whole line at that edge (the label printed alone). Only the token is
 proven; the rest of the line keeps its reading.
 
-A dated edge line (``Effective Date: March 1, 2020 Page 3``, ``Revised
-February 13, 2026``, ``Rev. Mar 2020``) proves nothing even with a page counter: its date can be
-the start date of the rules on the page, so each of its numbers keeps its
-demand.
+A dated whole-line item (``Effective Date: March 1, 2020 Page 3``, ``Revised
+February 13, 2026``, ``Rev. Mar 2020``) proves nothing even with a page
+counter: its date can be the start date of the rules on the page, so each of
+its numbers keeps its demand. A head token on such a line is judged alone, and
+the rest of the line keeps its reading. A numeric date (``5-1-2026``) does not
+block the proof, but none of its runs is released.
 
 Identical lines with no counter prove nothing: repeated form blocks and
 duplicated pages print real values the same way on many pages. A counter that
@@ -303,7 +306,9 @@ def numeric_date_spans(text: str) -> tuple[tuple[int, int], ...]:
 def _path_designators(document: str) -> frozenset[tuple[str, int]]:
     """(word, number) designators of a document path.
 
-    ``item-900`` gives (item, 900); ``bem/554`` gives (bem, 554).
+    ``item-900`` gives (item, 900); ``bem/554`` gives (bem, 554). A year
+    (``standards/2026``, ``fy-2026``) is no designator: it can state the
+    period the page's rules apply to.
     """
 
     found: set[tuple[str, int]] = set()
@@ -314,7 +319,11 @@ def _path_designators(document: str) -> frozenset[tuple[str, int]]:
             found.add((joined.group("word").lower(), int(joined.group("number"))))
         elif segment.isdigit() and index and segments[index - 1].isalpha():
             found.add((segments[index - 1].lower(), int(segment)))
-    return frozenset(found)
+    return frozenset(item for item in found if not _is_year(item[1]))
+
+
+def _is_year(number: int) -> bool:
+    return 1900 <= number <= 2099
 
 
 def _released_runs(
@@ -407,7 +416,9 @@ def _proven_items(
     # A designator prefix must be the number of the document's last path
     # segment (``500`` of ``.../chapter-500``, ``676`` of ``.../17/676``).
     path_numbers = frozenset(
-        int(run) for run in _DIGIT_RUN.findall(document.rsplit("/", 1)[-1])
+        number
+        for number in map(int, _DIGIT_RUN.findall(document.rsplit("/", 1)[-1]))
+        if not _is_year(number)
     )
     designators = _path_designators(document)
     proven: dict[tuple[str, tuple[int, int]], RunningHeaderItem] = {}

@@ -845,3 +845,21 @@ def test_scope_reads_the_stripped_unit_like_numeric_recall():
         assert _proven(source.strip(), _page(DOC, 4)) == [_title(4)]
         with sc._proven_running_header_scope(_page(DOC, 4), source):
             assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ((_title(4), "line"),)
+
+
+def test_a_year_in_the_document_path_is_never_released():
+    document = "us-zz/guidance/agency/standards/2026"
+    line = "Sample Assistance Standards 2026 Page {n} of 9"
+    pages = {page: f"{line.format(n=page)}\n\nBody {page}." for page in range(1, 10)}
+    source = f"{line.format(n=3)}\n\n{BODY}"
+    citation = _page(document, 3)
+    assert _released(source, citation, pages) == ["3", "9"]
+    assert 2026.0 in _readings(source, citation, pages)[1]
+    pages = {page: f"2026-{page}\n\nBody {page}." for page in range(1, 10)}
+    assert _readings(f"2026-3\n\n{BODY}", citation, pages)[0] == []
+
+
+def test_designator_prefix_from_an_earlier_path_segment_proves_nothing():
+    document = "us-zz/regulation/title-7/chapter-500"
+    pages = {page: f"7-{page}\n\nBody {page}." for page in range(1, 10)}
+    assert _readings(f"7-4\n\n{BODY}", _page(document, 4), pages)[0] == []
