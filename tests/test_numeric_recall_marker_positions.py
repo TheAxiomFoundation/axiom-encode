@@ -325,6 +325,15 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         # A sum or grand total row of the marked rows' width.
         TABLE.replace("A All 812.50", "A Sum 812.50") + FOOTNOTES,
         TABLE.replace("A All 812.50", "A Grand 812.50") + FOOTNOTES,
+        TABLE.replace("A All 812.50", "A Total, 812.50") + FOOTNOTES,
+        # The marked row has no capitalized data row key.
+        "The visit fee is 45.00 1 50.00 B 30.00 70.00\n\n1 Office visit.",
+        "Code Rate Cap x 45.00 1 50.00 B 30.00 70.00\n\n1 Office visit.",
+        "Code Rate Cap A1 45.00 1 50.00 B 30.00 70.00\n\n1 Office visit.",
+        "45.00 1 50.00 B 30.00 2 70.00 C 12.00 13.00" + F2,
+        "Code Base Cap X 100.00 200.00 or 45.00 1 50.00 Y 30.00 2 70.00" + F2,
+        # A gap word whose capital is not its first character.
+        "X 100.00 200.00 eligibleFor perMonth A 45.00 1 50.00 B 30.00 2 70.00" + F2,
     ],
     ids=[
         "rate-units-total",
@@ -358,6 +367,13 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "equal-around-one",
         "sum-row",
         "grand-row",
+        "total-comma-row",
+        "marked-row-prose-key",
+        "marked-row-lower-case-key",
+        "marked-row-digit-key",
+        "marked-row-no-key",
+        "marked-row-or-key",
+        "inner-capital-gap",
     ],
 )
 def test_a_count_column_is_no_marker(readings, source):
@@ -399,6 +415,8 @@ def test_a_count_column_is_no_marker(readings, source):
         )
         + "\n\n1 Dependent gets $310.\n\n2 Dependents get $520."
         "\n\n3 Each additional dependent gets $50.",
+        # Footnotes that open with one shared word key the labels.
+        TABLE + "\n\n1 Bedroom unit gets $310.\n\n2 Bedroom unit gets $520.",
     ],
     ids=[
         "household-sizes",
@@ -415,6 +433,7 @@ def test_a_count_column_is_no_marker(readings, source):
         "classes",
         "wives",
         "two-of-three",
+        "shared-first-word",
     ],
 )
 def test_a_label_that_counts_is_no_footnote(readings, source):

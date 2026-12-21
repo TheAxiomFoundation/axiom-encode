@@ -85,9 +85,11 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     needs an unmarked data row with the same number of amounts in its table
     block (markers are sparse, so a marker is an extra cell and not a column).
     A data row opens after a row key that starts with a capital letter, has no
-    digit and is no total word (``Total``, ``Subtotal``, ``Sum``, ``Grand``).
+    digit and is no total word (``Total``, ``Subtotal``, ``Sum``, ``Grand``,
+    also with ``:``, ``.`` or ``,``); a row with a marker needs such a key too.
     Two rows share a block when the text between them stays on the line and
-    holds at most ``TABLE_ROW_GAP_WORDS`` words, each capitalized or ``or``,
+    holds at most ``TABLE_ROW_GAP_WORDS`` words, each starting with a capital
+    letter or ``or``,
     and no sentence end; a run of bare integers with no amount is no row and
     bridges no gap. A blank cell shortens its row, so a table whose unmarked
     rows all have a blank cell keeps its demand. Refusals only: a marker n >= 2
@@ -96,8 +98,13 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     between two equal amounts, a footnote that opens with a number word (``1
     One visit.``), two footnotes whose first words agree in number (``1
     Dependent ...``, ``2 Dependents ...``; also ``-ies``, ``-es``, ``-ves`` and
-    irregular plurals) and a footnote whose first three words hold a count or
-    unit word (``1 Person households ...``, ``1 Additional person adds ...``).
+    irregular plurals), two footnotes that open with the same word that is no
+    article, demonstrative or ``Not`` (``1 Bedroom unit ...``, ``2 Bedroom
+    unit ...``) and a footnote whose first three words hold a count or unit
+    word (``1 Person households ...``, ``1 Additional person adds ...``).
+    Known limits: a summary row whose key is no total word (``Average``,
+    ``Mean``) counts as a data row, and number words above nine (``Ten``) are
+    not read as count words.
     Only the markers and the paragraph labels are discharged; other numbers of
     the footnote text keep their demand.
 ``list-ordinal/sentence-enumeration``
@@ -1057,7 +1064,7 @@ def _line_tokens(text: str) -> Iterable[list[_TableToken]]:
         ]
 
 
-_TOTAL_ROW_KEY = re.compile(r"(?i:(?:sub)?totals?|sums?|grand)[:.]?")
+_TOTAL_ROW_KEY = re.compile(r"(?i:(?:sub)?totals?|sums?|grand)[:.,]?")
 
 
 def _is_data_row_key(token: _TableToken | None) -> bool:
@@ -1075,13 +1082,19 @@ def _amount_value(token: _TableToken) -> float:
     return float(token.text.lstrip("$").replace(",", ""))
 
 
+#: First words that footnotes may share (`1 Not the base; ...`, `2 Not the
+#: base; ...`): articles, demonstratives and the negation. Any other first word
+#: that two footnotes share keys them, it voids the release.
+_FOOTNOTE_FUNCTION_WORDS = frozenset(
+    {"a", "an", "the", "this", "that", "these", "those", "not"}
+)
 #: A number word as a whole word (refusal only).
 _NUMBER_WORD = r"(?i:one|two|three|four|five|six|seven|eight|nine)(?![A-Za-z])"
 #: Rows of one table block: the text between two rows stays on the line and
 #: holds at most this many words, each a capitalized row key or cell word
 #: (`D A or B`, `Children Private Insurance`) or `or`.
 TABLE_ROW_GAP_WORDS = 4
-_TABLE_GAP_WORD = re.compile(r"[^\sA-Z]*[A-Z]\S*|or")
+_TABLE_GAP_WORD = re.compile(r"[A-Z]\S*|or")
 
 
 def _same_table_block(gap: str) -> bool:
@@ -1179,16 +1192,17 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
             ):
                 return ()
     # Refusal only: two first words agree in number (`1 Dependent ...`, `2
-    # Dependents ...`), so the labels count them.
-    if _words_agree_in_number(
-        [
-            word.group(1).lower() if word else ""
-            for word in (
-                re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end("n") :])
-                for match in definitions
-            )
-        ]
-    ):
+    # Dependents ...`), or are one word that is no function word (`1 Bedroom
+    # unit ...`, `2 Bedroom unit ...`), so the labels count or key them.
+    first_words = [
+        word.group(1).lower() if word else ""
+        for word in (
+            re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end("n") :])
+            for match in definitions
+        )
+    ]
+    repeated = {word for word in first_words if word and first_words.count(word) > 1}
+    if _words_agree_in_number(first_words) or repeated - _FOOTNOTE_FUNCTION_WORDS:
         return ()
     first_definition = definitions[0].start("n")
     # A row with a marker needs an unmarked data row of the same width (number
@@ -1227,6 +1241,7 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
                 or re.fullmatch(r"[1-9]", middle.text) is None
                 or text[left.span[1] : middle.span[0]] != " "
                 or text[middle.span[1] : right.span[0]] != " "
+                or not _is_data_row_key(row.key)
                 or (block_of[row.span], len(row.amounts)) not in unmarked
                 or _marker_counts(middle, left, right, row)
             ):
