@@ -48349,6 +48349,32 @@ def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str
     return " ".join(collected)
 
 
+def _condition_without_effect(condition: str) -> str:
+    """Drop a trailing effect ("..., the flat deduction is allowed.")."""
+
+    effect = _described_output_clause(condition)
+    if effect and effect != condition and condition.endswith(effect):
+        return condition[: len(condition) - len(effect)]
+    return condition
+
+
+def _numbers_are_edges(
+    text: str,
+    edges: set[float],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> bool:
+    """Whether every number in ``text`` is one of ``edges``."""
+
+    return all(
+        any(
+            math.isclose(float(value), edge, rel_tol=0.0, abs_tol=1e-9)
+            for value in (occurrence.value, *occurrence.alternative_values)
+            for edge in edges
+        )
+        for occurrence in extract_numeric_occurrences(text)
+    )
+
+
 def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
     """The lead-in sentences of the list chain that holds ``branch``.
 
@@ -48592,14 +48618,10 @@ def _clause_comparison_witness(
         # income is less than $1,000"): a bound the region states outside the
         # interval, or a two-sided interval the rule does not keep at both
         # edges, leaves a condition no comparison here isolates.
-        direct_path_open = all(
-            any(
-                math.isclose(value, bound, rel_tol=0.0, abs_tol=1e-9)
-                for bound in interval_bounds
-            )
-            for value, _relation, _dollar in _stated_bounds(
-                condition, extract_numeric_occurrences=extract_numeric_occurrences
-            )
+        direct_path_open = _numbers_are_edges(
+            _condition_without_effect(condition),
+            interval_bounds,
+            extract_numeric_occurrences,
         )
         required_edges = interval_bounds if len(interval_bounds) == 2 else set()
     else:
@@ -48639,6 +48661,12 @@ def _clause_comparison_witness(
         if len(found) != 1:
             return False
         value, relation, _is_dollar_amount = next(iter(found))
+        # Every number in the condition region is the bound's: "within 30
+        # days" or "between $500 and $1,000" is a second condition.
+        if not _numbers_are_edges(
+            _condition_without_effect(condition), {value}, extract_numeric_occurrences
+        ):
+            return False
         holds = _STATED_RELATION_HOLDS[relation]
         if holds(ordinary_value, value) or not holds(exception_value, value):
             return False
@@ -49075,6 +49103,11 @@ def _clause_implication_enables(
             ),
             is_money=is_money(selector_name),
             negated=True,
+        )
+        # Every number in C is the guard's: a second numeric condition ("and
+        # rent exceeds $500") would go untested.
+        and _numbers_are_edges(
+            condition, {float(guard_comparisons[0][2])}, extract_numeric_occurrences
         )
     ):
         return False

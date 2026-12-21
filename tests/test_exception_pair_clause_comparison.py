@@ -1222,6 +1222,9 @@ def test_status_in_a_wrapped_list_lead_in_is_refused(source):
         "is allowed.",
         "If outlays exceed $40 and the household has 4 or more members, the flat "
         "deduction is allowed.",
+        "If outlays exceed $40 and income is between $500 and $1,000, the flat "
+        "deduction is allowed.",
+        "If outlays exceed $40 for a household of 3, the flat deduction is allowed.",
     ],
 )
 def test_second_numeric_condition_in_the_region_is_refused(clause):
@@ -1236,3 +1239,19 @@ def test_second_numeric_condition_in_the_region_is_refused(clause):
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+def test_second_numeric_condition_in_an_implication_is_refused():
+    clause = (
+        "When charges are listed for more than two sites in the same month and "
+        "rent exceeds $500, at most one allowance is allowed."
+    )
+    module = _limit_module(clause, site_mark=2, grant_limit=1)
+    cases = [
+        _limit("at_mark", 2, 2, True),
+        _limit("past_mark", 3, 2, False),
+        _limit("past_mark_one_grant", 3, 1, True),
+    ]
+    assert PAIR in _checks(
+        module, cases, citation=LIMIT_CITATION, source=_limit_source(clause)
+    )
