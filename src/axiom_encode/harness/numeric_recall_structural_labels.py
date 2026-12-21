@@ -73,6 +73,14 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     demand. The same proof keeps the line out of the complete-source
     arithmetic reading (`source_completeness._proven_running_header_scope`),
     so its ``MM/YY`` is not read as a division.
+``running-header/sibling-page-counter``
+    A running header or footer of any document, proven against the other
+    pages of the same document in the bound corpus release
+    (`running_header_witness`): an item at the top or the bottom edge of the
+    page whose text is the same on at least four other pages except one page
+    counter that advances with the page. It covers the ``N of N`` counter of
+    the last page. The recorded grammar above stays; when both prove a
+    different line at the top edge, neither is proven.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -85,12 +93,19 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from axiom_encode.harness.running_header_witness import (
+    EDGE_BOTTOM,
+    EDGE_TOP,
+    running_header_items,
+)
+
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_RUNNING_HEADER = "running-header/document-page-line"
+RULE_SIBLING_PAGE_HEADER = "running-header/sibling-page-counter"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
@@ -112,6 +127,9 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_RUNNING_HEADER: (
         "the one whole line that prints the document's recorded page header"
+    ),
+    RULE_SIBLING_PAGE_HEADER: (
+        "a page edge item that the document's other pages print with the page counter"
     ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
     RULE_REQUIREMENT_REFERENCE: (
@@ -908,7 +926,7 @@ _RUNNING_HEADERS = {
 }
 
 
-def running_header_discharges(
+def _recorded_header_discharge(
     text: str, *, corpus_citation_path: str
 ) -> tuple[StructuralLabelDischarge, ...]:
     """The one whole header line of a page unit of a recorded document."""
@@ -928,6 +946,37 @@ def running_header_discharges(
             return ()
         return (StructuralLabelDischarge(RULE_RUNNING_HEADER, span, span),)
     return ()
+
+
+def running_header_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    """The proven running header and footer items of a page unit.
+
+    The recorded grammar (`RUNNING_HEADER_DOCUMENTS`) proves a top line; the
+    sibling-page witness (`running_header_witness`) proves at most one item
+    per page edge. A top line that the grammar proves and a different top
+    item that the witness proves contradict each other: neither is proven.
+    """
+
+    recorded = _recorded_header_discharge(
+        text, corpus_citation_path=corpus_citation_path
+    )
+    by_edge: dict[str, StructuralLabelDischarge] = {}
+    for item in running_header_items(text, corpus_citation_path=corpus_citation_path):
+        by_edge[item.edge] = StructuralLabelDischarge(
+            RULE_SIBLING_PAGE_HEADER, item.span, item.span
+        )
+    if recorded:
+        top = by_edge.pop(EDGE_TOP, None)
+        if top is None or top.span == recorded[0].span:
+            by_edge[EDGE_TOP] = recorded[0]
+    return tuple(
+        sorted(
+            (by_edge[edge] for edge in (EDGE_TOP, EDGE_BOTTOM) if edge in by_edge),
+            key=lambda item: item.span,
+        )
+    )
 
 
 # -- digit joiner records --------------------------------------------------------

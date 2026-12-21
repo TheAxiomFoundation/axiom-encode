@@ -127,6 +127,7 @@ from axiom_encode.harness.reviewed_alternative_lists import (
     ReviewedAlternativeList,
     reviewed_alternative_lists_for,
 )
+from axiom_encode.harness.running_header_witness import token_occurrences
 from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
@@ -763,16 +764,18 @@ _US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.Conte
 _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_ADMINISTRATIVE_WORD_PROSE", default=False
 )
-# The proven running header line of the unit under analysis, or None. A page
-# unit of a document with a recorded header grammar prints one header line at
-# the top of the page (`10/24 VOLUME V, PART II, PAGE 12`); its `MM/YY` is a
-# revision date, not a division. `_proven_running_header_scope` sets the line
-# only when numeric recall's `running-header/document-page-line` rule proves
-# it for the whole unit and the line's text occurs nowhere else in the unit.
-# The arithmetic masker then blanks that line wherever it stands as a whole
-# line, so a clause, a proof excerpt and the whole unit read alike.
-_PROVEN_RUNNING_HEADER_LINE: contextvars.ContextVar[str | None] = (
-    contextvars.ContextVar("_PROVEN_RUNNING_HEADER_LINE", default=None)
+# The proven running header and footer items of the unit under analysis, as
+# (text, kind) pairs. A page unit prints a header at the top of the page (`10/24
+# VOLUME V, PART II, PAGE 12`, `BEM 554 12 of 37 ... 5-1-2026`) and may print a
+# footer; their `MM/YY` and dashes are typography, not a division or a
+# subtraction. `_proven_running_header_scope` sets the items that numeric
+# recall's running-header rules prove for the whole unit (the recorded
+# grammar, or the sibling-page witness) and whose text occurs once in the unit.
+# The arithmetic masker then blanks each item where it stands (a whole line, or
+# a head token at the start of a line), so a clause, a proof excerpt and the
+# whole unit read alike.
+_PROVEN_RUNNING_HEADER_ITEMS: contextvars.ContextVar[tuple[tuple[str, str], ...]] = (
+    contextvars.ContextVar("_PROVEN_RUNNING_HEADER_ITEMS", default=())
 )
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
@@ -9208,31 +9211,34 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
-    """Spans of the proven running header text where it stands as a whole line.
+    """Spans of the proven running header items where each stands in place.
 
     The match is by text, not by position: any text read in the scope (the
-    unit, a clause, a proof excerpt) has the line blanked where it is a whole
-    line. The scope proves the text only when it occurs once in the unit, so in
-    a part of the unit the match is the proven line. A line with the same text
-    elsewhere is the same page header. A header form that is not a whole line
-    keeps its reading.
+    unit, a clause, a proof excerpt) has an item blanked where it stands as a
+    whole line (a line item) or at the start of a line before more text (a
+    head token). The scope proves an item only when its text occurs once in
+    the unit, so in a part of the unit the match is the proven item. A header
+    form that does not stand in place keeps its reading.
     """
 
-    header = _PROVEN_RUNNING_HEADER_LINE.get()
-    if not header or header not in source_text:
-        return []
-    return [
-        match.span("header")
-        for match in re.finditer(
-            rf"^[ \t]*(?P<header>{re.escape(header)})[ \t]*$",
-            source_text,
-            flags=re.MULTILINE,
+    spans: list[tuple[int, int]] = []
+    for header, kind in _PROVEN_RUNNING_HEADER_ITEMS.get():
+        if not header or header not in source_text:
+            continue
+        tail = r"[ \t]*$" if kind == "line" else r"(?=[ \t]+[^ \t\n])"
+        spans.extend(
+            match.span("header")
+            for match in re.finditer(
+                rf"^[ \t]*(?P<header>{re.escape(header)}){tail}",
+                source_text,
+                flags=re.MULTILINE,
+            )
         )
-    ]
+    return sorted(spans)
 
 
 def _without_proven_running_header_line(source_text: str) -> str:
-    """Blank the proven header line with spaces before a text rewrite.
+    """Blank the proven header items with spaces before a text rewrite.
 
     `authoritative_numeric_recall_text` rewrites page labels, so the masker
     after it would no longer find the header text. Spaces in place of a whole
@@ -9253,29 +9259,34 @@ def _without_proven_running_header_line(source_text: str) -> str:
 def _proven_running_header_scope(
     corpus_citation_path: str, unit_source_text: str
 ) -> Iterator[None]:
-    """Read the unit's proven running header line as typography, not arithmetic.
+    """Read the unit's proven running header items as typography, not arithmetic.
 
-    The proof is numeric recall's `running-header/document-page-line` rule
-    over the whole unit: a page unit of a document with a recorded header
-    grammar, one whole header line at the top of the page, and exactly one
-    such line. The line's text must also occur nowhere else in the unit.
-    Without that proof nothing changes.
+    The proof is numeric recall's running-header rules over the whole unit
+    (`running_header_discharges`): the recorded grammar of a document's page
+    line, or the sibling-page witness of `running_header_witness`. Each item's
+    text must also occur once in the unit. Without that proof nothing changes.
     """
 
-    header: str | None = None
-    discharges = running_header_discharges(
-        unit_source_text, corpus_citation_path=corpus_citation_path
-    )
-    if len(discharges) == 1:
-        start, end = discharges[0].span
-        text = unit_source_text[start:end]
-        if text and unit_source_text.count(text) == 1:
-            header = text
-    token = _PROVEN_RUNNING_HEADER_LINE.set(header)
+    items: list[tuple[str, str]] = []
+    if "\r" not in unit_source_text:
+        for discharge in running_header_discharges(
+            unit_source_text, corpus_citation_path=corpus_citation_path
+        ):
+            start, end = discharge.span
+            text = unit_source_text[start:end]
+            line_start = unit_source_text.rfind("\n", 0, start) + 1
+            line_end = unit_source_text.find("\n", end)
+            line = unit_source_text[
+                line_start : len(unit_source_text) if line_end < 0 else line_end
+            ]
+            kind = "line" if line.strip(" \t") == text else "head"
+            if text and token_occurrences(unit_source_text, text) == 1:
+                items.append((text, kind))
+    token = _PROVEN_RUNNING_HEADER_ITEMS.set(tuple(items))
     try:
         yield
     finally:
-        _PROVEN_RUNNING_HEADER_LINE.reset(token)
+        _PROVEN_RUNNING_HEADER_ITEMS.reset(token)
 
 
 def _has_substantive_arithmetic_expression(source_text: str) -> bool:
