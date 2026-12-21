@@ -1135,8 +1135,10 @@ has no such field to bind either (its manifest names the fixed reviewed
 candidate runner, not a generator). The lane checks the form, binds the claim
 into the review binding (`generator_sha256`) and signs it into the receipt, so
 a later change of the claim is visible; it does not make the claim true. The
-parser (`reviewed_replacement_run.generator_problems`), the local review step
-and the receipt refuse a digest that stands for no evidence: 64 zeros and the
+parser (`reviewed_replacement_run.generator_problems`), the local review step,
+the trusted attestation reader
+(`runtime_attestation.reviewed_replacement_admission_problems`) and the
+receipt refuse a digest that stands for no evidence: 64 zeros and the
 SHA-256 of empty input. Binding the digest to verifiable evidence (for example
 the digest of a published encoder trace, read back by the preflight) is an open
 owner decision.
