@@ -2282,6 +2282,27 @@ def _curated_provision_metadata(
     return curated
 
 
+def _with_recorded_heading(
+    provision_metadata: dict[str, object],
+    row: _corpus_resolver.ActiveCorpusBodyRow | None,
+) -> dict[str, object]:
+    """Add the unit row's recorded ``heading`` under its corpus field name.
+
+    The resolver binds the body alone into ``source.txt``; the row's heading
+    (for example a table block headed "Effective: October 1, 2025") is
+    otherwise dropped. The heading is added as recorded, unless the metadata
+    already shows the same text as ``title`` or ``heading``. Whether a date
+    in it supports a start date is decided by the start-date check, not here.
+    """
+
+    heading = row.heading if row is not None else None
+    if not isinstance(heading, str) or not heading.strip():
+        return provision_metadata
+    if "heading" in provision_metadata or provision_metadata.get("title") == heading:
+        return provision_metadata
+    return {**provision_metadata, "heading": heading}
+
+
 def _drop_mechanical_metadata(value: object) -> object:
     if isinstance(value, dict):
         return {
@@ -8244,6 +8265,7 @@ def resolve_corpus_source_unit(
                     },
                     **provision_metadata,
                 }
+        provision_metadata = _with_recorded_heading(provision_metadata, target_row)
         return CorpusSourceUnit(
             requested=resolved.requested,
             citation_path=resolved.citation_path,

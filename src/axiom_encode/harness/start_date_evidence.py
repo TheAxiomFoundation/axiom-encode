@@ -46,6 +46,16 @@ An import that cannot be verified contributes nothing.
 ``effective_to``, ``values`` keys and companion test periods are not examined.
 Rule-level starts are examined when the engine uses an implicit version: the
 ``versions`` list is absent or empty and the rule has a formula or start.
+
+*Recorded publisher heading.* A corpus row records the unit's ``heading``
+apart from its body, so a date printed only there (a table block headed
+"Effective: October 1, 2025") is not in ``./source.txt``. Such a date is
+support only when the heading is shown to be this unit's own text cut from
+the publisher document (:func:`recorded_publisher_heading`), and only when
+the heading prints that date and no other date. The witness is structural
+and reads release-bound row fields only; it uses no word list, and every
+unproven case counts as no heading. Extractors also synthesize headings
+("Page 12", a manifest title, a sheet name); those never count.
 """
 
 from __future__ import annotations
@@ -79,13 +89,16 @@ class StartDateEvidence:
     contradictory. A field with a problem is ``None`` and supports nothing.
     ``amendment_context`` is true when the run binds amendment or commencement
     documents; their dates are evidence this module does not read, so the
-    check leaves such a unit alone.
+    check leaves such a unit alone. ``publisher_heading`` is the unit's
+    recorded corpus heading when :func:`recorded_publisher_heading` shows it
+    to be the unit's own publisher text, else ``None``.
     """
 
     source_as_of: date | None
     expression_date: date | None
     problems: tuple[str, ...] = ()
     amendment_context: bool = False
+    publisher_heading: str | None = None
 
     @property
     def evidence_floor(self) -> date | None:
@@ -267,26 +280,238 @@ def text_prints_date(text: str, value: date) -> bool:
     number stands in front of them (``15 March 2026``, ``10/03/2026``).
     """
 
+    return bool(_printed_date_spans(text, value))
+
+
+def _printed_date_spans(
+    text: str, value: date, *, numeric_two_digit_year: bool = True
+) -> list[tuple[int, int]]:
+    """The spans where ``text`` prints ``value`` in a form of :func:`text_prints_date`.
+
+    ``numeric_two_digit_year=False`` leaves out the all-digit form with a
+    two-digit year (``06-05-03``), which a heading also uses as an identifier.
+    """
+
     year, month, day = value.year, value.month, value.day
     name = _month_alternatives(month)
     ordinal = _ORDINAL
     year_forms = rf"(?:{year:04d}|{year % 100:02d})"
+    numeric_years = year_forms if numeric_two_digit_year else f"{year:04d}"
     patterns = [
         rf"(?<![\d/-]){year:04d}-0?{month}-0?{day}(?![\d/-])",
-        rf"(?<![\d/-])0?{month}[/-]0?{day}[/-]{year_forms}(?![\d/-])",
+        rf"(?<![\d/-])0?{month}[/-]0?{day}[/-]{numeric_years}(?![\d/-])",
         rf"\b{name}\s+0?{day}{ordinal},?\s+{year:04d}(?!\d)",
         rf"(?<![\d/-])0?{day}{ordinal}\s+{name},?\s+{year_forms}(?!\d)",
     ]
-    if any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns):
-        return True
+    spans = [
+        match.span()
+        for pattern in patterns
+        for match in re.finditer(pattern, text, re.IGNORECASE)
+    ]
     if day != 1:
-        return False
-    if re.search(rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])", text):
-        return True
+        return spans
+    spans.extend(
+        match.span()
+        for match in re.finditer(rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])", text)
+    )
     for match in re.finditer(rf"\b{name},?\s+{year:04d}(?!\d)", text, re.IGNORECASE):
         if not re.search(rf"\d{{1,2}}{ordinal}\s+$", text[: match.start()]):
-            return True
-    return False
+            spans.append(match.span())
+    return spans
+
+
+def heading_prints_only_date(heading: str, value: date) -> bool:
+    """Whether a heading prints ``value`` and nothing else that reads as a date.
+
+    The heading must print ``value`` in a form of :func:`text_prints_date`
+    other than the all-digit form with a two-digit year (a heading such as
+    ``PM 06-05-03`` is an identifier as often as a date). With every such
+    span blanked, :func:`text_prints_any_date` must find nothing: a heading
+    that prints two dates, a range or a stray year names no single start.
+    """
+
+    spans = _printed_date_spans(heading, value, numeric_two_digit_year=False)
+    if not spans:
+        return False
+    rest = list(heading)
+    for start, end in spans:
+        rest[start:end] = " " * (end - start)
+    return not text_prints_any_date("".join(rest))
+
+
+# --------------------------------------------------------------------------
+# The recorded publisher heading
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RecordedHeadingRow:
+    """The release-bound fields of one corpus row that the witness reads."""
+
+    citation_path: str
+    version: str
+    source_path: str | None
+    heading: str | None
+    metadata: Mapping[str, Any]
+
+
+def _heading_key(value: object) -> str:
+    return " ".join(value.split()).casefold() if isinstance(value, str) else ""
+
+
+def _names_a_position(heading: str, row: RecordedHeadingRow) -> bool:
+    """Whether the heading prints the unit's own position in the document.
+
+    The position is the last segment of the citation path and the source
+    page number the row records. Extractors label positional cuts with them
+    ("Page 12", "HTS 7201"); a heading that prints one is not shown to be
+    the publisher's own text.
+    """
+
+    positions = {row.citation_path.rpartition("/")[2]}
+    page = row.metadata.get("page_number")
+    if isinstance(page, int) and not isinstance(page, bool):
+        positions.add(str(page))
+    elif isinstance(page, str) and page.strip():
+        positions.add(page.strip())
+    return any(
+        re.search(
+            rf"(?<![0-9A-Za-z]){re.escape(position)}(?![0-9A-Za-z])",
+            heading,
+            re.IGNORECASE,
+        )
+        for position in positions
+        if position
+    )
+
+
+def recorded_publisher_heading(
+    row: RecordedHeadingRow,
+    *,
+    parent: RecordedHeadingRow | None,
+    siblings: Sequence[RecordedHeadingRow] = (),
+) -> str | None:
+    """The unit's recorded heading when it is shown to be its own publisher text.
+
+    All of these must hold; anything else returns ``None``:
+
+    1. The heading is not empty.
+    2. The unit is a part cut from one publisher document: its parent row (the
+       citation path less its last segment) is in the same version and records
+       the same, non-empty ``source_path``. A document-level row has no such
+       parent: its heading is the manifest's title, not text cut from inside
+       the document.
+    3. The heading is not the document's label: it differs from the parent's
+       heading and from the ``title`` of the unit and of the parent.
+    4. The heading does not print the unit's position (:func:`_names_a_position`).
+    5. No sibling (another row under the same parent, in the same version)
+       records the same heading: a shared heading is not shown to be this
+       unit's own.
+
+    The comparisons ignore case and runs of whitespace.
+    """
+
+    heading = " ".join((row.heading or "").split())
+    if not heading:
+        return None
+    parent_path = row.citation_path.rpartition("/")[0]
+    if (
+        parent is None
+        or not parent_path
+        or parent.citation_path != parent_path
+        or parent.version != row.version
+        or not row.source_path
+        or parent.source_path != row.source_path
+    ):
+        return None
+    key = heading.casefold()
+    labels = {
+        _heading_key(parent.heading),
+        _heading_key(row.metadata.get("title")),
+        _heading_key(parent.metadata.get("title")),
+    }
+    if key in labels or _names_a_position(heading, row):
+        return None
+    for sibling in siblings:
+        if (
+            sibling.citation_path != row.citation_path
+            and sibling.citation_path.rpartition("/")[0] == parent_path
+            and sibling.version == row.version
+            and _heading_key(sibling.heading) == key
+        ):
+            return None
+    return heading
+
+
+def corpus_publisher_heading(
+    corpus_citation_path: str,
+    release: object,
+    *,
+    attested_row: Mapping[str, Any] | None,
+) -> str | None:
+    """The unit's recorded publisher heading in a bound release, or ``None``.
+
+    The unit row must be the row the source attestation names (same
+    ``record_id``, provision file digest and citation path): a heading read
+    for any other row is never this unit's evidence. Without a release, an
+    attestation or a readable scope there is no heading.
+    """
+
+    from axiom_encode.corpus_resolver import (
+        LocalCorpusRelease,
+        iter_active_local_corpus_rows,
+    )
+
+    if (
+        not corpus_citation_path
+        or not isinstance(release, LocalCorpusRelease)
+        or not isinstance(attested_row, Mapping)
+    ):
+        return None
+    parts = corpus_citation_path.split("/")
+    if len(parts) < 3 or not all(parts):
+        return None
+    parent_path = corpus_citation_path.rpartition("/")[0]
+    try:
+        records = [
+            record
+            for record in iter_active_local_corpus_rows(
+                release,
+                jurisdiction=parts[0],
+                document_class=parts[1],
+                include_bodyless=True,
+            )
+            if record.row.citation_path == parent_path
+            or record.row.citation_path.rpartition("/")[0] == parent_path
+        ]
+    except Exception:  # noqa: BLE001 - no heading is never a pass
+        return None
+
+    def read(record: Any) -> RecordedHeadingRow:
+        return RecordedHeadingRow(
+            citation_path=record.row.citation_path,
+            version=record.row.version,
+            source_path=record.row.source_path,
+            heading=record.heading if isinstance(record.heading, str) else None,
+            metadata=record.metadata if isinstance(record.metadata, Mapping) else {},
+        )
+
+    units = [r for r in records if r.row.citation_path == corpus_citation_path]
+    parents = [r for r in records if r.row.citation_path == parent_path]
+    if len(units) != 1 or len(parents) != 1:
+        return None
+    unit = units[0]
+    if (
+        attested_row.get("citation_path") != corpus_citation_path
+        or attested_row.get("record_id") != unit.row.record_id
+        or attested_row.get("provision_file_sha256") != unit.row.provision_file_sha256
+    ):
+        return None
+    return recorded_publisher_heading(
+        read(unit),
+        parent=read(parents[0]),
+        siblings=tuple(read(r) for r in records if r is not unit),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -304,8 +529,9 @@ CHECK_START_UNSUPPORTED = declare_check(
         "(including its `from` alias and rule-level implicit versions) "
         "is the `0001-01-01` scaffold, the corpus `expression_date` or "
         "`source_as_of`, the evidence floor (the first day of the first full "
-        "calendar month on or after `source_as_of`), or a date printed in the "
-        "evidence text of an `effective_period` proof atom of the same rule."
+        "calendar month on or after `source_as_of`), a date printed in the "
+        "evidence text of an `effective_period` proof atom of the same rule, "
+        "or the one date printed in the unit's recorded publisher heading."
     ),
     why=(
         "A start date that nothing in the unit supports was copied from a "
@@ -318,7 +544,9 @@ CHECK_START_UNSUPPORTED = declare_check(
         f"Change `{_START_FIELD}` (and the companion test periods that depend "
         "on it) to a date the unit's own evidence supports: a date printed in "
         "`./source.txt`, a date printed in the evidence text of a proof atom "
-        "of the same rule with `kind: effective_period`, the "
+        "of the same rule with `kind: effective_period`, the one date "
+        "printed in the unit's recorded publisher heading (the `heading` in "
+        "`./provision-metadata.txt`, when the check names it as support), the "
         "corpus `expression_date` or `source_as_of`, the evidence floor, or "
         "the `0001-01-01` scaffold. A date quoted by any other proof atom is "
         "not support. Do not copy the start date of a neighbouring "
@@ -606,6 +834,11 @@ def _permitted_dates_text(evidence: StartDateEvidence) -> str:
         f"with `kind: {START_DATE_PROOF_KIND}` (a date quoted by any other "
         "proof atom is not support)",
     ]
+    if evidence.publisher_heading is not None:
+        parts.append(
+            "the one date printed in the unit's recorded publisher heading "
+            f"`{evidence.publisher_heading}`"
+        )
     if evidence.expression_date is not None:
         parts.append(f"the corpus `expression_date` `{evidence.expression_date}`")
     if evidence.source_as_of is not None:
@@ -665,6 +898,10 @@ def date_silent_start_issues(
         start = stated.start
         if isinstance(start, date):
             if start in supported:
+                continue
+            if evidence.publisher_heading is not None and heading_prints_only_date(
+                evidence.publisher_heading, start
+            ):
                 continue
             proof_rule = (
                 proof_rules[stated.rule_index]
