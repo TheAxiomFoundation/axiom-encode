@@ -340,11 +340,15 @@ versions), in this order (`start_basis`):
   states no start, `heading_effective_date`, and does not look dated,
   `heading_looks_dated`), the row metadata was read and states none (no
   stated field, no field that is not a readable date, no note in
-  `STATED_DATE_NOTE_FIELDS` that prints a date, and no other field whose
-  value holds an ISO date; only the capture fields in `MECHANICAL_DATE_FIELDS`
-  and an `expression_date` equal to `source_as_of` are exempt, and on a US
-  Code row the top-level `created_date`), and the `expression_date` equals
-  `source_as_of`.
+  `STATED_DATE_NOTE_FIELDS` that prints a date, and no other string, at any
+  depth, that holds an ISO date other than `source_as_of` or prints a date in
+  any other form (`metadata_text_prints_date`: a calendar date, a month with
+  a year, a fiscal year, or a short date after a temporal label such as
+  `Rev. 10-24`; a bare year is not a date there, so a section number or an
+  identifier does not count); only the capture fields in
+  `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
+  and on a US Code row the top-level `created_date` are exempt), and the
+  `expression_date` equals `source_as_of`.
 
 `created_date` is a capture field only on a row whose `source_url` host,
 parsed from the URL, is exactly `uscode.house.gov`: the US Code ingest writes

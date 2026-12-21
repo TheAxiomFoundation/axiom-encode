@@ -208,18 +208,25 @@ class MetadataStartDates:
 
 
 def _states_another_date(value: object, source_as_of: date | None) -> bool:
-    """Whether ``value`` holds an ISO date other than ``source_as_of``.
+    """Whether ``value`` states a date other than the snapshot.
 
-    Mappings and lists are read at every depth; a key in
-    :data:`MECHANICAL_DATE_FIELDS` is skipped at every depth. A date that
-    is not a calendar date is never ``source_as_of``.
+    A string states a date when it holds an ISO date other than
+    ``source_as_of``, or when it prints a date in any other form
+    (:func:`metadata_text_prints_date`). Only a value that is exactly the
+    ISO ``source_as_of`` restates the snapshot. Mappings and lists are read
+    at every depth; a key in :data:`MECHANICAL_DATE_FIELDS` is skipped at
+    every depth. A date that is not a calendar date is never
+    ``source_as_of``.
     """
 
     if isinstance(value, str):
+        exact = _strict_iso_date(value.strip())
+        if exact is not None:
+            return source_as_of is None or exact != source_as_of
         return any(
             _strict_iso_date(found) != source_as_of or source_as_of is None
             for found in _ANY_ISO_DATE.findall(value)
-        )
+        ) or metadata_text_prints_date(value)
     if isinstance(value, Mapping):
         return any(
             _states_another_date(item, source_as_of)
@@ -621,6 +628,21 @@ _ANY_DATE = re.compile(
     re.IGNORECASE,
 )
 _MAY_DATE = re.compile("|".join(_month_forms("May")))
+# The date forms of ``_ANY_DATE`` without the bare year: in row metadata a
+# bare number such as a section (``2014``) or an identifier
+# (``/us/usc/t7/s2014``) is no date.
+_METADATA_DATE = re.compile(
+    "|".join(
+        (
+            r"(?<![\d/-])\d{4}-\d{1,2}-\d{1,2}(?![\d/-])",
+            r"(?<![\d/-])\d{1,2}[/-]\d{1,2}[/-]\d{2,4}(?![\d/-])",
+            r"(?<![\d/-])\d{1,2}/\d{4}(?![\d/-])",
+            *_month_forms(_MONTH_WORD),
+            r"\bFY\s?\d{2}(?:\d{2})?\b",
+        )
+    ),
+    re.IGNORECASE,
+)
 
 
 def text_prints_any_date(text: str) -> bool:
@@ -860,6 +882,7 @@ _TEMPORAL_LABEL = (
     r"\s*[:\-]?\s*[(\[]?\s*(?:(?:on|in)\s+)?'?"
 )
 _LABEL_BEFORE = re.compile(rf"{_TEMPORAL_LABEL}$", re.IGNORECASE | re.ASCII)
+_LABEL_ANYWHERE = re.compile(_TEMPORAL_LABEL, re.IGNORECASE | re.ASCII)
 _SPLIT_YEAR = r"(?:19|20)\s?\d{2}(?!\d)"
 _HEADING_DATED_WORDS = re.compile(
     "|".join(
@@ -985,6 +1008,22 @@ def _run_dated(run: str, label: str | None) -> bool:
         if any(full) or all(dates):
             return True
     return False
+
+
+def metadata_text_prints_date(text: str) -> bool:
+    """Whether a row metadata string prints a date in any form.
+
+    A calendar date, a month with a year, a fiscal year (the forms of
+    :func:`text_prints_any_date` without the bare year), or a short date
+    after a temporal label (``Rev. 10-24``: :func:`heading_looks_dated` with
+    a label in the text).
+    """
+
+    return bool(
+        _METADATA_DATE.search(text)
+        or _MAY_DATE.search(text)
+        or (_LABEL_ANYWHERE.search(text) and heading_looks_dated(text))
+    )
 
 
 def heading_looks_dated(heading: str | None) -> bool:

@@ -974,6 +974,65 @@ def test_any_metadata_field_with_an_iso_date_bars_the_snapshot(metadata):
 @pytest.mark.parametrize(
     "metadata",
     [
+        {"source_credit": "(Pub. L. 88-525, Aug. 31, 1964)"},
+        {"history": "Amended effective October 1, 2024."},
+        {"approved": "10/01/2024"},
+        {"stamps": ["Rev. 10-24"]},
+        {"blocks": [{"caption": "Revised March 2025"}]},
+        {"title": "Income Limits FY 2026"},
+        # The snapshot date inside other text is not an exact echo.
+        {"verified": "verified 2026-07-17"},
+    ],
+    ids=[
+        "source-credit",
+        "note",
+        "numeric",
+        "short-stamp",
+        "nested",
+        "fy",
+        "echo-in-text",
+    ],
+)
+def test_a_metadata_string_that_prints_a_date_bars_the_snapshot(metadata):
+    read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
+    assert read.dates == () and read.unreadable_fields == tuple(metadata)
+    ev = evidence(stated_metadata=read)
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        # Section numbers, identifiers and paths are not dates.
+        {"section": "2014", "identifier": "/us/usc/t7/s2014/d/12"},
+        {"parent_citation_path": "us/statute/7/2014/d"},
+        {"references_to": ["us/statute/7/2015", "us/statute/7/2020"]},
+        {
+            "statute_reference": "7 USC 2015(f)",
+            "heading": "Food and Nutrition Act of 2008",
+        },
+        # Exactly the ISO snapshot date restates the snapshot.
+        {"verified": " 2026-07-17 "},
+    ],
+    ids=["section", "parent-path", "references", "act-name", "exact-echo"],
+)
+def test_numbers_and_an_exact_snapshot_echo_leave_the_snapshot(metadata):
+    read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
+    assert read == MetadataStartDates()
+    assert found(module("2026-08-01"), evidence(stated_metadata=read)) == []
+
+
+def test_a_us_code_row_whose_other_field_prints_a_date_is_still_barred():
+    metadata = dict(CREATED, source_credit="(Pub. L. 88-525, Aug. 31, 1964)")
+    read = metadata_start_dates(
+        metadata, source_as_of=SNAPSHOT, source_url="https://uscode.house.gov/x"
+    )
+    assert read.unreadable_fields == ("source_credit",)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
         # A renderer provenance block: its retrieval timestamp is a capture
         # field at any depth, and its URL carries only the snapshot date.
         {
