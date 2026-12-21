@@ -2042,6 +2042,8 @@ def test_a_day_first_date_with_of_prints_that_day_not_the_month(text):
         ("The State agency may, 2026 notwithstanding, act.", date(2026, 5, 1), False),
         ("Each member may 1, 2026 apply.", date(2026, 5, 1), False),
         ("Any 2 may 1 2026 be excluded.", date(2026, 5, 1), False),
+        # In a heading in capitals, "MAY" is the verb too.
+        ("THE HOUSEHOLD MAY 1, 2026 REPORT A CHANGE", date(2026, 5, 1), False),
         # The month May, capitalized.
         ("Effective May 2026.", date(2026, 5, 1), True),
         ("Effective May 1, 2026.", date(2026, 5, 1), True),
