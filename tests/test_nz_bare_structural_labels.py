@@ -576,6 +576,20 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
     )
     assert [nested_lexical[s:e] for s, e in nested_lex_spans] == ["1", "2"]
 
+    # Genuine 'if that <noun>' demonstrative after subordinator ('if that person is employed').
+    sub_that_source = (
+        "Entitlement\n"
+        "1\n"
+        "The grant is payable under subsection (2).\n"
+        "Eligibility\n"
+        "2\n"
+        "A person who is resident if that person is employed is eligible.\n"
+    )
+    sub_that_spans = nz_bare_structural_label_spans(
+        sub_that_source, corpus_citation_path=NZ_SEC
+    )
+    assert [sub_that_source[s:e] for s, e in sub_that_spans] == ["1", "2"]
+
 
 @pytest.mark.parametrize(
     ("valid_control", "invalid_variant"),
@@ -773,6 +787,48 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Child eligibility\n2\nA child who is resident and has an allowance if the parent is unemployed is eligible.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Child eligibility\n2\nA child who is resident and has an allowance if the parent is unemployed.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who in that business is employed in New Zealand is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who in that business is employed in New Zealand.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who lives in a house in which business is conducted is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who lives in a house in which business is conducted.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who has an allowance that parents have claimed is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who has an allowance that parents have claimed.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Company eligibility\n2\nA company that parents have established is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Company eligibility\n2\nA company that parents have.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Company eligibility\n2\nA company that business has acquired is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Company eligibility\n2\nA company that business has acquired.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who in order to have support is resident in New Zealand is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who in order to have support is resident in New Zealand.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who if a parent is resident and has a partner is living in New Zealand is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who if a parent is resident and has a partner is living in New Zealand.\n",
         ),
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"

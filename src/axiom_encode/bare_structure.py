@@ -1022,7 +1022,8 @@ _NZ_NON_VERB_S_ED = frozenset(
         "instead",
     }
 )
-_NZ_FINITE_LEXICAL_VERB = re.compile(r"[a-z]{2,}(?:s|ed)\Z")
+_NZ_FINITE_LEXICAL_VERB = re.compile(r"(?=[a-z]{3,}\Z)[a-z]+(?:(?<![sui])s|ed)\Z")
+_NZ_PLURAL_ONLY_PREDICATES = frozenset({"are", "were", "have", "do", "apply"})
 _NZ_EXTRA_SUBORDINATORS = frozenset(
     {
         "who",
@@ -1669,8 +1670,10 @@ def _nz_has_balanced_main_predicate(
             _PREDICATE.fullmatch(raw_word) is not None
             and last_non_adverb not in _NZ_NONFINITE_PRED_PREFIX
         ):
-            if pending_subordinators == 0 and _nz_is_main_clause_predicate(
-                tail, match.start()
+            if (
+                pending_subordinators == 0
+                and word not in _NZ_PLURAL_ONLY_PREDICATES
+                and _nz_is_main_clause_predicate(tail, match.start())
             ):
                 return True
             if pending_subordinators > 0 and last_non_adverb not in {
@@ -1682,14 +1685,16 @@ def _nz_has_balanced_main_predicate(
                 pending_subordinators -= 1
         elif (
             pending_subordinators > 0
-            and raw_prev in {"who", "that", "which"}
+            and raw_prev == "who"
             and _NZ_FINITE_LEXICAL_VERB.fullmatch(word) is not None
             and word not in _NZ_NON_VERB_S_ED
             and not is_adverb
         ):
             pending_subordinators -= 1
         if word in _NZ_EXTRA_SUBORDINATORS or (
-            word == "that" and raw_prev not in _NZ_PREPOSITIONS_BEFORE_THAT
+            word == "that"
+            and raw_prev not in _NZ_PREPOSITIONS_BEFORE_THAT
+            and raw_prev not in _NZ_EXTRA_SUBORDINATORS
         ):
             pending_subordinators += 1
         if not is_adverb:
@@ -1718,10 +1723,7 @@ def _nz_is_main_clause_predicate(tail: str, pos: int) -> bool:
         if word in _NZ_PREDICATE_ADVERBS or (len(word) > 4 and word.endswith("ly")):
             cursor = start
             continue
-        return (
-            word not in _NZ_SUBORDINATE_OR_COORD_BEFORE_PRED
-            and word not in _NZ_NONFINITE_PRED_PREFIX
-        )
+        return word not in _NZ_SUBORDINATE_OR_COORD_BEFORE_PRED
     return False
 
 
