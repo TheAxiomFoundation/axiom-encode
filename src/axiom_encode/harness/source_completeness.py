@@ -43050,14 +43050,21 @@ _SPELLED_PARENTHETICAL_FIRST_GAP = re.compile(
     r"\(\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?",
     flags=re.IGNORECASE,
 )
+# "at least an average of 20 hours" bounds the average at 20. Only the
+# indefinite form is read: "the average of 3 prior years" is a mean over three
+# items, not a mean equal to 3.
+_FIRST_GAP_AVERAGE = r"an?\s+average\s+of\s+(?:\$\s*)?"
 _FIRST_GAP_FILLER = re.compile(
-    r"\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?(?:(?:zu|bis)\s+)?"
+    r"\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?(?:"
+    rf"{_FIRST_GAP_AVERAGE}|"
+    r"(?:(?:zu|bis)\s+)?"
     r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?"
     r"(?:(?:a|an|the|einem?|einer|dem|der|das)\s+)?"
     r"(?:(?:zu\s+versteuernd\w*|maßgeblich\w*)\s+)?"
-    r"(?:(?:einkommen|betrag|wert|income|amount|age|average)\s+)?"
+    r"(?:(?:einkommen|betrag|wert|income|amount|age)\s+)?"
     r"(?:(?:von|of)\s+)?"
-    r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?",
+    r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?"
+    r")",
     flags=re.IGNORECASE,
 )
 # The raw text after the first amount of "von 500 Euro an": an optional unit,
@@ -48453,8 +48460,9 @@ _STATED_BOUND_ALTERNATIVE = re.compile(
     r"\b(?:or|equals?|equal(?:ed|ing)|equivalent)\b", flags=re.IGNORECASE
 )
 # The words a bound phrase may have before its number: "the", or "an average
-# of" ("at least an average of 20 hours" bounds the average at 20).
-_STATED_BOUND_GAP = r"(?:(?:(?:a|an|the)\s+)?average\s+of\s+|the\s+)?"
+# of" ("at least an average of 20 hours" bounds the average at 20). "The
+# average of 3 prior years" is a mean over three items and is not read.
+_STATED_BOUND_GAP = r"(?:an?\s+average\s+of\s+|the\s+)?"
 _StatedBound = tuple[float, str, bool]
 # Narrowing only (the bare noun "disregard", as in "the $35 disregard", is
 # not a negative effect): a clause with a negative effect ("are disregarded", "no
@@ -48514,7 +48522,7 @@ def _stated_bounds(
         # of" sits between the phrase and the number. Those words hold no
         # negation and no joined phrase, so dropping them only widens it.
         window = re.sub(
-            r"(?:(?:a|an|the)\s+)?average\s+of\s+(\$?\s*)$",
+            r"\ban?\s+average\s+of\s+(\$?\s*)$",
             r"\1",
             before,
             flags=re.IGNORECASE,

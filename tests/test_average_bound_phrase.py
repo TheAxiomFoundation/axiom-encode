@@ -96,8 +96,11 @@ def _cases(values, minimum):
 
 
 def _checks(clause, values, minimum=20):
+    return _analyze(_module(clause, minimum), clause, _cases(values, minimum))
+
+
+def _analyze(content, clause, cases):
     profile = _numeric_profile_for_citation_path(CITATION)
-    content = _module(clause, minimum)
     bindings = sc.collect_artifact_numeric_bindings(
         content,
         extract_named_scalars=extract_named_scalar_occurrences,
@@ -107,7 +110,7 @@ def _checks(clause, values, minimum=20):
         content,
         f"Work rule.\n\n{clause}\n",
         corpus_citation_path=CITATION,
-        test_cases=_cases(values, minimum),
+        test_cases=cases,
         extract_numeric_occurrences=functools.partial(
             extract_typed_numeric_inventory_occurrences_from_text, profile=profile
         ),
@@ -169,7 +172,6 @@ def test_a_negated_or_other_average_phrase_is_refused(clause):
     ("text", "relation"),
     [
         ("works at least an average of 20 hours", ">="),
-        ("works at least the average of 20 hours", ">="),
         ("earns more than an average of $500", ">"),
         ("works less than an average of 20 hours", "<"),
     ],
@@ -188,6 +190,11 @@ def test_stated_bounds_read_the_average_phrase(text, relation):
         "is not at least an average of 20 hours",
         "works at least an average weekly total of 20 hours",
         "works an average of 20 hours",
+        # "The average of N items" is a mean over N items, not a mean of N.
+        "works at least the average of 20 hours",
+        "income exceeds the average of 3 prior years' income",
+        "is more than the average of $500 and $700",
+        "works at least average of 20 hours",
     ],
 )
 def test_stated_bounds_refuse_negated_and_unbounded_average_phrases(text):
@@ -213,6 +220,10 @@ def test_the_interval_reader_takes_the_average_noun(text, lower, upper):
     [
         "at least an average weekly total of 20 hours",
         "at least an average amount of 20",
+        "at least the average of 3 consecutive months of earnings",
+        "income exceeds the average of 3 prior years' income",
+        "at least average of 20 hours",
+        "at least an average of the 20 hours",
     ],
 )
 def test_the_interval_reader_takes_one_noun_only(text):
@@ -220,3 +231,42 @@ def test_the_interval_reader_takes_one_noun_only(text):
         sc._formula_interval_from_text(text, extract_numeric_occurrences=EXTRACT)
         is None
     )
+
+
+THE_AVERAGE = (
+    "The work rule is met only if the member works at least the average of 3 "
+    "prior months."
+)
+
+
+def test_the_definite_average_gives_no_pair_credit_to_a_wrong_bound():
+    assert PAIR in _checks(THE_AVERAGE, [2, 3], minimum=3)
+
+
+def test_the_definite_average_adds_no_boundary_demand():
+    content = _module(THE_AVERAGE, 3).replace(
+        f"{HOURS} >= work_hour_minimum", f"{HOURS} >= prior_average_hours"
+    )
+    content = content.replace(
+        "rules:\n",
+        "  - name: prior_average_hours\n"
+        "    entity: Household\n"
+        "    dtype: Decimal\n"
+        "    period: Month\n"
+        "rules:\n",
+        1,
+    )
+    cases = [
+        {
+            "name": f"hours_{hours}",
+            "period": "2026-08",
+            "input": {
+                f"{PREFIX}#input.{HOURS}": hours,
+                f"{PREFIX}#input.prior_average_hours": 20,
+            },
+            "output": {f"{PREFIX}#{TARGET}": "holds" if hours >= 20 else "not_holds"},
+        }
+        for hours in (19, 20)
+    ]
+    checks = _analyze(content, THE_AVERAGE, cases)
+    assert "complete-source-unit:tests/boundary-unexercised" not in checks
