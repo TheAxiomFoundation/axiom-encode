@@ -782,6 +782,47 @@ def text_prints_date(text: str, value: date) -> bool:
     return False
 
 
+# A day-level date token, for a printed period "<date> through <date>": a
+# numeric date, an ISO date, "January 1, 2009" or "1 January 2009" (month
+# names capitalized or in capitals).
+_PERIOD_MONTH = (
+    "(?:"
+    + "|".join(
+        rf"{full}|{full.upper()}|{full[:3]}\.?|{full[:3].upper()}\.?"
+        for full in calendar.month_name[1:]
+    )
+    + r"|Sept\.?|SEPT\.?)"
+)
+_PERIOD_DATE = (
+    r"(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}"
+    r"|\d{4}-\d{1,2}-\d{1,2}"
+    rf"|{_PERIOD_MONTH}\s+\d{{1,2}}{_ORDINAL},?\s+\d{{4}}"
+    rf"|\d{{1,2}}{_ORDINAL}(?:{_DAY_OF})?\s+{_PERIOD_MONTH},?\s+\d{{4}})"
+)
+# A printed period: two day-level dates joined only by "through", "thru"
+# or "until" (one clause, nothing else between them).
+_PRINTED_PERIOD = re.compile(
+    rf"(?<![\w/-])(?P<first>{_PERIOD_DATE})\s+(?i:through|thru|until)\s+"
+    rf"(?P<last>{_PERIOD_DATE})(?![\w/-])"
+)
+
+
+def text_prints_period(text: str, first: date, last: date) -> bool:
+    """Whether ``text`` prints the period ``first`` through ``last``.
+
+    The two dates must be day-level dates joined only by ``through``,
+    ``thru`` or ``until`` (``1/01/2009 through 12/31/2018``), so they are one
+    period of one clause. A period whose end is a month (``January 2009
+    through December 2018``) is not read.
+    """
+
+    return any(
+        text_prints_date(match.group("first"), first)
+        and text_prints_date(match.group("last"), last)
+        for match in _PRINTED_PERIOD.finditer(text)
+    )
+
+
 _MONTH_NAMES = (
     "january",
     "february",
@@ -2437,7 +2478,54 @@ def module_start_bases(
                 stated.rule_label, stated.field, start, basis, stated.rule_index
             )
         )
-    return tuple(records)
+    return _with_period_end_bases(tuple(records), source_text)
+
+
+def _with_period_end_bases(
+    records: tuple[StartBasisRecord, ...], source_text: str
+) -> tuple[StartBasisRecord, ...]:
+    """Give ``printed`` to a start that closes a printed period of its rule.
+
+    A start without a basis is ``printed`` when the start just before it in
+    the same rule (the next earlier date among that rule's starts) and the
+    day before it are the two ends of one period that the unit text prints
+    (:func:`text_prints_period`): the rule then states that period as its
+    own version, and the start is the day after the period ends. The day
+    after the end of another rule's period, of an example that the module
+    does not encode as a version, or of a period that only the module
+    states, has no basis.
+    """
+
+    starts: dict[int, list[date]] = {}
+    for record in records:
+        try:
+            value = date.fromisoformat(record.effective_from)
+        except ValueError:
+            continue
+        starts.setdefault(record.rule_index, []).append(value)
+    result: list[StartBasisRecord] = []
+    for record in records:
+        if record.basis is None:
+            try:
+                start = date.fromisoformat(record.effective_from)
+            except ValueError:
+                start = None
+            earlier = [
+                value
+                for value in starts.get(record.rule_index, ())
+                if start is not None and value < start
+            ]
+            if (
+                start is not None
+                and earlier
+                and start > date.min
+                and text_prints_period(
+                    source_text, max(earlier), start - timedelta(days=1)
+                )
+            ):
+                record = replace(record, basis=START_BASIS_PRINTED)
+        result.append(record)
+    return tuple(result)
 
 
 def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
