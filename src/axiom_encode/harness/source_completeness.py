@@ -10421,7 +10421,7 @@ def _analyze_rulespec_payload(
                     },
                 },
                 local_rules=named_rules,
-                imported_names=_imported_short_names(payload),
+                module_imports_nothing=_module_imports_nothing(payload),
                 principal_rule_paths=principal_rule_paths,
                 principal_formula_clause_rules=principal_formula_clause_rules,
                 formula_branches=formula_branches,
@@ -30661,7 +30661,7 @@ def _companion_test_issues(
     local_floor_source_context: Mapping[str, str | None] | None = None,
     referral_context: Any = None,
     local_rules: Mapping[str, Mapping[str, Any]] | None = None,
-    imported_names: frozenset[str] | None = None,
+    module_imports_nothing: bool = False,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
 
@@ -31413,7 +31413,7 @@ def _companion_test_issues(
             local_rules=local_rules or {},
             input_declarations=input_declarations or {},
             parameter_rules=parameter_rules,
-            imported_names=imported_names,
+            module_imports_nothing=module_imports_nothing,
         )
         row_allocation = (
             _RowExceptionAllocation(
@@ -43061,9 +43061,12 @@ _FIRST_GAP_AVERAGE = r"an?\s+average\s+of\s+(?:\$\s*)?"
 # word and a period ("20 hours a week", "$500 per month", "80 hours monthly").
 # "An average of 3 prior months" counts months and states no bound at 3.
 _AVERAGE_BOUND_RATE = re.compile(
-    r"\s*(?:[A-Za-z]+\s+)?"
-    r"(?:(?:a|an|per|each|every)\s+(?:day|week|month|quarter|year)\b"
-    r"|(?:daily|weekly|monthly|quarterly|annually|yearly)\b)",
+    r"[ \t]*(?:[A-Za-z]+[ \t]+)?"
+    r"(?:(?:a|an|per|each|every)[ \t]+(?:day|week|month|quarter|year)"
+    r"|(?:daily|weekly|monthly|quarterly|annually|yearly))"
+    # The rate ends its phrase: punctuation, a line end, the text end, or a
+    # joined phrase ("20 hours a week and", "... a week or more").
+    r"(?=[ \t]*(?:[.,;:)]|\r?\n|$|(?:and|or|but)\b))",
     flags=re.IGNORECASE,
 )
 _AVERAGE_GAP_START = re.compile(
@@ -51407,18 +51410,14 @@ def _sole_table_row_inputs(
     # legal input IDs. Once a row is read as flat facts, replay resolves its
     # keys by short name exactly as it does for a scalar case: a same-named
     # input of another module is not told apart there.
-    row_id_keys = _row_identity_keys(entity)
-    return {key: value for key, value in rows[0].items() if key not in row_id_keys}
-
-
-def _row_identity_keys(entity: str) -> frozenset[str]:
-    """The companion runner's row-identity keys for a table of ``entity``."""
-
     snake_entity = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", entity)
     snake_entity = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", snake_entity)
-    return frozenset(
-        {"id", "entity_id", snake_entity.replace("-", "_").lower() + "_id"}
-    )
+    row_id_keys = {
+        "id",
+        "entity_id",
+        snake_entity.replace("-", "_").lower() + "_id",
+    }
+    return {key: value for key, value in rows[0].items() if key not in row_id_keys}
 
 
 def _sole_table_row_scalar_case(
@@ -51558,6 +51557,63 @@ _ROW_LOCAL_FORMULA_TOKENS = frozenset(
 )
 
 
+# Tokens of a constant parameter formula: literals and arithmetic on them.
+_CONSTANT_PARAMETER_TOKENS = frozenset(
+    {
+        "INT",
+        "FLOAT",
+        "STRING",
+        "TRUE",
+        "FALSE",
+        "PLUS",
+        "MINUS",
+        "STAR",
+        "SLASH",
+        "LPAREN",
+        "RPAREN",
+        "EOF",
+    }
+)
+
+
+def _parameter_is_constant(rule: Mapping[str, Any]) -> bool:
+    """A parameter without an entity whose versions are literals or tables.
+
+    The engine reads a parameter with an entity, or with a formula that names
+    other values, as a derived rule; such a parameter gives no row proof.
+    """
+
+    versions = rule.get("versions")
+    if "entity" in rule or not isinstance(versions, list) or not versions:
+        return False
+    for version in versions:
+        if not isinstance(version, Mapping):
+            return False
+        formula = version.get("formula")
+        if formula is None:
+            if not isinstance(version.get("values"), Mapping):
+                return False
+            continue
+        tokens = _rulespec_formula_tokens(str(formula))
+        if tokens is None or any(
+            token[0] not in _CONSTANT_PARAMETER_TOKENS for token in tokens
+        ):
+            return False
+    return True
+
+
+def _runner_row_entity_id(entity: str, row: Mapping[str, Any], index: int) -> str:
+    """The entity id the companion runner gives a ``tables`` row."""
+
+    snake = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", entity)
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", snake)
+    snake = re.sub(r"[^a-zA-Z0-9]+", "_", snake).strip("_").lower()
+    for key in ("entity_id", "id", f"{snake}_id"):
+        if key in row:
+            return str(row[key])
+    return f"{snake}-{index}"
+
+
 def _rule_reads_only_its_row(
     rule_name: str,
     entity: str,
@@ -51565,7 +51621,6 @@ def _rule_reads_only_its_row(
     local_rules: Mapping[str, Mapping[str, Any]],
     input_declarations: Mapping[str, Mapping[str, Any]],
     parameter_rules: Mapping[str, Mapping[str, Any]],
-    imported_names: frozenset[str] = frozenset(),
 ) -> bool:
     """Prove that a rule's value for one table row reads only that row.
 
@@ -51574,11 +51629,11 @@ def _rule_reads_only_its_row(
     ``entity`` (checked the same way), or a parameter. Calls are limited to
     scalar functions, and no relation, path, or aggregate is read. Anything
     else (an imported name, another entity, an undeclared name, an untokenized
-    formula, a rule without a formula) gives no proof. Names resolve as the
-    engine resolves them: parameter, then derived rule, then input. A name the
-    module imports (other than a resolved literal parameter) may be a derived
-    rule of another module, so it gives no proof even when an input of the
-    same name is declared.
+    formula, a rule without a formula, a parameter that is not a constant)
+    gives no proof. Names resolve as the engine resolves them: parameter,
+    then derived rule, then input. The engine merges every rule of an imported
+    module, so a bare name could read an imported rule: the caller splits only
+    modules that import nothing.
     """
 
     pending = [rule_name]
@@ -51618,9 +51673,9 @@ def _rule_reads_only_its_row(
                         return False
                     continue
                 if value in parameter_rules:
+                    if not _parameter_is_constant(parameter_rules[value]):
+                        return False
                     continue
-                if value in imported_names:
-                    return False
                 if value in local_rules:
                     pending.append(value)
                     continue
@@ -51640,7 +51695,7 @@ def _row_local_table_rows(
     local_rules: Mapping[str, Mapping[str, Any]],
     input_declarations: Mapping[str, Mapping[str, Any]],
     parameter_rules: Mapping[str, Mapping[str, Any]],
-    imported_names: frozenset[str] | None = frozenset(),
+    module_imports_nothing: bool = False,
 ) -> list[dict[str, Any]] | None:
     """Split a row-ordered table case into one-row cases when rows are independent.
 
@@ -51653,11 +51708,11 @@ def _row_local_table_rows(
       more rows, each a mapping;
     * every asserted output is a list with one plain value per row, and its
       rule is a principal rule;
-    * no two rows state the same explicit row id (the runner would read them
-      as one entity);
+    * no two rows resolve to the same runner entity id;
     * every asserted rule is a local derived rule of the table entity that
       reads only its own row (``_rule_reads_only_its_row``);
-    * the module's imports are known (``imported_names`` is not ``None``).
+    * the module imports nothing (an imported module's rules are merged into
+      the names a formula can read).
 
     Each returned case keeps the case's other keys, holds row k alone, and
     asserts the k-th value of every output as a one-element list.
@@ -51667,7 +51722,7 @@ def _row_local_table_rows(
     tables = case.get("tables")
     outputs = case.get("output")
     if (
-        imported_names is None
+        not module_imports_nothing
         or inputs not in (None, {})
         or not isinstance(tables, dict)
         or len(tables) != 1
@@ -51684,17 +51739,9 @@ def _row_local_table_rows(
     ):
         return None
     row_ids = [
-        tuple(
-            sorted(
-                (key, str(value))
-                for key, value in row.items()
-                if key in _row_identity_keys(entity)
-            )
-        )
-        for row in rows
+        _runner_row_entity_id(entity, row, index) for index, row in enumerate(rows)
     ]
-    stated_ids = [row_id for row_id in row_ids if row_id]
-    if len(set(stated_ids)) != len(stated_ids):
+    if len(set(row_ids)) != len(row_ids):
         return None
     for key, value in outputs.items():
         name = str(key).rsplit("#", 1)[-1]
@@ -51711,7 +51758,6 @@ def _row_local_table_rows(
                 local_rules=local_rules,
                 input_declarations=input_declarations,
                 parameter_rules=parameter_rules,
-                imported_names=imported_names,
             )
         ):
             return None
@@ -51732,7 +51778,7 @@ def _exception_row_witness_views(
     local_rules: Mapping[str, Mapping[str, Any]],
     input_declarations: Mapping[str, Mapping[str, Any]],
     parameter_rules: Mapping[str, Mapping[str, Any]],
-    imported_names: frozenset[str] | None = frozenset(),
+    module_imports_nothing: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, int], set[int]]:
     """Row views for paired exception evidence, with independent rows split.
 
@@ -51754,7 +51800,7 @@ def _exception_row_witness_views(
                     local_rules=local_rules,
                     input_declarations=input_declarations,
                     parameter_rules=parameter_rules,
-                    imported_names=imported_names,
+                    module_imports_nothing=module_imports_nothing,
                 )
             rows = splits[id(case)]
             rule_cases.extend(rows if rows is not None else (case,))
@@ -55814,17 +55860,10 @@ def _closed_imported_table_export(provider, export):
     }
 
 
-def _imported_short_names(payload: dict[str, Any]) -> frozenset[str] | None:
-    """Short names the module imports; ``None`` when the list is unreadable."""
+def _module_imports_nothing(payload: dict[str, Any]) -> bool:
+    """True when the module has no ``imports`` (absent, null or empty list)."""
 
-    imports = payload.get("imports", [])
-    if imports is None:
-        return frozenset()
-    if not isinstance(imports, list) or not all(
-        isinstance(item, str) and "#" in item for item in imports
-    ):
-        return None
-    return frozenset(item.rsplit("#", 1)[1].strip() for item in imports)
+    return payload.get("imports") in (None, [])
 
 
 def _resolved_imported_parameter_rules(

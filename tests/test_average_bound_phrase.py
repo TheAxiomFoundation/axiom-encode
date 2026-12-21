@@ -200,6 +200,9 @@ def test_stated_bounds_read_the_average_phrase(text, relation):
         "income over an average of 3 years",
         "at least an average of 3 prior years' income",
         "works at least an average of 20 hours",
+        # The rate must end its phrase on the same line.
+        "works at least an average of 20 hours\n\na week",
+        "serves at least an average of 3 children a day care center",
     ],
 )
 def test_stated_bounds_refuse_negated_and_unbounded_average_phrases(text):
@@ -233,6 +236,8 @@ def test_the_interval_reader_takes_the_average_noun(text, lower, upper):
         "at least an average of 3 prior years' income",
         "at least an average of 3 consecutive months",
         "at least an average of 20 hours",
+        "at least an average of 20 hours\n\na week",
+        "at least an average of 3 children a day care center",
     ],
 )
 def test_the_interval_reader_takes_one_noun_only(text):

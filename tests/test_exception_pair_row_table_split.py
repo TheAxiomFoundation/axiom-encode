@@ -282,6 +282,7 @@ def test_a_same_entity_helper_and_a_parameter_keep_the_row_proof():
         local_rules=principal,
         input_declarations={item["name"]: item for item in payload["inputs"]},
         parameter_rules={"minimum_amount": payload["rules"][-1]},
+        module_imports_nothing=True,
     )
     assert split == {id(case)}
 
@@ -334,6 +335,7 @@ def test_split_rows_are_distinct_pair_identities():
         local_rules=principal,
         input_declarations={item["name"]: item for item in payload["inputs"]},
         parameter_rules={},
+        module_imports_nothing=True,
     )
 
     assert split == {id(case)}
@@ -363,13 +365,16 @@ def _rules(formula, *, kind="derived", entity="Payment", extra=()):
     return rules
 
 
+CONSTANT = {"kind": "parameter", "versions": [{"formula": "10"}]}
+
+
 def _proof(rules, *, parameters=()):
     return sc._rule_reads_only_its_row(
         OUTPUT,
         "Payment",
         local_rules=rules,
         input_declarations=DECLARATIONS,
-        parameter_rules={name: {"kind": "parameter"} for name in parameters},
+        parameter_rules={name: CONSTANT for name in parameters},
     )
 
 
@@ -443,6 +448,7 @@ def _split(case, formula="not exemption_applies"):
         local_rules=rules,
         input_declarations=DECLARATIONS,
         parameter_rules={},
+        module_imports_nothing=True,
     )
 
 
@@ -526,21 +532,9 @@ def test_the_splitter_refuses_an_output_of_a_local_rule_that_is_not_principal():
             local_rules=local,
             input_declarations=DECLARATIONS,
             parameter_rules={},
+            module_imports_nothing=True,
         )
         is None
-    )
-
-
-def test_the_row_proof_refuses_an_imported_name_beside_a_local_input():
-    rules = _rules("not exemption_applies and resident")
-    assert _proof(rules)
-    assert not sc._rule_reads_only_its_row(
-        OUTPUT,
-        "Payment",
-        local_rules=rules,
-        input_declarations=DECLARATIONS,
-        parameter_rules={},
-        imported_names=frozenset({"resident"}),
     )
 
 
@@ -554,7 +548,22 @@ def test_the_row_proof_resolves_a_local_rule_before_an_input_of_that_name():
     assert not _proof(_rules("not exemption_applies and resident", extra=(shadow,)))
 
 
-def test_the_splitter_needs_readable_imports():
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({}, True),
+        ({"imports": None}, True),
+        ({"imports": []}, True),
+        ({"imports": ["nz:statutes/other#something_else"]}, False),
+        ({"imports": "nz:statutes/other"}, False),
+        ({"imports": [{"from": "x"}]}, False),
+    ],
+)
+def test_module_imports_nothing(payload, expected):
+    assert sc._module_imports_nothing(payload) is expected
+
+
+def test_the_splitter_needs_a_module_that_imports_nothing():
     rules = _rules("not exemption_applies")
     assert (
         sc._row_local_table_rows(
@@ -563,39 +572,79 @@ def test_the_splitter_needs_readable_imports():
             local_rules=rules,
             input_declarations=DECLARATIONS,
             parameter_rules={},
-            imported_names=None,
         )
         is None
     )
 
 
 @pytest.mark.parametrize(
-    ("imports", "names"),
+    "parameter",
     [
-        (None, frozenset()),
-        ([], frozenset()),
-        (["nz:statutes/other#resident"], frozenset({"resident"})),
-        (["nz:statutes/other"], None),
-        ([{"from": "x"}], None),
-        ("nz:statutes/other#resident", None),
+        {"kind": "parameter", "versions": [{"formula": "10"}]},
+        {"kind": "parameter", "versions": [{"formula": "1 / 3"}]},
+        {"kind": "parameter", "versions": [{"formula": '"A"'}]},
+        {"kind": "parameter", "versions": [{"values": {"1": 10, "2": 20}}]},
     ],
 )
-def test_imported_short_names(imports, names):
-    payload = {} if imports is None else {"imports": imports}
-    assert sc._imported_short_names(payload) == names
+def test_a_constant_parameter_keeps_the_row_proof(parameter):
+    rules = _rules("not exemption_applies and limit > 0")
+    assert sc._rule_reads_only_its_row(
+        OUTPUT,
+        "Payment",
+        local_rules=rules,
+        input_declarations=DECLARATIONS,
+        parameter_rules={"limit": parameter},
+    )
 
 
-@pytest.mark.parametrize("key", ["id", "entity_id", "payment_id"])
-def test_rows_with_one_explicit_id_are_not_split(key):
-    rows = [{key: "a", EXEMPT: False}, {key: "a", EXEMPT: True}]
+@pytest.mark.parametrize(
+    "parameter",
+    [
+        # The engine reads these as derived rules.
+        {"kind": "parameter", "entity": "Payment", "versions": [{"formula": "10"}]},
+        {"kind": "parameter", "versions": [{"formula": "count_where(p, q) < 2"}]},
+        {"kind": "parameter", "versions": [{"formula": "other_limit"}]},
+        {"kind": "parameter", "versions": [{"effective_from": "2026-01-01"}]},
+        {"kind": "parameter", "versions": []},
+        {"kind": "parameter"},
+    ],
+)
+def test_a_computed_parameter_gives_no_row_proof(parameter):
+    rules = _rules("not exemption_applies and limit > 0")
+    assert not sc._rule_reads_only_its_row(
+        OUTPUT,
+        "Payment",
+        local_rules=rules,
+        input_declarations=DECLARATIONS,
+        parameter_rules={"limit": parameter},
+    )
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        ({"id": "a"}, {"id": "a"}),
+        ({"entity_id": "a"}, {"entity_id": "a"}),
+        ({"payment_id": "a"}, {"payment_id": "a"}),
+        # The runner takes entity_id, then id, then payment_id.
+        ({"id": "a"}, {"payment_id": "a"}),
+        ({"entity_id": "a", "id": "x"}, {"entity_id": "a", "id": "y"}),
+        # A stated id equal to the id the runner makes for another row.
+        ({"id": "payment-1"}, {}),
+    ],
+)
+def test_rows_with_one_runner_id_are_not_split(ids):
+    rows = [{**ids[0], EXEMPT: False}, {**ids[1], EXEMPT: True}]
 
     assert _split(_table_case(rows, PAIR_VALUES)) is None
     assert _paired_issues([_table_case(rows, PAIR_VALUES)])
 
 
-def test_an_imported_name_in_the_module_stops_the_split_end_to_end():
+def test_any_import_in_the_module_stops_the_split_end_to_end():
+    # The engine merges every rule of an imported module, so even an import of
+    # another name could bring a rule named `resident`.
     payload = _payload("not exemption_applies and resident")
-    payload["imports"] = ["nz:statutes/other#resident"]
+    payload["imports"] = ["nz:statutes/other#something_else"]
     rows = [{EXEMPT: False, RESIDENT: True}, {EXEMPT: True, RESIDENT: True}]
 
     assert not _paired_issues(
