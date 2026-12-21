@@ -820,6 +820,28 @@ def test_a_composed_unit_with_an_unread_component_reads_no_metadata(tmp_path):
     assert sde._attested_component_records(missing, release) is None
 
 
+def test_a_component_row_the_release_cannot_read_bars_the_snapshot(
+    tmp_path, monkeypatch
+):
+    # The attestation matches, but one component row cannot be read in the
+    # bound release (for example a provision file that went missing): the
+    # unit's metadata is unread, which never supports the snapshot.
+    rows = [
+        {**_row(PARENT, body=None), "body": None},
+        _row(PARENT + "/1", body=PARENT_BODY),
+    ]
+    release, attestation, _body, ev = _candidate(tmp_path, rows, PARENT)
+    assert ev.stated_metadata is not None
+    monkeypatch.setattr(sde, "_attested_component_records", lambda *_: None)
+    unread = sde.candidate_start_date_evidence(
+        PARENT, {"source_attestation": attestation}, release
+    )
+    assert unread.stated_metadata is None
+    assert "the unit's corpus row metadata was not read" in unread.snapshot_barriers(
+        PARENT_BODY
+    )
+
+
 @pytest.mark.parametrize(
     "rows, citation",
     [
