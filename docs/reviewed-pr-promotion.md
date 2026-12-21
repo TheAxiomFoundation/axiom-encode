@@ -1130,9 +1130,10 @@ it (see "Writer" below and `docs/reviewed-replacement-review-record.md`).
 **Preflight.** `prepare_reviewed_pr_promotion.py prepare` binds the candidate
 to the live signing run (`reviewed_replacement_run.verify_replacement_run`):
 the run, its enrolled dispatcher (or an exact-head owner approval, as the
-admission basis in force requires), the reviews, and the candidate admission
-of `reviewed_replacement_admission.verify_replacement_candidate`, with the
-reviews read again at the end. It writes the run-scoped selector file
+admission basis in force requires), the reviews, the candidate admission
+of `reviewed_replacement_admission.verify_replacement_candidate` and the
+trusted review status of the exact head (see "Trusted review status" below),
+with the reviews read again at the end. It writes the run-scoped selector file
 `reviewed-replacement-selector.json` and the step output `replacement=true`.
 
 **Provisioner.** The provision step passes
@@ -1184,27 +1185,45 @@ commit, the dispatcher (or the exact-head approvals) is unchanged, main is
 still the base, and no changes-requested review is new. A withdrawn approval
 refuses before any signature, as in the new-module writer.
 
-**Activation precondition.** Do not turn the lane on before this holds:
+**Trusted review status.** Nothing in this lane is signed by a reviewer:
+the review record sits in the pull request body and the binding in the
+dispatch, which anyone with write access and the dispatch right can write.
+The option B status closes that hole, and the replacement run requires it in
+code:
 
-- The option B status check is live. Nothing in this lane is signed by a
-  reviewer: the review record and its binding sit in the pull request body,
-  which anyone with write access can edit. This is the same trust hole as the
-  new-module lane ("Review record" above). It closes with option B: an
-  enrolled-publisher status `axiom/candidate-review` on the exact head that
-  names the record and binding digests. Option B is not built yet.
+- the run binding (preflight and root provisioner) reads the status list of
+  the exact head (LIST endpoint, every page) and refuses unless it was read
+  to its end and holds exactly one `axiom/candidate-review` status by an
+  enrolled publisher (`auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS`, empty
+  as shipped), with state `success` and a description
+  `replacement-sha256:<64 hex>`. A status by another account has no weight;
+  a second trusted status of any state refuses. The provisioner attests the
+  status as `review_status` of the run admission;
+- `revalidate_replacement_run` (the writer right before it signs, and the
+  publication recheck) reads the list again and refuses unless it holds
+  exactly that one trusted status;
+- the writer refuses unless the description is `replacement-sha256:` and
+  `candidate_review_status.replacement_review_digest` of the pull request
+  body record it admitted and the attested binding.
+
+The publisher names that digest with
+`scripts/publish_candidate_review.py --replacement-binding`. Until a
+publisher is enrolled, every replacement run refuses.
 
 **Publication recheck.** `verify-publication` revalidates the run admission
 (`revalidate_replacement_run`) in an isolated child of the protected
 runtime's interpreter, which reads the attestation itself and gets no read
 token: the run is still in progress at the same commit with the same
-dispatcher, the head and base are unchanged, main is the base, and the
-reviews give the same decision. An attestation with both a
+dispatcher, the head and base are unchanged, main is the base, the
+reviews give the same decision, and the head has the same one trusted review
+status. An attestation with both a
 new-module and a replacement admission is refused.
 
-**Read budget.** After the preflight, one replacement job takes about 61
+**Read budget.** After the preflight, one replacement job takes about 64
 anonymous reads (`reads_after_preflight`), more than the 60 an hour of one
-runner address. The count assumes one page each of changed files and of
-reviews. Every preflight therefore waits for the reset and reads again, and
+runner address. The count assumes one page each of changed files, of
+reviews and of the status list (one status read each in the provisioner, the
+writer's run recheck and the publication recheck). Every preflight therefore waits for the reset and reads again, and
 the job still starts with fewer reads than it needs. The last reads are the
 publication recheck and the review record read; the publication recheck runs
 after the signature, so a used-up budget there leaves a signature that is not
