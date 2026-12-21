@@ -74,13 +74,73 @@ def test_nz_flat_regulation_discharges_only_proven_subclauses_on_nz():
             "1\nThis regulation provides a 450-dollar grant per child.\n"
             "2\nThe grant is a 700-dollar payment per child.\n",
         ),
-        # Hyphenated currency + age-key phrasing fails closed.
+        # Isolated Unicode NBSP, Unicode hyphen, qualified, and symbol/NZD flat currency guards.
         (
             "1\nThis regulation applies to every qualifying child.\n"
             "2\nThe grant must be paid monthly.\n",
-            "1\nThis regulation provides a 450-dollar grant per child.\n"
-            "2\nThe grant is a 700-dollar payment per child. "
-            "Each key specifies the child's completed months of life.\n",
+            "1\nThis regulation provides 450\u00a0dollars for a qualifying child.\n"
+            "2\nThe grant is 700\u00a0dollars for a qualifying child.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation provides a 450\u2011dollar grant per child.\n"
+            "2\nThe grant is a 700\u2011dollar payment per child.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation provides 450 New Zealand dollars for a child.\n"
+            "2\nThe grant is 700 NZ dollars for a child.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation provides NZD 450 for a child.\n"
+            "2\nThe grant is NZD 700 for a child.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation provides £450 for a child.\n"
+            "2\nThe grant is £700 for a child.\n",
+        ),
+        # Isolated flat forbidden-word branches ('leading', 'key', 'months of life', 'ordinal', 'marker', 'each item').
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant is payable to the leading child.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant is identified by this key.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant applies to completed months of life.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant is identified by each item.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant is identified by this ordinal.\n",
+        ),
+        (
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant must be paid monthly.\n",
+            "1\nThis regulation applies to every qualifying child.\n"
+            "2\nThe grant is identified by this marker.\n",
         ),
     ],
 )
@@ -231,7 +291,7 @@ def test_nz_nested_self_cited_regulation_discharges_only_up_to_highest_cited():
             "1\nThe conditions are—\na\nin regulation 17,—\ni\nin subclause (2), a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
         ),
-        # Abbreviated foreign regulation ('in reg 17,—' and 'in reg17,—') invalidates grandchild self-citation.
+        # Abbreviated foreign regulation ('reg 17', 'reg17', 'reg17AA', 'r17', 'sched1', 'art 5') invalidates grandchild self-citation.
         (
             "1\nThe changes are—\na\nfor applicants,—\ni\nin subclause (2), a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
@@ -241,10 +301,28 @@ def test_nz_nested_self_cited_regulation_discharges_only_up_to_highest_cited():
         (
             "1\nThe changes are—\na\nfor applicants,—\ni\nin subclause (2), a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
-            "1\nThe changes are—\na\nin reg17,—\ni\nin subclause (2), a grant is payable.\n"
+            "1\nThe changes are—\na\nin reg17AA,—\ni\nin subclause (2), a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
         ),
-        # Spaced / NBSP child suffix ('subclause (2) (a) of ...') stays qualified.
+        (
+            "1\nThe changes are—\na\nfor applicants,—\ni\nin subclause (2), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+            "1\nThe changes are—\na\nin r17,—\ni\nin subclause (2), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+        ),
+        (
+            "1\nThe changes are—\na\nfor applicants,—\ni\nin subclause (2), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+            "1\nThe changes are—\na\nin sched1,—\ni\nin subclause (2), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+        ),
+        (
+            "1\nThe changes are—\na\nfor applicants,—\ni\nin subclause (2), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+            "1\nThe changes are—\na\nin art 5,—\ni\nin subclause (2), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+        ),
+        # Spaced, NBSP, 4+-char Roman, padded, and coordinated child suffixes stay qualified.
         (
             "1\nThe changes are—\na\nin subclause (2) (a), a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
@@ -255,6 +333,24 @@ def test_nz_nested_self_cited_regulation_discharges_only_up_to_highest_cited():
             "1\nThe changes are—\na\nin subclause (2)\u00a0(a), a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
             "1\nThe changes are—\na\nin subclause (2)\u00a0(a) of the principal enactment, a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+        ),
+        (
+            "1\nThe changes are—\na\nin subclause (2)(a) or (b), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+            "1\nThe changes are—\na\nin subclause (2)(a) or (b) of the principal enactment, a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+        ),
+        (
+            "1\nThe changes are—\na\nin subclause (2)(a)(viii), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+            "1\nThe changes are—\na\nin subclause (2)(a)(viii) of the principal enactment, a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+        ),
+        (
+            "1\nThe changes are—\na\nin subclause (2)( a ), a grant is payable.\n"
+            "2\nThat grant must be paid annually.\n",
+            "1\nThe changes are—\na\nin subclause (2)( a ) of the principal enactment, a grant is payable.\n"
             "2\nThat grant must be paid annually.\n",
         ),
         # Unlabelled continuation line after a nested regulation root fails closed.
@@ -272,15 +368,55 @@ def test_nz_nested_self_cited_regulation_discharges_only_up_to_highest_cited():
             "1\nThe grant is payable under subclause (2) to—\na\nany child receiving a benefit.\n"
             "2\nThat grant must be paid to—\na\nfamilies with this many dependent children.\n",
         ),
-        # Final nested child with leading value / required total fails closed.
+        # Isolated _NZ_VALUE_REFERENTIAL_WORDS branches ('value', 'total', 'leading', 'key', 'months of life', 'each item', 'ordinal', 'marker', 'integer').
         (
-            "1\nThe grant is payable under subclause (2) to—\na\nany child receiving a benefit.\n"
-            "2\nThat grant must be paid to—\na\nfamilies with dependent children.\n",
-            "1\nThe grant is payable under subclause (2) to—\na\nany child receiving a benefit.\n"
-            "2\nThat grant must be paid to—\na\nfamilies with dependent children. "
-            "The leading value specifies the required total of dependent children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with this value in mind.\n",
         ),
-        # Isolated _NZ_VALUE_REFERENTIAL_WORDS guard ('integer' in child body).
+        (
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with this total in mind.\n",
+        ),
+        (
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with a leading child.\n",
+        ),
+        (
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies identified by this key.\n",
+        ),
+        (
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with completed months of life.\n",
+        ),
+        (
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies identified by each item.\n",
+        ),
+        (
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies identified by this ordinal.\n",
+        ),
+        (
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies with qualifying children.\n",
+            "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
+            "2\nThat grant must be paid to—\na\nfamilies identified by this marker.\n",
+        ),
         (
             "1\nThe grant is payable under subclause (2) to—\na\nany eligible child.\n"
             "2\nThat grant must be paid annually.\n",
@@ -376,11 +512,41 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
     spans = nz_bare_structural_label_spans(source, corpus_citation_path=NZ_SEC)
     assert [source[s:e] for s, e in spans] == ["1", "2", "3", "4"]
 
+    # Genuine NZ PCO BOM cross-reference ('Section CB 12\ufeff(2)') and 'When this section applies' heading.
+    bom_source = (
+        "When this section applies\n"
+        "1\n"
+        "Subsection (2) applies to a person.\n"
+        "Exclusions\n"
+        "2\n"
+        "Section CB 12\ufeff(2) does not apply to the person.\n"
+    )
+    bom_spans = nz_bare_structural_label_spans(bom_source, corpus_citation_path=NZ_SEC)
+    assert [bom_source[s:e] for s, e in bom_spans] == ["1", "2"]
+
+    # Genuine glued formula heading does not bleed 'items' into the preceding subsection.
+    glued_source = (
+        "Tax credit formula\n"
+        "1\n"
+        "The credit under subsection (3) is calculated using the formula—\n"
+        "(base − income) ÷ 52. Definition of items in formula 2\n"
+        "In the formula,—\n"
+        "a\n"
+        "base is $36,604.\n"
+        "Payment timing\n"
+        "3\n"
+        "The credit is paid monthly.\n"
+    )
+    glued_spans = nz_bare_structural_label_spans(
+        glued_source, corpus_citation_path=NZ_SEC
+    )
+    assert [glued_source[s:e] for s, e in glued_spans] == ["1", "2", "3"]
+
 
 @pytest.mark.parametrize(
     ("valid_control", "invalid_variant"),
     [
-        # Isolated _NZ_CHILD_REF_SUFFIX guard: BOM, space, and NBSP before child suffix.
+        # Isolated _NZ_CHILD_REF_SUFFIX guard: BOM, space, and coordinated child suffixes.
         (
             "Entitlement\n1\nThe grant is payable.\n"
             "Benefit rate\n2\nThe grant is payable under subsection (1)\ufeff(a).\n",
@@ -393,11 +559,29 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Entitlement\n1\nThe grant is payable.\n"
             "Benefit rate\n2\nThe grant is payable under subsection (1) (a) of the principal enactment.\n",
         ),
-        # Abbreviated foreign section reference ('sec 71') invalidates local proof.
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2)(a) or (b).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2)(a) or (b) of the principal enactment.\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+        ),
+        # Abbreviated foreign section/subclause references ('sec 71', 's80KW', 'subcl 3') invalidate local proof.
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
             "Entitlement\n1\nThe grant is payable under sec 71, subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under s80KW, subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subcl 3, subsection (2).\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
         ),
         # Isolated own-heading foreign-context guard (foreign heading over clean body citation).
@@ -422,6 +606,36 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Entitlement\n1\nThe grant is payable annually.\n"
             "Scope for subsection (2)\n2\nThe grant is payable monthly.\n",
         ),
+        # Bare demonstrative pronoun openers ('This is ...', 'For the purposes of ..., this is ...') fail closed.
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nThis credit applies to every applicant.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child limit\n2\nThis is the limit for every applicant.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable monthly.\n"
+            "Claim limit\n2\nFor the purposes of subsection (1), this credit applies monthly.\n",
+            "Entitlement\n1\nThe grant is payable monthly.\n"
+            "Claim limit\n2\nFor the purposes of subsection (1), this is the limit for every claimant.\n",
+        ),
+        # Trailing colon and dangling value-introducer on preceding line fail closed.
+        (
+            "Entitlement\n1\nThe grant under subsection (1) is payable monthly.\n"
+            "The claim thresholds apply uniformly.\n"
+            "Claim limit\n2\nThe family is entitled to $700 per month.\n",
+            "Entitlement\n1\nThe grant under subsection (1) is payable monthly.\n"
+            "The claim thresholds apply uniformly:\n"
+            "Claim limit\n2\nThe family is entitled to $700 per month.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant under subsection (1) is payable monthly.\n"
+            "The claim thresholds apply uniformly.\n"
+            "Claim limit\n2\nThe family is entitled to $700 per month.\n",
+            "Entitlement\n1\nThe grant under subsection (1) is payable monthly.\n"
+            "The claim thresholds apply as follows.\n"
+            "Claim limit\n2\nThe family is entitled to $700 per month.\n",
+        ),
         # Relative-clause fragment ('Subject to any exception that applies.') fails opener predicate check.
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
@@ -429,39 +643,86 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Exception rule\n2\nSubject to any exception that applies.\n",
         ),
-        # Incomplete relative clauses ('who is', wide spaces, and 'whose parent is').
+        # Incomplete relative clauses: adverb-prefixed, coordinated, nested, and lexical-verb + coordinated.
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Child eligibility\n2\nA child who is resident in New Zealand is eligible.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
-            "Child eligibility\n2\nA child who          is resident in New Zealand.\n",
+            "Child eligibility\n2\nA child who still is resident in New Zealand.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is resident in New Zealand is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who is resident in New Zealand and has no income.\n",
         ),
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Child eligibility\n2\nA child whose parent is resident in New Zealand is eligible.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
-            "Child eligibility\n2\nA child whose parent is resident in New Zealand.\n",
+            "Child eligibility\n2\nA child whose parent has income that is exempt.\n",
         ),
-        # For the purposes of subsection (1), explicit 'how many' fails closed.
         (
-            "Entitlement\n1\nThe grant is payable monthly.\n"
-            "Calculation\n2\nFor the purposes of subsection (1), the grant is calculated monthly.\n",
-            "Entitlement\n1\nThe grant is payable monthly.\n"
-            "Calculation\n2\nFor the purposes of subsection (1), this is how many claims each claimant may make.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who resides in New Zealand is eligible.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Child eligibility\n2\nA child who resides in New Zealand and has no income.\n",
         ),
-        # Isolated _NZ_HEADING_COUNT_CAPTION guard ('Maximum entitlement').
+        # Isolated _NZ_HEADING_COUNT_CAPTION guards ('Maximum entitlement' and 'per <noun>').
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Dependent eligibility\n2\nThe grant is payable monthly.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Maximum entitlement\n2\nThe grant is payable monthly.\n",
         ),
-        # Isolated _NZ_SECTION_VALUE_REFERENTIAL guard ('The initial values are the required counts.').
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Dependent eligibility\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Claims per beneficiary\n2\nThe grant is payable monthly.\n",
+        ),
+        # Isolated _NZ_SECTION_VALUE_REFERENTIAL branches ('initial values', 'leading value', 'each key', 'each label', 'ordinal', 'marker', 'months of life').
         (
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
             "Entitlement\n1\nThe grant is payable under subsection (2).\n"
-            "Payment timing\n2\nThe grant is payable monthly. The initial values are the required counts.\n",
+            "Payment timing\n2\nThe grant is payable monthly. The initial values apply.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly. The leading value applies.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly for each key.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly for each label.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly for this ordinal.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly for this marker.\n",
+        ),
+        (
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+            "Entitlement\n1\nThe grant is payable under subsection (2).\n"
+            "Payment timing\n2\nThe grant is payable monthly for completed months of life.\n",
         ),
         # NBSP-only and NFC/NFD Māori duplicate headings fail distinct-heading check.
         (
@@ -499,7 +760,7 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Adults\n1\nThe grant is payable under subsection (2).\n"
             "Children\n2\nThe grant is payable.\n(2\n) The grant continues.\n",
         ),
-        # Isolated Unicode line-start blockers outside known roots: NBSP '( ３ )', wrapped '(3\n)', and NBSP '( a )'.
+        # Isolated _NZ_LINE_PARENTHETICAL blockers outside known roots: NBSP, pre-token wrap, BOM, wrapped compound, CR/LS breaks.
         (
             "Adults\n1\nSubsection (2) applies to all claims.\n"
             "Children\n2\nThe grant is payable.\n",
@@ -512,16 +773,30 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Children\n2\nThe grant is payable.\n",
             "Adults\n1\nSubsection (2) applies to all claims.\n"
             "Children\n2\nThe grant is payable.\n"
-            "(3\n) The grant continues monthly.\n",
+            "(\n3) The grant continues monthly.\n",
         ),
         (
             "Adults\n1\nSubsection (2) applies to all claims.\n"
             "Children\n2\nThe grant is payable.\n",
             "Adults\n1\nSubsection (2) applies to all claims.\n"
             "Children\n2\nThe grant is payable.\n"
-            "(\u00a0a\u00a0) The grant continues monthly.\n",
+            "\ufeff(3) The grant continues monthly.\n",
         ),
-        # Isolated glued-heading successor check (1 -> 3 -> 4) and wrapped formula heading ('Definition of items\nin formula 3').
+        (
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n",
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n"
+            "(3\n)(a) The grant continues monthly.\n",
+        ),
+        (
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n",
+            "Adults\n1\nSubsection (2) applies to all claims.\n"
+            "Children\n2\nThe grant is payable.\n"
+            "(3\u2028) The grant continues monthly.\n",
+        ),
+        # Isolated formula-heading guards: successor gap, CR wrap, missing period, and case variant.
         (
             "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52. Definition of items in formula 2\n"
             "In the formula,—\na\nthe cap is $10; and\nb\nthe rate is $5.\n"
@@ -534,7 +809,23 @@ def test_nz_headed_statute_section_accepts_nz_ita_openers_and_threshold_headings
             "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52.\nDefinition of items in formula 2\n"
             "In the formula,—\na\nthe cap is $10; and\nb\nthe rate is $5.\n"
             "Payment timing\n3\nThe grant is payable monthly.\n",
-            "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52.\nDefinition of items\nin formula 3\n"
+            "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52.\nDefinition of items\rin formula 3\n"
+            "In the formula,—\na\nthe cap is $10; and\nb\nthe rate is $5.\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+        ),
+        (
+            "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52. Definition of items in formula 2\n"
+            "In the formula,—\na\nthe cap is $10; and\nb\nthe rate is $5.\n"
+            "Payment timing\n3\nThe grant is payable monthly.\n",
+            "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52 Definition of items in formula 3\n"
+            "In the formula,—\na\nthe cap is $10; and\nb\nthe rate is $5.\n"
+            "Payment timing\n2\nThe grant is payable monthly.\n",
+        ),
+        (
+            "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52.\nDefinition of items in formula 2\n"
+            "In the formula,—\na\nthe cap is $10; and\nb\nthe rate is $5.\n"
+            "Payment timing\n3\nThe grant is payable monthly.\n",
+            "Formula\n1\nThe formula is—\n(base amount − net income) × days ÷ 52.\nDefinition of items in Formula 3\n"
             "In the formula,—\na\nthe cap is $10; and\nb\nthe rate is $5.\n"
             "Payment timing\n2\nThe grant is payable monthly.\n",
         ),
