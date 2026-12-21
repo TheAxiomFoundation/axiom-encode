@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import auto_promotion_gate as gate
-from axiom_encode import reviewed_pr_admission
+from axiom_encode import candidate_review_record, reviewed_pr_admission
 from tests import test_candidate_review_record as records
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -624,14 +624,29 @@ def _shaped(key: str, field: str, value: object) -> dict:
         lambda: _shaped("calls", "status", {}),
     ],
 )
-def test_a_plain_record_that_the_reader_cannot_judge_refuses(
+def test_a_plain_record_of_an_unhashable_word_refuses(
     opened: None, build: object
 ) -> None:
-    """Valid JSON of a shape on which the record reader itself raises."""
+    """Valid JSON of a shape on which the record reader used to raise."""
 
     decision = gate.decide(facts(units=(unit(record=build()),)))  # type: ignore[operator]
     assert decision.dispatch is False
-    assert any("review record" in text for text in decision.reasons)
+    assert any(
+        text.startswith(f"{MODULE}: no admitting review record")
+        for text in decision.reasons
+    )
+
+
+def test_a_record_reader_that_raises_refuses(
+    opened: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> list[str]:
+        raise TypeError("unhashable type: 'list'")
+
+    monkeypatch.setattr(candidate_review_record, "unit_record_issues", fail)
+    decision = gate.decide(facts())
+    assert decision.dispatch is False
+    assert f"{MODULE}: the review record was not judged" in decision.reasons
 
 
 def test_a_digest_that_cannot_be_computed_refuses(
@@ -788,6 +803,30 @@ def test_subclasses_of_the_fact_types_refuse(opened: None) -> None:
     odd = MyStatus(**{f.name: getattr(seen, f.name) for f in dataclasses.fields(seen)})
     assert gate.decide(facts(statuses=(odd,))).dispatch is False
     assert gate.decide(facts(statuses=MyTuple((seen,)))).dispatch is False
+
+
+class _EqualToEveryType(type):
+    """A metaclass whose classes compare equal to ``list`` and ``tuple``."""
+
+    def __eq__(cls, other: object) -> bool:
+        return True
+
+    __hash__ = type.__hash__
+
+
+@pytest.mark.parametrize("field", ["units", "changed_files", "statuses"])
+def test_a_collection_whose_type_claims_to_be_a_tuple_refuses(
+    opened: None, field: str
+) -> None:
+    """``type(x) in (list, tuple)`` would let it through; identity does not."""
+
+    class Shifty(tuple, metaclass=_EqualToEveryType):
+        pass
+
+    good = facts()
+    assert type(Shifty()) in (list, tuple)
+    odd = Shifty(getattr(good, field))
+    assert gate.decide(dataclasses.replace(good, **{field: odd})).dispatch is False
 
 
 def test_true_is_not_the_enrolled_identity_one(

@@ -208,7 +208,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 - **Preconditions in code** (`auto_promotion_gate.decide`; each has a known-bad
   test): open and not a draft; head and base in the RuleSpec repository of
   one two-letter country; base is the current `main` head and the candidate
-  contains it; 1 to 6 units; each module path is
+  contains it; 1 to 5 units; each module path is
   `<jurisdiction>/<legislation|policies|regulations|statutes>/[…/]name.yaml`
   with no segment that starts with a dot; the changed files are exactly each
   unit's module and companion, all new, with no two paths that differ only by
@@ -224,7 +224,8 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   the digest that the gate itself computes from those records; no
   outstanding changes-requested review; the encoder `main` head is covered
   by a version bump; the RuleSpec merge queue is empty; no earlier automatic
-  run for this head. A fact that is missing, of another type or not
+  run for this head (a signing run that decides again counts the other runs,
+  not itself). A fact that is missing, of another type or not
   completely read refuses.
 - **Validation** stays where it is: in the signing run, on the signing encoder
   version, before the signature.
@@ -251,7 +252,8 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 - A signing run reads GitHub anonymously: `35 + 4k` of 60 requests an hour for
   one address; the status read adds one page in the normal case. The reader
   stops at a fixed number of pages and refuses beyond it. The automatic lane
-  keeps `k` at most 5 until authenticated reads exist (#2369, #2392).
+  keeps `k` at most 5 (`MAX_AUTO_UNITS`) until authenticated reads exist
+  (#2369, #2392).
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
   pass reads one list of pull requests and about six requests for each
@@ -260,7 +262,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 - Only one candidate can be signed for one `main` head, because the admission
   requires the current head. A landing moves `main`; every other candidate
   then needs a merge of `main` and its status again (published from the
-  ledger, with no new review). Batches of up to six units and #2360 are the
+  ledger, with no new review). Batches of up to five units and #2360 are the
   two ways to raise the rate.
 - One review for each unit and each set of bytes. No API cost under R2.
 
