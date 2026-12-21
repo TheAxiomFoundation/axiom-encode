@@ -2674,6 +2674,19 @@ jobs:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          # A plan with a waiver transition is measured in the lane with the
+          # inputs that validation-waivers audit takes: the rules engine
+          # checkout (pinned to inputs.rules_engine_ref and built above; the
+          # command refuses it unless it is the base's
+          # workflow_toolchain.axiom_rules_engine_ref) and the verified
+          # composer. A plan without one ignores them.
+          measurement_args=(
+            --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine"
+          )
+          if [ -x /opt/axiom-compose-verification/axiom-compose ]; then
+            measurement_args+=(--axiom-compose-path \
+              /opt/axiom-compose-verification/axiom-compose)
+          fi
           # The workflow-bound signer is the same apply authority used by the
           # model lane. This step carries no model or telemetry credential.
           exec /opt/axiom-verification/axiom-encode-apply-signer run \
@@ -2691,6 +2704,7 @@ jobs:
             --plan "$RUNNER_TEMP/retired-source-metadata-plan.json" \
             --policy-repo-path "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
+            "${measurement_args[@]}" \
             > "$RUNNER_TEMP/retired-source-metadata-report.json"
 
       - name: Encode, review, validate, and apply
