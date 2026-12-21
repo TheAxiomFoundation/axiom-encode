@@ -8,10 +8,12 @@ The text here is synthetic.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -29,6 +31,7 @@ from axiom_encode.harness.start_date_evidence import (
     date_silent_start_issues,
     heading_effective_date,
     heading_prints_only_date,
+    publisher_heading_in_records,
     recorded_publisher_heading,
     text_prints_date,
 )
@@ -220,6 +223,9 @@ EFFECTIVE_SHAPES = [
     ("Rates effective 10/13/2025", date(2025, 10, 13)),
     ("Rates effective 10/10/2025", date(2025, 10, 10)),
     ("Effective 1 October 2025", date(2025, 10, 1)),
+    ("Effective February 27, 2000", date(2000, 2, 27)),
+    ("Effective 27 February 2000", date(2000, 2, 27)),
+    ("Rates Effective Sept. 15, 2025", date(2025, 9, 15)),
     ("Policy principle \u2014 Effective October 1, 2025", date(2025, 10, 1)),
     ("Effective October 2025", date(2025, 10, 1)),
     ("Payment Charts Effective 11/2013", date(2013, 11, 1)),
@@ -290,6 +296,17 @@ NOT_A_START_SHAPES = [
     # A numeric day and month that read either way (a day-first manual).
     ("Council Tax Reduction Rates Effective 01/04/2025", date(2025, 4, 1)),
     ("Rates effective 10/01/2025", date(2025, 10, 1)),
+    ("Effective 12/01/2025", date(2025, 12, 1)),
+    ("Effective 01/12/2025", date(2025, 1, 12)),
+    # Another date without a four-digit year.
+    ("Table of 10/01/24 Effective October 1, 2025", date(2025, 10, 1)),
+    ("October 1 Rates Effective October 1, 2025", date(2025, 10, 1)),
+    # A fiscal, calendar or program year with a two-digit year.
+    ("FFY 26 Allotments Effective October 1, 2025", date(2025, 10, 1)),
+    ("FFY26 Rates Effective October 1, 2025", date(2025, 10, 1)),
+    ("SFY 25 Rates Effective October 1, 2025", date(2025, 10, 1)),
+    ("CY 25 Rates Effective January 1, 2025", date(2025, 1, 1)),
+    ("FY'26 Rates Effective October 1, 2025", date(2025, 10, 1)),
     # A soft hyphen or a homoglyph hides a cue word.
     ("Re\u00adpealed Effective October 1, 2025", date(2025, 10, 1)),
     ("Termi\u200bnated effective October 1, 2025", date(2025, 10, 1)),
@@ -375,6 +392,15 @@ NARROWING_WORDS = [
     "RTS",
     "Release",
     "Letter",
+    "Obsoleted",
+    "Superceded",
+    "Replaced",
+    "Deleted",
+    "Waived",
+    "Draft",
+    "Rev3",
+    "TN25-03",
+    "MT25",
 ]
 
 
@@ -759,3 +785,44 @@ def test_start_rule_names_no_limit_heading(tmp_path):
     _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
     assert "recorded publisher heading" not in prompt
     assert "1982-04-03" not in prompt
+
+
+def test_start_rule_names_only_a_heading_shown_in_the_metadata_file(tmp_path):
+    release = _write_test_corpus_release(tmp_path, _release_rows())
+    unit = resolve_corpus_source_unit(block(1), release)
+    assert heading_effective_date(unit.publisher_heading) is not None
+    # The written metadata does not show the heading (e.g. a cut render).
+    hidden = dataclasses.replace(
+        unit,
+        provision_metadata={
+            k: v for k, v in unit.provision_metadata.items() if k != "heading"
+        },
+    )
+    workspace, prompt = _workspace_and_prompt(tmp_path, hidden)
+    assert workspace.publisher_heading is None
+    assert "recorded publisher heading" not in prompt
+
+
+def test_heading_needs_exactly_one_unit_row_and_one_parent_row():
+    def record(path: str, heading: str, version: str = "v1"):
+        return SimpleNamespace(
+            row=SimpleNamespace(
+                citation_path=path, version=version, source_path=SOURCE_PATH
+            ),
+            heading=heading,
+            metadata={"title": TITLE},
+        )
+
+    parent = record(DOCUMENT, TITLE)
+    unit = record(block(1), HEADINGS[1])
+    siblings = [record(block(n), h) for n, h in HEADINGS.items() if n != 1]
+    assert (
+        publisher_heading_in_records(unit, [parent, unit, *siblings]) == (HEADINGS[1])
+    )
+    duplicate = record(block(1), HEADINGS[1])
+    assert publisher_heading_in_records(unit, [parent, unit, duplicate]) is None
+    assert publisher_heading_in_records(unit, [parent, parent, unit]) is None
+    assert publisher_heading_in_records(unit, [unit, *siblings]) is None
+    # The unit row in the records must be the unit itself.
+    other = record(block(1), HEADINGS[1], version="v2")
+    assert publisher_heading_in_records(unit, [parent, other, *siblings]) is None

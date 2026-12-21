@@ -385,7 +385,8 @@ _NOT_A_START_BEFORE_LABEL = re.compile(
     r"\b(?:"
     r"prior|before|after|until|till|through|thru|"
     r"repeal\w*|rescind\w*|rescission\w*|supersed\w*|terminat\w*|"
-    r"discontinu\w*|obsolete|sunset\w*|end|ends|ended|ending|expir\w*|"
+    r"discontinu\w*|obsolet\w*|sunset\w*|supercede\w*|replac\w*|delet\w*|"
+    r"waiv\w*|draft\w*|end|ends|ended|ending|expir\w*|"
     r"ceas\w*|inactive|former\w*|previous\w*|old|not|no|non|never|"
     r"cancel\w*|revok\w*|revocation\w*|suspen\w*|withdr[ae]w\w*|"
     r"clos\w*|archiv\w*|outdated|last|final|original\w*|"
@@ -395,7 +396,8 @@ _NOT_A_START_BEFORE_LABEL = re.compile(
     r"rev|revis\w*|amend\w*|updat\w*|chang\w*|correct\w*|errat\w*|"
     r"reissu\w*|renumber\w*|restat\w*|"
     r"transmittal\w*|tn|mt|rtn|rts|release\w*|letter\w*"
-    r")\b",
+    r")\b"
+    r"|\b(?:rev|tn|mt|rtn|rts)(?=\d)",
     re.IGNORECASE,
 )
 # An adjective use right before the label is no label ("Cost Effective").
@@ -404,6 +406,12 @@ _ADJECTIVE_BEFORE_LABEL = re.compile(r"\bcost[\s-]*$", re.IGNORECASE)
 # year or a range ("SFY 2024-25", "Pre-2025") the any-date detector reads
 # only in some spellings.
 _STRAY_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+# A fiscal, calendar, program or school year with a two-digit year ("FFY 26",
+# "SFY25", "CY '25") names a period other than the start.
+_SHORT_PERIOD_YEAR = re.compile(
+    r"(?<![A-Za-z])[A-Za-z]{0,2}(?:FY|CY|PY|SY)\s?'?\d{2}(?!\d)",
+    re.IGNORECASE,
+)
 
 
 def _tail_date(match: re.Match[str]) -> date | None:
@@ -485,7 +493,8 @@ def heading_effective_date(heading: str | None) -> date | None:
     if not heading_prints_only_date(text, value):
         return None
     start, end = match.span("date")
-    if _STRAY_YEAR.search(text[:start] + " " + text[end:]):
+    rest = text[:start] + " " + text[end:]
+    if _STRAY_YEAR.search(rest) or _SHORT_PERIOD_YEAR.search(rest):
         return None
     return value
 
