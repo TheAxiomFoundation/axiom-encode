@@ -218,6 +218,10 @@ LEAKS = (
     ("Notwithstanding section 5, 200 shall be excluded.", "200"),
     ("Under section 5, 2750 applies to most households.", "2750"),
     ("See section 5, 6, 7 now.", "7"),
+    # A comma list that a clause follows is not a closed reference list.
+    ("Under sections 5, 200 and 300 are excluded.", "200"),
+    # A header line cut at the window edge is not a header.
+    ("Amount " + "Item " * 60 + "\n" + "1 1,580 1,700\n" * 10, "1,700"),
     # A number glued to `(N)` without a code marker.
     ("Shelter cap 597(1)", "597"),
     ("The cap 597(1) applies.", "597"),
