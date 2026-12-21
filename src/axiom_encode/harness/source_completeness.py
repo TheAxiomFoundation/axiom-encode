@@ -48369,6 +48369,39 @@ def _condition_without_effect(condition: str) -> str:
     return condition[: max(separators, default=len(condition))]
 
 
+def _effect_numbers_are_owned(
+    effect: str,
+    *,
+    edges: set[float],
+    names: set[str],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> bool:
+    """Whether each number in ``effect`` is an edge or spelled by a name.
+
+    A number is spelled by a name when the number's text and the next word,
+    joined by an underscore ("one_person"), occur in one of ``names``.
+    """
+
+    lowered_names = [name.lower() for name in names]
+    for occurrence in extract_numeric_occurrences(effect):
+        if any(
+            math.isclose(float(value), edge, rel_tol=0.0, abs_tol=1e-9)
+            for value in (occurrence.value, *occurrence.alternative_values)
+            for edge in edges
+        ):
+            continue
+        following = re.match(r"[\s-]*([a-z]+)", effect[occurrence.end :].lower())
+        spelled = re.sub(r"[^a-z0-9]+", "_", occurrence.raw.lower()).strip("_")
+        if (
+            following
+            and spelled
+            and any(f"{spelled}_{following.group(1)}" in name for name in lowered_names)
+        ):
+            continue
+        return False
+    return True
+
+
 def _numbers_are_edges(
     text: str,
     edges: set[float],
@@ -48682,6 +48715,11 @@ def _clause_comparison_witness(
         if holds(ordinary_value, value) or not holds(exception_value, value):
             return False
         interval_bounds = {value}
+    # The trailing effect may also hold a number. It may be the rule's own
+    # amount or a number its names spell ("a one-person budgetary unit"); any
+    # other number there is a further condition ("... allowed when income is
+    # below $1,000"), checked once the returned amounts are known.
+    effect_segment = condition[len(_condition_without_effect(condition)) :]
     case_environment = _formula_environment_for_case(
         dict(formula_environment), pair_cases[0]
     )
@@ -48747,6 +48785,12 @@ def _clause_comparison_witness(
             math.isclose(bound[0], number, rel_tol=0.0, abs_tol=1e-9)
             for number in returned_values
         )
+    )
+    effect_numbers_owned = _effect_numbers_are_owned(
+        effect_segment,
+        edges=interval_bounds | returned_values,
+        names=condition_own_names,
+        extract_numeric_occurrences=extract_numeric_occurrences,
     )
     resolved = tuple(
         found
@@ -48849,6 +48893,7 @@ def _clause_comparison_witness(
     if (
         requirement in {"change", "enable"}
         and direct_path_open
+        and effect_numbers_owned
         and all(
             any(
                 math.isclose(edge, float(constant), rel_tol=0.0, abs_tol=1e-9)

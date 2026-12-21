@@ -1227,6 +1227,10 @@ def test_status_in_a_wrapped_list_lead_in_is_refused(source):
         "If outlays exceed $40 for a household of 3, the flat deduction is allowed.",
         "If outlays exceed $40, and are paid within 30 days, the flat deduction is "
         "allowed.",
+        "If outlays exceed $40, the flat deduction is allowed when income is below "
+        "$1,000.",
+        "If outlays exceed $40, the flat deduction is allowed to households of 3 or "
+        "more members.",
     ],
 )
 def test_second_numeric_condition_in_the_region_is_refused(clause):
