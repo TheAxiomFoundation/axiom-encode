@@ -39,7 +39,7 @@ path word (``900`` in ``ITEM 900 4 of 9`` on the pages of ``.../item-900``);
 never a run of a numeric date and never a year. Every other number of a
 proven item (a revision date, an amount) keeps its demand. The arithmetic
 reading masks the whole item, unless the item reads as arithmetic once those
-runs and its numeric dates are blanked.
+runs and its numeric dates are blanked, or states an operation in words.
 
 A *head token* (the first run of characters without a space of an edge line,
 with a digit) is an item too, for a page label that the text extraction joined

@@ -882,3 +882,13 @@ def test_footer_that_states_an_operation_in_words_keeps_its_reading():
         assert _proven(source, citation) == [footer.format(n=4)]
         with sc._proven_running_header_scope(citation, source):
             assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
+
+
+def test_path_number_segment_after_its_word_is_released():
+    """``.../bem/554``: the number segment follows its word segment."""
+
+    document = "us-zz/manual/agency/bem/554"
+    line = "BEM 554 {n} of 9 SAMPLE TOPIC"
+    pages = {page: f"{line.format(n=page)}\n\nBody {page}." for page in range(1, 10)}
+    source = f"{line.format(n=9)}\n\n{BODY}"
+    assert _released(source, _page(document, 9), pages) == ["554", "9", "9"]
