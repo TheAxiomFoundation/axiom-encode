@@ -116,8 +116,9 @@ class StartDateEvidence:
         """Whether the unit's own recorded heading rules out the evidence floor.
 
         A witnessed publisher heading that prints a month with a year, a full
-        numeric date, or a year after a temporal label, readable as one start
-        or not (:func:`heading_looks_dated`), dates this unit's text itself; the calendar floor, which only rounds the snapshot date, then
+        numeric date, or a year or short date right after a temporal label,
+        readable as one start or not (:func:`heading_looks_dated`), dates
+        this unit's text itself; the calendar floor, which only rounds the snapshot date, then
         supports no start. A heading that states the floor itself in the
         effective-label shape does not bar it.
         """
@@ -480,20 +481,24 @@ def heading_effective_date(heading: str | None) -> date | None:
 # What makes a heading dated (:func:`heading_looks_dated`). A positive
 # structure, never a list of exceptions:
 #   (a) a month with a year: a month name with a four-digit or split year
-#       ("October 1, 2024", "December 1988", "October 1, 20 20"), a month
-#       abbreviation with a two-digit year ("Oct-25", "Oct '25"), or a number
-#       run of exactly a month and a year ("10/2024", "10-2025", "10.2025",
-#       "12/96");
-#   (b) a full numeric date, read as one whole number run: month, day and
-#       year with slashes ("4/1/80", "10/01/2025"), with dashes or periods and
-#       a four-digit year ("10-01-2025", "10.1.2024"), or year first with a
-#       four-digit year ("2024/10/01", "2024-10-01");
-#   (c) a year, or a month-year stamp, right after a temporal label
-#       ("Effective 2024", "Prior to 1982", "Revised 10-24", "FFY25").
+#       ("October 1, 2024", "December 1988", "October 1, 20 20") or with an
+#       apostrophe year ("Oct '25"), or a number run of exactly a month and a
+#       year: a four-digit year after a slash or dash ("10/2024", "10-2025"),
+#       or after a slash a two-digit year that cannot be a day ("12/96");
+#   (b) a full numeric date, read as one whole number run with a month and a
+#       day in range: with slashes ("4/1/80", "10/01/2025"), with dashes or
+#       periods and a four-digit year ("10-01-2025", "10.1.2024"), or year
+#       first with a two-digit month and day ("2024/10/01", "2024-10-01");
+#   (c) right after a temporal label ("Effective", "Prior to", "Revised",
+#       "Fiscal Year"): a year ("Effective 2024"), a month and two digits,
+#       read as a month and a year ("Revised 10-24", "Rev. Oct-25"), or a
+#       month, day and two-digit year ("Effective 10-01-24"); a fiscal-year
+#       token with its year ("FFY25", "FY 2025").
 # A number run of any other shape is an outline, section or memo marker, not
-# a date ("1900.3.3", "2000.3.2.4", "06-38-04", "17-01-02"), and a year with
-# no temporal label before it names something else ("Act of 1990"). A split
-# year ("20 20") counts wherever a four-digit year counts.
+# a date ("1900.3.3", "2000.3.2.4", "06-38-04", "17-01-02", "7.2010"); a
+# year without a temporal label names something else ("Act of 1990"); a
+# month or a day without a year ("October Rates", "9/11") dates nothing. A
+# split year ("20 20") counts wherever a four-digit year counts.
 _HEADING_YEAR = r"(?:19|20)\s?\d{2}(?!\d)"
 _HEADING_MONTH = (
     r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
@@ -502,13 +507,17 @@ _HEADING_MONTH = (
 )
 # A number run starts and ends at the run's own edge: no digit, slash, dash
 # or period joins it to more numbers.
-_RUN_START = r"(?<![\d/.\-])"
-_RUN_END = r"(?![\d/\-]|\.\d)"
+_RUN_START = r"(?<![\d/.\-\u2013])"
+_RUN_END = r"(?![\d/\-\u2013]|\.\d)"
+_DASH = r"[\-\u2013]"
 _MONTH_NUMBER = r"(?:0?[1-9]|1[0-2])"
+_DAY_NUMBER = r"(?:0?[1-9]|[12]\d|3[01])"
+_TWO_DIGIT_NON_DAY = r"(?:3[2-9]|[4-9]\d)"
 _TEMPORAL_LABEL = (
-    r"\b(?:effective(?:\s+date)?|eff\.|prior\s+to|before|after|through|thru|"
-    r"until|till|as\s+of|since|from|beginning|starting|ending|ended|expires?|"
-    r"revised|rev\.?|updated|amended|issued|dated)"
+    r"(?:\b(?:effective(?:\s+date)?|eff\b\.?|prior\s+to|before|after|through|"
+    r"thru|until|till|as\s+of|since|from|beginning|starting|ending|ended|"
+    r"expires?|revised|rev\b\.?|updated|amended|issued|dated|"
+    r"(?:(?:federal|state)\s+)?fiscal\s+year|calendar\s+year|program\s+year))"
     r"\s*:?\s*(?:on\s+|in\s+)?"
 )
 _HEADING_DATED = re.compile(
@@ -516,18 +525,26 @@ _HEADING_DATED = re.compile(
         (
             # (a) a month name with a year
             rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+{_HEADING_YEAR}",
-            rf"{_HEADING_MONTH}\s?['\u2019/\-]\s?\d{{2}}(?!\d)",
+            rf"{_HEADING_MONTH}\s?['\u2019]\d{{2}}(?!\d)",
             # (a) a month number with a year
-            rf"{_RUN_START}{_MONTH_NUMBER}[/.\-](?:19|20)\d{{2}}{_RUN_END}",
-            rf"{_RUN_START}{_MONTH_NUMBER}/\d{{2}}{_RUN_END}",
+            rf"{_RUN_START}{_MONTH_NUMBER}(?:/|{_DASH})(?:19|20)\d{{2}}{_RUN_END}",
+            rf"{_RUN_START}{_MONTH_NUMBER}/{_TWO_DIGIT_NON_DAY}{_RUN_END}",
             # (b) a full numeric date
-            rf"{_RUN_START}\d{{1,2}}/\d{{1,2}}/(?:\d{{4}}|\d{{2}}){_RUN_END}",
-            rf"{_RUN_START}\d{{1,2}}([.\-])\d{{1,2}}\1(?:19|20)\d{{2}}{_RUN_END}",
-            rf"{_RUN_START}(?:19|20)\d{{2}}([/\-])\d{{1,2}}\2\d{{1,2}}{_RUN_END}",
-            # (c) a year or a month-year stamp after a temporal label
-            rf"{_TEMPORAL_LABEL}(?:(?<!\d){_HEADING_YEAR}"
-            rf"|{_RUN_START}{_MONTH_NUMBER}[/\-]\d{{2}}{_RUN_END})",
-            r"(?<![A-Za-z])[A-Za-z]{0,2}FY\s?'?(?:(?:19|20)\d{2}|\d{2})(?!\d)",
+            rf"{_RUN_START}{_DAY_NUMBER}/{_DAY_NUMBER}/(?:\d{{4}}|\d{{2}}){_RUN_END}",
+            rf"{_RUN_START}{_DAY_NUMBER}(?P<sep>[.\-]){_DAY_NUMBER}(?P=sep)"
+            rf"(?:19|20)\d{{2}}{_RUN_END}",
+            rf"{_RUN_START}(?:19|20)\d{{2}}(?P<iso>[/\-])(?:0[1-9]|1[0-2])(?P=iso)"
+            rf"(?:0[1-9]|[12]\d|3[01]){_RUN_END}",
+            # (c) a year, a month-year or a full short date after a temporal
+            # label
+            rf"{_TEMPORAL_LABEL}(?:"
+            rf"(?<!\d){_HEADING_YEAR}(?!\.\d)"
+            rf"|{_RUN_START}{_MONTH_NUMBER}(?:/|{_DASH}|\.)\d{{2}}{_RUN_END}"
+            rf"|{_HEADING_MONTH}\s?(?:/|{_DASH})\s?\d{{2}}(?!\d)"
+            rf"|{_RUN_START}{_MONTH_NUMBER}(?P<short>[/.\-]){_DAY_NUMBER}(?P=short)"
+            rf"\d{{2}}{_RUN_END})",
+            # (c) a fiscal-year token is a label with its year ("FFY25")
+            r"(?<![A-Za-z])[FSC]?FY\s?['\u2019\-]?(?:(?:19|20)\d{2}|\d{2})(?!\d)",
         )
     ),
     re.IGNORECASE | re.ASCII,

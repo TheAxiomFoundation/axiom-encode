@@ -57,12 +57,11 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Effective: October 1, 20 20", True),
         ("Standards effective May 2025", True),
         ("Repayment of overpayments occurring prior to April 3, 1982", True),
-        ("Standards Oct-25", True),
-        ("Standards Oct/25", True),
         ("Standards Oct '25", True),
+        ("Standards Oct \u201925", True),
         # (a) a number run of exactly a month and a year
         ("Effective 10-2025", True),
-        ("Standards 10.2025", True),
+        ("Effective 10\u20132025", True),
         ("Household Composition (Change #2-2023)", True),
         ("Counties Exempt 12/96 Through 12/98", True),
         ("Rates 12/96", True),
@@ -72,6 +71,7 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Effective 2024-10-01", True),
         ("Effective 10.1.2024", True),
         ("Effective 10-01-2025", True),
+        ("Rates 10/1/2025", True),
         ("Rates 10/01/25", True),
         # (c) a year or a month-year stamp right after a temporal label
         ("Effective 20 20", True),
@@ -80,6 +80,19 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("FFY25 Standards", True),
         ("FFY 25 Standards", True),
         ("SFY25 Rates", True),
+        ("SFY-25", True),
+        ("FY-2025", True),
+        ("FY\u201925 Standards", True),
+        ("Federal Fiscal Year 2025 Income Standards", True),
+        ("Calendar Year 2025 Limits", True),
+        ("Effective 2024-25", True),
+        ("Eff 2024", True),
+        ("Effective 10-01-24", True),
+        ("Rev. 10-1-24", True),
+        ("Effective 10.01.24", True),
+        ("Revised Oct-25", True),
+        # After a label, a month and two digits read as a month and a year.
+        ("Effective Jun-30", True),
         # A month or a day without a year does not date the text.
         ("October Rates", False),
         ("Rates for Oct.", False),
@@ -87,6 +100,13 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Effective MAY 1", False),
         ("Effective 10/1", False),
         ("March of Dimes Deduction", False),
+        # Without a label, a month and two digits can be a month and a day.
+        ("Standards Oct-25", False),
+        ("Standards Oct/25", False),
+        ("Oct\u201325 Rates", False),
+        ("Payments to 9/11 Victims", False),
+        ("Prorate 1/12 of Annual Income", False),
+        ("Effective 25 days after", False),
         # A year range or a bare year without a temporal label names no date.
         ("2024-2025 Income Limits", False),
         ("Income Limits 2024-25", False),
@@ -107,6 +127,16 @@ def evidence(heading: str | None, *, source_as_of: date = SNAPSHOT, **kwargs):
         ("Chapter 10/24/3", False),
         ("Ratio 15/25", False),
         ("Chapter 3.10.25", False),
+        # A dotted, or hyphenated year-first, number run is a section number.
+        ("Standards 10.2025", False),
+        ("Chapter 7.2010 Definitions", False),
+        ("1900-3-3 Verification", False),
+        ("WAG 06-38-2004", False),
+        # A section run after a temporal label is still a section number.
+        ("Revised 1900.3.3 Verification", False),
+        ("Exceptions From 1900.3.3", False),
+        ("Changes Since 2000.3.2.4", False),
+        ("Defy 25", False),
         ("Standard deductions by household size", False),
         ("Rates that may apply", False),
         ("Notify 25 Households", False),
@@ -127,6 +157,14 @@ def test_heading_looks_dated(heading, dated):
     [
         "Effective",
         "Effective:",
+        "Effective in",
+        "Eff",
+        "Rev",
+        "Expire",
+        "Fiscal Year",
+        "Federal Fiscal Year",
+        "Calendar Year",
+        "Program Year",
         "Effective Date:",
         "Effective on",
         "Eff.",
@@ -153,8 +191,10 @@ def test_heading_looks_dated(heading, dated):
         "Dated",
     ],
 )
-@pytest.mark.parametrize("year", ["2024", "20 24", "1982"])
-def test_bare_year_after_a_temporal_label_is_dated(label, year):
+@pytest.mark.parametrize(
+    "year", ["2024", "20 24", "1982", "10-24", "10/24", "Oct-25", "10-01-24"]
+)
+def test_year_after_a_temporal_label_is_dated(label, year):
     heading = f"Income Limits {label} {year}"
     assert heading_looks_dated(heading)
     assert evidence(heading).floor_barred_by_heading
