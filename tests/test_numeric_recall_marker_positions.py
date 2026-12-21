@@ -543,6 +543,12 @@ def test_a_full_stop_after_a_section_label_ends_a_sentence():
         ),
         # Label 1 after the end of a sentence, with no lead-in.
         ("The office acts. 1) The applicant. 2) The spouse.", {1.0, 2.0}),
+        # A run that does not start at 1.
+        (
+            "Apply these steps: 2) The worker asks for a copy. 3) The office "
+            "checks it.",
+            {2.0, 3.0},
+        ),
         # Label 2 out of reach of label 1.
         (
             "Apply these steps: 1) Ann reports the change. "
@@ -561,6 +567,7 @@ def test_a_full_stop_after_a_section_label_ends_a_sentence():
         "quantity-lead-in",
         "abbreviation",
         "first-in-sentence",
+        "no-label-one",
         "out-of-window",
     ],
 )
@@ -658,6 +665,22 @@ def test_a_caption_paragraph_above_a_pipe_table_is_released(readings):
 )
 def test_caption_look_alikes_keep_their_demand(readings, source):
     _assert_kept(readings, source, REG, {7.0})
+    assert labels.RULE_CAPTION_LABEL not in _rules(source, REG)
+
+
+@pytest.mark.parametrize(
+    "source, kept",
+    [
+        # A caption number of four digits is no caption label (a year is not
+        # demanded by other readings either, so only the rule is checked).
+        ("Table 2025\n\n" + PIPE_TABLE, set()),
+        # A row with one pipe is no pipe table.
+        ("Chart 7\n\nIncome limit | $150", {7.0}),
+    ],
+    ids=["year-like-number", "one-pipe-row"],
+)
+def test_caption_shape_limits_keep_their_demand(readings, source, kept):
+    _assert_kept(readings, source, REG, kept)
     assert labels.RULE_CAPTION_LABEL not in _rules(source, REG)
 
 

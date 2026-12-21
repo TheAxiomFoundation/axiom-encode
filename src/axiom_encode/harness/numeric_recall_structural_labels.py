@@ -1017,7 +1017,8 @@ def running_header_discharges(
 # every footnote is referenced, and each marked row has an unmarked data row of
 # the same width in its own table block. A marker that reads as a count (it
 # times one amount of its row is another), or footnotes that open with a count
-# or number word or agree in number, void it.
+# or number word, agree in number, or share a first word other than an article,
+# a demonstrative or "not", void it. A marked row needs a capitalized row key.
 
 # A two-decimal amount, with an optional dollar sign and thousands commas.
 _FOOTNOTE_AMOUNT = re.compile(r"\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2}")
@@ -1207,9 +1208,11 @@ def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...
     first_definition = definitions[0].start("n")
     # A row with a marker needs an unmarked data row of the same width (number
     # of amounts) in its own table block: the table has unmarked rows of that
-    # shape, so the integer is an extra cell, not a column. A total, sum or
-    # summary row, a shorter row, a row with a lower case or numeric key and a
-    # row of another line, table or sentence prove nothing. A blank cell
+    # shape, so the integer is an extra cell, not a column. A row whose key is
+    # a total word (total, subtotal, sum, grand), a shorter row, a row with a
+    # lower case or numeric key and a row of another line, table or sentence
+    # prove nothing. A summary row with another key (Average) still counts: a
+    # documented limit. A blank cell
     # shortens its row, so a table whose unmarked rows all have a blank cell
     # keeps its demand.
     rows = _table_rows(text, first_definition)
