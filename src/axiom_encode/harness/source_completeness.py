@@ -48087,10 +48087,13 @@ _STATED_BOUND_NEGATION = re.compile(
 _StatedBound = tuple[float, str, bool]
 # Narrowing only: a clause with a negative effect ("are disregarded", "no
 # deduction is allowed") turns the stated side into the blocked side, which
-# the direct comparison path does not model.
+# neither path of the clause-comparison route models. A negative verb this
+# list does not name is a known limit of the route.
 _NEGATIVE_EFFECT_CUE = re.compile(
     r"\b(?:not|no|never|nor|neither|cannot|without|unless|except(?:ing)?|"
-    r"disregarded|ignored|denied|excluded|disallowed|ineligible|unavailable)\b"
+    r"disregarded|ignored|denied|excluded|disallowed|ineligible|unavailable|"
+    r"withh(?:e|o)ld|withheld|prohibited|forfeit(?:ed|s)?|barred|refused|lost|"
+    r"terminated|suspended|revoked)\b"
     r"|n['\u2019]t\b",
     flags=re.IGNORECASE,
 )
@@ -48318,7 +48321,7 @@ def _clause_comparison_witness(
     ordinary_value, exception_value = transition
     clause = _collapse_text(_strip_source_clause_marker(branch.text))
     condition = _collapse_text(condition_text)
-    if not clause or not condition:
+    if not clause or not condition or _NEGATIVE_EFFECT_CUE.search(clause):
         return False
     pair_cases = tuple(
         case for case in asserted_cases if id(case) in witness.case_pair_identity
@@ -48556,7 +48559,6 @@ def _clause_comparison_witness(
     # exception side carries the effect (it neither blocks nor zeroes).
     if (
         requirement in {"change", "enable"}
-        and not any(_NEGATIVE_EFFECT_CUE.search(excerpt) for excerpt in owned_excerpts)
         and not witness.blocks
         and not witness.zeroes
         and any(

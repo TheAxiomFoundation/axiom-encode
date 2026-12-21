@@ -616,6 +616,32 @@ def test_negative_effect_clause_does_not_bind_a_paying_rule(
     assert PAIR in _net_variant_checks(clause, formula, cases, minimum=minimum)
 
 
+@pytest.mark.parametrize(
+    "clause",
+    [
+        # The negative effect lies outside the excerpt the rule cites.
+        "The flat deduction is disallowed if outlays are less than $40.01.",
+        "No flat deduction is allowed when outlays are less than $40.01.",
+        "The flat deduction is withheld if outlays are less than $40.01.",
+    ],
+)
+def test_negative_effect_anywhere_in_the_clause_is_refused(clause):
+    condition = (
+        clause[clause.index(" if ") + 1 :]
+        if " if " in clause
+        else (clause[clause.index(" when ") + 1 :])
+    )
+    formula = f"if {TOGGLE} < flat_minimum: flat_amount\n          else: 0"
+    module = _net_rule(formula).replace(NET_CLAUSE, condition)
+    cases = [
+        _net("below", {TOGGLE: 40, FLAG: True}, {TARGET: 150}),
+        _net("at_minimum", {TOGGLE: 40.01}, {TARGET: 0}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
 def test_rule_that_does_not_own_the_clause_is_refused():
     module = _net_module(target_excerpt=NET_LEAD)
     assert PAIR in _net_checks(NET_CASES, module=module)
@@ -775,4 +801,21 @@ def test_wrong_implication_rules_are_refused(formula):
     ]
     assert PAIR in _checks(
         module, cases, citation=LIMIT_CITATION, source=_limit_source(DISTINCT)
+    )
+
+
+def test_negative_effect_clause_does_not_reach_the_implication_route():
+    clause = (
+        "When charges are listed for more than two sites in the same month, "
+        "the household is eligible, but allowances over one are disregarded."
+    )
+    formula = f"{SITES} <= site_mark\nor {GRANTS} > grant_limit"
+    module = _limit_module(clause, site_mark=2, grant_limit=1, formula=formula)
+    cases = [
+        _limit("at_mark", 2, 1, True),
+        _limit("past_mark", 3, 1, False),
+        _limit("past_mark_two_grants", 3, 2, True),
+    ]
+    assert PAIR in _checks(
+        module, cases, citation=LIMIT_CITATION, source=_limit_source(clause)
     )
