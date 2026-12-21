@@ -4430,7 +4430,8 @@ _US_STREET_ADDRESS_NUMERIC_RECALL = re.compile(
     r"(?:,?\s+[NS]\.?[EW]\.?(?![\w'’-]))?"
     r"(?:,\s*(?:Suite|Ste\.?|Room|Rm\.?)\s+(?=[A-Z]*\d)[A-Z\d]{1,6}(?:-\d{1,6})?"
     r"(?![\w'’-]))?"
-    r",\s*[A-Za-z .'-]+,\s*"
+    # The city follows a comma, or opens one of the next two lines.
+    r"(?:,\s*|[ \t]*(?:\r?\n[ \t]*){1,2})[A-Za-z .'-]+,\s*"
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|M[ADEINOPST]|"
     r"N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
     rf"\s+\d{{5}}(?:{_US_ZIP_PLUS_FOUR_EXTENSION})?(?!\d)"
@@ -22096,6 +22097,30 @@ def _us_manual_page_role_spans(
 #       number, the first two of a five-digit number) and M is greater than
 #       N. A range of another section's numbers keeps its demand. The
 #       tokenizer already reads `<PROG> <N>` as a reference.
+# 9. Labeled form number (US): a line that holds only `FORM NUMBER`, a dash or
+#    colon and a numeric form code `<3 digits>-<2 digits>-<2 to 4 digits>`
+#    with an optional capital suffix (`FORM NUMBER - 032-03-0419`, `032-03-
+#    729B`). Every digit of the code is released. The same code in a
+#    sentence keeps its demand.
+# 10. Form revision stamp (US): a numeric form code with a two-digit edition
+#    and a language tag, then the revision month and year in parentheses
+#    (`032-03-0388-05-eng (7/13)`, `032-02-0089-08-eng (1/12)`, `... (09.2024)`).
+#    The tag is `eng` or `spa`; the month is 1 to 12. Every digit of the
+#    stamp is released. A code without the tag or without the dated
+#    parenthesis keeps its demand.
+# 11. Clock-time range (US): two clock times joined by `to`, `until`,
+#    `through` or a dash, each an hour 1 to 12 with optional `:MM` minutes and
+#    `a.m.` or `p.m.` (`from 8:15 a.m. to 5:00 p.m.`). The digits of both
+#    times are released. A single clock time (a deadline) keeps its demand.
+# 12. Worksheet line reference (US): `(<N> minus|plus|times <M>)` inside the
+#    text of a numbered line `<K>.` that opens a line, when every label 1..K
+#    opens its own line in text order before it, N and M are two different
+#    labels below K (`3. Difference (1 minus 2)`). N and M are released; the
+#    line labels themselves are not touched by this shape.
+# 13. Manual part cross-reference continuation (US manual): `Part
+#    <ROMAN>.<LETTER>.<N>` then `and` or `or` and a bare item number M greater
+#    than N (`Part XII.A.5 and 9`). M is released when no unit word, `%` or
+#    amount follows it.
 # ---------------------------------------------------------------------------
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
@@ -22247,6 +22272,33 @@ _US_TENNESSEE_RULE_NUMBER = re.compile(
 )
 _US_TENNESSEE_REGULATION_PATH = re.compile(
     r"us-tn/regulation/(?P<chapter>[0-9]{4}-[0-9]{2})/(?P<part>[0-9]{2})/"
+)
+_US_LABELED_FORM_NUMBER = re.compile(
+    r"(?m)^[ \t]*FORM[ \t]+NUMBER[ \t]*[-–—:][ \t]*"
+    r"(?P<code>[0-9]{3}-[0-9]{2}-[0-9]{2,4}[A-Z]?)[ \t]*$"
+)
+_US_FORM_REVISION_STAMP = re.compile(
+    r"(?<![\w.,/‐-―−-])"
+    r"(?P<stamp>[0-9]{3}-[0-9]{2}-[0-9]{3,4}[A-Z]?-[0-9]{2}-(?:eng|spa)"
+    r"[ \t]*\((?:0?[1-9]|1[0-2])[/.](?:[0-9]{2}|(?:19|20)[0-9]{2})\))"
+    r"(?![\w])"
+)
+_US_CLOCK_TIME = (
+    r"(?:1[0-2]|0?[1-9])(?::[0-5][0-9])?[ \t]*(?:[ap]\.[ \t]?m\.|[AP]\.?M\.?)"
+)
+_US_CLOCK_TIME_RANGE = re.compile(
+    rf"(?<![\w.,:$/-])(?P<first>{_US_CLOCK_TIME})"
+    r"[ \t]+(?:to|until|through|-|–|—)[ \t]+"
+    rf"(?P<second>{_US_CLOCK_TIME})(?![\w])"
+)
+_US_WORKSHEET_LINE = re.compile(r"(?m)^[ \t]*(?P<label>[1-9][0-9]?)\.[ \t]+[^\n]*$")
+_US_WORKSHEET_LINE_REFERENCE = re.compile(
+    r"\((?P<first>[1-9][0-9]?)[ \t]+(?:minus|plus|times)[ \t]+"
+    r"(?P<second>[1-9][0-9]?)\)"
+)
+_US_MANUAL_PART_REFERENCE_CONTINUATION = re.compile(
+    r"(?<![\w.])Part[ \t]+[IVXL]{1,6}\.[A-Z]\.(?P<first>[1-9][0-9]?)"
+    r"[ \t]+(?:and|or)[ \t]+(?P<number>[1-9][0-9]?)(?![\w,]|\.[0-9])"
 )
 _US_OWN_SECTION_PATH_ITEM = re.compile(
     r"(?<![A-Za-z])(?:in|[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
@@ -22696,7 +22748,85 @@ def _us_numeric_locator_shape_spans(
         taken = {span for spans in shapes.values() for span in spans}
         for name, spans in _us_manual_section_page_spans(text).items():
             shapes[name] = [span for span in spans if span not in taken]
+    shapes.update(_us_form_and_worksheet_shape_spans(text, corpus_citation_path))
     return {name: tuple(spans) for name, spans in shapes.items() if spans}
+
+
+def _digit_run_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The runs of ASCII digits in `text[start:end]`."""
+
+    return [
+        (start + match.start(), start + match.end())
+        for match in re.finditer(r"[0-9]+", text[start:end])
+    ]
+
+
+def _us_form_revision_stamp_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Shape 10: the digits of each form revision stamp of a US source.
+
+    Read on the unmasked source: the manual revision-stamp mask may already
+    have blanked the dated parenthesis, which is part of the proof.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    return tuple(
+        span
+        for match in _US_FORM_REVISION_STAMP.finditer(text)
+        for span in _digit_run_spans(text, *match.span("stamp"))
+    )
+
+
+def _us_worksheet_reference_spans(text: str) -> list[tuple[int, int]]:
+    """Shape 12: line references of a worksheet whose lines 1..K are proven."""
+
+    lines = list(_US_WORKSHEET_LINE.finditer(text))
+    spans: list[tuple[int, int]] = []
+    for index, line in enumerate(lines):
+        label = int(line["label"])
+        first_row = index - label + 1
+        if first_row < 0 or [
+            int(item["label"]) for item in lines[first_row : index + 1]
+        ] != list(range(1, label + 1)):
+            continue
+        for reference in _US_WORKSHEET_LINE_REFERENCE.finditer(
+            text, line.end("label"), line.end()
+        ):
+            first, second = int(reference["first"]), int(reference["second"])
+            if first != second and first < label and second < label:
+                spans.extend((reference.span("first"), reference.span("second")))
+    return spans
+
+
+def _us_form_and_worksheet_shape_spans(
+    text: str, corpus_citation_path: str
+) -> dict[str, list[tuple[int, int]]]:
+    """Shapes 9 and 11 to 13 (shape 10 is read on the unmasked source)."""
+
+    shapes: dict[str, list[tuple[int, int]]] = {
+        "labeled-form-number": [
+            span
+            for match in _US_LABELED_FORM_NUMBER.finditer(text)
+            for span in _digit_run_spans(text, *match.span("code"))
+        ],
+        "clock-time-range": [
+            span
+            for match in _US_CLOCK_TIME_RANGE.finditer(text)
+            for name in ("first", "second")
+            for span in _digit_run_spans(text, *match.span(name))
+        ],
+        "worksheet-line-reference": _us_worksheet_reference_spans(text),
+    }
+    if _is_us_manual_citation_path(corpus_citation_path):
+        shapes["part-reference-continuation"] = [
+            match.span("number")
+            for match in _US_MANUAL_PART_REFERENCE_CONTINUATION.finditer(text)
+            if int(match["number"]) > int(match["first"])
+            and not _us_locator_is_bound(text, match.start("number"), match.end())
+        ]
+    return shapes
 
 
 def _us_numeric_locator_spans(
@@ -24802,9 +24932,13 @@ def authoritative_numeric_recall_text(
 
     sub = re.sub if _source_map is None else _source_map.sub
     mask = _mask_numeric_spans if _source_map is None else _source_map.mask
+    form_revision_stamps = _us_form_revision_stamp_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     source_text = _without_us_manual_locators(
         source_text, corpus_citation_path=corpus_citation_path
     )
+    source_text = mask(source_text, form_revision_stamps)
     source_text = mask(
         source_text,
         _us_manual_page_role_spans(
