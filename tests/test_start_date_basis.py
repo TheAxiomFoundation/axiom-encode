@@ -2080,6 +2080,7 @@ def test_month_names_are_read_with_their_capital(text, value, printed):
         "The 1.1.2026 standards apply.",
         "The 15.03.2026 standards apply.",
         "The 01-Jan-2026 standards apply.",
+        "The 01-Jan-26 standards apply.",
         "The household pays the expense. 10/24",
     ],
 )
