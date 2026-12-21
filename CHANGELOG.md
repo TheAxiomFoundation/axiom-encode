@@ -1,3 +1,57 @@
+## 0.2.2485
+
+- Keep the waiver audit test expiry in the future (#2736)
+- Accept a compact, sha256-bound source_bundle_json and read it from one file (#2733)
+
+## 0.2.2484
+
+- Select a waiver for an added path by what its validation tested (shadow only) (#2710)
+
+## 0.2.2483
+
+- Select a waiver for a searched module only by place or by a shared rule (#2627)
+
+## 0.2.2482
+
+- Audit a composition waiver again only when its composed program can change (#2623)
+
+## 0.2.2481
+
+- Do not force the full waiver audit for repository paths that no audit reads (incremental scope, trace-checked) (#2622)
+
+## 0.2.2480
+
+- Release a percent-of-poverty caption over an income table the candidate encodes (#2719)
+
+## 0.2.2479
+
+- Refuse a source list whose lead-in is not joined to its items (#2723)
+
+## 0.2.2478
+
+- Recognize ceil, floor and count_related as strict compiled reads (#2722)
+
+## 0.2.2477
+
+- Tell the encoder a CFR unit's own section is never a deferral dependency (prompt, CFR units only) (#2712)
+
+## 0.2.2476
+
+- Replacement lane slice 4: review context and binding schema of a reviewed replacement (inactive) (#2700)
+
+## 0.2.2475
+
+- Re-stamp each checkout once per ProgramSpec ownership discovery and memoize its parse facts (#2699)
+- Activation readiness tests and activation document for the replacement lane (no switch change) (#2702)
+
+## 0.2.2474
+
+- Fail programs assemble --check on ambiguous slot producers (#2703)
+
+## 0.2.2473
+
+- Add the EncodeBench reference set: frozen units, eval-only runner, ledger row per runtime (#2687)
+
 ## 0.2.2472
 
 - Add programs slots: federal slots as an encoder input and a validator rule (#2674)

@@ -39,6 +39,7 @@ the full audit.
 | companion | `<module>.test.yaml` next to an existing `rulespec/v1` module | selects the waivers that read it |
 | manifest | `.axiom/encoding-manifests/<module path>.json`, where `<module path>.yaml` is a module path and that module exists as a `rulespec/v1` file | selects exactly what a change of that module selects |
 | inert | `*.md` at the repository root or under `docs/` | selects nothing |
+| unread | a path of a class that no audit reads (see "Paths that no audit reads") | if the path existed at the base: selects no atomic waiver; a YAML file selects every composition waiver only when the composer's load can change (rule 5); otherwise full audit |
 | anything else | see below | full audit |
 
 A signed encoder pull request adds a module, its companion and its applied
@@ -76,6 +77,92 @@ Two guards do not depend on the changed-path list being right:
   ledgers themselves, their parsed records and their bytes. An unreadable
   ledger file counts as a difference.
 
+### Paths that no audit reads
+
+Some repository files change in most landings and are read by no waiver
+audit: neither the validator nor the companion run opens them for any module.
+The scope names their classes in `validation_waiver_scope.py`:
+
+- the root files `LICENSE`, `oracle-coverage-pending.yaml`,
+  `known-source-conflicts.yaml` and `known-missing-money-atoms.yaml`;
+- every path under the top-level trees `tests/` and `bulk/`.
+
+A changed path of such a class does not force the full audit when the audit
+is given the base revision (`--protected-base-tree`) and the path existed
+there. An added path of such a class forces the full audit, and so does every
+path of such a class when the base revision is not given. The reason is the
+limit of the traces below: they record a file that is opened, not a test of
+whether a path exists. A path that existed before and exists now gives every
+such test its earlier answer; an added path does not.
+
+`--protected-base-tree` names a complete checkout of the revision that the
+changed paths are relative to, and `--protected-base-tree-id` gives the Git
+(SHA-1) tree id of that revision. The audit refuses:
+
+- a tree without a tree id of 40 hexadecimal digits;
+- a directory whose Git tree id is not that id (files, executable bits and
+  symbolic links as Git stores them). An entry named `.git` directly in the
+  directory is not counted, so both forms work: a tree written from the
+  objects of the revision with no `.git` (what the shared workflow writes),
+  and a checkout of the revision whose files are the committed bytes. A
+  checkout that a line-ending rule or a filter changed has another id and is
+  refused;
+- a tree that is the audited checkout, is inside it, or holds it. The head
+  checkout given as its own base would make every added path "exist at the
+  base";
+- a tree whose `known-validation-gaps.yaml` is not, byte for byte, the
+  `--protected-base` file;
+- a symbolic link or a non-regular file at a path it reads there.
+
+The tree id binds the directory to the revision that the caller names. The
+audit does not check that this revision is the base of the changed paths:
+that is the caller's statement, as the changed paths are. A path "existed at
+the base" only with its exact spelling: on a filesystem that folds case,
+another spelling is absent. No workflow passes the options yet.
+
+A changed path below a directory whose name ends in `.yaml` or `.yml` (any
+case) forces the full audit, whatever its class. The composer and the
+validator list YAML files by name and read each match; a directory with such
+a name is listed as a file and fails that read for every program.
+
+A changed path that existed at the base is still
+matched against every waiver's read set, so a waiver whose closure names it is
+selected. The composer loads every YAML file of the checkout, so a YAML file of
+such a class selects every composition waiver when it can change whether that
+load succeeds (rule 5).
+
+A class is a claim about the validator, so it is not accepted on its wording.
+Two executed traces check it:
+
+- **In encoder CI.** The live read trace (see "Evidence that unselected
+  waivers do not change") builds one file of every class from the scope's own
+  constants, runs the real reader with the real engine for every module of its
+  repository, and fails when the reader opens one of them. Two control cases
+  must report: a class that the reader does read, and a reader that opens a
+  file of a class.
+- **On the audited tree, for every record.** With
+  `--incremental-shadow-report`, the audit records each repository path that
+  the parent process and its workers open while they execute the partition's
+  modules and the isolated rechecks. The shadow record holds
+  `read_trace.paths` (the count) and `read_trace.unread_paths_read`. An opened
+  path of an unread class makes the record `inconclusive` and unsafe.
+
+Limits of both traces: the engine child process and the composer are not
+traced; a path that is only examined with `stat` or tested for existence, and
+a directory that is only listed, are not recorded. A listing and an existence
+test read names and file types, and those change only when a path is added,
+deleted or replaced by another file type. The scope forces the full audit for
+each of these: an added path of an unread class, a deleted path, a symbolic
+link, and a path that is not a regular file. What stays unproven is a
+validator that reads the size or the modification time of such a path without
+opening it; no code of the validator does that today.
+
+Everything else stays unclassified. A new file at the repository root, a new
+top-level tree, the same file names inside a jurisdiction or under `docs/`, and
+anything under `.axiom/`, `.github/` or `programs/` force the full audit. So do
+a deleted path of an unread class, a symbolic link or hard link at one, and one
+inside a configured execution input.
+
 The rules that held before still hold: the waiver ledger, `.github/**`,
 `programs/**`, a deleted path of any kind, a symlinked or hard-linked changed
 path, a module of another country, a path inside the configured corpus, engine
@@ -92,15 +179,47 @@ counts as its module.
 2. Validation reads the changed path: it is in the transitive closure of the
    waived module and its companion over imports and canonical targets. The
    closure keeps every candidate path of every target, present or absent, so a
-   target that is added or deleted is covered.
+   target that is added or deleted is covered. The modules below `<module>/`
+   are starts of that walk too: the child-fragment check reads the exported
+   rule names of every module that a child imports. Some static checks drop
+   a jurisdiction prefix and resolve the path as an unprefixed import, so
+   the walk keeps those candidates for a prefixed import as well.
 3. Validation searches the changed module: the changed module is in the
-   waiver's own jurisdiction or in an ancestor jurisdiction. The validator's
-   placement check indexes every module of those jurisdictions.
-4. The waiver is a composition (`module.kind: composition`) and any module
-   changed. Composing a program loads and indexes every module of the country
-   checkout, so a module in any jurisdiction is an input.
-5. The waiver is a composition, only companions changed, and a module anywhere
-   in the country names the changed companion as a target.
+   waiver's own jurisdiction or in an ancestor jurisdiction, and one of these
+   holds (see "Search rule"):
+   - the changed module was added (it has no base version): validation
+     tests whether paths that the waived module's text names exist, anywhere
+     in the jurisdiction and with normalized section names, and an added
+     module (or a directory it creates) changes that answer;
+   - the changed module is in the directory of the waived module, is below
+     the waived module (`<module>/**`), or is in a statute section that holds
+     the waived module (`statutes/<a>/<b>/**` when the waived module is at
+     least two levels below `statutes/<a>`; for a `statutes` below the
+     jurisdiction's own, also `<jurisdiction>/statutes/<a>/<b>/**`);
+   - the changed module has, or had at the base, an executable rule with the
+     same name and the same signature as an executable rule of the waived
+     module;
+   - the base revision was not given (`--protected-base-tree`), or the rules
+     of the changed module, of its base version or of the waived module
+     cannot be established.
+4. The waiver is a composition (`module.kind: composition`) and a ProgramSpec
+   scope reaches the changed path: the path is a scope target of a ProgramSpec
+   under `programs/`, or is in the transitive closure of one over imports and
+   canonical targets, with every candidate path kept as in rule 2. The scopes
+   of all ProgramSpecs count, not only the owner's: the validator finds the
+   owner of a composition by following every ProgramSpec.
+5. The waiver is a composition and a changed YAML file can change whether the
+   composer's load succeeds: the composer refuses the file at the head, or it
+   refused the file's base version, or the base revision was not given
+   (`--protected-base-tree`). A companion (`.test.yaml`) is not loaded by the
+   composer and does not count.
+
+A composition is selected for every changed path when the ProgramSpec scopes
+cannot be established: a ProgramSpec does not parse or has a scope entry that
+is not a list of canonical targets, a file of a scope's closure cannot be
+classified, or a file exists that the composer itself would read for a scope
+target (see "Composition waivers").
+
 6. The waiver's own read set cannot be classified: a file of its closure does
    not parse, has an import that cannot be classified, or has a directory at a
    dependency path. That waiver is audited on every run, whatever changed.
@@ -111,10 +230,214 @@ set is still decided normally when another waiver's closure cannot be read. A
 filesystem error is not a property of one waiver: it audits every waiver the
 selector was given.
 
-For a new module in a state jurisdiction this means: the waivers of that state,
-plus every composition waiver of the country, plus the waivers of rule 6. A new
-federal module selects every waiver, because every jurisdiction searches its
-federal ancestor.
+For a changed (not added) module in a state jurisdiction, with the base
+revision given, this means: the waivers of that state that are beside it,
+above it in its section, or that hold one of its executable rules; plus the
+waivers of rule 6; plus a composition waiver only when a ProgramSpec scope
+reaches the module. A new module, or any module without the base revision,
+selects every waiver of that state and every composition waiver that a
+ProgramSpec scope reaches or that rule 5 names. A changed federal module
+selects, with the base revision, only the waivers of any jurisdiction that
+rule 3 names; a new one, or any one without the base revision, selects every
+waiver, because every jurisdiction searches its federal ancestor. A deleted
+module forces the full audit.
+
+## Search rule
+
+The validator reads the other modules of a waived module's search roots (its
+own jurisdiction and each ancestor jurisdiction) in four directory scans, and
+in the federal slot check (below):
+
+| Scan | Reads | What it uses of a module |
+| --- | --- | --- |
+| Upstream placement index | every module of each search root | the name and the signature of each executable rule (`parameter`, `derived`, `derived_relation`) |
+| Sibling rule names | the modules in the waived module's directory | rule names |
+| Child fragments (two checks) | the modules below `<module>/`, and the module that each of them imports (one hop; the read set follows the whole closure of each child) | inputs and exception exports; the exported rule names of a child's imports |
+| Same statute section | the modules of `statutes/<a>/<b>/` of the waived module's jurisdiction | defined and deferred symbols |
+
+The last three scans are decided by where the changed module is, and the
+scope selects the waiver for every module in those places. The placement
+check compares each executable rule of the waived module with the index and
+keeps only an entry with the same name and the same signature. A module with
+no such entry, at the base and at the head, cannot change the result. The
+scope computes the pairs with the function the index itself runs
+(`_executable_rule_facts`), on the head file and on the base file.
+
+### A changed module must be plain
+
+The placement index parses every module of a search root at its own call
+stack, deeper than the scope's. A module nested 472 levels parsed in the
+scope ("no rules") and raised `RecursionError` in the index, which changed
+the result of every waiver that searches the module: a miss. The rule is for
+the class, not for that depth. Nothing is concluded from a changed module
+unless its parse cannot depend on the call depth, the memory, the reader or
+the loader. A changed module (its head bytes, and its base bytes) that is not
+plain forces the **full audit**, before the scope parses it at all:
+
+| Not plain | Why two readers can disagree |
+| --- | --- |
+| nests over 32 levels (real modules: 9 at most) | recursion limit at another stack depth |
+| over 4 MiB | memory and time |
+| an anchor or an alias | expansion ("billion laughs"), shared objects |
+| an explicit tag | loader-specific construction |
+| a number of YAML documents other than one | first document or error |
+| two keys of one mapping that load as equal, a key that is not a scalar, a merge key | first, last or error |
+| not UTF-8, or not ASCII when the locale is not UTF-8; a byte order mark; a carriage return | the index reads with the locale's encoding and universal line endings |
+| any parse error | never "no rules" from an error |
+
+The nesting is counted on PyYAML's event stream, which is produced without
+recursion, before anything is constructed. The waived module's own pairs
+follow the same rule: a waived module that is not plain is selected for every
+changed module of its search roots.
+
+### The federal slot check (a fifth read)
+
+The validator's federal slot check (`find_program_slot_fill_issues`) reads
+far modules in another way. For a waived state module, it takes each program
+whose state scope holds a module in the waived module's directory, and derives
+that program's federal slots from the program file and the import closure of
+the federal scope. It refuses a state rule that takes a slot's name on another
+entity or period, and the issue names the federal reader. Those federal
+modules are not in the waived module's read set and are not found by a
+directory scan, and the placement pairs never match them: a slot is a name
+that federal rules read and no federal rule defines.
+
+The scope selects the waiver for a changed module that is one of the files
+this derivation looks up (with the validator's own `program_slots`, missing
+targets included), in any jurisdiction. When the derivation raises, every
+changed module selects the waiver: the validator skips such a program, and a
+change can turn the skip into an issue. A change of a program file is under
+`programs/` and forces the full audit. Review of the merged head found this
+read; before, a changed federal reader that only the slot check reads
+selected no state waiver.
+
+The scope keeps the earlier, wider rule (every waiver below the changed
+module's jurisdiction) when:
+
+- the base revision was not given: a module that lost a rule cannot be seen;
+- the index's function raises any error on a plain module;
+- the waived module is absent or is not a regular file;
+- the changed module was added: the validator's existence tests
+  (`_rulespec_import_target_exists` for cross-reference placeholders,
+  `_rulespec_path_or_child_exists_static` for same-section subsection imports)
+  open nothing and look up paths that the waived module's text names, with
+  normalized section names (`206.30` is section `206`), so neither the
+  location nor the pairs bound them.
+
+The selector forces the **full audit** when the checkout is below a directory
+named `statutes`: the validator then finds a statute section from the absolute
+path, and that section can hold the whole checkout.
+
+Evidence:
+
+- `tests/test_validation_waiver_scope_rule_lookup.py`: one case for each row
+  of the table above, at the head and at the base, with exact bounds; the
+  pairs equal the records of the real index for 13 kinds of file; the real placement check
+  changes for exactly the waivers that the scope selects. An added module
+  that is not beside, below or in a section key and shares no pair changes
+  the real same-section check of a waived module (`206.30` normalized to
+  section `206`), and is selected; the same path changed, not added, is not.
+  A federal reader that only the slot check reads changes its period: the
+  real slot check refuses the waived state module, and the scope selects that
+  waiver and no other; a federal module outside every slot closure selects
+  nothing; a slot derivation that raises selects the waiver.
+- `tests/test_validation_waiver_rule_lookup_live_trace.py` (real engine): the
+  call stack of every file that a real fingerprint opens. A module outside
+  the waived module's read set (its closure and the closures of its child
+  modules) is opened only by the four scans: by the index only inside the
+  search roots, and by another scan only in its place. A second fixture adds
+  a program whose state scope holds a waived module's directory: the federal
+  slot check opens the program's federal reader, and those opens are
+  explained only by the scope's slot rule (without it the reader is
+  reported). A child fragment
+  imports a module outside every place, and a read set without the child
+  modules' imports is reported.
+- `tests/test_validation_waiver_incremental_invariant.py` (real engine): for
+  every generated edit the full audit runs at the base and at the head, and
+  every waiver with another result is inside the selection, with and without
+  the base revision. Four edits change a federal module that only the index
+  reads: other rules, the same names with another formula, an exact copy of a
+  waived module's rules, and the removal of such a copy. Nine more edits
+  write a far module that is not plain (one for each member of the class;
+  the 472-level module really changes every waived module's result with the
+  real validator), and none gives a narrowed selection. The audit result of
+  the waived module changes in the last two only, and the scope selects it in
+  those two only.
+
+### What a new tree entry does to the four scans
+
+Each scan lists `*.yaml` by name below a directory and reads every match. The
+narrowed rule applies only to a changed path that the scope classifies as a
+module: a regular file, with the exact ending `.yaml`, that parses as a
+RuleSpec module at the head. Every other new entry of a search root keeps the
+full audit or is a module to the scans too:
+
+| New entry | Scope |
+| --- | --- |
+| File named only `.yaml`, or ending `.yml`, `.YAML`, `.test.yml` | full audit (no class) |
+| File or module below a directory named `*.yaml` / `*.yml` | full audit |
+| Symbolic link named `*.yaml` | full audit |
+| Any other file of a search root that is not a module, a companion or a manifest | full audit |
+| `a.TEST.yaml` (the scans skip only the exact ending `.test.yaml`) | a module: the rule above applies to it |
+| Module that does not parse, or is not a `rulespec/v1` mapping | no pairs in the index (same function); the location rules still apply |
+
+`tests/test_validation_waiver_scope_rule_lookup.py` has one case for each row.
+
+Limit: the trace test has no fixture in a statute section four levels deep,
+so the same-section scan is covered by the code reading and by the location
+tests, not by a traced run.
+
+### An added path and the existence trace (shadow only)
+
+Without a trace, an added module selects every waiver of its search roots:
+validation tests whether paths exist that a waived module's text names
+(cross-reference placeholders, same-section subsection imports), and those
+tests open nothing. A train that adds one federal module then selects the
+whole ledger.
+
+`validation-waivers audit --scope full --write-existence-trace <file>
+--verifier-commit <sha>` audits each waiver in a fresh spawned worker and
+records, per waiver, the files its validation opened, the absent paths whose
+existence it tested (`os.stat`, `os.lstat`,
+`os.path.exists/lexists/isfile/isdir`, `Path.exists/is_file/is_dir`) and the
+directories it listed outside the four scans above and checkout admission. A
+scan counts as modeled only when the scan function itself lists, matched by
+source file and function name; a helper's listing is recorded, and frames
+of the standard library (frozen modules such as `os.walk` included) are
+passed over. A read that opens each path component by directory descriptor
+(`read_bounded_regular_file`, used for `.axiom/toolchain.toml`) records its
+whole path, and not the single components that its opens name. A descriptor path in another letter case than the root
+(macOS gives the case on disk) is placed in the root. These are
+counted as unhooked: `os.access` or `os.fwalk` on a repository path, a
+listing of an absent path, a listing by a descriptor that the system cannot
+name, a stat relative to a directory descriptor, and a `Path.glob` or
+`Path.rglob` pattern with a literal name (the standard library tests that
+name with a function it bound before the hooks). A static test refuses these
+calls in the validator modules; its allowlist names functions, not files.
+`--verifier-commit` must be the commit of the
+running encoder: the `direct_url.json` commit of a VCS install, or the `HEAD`
+of a source checkout that tracks the package, with no changed tracked file
+and no untracked or ignored file in the package except `__pycache__`
+bytecode. Limit: bytecode forged to match its source's header runs; it
+needs write access to the encoder's own files.
+
+With `--existence-trace <file>` (and `--protected-base-tree`,
+`--protected-base-tree-id`, `--verifier-commit`), an added path P selects a
+waiver W when P is in `opened(W)` or `probed(W)`, when P creates a directory
+in `probed(W)`, or when the deepest ancestor of P that is a directory of the
+protected base tree is in `listed(W)`. The base tree decides, never the
+audited working tree, where an untracked file could stand in for a
+directory. An added module is then placed by its head rule pairs, and
+the four scans select as above; the union is selected. The full audit runs
+when the trace is of another verifier commit, when `--verifier-commit` is not
+the running encoder's commit, of another tree than the
+protected base, of another checkout, counts an unhooked existence test, or
+when an added path is in the record of the audit's parent process. A waiver
+with no record is selected. No workflow passes these options.
+
+Limits: the engine child process and the composer are not traced; their
+static read sets stay in force. A call that reaches `os.stat` through a
+reference bound before the hooks were installed is not recorded.
 
 ## Cost
 
@@ -135,7 +458,7 @@ modules), one process, on a loaded workstation:
 | One Colorado waiver, one changed Arizona module | not finished after 240 s | part of the rows below |
 | Whole ledger, signed Arizona change (module, companion, manifest) | not finished after 1,500 s | 45 to 88 s, by machine load |
 | One of 52 partitions (37 or 38 waivers), same change | not measured | 3.0 to 4.9 s (12 partitions measured) |
-| Whole ledger, companion-only change (needs the country-wide walk of rule 5) | not measured | 120 s |
+| Whole ledger, companion-only change (with the country-wide walk that the ProgramSpec scope walk of rule 4 replaced) | not measured | 120 s |
 
 Before, each target resolution re-audited the whole checkout for symlinks
 (about 3,100 directories, 25 ms) and re-validated the routing caches. Each
@@ -162,6 +485,9 @@ the real engine, records each file the validator process opens and each
 directory it lists under the repository, and requires them to be inside the
 read set. A validator change that reads a file by a new route fails encoder
 CI. Two control cases add such a route and require the check to report it.
+The same repository holds one file of every unread class; the test, and a
+second pass under the audit's own tracer (`validation_waiver_read_trace`),
+require that the reader opens none of them.
 Limits: the engine child process is not traced, a path that is only examined
 with `stat` is not recorded, and no composition is exercised. The older replay
 of recorded traces (`tests/test_validation_waiver_read_set_trace.py`) is
@@ -223,13 +549,13 @@ is therefore a superset of what validation reads.
 
 Not replayed, argued from the rules:
 
-- **Federal pull requests.** A federal module is in a search root of every
-  jurisdiction, so every waiver is selected and nothing is left unselected.
-  The selector returns all 1,930 waivers for each of 8 past federal pull
-  requests.
-- **Composition waivers.** They are selected by any changed module (rule 4),
-  so they are never outside a selection of these trees. The replay ran with no
-  composer and does not exercise them.
+- **Federal pull requests.** When that replay ran, a federal module selected
+  every waiver, so nothing was left unselected. With the base revision the
+  search rule now narrows a federal change; its evidence is in "Search rule".
+- **Composition waivers.** When that replay ran, any changed module selected
+  them, so they were never outside a selection of these trees. The replay ran
+  with no composer and does not exercise them. Rules 4 and 5 have their own
+  evidence in "Composition waivers".
 - **Waivers not in the sample.** The three pull-request trees replayed 749 of
   the 1,821 waivers that are not compositions: those with an audit time of
   100 s or less in one hosted run and 40 costlier ones drawn at random, with a
@@ -242,28 +568,136 @@ Not replayed, argued from the rules:
   the head tree is main with them. A pull request's own base and head commits
   were not checked out.
 
-## Limit: composition waivers
+## Composition waivers
 
-Rule 4 is necessary with the composer as it is. It reads every YAML file under
-the country checkout and builds a name index over all modules before it
-composes one program. So the encoder cannot prove that a module outside a
-program's scope leaves the composed program unchanged.
+Validating a composition module does three things with the checkout beyond the
+module's own read set:
+
+1. **It finds the owning ProgramSpec.** The scan reads every ProgramSpec under
+   `programs/`, and follows each one's scope targets and their imports until
+   it reaches the composition.
+2. **It runs the composer on the owner.** The composer (`axiom-compose`) first
+   loads every `*.yaml` and `*.yml` file of the checkout except `*.test.yaml`
+   and `*.test.yml`. It fails, for every program, on a file that is not YAML,
+   whose root is not a mapping, whose `imports` is not a list, or that has an
+   import that is not `<prefix>:<path>`. After the load it writes the program
+   from the ProgramSpec and from the modules it finds for the scope targets
+   and their imports. It names a module by its path below the checkout root
+   (`us:statutes/1` is `rulespec-us/statutes/1.yaml`), so for the scope
+   targets of `rulespec-us` it finds no module and writes the program from
+   the ProgramSpec alone.
+3. **It compiles the composed program.** The engine reads the scope targets
+   and their imports.
+
+So a file that no ProgramSpec scope reaches can change a composition's result
+in one way only: by changing whether the composer's load succeeds, or whether
+the composer finishes before its 300 s timeout. Rule 4 covers steps 1 and 3
+and what the composer reads after its load. Rule 5 covers the load. The
+selector's `composer_loads` mirrors the load and refuses more than the
+composer does; it also refuses any anchor or alias, which repeats a value
+without its bytes.
+
+The composer's corpus index walks the formulas of every rule of every file it
+loads, with a cost that grows with the product of a file's identifier
+occurrences and its unique identifiers. A file that loads can still take the
+composer past its timeout. The selector computes an upper bound of that work
+(`composer_index_work`), and counts the bytes and the YAML events over all
+changed composer files of a change set. Over 200,000,000 units of work (the
+largest real file needs about 190,000; the pinned composer takes about 1.5 to
+3.5 ns for each unit), over 2,000,000 events (the largest real file has about
+200,000), or over 16 MiB in all, every composition is selected. Bytes alone
+do not bound the parse: a 16 MiB file of one list of short scalars took the
+pinned composer 74 s and 5.2 GiB. It needs the file's base version too: a file that the
+composer refused at the base made every composition fail there, and repairing
+it changes every composition's result. The base versions of the changed
+files are held to the same three bounds, summed over the change set: base
+versions that the composer could load only past a bound (or its timeout)
+failed every composition at the base. The selector's own parse stops at the
+event bound that is left, before anything is constructed, and a file past the
+byte bound is not parsed; the file then selects every composition.
+`programs/**` and the composer executable are not classified: a change of
+either forces the full audit.
+
+A file that the composer itself would read for a scope target
+(`rulespec-us/statutes/1.yaml` for `us:statutes/1`) would make it follow
+imports by its own rule, which the selector does not model. While such a file
+exists, every changed path selects every composition. Adding one is a change
+of a path that rule 4 holds.
+
+This rule is a reading of the composer at one commit, so it is checked by
+execution. In the `real-engine` job,
+`tests/test_validation_waiver_scope_composition_closure.py` runs the pinned
+composer (`AXIOM_COMPOSE_REF` in `.github/workflows/ci.yml`) on a repository
+with one program:
+
+- a file that `composer_loads` accepts and no scope reaches leaves the
+  composed program byte-identical. The cases include a module with a rule name
+  that the program uses, and a module with the name of the program's output;
+- each kind of file that the composer refuses fails the program, and
+  `composer_loads` refuses each one;
+- a file with the largest single-rule formula that the work bound accepts
+  composes the same program, less than 30 s slower;
+- for each case, a change of the composer's result is a selected waiver.
+
+Known-bad cases, each of which must select: a changed scope target, a module
+that a scope target imports at one or two steps, a scope target of another
+ProgramSpec, a scope target or import target that did not exist before, and a
+module whose base version the composer refused.
+
+Limits. The rule holds for the composer commit that the `real-engine` job
+pins. A repository that pins another composer needs that job to run on its
+pin first. The engine compile of a composed program (step 3) is covered by
+the read-set walk, not by a traced run: no test runs a full composition
+audit and compares its fingerprint.
 
 On `rulespec-us` main at `25ddba37`, 109 of the 1,930 waivers are
 compositions: 100 generated tariff chapters, 6 state SNAP benefit
 calculations and 3 federal compositions. By the per-module audit times of one
-hosted run they are 2,164 of 5,524 worker-minutes (39%). A signed Arizona
-change therefore selects 141 waivers: 30 Arizona waivers (108 worker-minutes),
-108 compositions outside Arizona (2,145 worker-minutes) and 3 waivers of
-rule 6. That is 41% of the full audit's worker time, not 2%.
+hosted run they are 2,164 of 5,524 worker-minutes (39%). Before rules 4 and 5
+a signed Arizona change selected 141 waivers: 30 Arizona waivers (108
+worker-minutes), 108 compositions outside Arizona (2,145 worker-minutes) and
+3 waivers of rule 6: 41% of the full audit's worker time. With the base
+revision given, the same change now selects the compositions only when a
+ProgramSpec scope reaches the new module.
 
-Removing that cost needs a change outside this selector. Two options:
+### What a new tree entry does to the composer's listing
 
-- The composer reports the files a composition used, and the validator
-  records them, so the selector can use a real read set for a composition.
-- The audit keeps a digest of each composed program. A composition whose
-  program composes to the same bytes, with the same owner, needs no
-  re-validation.
+The composer does not read a list of known paths. It lists the checkout by
+name (`rglob("*.yml")`, `rglob("*.yaml")`) and reads every match. So an entry
+matters by its name and type, not by the class the scope gives its path. Each
+kind of entry is run with the pinned composer in
+`test_real_composer_and_selector_agree_on_a_new_tree_entry`:
+
+| Entry | Pinned composer | Scope |
+| --- | --- | --- |
+| A file below a directory named `*.yaml` or `*.yml` (a module, a document, a file of an unread class) | lists the directory as a file, fails for every program | full audit |
+| A file whose whole name is `.yaml` or `.yml` | reads it | composer file: decided by `composer_loads` |
+| `a.TEST.yaml` (the test ending in another case) | reads it | composer file |
+| `a.test.yaml`, `a.test.yml` | skips it | not a composer file |
+| A YAML file that is not UTF-8 | fails for every program | the load predicate refuses it |
+| A symbolic link (to a file, to nothing, a directory loop) | follows or fails | full audit: a link is never classified |
+| A YAML file over 16 MiB, at the head or at the base | reads it | selects every composition (over that size the scope concludes nothing) |
+| A YAML file that is not UTF-8, or not ASCII when the locale is not UTF-8 | reads it with the locale's encoding | selects every composition |
+| A name that is not UTF-8 | reads it | full audit: the path is not classified (run on Linux only; macOS cannot hold the name) |
+
+Argued, not run: a file that the job cannot read (Git stores no read
+permission, so a checkout cannot hold one), and a small YAML file that
+expands to a very large value. The second also stops the selector, which
+parses the same file: the job fails, it does not pass with a narrowed audit.
+
+The validator's own listings (the placement index, the sibling scan, the
+child fragment scans, the same-section scan) list `*.yaml` by name too. They
+skip a match that they cannot read, and a path below a directory named as a
+YAML file forces the full audit before any of them matters.
+
+The 16 MiB limit is where the evidence ends, not a size that costs nothing.
+The pinned composer was run on a dense 16 MiB file (list entries to the last
+line): it composes the same program, one composer run takes about 10 s more,
+and the parse needs about 700 MiB of memory. That holds for that shape only;
+the event bound above covers files of many small nodes. The composer's timeout is 300 s.
+A test at the limit puts a line that breaks the load at the very end of such
+a file: the composer fails and the scope selects the composition. The
+largest real file (`oracle-coverage-pending.yaml`) is about 2 MiB.
 
 ## Adoption in a RuleSpec repository
 
@@ -366,6 +800,12 @@ also an `inconclusive` one written after the audit raised, holds `partition`
 top level is `--root` itself; otherwise `null`), `GITHUB_SHA` when set, and the SHA-256 of the protected base
 ledger and of the changed-path file.
 
+A record of an audit that executed its modules also holds `read_trace`: the
+number of repository paths the audit opened, and `unread_paths_read`, the
+opened paths of a class that the scope claims no audit reads. When that list
+is not empty the verdict is `inconclusive` and the record is unsafe, whatever
+the comparison said. The trace runs only with this option.
+
 A run that is interrupted or killed (for example by a step timeout) writes no
 record, and the option does not catch an interrupt to change the exit code. So
 a collector must require exactly one record per partition, with the expected
@@ -384,6 +824,18 @@ temporary file created exclusively in the same directory, then renamed. When
 the write fails, a record of this schema left at the path by an earlier run
 is removed, and no other file. A workflow should still use a fresh path per
 run, for example under `$RUNNER_TEMP`.
+The selection of the shadow runs after the audit, in a child process, with a
+hard deadline (`--incremental-shadow-deadline-seconds`, default 120, at most
+600). An exit request, a crash or exhausted memory ends only the child, and a
+child that still runs at the deadline is killed; each gives an `inconclusive`
+record. The rest of the shadow contains every failure except a keyboard
+interrupt. So the shadow cannot change the audit's exit code, and it adds at
+most the deadline to the audit's time. The read trace is a second cost: with
+the shadow on, every file open of the audit and of its workers also resolves
+the path (about 60 microseconds for one open, measured on one machine). No
+hosted timing exists yet; `selection_seconds` in the record gives the first
+number, and the trace cost needs a comparison of leg times.
+
 `--incremental-shadow-summary` requires `--incremental-shadow-report` and a
 different file (by identity when both exist, otherwise by resolved path
 without case).

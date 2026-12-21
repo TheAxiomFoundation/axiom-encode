@@ -25,7 +25,9 @@ import json
 import math
 import os
 import re
+import select as select_module
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -33,6 +35,7 @@ import tempfile
 import time
 import traceback
 import unicodedata
+import warnings
 from base64 import b64decode, b64encode
 from binascii import Error as BinasciiError
 from calendar import monthrange
@@ -122,6 +125,7 @@ from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
+from . import validation_waiver_read_trace as _waiver_read_trace
 from . import validation_waivers as _validation_waivers
 from . import version_provenance as _version_provenance
 from .checks import (
@@ -730,10 +734,20 @@ from .toolchain import (
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
-from .validation_waiver_scope import WaiverAuditScope, select_validation_waiver_scope
+from .validation_waiver_existence_trace import (
+    build_existence_trace,
+    running_verifier_commit,
+)
+from .validation_waiver_scope import (
+    WaiverAuditScope,
+    git_tree_id,
+    protected_base_tree_reader,
+    select_validation_waiver_scope,
+)
 from .validation_waiver_shadow import (
     SHADOW_SCHEMA,
     append_shadow_summary,
+    apply_read_trace,
     compare_incremental_shadow,
     remove_stale_shadow_record,
     same_output_path,
@@ -2432,6 +2446,25 @@ def main():
         help="File containing one repository-relative changed path per line",
     )
     validation_waivers_audit_parser.add_argument(
+        "--protected-base-tree",
+        type=Path,
+        help=(
+            "Complete checkout of the protected base revision, whose waiver "
+            "file is the --protected-base file. Only the incremental "
+            "selection reads it: with it, a changed path of a class that no "
+            "audit reads does not force the full audit when the path existed "
+            "at the base"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--protected-base-tree-id",
+        help=(
+            "Git (SHA-1) tree id of the protected base revision. Required "
+            "with --protected-base-tree: a directory with another tree id is "
+            "refused"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
         "--scope",
         choices=("full", "incremental"),
         default="full",
@@ -2452,6 +2485,45 @@ def main():
         help=(
             "With --incremental-shadow-report: also append one Markdown line "
             "here, for example $GITHUB_STEP_SUMMARY"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--incremental-shadow-deadline-seconds",
+        type=float,
+        default=_WAIVER_SHADOW_DEADLINE_SECONDS,
+        help=(
+            "With --incremental-shadow-report: stop the shadow selection "
+            "after this many seconds and record it as inconclusive "
+            f"(default {_WAIVER_SHADOW_DEADLINE_SECONDS:g}, at most "
+            f"{_WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS:g})"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--write-existence-trace",
+        type=Path,
+        help=(
+            "Report only, with --scope full: audit each waiver in a fresh "
+            "process and write, per waiver, the repository paths its "
+            "validation opened, tested for existence and listed (needs "
+            "--verifier-commit). Nothing reads it unless --existence-trace "
+            "is given"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--existence-trace",
+        type=Path,
+        help=(
+            "Per-waiver existence trace of a full audit of the protected base "
+            "tree (--write-existence-trace). With --protected-base-tree and "
+            "--verifier-commit, the incremental selection selects a waiver "
+            "for an added path from what its validation looked for"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--verifier-commit",
+        help=(
+            "The resolved commit of the encoder that runs this audit (40 or "
+            "64 hexadecimal digits), never a branch name"
         ),
     )
     validation_waivers_audit_parser.add_argument(
@@ -3583,6 +3655,28 @@ def main():
         "--eval-public-key",
         default=None,
         help="With --corpus-release-public-key, the eval-evidence public root",
+    )
+    review_record_create.add_argument(
+        "--replacement-base",
+        default=None,
+        help=(
+            "Review a same-path replacement: the commit of protected main whose "
+            "module at the unit's path is the predecessor. The reviewer reads "
+            "the predecessor and the replacement_check report as context, and a "
+            "passed review also writes its replacement-review binding to "
+            "<record file>.replacement-binding.json. Needs "
+            "--replacement-admission-file"
+        ),
+    )
+    review_record_create.add_argument(
+        "--replacement-admission-file",
+        type=Path,
+        default=None,
+        help=(
+            "With --replacement-base: JSON object with exactly the members "
+            "generator and behavior_change_record (null or the record), as the "
+            "promotion dispatch carries them"
+        ),
     )
     review_record_render = review_record_commands.add_parser(
         "render",
@@ -5845,6 +5939,10 @@ class _WaiverAuditTaskResult:
     rows: list[dict[str, Any]]
     stderr: str
     error: Exception | None = None
+    # Repository paths this task opened; empty unless a read trace is active.
+    opened: frozenset[str] = frozenset()
+    # This task's existence-probe segment; None unless probes are traced.
+    probes: dict[str, Any] | None = None
 
 
 def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
@@ -5864,8 +5962,20 @@ def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
         # Returning the exception preserves its type/message, while the note
         # retains the worker traceback that a normal failed Future would carry.
         error.add_note(traceback.format_exc())
-        return _WaiverAuditTaskResult([], output.getvalue(), error)
-    return _WaiverAuditTaskResult(rows, output.getvalue())
+        opened = _waiver_read_trace.drain()
+        return _WaiverAuditTaskResult(
+            [], output.getvalue(), error, opened=opened, probes=_task_probes(opened)
+        )
+    opened = _waiver_read_trace.drain()
+    return _WaiverAuditTaskResult(
+        rows, output.getvalue(), opened=opened, probes=_task_probes(opened)
+    )
+
+
+def _task_probes(opened: frozenset[str]) -> dict[str, Any] | None:
+    if not _waiver_read_trace.probing():
+        return None
+    return _waiver_read_trace.drain_segment(opened)
 
 
 def _wait_for_waiver_tasks(
@@ -5919,7 +6029,9 @@ def _fingerprint_validation_waiver_modules_parallel(
     """
     ordered = sorted(str(module) for module in modules)
     workers = _waiver_audit_worker_count(len(ordered))
-    if workers <= 1:
+    # A per-waiver existence trace needs each module in its own worker
+    # process, so it never takes the serial path.
+    if workers <= 1 and not _waiver_read_trace.probing():
         _waiver_partition.write_audit_line(
             f"validation-waivers audit plan: {len(ordered)} module(s) on 1 "
             "worker, in path order"
@@ -5975,7 +6087,9 @@ def _fingerprint_validation_waiver_modules_parallel(
 
     results: list[dict[str, Any]] = []
     failures: list[tuple[tuple[int, int], Exception]] = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=workers, **_waiver_read_trace.pool_arguments()
+    ) as pool:
         unstarted = iter(start_order)
         in_flight: dict[concurrent.futures.Future, str] = {}
 
@@ -6028,6 +6142,9 @@ def _fingerprint_validation_waiver_modules_parallel(
                 progress.finish(path)
                 try:
                     task = future.result()
+                    _waiver_read_trace.merge(task.opened)
+                    if task.probes is not None:
+                        _waiver_read_trace.record_waiver(path, task.probes)
                 except Exception as error:
                     failures.append((failure_rank(path), error))
                     continue
@@ -6305,6 +6422,111 @@ def _validation_waiver_ledger_differs(
         return True
 
 
+def _protected_base_tree_id(args: argparse.Namespace) -> str:
+    """Return the tree id that must come with --protected-base-tree."""
+
+    value = getattr(args, "protected_base_tree_id", None)
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError(
+            "--protected-base-tree needs --protected-base-tree-id, the Git "
+            "tree id of the protected base revision (40 hexadecimal digits)"
+        )
+    return value
+
+
+_VERIFIER_COMMIT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _existence_trace_selection_arguments(args: argparse.Namespace) -> dict[str, Any]:
+    """Selector arguments for a per-waiver existence trace; empty without one.
+
+    A trace that cannot be read is passed on as an unreadable record, so the
+    selection falls back to the full audit with the reason.
+    """
+
+    trace_path = getattr(args, "existence_trace", None)
+    if trace_path is None:
+        return {}
+    try:
+        trace: Any = json.loads(Path(trace_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        trace = {"unreadable": str(exc)}
+    base_tree_id = getattr(args, "protected_base_tree_id", None)
+    # The trace binds to the code that runs, not to what the caller says.
+    # An unknown or different running commit gives the selector no commit,
+    # and the selection falls back to the full audit.
+    claimed = getattr(args, "verifier_commit", None)
+    running = running_verifier_commit()
+    return {
+        "existence_trace": trace,
+        "verifier_commit": claimed
+        if running is not None and claimed == running
+        else None,
+        "base_tree_id": base_tree_id if isinstance(base_tree_id, str) else None,
+    }
+
+
+def _check_existence_trace_output(args: argparse.Namespace, root: Path) -> None:
+    """Refuse a trace output that this run cannot write soundly."""
+
+    output = getattr(args, "write_existence_trace", None)
+    if output is None:
+        return
+    if getattr(args, "scope", "full") != "full":
+        raise ValueError("--write-existence-trace requires --scope full")
+    commit = getattr(args, "verifier_commit", None)
+    if not isinstance(commit, str) or not _VERIFIER_COMMIT_RE.fullmatch(commit):
+        raise ValueError(
+            "--write-existence-trace requires --verifier-commit, the resolved "
+            "encoder commit (40 or 64 hexadecimal digits)"
+        )
+    running = running_verifier_commit()
+    if running != commit:
+        raise ValueError(
+            f"--verifier-commit {commit} is not the commit of the running "
+            f"encoder ({running or 'unknown: not a VCS install or a clean checkout'})"
+        )
+    issue = shadow_output_path_issue(
+        Path(output),
+        root=root,
+        inputs=[
+            Path(value)
+            for name in _VALIDATION_WAIVER_AUDIT_PATH_INPUTS
+            for value in _listed_argument_values(getattr(args, name, None))
+        ],
+    )
+    if issue is not None:
+        raise ValueError(f"--write-existence-trace {issue}")
+
+
+def _listed_argument_values(value: object) -> list[object]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if item is not None]
+    return [value]
+
+
+def _write_existence_trace(
+    output: Path,
+    *,
+    root: Path,
+    verifier_commit: str,
+    segments: tuple[dict[str, Any], dict[str, dict[str, Any]]],
+) -> None:
+    """Write the per-waiver existence trace of this full audit."""
+
+    shared, waivers = segments
+    record = build_existence_trace(
+        verifier_commit=verifier_commit,
+        tree_id=git_tree_id(root),
+        checkout=root.name,
+        shared=shared,
+        waivers=waivers,
+    )
+    write_shadow_record(output, record)
+
+
 def _audit_migration_waiver_transition_issues(
     root: Path,
     *,
@@ -6402,6 +6624,15 @@ def _audit_migration_waiver_transition_issues(
 
 
 def _cmd_validation_waivers_audit(args) -> int:
+    try:
+        return _cmd_validation_waivers_audit_traced(args)
+    finally:
+        # A read trace is active only between the start of execution and the
+        # end of the isolated rechecks. Never leave one active after a raise.
+        _waiver_read_trace.stop()
+
+
+def _cmd_validation_waivers_audit_traced(args) -> int:
     if hasattr(args, "_validation_waiver_audit_selection"):
         del args._validation_waiver_audit_selection
     if hasattr(args, "_validation_waiver_shadow_done"):
@@ -6412,6 +6643,7 @@ def _cmd_validation_waivers_audit(args) -> int:
         raise ValueError("--scope must be full or incremental")
     if not root.is_dir():
         raise ValueError(f"RuleSpec repository root does not exist: {root}")
+    _check_existence_trace_output(args, root)
     waiver_path = _validation_waivers.DEFAULT_WAIVER_PATH
     waiver_file = root / waiver_path
 
@@ -6541,10 +6773,22 @@ def _cmd_validation_waivers_audit(args) -> int:
         # Select within this job's own partition only. Each waiver is decided
         # from its own read set, so the partition's selection is its share of
         # the whole ledger's selection, at a cost that follows the partition.
+        base_tree = getattr(args, "protected_base_tree", None)
         selection = select_validation_waiver_scope(
             list(owned),
             root=root,
             changed_paths=changed_paths,
+            base_content=(
+                protected_base_tree_reader(
+                    Path(base_tree),
+                    ledger=Path(protected_base_path).read_bytes(),
+                    waiver_path=waiver_path,
+                    tree_id=_protected_base_tree_id(args),
+                    root=root,
+                )
+                if isinstance(base_tree, (str, Path))
+                else None
+            ),
             rulespec_dependency_roots=_rulespec_dependency_roots_from_args(args),
             shared_execution_inputs=tuple(
                 Path(value)
@@ -6555,6 +6799,7 @@ def _cmd_validation_waivers_audit(args) -> int:
                 )
                 if isinstance(value, (str, Path))
             ),
+            **_existence_trace_selection_arguments(args),
         )
         if selection.scope == "incremental" and _validation_waiver_ledger_differs(
             head, base, head_file=waiver_file, base_file=Path(protected_base_path)
@@ -6622,6 +6867,14 @@ def _cmd_validation_waivers_audit(args) -> int:
         f"validation-waivers audit plan: {owner_text}; {len(classified)} "
         f"selected, {len(executable_paths)} to execute"
     )
+    # Report-only: with the shadow record requested, record which repository
+    # paths the audit opens, so the record can name any path that the scope
+    # claims no audit reads. The trace changes no module's execution.
+    existence_trace_path = getattr(args, "write_existence_trace", None)
+    if existence_trace_path is not None:
+        _waiver_read_trace.start(root, probes=True)
+    elif getattr(args, "incremental_shadow_report", None) is not None:
+        _waiver_read_trace.start(root)
     executed = (
         _fingerprint_validation_waiver_modules_parallel(
             executable_paths,
@@ -6697,6 +6950,20 @@ def _cmd_validation_waivers_audit(args) -> int:
         for result in rechecked:
             result["isolated_recheck"] = True
             executed_by_path[result["path"]] = result
+
+    # The trace ends here, before the report and before the shadow's own
+    # selector reads the checkout.
+    existence_segments = (
+        _waiver_read_trace.waiver_segments() if _waiver_read_trace.probing() else None
+    )
+    read_trace = _waiver_read_trace.stop() if _waiver_read_trace.active() else None
+    if existence_trace_path is not None and existence_segments is not None:
+        _write_existence_trace(
+            Path(existence_trace_path),
+            root=root,
+            verifier_commit=args.verifier_commit,
+            segments=existence_segments,
+        )
 
     results: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -6806,6 +7073,7 @@ def _cmd_validation_waivers_audit(args) -> int:
         full_report=report,
         select=lambda: _select_incremental(list(classified)),
         unavailable=shadow_unavailable,
+        read_trace=read_trace,
     )
     return 0 if report["success"] else 1
 
@@ -6814,11 +7082,13 @@ def _cmd_validation_waivers_audit(args) -> int:
 # shadow outputs. The shadow never writes to, or inside, any of them.
 _VALIDATION_WAIVER_AUDIT_PATH_INPUTS = (
     "protected_base",
+    "protected_base_tree",
     "changed_paths",
     "corpus_path",
     "axiom_rules_path",
     "axiom_compose_path",
     "rulespec_dependency_root",
+    "existence_trace",
 )
 
 
@@ -6883,22 +7153,197 @@ def _validation_waiver_shadow_binding(args) -> dict[str, Any]:
     }
 
 
+_WAIVER_SHADOW_DEADLINE_SECONDS = 120.0
+_WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS = 600.0
+# A selection result is a list of ledger paths. More than this is not one.
+_WAIVER_SHADOW_RESULT_BYTES_LIMIT = 16 * 1024 * 1024
+# The child stops itself this long after the deadline when its parent did
+# not stop it (the audit process itself was killed).
+_WAIVER_SHADOW_SELF_STOP_SECONDS = 5
+
+
+def _waiver_shadow_deadline(args) -> float:
+    """Return the shadow selection deadline: positive, finite, bounded."""
+
+    value = getattr(args, "incremental_shadow_deadline_seconds", None)
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return _WAIVER_SHADOW_DEADLINE_SECONDS
+    if not 0 < seconds <= _WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS:
+        return _WAIVER_SHADOW_DEADLINE_SECONDS
+    return seconds
+
+
+def _waiver_shadow_selection(
+    select: Callable[[], WaiverAuditScope], deadline: float
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Run the shadow selection in a child process with a hard deadline.
+
+    The selection is report-only and runs after the audit, inside the
+    process whose exit code gates. In a forked child it cannot change that
+    process: an exit, a crash or exhausted memory ends only the child, and a
+    child that is still running at the deadline is killed. Returns the
+    selection, or the reason there is none. Without ``os.fork`` the
+    selection runs in this process and only an ``Exception`` is contained.
+
+    The child is the leader of its own process group. The parent kills the
+    whole group before it waits, in every case, so a child that closed its
+    pipe and stayed alive, and a program the child started, do not outlive
+    the selection and cannot hold the parent. The child also sets an alarm
+    for itself that kills its group shortly after the deadline, for the case
+    that the audit process is killed first.
+    """
+
+    def run() -> dict[str, Any]:
+        chosen = select()
+        selection: dict[str, Any] = {"scope": chosen.scope, "paths": list(chosen.paths)}
+        if chosen.fallback_reason is not None:
+            selection["fallback_reason"] = chosen.fallback_reason
+        return selection
+
+    if not hasattr(os, "fork"):
+        try:
+            return run(), None
+        except Exception as error:
+            return None, f"{type(error).__name__}: {error}"
+    for stream in (sys.stdout, sys.stderr):
+        # Buffered text must not be written a second time by the child.
+        with contextlib.suppress(Exception):
+            stream.flush()
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        # The audit's worker pool can leave threads. A child that stops on a
+        # lock of one of them is killed at the deadline.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:
+        # The child: no cleanup handler of the parent may run here, and
+        # nothing may be written to the parent's streams.
+        code = 1
+        try:
+            with contextlib.suppress(OSError):
+                os.setsid()
+
+            def stop_group(_signal: int, _frame: object) -> None:
+                # Only a group that this child leads. When no own group
+                # could be made, the group is the audit's: stop only itself.
+                if os.getpgrp() == os.getpid():
+                    with contextlib.suppress(OSError):
+                        os.killpg(os.getpgrp(), signal.SIGKILL)
+                os._exit(1)
+
+            signal.signal(signal.SIGALRM, stop_group)
+            signal.alarm(math.ceil(deadline) + _WAIVER_SHADOW_SELF_STOP_SECONDS)
+            os.close(read_fd)
+            try:
+                message: dict[str, Any] = {"selection": run()}
+            except BaseException as error:  # noqa: BLE001 - reported, not raised
+                message = {"error": f"{type(error).__name__}: {error}"}
+            data = json.dumps(message).encode()
+            while data:
+                data = data[os.write(write_fd, data) :]
+            code = 0
+        finally:
+            os._exit(code)
+    os.close(write_fd)
+    with contextlib.suppress(OSError):
+        # The same group whichever process is scheduled first.
+        os.setpgid(pid, pid)
+    chunks: list[bytes] = []
+    received = 0
+    oversized = False
+    timed_out = False
+    end = time.monotonic() + deadline
+    try:
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            ready, _, _ = select_module.select([read_fd], [], [], remaining)
+            if not ready:
+                timed_out = True
+                break
+            chunk = os.read(read_fd, 1 << 16)
+            if not chunk:
+                break
+            received += len(chunk)
+            if received > _WAIVER_SHADOW_RESULT_BYTES_LIMIT:
+                oversized = True
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(read_fd)
+        # Always, also after a complete result: the end of the pipe does not
+        # show that the child or a program it started has ended.
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.waitpid(pid, 0)
+    if oversized:
+        return None, "incremental selection result was too large and was stopped"
+    if timed_out:
+        return None, (
+            f"incremental selection exceeded the deadline of {deadline:g} s "
+            "and was stopped"
+        )
+    try:
+        message = json.loads(b"".join(chunks))
+    except ValueError:
+        return None, "incremental selection ended without a result"
+    if isinstance(message, dict) and isinstance(message.get("selection"), dict):
+        return message["selection"], None
+    error = message.get("error") if isinstance(message, dict) else None
+    return None, str(error or "incremental selection ended without a result")
+
+
 def _validation_waiver_incremental_shadow(
     args,
     *,
     full_report: dict[str, Any] | None,
     select: Callable[[], WaiverAuditScope] | None = None,
     unavailable: str | None = None,
+    read_trace: frozenset[str] | None = None,
 ) -> None:
     """Write the report-only comparison of the incremental selection.
 
-    It runs only when `--incremental-shadow-report` is given. It never raises
-    an `Exception` and never changes the audit's exit code: every failure
-    becomes an `inconclusive` record, or, if the record cannot be written,
-    diagnostic lines. An interrupt or a kill leaves no record; a collector
-    must treat a missing record as unsafe.
+    It runs only when `--incremental-shadow-report` is given. It never
+    changes the audit's exit code and never raises, except for a keyboard
+    interrupt: every other failure, an exit request included, becomes an
+    `inconclusive` record or diagnostic lines. The selection runs in a child
+    process with a hard deadline. An interrupt or a kill of the audit leaves
+    no record; a collector must treat a missing record as unsafe.
     """
 
+    try:
+        _write_validation_waiver_incremental_shadow(
+            args,
+            full_report=full_report,
+            select=select,
+            unavailable=unavailable,
+            read_trace=read_trace,
+        )
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:  # noqa: BLE001 - report-only, never gates
+        with contextlib.suppress(BaseException):
+            _waiver_partition.write_audit_line(
+                "validation-waivers incremental shadow failed and wrote no "
+                f"record: {type(error).__name__}: {error}"
+            )
+
+
+def _write_validation_waiver_incremental_shadow(
+    args,
+    *,
+    full_report: dict[str, Any] | None,
+    select: Callable[[], WaiverAuditScope] | None = None,
+    unavailable: str | None = None,
+    read_trace: frozenset[str] | None = None,
+) -> None:
     record_path = getattr(args, "incremental_shadow_report", None)
     if record_path is None or getattr(args, "_validation_waiver_shadow_done", False):
         return
@@ -6913,13 +7358,9 @@ def _validation_waiver_incremental_shadow(
             selection_error = "incremental selection was not computed"
         if selection_error is None and select is not None:
             started = time.monotonic()
-            try:
-                chosen = select()
-                selection = {"scope": chosen.scope, "paths": list(chosen.paths)}
-                if chosen.fallback_reason is not None:
-                    selection["fallback_reason"] = chosen.fallback_reason
-            except Exception as error:
-                selection_error = f"{type(error).__name__}: {error}"
+            selection, selection_error = _waiver_shadow_selection(
+                select, _waiver_shadow_deadline(args)
+            )
             seconds = time.monotonic() - started
         record = compare_incremental_shadow(
             full_report=full_report,
@@ -6933,6 +7374,8 @@ def _validation_waiver_incremental_shadow(
             unavailable in error for error in record["errors"]
         ):
             record["errors"].append(unavailable)
+        if read_trace is not None:
+            record = apply_read_trace(record, read_trace)
     except Exception as error:
         record = {
             "schema": SHADOW_SCHEMA,
@@ -11279,6 +11722,7 @@ def _write_promotion_review_record(
     args,
     reviewed_ref: str,
     review_record: Mapping[str, object],
+    replacement_review: Mapping[str, object] | None = None,
 ) -> None:
     """Write the review record of one promotion attempt to its new file.
 
@@ -11300,6 +11744,11 @@ def _write_promotion_review_record(
         "review_passed": review_requirement_refusal(review_record) is None,
         GENERALIST_REVIEW_FIELD: review_record,
     }
+    if getattr(args, "replace", False) is True:
+        # A replacement attempt: the binding of a passed review, or None.
+        payload[REPLACEMENT_REVIEW_FIELD] = (
+            None if replacement_review is None else dict(replacement_review)
+        )
     with open(record_file, "x", encoding="utf-8") as handle:
         handle.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
@@ -11362,6 +11811,7 @@ def _promotion_generalist_review(
     cwd: Path,
     applied: Mapping[Path, bytes],
     rulespec_relative: Path,
+    advisory_context: str = "",
 ) -> tuple[dict[str, object], object]:
     """Review one unit; return its review record and the reviewer's result.
 
@@ -11384,6 +11834,7 @@ def _promotion_generalist_review(
         applied.get(companion_relative),
         source_text=source_text,
         cwd=cwd,
+        advisory_context=advisory_context,
     )
     record = build_generalist_review_record(
         _required_generalist_review_state(review),
@@ -12312,13 +12763,19 @@ def _trusted_reviewed_replacement_admission() -> dict:
     # One bounded read gives the runtime and its attestation document.
     runtime, attestation = _load_trusted_runtime_attestation_document()
     live = attestation.get("reviewed_replacement_admission")
-    if not isinstance(live, dict) or set(live) != {
+    members = {
         "workflow_commit",
         "selector",
         "record",
         "generator",
         "behavior_change_record",
-    }:
+    }
+    # The replacement-review binding of a locally made review is the one
+    # optional member: --require-review-record refuses without it.
+    if not isinstance(live, dict) or set(live) not in (
+        members,
+        members | {REPLACEMENT_REVIEW_BINDING_MEMBER},
+    ):
         raise ValueError("trusted runtime holds no reviewed replacement admission")
     if live["workflow_commit"] != attestation.get("workflow_commit", runtime["commit"]):
         raise ValueError(
@@ -12373,6 +12830,197 @@ def _reviewed_replacement_full_cascade(
     return cascade, guarded
 
 
+REPLACEMENT_REVIEW_FIELD = "replacement_review"
+
+
+def _reviewed_replacement_generalist_review(
+    *,
+    args,
+    repo_path: Path,
+    primary: Path,
+    companion: Path,
+    base: str,
+    reviewed_ref: str,
+    old: Mapping[Path, bytes | None],
+    new: Mapping[Path, bytes],
+    report: Mapping[str, object],
+    behavior_record: Mapping[str, object] | None,
+    generator: Mapping[str, object],
+    source_text: str,
+    review_record_target: tuple[Path, int | None] | None,
+) -> dict[str, object]:
+    """Run the replacement-mode review of one unit; return its binding.
+
+    The reviewer reads a staged copy of the candidate pair (the bytes the
+    manifest signs) and, as advisory context, the predecessor pair from the
+    protected base and the ``replacement_check`` report. The v2 record binds
+    the verdict to the candidate bytes; the binding
+    (``axiom-encode/replacement-review-binding/v1``) binds the record to the
+    predecessor, the report, the behaviour-change record, the generator and
+    the exact context. The record file, when asked for, holds both.
+    """
+
+    from . import reviewed_replacement_review as _replacement_review
+
+    old_primary = old.get(primary)
+    if old_primary is None:
+        raise ValueError("reviewed replacement review has no predecessor bytes")
+    try:
+        context = _replacement_review.replacement_review_context(
+            rulespec_path=primary.as_posix(),
+            old_rulespec=old_primary,
+            old_companion=old.get(companion),
+            check_report=report,
+        )
+    except _replacement_review.ReplacementReviewError as exc:
+        raise ValueError(f"reviewed replacement review refused: {exc}") from exc
+    review_record, _review = _promotion_generalist_review(
+        source_text=source_text,
+        cwd=repo_path / primary.parts[0],
+        applied={primary: new[primary], companion: new[companion]},
+        rulespec_relative=primary,
+        advisory_context=context,
+    )
+    print(
+        "reviewed replacement generalist review: "
+        + json.dumps(review_record, sort_keys=True)
+    )
+    binding: dict[str, object] | None = None
+    if review_requirement_refusal(review_record) is None:
+        try:
+            binding = _replacement_review.build_binding(
+                rulespec_path=primary.as_posix(),
+                base_commit=base,
+                old_rulespec=old_primary,
+                old_companion=old.get(companion),
+                new_rulespec=new[primary],
+                new_companion=new[companion],
+                check_report=report,
+                behavior_change_record=behavior_record,
+                generator=generator,
+                review_record=review_record,
+            )
+        except _replacement_review.ReplacementReviewError as exc:
+            raise RuntimeError(
+                f"reviewed replacement review does not bind: {exc}. Nothing was signed."
+            ) from exc
+    if review_record_target is not None:
+        _write_promotion_review_record(
+            review_record_target,
+            args=args,
+            reviewed_ref=reviewed_ref,
+            review_record=review_record,
+            replacement_review=binding,
+        )
+    if binding is None:
+        reason = review_record.get("reason")
+        raise RuntimeError(
+            "reviewed replacement promotion requires a passed generalist review "
+            "in replacement mode (--require-review) and has none: status "
+            f"{review_record.get('status')}"
+            + (f" ({reason})" if reason else "")
+            + ". Nothing was signed."
+        )
+    return binding
+
+
+REPLACEMENT_REVIEW_BINDING_MEMBER = "replacement_review_binding"
+
+
+def _reviewed_replacement_bound_review(
+    *,
+    document: Mapping[str, object] | None,
+    binding: object,
+    citation: str,
+    primary: Path,
+    companion: Path,
+    base: str,
+    reviewed_ref: str,
+    old: Mapping[Path, bytes | None],
+    new: Mapping[Path, bytes],
+    report: Mapping[str, object],
+    behavior_record: Mapping[str, object] | None,
+    generator: Mapping[str, object],
+) -> dict[str, object]:
+    """Verify a locally made replacement review; return its binding.
+
+    The candidate pull request body must hold a passed review record of the
+    unit bound to the exact candidate bytes (``candidate_review_record``),
+    read at the reviewed head. The trusted admission must carry the
+    replacement-review binding of that record's embedded v2 review, and the
+    binding must verify against the predecessor bytes read here from the
+    protected base, the check report computed here, the generator and the
+    behaviour-change record of the admission. Anything missing, stale or
+    bound to other bytes refuses; nothing is signed.
+    """
+
+    from . import reviewed_replacement_review as _replacement_review
+    from .candidate_review_record import (
+        ReviewRecordError,
+        require_passed_unit_records,
+    )
+
+    def refuse(reason: str) -> RuntimeError:
+        return RuntimeError(
+            "reviewed replacement promotion requires a passed review in "
+            f"replacement mode bound to these bytes: {reason}. Nothing was signed."
+        )
+
+    if document is None:
+        raise refuse("no review record document")
+    if document.get("head_sha") != reviewed_ref:
+        raise refuse("the review records were read from another candidate head")
+    new_primary = new[primary]
+    new_companion = new[companion]
+    try:
+        (record,) = require_passed_unit_records(
+            document["records"],
+            [
+                (
+                    citation,
+                    primary.as_posix(),
+                    hashlib.sha256(new_primary).hexdigest(),
+                    hashlib.sha256(new_companion).hexdigest(),
+                )
+            ],
+            encoder_version=__version__,
+        )
+    except (ReviewRecordError, KeyError, TypeError, ValueError) as exc:
+        raise refuse(str(exc)) from exc
+    if not isinstance(binding, Mapping):
+        raise refuse("the trusted admission carries no replacement-review binding")
+    old_primary = old.get(primary)
+    if old_primary is None:
+        raise refuse("no predecessor bytes")
+    problems = _replacement_review.binding_problems(
+        dict(binding),
+        rulespec_path=primary.as_posix(),
+        base_commit=base,
+        old_rulespec=old_primary,
+        old_companion=old.get(companion),
+        new_rulespec=new_primary,
+        new_companion=new_companion,
+        check_report=report,
+        behavior_change_record=behavior_record,
+        generator=generator,
+        review_record=record.get(GENERALIST_REVIEW_FIELD),
+    )
+    if problems:
+        raise refuse("; ".join(problems))
+    print(
+        "reviewed replacement review record: "
+        + json.dumps(
+            {
+                "status": record.get("status"),
+                "generalist_review_sha256": binding.get("generalist_review_sha256"),
+                "context_sha256": binding.get("context_sha256"),
+            },
+            sort_keys=True,
+        )
+    )
+    return dict(binding)
+
+
 def _cmd_promote_reviewed_replacement(args) -> None:
     """Validate, sign and install one reviewed same-path replacement.
 
@@ -12400,13 +13048,28 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         or replacement_admission.REVIEWED_REPLACEMENT_ENABLED is not True
     ):
         raise ValueError(REVIEWED_REPLACEMENT_SWITCHED_OFF)
-    if _promotion_requires_review(args) or getattr(args, "review_record_file", None):
+    # Slice 4: a passed generalist review in replacement mode is required,
+    # in exactly one of two forms. With --require-review the writer runs it
+    # (a local run on the subscription). With --require-review-record the
+    # review was made locally before dispatch: the candidate pull request
+    # body holds its record, and the trusted admission carries its
+    # replacement-review binding, which the writer verifies against its own
+    # predecessor bytes, check report, generator and behaviour-change record.
+    # The hosted runner never calls a model.
+    runs_review = _promotion_requires_review(args)
+    reads_record = getattr(args, "require_review_record", None) is not None
+    if runs_review == reads_record:
         raise ValueError(
-            "reviewed replacement promotion does not run the generalist review yet"
+            "reviewed replacement promotion requires exactly one of "
+            "--require-review (the writer runs the review in replacement mode) "
+            "and --require-review-record (a locally made review, bound by the "
+            "replacement-review binding of the trusted admission)"
         )
     repo_path = _resolve_canonical_rulespec_checkout(
         args.repo, label="RuleSpec checkout"
     )
+    review_record_target = _promotion_review_record_target(args, repo_path)
+    required_review_records = _promotion_required_review_records(args)
     axiom_rules_path = _resolve_explicit_existing_directory(
         args.axiom_rules_path, label="Axiom rules engine"
     )
@@ -12905,7 +13568,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 local_corpus_release = load_rulespec_local_corpus_release(
                     repo_path, corpus_path
                 )
-                source_attestation, validation_execution, _source = (
+                source_attestation, validation_execution, normalized_source = (
                     _validate_reviewed_candidate_unit(
                         repo_path=repo_path,
                         citation=selector.citation,
@@ -12919,6 +13582,42 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         replacement_baseline_root=base_tree / jurisdiction,
                     )
                 )
+                # The generalist review in replacement mode: after
+                # validation, before any signature, on the exact bytes the
+                # manifest signs, with the predecessor and the check report
+                # as context. A review that does not pass, or that does not
+                # bind, stops the run; nothing is signed.
+                if reads_record:
+                    replacement_review = _reviewed_replacement_bound_review(
+                        document=required_review_records,
+                        binding=live.get(REPLACEMENT_REVIEW_BINDING_MEMBER),
+                        citation=selector.citation,
+                        primary=primary,
+                        companion=companion,
+                        base=base,
+                        reviewed_ref=reviewed_ref,
+                        old=old,
+                        new=new,
+                        report=report,
+                        behavior_record=behavior_record,
+                        generator=generator,
+                    )
+                else:
+                    replacement_review = _reviewed_replacement_generalist_review(
+                        args=args,
+                        repo_path=repo_path,
+                        primary=primary,
+                        companion=companion,
+                        base=base,
+                        reviewed_ref=reviewed_ref,
+                        old=old,
+                        new=new,
+                        report=report,
+                        behavior_record=behavior_record,
+                        generator=generator,
+                        source_text=normalized_source,
+                        review_record_target=review_record_target,
+                    )
                 axiom_encode_git = _require_clean_axiom_encode_git_provenance()
                 payload: dict[str, object] = {
                     "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
@@ -12929,6 +13628,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     "run_id": args.run_id,
                     "citation": selector.citation,
                     "reviewed_rulespec_ref": reviewed_ref,
+                    REPLACEMENT_REVIEW_FIELD: replacement_review,
                     "applied_files": [
                         {"path": relative.as_posix(), "sha256": digest(raw)}
                         for relative, raw in new.items()
@@ -15742,8 +16442,31 @@ def _create_review_record(args) -> int:
         )
     max_chars = getattr(args, "max_finding_chars", None)
     max_chars = DEFAULT_MAX_FINDING_CHARS if max_chars is None else max_chars
+    replacement_base = getattr(args, "replacement_base", None)
+    admission_file = getattr(args, "replacement_admission_file", None)
+    if (replacement_base is None) != (admission_file is None):
+        raise ValueError(
+            "--replacement-base and --replacement-admission-file go together"
+        )
+    binding_out = out.with_name(out.name + ".replacement-binding.json")
+    if replacement_base is not None and (
+        binding_out.exists() or binding_out.is_symlink()
+    ):
+        raise ValueError(f"the binding file already exists: {binding_out.name}")
     citation, relative, rulespec, companion, head = _review_record_unit_bytes(
         repo_path, args.citation
+    )
+    replacement = (
+        None
+        if replacement_base is None
+        else _review_record_replacement_inputs(
+            repo_path,
+            str(replacement_base),
+            relative,
+            rulespec,
+            companion,
+            Path(admission_file),
+        )
     )
     # From here on the unit is known, so the attempt leaves a record.
     common = {
@@ -15772,6 +16495,7 @@ def _create_review_record(args) -> int:
             cwd=repo_path / relative.parts[0],
             applied={relative: rulespec, _rulespec_test_path(relative): companion},
             rulespec_relative=relative,
+            advisory_context="" if replacement is None else replacement["context"],
         )
         issues = review.issues if isinstance(review.issues, list) else []
         raw_output = review.raw_output
@@ -15807,6 +16531,37 @@ def _create_review_record(args) -> int:
     if isinstance(raw_output, str):
         with open(raw_out, "x", encoding="utf-8") as handle:
             handle.write(raw_output)
+    binding = None
+    if replacement is not None and record["status"] == "passed":
+        from . import reviewed_replacement_review as _replacement_review
+
+        try:
+            binding = _replacement_review.build_binding(
+                rulespec_path=relative.as_posix(),
+                base_commit=replacement["base"],
+                old_rulespec=replacement["old_rulespec"],
+                old_companion=replacement["old_companion"],
+                new_rulespec=rulespec,
+                new_companion=companion,
+                check_report=replacement["report"],
+                behavior_change_record=replacement["behavior_change_record"],
+                generator=replacement["generator"],
+                review_record=record[GENERALIST_REVIEW_FIELD],
+            )
+        except _replacement_review.ReplacementReviewError as exc:
+            record = build_error_record(
+                **common,
+                error=f"the replacement review does not bind: {exc}",
+                generalist_review=review_record,
+                issues=issues,
+                calls=calls,
+                raw_output=raw_output,
+                max_finding_chars=max_chars,
+            )
+    # The binding first: a passed record is never left without its binding.
+    if binding is not None:
+        with open(binding_out, "x", encoding="utf-8") as handle:
+            handle.write(canonical_json(binding) + "\n")
     with open(out, "x", encoding="utf-8") as handle:
         handle.write(canonical_json(record) + "\n")
     print(f"citation={citation}")
@@ -15818,10 +16573,111 @@ def _create_review_record(args) -> int:
     print(f"record_file={out}")
     if isinstance(raw_output, str):
         print(f"raw_output_file={raw_out}")
+    if binding is not None:
+        print(f"replacement_binding_file={binding_out}")
     if record["error"]:
         print(f"error={record['error']}")
     print(f"status={record['status']}")
     return 0 if record["status"] == "passed" else 1
+
+
+def _review_record_replacement_inputs(
+    repo_path: Path,
+    base: str,
+    relative: Path,
+    rulespec: bytes,
+    companion: bytes,
+    admission_file: Path,
+) -> dict[str, object]:
+    """The predecessor, check report and context of a replacement review.
+
+    The predecessor pair is read from ``base`` as raw Git blobs; the report
+    is ``replacement_check`` of the candidate bytes against the materialized
+    base tree, with the behaviour-change record of the admission file. A
+    report that is not a passed same-path replacement refuses before any
+    reviewer call.
+    """
+
+    from . import reviewed_replacement_review as _replacement_review
+    from .replacement_check import ReplacementCheckError, check_replacement
+
+    if re.fullmatch(r"[0-9a-f]{40}", base) is None:
+        raise ValueError("--replacement-base must be a full commit id")
+    try:
+        admission = json.loads(admission_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("--replacement-admission-file cannot be read") from exc
+    if not isinstance(admission, dict) or set(admission) != {
+        "generator",
+        "behavior_change_record",
+    }:
+        raise ValueError(
+            "--replacement-admission-file must hold exactly generator and "
+            "behavior_change_record"
+        )
+    generator = admission["generator"]
+    behavior_record = admission["behavior_change_record"]
+    if not isinstance(generator, dict) or not generator:
+        raise ValueError("the replacement admission has no generator")
+    if behavior_record is not None and not isinstance(behavior_record, dict):
+        raise ValueError("the behaviour-change record must be an object or null")
+
+    def blob(path: Path) -> bytes | None:
+        try:
+            return subprocess.check_output(
+                ["git", "-C", str(repo_path), "cat-file", "blob", f"{base}:{path}"],
+                stderr=subprocess.DEVNULL,
+            )
+        except subprocess.CalledProcessError:
+            return None
+
+    old_rulespec = blob(relative)
+    if old_rulespec is None:
+        raise ValueError("the replacement base has no module at the unit's path")
+    old_companion = blob(_rulespec_test_path(relative))
+    with tempfile.TemporaryDirectory() as temporary:
+        base_tree = Path(temporary).resolve() / "b" / repo_path.name
+        base_tree.parent.mkdir()
+        _materialize_reviewed_replacement_base(
+            repo_path, base, base_tree, full_tree=True
+        )
+        candidate = Path(temporary) / "candidate" / relative
+        candidate.parent.mkdir(parents=True)
+        candidate.write_bytes(rulespec)
+        record_file = None
+        if behavior_record is not None:
+            record_file = Path(temporary) / "behavior-change-record.json"
+            record_file.write_text(json.dumps(behavior_record, sort_keys=True))
+        try:
+            report = check_replacement(
+                base_tree,
+                relative.as_posix(),
+                {relative.as_posix(): candidate},
+                record_file,
+            )
+        except (ReplacementCheckError, OSError) as exc:
+            raise ValueError(f"replacement_check refused: {exc}") from exc
+    if not report["passed"]:
+        raise ValueError("replacement_check did not pass")
+    try:
+        # Refuses a report that is not a same-path report of these bytes.
+        context = _replacement_review.replacement_review_context(
+            rulespec_path=relative.as_posix(),
+            old_rulespec=old_rulespec,
+            old_companion=old_companion,
+            check_report=report,
+        )
+    except _replacement_review.ReplacementReviewError as exc:
+        raise ValueError(f"replacement review context refused: {exc}") from exc
+    return {
+        "base": base,
+        "old_rulespec": old_rulespec,
+        "old_companion": old_companion,
+        "report": report,
+        "context": context,
+        "generator": generator,
+        "behavior_change_record": behavior_record,
+    }
 
 
 def cmd_review_record(args) -> int:
@@ -35705,6 +36561,32 @@ def _applied_manifest_tool_execution_issues(
     return issues
 
 
+def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
+    """Shape of a signed manifest's replacement review binding, when present.
+
+    Exactly the binding fields with the binding schema. The values are
+    checked by the writer against the bytes it signed
+    (``reviewed_replacement_review.binding_problems``); a reader here
+    refuses an empty, ``null`` or foreign member.
+    """
+
+    if REPLACEMENT_REVIEW_FIELD not in payload:
+        return []
+    from . import reviewed_replacement_review as _replacement_review
+
+    binding = payload[REPLACEMENT_REVIEW_FIELD]
+    if (
+        not isinstance(binding, Mapping)
+        or set(binding) != _replacement_review.BINDING_FIELDS
+        or binding.get("schema") != _replacement_review.BINDING_SCHEMA
+    ):
+        return [
+            f"{REPLACEMENT_REVIEW_FIELD} is not an exact "
+            f"{_replacement_review.BINDING_SCHEMA} binding"
+        ]
+    return []
+
+
 def _applied_manifest_exact_schema_issues(
     payload: Mapping[str, object],
     *,
@@ -35836,9 +36718,20 @@ def _applied_manifest_exact_schema_issues(
         and _replacement_receipt.enabled()
         and _replacement_receipt.BINDING_FIELD in payload
     ):
-        # A reviewed replacement: the same contract plus its signed receipt.
+        # A reviewed replacement: the same contract plus its signed receipt,
+        # and the binding of its generalist review in replacement mode
+        # (slice 4), which the writer always adds.
         variants = tuple(
-            fields | {_replacement_receipt.BINDING_FIELD} for fields in variants
+            fields | {_replacement_receipt.BINDING_FIELD} | extra
+            for fields in variants
+            for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
+        )
+        issues.extend(
+            ValidationIssue(
+                f"{manifest_label} {problem}",
+                check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+            )
+            for problem in _replacement_review_shape_problems(payload)
         )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:
