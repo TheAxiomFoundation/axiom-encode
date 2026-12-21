@@ -48588,7 +48588,23 @@ def _clause_comparison_witness(
             for occurrence in (numeric_interval.lower, numeric_interval.upper)
             if occurrence is not None
         }
+        # The parsed interval may merge separate conditions ("exceed $40 and
+        # income is less than $1,000"): a bound the region states outside the
+        # interval, or a two-sided interval the rule does not keep at both
+        # edges, leaves a condition no comparison here isolates.
+        direct_path_open = all(
+            any(
+                math.isclose(value, bound, rel_tol=0.0, abs_tol=1e-9)
+                for bound in interval_bounds
+            )
+            for value, _relation, _dollar in _stated_bounds(
+                condition, extract_numeric_occurrences=extract_numeric_occurrences
+            )
+        )
+        required_edges = interval_bounds if len(interval_bounds) == 2 else set()
     else:
+        direct_path_open = True
+        required_edges = set()
         # No parsed interval: the condition region must bound exactly one
         # number with a comparison phrase ("more than the $145 SMD amount").
         # Failing that, the owned excerpt may ("at least $35.01 when using the
@@ -48793,6 +48809,14 @@ def _clause_comparison_witness(
     # exception side carries the effect (it neither blocks nor zeroes).
     if (
         requirement in {"change", "enable"}
+        and direct_path_open
+        and all(
+            any(
+                math.isclose(edge, float(constant), rel_tol=0.0, abs_tol=1e-9)
+                for _predicate, constant in comparisons
+            )
+            for edge in required_edges
+        )
         and not witness.blocks
         and not witness.zeroes
         and any(

@@ -18,6 +18,7 @@ Each must-pass case has a must-fail twin.
 from __future__ import annotations
 
 import functools
+import re
 
 import pytest
 
@@ -1212,3 +1213,26 @@ def test_status_in_a_wrapped_list_lead_in_is_refused(source):
     module = _net_module().replace(NET_CLAUSE, LEAF)
     text = source.format(notice=NET_NOTICE, leaf=LEAF)
     assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=text)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "If outlays exceed $40 and income is less than $1,000, the flat deduction "
+        "is allowed.",
+        "If outlays exceed $40 and the household has 4 or more members, the flat "
+        "deduction is allowed.",
+    ],
+)
+def test_second_numeric_condition_in_the_region_is_refused(clause):
+    module = _net_rule(
+        f"if {TOGGLE} > flat_minimum: flat_amount\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    module = re.sub(r"40\.01", "40", module)
+    cases = [
+        _net("above_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 150}),
+        _net("at_minimum", {TOGGLE: 40}, {TARGET: 0}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
