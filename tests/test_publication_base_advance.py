@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -994,7 +995,16 @@ def _run_publish(
 ) -> subprocess.CompletedProcess[str]:
     """Run the publication steps in order, as GitHub would, until one fails."""
 
-    outputs: dict[str, dict[str, str]] = {}
+    # The expansion step's outputs: an empty source_bundle_json input, which
+    # the workflow writes to an empty file.
+    source_bundle = fixture["tmp_path"] / "source-bundle-input.json"
+    source_bundle.write_bytes(b"")
+    outputs: dict[str, dict[str, str]] = {
+        "source_bundle_input": {
+            "path": str(source_bundle),
+            "sha256": hashlib.sha256(b"").hexdigest(),
+        }
+    }
     result: subprocess.CompletedProcess[str] | None = None
     for step in _publication_steps():
         step_env = dict(extra_env)

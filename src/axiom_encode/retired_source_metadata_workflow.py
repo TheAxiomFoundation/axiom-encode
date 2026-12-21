@@ -319,7 +319,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     resolve = commands.add_parser("resolve-request")
-    resolve.add_argument("source_bundle_json")
+    source = resolve.add_mutually_exclusive_group(required=True)
+    source.add_argument("source_bundle_json", nargs="?")
+    # The expanded input file; an empty file means "[]", as the shell
+    # default ${ATOMIC_SOURCE_JSON:-[]} did.
+    source.add_argument("--input-file", type=Path)
+    resolve.add_argument("--input-sha256")
     resolve.add_argument("--base-ref", required=True)
     for command in ("changes", "verify", "stage", "verify-committed"):
         child = commands.add_parser(command)
@@ -332,8 +337,23 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "resolve-request":
+            if args.input_file is not None:
+                from axiom_encode.dispatched_source_bundle import (
+                    read_verified_source_bundle_file,
+                )
+
+                source_bundle_json = (
+                    read_verified_source_bundle_file(
+                        args.input_file, args.input_sha256 or ""
+                    )
+                    or "[]"
+                )
+            elif args.input_sha256 is not None:
+                raise ValueError("--input-sha256 needs --input-file")
+            else:
+                source_bundle_json = args.source_bundle_json
             payload = resolve_request(
-                args.source_bundle_json, base_ref=args.base_ref, environment=os.environ
+                source_bundle_json, base_ref=args.base_ref, environment=os.environ
             )
             if payload is not None:
                 print(json.dumps(payload, separators=(",", ":"), sort_keys=True))

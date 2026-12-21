@@ -670,9 +670,17 @@ def test_the_publication_step_reads_the_units_without_a_token(tmp_path):
     preparation = step("Prepare reviewed lane pull request branch")
     publication = step("Push lane branch and open draft pull request")
     assert "secrets." not in str(preparation.get("env", {}))
-    assert (
-        preparation["env"]["ATOMIC_SOURCE_JSON"] == "${{ inputs.source_bundle_json }}"
+    assert preparation["env"]["ATOMIC_SOURCE_JSON_FILE"] == (
+        "${{ steps.source_bundle_input.outputs.path }}"
     )
+    assert preparation["env"]["ATOMIC_SOURCE_JSON_SHA256"] == (
+        "${{ steps.source_bundle_input.outputs.sha256 }}"
+    )
+    assert "ATOMIC_SOURCE_JSON" not in preparation["env"]
+    # The units fragment reads ATOMIC_SOURCE_JSON, which the step loads from
+    # the verified file before the fragment runs.
+    loader = preparation["run"].index("export ATOMIC_SOURCE_JSON\n")
+    assert loader < preparation["run"].index('promotion_units=""')
     assert 'echo "promotion_units=$promotion_units"' in preparation["run"]
     assert 'echo "promotion_unit_count=$promotion_unit_count"' in preparation["run"]
     outputs = "${{ steps.reviewed_lane_pull_request_branch.outputs."
