@@ -1,3 +1,7 @@
+## 0.2.2488
+
+- Witness branches through imported Judgments and derived rate-times-base limits (#2741)
+
 ## 0.2.2487
 
 - Release plural person-subject scope and named requirement-reference numbers (#2740)
