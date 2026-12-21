@@ -47884,6 +47884,11 @@ def _exception_witnesses_for_branch(
     clause_lead_in = (
         _clause_lead_in_text(source_text, branch) if clause_relevant_witnesses else ""
     )
+    clause_list_lead_in = (
+        _clause_list_lead_in_text(source_text, branch)
+        if clause_relevant_witnesses
+        else ""
+    )
     clause_comparison_witnesses = (
         set()
         if _source_has_greater_alternative_condition(branch.text)
@@ -47908,6 +47913,7 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
                 extract_numeric_occurrences=extract_numeric_occurrences,
                 lead_in_text=clause_lead_in,
+                list_lead_in_text=clause_list_lead_in,
             )
         }
     )
@@ -48343,6 +48349,32 @@ def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str
     return " ".join(collected)
 
 
+def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
+    """The lead-ins of the list chain that holds ``branch``.
+
+    Walk back line by line from the branch: list items are skipped, lines
+    that end with a colon or a dash are collected, and the first other line
+    ends the walk. Earlier, unrelated lists stay out.
+    """
+
+    if not source_text or branch.start <= 0:
+        return ""
+    lines = source_text[: branch.start].split("\n")
+    collected = [lines[-1]]
+    for line in reversed(lines[:-1]):
+        text = _LEAD_IN_LINE_NOISE.sub("", line).strip()
+        if not text:
+            continue
+        if _LEAD_IN_LINE_END.search(text):
+            # The lead-in proper is the sentence that ends with the colon.
+            collected.append(re.split(r"(?<=[.!?])\s+(?=[A-Z(])", text)[-1])
+            continue
+        if _LIST_ITEM_PARAGRAPH.match(text):
+            continue
+        break
+    return " ".join(collected)
+
+
 def _rule_owned_clause_excerpts(
     rule: dict[str, Any],
     formula: str,
@@ -48383,6 +48415,7 @@ def _clause_comparison_witness(
     corpus_citation_path: str,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     lead_in_text: str = "",
+    list_lead_in_text: str = "",
 ) -> bool:
     """Bind a numeric pair to a source condition through the module's structure.
 
@@ -48496,6 +48529,20 @@ def _clause_comparison_witness(
             other_name, principal_rules
         ):
             return False
+    witness_reads = _rule_transitive_read_names(witness.rule_name, principal_rules)
+    condition_read_names = {
+        name for name in witness_reads if name in input_declarations
+    } | {witness.selector_name}
+    condition_own_names = {witness.rule_name, *witness_reads}
+    # Narrowing only: a status the clause or its own list's lead-ins name ("if the
+    # household is elderly") is a further predicate a pair on the amount does
+    # not isolate, unless the rule reads a declared input for it.
+    if any(
+        not _word_names_a_token(match.group(0).lower(), condition_read_names)
+        for text in (clause, list_lead_in_text)
+        for match in _STATUS_PREDICATE_CUE.finditer(text)
+    ):
+        return False
     if numeric_interval is not None:
         if _interval_contains(numeric_interval, ordinary_value) or not (
             _interval_contains(numeric_interval, exception_value)
@@ -48526,18 +48573,9 @@ def _clause_comparison_witness(
             # the pair does not isolate ("when the household is elderly").
             and _condition_restates_rule_names(
                 condition,
-                read_names={
-                    name
-                    for name in _rule_transitive_read_names(
-                        witness.rule_name, principal_rules
-                    )
-                    if name != witness.selector_name and name in input_declarations
-                },
-                own_names={
-                    witness.rule_name,
-                    *_rule_transitive_read_names(witness.rule_name, principal_rules),
-                }
-                - {witness.selector_name},
+                read_names=condition_read_names - {witness.selector_name},
+                own_names=condition_own_names - {witness.selector_name},
+                allow_empty=False,
             )
         ):
             found = {
@@ -48754,6 +48792,19 @@ _CONDITION_FUNCTION_WORDS = frozenset(
 )
 
 
+# Person and household statuses that a source states as a further predicate.
+_STATUS_PREDICATE_CUE = re.compile(
+    r"\b(?:elderly|aged|disabled|disability|disabilities|blind|blindness|"
+    r"student|students|veteran|veterans|pregnant|pregnancy|citizen|citizens|"
+    r"noncitizen|noncitizens|immigrant|immigrants|minor|minors|homeless|"
+    r"striker|strikers|institutionali[sz]ed)\b",
+    flags=re.IGNORECASE,
+)
+# Comparison words a condition region uses to state its bound.
+_CONDITION_BOUND_WORDS = frozenset(
+    "more than greater less fewer exceed exceeds exceeding excess over above "
+    "under below least most up only minimum maximum at".split()
+)
 # Words that open a further predicate after a "using" object.
 _CONDITION_CLAUSE_WORDS = frozenset(
     "and or but unless except if when where while for with without who which "
@@ -48762,48 +48813,57 @@ _CONDITION_CLAUSE_WORDS = frozenset(
 
 
 def _condition_restates_rule_names(
-    condition: str, *, read_names: set[str], own_names: set[str]
+    condition: str,
+    *,
+    read_names: set[str],
+    own_names: set[str],
+    allow_empty: bool,
 ) -> bool:
     """Whether every content word of ``condition`` names what the rule reads.
 
     A word matches a name token by its first five letters, or as the initials
     of consecutive tokens of one name ("SMD" for standard_medical_deduction).
-    Words in the object of "using" or "use of" may also match the rule's own
-    name and its parameters (``own_names``): that object names the method the
-    rule computes ("when using the flat deduction"). Every other word must
-    match a declared input the rule reads (``read_names``), so a new subject
-    ("when the household is elderly") cannot hide in a rule name the encoder
-    chose. This only narrows the excerpt-bound fallback.
+    Comparison words and numbers are skipped. The noun run right after
+    "using" / "use of" (the method, "when using the flat deduction") or right
+    after a number (the bound's name, "the $145 SMD amount") may also match
+    the rule's own name and its parameters (``own_names``). Every other word
+    must match a declared input the rule reads (``read_names``), so a new
+    subject ("when the household is elderly") cannot hide in a name the
+    encoder chose. This only narrows the clause-comparison route.
     """
 
-    lowered = condition.lower()
-    method_words: list[str] = []
-    other_words: list[str] = []
-    method = re.search(r"\b(?:using|use\s+of)\b", lowered)
-    if method:
-        other_words = _condition_content_words(lowered[: method.start()])
-        # The method object is the run of words right after "using", up to
-        # the first function word or punctuation; anything after it is a
-        # further predicate and must match what the rule reads.
-        rest = re.findall(r"[a-z]+|[^a-z\s]", lowered[method.end() :])
-        position = 0
-        while position < len(rest) and rest[position] in {"the", "a", "an"}:
-            position += 1
-        while (
-            position < len(rest)
-            and rest[position].isalpha()
-            and rest[position] not in _CONDITION_FUNCTION_WORDS
-            and rest[position] not in _CONDITION_CLAUSE_WORDS
+    tokens = re.findall(r"[a-z]+|\$?\d[\d,.]*|[^a-z\s\d]", condition.lower())
+    own_words: list[str] = []
+    read_words: list[str] = []
+    in_own_run = False
+    position = 0
+    while position < len(tokens):
+        token = tokens[position]
+        position += 1
+        if token == "using" or (
+            token == "use" and position < len(tokens) and tokens[position] == "of"
         ):
-            method_words.append(rest[position])
-            position += 1
-        other_words += _condition_content_words(" ".join(rest[position:]))
-    else:
-        other_words = _condition_content_words(lowered)
-    if not method_words and not other_words:
-        return False
-    return all(_word_names_a_token(word, read_names) for word in other_words) and all(
-        _word_names_a_token(word, own_names) for word in method_words
+            position += token == "use"
+            in_own_run = True
+            continue
+        if token[:1].isdigit() or token[:1] == "$":
+            in_own_run = True
+            continue
+        if not token.isalpha():
+            in_own_run = False
+            continue
+        if token in {"the", "a", "an"}:
+            continue
+        if token in _CONDITION_FUNCTION_WORDS or token in _CONDITION_CLAUSE_WORDS:
+            in_own_run = False
+            continue
+        if token in _CONDITION_BOUND_WORDS:
+            continue
+        (own_words if in_own_run else read_words).append(token)
+    if not own_words and not read_words:
+        return allow_empty
+    return all(_word_names_a_token(word, read_names) for word in read_words) and all(
+        _word_names_a_token(word, own_names | read_names) for word in own_words
     )
 
 

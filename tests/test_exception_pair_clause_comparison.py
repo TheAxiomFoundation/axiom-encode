@@ -1155,3 +1155,26 @@ def test_predicate_after_the_method_phrase_is_refused(clause):
     ]
     source = NET_SOURCE.replace(NET_CLAUSE, clause)
     assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "If outlays are at least $40.01 and the household is elderly, the flat "
+        "deduction applies.",
+        "When the household is elderly and outlays are at least $40.01.",
+        "For an elderly household, at least $40.01 when using the flat deduction.",
+        "At least $40.01, for elderly households, when using the flat deduction.",
+    ],
+)
+def test_status_predicate_the_rule_does_not_read_is_refused(clause):
+    module = _net_module().replace(NET_CLAUSE, clause)
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=source)
+
+
+def test_status_predicate_in_the_list_lead_in_is_refused():
+    lead = "Staff confirm the outlays of elderly households before allowing:"
+    module = _net_module().replace(NET_LEAD, lead)
+    source = NET_SOURCE.replace(NET_LEAD, lead)
+    assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=source)
