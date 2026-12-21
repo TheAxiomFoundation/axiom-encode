@@ -16232,8 +16232,6 @@ def _review_record_replacement_inputs(
         )
     generator = admission["generator"]
     behavior_record = admission["behavior_change_record"]
-    if not isinstance(generator, dict) or not generator:
-        raise ValueError("the replacement admission has no generator")
     from .reviewed_replacement_run import generator_problems
 
     # The dispatch parser refuses the same generator later; refusing it here

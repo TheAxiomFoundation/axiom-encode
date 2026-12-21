@@ -275,9 +275,11 @@ def test_a_placeholder_evidence_digest_is_refused_by_name(digest):
     assert run_binding.generator_problems(GENERATOR) == []
 
 
-def test_the_receipt_refuses_the_placeholder_digests_of_the_parser():
+def test_the_readers_refuse_the_placeholder_digests_of_the_parser():
     assert (
-        receipt._PLACEHOLDER_EVIDENCE_SHA256 == run_binding.PLACEHOLDER_EVIDENCE_SHA256
+        receipt._PLACEHOLDER_EVIDENCE_SHA256
+        == runtime_attestation._PLACEHOLDER_EVIDENCE_SHA256
+        == run_binding.PLACEHOLDER_EVIDENCE_SHA256
     )
 
 
@@ -568,6 +570,8 @@ def test_an_attestation_without_a_replacement_has_no_issue():
         ("selector-fields", "selector fields are not exact"),
         ("authorizing-record", "not an admission record"),
         ("generator", "generator is malformed"),
+        ("generator-digest", "generator is malformed"),
+        ("generator-placeholder", "generator evidence is a placeholder digest"),
         ("behavior", "behaviour-change record is malformed"),
         ("binding", "review binding is malformed"),
         ("run-differs", "run admission differs"),
@@ -589,6 +593,10 @@ def test_a_malformed_replacement_attestation_is_refused(lane_on, defect, message
         member["record"]["authorizes_signing"] = True
     elif defect == "generator":
         member["generator"] = {"identity": "codex"}
+    elif defect == "generator-digest":
+        member["generator"] = {**GENERATOR, "evidence_sha256": "A" * 64}
+    elif defect == "generator-placeholder":
+        member["generator"] = {**GENERATOR, "evidence_sha256": "0" * 64}
     elif defect == "behavior":
         member["behavior_change_record"] = []
     elif defect == "binding":
