@@ -28823,13 +28823,14 @@ def _retired_source_metadata_waiver_measurement_issues(
         changed_paths=changed,
     )
     measured = [Path(path) for path in (*changed, *importers)]
-    # With workers, start the modules longest first. The proxy only orders
-    # the start; rows come back in path order whatever the order.
+    # With more than one worker process, start the modules longest first. The
+    # proxy only orders the start; rows come back in path order whatever the
+    # order. The executor's cap decides if there is more than one process.
     costs = (
         _waiver_partition.companion_reference_costs(
             repo_path, [path.as_posix() for path in measured]
         )
-        if workers > 1
+        if min(workers, len(measured), _available_cpu_count()) > 1
         else None
     )
     results = _fingerprint_validation_waiver_modules_parallel(

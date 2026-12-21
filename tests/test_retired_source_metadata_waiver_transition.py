@@ -2692,6 +2692,14 @@ def test_the_worker_count_is_capped_by_the_available_cpus(
     checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
     _measured_in_workers(monkeypatch, checkout, 4)
     monkeypatch.setattr(cli, "_available_cpu_count", lambda: 1)
+    read = []
+    monkeypatch.setattr(
+        cli._waiver_partition,
+        "companion_reference_costs",
+        lambda *args: read.append(args),
+    )
     migrate(checkout, capsys)
+    # No proxy is read for a run that has one process.
+    assert read == []
     # One CPU: the one-process path, with no pool at all.
     assert _InProcessPool.sizes == []
