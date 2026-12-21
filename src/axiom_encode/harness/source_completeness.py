@@ -95,6 +95,7 @@ from axiom_encode.harness.non_computational import (
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
+    ProofEvidenceSpans,
     StructuralLabelDischarge,
     digit_joiner_records,
     discharge_covering,
@@ -107,6 +108,8 @@ from axiom_encode.harness.proof_validator import (
     WRAP_SPACE_FRAGMENT,
     _normalize_atom_path,
     _source_proof_evidence_spans,
+    _typographic_source_evidence_spans,
+    proof_source_evidence_texts,
 )
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
@@ -3544,6 +3547,110 @@ def numeric_occurrences_without_us_bibliographic_locators(
     return inventory.kept if inventory.consistent else inventory.occurrences
 
 
+def _module_proof_evidence_spans(
+    module: str | dict[str, Any] | None,
+    source_text: str,
+    *,
+    corpus_citation_path: str,
+) -> ProofEvidenceSpans | None:
+    """Where the proof evidence of a module's rules lies in ``source_text``.
+
+    Every evidence text that proof validation authenticates (``excerpt`` and
+    ``quote``, `proof_source_evidence_texts`) of every atom of every proof
+    block of every rule is located, whatever its atom path, and each
+    occurrence counts. The proof blocks are ``metadata.proof`` and ``proof``
+    of the rule and of each of its ``versions[i]``. ``located`` holds the
+    literal occurrences and also the occurrences through the typographic view
+    (`_typographic_source_evidence_spans`), so a spelling variant still blocks
+    a span. ``of_unit`` holds the literal occurrences of the evidence of atoms
+    that cite this unit, a path under it, or no path (compared
+    case-sensitively, as proof validation resolves citations).
+
+    ``None`` when the positions are not known: no module, a module that does
+    not parse, a rule, version list, version, metadata, proof, atom list,
+    atom, source or citation path of the wrong shape, or an evidence text of
+    an atom that cites this unit that the source does not hold literally. An
+    example span is discharged only against known positions.
+    """
+
+    if module is None:
+        return None
+    if isinstance(module, str):
+        try:
+            module = yaml.safe_load(module)
+        except yaml.YAMLError:
+            return None
+    rules = module.get("rules") if isinstance(module, dict) else None
+    if not isinstance(rules, list):
+        return None
+    unit = corpus_citation_path.strip("/")
+    located: list[tuple[int, int]] = []
+    of_unit_spans: list[tuple[int, int]] = []
+    owners: list[dict[str, Any]] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            return None
+        owners.append(rule)
+        versions = rule.get("versions")
+        if versions is None:
+            continue
+        if not isinstance(versions, list):
+            return None
+        for version in versions:
+            if not isinstance(version, dict):
+                return None
+            owners.append(version)
+    for owner in owners:
+        metadata = owner.get("metadata")
+        if metadata is not None and not isinstance(metadata, dict):
+            return None
+        for proof in (
+            metadata.get("proof") if isinstance(metadata, dict) else None,
+            owner.get("proof"),
+        ):
+            if proof is None:
+                continue
+            if not isinstance(proof, dict):
+                return None
+            atoms = proof.get("atoms")
+            if atoms is None:
+                continue
+            if not isinstance(atoms, list):
+                return None
+            for atom in atoms:
+                if not isinstance(atom, dict):
+                    return None
+                source = atom.get("source")
+                if source is None:
+                    continue
+                if not isinstance(source, dict):
+                    return None
+                cited = source.get("corpus_citation_path")
+                if cited is None:
+                    cited = ""
+                if not isinstance(cited, str):
+                    return None
+                cited = cited.strip().strip("/")
+                of_unit = not cited or cited == unit or cited.startswith(unit + "/")
+                for _field, evidence in proof_source_evidence_texts(source):
+                    spans = _source_proof_evidence_spans(
+                        source_text=source_text, evidence_text=evidence
+                    )
+                    if of_unit and not spans:
+                        return None
+                    located.extend(spans)
+                    located.extend(
+                        _typographic_source_evidence_spans(
+                            source_text=source_text, evidence_text=evidence
+                        )
+                    )
+                    if of_unit:
+                        of_unit_spans.extend(spans)
+    return ProofEvidenceSpans(
+        tuple(sorted(set(located))), tuple(sorted(set(of_unit_spans)))
+    )
+
+
 def complete_source_numeric_recall_occurrences(
     authoritative_source_text: str,
     *,
@@ -3551,6 +3658,7 @@ def complete_source_numeric_recall_occurrences(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     exempt_source_spans: Iterable[tuple[int, int]] = (),
     discharge_records: list[dict[str, Any]] | None = None,
+    content: str | None = None,
 ) -> tuple[NumericOccurrenceLike, ...]:
     """Return the source numbers a complete-source occurrence count demands.
 
@@ -3575,6 +3683,10 @@ def complete_source_numeric_recall_occurrences(
     ``discharge_records``, when given, receives one record per applied
     structural label discharge and per digit-joiner reading (positions in the
     stripped source text), as `CompleteSourceUnitAnalysis` records them.
+
+    ``content`` is the module under evaluation. A marked example span is
+    discharged only with it: the span must directly follow proof evidence of
+    the unit and hold no proof evidence of its rules.
     """
 
     source_text = authoritative_source_text.strip()
@@ -3591,7 +3703,11 @@ def complete_source_numeric_recall_occurrences(
         source_text, corpus_citation_path=corpus_citation_path
     )
     label_discharges = structural_label_discharges(
-        source_text, corpus_citation_path=corpus_citation_path
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        proof_evidence=_module_proof_evidence_spans(
+            content, source_text, corpus_citation_path=corpus_citation_path
+        ),
     )
     exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
@@ -10572,6 +10688,9 @@ def _analyze_rulespec_payload(
     label_discharges = structural_label_discharges(
         source_text,
         corpus_citation_path=corpus_citation_path,
+        proof_evidence=_module_proof_evidence_spans(
+            payload, source_text, corpus_citation_path=corpus_citation_path
+        ),
     )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:

@@ -71,6 +71,45 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     and the unit must hold exactly one such line. A header inside
     a sentence, a second header line and ``10/24`` in body text keep their
     demand.
+``example-span/marked-illustration``
+    A worked example that the document marks: ``EXAMPLE`` or ``Example``,
+    optionally followed by one number from 1 to 99 (no leading zero) or one
+    capital letter after spaces or tabs, then a colon that spaces or tabs may
+    precede (``EXAMPLE:``, ``Example 2:``, ``EXAMPLE B:``). The marker stands
+    directly after ``.``, ``;`` or ``)`` and exactly one space or tab; a marker
+    at the start of the unit, of a line or of a paragraph keeps its demand. The
+    example must directly follow rule text that the module encodes: a proof
+    evidence text (``excerpt`` or ``quote``) of an atom that cites the unit (or
+    a path under it, or has no citation path) is found in the unit and ends
+    before the marker with only an optional ``.``, ``;`` or ``)`` and the one
+    space or tab between its end and the marker. The span runs from the marker
+    through the first sentence stop after it (``.`` unless a digit stands on
+    both sides of it, ``?``, ``!``, ``…``). It ends earlier, before the
+    boundary, at any line end or other whitespace that is not a space or a tab,
+    a tab, two spaces in a row (spaces directly after the marker's colon are
+    skipped), any colon (a ``Note:`` label of any case) or semicolon, a list
+    label of one to four letters or digits (``(b)``, ``[2]``, or ``b)`` after
+    whitespace), a bullet, a dash from U+2010 to U+2015, ``--``, or a lone
+    ``-`` or ``*`` between whitespace. A span that reaches the end of the unit
+    with no such boundary, holds no text after the marker, holds a capital
+    letter after spaces or tabs anywhere but at the start of the span body,
+    unless a sentence stop or whitespace stands before those spaces (a lost
+    sentence stop; this also covers a section heading's revision stamp), holds
+    a digit or ``%`` followed by spaces or tabs and a number, optionally after
+    ``$`` (a table row), or is longer than ``EXAMPLE_SPAN_WINDOW`` characters
+    has no proven end and is not released. A one-sentence rule that the
+    document labels as an example, on the same line directly after quoted rule
+    text, is released by design: the label states that the sentence illustrates
+    the rule. A span is released only when the module is known, every proof
+    evidence text of every atom of its rules (``metadata.proof`` and ``proof``
+    of each rule and of each of its ``versions[i]``) that cites the unit
+    (compared case-sensitively) is found literally in the unit, and no proof
+    evidence text of any atom (whatever unit it cites) found in the unit,
+    literally or through the typographic view, touches the span. A number
+    before the marker, a second sentence of the example, rule text after the
+    example, an example that does not directly follow encoded rule text, a span
+    that a proof atom quotes and the same value outside the span keep their
+    demand. Without the module's proof evidence no example span is released.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -81,7 +120,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
@@ -89,6 +128,7 @@ RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_RUNNING_HEADER = "running-header/document-page-line"
+RULE_EXAMPLE_SPAN = "example-span/marked-illustration"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
@@ -106,6 +146,10 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_RUNNING_HEADER: (
         "the one whole line that prints the document's recorded page header"
+    ),
+    RULE_EXAMPLE_SPAN: (
+        "a marked example span that directly follows proof evidence of the unit"
+        " and holds no proof evidence of the module"
     ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
@@ -921,6 +965,146 @@ def running_header_discharges(
     return ()
 
 
+# -- R6: marked example spans ----------------------------------------------------
+#
+# A manual illustrates a rule with a worked example that it marks as one. The
+# amounts of the example are facts of an invented case, not values of the rule.
+# This rule reads the module too: a rule whose proof quotes the example span
+# encodes that text, so the span is then no illustration for this module and
+# nothing in it is released. Example spans never remove a branch obligation.
+
+#: A marked example span that is longer than this has no proven end.
+EXAMPLE_SPAN_WINDOW = 900
+# `EXAMPLE:`, `EXAMPLE 2:`, `Example B:`: the word in capitals or with one
+# capital, then optionally one number from 1 to 99 (no leading zero) or one
+# capital letter after spaces or tabs, then a colon that spaces or tabs may
+# precede. It stands directly after `.`, `;` or `)` and exactly one space or
+# tab. A marker at the start of the unit, of a line or of a paragraph is no
+# marker: the example must directly follow rule text (see
+# `_EXAMPLE_ANCHOR_GAP`). A plural (`Examples:`) opens a list of cases that the
+# rule names, not a worked example, and is no marker.
+_EXAMPLE_MARKER = re.compile(
+    r"(?<=[.;)][ \t])(?:EXAMPLE|Example)(?:[ \t]+(?:[1-9]\d?|[A-Z]))?[ \t]*:"
+)
+# What may stand between the end of proof evidence of the unit and the marker:
+# an optional `.`, `;` or `)`, then the one space or tab before the marker. The
+# `)` is the close of a parenthetical at the end of the quoted rule sentence
+# (`... vehicle (see 4520) Example:`) that the quote leaves out. A marker inside
+# an open parenthetical (`(Example: ...)`) is no marker: `(` stands before it.
+#
+# Accepted by design: a one-sentence rule that the document itself labels as an
+# example (`RULE. Example: Households with income over $2,000 are
+# ineligible.`), on the same line directly after quoted rule text, is released.
+# The label is the document's statement that the sentence illustrates the rule.
+_EXAMPLE_ANCHOR_GAP = re.compile(r"[.;)]?[ \t]")
+# The first of these after the marker ends the span. Ending a span early only
+# keeps more demands, so every boundary that might end the example does: a
+# sentence stop (`.` unless a digit stands on both sides of it, `?`, `!`, `…`)
+# ends the span after the stop; every other boundary ends it before itself.
+_EXAMPLE_SPAN_END = re.compile(
+    r"(?P<stop>[?!\u2026]|(?<!\d)\.|\.(?!\d))"
+    # A line end, or any other whitespace that is not a space or a tab.
+    r"|[^\S \t]"
+    # A tab or two spaces: a column gap.
+    r"|\t| {2}"
+    # Any label of any case (`Note:`, `NOTE:`, `note:`) or a semicolon.
+    r"|[:;]"
+    # A list label: `(b)`, `(12)`, `[2]`, `b)`.
+    r"|\([ \t]*[0-9A-Za-z]{1,4}[ \t]*\)|\[[ \t]*[0-9A-Za-z]{1,4}[ \t]*\]"
+    r"|(?<!\S)[0-9A-Za-z]{1,4}\)"
+    # A bullet, a dash from U+2010 to U+2015, `--`, or a lone `-` or `*`
+    # between whitespace.
+    r"|--|[\u2010-\u2015\u2022\u2023\u2043\u2219\u25a0\u25a1\u25aa\u25ab"
+    r"\u25cb\u25cf\u25e6\u27a2\u25ba\u00b7\uf0b7]"
+    r"|(?<!\S)[-*](?!\S)"
+)
+# Signs of a lost sentence stop or of a table row inside a span; either makes
+# the span ambiguous, and an ambiguous span is not released (it is not ended
+# early there). A capital letter after spaces or tabs anywhere but at the start
+# of the span body, unless a sentence stop or whitespace stands before those
+# spaces (`$7,050 The office`, `$7,050 I count`, `$7,050 SNAP counts`,
+# `worth" The office`); or a digit or `%`, then spaces or tabs, then a number,
+# optionally after `$` (`$1,000 2 persons`). The first branch also covers a
+# section heading's revision stamp (`FOOD Manual 07/01/98`) inside a span: its
+# `Manual` is a capital after a space.
+_EXAMPLE_SPAN_AMBIGUOUS = re.compile(r"[^\s.?!][ \t]+[A-Z]|[0-9%][ \t]+\$?[0-9]")
+
+
+def _example_span(text: str, marker: re.Match[str]) -> tuple[int, int] | None:
+    """The span of one marked example, or ``None`` when it has no proven end.
+
+    The span runs from the marker through the first sentence after it, and
+    stops earlier at the first other boundary of ``_EXAMPLE_SPAN_END``. A span
+    that reaches the end of the unit with no boundary, holds no text after the
+    marker, holds a sign of a lost sentence stop or a table row
+    (``_EXAMPLE_SPAN_AMBIGUOUS``), or is longer than ``EXAMPLE_SPAN_WINDOW``
+    has no proven end.
+    """
+
+    start = marker.start()
+    body = marker.end()
+    while body < len(text) and text[body] == " ":
+        body += 1
+    boundary = _EXAMPLE_SPAN_END.search(text, body)
+    if boundary is None:
+        return None
+    end = boundary.end() if boundary.group("stop") else boundary.start()
+    end = len(text[:end].rstrip())
+    if end <= body or end - start > EXAMPLE_SPAN_WINDOW:
+        return None
+    if _EXAMPLE_SPAN_AMBIGUOUS.search(text, body, end) is not None:
+        return None
+    return start, end
+
+
+class ProofEvidenceSpans(NamedTuple):
+    """Where the proof evidence (``excerpt`` and ``quote``) of a module lies.
+
+    ``located``: every occurrence in the unit of every evidence text of every
+    atom of the module's rules, whatever unit the atom cites. ``of_unit``: the
+    occurrences of the evidence texts of atoms that cite this unit.
+    """
+
+    located: tuple[tuple[int, int], ...]
+    of_unit: tuple[tuple[int, int], ...]
+
+
+def example_span_discharges(
+    text: str,
+    *,
+    corpus_citation_path: str,
+    proof_evidence: ProofEvidenceSpans | None,
+) -> tuple[StructuralLabelDischarge, ...]:
+    """Marked example spans that directly follow rule text the module encodes.
+
+    A span is released only when proof evidence of an atom that cites this
+    unit ends directly before the marker (``_EXAMPLE_ANCHOR_GAP``, so in the
+    same line), and no located proof evidence touches the span. ``None``
+    means the evidence positions are not known, and nothing is released.
+    """
+
+    if proof_evidence is None or not proof_evidence.of_unit:
+        return ()
+    if not _is_us(corpus_citation_path):
+        return ()
+    found = []
+    for marker in _EXAMPLE_MARKER.finditer(text):
+        if not any(
+            high <= marker.start()
+            and _EXAMPLE_ANCHOR_GAP.fullmatch(text, high, marker.start())
+            for _low, high in proof_evidence.of_unit
+        ):
+            continue
+        span = _example_span(text, marker)
+        if span is None:
+            continue
+        start, end = span
+        if any(low < end and start < high for low, high in proof_evidence.located):
+            continue
+        found.append(StructuralLabelDischarge(RULE_EXAMPLE_SPAN, span, span))
+    return tuple(found)
+
+
 # -- digit joiner records --------------------------------------------------------
 
 _DIGIT_JOINER_DASHES = "-\u2010\u2011\u2012\u2013\u2212"
@@ -969,11 +1153,14 @@ def structural_label_discharges(
     source_text: str,
     *,
     corpus_citation_path: str,
+    proof_evidence: ProofEvidenceSpans | None = None,
 ) -> tuple[StructuralLabelDischarge, ...]:
     """Every proven structural label of a US unit, in source order.
 
     ``source_text`` is the stripped authoritative text; spans are positions in
-    it. Units outside the US have none.
+    it. Units outside the US have none. ``proof_evidence`` holds the positions
+    of the module's proof evidence texts in ``source_text``; without it no
+    example span is discharged.
     """
 
     if not _is_us(corpus_citation_path):
@@ -994,6 +1181,11 @@ def structural_label_discharges(
         ),
         *running_header_discharges(
             source_text, corpus_citation_path=corpus_citation_path
+        ),
+        *example_span_discharges(
+            source_text,
+            corpus_citation_path=corpus_citation_path,
+            proof_evidence=proof_evidence,
         ),
     ]
     return tuple(sorted(found, key=lambda item: (item.span, item.rule)))
