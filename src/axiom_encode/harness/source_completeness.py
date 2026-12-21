@@ -3871,19 +3871,24 @@ _NZ_RECALL_OF_SCHEDULE = re.compile(
     rf"(?P<schedule>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
     flags=re.ASCII,
 )
-_NZ_RECALL_COORDINATED_SUBPART_LEAD = re.compile(
+_NZ_RECALL_SUBPART_OF_PART_LEAD = re.compile(
     rf"(?u:\b)(?i:sub-?part){_SAME_LINE_SPACE}+(?P<subpart>{_NZ_RECALL_ORDINAL})"
     rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+(?-i:Part){_SAME_LINE_SPACE}+"
-    rf"(?P<part>{_NZ_RECALL_ORDINAL}){_SAME_LINE_SPACE}+(?i:and|or){_SAME_LINE_SPACE}+"
-    rf"(?-i:Part){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}(?!\w|[.,]\d)",
+    rf"(?P<part>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
+    flags=re.ASCII,
+)
+_NZ_RECALL_AND_PART = re.compile(
+    rf"{_SAME_LINE_SPACE}+(?i:and|or){_SAME_LINE_SPACE}+"
+    rf"(?-i:Part){_SAME_LINE_SPACE}+(?P<second_part>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
     flags=re.ASCII,
 )
 # Match Unicode whitespace (including newlines, U+2009 thin space, etc.) before
-# units, counts, comparative phrases, or arithmetic/comparison operators so
-# operative quantities separated by exotic whitespace are never discharged.
+# units, counts, ratios, comparative phrases, or arithmetic/comparison operators
+# so operative quantities separated by exotic whitespace are never discharged.
 _NZ_RECALL_OPERAND_FOLLOWER = re.compile(
     rf"\s*(?:%|-?{_RECALL_UNIT_WORD}\b|(?i:per\s+cent)\b|"
-    r"(?i:times)\b|(?i:or\s+(?:more|less|fewer))\b|"
+    r"(?i:times)\b|(?:,\s*)?(?i:or\s+(?:more|less|fewer))\b|"
+    r"(?i:in\s+(?:every|each)\s+\d|out\s+of\s+\d)|"
     r"[+×÷*/=<>≤≥]|-(?![ \t]*(?-i:[A-Z]{2})[ \t]+[1-9])|"
     r"[–—](?![ \t]*(?-i:[A-Z]{2})[ \t]+[1-9])(?=[ \t]*\d))",
     flags=re.UNICODE,
@@ -3901,9 +3906,12 @@ _NZ_RECALL_ITA_AMBIGUOUS_CODES = frozenset(
         "US", "WE",
     }
 )
+_NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES = frozenset(
+    {"AS", "AT", "BY", "IF", "IN", "IS", "OF", "ON", "OR", "TO"}
+)
 _NZ_RECALL_ITA_STRONG_INTRO_WORDS = frozenset(
     {
-        "under", "in", "of", "by", "from", "see", "overrides", "override",
+        "under", "in", "of", "from", "see", "overrides", "override",
         "overridden", "between", "pursuant",
     }
 )
@@ -3930,7 +3938,7 @@ _NZ_RECALL_ITA_NON_HEADING_PAREN = re.compile(
 )
 _NZ_RECALL_ITA_AMBIGUOUS_CLOSER = re.compile(
     r"(?:\Z|[ \t]*+(?:[,.;:)!?]|"
-    r"(?i:if|unless|when|where|applies|applied|apply)\b|"
+    r"(?i:if|unless|when|where|applies|applied)\b|"
     r"(?i:of)[ \t]++(?i:the|this)[ \t]++(?i:Act|Income[ \t]+Tax[ \t]+Act)\b))",
     flags=re.ASCII,
 )
@@ -3952,18 +3960,29 @@ _NZ_RECALL_ITA_SECTION_CONTINUATION = re.compile(
     + _NZ_RECALL_ITA_SECTION_ITEM,
     flags=re.ASCII,
 )
-# Detect any broken/unprefixed continuation (bare digit, currency, or
-# quantity-followed uppercase code) across arbitrary Unicode whitespace/newlines.
+_NZ_RECALL_ITA_SINGULAR_CONTINUATION = re.compile(
+    rf"{_SAME_LINE_SPACE}+(?i:and|or){_SAME_LINE_SPACE}+"
+    + _NZ_RECALL_ITA_SECTION_ITEM,
+    flags=re.ASCII,
+)
+# Detect any broken/unprefixed continuation (bare/Unicode digit, currency,
+# spaced currency, interjection-bridged count, or quantity-followed uppercase
+# code) across arbitrary Unicode whitespace/newlines.
 _NZ_RECALL_ITA_BROKEN_CONTINUATION = re.compile(
-    r"(?:\s*,\s*(?:(?i:and|or)\s+)?|\s+(?i:and|or|to|through)\s+|\s*[-–—]\s*)"
-    r"(?:(?-i:[A-Z]{2})\s+)?\$?[0-9]",
+    r"(?:\s*+,\s*+(?:(?i:and|or)\s++)?|"
+    r"\s++(?i:and|or|to|through)(?:[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|\s++)|"
+    r"\s*+[-–—]\s*+)"
+    r"(?:(?-i:[A-Z]{2})\s++)?(?:\$\s*+)?\d",
     flags=re.UNICODE,
 )
 # On plural lists, also reject lowercase/mixed-case 2-letter codes like "and mg 7"
-# without rejecting ordinary clauses like ", if 5 conditions are met".
+# or spaced currency like "and $ 50", without rejecting ordinary clauses like
+# ", if 5 conditions are met".
 _NZ_RECALL_ITA_PLURAL_BROKEN_CODE = re.compile(
-    r"(?:\s*,\s*(?:(?i:and|or)\s+)?|\s+(?i:and|or|to|through)\s+|\s*[-–—]\s*)"
-    r"(?:(?!(?i:if|in|at|on|by|of|as|to)\s)[A-Za-z]{2}\s+[0-9]|\$?[0-9])",
+    r"(?:\s*+,\s*+(?:(?i:and|or)\s++)?|"
+    r"\s++(?i:and|or|to|through)(?:[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|\s++)|"
+    r"\s*+[-–—]\s*+)"
+    r"(?:(?!(?i:if|in|at|on|by|of|as|to)\s)[A-Za-z]{2}\s++\d|(?:\$\s*+)?\d)",
     flags=re.UNICODE,
 )
 _NZ_RECALL_INCOME_TEST = re.compile(
@@ -3971,10 +3990,15 @@ _NZ_RECALL_INCOME_TEST = re.compile(
     r"(?P<ordinal>[1-5])(?![\w/-]|[.,]\d)",
     flags=re.ASCII,
 )
+_NZ_RECALL_INCOME_TEST_CONTINUATION = re.compile(
+    rf"{_SAME_LINE_SPACE}+(?i:or|and){_SAME_LINE_SPACE}+"
+    r"(?P<ordinal>[1-5])(?![\w/-]|[.,]\d)",
+    flags=re.ASCII,
+)
 _NZ_RECALL_MEANS_AFTER = re.compile(r"[ \t]++(?i:means)\b", flags=re.ASCII)
 _NZ_RECALL_INCOME_TEST_CLOSER = re.compile(
     r"(?:\Z|[ \t]*+[,.;:)!?]|"
-    r"[ \t]++(?i:means|applies|applied|apply|if|for|in|under|on|as|instead[ \t]+of)\b|"
+    r"(?:[ \t]++|\r?\n[ \t]*+)(?i:means|applies|applied|apply|if|for|in|under|on|as|instead[ \t]+of)\b|"
     r"[ \t]++\([a-z]\)[ \t]*+\||"
     r"[\r\n]++(?=(?:[1-9][0-9]*+[\r\n]|[a-z][\r\n]|"
     r"\([a-z]+\)[ \t]*+\||[1-9][0-9]*+[ \t]*+\|)))",
@@ -22946,15 +22970,44 @@ def _preceding_word_before(text: str, pos: int) -> tuple[str, int]:
     return text[start:end].lower(), start
 
 
+def _followed_by_word_or_combining(text: str, pos: int) -> bool:
+    """Whether ``text[pos]`` extends a word via Unicode letter, mark, or numeral."""
+
+    if pos >= len(text):
+        return False
+    ch = text[pos]
+    return (
+        ch.isalnum()
+        or ch == "_"
+        or unicodedata.category(ch).startswith(("M", "N"))
+    )
+
+
+def _closer_matches(pattern: re.Pattern[str], text: str, pos: int) -> bool:
+    """Match an ASCII keyword/punctuation closer without splitting Unicode words."""
+
+    match = pattern.match(text, pos)
+    if match is None:
+        return False
+    if (
+        match.end() > pos
+        and text[match.end() - 1].isalpha()
+        and _followed_by_word_or_combining(text, match.end())
+    ):
+        return False
+    return True
+
+
 def _nz_recall_parent_tail(
     text: str,
     start: int,
     kinds: set[str],
     heading_positions: set[int] | None = None,
-) -> tuple[int, int]:
-    """Return the consumed end and the number of links if the tail closes."""
+) -> tuple[int, int, int]:
+    """Return ``(end, links_if_closed_and_compatible, last_link_end)``."""
 
     end = start
+    last_link_end = start
     links = 0
     compatible = True
     link_headings: list[tuple[int, int]] = []
@@ -22964,6 +23017,7 @@ def _nz_recall_parent_tail(
         links += 1
         closes = _NZ_SUBDIVISION_STATUTORY_PARENT.match(text, end) is not None
         end = link.end()
+        last_link_end = end
         if not closes:
             heading = _NZ_RECALL_LOCATOR_HEADING.match(text, end)
             if heading is not None:
@@ -22978,9 +23032,9 @@ def _nz_recall_parent_tail(
             if compatible and heading_positions is not None:
                 for h_start, h_end in link_headings:
                     heading_positions.update(range(h_start, h_end))
-            return end, links if compatible else 0
+            return end, links if compatible else 0, last_link_end
         kinds = {parent}
-    return end, 0
+    return last_link_end, 0, last_link_end
 
 
 def _nz_recall_plural_list(
@@ -23007,12 +23061,21 @@ def _nz_recall_plural_list(
             plain_members += member_kind == kind
         elif member["kind"] is None:
             valid = False
-    end, links = _nz_recall_parent_tail(text, end, kinds, heading_positions)
-    return end, tuple(spans) if valid and plain_members >= 2 and links else ()
+    tail_headings: set[int] = set()
+    tail_end, links, last_link_end = _nz_recall_parent_tail(
+        text, end, kinds, tail_headings
+    )
+    if valid and plain_members >= 2 and links:
+        if heading_positions is not None:
+            heading_positions.update(tail_headings)
+        return tail_end, tuple(spans)
+    return last_link_end, ()
 
 
 def _nz_recall_locator_spans(
-    text: str, heading_positions: set[int]
+    text: str,
+    heading_positions: set[int],
+    incompatible_positions: set[int] | None = None,
 ) -> Iterable[tuple[int, tuple[int, int]]]:
     end = 0
     for lead in _NZ_RECALL_LOCATOR_LEAD.finditer(text):
@@ -23021,26 +23084,31 @@ def _nz_recall_locator_spans(
             continue
         kind = lead["kind"].lower().replace("-", "")
         if lead["plural"]:
-            tail_end, spans = _nz_recall_plural_list(
-                text, lead, kind, heading_positions
-            )
-            if spans:
-                end = tail_end
-                for span in spans:
-                    yield lead.start(), span
+            end, spans = _nz_recall_plural_list(text, lead, kind, heading_positions)
+            for span in spans:
+                yield lead.start(), span
             continue
         heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
         suffix = _NZ_RECALL_PARAGRAPH_ID.match(text, lead.end())
         detail = heading or suffix
         tail_start = detail.end() if detail else lead.end()
-        tail_end, links = _nz_recall_parent_tail(
-            text, tail_start, {kind}, heading_positions
+        tail_headings: set[int] = set()
+        tail_end, links, _last_link_end = _nz_recall_parent_tail(
+            text, tail_start, {kind}, tail_headings
         )
         if links >= 2 or (detail and links):
             end = tail_end
             if heading:
                 heading_positions.update(range(*heading.span()))
+            heading_positions.update(tail_headings)
             yield lead.start(), lead.span("ordinal")
+        elif tail_end > tail_start:
+            # Advance past consumed parent links so incompatible chains neither
+            # restart at a parent nor rescan quadratically, while keeping any
+            # unclosed trailing heading open for an independent inner locator.
+            end = tail_end
+            if incompatible_positions is not None:
+                incompatible_positions.update(range(tail_start, tail_end))
 
 
 def _nz_recall_part_of_schedule_spans(
@@ -23067,12 +23135,19 @@ def _nz_recall_part_of_schedule_spans(
                 heading_positions.update(range(*sched_heading.span()))
         yield lead.start(), lead.span("part")
         yield lead.start(), sched.span("schedule")
-    for lead in _NZ_RECALL_COORDINATED_SUBPART_LEAD.finditer(text):
+    for lead in _NZ_RECALL_SUBPART_OF_PART_LEAD.finditer(text):
         if _preceded_by_word_or_combining(text, lead.start()):
             continue
-        part_heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
-        after_part = part_heading.end() if part_heading else lead.end()
-        sched = _NZ_RECALL_OF_SCHEDULE.match(text, after_part)
+        first_part_heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
+        after_first_part = first_part_heading.end() if first_part_heading else lead.end()
+        second_part = _NZ_RECALL_AND_PART.match(text, after_first_part)
+        if second_part is None:
+            continue
+        second_part_heading = _NZ_RECALL_LOCATOR_HEADING.match(text, second_part.end())
+        after_second_part = (
+            second_part_heading.end() if second_part_heading else second_part.end()
+        )
+        sched = _NZ_RECALL_OF_SCHEDULE.match(text, after_second_part)
         if sched is None:
             continue
         sched_heading = _NZ_RECALL_LOCATOR_HEADING.match(text, sched.end())
@@ -23080,10 +23155,9 @@ def _nz_recall_part_of_schedule_spans(
         if _NZ_RECALL_PART_OF_SCHEDULE_CLOSER.match(text, tail_start) is None:
             continue
         if lead.start() not in heading_positions:
-            if part_heading:
-                heading_positions.update(range(*part_heading.span()))
-            if sched_heading:
-                heading_positions.update(range(*sched_heading.span()))
+            for part_h in (first_part_heading, second_part_heading, sched_heading):
+                if part_h:
+                    heading_positions.update(range(*part_h.span()))
         yield lead.start(), lead.span("subpart")
         yield lead.start(), lead.span("part")
 
@@ -23109,17 +23183,11 @@ def _nz_recall_ita_section_spans(
         if prev_word in {"by", "to", "after", "per"} and prev_prev_word == "section":
             continue
         two_words = f"{prev_prev_word} {prev_word}" if prev_prev_word else prev_word
-        before_ws = lead.start()
-        while before_ws > 0 and text[before_ws - 1].isspace():
-            before_ws -= 1
-        at_sentence_start = before_ws == 0 or text[before_ws - 1] in ".;:"
         has_strong_intro = (
             prev_word in _NZ_RECALL_ITA_STRONG_INTRO_WORDS
-            or two_words == "pursuant to"
+            or two_words in {"pursuant to", "subject to", "overridden by", "modified by"}
         )
         is_ambiguous = lead["prefix"] in _NZ_RECALL_ITA_AMBIGUOUS_CODES
-        if is_ambiguous and not has_strong_intro and not at_sentence_start:
-            continue
         if _NZ_RECALL_OPERAND_FOLLOWER.match(text, lead.end()):
             continue
         items: list[tuple[tuple[int, int], bool, int]] = [
@@ -23134,7 +23202,8 @@ def _nz_recall_ita_section_spans(
                 if _NZ_RECALL_OPERAND_FOLLOWER.match(text, cont.end()):
                     broken_plural = True
                     break
-                is_ambiguous |= cont["prefix"] in _NZ_RECALL_ITA_AMBIGUOUS_CODES
+                if cont["prefix"] in _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES:
+                    is_ambiguous = True
                 items.append((cont.span("ordinal"), not cont["letter"], cont.end()))
                 cursor = cont.end()
             if (
@@ -23143,32 +23212,52 @@ def _nz_recall_ita_section_spans(
                 or _NZ_RECALL_ITA_PLURAL_BROKEN_CODE.match(text, cursor)
             ):
                 continue
-            if is_ambiguous and not has_strong_intro and not at_sentence_start:
-                continue
         else:
-            if text[cursor : cursor + 1] in {"-", "–", "—"}:
-                continue
-            if _NZ_RECALL_ITA_BROKEN_CONTINUATION.match(text, cursor):
+            broken_singular = False
+            while cont := _NZ_RECALL_ITA_SINGULAR_CONTINUATION.match(text, cursor):
+                if cont.start() in heading_positions:
+                    break
+                if _NZ_RECALL_OPERAND_FOLLOWER.match(text, cont.end()):
+                    broken_singular = True
+                    break
+                if cont["prefix"] in _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES:
+                    is_ambiguous = True
+                items.append((cont.span("ordinal"), not cont["letter"], cont.end()))
+                cursor = cont.end()
+            if (
+                broken_singular
+                or text[cursor : cursor + 1] in {"-", "–", "—"}
+                or _NZ_RECALL_ITA_BROKEN_CONTINUATION.match(text, cursor)
+            ):
                 continue
         sub_suffix = _NZ_RECALL_ITA_SUBSECTION_SUFFIX.match(text, cursor)
         closer_pos = sub_suffix.end() if sub_suffix else cursor
         if _NZ_RECALL_OPERAND_FOLLOWER.match(text, closer_pos):
             continue
         heading = _NZ_RECALL_LOCATOR_HEADING.match(text, closer_pos)
-        if heading is not None and not _NZ_RECALL_ITA_NON_HEADING_PAREN.match(
+        valid_heading = heading is not None and not _NZ_RECALL_ITA_NON_HEADING_PAREN.match(
             text, closer_pos
-        ):
+        )
+        if valid_heading:
+            assert heading is not None
             closer_pos = heading.end()
             if _NZ_RECALL_OPERAND_FOLLOWER.match(text, closer_pos):
                 continue
+        has_of_act_closer = _closer_matches(_NZ_RECALL_ITA_OF_ACT_CLOSER, text, closer_pos)
         if is_ambiguous:
-            if not has_strong_intro:
-                if _NZ_RECALL_ITA_OF_ACT_CLOSER.match(text, closer_pos) is None:
-                    continue
-            elif _NZ_RECALL_ITA_AMBIGUOUS_CLOSER.match(text, closer_pos) is None:
+            if has_of_act_closer:
+                pass
+            elif not has_strong_intro:
                 continue
-        elif _NZ_RECALL_ITA_SECTION_CLOSER.match(text, closer_pos) is None:
+            elif not _closer_matches(_NZ_RECALL_ITA_AMBIGUOUS_CLOSER, text, closer_pos):
+                continue
+        elif not valid_heading and not _closer_matches(
+            _NZ_RECALL_ITA_SECTION_CLOSER, text, closer_pos
+        ):
             continue
+        if valid_heading:
+            assert heading is not None
+            heading_positions.update(range(*heading.span()))
         end = closer_pos
         for span, is_plain_ordinal, _item_end in items:
             if is_plain_ordinal and span[0] not in heading_positions:
@@ -23197,16 +23286,27 @@ def _nz_recall_income_test_spans(
             "reference to",
             "as if",
             "instead of",
-        } or prev_word in {"under", "of"}
+        } or prev_word in {"under", "of", "assigns"}
         line_start = match.start() == 0 or text[match.start() - 1] in "\r\n"
         if not has_statutory_intro:
-            if not (line_start and _NZ_RECALL_MEANS_AFTER.match(text, match.end())):
+            if not (
+                line_start and _closer_matches(_NZ_RECALL_MEANS_AFTER, text, match.end())
+            ):
                 continue
         if _NZ_RECALL_OPERAND_FOLLOWER.match(text, match.end()):
             continue
-        if _NZ_RECALL_INCOME_TEST_CLOSER.match(text, match.end()) is None:
+        spans = [match.span("ordinal")]
+        cursor = match.end()
+        cont = _NZ_RECALL_INCOME_TEST_CONTINUATION.match(text, cursor)
+        if cont is not None and cont.start() not in heading_positions:
+            if _NZ_RECALL_OPERAND_FOLLOWER.match(text, cont.end()):
+                continue
+            spans.append(cont.span("ordinal"))
+            cursor = cont.end()
+        if not _closer_matches(_NZ_RECALL_INCOME_TEST_CLOSER, text, cursor):
             continue
-        yield match.span("ordinal")
+        for span in spans:
+            yield span
 
 
 def _nz_recall_heading_positions(source_text: str) -> set[int]:
@@ -23217,6 +23317,8 @@ def _nz_recall_heading_positions(source_text: str) -> set[int]:
     for _ in _nz_recall_locator_spans(text, heading_positions):
         pass
     for _ in _nz_recall_part_of_schedule_spans(text, heading_positions):
+        pass
+    for _ in _nz_recall_ita_section_spans(text, heading_positions):
         pass
     return heading_positions
 
@@ -23235,11 +23337,21 @@ def _nz_numeric_recall_discharge_spans(
         return frozenset()
     text = source_text.translate(_NUMERIC_RECALL_IDENTIFIER_TRANSLATION)
     heading_positions: set[int] = set()
-    # Collect headings across both locator passes before emitting spans so an
-    # outer Schedule heading shields any inner locator written inside it.
-    candidate_locator_spans = tuple(
-        _nz_recall_locator_spans(text, heading_positions)
-    ) + tuple(_nz_recall_part_of_schedule_spans(text, heading_positions))
+    incompatible_positions: set[int] = set()
+    # Collect headings across locator and ITA passes before emitting spans so an
+    # outer Schedule or ITA section heading shields any inner locator inside it.
+    locator_pass = tuple(
+        _nz_recall_locator_spans(text, heading_positions, incompatible_positions)
+    )
+    part_pass = tuple(
+        (lead_start, span)
+        for lead_start, span in _nz_recall_part_of_schedule_spans(
+            text, heading_positions
+        )
+        if lead_start not in incompatible_positions
+    )
+    candidate_locator_spans = locator_pass + part_pass
+    ita_spans = tuple(_nz_recall_ita_section_spans(text, heading_positions))
     locator_spans = frozenset(
         span
         for lead_start, span in candidate_locator_spans
@@ -23247,7 +23359,7 @@ def _nz_numeric_recall_discharge_spans(
     )
     # Shield numbers inside a heading only when a legal parent closes the reference.
     return locator_spans.union(
-        _nz_recall_ita_section_spans(text, heading_positions),
+        ita_spans,
         _nz_recall_income_test_spans(text, heading_positions),
         (
             match.span("year")
