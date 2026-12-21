@@ -1233,6 +1233,8 @@ def test_status_in_a_wrapped_list_lead_in_is_refused(source):
         "more members.",
         "For the first 4 months of employment, if outlays exceed $40, the flat "
         "deduction is allowed.",
+        "During the first 6 months: if outlays exceed $40, the flat deduction is "
+        "allowed.",
     ],
 )
 def test_second_numeric_condition_in_the_region_is_refused(clause):

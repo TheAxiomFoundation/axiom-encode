@@ -48724,7 +48724,12 @@ def _clause_comparison_witness(
     # before the condition region ("For the first 4 months, if ...").
     region_start = clause.find(condition)
     clause_prefix = clause[: max(region_start, 0)]
-    clause_prefix = re.split(r"(?<=[.!?:])\s+", clause_prefix)[-1]
+    # Cut at a sentence end, or at a colon only where a list marker follows
+    # (the list's lead-in); a run-in heading inside the item stays.
+    clause_prefix = re.split(
+        r"(?<=[.!?])\s+(?=[A-Z(])|:\s*(?=[\u25cf\u2022\u25aa\u25e6*-]\s|\(\s*[0-9A-Za-z]{1,4}\s*\)\s)",
+        clause_prefix,
+    )[-1]
     case_environment = _formula_environment_for_case(
         dict(formula_environment), pair_cases[0]
     )
