@@ -318,13 +318,17 @@ The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
-- `printed`: the unit text, or the evidence text of an `effective_period`
-  proof atom of the same rule whose `source.corpus_citation_path` is the
-  unit's own requested or resolved path, prints the date (`text_prints_date`).
-  An atom that cites another unit, or no unit, is no support. For a sliced
-  unit, an atom that cites the stored parent counts only for an evidence
-  text inside the slice body: a sibling paragraph does not date the slice.
-  A date derived
+- `printed`: the unit text prints the date (`text_prints_date`), or the
+  evidence text of an `effective_period` proof atom of the same rule whose
+  `source.corpus_citation_path` is the unit's requested path prints it, and
+  that text lies outside the unit text (`start_date_proof_texts`, such as a
+  source history). An evidence text inside the unit text adds nothing: the
+  unit text is read already, and a fragment cut from it can print a date the
+  text does not (`March 2026` cut from `15 March 2026`). An outside text is
+  read alone, without a month with a year or a day-first date at its very
+  start, which may have lost its day number (`excerpt_prints_date`). An atom
+  that cites another unit, the stored parent of a slice, or no unit, is no
+  support. A date derived
   from a printed one (the day after it, the first day of a printed year or
   fiscal year) is not printed.
 - `heading`: the unit's witnessed publisher heading states it in the
@@ -337,7 +341,8 @@ versions), in this order (`start_basis`):
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
   strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
   differs from `source_as_of`. A `CURRENCY_DATE_FIELDS` date is no basis
-  while an `EFFECTIVE_DATE_FIELDS` field states a date: the effective date
+  while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
+  a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`), no heading
@@ -348,17 +353,20 @@ versions), in this order (`start_basis`):
   `STATED_DATE_NOTE_FIELDS` that prints a date, and no other string, at any
   depth, that holds an ISO date other than `source_as_of` or prints a date in
   any other form (`metadata_text_prints_date`: a calendar date, a month with
-  a year, a fiscal year, or a short date after a temporal label such as
-  `Rev. 10-24`; a bare year is not a date there, so a section number or an
-  identifier does not count, and a numeric date needs a four-digit year, so
-  a memo number such as `PM 06-24-07` does not count); only the capture
+  a year (also joined by a dash or slash: `03-2026`, `March-2026`), a fiscal
+  year, or a short date after a temporal label such as `Rev. 10-24`; a bare
+  year is not a date there, so a section number or an identifier does not
+  count, and a numeric date needs a four-digit year or is a slash date with
+  a valid month and day (`3/1/26`), so a memo number such as `PM 06-24-07`
+  does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
   and on a US Code row the top-level `created_date` are exempt), and the
   `expression_date` equals `source_as_of`.
 
-`created_date` is a capture field only on a row whose `source_url` host,
-parsed from the URL, is exactly `uscode.house.gov`: the US Code ingest writes
+`created_date` is a capture field only on a row whose `source_url` is an
+`http` or `https` URL whose host, parsed from the URL, is exactly
+`uscode.house.gov`: the US Code ingest writes
 there the date its USLM file was made. On any other row, or with no
 `source_url`, it stays a stated date, because another ingest writes an
 enactment date under that name. The resolver reads `source_url` beside the
@@ -371,6 +379,12 @@ therefore reads the row of its stored parent. A composed unit (a container
 whose text is built from its child rows) also reads every attested component
 row, found by its full row identity: what any of them states counts as the
 unit's metadata, and when one of them cannot be read, the metadata is unread.
+The dates of a component row count as the unit's own row dates do: a
+component `expression_date` that differs from that row's `source_as_of` is a
+stated date (`component_rows.expression_date`), and a component row whose
+`source_as_of` differs from the unit's, or whose dates are not ISO dates,
+states a date that is no basis (`component_rows.source_as_of`). Each bars
+the snapshot.
 The validator, the encoder prompt and the promotion manifest writer build the
 evidence with the same function (`candidate_start_date_evidence`).
 
@@ -419,19 +433,21 @@ The two reviewed lanes that change a module of main differ (owner decision
 verified bytes of the signed predecessor module to the target's validation
 (`repair_predecessor_rulespec`), and a start that is byte-equal to the
 predecessor's start of the same rule and the same version is carried
-(`carried_start_sites`): the same rule label, the same field
+(`carried_start_sites`): the same rule index and label, the same field
 (`versions[N].effective_from`, `versions[N].from` or the rule-level field),
 the same date for the engine, and the same scalar text, style and tag in the
 YAML. Every changed, added or moved start is a new candidate's start and gets
 the full rule; a repair with no signed predecessor, or one that cannot be
-read, carries nothing. A reviewed-replacement promotion is a new encode and
+read, carries nothing, and so does a file (candidate or predecessor) where
+two rules share a label (a repeated name, or a name such as `rules[2]` that
+is also the label of an unnamed rule). A reviewed-replacement promotion is a new encode and
 stays strict: its validation gets no predecessor, so a start carried over
 from the replaced module needs a basis like any other.
 
 Known limits of the rule:
 
-- `created_date` is a capture field only on US Code rows (host exactly
-  `uscode.house.gov`). On every other row it stays a stated date, because the
+- `created_date` is a capture field only on US Code rows (an http(s) URL on
+  the host `uscode.house.gov`). On every other row it stays a stated date, because the
   P.L. 119-21 ingest writes the enactment date of the law under that name; a
   date-silent unit on such a row has no snapshot basis.
 - The unit text and the metadata strings use different date readers. The unit
