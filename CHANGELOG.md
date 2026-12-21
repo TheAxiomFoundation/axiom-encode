@@ -1,3 +1,7 @@
+## 0.2.2491
+
+- Release table footnote markers, sentence list labels, captions and split form codes from numeric recall by position (#2749)
+
 ## 0.2.2490
 
 - Read a proven running header line as typography, not arithmetic (#2746)
