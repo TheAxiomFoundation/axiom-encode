@@ -48115,7 +48115,8 @@ _NEGATIVE_EFFECT_CUE = re.compile(
 # $35 disregard"); anything else resolves strict.
 _DISREGARD_WORD = re.compile(r"\bdisregard\b", flags=re.IGNORECASE)
 _DISREGARD_NOUN_POSITION = re.compile(
-    r"(?:\b(?:the|a|an|this|that|each|any|such)|\$[\d,.]+|\d[\d,.]*%?)\s+$",
+    r"(?:\b(?:the|a|an|this|that|each|any|such)|\$\d(?:[\d,.]*\d)?"
+    r"|\b\d(?:[\d,.]*\d)?%?)\s+$",
     flags=re.IGNORECASE,
 )
 
