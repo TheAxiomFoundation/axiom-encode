@@ -661,9 +661,14 @@ _MAY_DATE = re.compile("|".join(_month_forms("May")))
 # (``3/1/26``): in row metadata a bare number such as a section (``2014``) or
 # an identifier (``/us/usc/t7/s2014``) is no date, and neither is a memo or
 # outline number (``PM 06-24-07``, ``WAG 03-16-02``). A month with a year
-# also counts with a dash or slash (``03-2026``, ``March-2026``). A short
-# date after a temporal label (``Rev. 10-24``) is read by
-# :func:`metadata_text_prints_date`.
+# also counts with a dash or slash (``03-2026``, ``March-2026``), and so do
+# a dotted date with a valid day and month (``1.1.2026``, ``2026.01.01``), a
+# day, month name and year (``01-Jan-2026``), a month name with an
+# apostrophe year (``Jan '26``), a state fiscal year (``SFY26``) and a
+# month-and-year stamp alone at the start or end of a line (``10/24 VOLUME
+# V``). A short date after a temporal label (``Rev. 10-24``) is read by
+# :func:`metadata_text_prints_date`. These forms are shared: the unit text
+# reads them too (:func:`text_prints_any_date`).
 _METADATA_DATE = re.compile(
     "|".join(
         (
@@ -676,8 +681,22 @@ _METADATA_DATE = re.compile(
             # 03-2026, March-2026, Mar/2026, May-2026.
             r"(?<![\w/-])(?:0?[1-9]|1[0-2])-(?:19|20)\d{2}(?![\w/-])",
             rf"\b(?:{_MONTH_WORD}|may)[-/](?:19|20)\d{{2}}(?![\d/-])",
+            # 1.1.2026, 15.03.2026, 2026.01.01: a dotted date, valid day and month.
+            r"(?<![\d.])(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|[12]\d|3[01])\."
+            r"(?:19|20)\d{2}(?!\.?\d)",
+            r"(?<![\d.])(?:19|20)\d{2}\.(?:0?[1-9]|1[0-2])\."
+            r"(?:0?[1-9]|[12]\d|3[01])(?!\.?\d)",
+            # 01-Jan-2026, 1/Jan/26.
+            rf"(?<![\w/-])\d{{1,2}}[-/](?:{_MONTH_WORD}|may)[-/]\d{{2,4}}(?![\w/-])",
+            # Jan '26.
+            rf"\b(?:{_MONTH_WORD}|may)\s*'\d{{2}}(?!\d)",
+            # 10/24 alone at the start of a line before a stamp in capitals,
+            # or at the end of a line.
+            r"(?m:^)[ \t]*(?:0?[1-9]|1[0-2])/\d{2}(?=[ \t]+[A-Z]{2,}|[ \t]*(?m:$))",
+            r"(?<![\w/.-])(?:0?[1-9]|1[0-2])/\d{2}[ \t]*(?m:$)",
             *_month_forms(_MONTH_WORD),
-            r"\bFY\s?\d{2}(?:\d{2})?\b",
+            # FY26, FY 2026, SFY26.
+            r"\bS?FY\s?\d{2}(?:\d{2})?\b",
         )
     ),
     re.IGNORECASE,
@@ -687,9 +706,23 @@ _METADATA_DATE = re.compile(
 def text_prints_any_date(text: str) -> bool:
     """Whether ``text`` prints anything that reads as a calendar date or year.
 
-    Deliberately broad: a revision stamp, a fiscal year or a bare year all
-    count. A unit with any of them is not date-silent, and the check leaves it
-    alone.
+    Deliberately broad: every form that a metadata string can print
+    (:func:`metadata_text_prints_date`: one shared pattern set), and also a
+    bare year and a numeric date with a two-digit year (``07-17-26``), which
+    in metadata are identifiers. Such a unit text is not date-silent: it bars
+    the snapshot.
+    """
+
+    return _legacy_text_prints_any_date(text) or metadata_text_prints_date(text)
+
+
+def _legacy_text_prints_any_date(text: str) -> bool:
+    """The unit-text forms that are not metadata forms (bare year, 07-17-26).
+
+    Alone, this is also the earlier reader of the manual-only check of
+    ``validate`` (:func:`date_silent_start_issues` without the basis rule),
+    which takes a unit that prints a date out of that check: a broader
+    reader there would check fewer existing modules.
     """
 
     return bool(_ANY_DATE.search(text) or _MAY_DATE.search(text))
@@ -1067,10 +1100,11 @@ def _run_dated(run: str, label: str | None) -> bool:
 def metadata_text_prints_date(text: str) -> bool:
     """Whether a row metadata string prints a date in any form.
 
-    A calendar date, a month with a year, a fiscal year (the forms of
-    :func:`text_prints_any_date` without the bare year), or a short date
-    after a temporal label (``Rev. 10-24``: :func:`heading_looks_dated` with
-    a label in the text).
+    A calendar date, a month with a year, a fiscal year and the other shared
+    forms of ``_METADATA_DATE`` (the unit text reads them too, with the bare
+    year: :func:`text_prints_any_date`), or a short date after a temporal
+    label (``Rev. 10-24``: :func:`heading_looks_dated` with a label in the
+    text).
     """
 
     return bool(
@@ -1987,7 +2021,7 @@ def date_silent_start_issues(
     if (
         not is_manual_citation(corpus_citation_path)
         or evidence.amendment_context
-        or text_prints_any_date(source_text)
+        or _legacy_text_prints_any_date(source_text)
     ):
         return []
     # The analyzer's ordinary mapping may already contain PyYAML-expanded

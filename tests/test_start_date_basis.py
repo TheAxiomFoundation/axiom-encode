@@ -2055,3 +2055,46 @@ def test_a_day_first_date_with_of_prints_that_day_not_the_month(text):
 def test_month_names_are_read_with_their_capital(text, value, printed):
     assert sde.text_prints_date(text, value) is printed
     assert sde.excerpt_prints_date(text, value) is printed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Rev. 10-24 Standards for the household.",
+        "Effective 1/26 the standard is $200.",
+        "Effective Jan '26 the standard is $200.",
+        "Jan '26 standards apply.",
+        "Effective SFY26 the standard is $200.",
+        "SFY26 standards apply.",
+        "Effective 01-Jan-2026 the standard is $200.",
+        "Standards in force from 01-Jan-2026.",
+        "10/24 VOLUME V, PART VI, PAGE 1\\nThe household pays the expense.",
+        "The household pays the expense.\\n10/24",
+        "Effective 1.1.2026 the standard is $200.",
+        "Standards in force from 1.1.2026.",
+        "Effective 2026.01.01 the standard is $200.",
+        "Standards in force from 2026.01.01.",
+    ],
+)
+def test_the_unit_text_reads_the_metadata_date_forms(text):
+    text = text.replace("\\n", "\n")
+    assert sde.text_prints_any_date(text)
+    assert sde.metadata_text_prints_date(text)
+    ev = evidence()
+    assert "the unit text prints a date" in ev.snapshot_barriers(text)
+    assert found(module("2026-08-01"), ev, text=text) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A fraction, a section number and an outline number are no dates.
+        "The household counts 1/12 of the annual income.",
+        "See section 2410.10.00 and 1.1.2 of the manual.",
+        "Follow WAG 03-16-02 for the work requirement.",
+    ],
+)
+def test_numbers_in_metadata_stay_no_dates(text):
+    assert not sde.metadata_text_prints_date(text)
