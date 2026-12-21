@@ -255,7 +255,12 @@ def test_us_row_pair_credits_the_same_source_condition_as_flat_cases():
     assert not pair_findings(_rows())
 
 
-def test_sole_row_pair_cannot_reuse_independently_discharged_branch_witness():
+@pytest.mark.parametrize(
+    "counterfactual_first", [True, False], ids=["cf_then_p", "p_then_cf"]
+)
+def test_sole_row_pair_cannot_reuse_independently_discharged_branch_witness(
+    counterfactual_first,
+):
     citation = "nz/statute/act/public/2025/0101/section/17"
     reference = "nz:statutes/act/public/2025/0101/section/17#"
     counterfactual = (
@@ -263,7 +268,11 @@ def test_sole_row_pair_cannot_reuse_independently_discharged_branch_witness():
         "of the Act did not prohibit an award."
     )
     payment = "The payment is payable if an award is not prohibited."
-    source = f"(1) {counterfactual}\n(2) {payment}"
+    clauses = (
+        (counterfactual, payment) if counterfactual_first else (payment, counterfactual)
+    )
+    first, second = clauses
+    source = f"(1) {first}\n(2) {second}"
     payload = _payload()
     payload["module"]["source_verification"]["corpus_citation_path"] = citation
     payload["inputs"][0]["name"] = "award_prohibited"
@@ -278,7 +287,7 @@ def test_sole_row_pair_cannot_reuse_independently_discharged_branch_witness():
                         "kind": "exception",
                         "source": {"corpus_citation_path": citation, "excerpt": clause},
                     }
-                    for clause in (counterfactual, payment)
+                    for clause in clauses
                 ]
             }
         },
@@ -299,17 +308,17 @@ def test_sole_row_pair_cannot_reuse_independently_discharged_branch_witness():
     rows = [{**case, "input": {}} for case in repeat]
 
     # The first condition takes the shared pair before the NZ counterfactual
-    # filter runs. Changing how the same facts are written cannot free that pair.
+    # filter runs. The payment is already covered when it comes first.
+    expected = (
+        [("1 condition(s) unpaired", f"(2) {payment}")] if counterfactual_first else []
+    )
     for shape, cases in (("flat", flat), ("repeat", repeat), ("row", rows)):
         findings = [
-            issue
+            (issue.found, issue.evidence)
             for issue in _issues(payload, source, cases, citation=citation)
             if issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
         ]
-        assert len(findings) == 1, shape
-        (finding,) = findings
-        assert finding.found == "1 condition(s) unpaired", shape
-        assert finding.evidence == f"(2) {payment}", shape
+        assert findings == expected, shape
 
 
 @pytest.mark.parametrize("matching_boundary", [True, False])

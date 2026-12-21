@@ -14,6 +14,7 @@ import yaml
 
 import scripts.check_candidate_source_pin as pin_mod
 from axiom_encode import infra_checks
+from tests.environment_assertions import Names
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_candidate_source_pin.py"
@@ -33,16 +34,18 @@ BOUND = (
 UNBOUND = BOUND.replace(f"    source_sha256: {PIN}\n".encode(), b"")
 
 
-def environment(**overrides: str) -> dict[str, str]:
-    return {
-        "SOURCE_BUNDLE_JSON": PROMOTION,
-        "COUNTRY": "xx",
-        "RULESPEC_REF": REF,
-        "REPLACE_RULESPEC_PATH": PATH,
-        "CITATION": CITATION,
-        "GH_TOKEN": "token-value",
-        **overrides,
-    }
+def promotion_inputs(**overrides: str) -> Names:
+    return Names(
+        {
+            "SOURCE_BUNDLE_JSON": PROMOTION,
+            "COUNTRY": "xx",
+            "RULESPEC_REF": REF,
+            "REPLACE_RULESPEC_PATH": PATH,
+            "CITATION": CITATION,
+            "GH_TOKEN": "token-value",
+            **overrides,
+        }
+    )
 
 
 def serving(raw: bytes):
@@ -72,7 +75,7 @@ def forbidden_fetch(*_args):
 )
 def test_every_other_dispatch_passes_without_a_read(source_bundle):
     status, message = pin_mod.evaluate(
-        environment(SOURCE_BUNDLE_JSON=source_bundle), fetch=forbidden_fetch
+        promotion_inputs(SOURCE_BUNDLE_JSON=source_bundle), fetch=forbidden_fetch
     )
     assert status == 0
     assert "not a reviewed-candidate promotion" in message
@@ -80,7 +83,7 @@ def test_every_other_dispatch_passes_without_a_read(source_bundle):
 
 def test_a_bound_candidate_passes_and_is_read_at_the_exact_ref():
     fetch, calls = serving(BOUND)
-    status, message = pin_mod.evaluate(environment(), fetch=fetch)
+    status, message = pin_mod.evaluate(promotion_inputs(), fetch=fetch)
     assert status == 0
     assert calls == [("TheAxiomFoundation/rulespec-xx", REF, PATH, "token-value")]
     assert "protected job still binds" in message
@@ -88,7 +91,7 @@ def test_a_bound_candidate_passes_and_is_read_at_the_exact_ref():
 
 def test_an_unbound_candidate_is_refused_with_the_command():
     fetch, _calls = serving(UNBOUND)
-    status, message = pin_mod.evaluate(environment(), fetch=fetch)
+    status, message = pin_mod.evaluate(promotion_inputs(), fetch=fetch)
     assert status == 1
     assert "REFUSED before the signing approval" in message
     assert "source_sha256` is missing" in message
@@ -108,7 +111,7 @@ def test_an_unbound_candidate_is_refused_with_the_command():
 )
 def test_a_malformed_pin_or_another_shape_fails_closed(raw):
     fetch, _calls = serving(raw)
-    status, message = pin_mod.evaluate(environment(), fetch=fetch)
+    status, message = pin_mod.evaluate(promotion_inputs(), fetch=fetch)
     assert status == 1
     assert "REFUSED" in message
 
@@ -134,7 +137,9 @@ def test_a_malformed_pin_or_another_shape_fails_closed(raw):
     ],
 )
 def test_inputs_that_name_no_exact_candidate_are_refused_without_a_read(overrides):
-    status, message = pin_mod.evaluate(environment(**overrides), fetch=forbidden_fetch)
+    status, message = pin_mod.evaluate(
+        promotion_inputs(**overrides), fetch=forbidden_fetch
+    )
     assert status == 1
     assert "do not name one exact candidate primary" in message
 
@@ -143,7 +148,7 @@ def test_a_failed_read_fails_closed():
     def fetch(*_args):
         raise pin_mod.CandidateReadError("GitHub did not return the file (HTTP 404)")
 
-    status, message = pin_mod.evaluate(environment(), fetch=fetch)
+    status, message = pin_mod.evaluate(promotion_inputs(), fetch=fetch)
     assert status == 1
     assert "could not read the candidate primary" in message
     assert "HTTP 404" in message
@@ -339,7 +344,10 @@ def test_the_step_cannot_be_skipped_and_gets_only_dispatch_inputs_and_the_read_t
         "COUNTRY": "${{ inputs.country }}",
         "RULESPEC_REF": "${{ inputs.rulespec_ref }}",
         "REPLACE_RULESPEC_PATH": "${{ inputs.replace_rulespec_path }}",
-        "SOURCE_BUNDLE_JSON": "${{ inputs.source_bundle_json }}",
+        "ATOMIC_SOURCE_JSON_FILE": "${{ steps.source_bundle_input.outputs.path }}",
+        "ATOMIC_SOURCE_JSON_SHA256": (
+            "${{ steps.source_bundle_input.outputs.sha256 }}"
+        ),
     }
     assert step["run"].strip() == (
         'python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/'

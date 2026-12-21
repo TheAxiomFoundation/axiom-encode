@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 from axiom_encode.cli import APPLIED_ENCODING_MANIFEST_SCHEMA
+from tests.environment_assertions import Names
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/targeted-signed-reencode.yml"
@@ -109,16 +110,19 @@ def init(repository: Path) -> str:
     ).strip()
 
 
-def child_env(tmp_path: Path, *, switch_on: bool, **extra: str) -> dict:
+def child_variables(tmp_path: Path, *, switch_on: bool, **extra: str) -> Names:
     """The environment of a child interpreter that runs workflow code."""
     site = tmp_path / ("site-on" if switch_on else "site-off")
     site.mkdir(exist_ok=True)
     (site / "sitecustomize.py").write_text(SWITCH_ON if switch_on else SWITCH_OFF)
-    return {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join([str(site), str(ROOT / "src")]),
-        **extra,
-    }
+    return Names(
+        {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "PYTHONPATH": os.pathsep.join([str(site), str(ROOT / "src")]),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            **extra,
+        }
+    )
 
 
 class Packaging:
@@ -173,7 +177,7 @@ class Packaging:
             check=False,
             capture_output=True,
             text=True,
-            env=child_env(
+            env=child_variables(
                 self.tmp_path,
                 switch_on=switch_on,
                 CITATION=citation(lead),
@@ -502,7 +506,7 @@ def run_metadata(tmp_path: Path, units, *, switch_on=True):
         check=False,
         capture_output=True,
         text=True,
-        env=child_env(
+        env=child_variables(
             tmp_path,
             switch_on=switch_on,
             CITATION=citation("a"),
@@ -614,11 +618,13 @@ def test_the_commit_message_names_every_unit(tmp_path, payload, message):
         ],
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": citation("a"),
-            "atomic_source_payload": json.dumps(payload),
-        },
+        env=Names(
+            {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "CITATION": citation("a"),
+                "atomic_source_payload": json.dumps(payload),
+            }
+        ),
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines() == ["checkpoint", message]
@@ -652,7 +658,7 @@ def prepare_units(tmp_path: Path, source: str, *, switch_on: bool):
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        env=child_env(tmp_path, switch_on=switch_on, ATOMIC_SOURCE_JSON=source),
+        env=child_variables(tmp_path, switch_on=switch_on, ATOMIC_SOURCE_JSON=source),
     )
 
 
@@ -664,9 +670,17 @@ def test_the_publication_step_reads_the_units_without_a_token(tmp_path):
     preparation = step("Prepare reviewed lane pull request branch")
     publication = step("Push lane branch and open draft pull request")
     assert "secrets." not in str(preparation.get("env", {}))
-    assert (
-        preparation["env"]["ATOMIC_SOURCE_JSON"] == "${{ inputs.source_bundle_json }}"
+    assert preparation["env"]["ATOMIC_SOURCE_JSON_FILE"] == (
+        "${{ steps.source_bundle_input.outputs.path }}"
     )
+    assert preparation["env"]["ATOMIC_SOURCE_JSON_SHA256"] == (
+        "${{ steps.source_bundle_input.outputs.sha256 }}"
+    )
+    assert "ATOMIC_SOURCE_JSON" not in preparation["env"]
+    # The units fragment reads ATOMIC_SOURCE_JSON, which the step loads from
+    # the verified file before the fragment runs.
+    loader = preparation["run"].index("export ATOMIC_SOURCE_JSON\n")
+    assert loader < preparation["run"].index('promotion_units=""')
     assert 'echo "promotion_units=$promotion_units"' in preparation["run"]
     assert 'echo "promotion_unit_count=$promotion_unit_count"' in preparation["run"]
     outputs = "${{ steps.reviewed_lane_pull_request_branch.outputs."
@@ -723,12 +737,14 @@ def publish_title_and_body(units: str, count: str) -> list[str]:
         capture_output=True,
         text=True,
         check=True,
-        env={
-            **os.environ,
-            "CITATION": citation("a"),
-            "PROMOTION_UNITS": units,
-            "PROMOTION_UNIT_COUNT": count,
-        },
+        env=Names(
+            {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "CITATION": citation("a"),
+                "PROMOTION_UNITS": units,
+                "PROMOTION_UNIT_COUNT": count,
+            }
+        ),
     )
     return completed.stdout.splitlines()
 

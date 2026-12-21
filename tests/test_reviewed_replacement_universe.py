@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import reviewed_replacement_universe as universe
+from tests.environment_assertions import hides_environment
 
 PRIMARY = "us/statutes/1/rate.yaml"
 
@@ -2670,7 +2671,9 @@ def test_r4_2_counters_never_decide_the_stage(
     b, _c = _trees(
         tmp_path, _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST}), {}
     )
-    monkeypatch.setattr(cli, "_execute_rulespec_test_file", lambda *a, **k: outcome)
+    monkeypatch.setattr(
+        cli, "_execute_rulespec_test_file", hides_environment(lambda *a, **k: outcome)
+    )
     result = universe.run_companion_tests(
         real_engine.root, b, "us/statutes/1/amount.yaml"
     )
@@ -2876,6 +2879,7 @@ def test_r4_2_a_composer_timeout_is_a_composition_stage_refusal(
     composer = str(Path(tools.composer).resolve())
     real_run = validator_pipeline.subprocess.run
 
+    @hides_environment
     def timing_out(command, *args, **kwargs):
         if command and str(command[0]) == composer:
             raise real_subprocess.TimeoutExpired(command, kwargs.get("timeout", 300))

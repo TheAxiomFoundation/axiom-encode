@@ -33,6 +33,7 @@ from axiom_encode.cli import (
     cmd_promote_reviewed_candidate,
 )
 from axiom_encode.reviewed_pr_admission import AdmissionError
+from tests.environment_assertions import Names, hides_environment, unset_variable
 from tests.test_cli import (
     AXIOM_ENCODE_TEST_VERSION,
     TEST_APPLY_SIGNING_BROKER,
@@ -96,7 +97,7 @@ def candidate(tmp_path: Path, imports: dict | None = None) -> tuple[Path, str]:
         ["git", "-C", str(repo), "commit", "-m", "candidate"],
         check=True,
         capture_output=True,
-        env={**os.environ, **GIT_DATE},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_DATE}),
     )
     return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
 
@@ -205,6 +206,7 @@ class Run:
         """The corpus source text of one unit."""
         return f"source text of {cited}\n"
 
+    @hides_environment
     def _validate(self, result, **_kwargs):
         name = result.citation.rsplit("/", 1)[1]
         hidden = vars(result).get(cli._PROMOTION_BATCH_ISOLATION_ATTR, ())
@@ -242,10 +244,12 @@ class Run:
             raise AdmissionError("candidate has unresolved changes requested")
         return value
 
+    @hides_environment
     def _install(self, files, **kwargs):
         self.installs.append(sorted(Path(target).name for target, _raw in files))
         return self._real_install(files, **kwargs)
 
+    @hides_environment
     def _verify(self, repo, relative, **_kwargs):
         name = Path(relative).stem
         issues = ["signature mismatch"] if name == self.fail_verification else []
@@ -450,7 +454,7 @@ def test_a_batch_of_one_equals_the_single_unit_promotion(tmp_path, on, monkeypat
         ["git", "-C", str(repo), "commit", "-m", "one unit"],
         check=True,
         capture_output=True,
-        env={**os.environ, **GIT_DATE},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_DATE}),
     )
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
     as_batch = Run(
@@ -1181,13 +1185,20 @@ def script(monkeypatch, tmp_path):
             str(tmp_path / "selector.json"),
         ],
     )
-    monkeypatch.setattr(module.subprocess, "check_output", lambda *a, **kw: "a" * 40)
-    module.verified = []
     monkeypatch.setattr(
-        admission,
-        "verify_reviewed_pr",
-        lambda selector: module.verified.append(selector),
+        module.subprocess, "check_output", hides_environment(lambda *a, **kw: "a" * 40)
     )
+    module.verified, module.switches = [], []
+    # No read token in these runs: the preflight passes an empty value
+    # (an anonymous read, as before the token).
+    if "AXIOM_ADMISSION_READ_TOKEN" in os.environ:
+        unset_variable(monkeypatch, "AXIOM_ADMISSION_READ_TOKEN")
+
+    def verify(selector, **switch):
+        module.verified.append(selector)
+        module.switches.append(switch)
+
+    monkeypatch.setattr(admission, "verify_reviewed_pr", verify)
     monkeypatch.setattr(
         module,
         "load",
@@ -1229,6 +1240,13 @@ def test_the_preflight_builds_the_batch_selector_from_the_list(
     }
     # The provisioner reads the file back with the same function.
     assert script.verified == [admission.selector_from_payload(written)]
+    # The preflight may wait for the reset, and reserves the reads the rest
+    # of the job takes: 23 + 2k for the k units of a batch without review
+    # records.
+    units = len(written["units"])
+    assert units > 1 and script.switches == [
+        {"may_wait_for_reset": True, "reserve_reads": 23 + 2 * units, "read_token": ""}
+    ]
     assert len((tmp_path / "selector.json").read_bytes()) <= 4096
     assert (tmp_path / "output").read_text() == "enabled=true\n"
 
@@ -1265,6 +1283,9 @@ def test_the_preflight_without_units_writes_the_single_selector(
     written = json.loads((tmp_path / "selector.json").read_text())
     assert set(written) == set(admission.PromotionSelector.__dataclass_fields__)
     assert script.verified == [admission.PromotionSelector(**written)]
+    assert script.switches == [
+        {"may_wait_for_reset": True, "reserve_reads": 25, "read_token": ""}
+    ]
 
 
 def test_the_citation_input_must_be_a_unit_of_the_list(

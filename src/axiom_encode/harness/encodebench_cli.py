@@ -3,12 +3,15 @@
     python -m axiom_encode.harness.encodebench_cli facts ...
     python -m axiom_encode.harness.encodebench_cli report ...
     python -m axiom_encode.harness.encodebench_cli encoder-track ...
+    python -m axiom_encode.harness.encodebench_cli reference ...
 
 ``facts`` builds the fact table (JSON lines) from queue ``results.jsonl``
 files, ``eval-suite`` outputs and/or local A/B attempt record files. ``report`` cuts it into sliced tables
 and one ``/ops`` summary row. ``encoder-track`` pairs two encoder arms of one
 suite, from ``eval-suite`` outputs or (``--input local``) from local A/B
-attempt records. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
+attempt records. ``reference`` folds one run of the reference set (or the
+stored queue attempts of a runtime that match its pins) into one ledger row
+with a paired comparison to the previous row. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
 they read local files and write only the paths given.
 """
 
@@ -16,7 +19,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -38,6 +44,22 @@ from axiom_encode.harness.encodebench_local_ab import (
     read_local_runs,
     site_run_record,
 )
+from axiom_encode.harness.encodebench_reference import (
+    RESULTS_FILE_KEY,
+    append_ledger,
+    build_run,
+    check_manifest,
+    compare_rows,
+    fold_row,
+    load_reference,
+    previous_row,
+    read_ledger,
+    stored_outcomes,
+    write_records,
+)
+from axiom_encode.harness.encodebench_reference import (
+    site_run_record as reference_site_run_record,
+)
 from axiom_encode.harness.encodebench_report import (
     DEFAULT_MIN_N,
     ops_summary_row,
@@ -50,6 +72,8 @@ from axiom_encode.harness.encodebench_report import (
 )
 from axiom_encode.harness.encodebench_tags import UnitTags, compute_tags
 from axiom_encode.harness.eval_board import EvalBoardError
+
+_HEX_COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 
 
 def load_corpus_texts(provisions_dir: Path, wanted: Iterable[str]) -> dict[str, str]:
@@ -270,6 +294,162 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reference(args: argparse.Namespace) -> int:
+    reference = load_reference(args.reference)
+    manifest_sha = check_manifest(reference, args.suite_manifest)
+    if bool(args.run_dir) == bool(args.queue_results):
+        raise ValueError("give exactly one of --run-dir and --queue-results")
+    if args.run_dir:
+        if not args.corpus:
+            raise ValueError("--run-dir needs --corpus (the pinned corpus clone)")
+        texts = load_corpus_texts(
+            args.corpus / "data" / "corpus" / "provisions", reference.citations
+        )
+        run = build_run(args.run_dir, reference, args.suite_manifest, texts)
+        write_records(args.records_out or args.run_dir / "records.jsonl", run.records)
+        state = run.freeze["state"]
+        starts = [
+            r["timing"]["started_at"][:10]
+            for r in run.records
+            if r["kind"] == "attempt"
+        ]
+        row = fold_row(
+            reference,
+            run.outcomes,
+            origin="run",
+            encoder={
+                "version": state["encoder_version"],
+                "commit": state["encoder_commit"],
+            },
+            run_date=max(starts) if starts else date.today().isoformat(),
+            run_id=run.freeze["run_id"],
+            manifest_sha256=manifest_sha,
+        )
+    else:
+        if not args.corpus:
+            # Without the source texts the worked-example controls cannot be
+            # judged the same way as in a run row.
+            raise ValueError("--queue-results needs --corpus (the pinned corpus clone)")
+        texts = load_corpus_texts(
+            args.corpus / "data" / "corpus" / "provisions", reference.citations
+        )
+        if not (args.encoder_version and args.encoder_commit and args.policy_repo):
+            raise ValueError(
+                "--queue-results needs --encoder-version, --encoder-commit and "
+                "--policy-repo (to resolve recorded policy heads to trees)"
+            )
+        trees: dict[str, str | None] = {}
+
+        def tree_of(commit: str) -> str | None:
+            if not _HEX_COMMIT.match(commit):
+                return None
+            if commit not in trees:
+                result = subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(args.policy_repo),
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        "--end-of-options",
+                        commit + "^{tree}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                trees[commit] = (
+                    result.stdout.strip() if result.returncode == 0 else None
+                )
+            return trees[commit]
+
+        rows: list[dict[str, Any]] = []
+        for path in args.queue_results:
+            with Path(path).open(encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip():
+                        try:
+                            row = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(row, dict):
+                            row[RESULTS_FILE_KEY] = str(Path(path).resolve())
+                            rows.append(row)
+        outcomes, meta = stored_outcomes(
+            rows,
+            reference,
+            encoder_version=args.encoder_version,
+            policy_tree_of=tree_of,
+            texts=texts,
+        )
+        starts = sorted(
+            str(r.get("started_utc"))[:10]
+            for r in rows
+            if r.get("encoder_version") == args.encoder_version
+            and r.get("citation") in set(reference.citations)
+        )
+        row = fold_row(
+            reference,
+            outcomes,
+            origin="stored",
+            encoder={"version": args.encoder_version, "commit": args.encoder_commit},
+            run_date=starts[-1] if starts else date.today().isoformat(),
+            run_id=f"stored-{args.encoder_version}",
+            manifest_sha256=manifest_sha,
+            extra={"stored_selection": {**meta, "source_texts": len(texts or {})}},
+        )
+    if (
+        row["origin"] == "run"
+        and row["units_measured"] < row["units"]
+        and args.ledger
+        and not args.dry_run
+        and not args.allow_partial
+    ):
+        raise ValueError(
+            f"{row['units'] - row['units_measured']} units are not measured yet; "
+            "resume the run first, or pass --allow-partial (the ledger keeps one "
+            "run row per version)"
+        )
+    ledger_rows = read_ledger(args.ledger) if args.ledger else []
+    previous = previous_row(ledger_rows, row)
+    if previous is not None:
+        row["comparison"] = compare_rows(previous, row)
+    site = None
+    if args.site_run_out:
+        site = reference_site_run_record(
+            row,
+            published=args.published or date.today().isoformat(),
+            publish_local_unsigned=args.publish_local_unsigned,
+        )
+    if args.ledger and not args.dry_run:
+        append_ledger(args.ledger, row)
+    if args.row_out:
+        args.row_out.write_text(json.dumps(row, indent=1, sort_keys=True) + "\n")
+    if site is not None:
+        args.site_run_out.write_text(json.dumps(site, indent=2) + "\n")
+    summary = {
+        k: row[k]
+        for k in (
+            "origin",
+            "units_measured",
+            "attempts",
+            "gate_passes",
+            "substantive_passes",
+            "reviewer_yes",
+            "audit_findings",
+            "wrong_passes",
+            "audit_unmeasured",
+            "correct",
+            "minutes",
+        )
+    }
+    summary["version"] = row["encoder"]["version"]
+    summary["controls_refused_correctly"] = row["controls"]["refused_correctly"]
+    summary["comparison"] = row["comparison"]
+    print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m axiom_encode.harness.encodebench_cli",
@@ -366,6 +546,58 @@ def build_parser() -> argparse.ArgumentParser:
     )
     track.add_argument("--markdown-out", type=Path)
     track.set_defaults(func=cmd_encoder_track)
+
+    ref = sub.add_parser(
+        "reference", help="fold a reference-set run (or stored attempts) into a row"
+    )
+    ref.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("benchmarks/encodebench_reference_v1.expect.yaml"),
+    )
+    ref.add_argument(
+        "--suite-manifest",
+        type=Path,
+        default=Path("benchmarks/encodebench_reference_v1.yaml"),
+    )
+    ref.add_argument("--run-dir", type=Path, help="run folder of run_reference.py")
+    ref.add_argument(
+        "--corpus",
+        type=Path,
+        help="pinned corpus clone with its provisions (required with --run-dir "
+        "and with --queue-results)",
+    )
+    ref.add_argument(
+        "--records-out",
+        type=Path,
+        help="(--run-dir) local attempt records (default <run-dir>/records.jsonl)",
+    )
+    ref.add_argument(
+        "--queue-results", nargs="*", type=Path, help="queue results.jsonl files"
+    )
+    ref.add_argument("--encoder-version", help="(--queue-results) runtime version")
+    ref.add_argument("--encoder-commit", help="(--queue-results) runtime commit")
+    ref.add_argument(
+        "--policy-repo", type=Path, help="(--queue-results) policy clone for trees"
+    )
+    ref.add_argument("--ledger", type=Path, help="JSON-lines ledger to append to")
+    ref.add_argument(
+        "--dry-run", action="store_true", help="compare, but do not append"
+    )
+    ref.add_argument("--row-out", type=Path)
+    ref.add_argument("--site-run-out", type=Path, help="encodebench.org suite-run file")
+    ref.add_argument("--published", help="YYYY-MM-DD for the site run file")
+    ref.add_argument(
+        "--publish-local-unsigned",
+        action="store_true",
+        help="allow the site file of this local, unsigned run (labelled a local run)",
+    )
+    ref.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="append a run row with unmeasured units to the ledger",
+    )
+    ref.set_defaults(func=cmd_reference)
     return parser
 
 

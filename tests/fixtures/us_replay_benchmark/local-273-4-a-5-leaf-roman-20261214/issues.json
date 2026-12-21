@@ -1,0 +1,27 @@
+{
+  "id": "local-273-4-a-5-leaf-roman-20261214",
+  "run_id": "local-273-4-a-5-leaf-roman-20261214",
+  "citation": "us/regulation/7/273/4/a/5",
+  "module": "regulations/7-cfr/273/4/a/5.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:structure] Source branch (5) at paragraph (5) of us/regulation/7/273/4/a/5 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us/regulation/7/273/4/a/5(5)`; `corpus_citation_path` stays `us/regulation/7/273/4/a/5`.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 18 has no named scalar representation. `module.summary` is not consulted. First source location of 18: character (code point) offsets 398:400 in source.txt, paragraph (i) of us/regulation/7/273/4/a/5: `... severe form of trafficking in persons and who is under the age of 18, to the same extent as an alien who is admitted to the United ...`. All 2 values of this source without a named scalar, grouped by source branch, with character (code point) offsets in source.txt. Represent each of the 2 listed first in this attempt with a named scalar whose proof excerpt is copied verbatim from `source.txt`, or precisely defer the branch that states it. Displayed text is only a bounded locator. In paragraph (i) of us/regulation/7/273/4/a/5: 18 at 398:400: `... severe form of trafficking in persons and who is under the age of 18, to the same extent as an alien who is admitted to the United ...`; 21 at 634:636: `... of a victim of a severe form of trafficking in persons under 21 years of age, and who has received a derivative T visa, to the ...`;",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 21 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: (i)=18, (i)=21. Boundary details: (i)=18 at paragraph (i) of us/regulation/7/273/4/a/5; source `...has been subjected to a severe form of trafficking in persons and who is under the age of 18, to the same extent as an alien who is admitted...`; covering principal output(s) `adult_victim_relative_refugee_treatment`, `certified_trafficked_alien_refugee_treatment`, `minor_trafficked_alien_refugee_treatment`, `younger_victim_relative_refugee_treatment`; no input is compared directly with 18 | (i)=21 at paragraph (i) of us/regulation/7/273/4/a/5; source `...or unmarried minor sibling of a victim of a severe form of trafficking in persons under 21 years of age, and who has received a derivative T...`; covering principal output(s) `adult_victim_relative_refugee_treatment`, `certified_trafficked_alien_refugee_treatment`, `minor_trafficked_alien_refugee_treatment`, `younger_victim_relative_refugee_treatment`; no input is compared directly with 21. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:numeric-recall": 2,
+    "complete-source-unit:structure": 1,
+    "complete-source-unit:tests": 1
+  },
+  "error": null
+}

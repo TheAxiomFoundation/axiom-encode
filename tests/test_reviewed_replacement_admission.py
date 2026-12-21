@@ -420,7 +420,8 @@ def test_nothing_imports_the_module():
         if path.name == "reviewed_replacement_admission.py":
             continue
         text = path.read_text()
-        if path.name == "cli.py":
+        # The main command module only; other packages have their own cli.py.
+        if path == root / "src" / "axiom_encode" / "cli.py":
             for source in writer:
                 text = text.replace(source, "")
             # The parser exposes --replace only under the receipt switch.
@@ -445,6 +446,34 @@ def test_nothing_imports_the_module():
                 "reviewed_replacement_admission"
             )
             text = text.replace(enabled, "")
+        elif path.name == "reviewed_replacement_split.py":
+            # Inactive too. It imports this module only inside ``enabled()``
+            # after its own switch (off on main) has returned False, and
+            # inside ``split_scope`` after ``_require_enabled()`` has refused.
+            from axiom_encode import reviewed_replacement_split as rs
+
+            enabled = inspect.getsource(rs.enabled)
+            assert enabled.index("if not switch_on():") < enabled.index(
+                "reviewed_replacement_admission"
+            )
+            scope = inspect.getsource(rs.split_scope)
+            body = scope.split('"""', 2)[2]
+            assert body.lstrip().startswith("_require_enabled()")
+            text = text.replace(enabled, "").replace(scope, "")
+            assert "import" not in "".join(
+                line
+                for line in text.splitlines()
+                if "reviewed_replacement_admission" in line
+            ), path
+            continue
+        elif path.name == "reviewed_replacement_split_content.py":
+            # Inactive too. Its one import of this module is in ``_lane``,
+            # after ``_require_enabled()`` (both switches) has refused.
+            from axiom_encode import reviewed_replacement_split_content as rc
+
+            lane = inspect.getsource(rc._lane)
+            assert lane.split("\n", 1)[1].lstrip().startswith("_require_enabled()")
+            text = text.replace(lane, "")
         elif path.name == "reviewed_replacement_receipt.py":
             assert "import" not in "".join(
                 line

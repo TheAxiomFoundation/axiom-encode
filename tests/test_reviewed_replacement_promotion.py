@@ -24,7 +24,11 @@ import pytest
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import reviewed_replacement_review as replacement_review
 from axiom_encode import reviewed_replacement_universe as universe
+from axiom_encode.generalist_review_record import review_evidence_digests
+from tests.environment_assertions import Names, environment_variable, hides_environment
+from tests.generalist_review_fixtures import whole_review_coverage
 from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
 
 # Test Git calls use the real binary by absolute path: the trusted wrapper
@@ -95,7 +99,7 @@ def git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
-        env={**os.environ, **GIT_ENV},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_ENV}),
     ).stdout.strip()
 
 
@@ -168,9 +172,16 @@ class Writer:
             reviewed_rulespec_ref=self.head,
             run_id="12345",
             replace=True,
+            require_review=True,
         )
         for directory in (self.args.axiom_rules_path, self.args.corpus_path):
             directory.mkdir(exist_ok=True)
+        # The reviewer: a stand-in that sees what the real one would read.
+        self.reviews: list[dict] = []
+        self.review_passes = True
+        # The replacement-review binding of a locally made review, carried
+        # by the trusted admission (--require-review-record).
+        self.review_binding: dict | None = None
         self.behavior_change_record = None
         self.generator = {"identity": "codex:gpt-5", "evidence_sha256": "3" * 64}
         # The real tools of whole-tree validation (the ``tools`` fixture);
@@ -178,6 +189,7 @@ class Writer:
         self.tools: universe.Tools | None = None
         self.tool_requests: list[dict] = []
 
+    @hides_environment
     def _tools(self, **kwargs):
         self.tool_requests.append(kwargs)
         if self.tools is None:
@@ -387,6 +399,7 @@ class Writer:
         # own checks only when the live re-verification agrees with it.
         return self.live_record if self.verifications > 1 else self.record
 
+    @hides_environment
     def _validate(self, result, **_kwargs):
         self.validated.append(vars(result).get(cli._REVIEWED_REPLACEMENT_BASELINE_ATTR))
         setattr(
@@ -400,10 +413,40 @@ class Writer:
         )
         return True, [], {}
 
+    def _review(
+        self, relative_path, rulespec, companion, *, source_text, cwd, advisory_context
+    ):
+        self.reviews.append(
+            {
+                "relative_path": relative_path,
+                "rulespec": rulespec,
+                "companion": companion,
+                "advisory_context": advisory_context,
+            }
+        )
+        evidence = {
+            **review_evidence_digests(rulespec, companion),
+            "rulespec_complete": True,
+            "test_complete": True,
+            "source_complete": True,
+            "coverage": whole_review_coverage(rulespec, companion),
+            "explicit_passed": True,
+            "reviewer_backend": "codex",
+            "reviewer_model": "gpt-test",
+        }
+        return SimpleNamespace(
+            passed=self.review_passes,
+            score=8.5 if self.review_passes else 3.0,
+            issues=[] if self.review_passes else ["the rate changed silently"],
+            prompt_sha256="b" * 64,
+            details={"review_evidence": evidence},
+        )
+
     def _sign(self, payload, broker):
         self.signed += 1
         return self._real_sign(payload, broker)
 
+    @hides_environment
     def _verify_installed(self, repo, relative, **_kwargs):
         if self.fail_post_install:
             return None, "", "d" * 64, ["signature mismatch"]
@@ -414,10 +457,16 @@ class Writer:
         monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", admission_on)
         monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
         runtime = self.tmp_path / "runtime-attestation.json"
+        bound = (
+            {}
+            if self.review_binding is None
+            else {cli.REPLACEMENT_REVIEW_BINDING_MEMBER: self.review_binding}
+        )
         runtime.write_text(
             json.dumps(
                 {
                     "reviewed_replacement_admission": {
+                        **bound,
                         "workflow_commit": "e" * 40,
                         "selector": {
                             "country": "us",
@@ -447,7 +496,9 @@ class Writer:
             tools.mkdir(exist_ok=True)
             if not (tools / "git").exists():
                 _install_trusted_git_wrapper(tools, Path(sys.executable), Path(GIT))
-            monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+            monkeypatch.setenv(
+                "PATH", f"{tools}{os.pathsep}{environment_variable('PATH')}"
+            )
         self._real_sign = cli._sign_applied_encoding_manifest
         stubs = {
             "_load_trusted_runtime_attestation": {
@@ -493,6 +544,7 @@ class Writer:
                 "side_effect": self._verify_installed
             },
             "_sign_applied_encoding_manifest": {"side_effect": self._sign},
+            "_review_staged_rulespec_pair": {"side_effect": self._review},
             # Only where the tools are; whole-tree validation runs for real.
             "_reviewed_replacement_universe_tools": {"side_effect": self._tools},
         }
@@ -829,10 +881,103 @@ def test_generator_named_as_validator_refuses(tmp_path, monkeypatch, tools):
     run.assert_untouched()
 
 
-def test_review_is_not_supported_yet(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual")
-    run.args.require_review = True
-    with pytest.raises(ValueError, match="generalist review"):
+def test_the_review_reads_the_predecessor_and_is_bound(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    record_file = tmp_path / "review-record.json"
+    run.args.review_record_file = record_file
+    from axiom_encode import replacement_check
+
+    reports: list[dict] = []
+    real_check = replacement_check.check_replacement
+
+    def spy(*args, **kwargs):
+        reports.append(real_check(*args, **kwargs))
+        return reports[-1]
+
+    monkeypatch.setattr(replacement_check, "check_replacement", spy)
+    run.run(monkeypatch)
+
+    assert len(run.reviews) == 1 and len(reports) == 1
+    seen = run.reviews[0]
+    new_primary = run.blob(run.head, PRIMARY)
+    new_companion = run.blob(run.head, COMPANION)
+    old_primary = run.blob(run.base, PRIMARY)
+    old_companion = run.blob(run.base, COMPANION)
+    # The reviewer reads the candidate bytes the manifest signs ...
+    assert seen["rulespec"] == new_primary and seen["companion"] == new_companion
+    # ... and the predecessor as context.
+    context = seen["advisory_context"]
+    assert old_primary.decode() in context
+    assert replacement_review.CONTEXT_SCHEMA in context
+
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    binding = payload[cli.REPLACEMENT_REVIEW_FIELD]
+    written = json.loads(record_file.read_text())
+    assert written["review_passed"] is True
+    assert written[cli.REPLACEMENT_REVIEW_FIELD] == binding
+    report = reports[0]
+    assert report["form"] == receipt.FORM_SAME_PATH
+    assert (
+        replacement_review.binding_problems(
+            binding,
+            rulespec_path=PRIMARY,
+            base_commit=run.base,
+            old_rulespec=old_primary,
+            old_companion=old_companion,
+            new_rulespec=new_primary,
+            new_companion=new_companion,
+            check_report=report,
+            behavior_change_record=run.behavior_change_record,
+            generator=run.generator,
+            review_record=written[cli.GENERALIST_REVIEW_FIELD],
+        )
+        == []
+    )
+    assert not cli._applied_encoding_manifest_signature_issue(
+        payload, TEST_APPLY_SIGNING_BROKER
+    )
+
+
+def test_a_failed_review_signs_nothing_and_records_no_binding(
+    tmp_path, monkeypatch, tools
+):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.review_passes = False
+    record_file = tmp_path / "review-record.json"
+    run.args.review_record_file = record_file
+    with pytest.raises(RuntimeError, match="passed generalist review in replacement"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+    written = json.loads(record_file.read_text())
+    assert written["review_passed"] is False
+    assert written[cli.REPLACEMENT_REVIEW_FIELD] is None
+
+
+def test_a_review_of_other_bytes_does_not_admit(tmp_path, monkeypatch, tools):
+    # The reviewer's evidence names bytes other than the signed candidate:
+    # the v2 record does not pass, so nothing is signed.
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    real_review = run._review
+
+    def stale(
+        relative_path, rulespec, companion, *, source_text, cwd, advisory_context
+    ):
+        return real_review(
+            relative_path,
+            # Other content, not only another comment: the record binds the
+            # parsed content as well as the raw bytes.
+            rulespec + b"reviewed_other_content: true\n",
+            companion,
+            source_text=source_text,
+            cwd=cwd,
+            advisory_context=advisory_context,
+        )
+
+    run._review = stale
+    with pytest.raises(RuntimeError, match="Nothing was signed"):
         run.run(monkeypatch)
     run.assert_untouched()
 
@@ -1442,3 +1587,354 @@ def test_the_universe_tools_helper_refuses_without_composer_or_pin(
             axiom_rules_path=real_engine.root,
             axiom_compose_path=launcher,
         )
+
+
+# --- The locally made review, verified by the hosted writer (--require-review-record).
+
+
+def _bound_review(run, tmp_path, *, generator=None, rule=None, behavior=None) -> dict:
+    """Make the review record and binding as the local step does; arm the run."""
+
+    from axiom_encode import candidate_review_record as crr
+    from tests.test_candidate_review_record import make_record
+
+    new = run.blob(run.head, PRIMARY)
+    companion = run.blob(run.head, COMPANION)
+    reviewer_dir = tmp_path / "local-review"
+    reviewer_dir.mkdir(exist_ok=True)
+    record = make_record(
+        reviewer_dir,
+        citation=CITATION,
+        rulespec_path=PRIMARY,
+        rule=new if rule is None else rule,
+        companion=companion,
+    )
+    admission_file = tmp_path / "replacement-admission.json"
+    admission_file.write_text(
+        json.dumps(
+            {
+                "generator": run.generator,
+                "behavior_change_record": run.behavior_change_record,
+            }
+        )
+    )
+    inputs = cli._review_record_replacement_inputs(
+        run.repo, run.base, Path(PRIMARY), new, companion, admission_file
+    )
+    binding = None
+    if record["status"] == "passed" and rule is None:
+        binding = replacement_review.build_binding(
+            rulespec_path=PRIMARY,
+            base_commit=run.base,
+            old_rulespec=inputs["old_rulespec"],
+            old_companion=inputs["old_companion"],
+            new_rulespec=new,
+            new_companion=companion,
+            check_report=inputs["report"],
+            behavior_change_record=(
+                run.behavior_change_record if behavior is None else behavior
+            ),
+            generator=run.generator if generator is None else generator,
+            review_record=record["generalist_review"],
+        )
+    document = crr.build_read_document(
+        rulespec_pr=42,
+        head_sha=run.head,
+        body="body",
+        records=[record],
+        run_id="12345",
+        run_attempt=1,
+    )
+    read_file = tmp_path / "review-record-read.json"
+    read_file.write_text(crr.canonical_json(document))
+    run.args.require_review = False
+    run.args.require_review_record = read_file
+    run.review_binding = binding
+    return {"record": record, "binding": binding, "inputs": inputs}
+
+
+def test_a_locally_made_bound_review_admits_without_a_model_call(
+    tmp_path, monkeypatch, tools
+):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    made = _bound_review(run, tmp_path)
+    assert made["binding"] is not None
+    run.run(monkeypatch)
+    assert run.reviews == []  # the hosted writer called no reviewer
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    assert payload[cli.REPLACEMENT_REVIEW_FIELD] == made["binding"]
+    assert run.signed == 1
+    # The writer's own post-install verifier (mocked in this fixture) and the
+    # guard admit the manifest with its review binding.
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "no-binding",
+        "other-generator",
+        "other-behavior-record",
+        "other-head",
+        "no-record",
+        "other-base",
+        "other-predecessor",
+        "other-review-record",
+    ],
+)
+def test_a_bound_review_that_does_not_match_refuses(
+    tmp_path, monkeypatch, tools, defect
+):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    if defect == "other-generator":
+        _bound_review(
+            run,
+            tmp_path,
+            generator={"identity": "codex:other", "evidence_sha256": "4" * 64},
+        )
+    elif defect == "other-behavior-record":
+        _bound_review(
+            run,
+            tmp_path,
+            behavior={
+                "schema": "axiom-encode/behavior-change-record/v1",
+                "changes": [],
+            },
+        )
+    else:
+        _bound_review(run, tmp_path)
+    if defect == "no-binding":
+        run.review_binding = None
+    if defect == "other-base":
+        run.review_binding = {**run.review_binding, "base_commit": "f" * 40}
+    if defect == "other-predecessor":
+        run.review_binding = {
+            **run.review_binding,
+            "old": {**run.review_binding["old"], "rulespec_sha256": "0" * 64},
+        }
+    if defect == "other-review-record":
+        run.review_binding = {
+            **run.review_binding,
+            "generalist_review_sha256": "0" * 64,
+        }
+    if defect == "no-record":
+        from axiom_encode import candidate_review_record as crr
+
+        document = json.loads(run.args.require_review_record.read_text())
+        document["records"] = []
+        run.args.require_review_record.write_text(crr.canonical_json(document))
+    if defect == "other-head":
+        from axiom_encode import candidate_review_record as crr
+
+        document = json.loads(run.args.require_review_record.read_text())
+        document["head_sha"] = "f" * 40
+        run.args.require_review_record.write_text(crr.canonical_json(document))
+    with pytest.raises(RuntimeError, match="Nothing was signed"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_a_record_of_other_bytes_refuses(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    made = _bound_review(
+        run,
+        tmp_path,
+        rule=run.blob(run.head, PRIMARY) + b"reviewed_other_content: true\n",
+    )
+    assert made["binding"] is None
+    # Even a binding made for the signed bytes cannot lift a stale record.
+    run.review_binding = {"schema": replacement_review.BINDING_SCHEMA}
+    with pytest.raises(RuntimeError, match="Nothing was signed"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("flags", ["both", "neither"])
+def test_exactly_one_review_form_is_required(tmp_path, monkeypatch, flags):
+    run = Writer(tmp_path, "v1-manual")
+    run.args.require_review = flags == "both"
+    if flags == "both":
+        run.args.require_review_record = tmp_path / "read.json"
+    with pytest.raises(ValueError, match="exactly one of"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+    assert run.verifications == 0 and run.reviews == []
+
+
+def test_the_local_and_hosted_reports_agree(tmp_path, monkeypatch, tools):
+    # The binding digests the check report: the report the local step computes
+    # must be the report the hosted writer computes for the same bytes.
+    from axiom_encode import replacement_check
+
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    made = _bound_review(run, tmp_path)
+    reports: list[dict] = []
+    real_check = replacement_check.check_replacement
+
+    def spy(*args, **kwargs):
+        reports.append(real_check(*args, **kwargs))
+        return reports[-1]
+
+    monkeypatch.setattr(replacement_check, "check_replacement", spy)
+    run.run(monkeypatch)
+    assert reports == [made["inputs"]["report"]]
+
+
+def test_the_local_step_needs_both_replacement_options(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    args = SimpleNamespace(
+        repo=repo,
+        corpus_path=corpus,
+        out=tmp_path / "record.json",
+        run_id=None,
+        attempt=1,
+        max_finding_chars=None,
+        citation=CITATION,
+        replacement_base="a" * 40,
+        replacement_admission_file=None,
+    )
+    with pytest.raises(ValueError, match="go together"):
+        cli._create_review_record(args)
+    assert not (tmp_path / "record.json").exists()
+
+
+def test_the_local_step_refuses_an_admission_file_with_other_members(tmp_path):
+    run = Writer(tmp_path, "no-owner")
+    admission_file = tmp_path / "replacement-admission.json"
+    admission_file.write_text(json.dumps({"generator": run.generator}))
+    with pytest.raises(ValueError, match="exactly generator and"):
+        cli._review_record_replacement_inputs(
+            run.repo,
+            run.base,
+            Path(PRIMARY),
+            run.blob(run.head, PRIMARY),
+            run.blob(run.head, COMPANION),
+            admission_file,
+        )
+
+
+def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tools):
+    # End to end: `review-record create --replacement-base` (reviewer scripted)
+    # writes the record and the binding; the hosted writer admits exactly them.
+    from axiom_encode import candidate_review_record as crr
+    from tests.test_candidate_review_record import PASS, scripted
+
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    admission_file = tmp_path / "replacement-admission.json"
+    admission_file.write_text(
+        json.dumps(
+            {
+                "generator": run.generator,
+                "behavior_change_record": run.behavior_change_record,
+            }
+        )
+    )
+    corpus = tmp_path / "local-corpus"
+    corpus.mkdir()
+    out = tmp_path / "local" / "record.json"
+    out.parent.mkdir()
+    args = SimpleNamespace(
+        repo=run.repo,
+        corpus_path=corpus,
+        out=out,
+        run_id="local:run-7",
+        attempt=1,
+        max_finding_chars=None,
+        citation=CITATION,
+        replacement_base=run.base,
+        replacement_admission_file=admission_file,
+    )
+    contexts: list[str] = []
+    real_review = cli._review_staged_rulespec_pair
+
+    def spy(relative_path, rulespec, companion, *, source_text, cwd, advisory_context):
+        contexts.append(advisory_context)
+        return real_review(
+            relative_path,
+            rulespec,
+            companion,
+            source_text=source_text,
+            cwd=cwd,
+            advisory_context=advisory_context,
+        )
+
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(
+            patch(
+                "axiom_encode.cli.load_rulespec_local_corpus_release",
+                return_value=object(),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "axiom_encode.cli.resolve_corpus_source_unit",
+                return_value=SimpleNamespace(body="source\n"),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "axiom_encode.harness.validator_pipeline.run_claude_code",
+                side_effect=scripted(PASS),
+            )
+        )
+        stack.enter_context(patch.object(cli, "_review_staged_rulespec_pair", spy))
+        assert cli._create_review_record(args) == 0
+    assert len(contexts) == 1
+    assert replacement_review.CONTEXT_SCHEMA in contexts[0]
+    assert run.blob(run.base, PRIMARY).decode() in contexts[0]
+    record = json.loads(out.read_text())
+    binding = json.loads(
+        out.with_name(out.name + ".replacement-binding.json").read_text()
+    )
+    assert record["status"] == "passed"
+
+    document = crr.build_read_document(
+        rulespec_pr=42,
+        head_sha=run.head,
+        body="body",
+        records=[record],
+        run_id="12345",
+        run_attempt=1,
+    )
+    read_file = tmp_path / "review-record-read.json"
+    read_file.write_text(crr.canonical_json(document))
+    run.args.require_review = False
+    run.args.require_review_record = read_file
+    run.review_binding = binding
+    run.run(monkeypatch)
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    assert payload[cli.REPLACEMENT_REVIEW_FIELD] == binding
+    assert run.reviews == [] and run.signed == 1
+
+
+@pytest.mark.parametrize("value", [None, {}, {"schema": "other"}, "binding"])
+def test_a_manifest_with_a_malformed_review_binding_is_refused(
+    tmp_path, monkeypatch, value
+):
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+    payload[cli.REPLACEMENT_REVIEW_FIELD] = value
+    issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert any(replacement_review.BINDING_SCHEMA in str(issue) for issue in issues)
+
+
+def test_a_review_binding_without_a_receipt_is_refused(tmp_path, monkeypatch):
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    del payload[receipt.BINDING_FIELD]
+    payload[cli.REPLACEMENT_REVIEW_FIELD] = {}
+    issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert any(f"unsupported {cli.REPLACEMENT_REVIEW_FIELD}" in i for i in issues)

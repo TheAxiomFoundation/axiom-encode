@@ -156,6 +156,30 @@ jobs:
           # Full history: the version check below walks back to the latest bump.
           fetch-depth: 0
 
+      # GitHub refuses dispatch inputs over about 65 KB, and a migration plan
+      # with a waiver transition is larger. The source bundle input is read
+      # here, once, before any step that holds a credential: a plain input is
+      # copied byte for byte, and a compact migration plan (gzip+base64 bound
+      # to the sha256 of the expanded bytes) is expanded or refused
+      # (scripts/expand_source_bundle_input.py). Later steps read only this
+      # file. They receive its path and sha256 from this step's outputs, which
+      # no later step can change, and verify the bytes they read.
+      - name: Expand source bundle input
+        id: source_bundle_input
+        env:
+          RAW_SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+        run: |
+          set -euo pipefail
+          source_file="$RUNNER_TEMP/source-bundle-input.json"
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/expand_source_bundle_input.py" \
+            --out "$source_file"
+          source_sha256="$(sha256sum "$source_file" | cut -d ' ' -f 1)"
+          test "${#source_sha256}" -eq 64
+          {
+            echo "path=$source_file"
+            echo "sha256=$source_sha256"
+          } >> "$GITHUB_OUTPUT"
+
       # The encoder version is assigned after merge (axiom-encode#2048), so
       # main can briefly hold encoder changes that no bump covers yet. The
       # encode job then signs from the newest versioned commit of main's
@@ -202,7 +226,8 @@ jobs:
           COUNTRY: ${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
-          SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
         run: |
           python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/check_candidate_source_pin.py"
 
@@ -227,7 +252,8 @@ jobs:
           CITATION: ${{ inputs.citation }}
           QUEUE_ID: ${{ inputs.queue_id }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
-          SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           ATTEMPT_BUDGET: ${{ vars.ATTEMPT_BUDGET }}
           ATTEMPT_BUDGET_OVERRIDE: ${{ vars.ATTEMPT_BUDGET_OVERRIDE }}
           ATTEMPT_BUDGET_BY_CITATION_JSON: ${{ vars.ATTEMPT_BUDGET_BY_CITATION_JSON }}
@@ -311,8 +337,12 @@ jobs:
     # A replacement with a composed source bundle performs a target preflight,
     # each source lane, and the final target validation serially. Keep the
     # fail-closed per-lane retry bounds, but allow enough wall time for all of
-    # those bounded retries to finish.
-    timeout-minutes: 240
+    # those bounded retries to finish. A retired source metadata migration
+    # with a waiver transition measures every changed file and every waived
+    # importer serially after the transaction; on the 2026-12 SNAP plan (53
+    # modules) two composed benefit-calculation modules each took more than
+    # two hours in a local rehearsal. 360 is the hosted-runner maximum.
+    timeout-minutes: 360
     env:
       # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
       # compiles the programs that rulespec-us publishes. ON only for a lane
@@ -429,8 +459,38 @@ jobs:
             echo "::notice::Signing from versioned encoder commit $encoder_commit; main head $GITHUB_SHA waits for its version bump."
           fi
 
+      # GitHub refuses dispatch inputs over about 65 KB, and a migration plan
+      # with a waiver transition is larger. The source bundle input is read
+      # here, once: after the versioned encoder commit is selected (so the
+      # selected commit's script runs, never the head's) and before any step
+      # that holds a credential. A plain input is
+      # copied byte for byte, and a compact migration plan (gzip+base64 bound
+      # to the sha256 of the expanded bytes) is expanded or refused
+      # (scripts/expand_source_bundle_input.py). Later steps read only this
+      # file. They receive its path and sha256 from this step's outputs, which
+      # no later step can change, and verify the bytes they read.
+      - name: Expand source bundle input
+        id: source_bundle_input
+        env:
+          RAW_SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+        run: |
+          set -euo pipefail
+          source_file="$RUNNER_TEMP/source-bundle-input.json"
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/expand_source_bundle_input.py" \
+            --out "$source_file"
+          source_sha256="$(sha256sum "$source_file" | cut -d ' ' -f 1)"
+          test "${#source_sha256}" -eq 64
+          {
+            echo "path=$source_file"
+            echo "sha256=$source_sha256"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Validate country routing input
         env:
+          # Reads this repository's dispatcher run, jobs and artifacts only.
+          # The workflow token (actions: read) has its own per-repository
+          # budget; a personal token here would spend the user's budget.
+          GH_TOKEN: ${{ github.token }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
@@ -562,6 +622,38 @@ jobs:
               > /dev/null
           fi
 
+      - name: Pin retired apply trust for the planned signing key change
+        id: retired_apply
+        run: |
+          # Full commit, inventory SHA-256 and space-separated raw base64 public keys.
+          printf '%s\n' \
+            'retired_apply_commit=' \
+            'retired_apply_sha256=' \
+            'retired_apply_roots=' >> "$GITHUB_OUTPUT"
+
+      # Repository tokens. The variable AXIOM_SIGNING_APP_CLIENT_ID in the
+      # production-signing environment is the switch:
+      # - Not set: every repository step uses the expression it used before
+      #   (AXIOM_REPO_TOKEN, with GITHUB_TOKEN where it had that fallback),
+      #   and every "Create App token" step is skipped.
+      # - Set: each repository step uses only the token that the "Create App
+      #   token" step just before it minted from the signing App's private key
+      #   (secret AXIOM_SIGNING_APP_KEY), limited to that step's repository and
+      #   permissions. The App has its own REST budget, apart from any person.
+      #   No expression falls back to AXIOM_REPO_TOKEN: if a mint fails the
+      #   job fails, and an empty mint output gives an empty token.
+      # tests/test_signing_app_token.py pins both paths.
+      - name: Create App token for checkout canonical RuleSpec country
+        id: app_token_rulespec_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Checkout canonical RuleSpec country
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -569,8 +661,19 @@ jobs:
           ref: ${{ inputs.rulespec_ref }}
           path: rulespec-${{ inputs.country }}
           fetch-depth: 0
-          token: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_rulespec_checkout.outputs.token) || '' }}
           persist-credentials: false
+
+      - name: Create App token for checkout axiom-corpus
+        id: app_token_corpus_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-contents: read
 
       - name: Checkout axiom-corpus
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -579,8 +682,19 @@ jobs:
           ref: ${{ inputs.corpus_ref }}
           path: axiom-corpus
           fetch-depth: 0
-          token: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_corpus_checkout.outputs.token) || '' }}
           persist-credentials: false
+
+      - name: Create App token for checkout axiom-rules-engine
+        id: app_token_rules_engine_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-rules-engine
+          permission-contents: read
 
       - name: Checkout axiom-rules-engine
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -589,7 +703,7 @@ jobs:
           ref: ${{ inputs.rules_engine_ref }}
           path: axiom-rules-engine
           fetch-depth: 0
-          token: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_rules_engine_checkout.outputs.token) || '' }}
           persist-credentials: false
 
       - name: Install uv
@@ -612,6 +726,13 @@ jobs:
       - name: Preflight live reviewed PR promotion
         id: reviewed_pr_admission
         env:
+          # The job's read-only workflow token, for the admission reads of
+          # this step only (docs/reviewed-pr-promotion.md, "Which reads send a
+          # credential"). It has the token's own budget (1,000 an hour for
+          # this repository, shared by every github.token use), not the
+          # anonymous budget of the runner address. The root provisioner, the
+          # revalidations and the publication recheck read anonymously.
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
           DISPATCH_JSON: ${{ toJSON(inputs) }}
           DISPATCH_ACTOR: ${{ github.triggering_actor }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -635,12 +756,13 @@ jobs:
           set -euo pipefail
           axiom-encode/.venv/bin/python axiom-encode/scripts/read_promotion_review_records.py switch
 
-      # One anonymous read of the candidate pull request; no token; nothing
-      # is signed here. Skipped unless the switch is on.
+      # One read of the candidate pull request with the job's read-only
+      # workflow token; nothing is signed here. Skipped unless the switch is on.
       - name: Read candidate review records
         id: candidate_review_records
         if: ${{ steps.review_record_switch.outputs.required == 'true' }}
         env:
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
           DISPATCH_JSON: ${{ toJSON(inputs) }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
         run: |
@@ -756,10 +878,21 @@ jobs:
           )"
           echo "ref=$compose_ref" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for checkout RuleSpec-pinned axiom-compose
+        id: app_token_compose_checkout
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.axiom_compose_request.outputs.ref != '') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-compose
+          permission-contents: read
+
       - name: Checkout RuleSpec-pinned axiom-compose
         id: axiom_compose
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_compose_checkout.outputs.token) || '' }}
           COMPOSE_REF: ${{ steps.axiom_compose_request.outputs.ref }}
         run: |
           set -euo pipefail
@@ -848,6 +981,17 @@ jobs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "ref=$program_engine_ref" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for fetch RuleSpec-pinned program engine
+        id: app_token_program_engine_fetch
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.program_engine_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-rules-engine
+          permission-contents: read
+
       # Two steps: only the network part holds the repository token. The
       # ancestor and clean-tree checks need the exit status of git, which the
       # restricted grammar of token steps cannot read
@@ -856,7 +1000,7 @@ jobs:
         id: program_engine_fetch
         if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_program_engine_fetch.outputs.token) || '' }}
         run: |
           set -euo pipefail
           gh repo clone TheAxiomFoundation/axiom-rules-engine axiom-program-rules-engine \
@@ -1059,7 +1203,8 @@ jobs:
       - name: Resolve registered reviewed repair request
         id: reviewed_repair_request
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           COUNTRY: ${{ inputs.country }}
           CITATION: ${{ inputs.citation }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
@@ -1093,7 +1238,8 @@ jobs:
       - name: Validate optional authenticated corpus transport request
         id: corpus_artifact_transport
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
@@ -1121,7 +1267,8 @@ jobs:
       - name: Resolve retired source metadata migration request
         id: retired_source_metadata_request
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -1144,7 +1291,8 @@ jobs:
           set -euo pipefail
           axiom-encode/.venv/bin/python \
             axiom-encode/scripts/prepare_retired_source_metadata.py \
-            resolve-request "${ATOMIC_SOURCE_JSON:-[]}" --base-ref "$RULESPEC_REF" \
+            resolve-request --input-file "$ATOMIC_SOURCE_JSON_FILE" \
+            --input-sha256 "$ATOMIC_SOURCE_JSON_SHA256" --base-ref "$RULESPEC_REF" \
             > "$RUNNER_TEMP/retired-source-metadata-plan.json"
           if [ ! -s "$RUNNER_TEMP/retired-source-metadata-plan.json" ]; then
             rm -f "$RUNNER_TEMP/retired-source-metadata-plan.json"
@@ -1157,7 +1305,8 @@ jobs:
         id: repair_candidate
         if: ${{ inputs.repair_run_id != '' }}
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
@@ -1180,6 +1329,12 @@ jobs:
           SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH: ${{ inputs.second_legacy_exact_dependent_rulespec_path }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           atomic_source_payload="$(
             axiom-encode/.venv/bin/python \
               axiom-encode/scripts/prepare_signed_backfill.py \
@@ -1470,7 +1625,8 @@ jobs:
           REPAIR_TESTS_ONLY: ${{ steps.repair_candidate.outputs.tests_only }}
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -1488,6 +1644,12 @@ jobs:
           SECOND_DEPENDENT_CITATION: ${{ inputs.second_dependent_citation }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           atomic_source_payload="$(
             axiom-encode/.venv/bin/python \
               axiom-encode/scripts/prepare_signed_backfill.py \
@@ -1679,10 +1841,21 @@ jobs:
             exit 1
           fi
 
+      - name: Create App token for download corpus export metadata
+        id: app_token_corpus_export_metadata
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.corpus_artifact_transport.outputs.run_id != '') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download corpus export metadata
         if: steps.corpus_artifact_transport.outputs.run_id != ''
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_corpus_export_metadata.outputs.token) || '' }}
           EXPORT_RUN: ${{ steps.corpus_artifact_transport.outputs.run_id }}
         run: |
           set -euo pipefail
@@ -1693,7 +1866,8 @@ jobs:
         id: corpus_export_archive
         if: steps.corpus_artifact_transport.outputs.run_id != ''
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
@@ -1719,13 +1893,24 @@ jobs:
             --artifact-metadata "$RUNNER_TEMP/corpus-export-artifacts.json")"
           echo "artifact_id=$artifact_id" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for download authenticated corpus export archive
+        id: app_token_corpus_export_archive
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (steps.corpus_artifact_transport.outputs.run_id != '') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download authenticated corpus export archive
         if: steps.corpus_artifact_transport.outputs.run_id != ''
         # Metadata is authenticated and <=17 MiB before transfer. The gh transfer
         # uses GitHub's immutable artifact size and job timeout, then the no-token
         # helper independently bounds reads and verifies exact length and digest.
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_corpus_export_archive.outputs.token) || '' }}
           ARTIFACT_ID: ${{ steps.corpus_export_archive.outputs.artifact_id }}
         run: |
           set -euo pipefail
@@ -1735,7 +1920,8 @@ jobs:
         id: pinned_corpus_release
         shell: bash
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
@@ -1815,7 +2001,8 @@ jobs:
 
       - name: Select authenticated signed provision export runs
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
         run: |
           set -euo pipefail
           axiom-encode/.venv/bin/python -m axiom_encode.corpus_artifact_transport \
@@ -1823,9 +2010,20 @@ jobs:
           jq -R -s 'split("\n") | map(select(length > 0))' \
             "$RUNNER_TEMP/corpus-provision-run-ids.txt" > "$RUNNER_TEMP/corpus-provision-run-ids.json"
 
+      - name: Create App token for download authenticated provision export metadata
+        id: app_token_provision_export_metadata
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download authenticated provision export metadata
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_provision_export_metadata.outputs.token) || '' }}
         run: |
           set -euo pipefail
           export_run_0="$(jq -r '.[0] // empty' "$RUNNER_TEMP/corpus-provision-run-ids.json")"
@@ -1886,7 +2084,8 @@ jobs:
 
       - name: Validate authenticated provision export metadata
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
         run: |
           set -euo pipefail
           : > "$RUNNER_TEMP/corpus-provision-artifact-ids.txt"
@@ -1903,9 +2102,20 @@ jobs:
           jq -R -s 'split("\n") | map(select(length > 0))' \
             "$RUNNER_TEMP/corpus-provision-artifact-ids.txt" > "$RUNNER_TEMP/corpus-provision-artifact-ids.json"
 
+      - name: Create App token for download authenticated provision export archives
+        id: app_token_provision_export_archives
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: axiom-corpus
+          permission-actions: read
+
       - name: Download authenticated provision export archives
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && (secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN)) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_provision_export_archives.outputs.token) || '' }}
         run: |
           set -euo pipefail
           artifact_id_0="$(jq -r '.[0] // empty' "$RUNNER_TEMP/corpus-provision-artifact-ids.json")"
@@ -1955,7 +2165,8 @@ jobs:
 
       - name: Prefetch authenticated signed provision members
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
           RELEASE_OBJECT: ${{ steps.pinned_corpus_release.outputs.release_object }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -2025,6 +2236,9 @@ jobs:
           TRUST_EVAL_ROOT: ${{ vars.AXIOM_ENCODE_EVAL_SIGNING_PUBLIC_KEY }}
           TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
           TRUST_RETIRED_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_RETIRED_PUBLIC_KEY }}
+          RETIRED_APPLY_COMMIT: ${{ steps.retired_apply.outputs.retired_apply_commit }}
+          RETIRED_APPLY_SHA256: ${{ steps.retired_apply.outputs.retired_apply_sha256 }}
+          RETIRED_APPLY_ROOTS: ${{ steps.retired_apply.outputs.retired_apply_roots }}
           LIVE_PR_ADMISSION: ${{ steps.reviewed_pr_admission.outputs.enabled }}
           PROGRAM_ENGINE_ENABLED: ${{ steps.program_engine_request.outputs.enabled }}
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
@@ -2051,6 +2265,9 @@ jobs:
           if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then
             program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
           fi
+          retired_apply_flags="$(sudo .venv/bin/python -I scripts/install_retired_apply_inventory.py \
+            "$RETIRED_APPLY_COMMIT" "$RETIRED_APPLY_SHA256" "$RETIRED_APPLY_ROOTS" "$TRUST_APPLY_ROOT")"
+          IFS=' ' read -r -a retired_apply_args <<< "$retired_apply_flags"
           sudo .venv/bin/python scripts/provision_verification_supervisor.py \
             --destination /opt/axiom-verification \
             --supervisor "$RUNNER_TEMP/axiom-encode-signing-supervisor" \
@@ -2059,6 +2276,7 @@ jobs:
             --eval-root "$TRUST_EVAL_ROOT" \
             --corpus-release-root "$TRUST_CORPUS_RELEASE_ROOT" \
             --retired-corpus-release-root "$TRUST_RETIRED_CORPUS_RELEASE_ROOT" \
+            "${retired_apply_args[@]}" \
             --git /usr/bin/git \
             --encoder-git-root "$GITHUB_WORKSPACE/axiom-encode" \
             --encoder-commit "$AXIOM_ENCODER_COMMIT" \
@@ -2229,7 +2447,8 @@ jobs:
           CORPUS_EXPORT_RUN_ID: ${{ steps.corpus_artifact_transport.outputs.run_id }}
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -2248,6 +2467,12 @@ jobs:
           SECOND_DEPENDENT_CITATION: ${{ inputs.second_dependent_citation }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           workflow_python=/opt/axiom-verification/python/bin/python
           backfill_helper=axiom-encode/scripts/prepare_signed_backfill.py
           atomic_source_payload="$(
@@ -2440,6 +2665,28 @@ jobs:
           PY
           fi
 
+      # A plan with a waiver transition is measured in the lane with the inputs
+      # that validation-waivers audit takes: the rules engine checkout (pinned
+      # to inputs.rules_engine_ref, built and bound above; the command refuses
+      # it unless it is the base's workflow_toolchain.axiom_rules_engine_ref)
+      # and the verified composer when the base pins one. A plan without a
+      # transition ignores them. The key-bearing step below holds only simple
+      # commands, so this step without the key writes them as NUL-separated
+      # arguments.
+      - name: Prepare retired source metadata measurement arguments
+        id: retired_source_metadata_measurement_arguments
+        if: steps.retired_source_metadata_request.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          arguments="$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          rm -f "$arguments"
+          printf '%s\0' --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
+            > "$arguments"
+          if [ -x /opt/axiom-compose-verification/axiom-compose ]; then
+            printf '%s\0' --axiom-compose-path /opt/axiom-compose-verification/axiom-compose \
+              >> "$arguments"
+          fi
+
       - name: Migrate retired source metadata
         id: retired_source_metadata_migration
         if: steps.retired_source_metadata_request.outputs.enabled == 'true'
@@ -2453,6 +2700,13 @@ jobs:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          [ ! -L "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          [ -f "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          args=()
+          while IFS= read -r -d '' argument; do
+            args+=("$argument")
+          done < "$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          test "${#args[@]}" -gt 0
           # The workflow-bound signer is the same apply authority used by the
           # model lane. This step carries no model or telemetry credential.
           exec /opt/axiom-verification/axiom-encode-apply-signer run \
@@ -2470,6 +2724,7 @@ jobs:
             --plan "$RUNNER_TEMP/retired-source-metadata-plan.json" \
             --policy-repo-path "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
+            "${args[@]}" \
             > "$RUNNER_TEMP/retired-source-metadata-report.json"
 
       - name: Encode, review, validate, and apply
@@ -2480,7 +2735,8 @@ jobs:
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
           PYTHONUNBUFFERED: "1"
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
@@ -2510,6 +2766,12 @@ jobs:
           RULES_ENGINE_REF: ${{ inputs.rules_engine_ref }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           : "${REPAIR_TESTS_ONLY:=false}"
           : "${PRESERVE_REPAIR_COMPANION:=false}"
           : "${REPAIR_RUN_LANE:=target}"
@@ -3935,7 +4197,8 @@ jobs:
         id: package_retired_source_metadata_changes
         if: steps.retired_source_metadata_request.outputs.enabled == 'true'
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
         run: |
@@ -3945,9 +4208,14 @@ jobs:
           artifact="$RUNNER_TEMP/targeted-reencode"
           mkdir -p "$artifact"
           # The early resolver selects a lane before the protected runtime is
-          # provisioned. Bind publication to the raw dispatch input instead.
+          # provisioned. Bind publication to the dispatch input as expanded
+          # before any credential step, verified against that step's sha256.
           dispatched_plan="$RUNNER_TEMP/retired-source-metadata-dispatched-plan.json"
-          printf '%s\n' "$ATOMIC_SOURCE_JSON" > "$dispatched_plan"
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' dispatched_input < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$dispatched_input" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          printf '%s\n' "$dispatched_input" > "$dispatched_plan"
           "${workflow_python[@]}" \
             axiom-encode/scripts/prepare_retired_source_metadata.py changes \
             --repo "$RULESPEC_CHECKOUT" --base-ref "$RULESPEC_REF" \
@@ -3998,7 +4266,8 @@ jobs:
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
           REPAIR_TESTS_ONLY: ${{ steps.repair_candidate.outputs.tests_only }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -4029,6 +4298,12 @@ jobs:
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           workflow_python=(/opt/axiom-verification/python/bin/python -I)
           if [ ! -x "${workflow_python[0]}" ]; then
             workflow_python=("${AXIOM_TEST_PYTHON:-python}")
@@ -5758,12 +6033,19 @@ jobs:
         id: commit_reviewed_lane_changes
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' }}
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           COUNTRY: ${{ inputs.country }}
           CITATION: ${{ inputs.citation }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           workflow_python=(/opt/axiom-verification/python/bin/python -I)
           if [ ! -x "${workflow_python[0]}" ]; then
             workflow_python=("${AXIOM_TEST_PYTHON:-python}")
@@ -5801,6 +6083,17 @@ jobs:
               commit -m "Add signed encoding manifest for ${CITATION}"
           fi
 
+      - name: Create App token for verify reviewed lane pull request base
+        id: app_token_verify_lane_base
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Recheck live reviewed PR authorization before publication
         id: recheck_live_reviewed_pr_authorization
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' && steps.reviewed_pr_admission.outputs.enabled == 'true' }}
@@ -5813,7 +6106,7 @@ jobs:
         id: verify_reviewed_lane_pull_request_base
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_verify_lane_base.outputs.token) || '' }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -5835,10 +6128,17 @@ jobs:
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           REVIEW_RECORD_REQUIRED: ${{ steps.review_record_switch.outputs.required }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           # The review record text of the lane pull request body, written
           # here without a token: the publication step holds the repository
           # token and reads this file as data only.
@@ -5914,12 +6214,24 @@ jobs:
             echo "promotion_unit_count=$promotion_unit_count"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for push lane branch and open draft pull request
+        id: app_token_publish_lane
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Push lane branch and open draft pull request
         id: publish_lane_pull_request
         if: ${{ !cancelled() && steps.verify_reviewed_lane_pull_request_base.outcome != 'skipped' && inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' }}
         env:
           PRIOR_STATUS: ${{ job.status }}
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_publish_lane.outputs.token) || '' }}
           COUNTRY: ${{ inputs.country }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
@@ -6056,11 +6368,22 @@ jobs:
           "${workflow_python[@]}" "$helper" verify-committed \
             --repo "$RULESPEC_CHECKOUT" --request "$request" --inventory "$inventory"
 
+      - name: Create App token for check retired source metadata publication token
+        id: app_token_check_retired_publication
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Check retired source metadata publication token
         id: check_retired_source_metadata_publication_token
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_check_retired_publication.outputs.token) || '' }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN"
@@ -6080,10 +6403,21 @@ jobs:
             --repo "$RULESPEC_CHECKOUT" --inventory "$inventory" \
             --request "$RUNNER_TEMP/retired-source-metadata-plan.json"
 
+      - name: Create App token for verify retired source metadata pull request base
+        id: app_token_verify_retired_base
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: read
+
       - name: Verify retired source metadata pull request base
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_verify_retired_base.outputs.token) || '' }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -6109,12 +6443,24 @@ jobs:
             "$COUNTRY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
+      - name: Create App token for push retired source metadata migration branch and open draft pull request
+        id: app_token_publish_retired
+        if: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && (inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.AXIOM_SIGNING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AXIOM_SIGNING_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rulespec-${{ inputs.country }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Push retired source metadata migration branch and open draft pull request
         id: publish_retired_source_metadata_pull_request
         if: ${{ !cancelled() && steps.check_retired_source_metadata_publication_token.outcome != 'skipped' && inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled == 'true' }}
         env:
           PRIOR_STATUS: ${{ job.status }}
-          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN }}
+          GH_TOKEN: ${{ (vars.AXIOM_SIGNING_APP_CLIENT_ID == '' && secrets.AXIOM_REPO_TOKEN) || (vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && steps.app_token_publish_retired.outputs.token) || '' }}
           COUNTRY: ${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
@@ -6214,7 +6560,8 @@ jobs:
         if: ${{ failure() && !cancelled() }}
         env:
           REPAIR_EXECUTION_JSON: ${{ steps.repair_candidate.outputs.execution }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
@@ -6292,6 +6639,21 @@ jobs:
           import stat
           import sys
           from pathlib import Path
+
+          def dispatched_source_input():
+              # The expanded input file, byte for byte and verified against
+              # the expansion step's sha256 (repair replays bind this field).
+              # "[]" only when the expansion step produced no file.
+              path = os.environ.get("ATOMIC_SOURCE_JSON_FILE") or ""
+              if not path or not Path(path).is_file():
+                  return "[]"
+              data = Path(path).read_bytes()
+              expected = os.environ.get("ATOMIC_SOURCE_JSON_SHA256") or ""
+              if hashlib.sha256(data).hexdigest() != expected:
+                  raise SystemExit(
+                      "expanded source bundle differs from its recorded sha256"
+                  )
+              return data.decode("utf-8")
 
           def recorded_repair_selection():
               # Resolve emits this only after validating the request. Keep setup
@@ -6766,7 +7128,8 @@ jobs:
                   "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH"
               )
               or None,
-              "atomic_source_input": os.environ.get("ATOMIC_SOURCE_JSON", "[]"),
+              # The expanded input file (absent when the expansion refused it).
+              "atomic_source_input": dispatched_source_input(),
               "step_outcomes": step_outcomes,
               "workflow_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
               "workflow_run_id": os.environ["GITHUB_RUN_ID"],

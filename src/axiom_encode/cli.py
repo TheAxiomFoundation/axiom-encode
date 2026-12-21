@@ -25,7 +25,9 @@ import json
 import math
 import os
 import re
+import select as select_module
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -33,6 +35,7 @@ import tempfile
 import time
 import traceback
 import unicodedata
+import warnings
 from base64 import b64decode, b64encode
 from binascii import Error as BinasciiError
 from calendar import monthrange
@@ -120,7 +123,9 @@ from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
+from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
+from . import validation_waiver_read_trace as _waiver_read_trace
 from . import validation_waivers as _validation_waivers
 from . import version_provenance as _version_provenance
 from .checks import (
@@ -183,7 +188,9 @@ from .corpus_resolver import (
     validate_corpus_release_name,
 )
 from .encode_apply_checks import (
+    apply_landing_path_refusal,
     apply_plan_capture_issue,
+    apply_test_rewrite_refusals,
     review_finding_noop,
     unread_input_issue,
 )
@@ -197,6 +204,18 @@ from .encode_timing import (
     activate_encode_loop_timer,
     mark_encode_phase,
     timed_phase,
+)
+from .encoder_cli import (
+    cmd_log_event,
+    cmd_session_end,
+    cmd_session_show,
+    cmd_session_start,
+    cmd_session_stats,
+    cmd_sessions,
+    cmd_sync_agent_sessions,
+    cmd_sync_applied_runs,
+    cmd_sync_transcripts,
+    cmd_transcript_stats,
 )
 from .engine_binding import (
     EngineBindingError,
@@ -218,6 +237,7 @@ from .generalist_review_record import (
     generalist_review_record_issues,
     review_requirement_refusal,
 )
+from .harness import import_load_guard as _import_load_guard
 from .harness.amendment_timing import amendment_timing_issues
 from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
@@ -299,6 +319,7 @@ from .harness.non_computational import (
     NON_COMPUTATIONAL_ERROR,
     NON_COMPUTATIONAL_STATUS,
     non_computational_admission_refusal,
+    zero_rule_admission_refusal,
 )
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
@@ -328,6 +349,7 @@ from .harness.proof_validator import (
     find_interpretation_yaml_issues,
     find_noncanonical_corpus_citation_path_issues,
     find_plural_corpus_citation_path_issues,
+    is_typographic_excerpt_alignment,
     load_money_atom_ratchet,
     proof_source_citation_paths,
     validate_rulespec_proofs,
@@ -347,6 +369,9 @@ from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
+    CHECK_RULES_ENGINE_COMPILE_CRASHED,
+    PLURAL_CITATION_HISTORY_STATUS,
+    VALIDATOR_CRASHED_DETAIL,
     ExistingTargetOracleContract,
     RuleSpecCompanionActuals,
     ValidationResult,
@@ -384,6 +409,7 @@ from .harness.validator_pipeline import (
     _rulespec_rule_formula_rule_records,
     _rulespec_target_is_descendant_of,
     _safe_load_unique_keys,
+    _symlink_audit_memo_scope,
     _table_row_id_keys,
     extract_embedded_source_text,
     extract_typed_numeric_occurrences_from_text,
@@ -396,6 +422,7 @@ from .harness.validator_pipeline import (
     numeric_value_is_grounded,
     repair_nonnegative_amount_reductions,
     repair_source_table_band_scalar_parameters,
+    static_ci_findings,
 )
 from .legacy_exact_dependent_concepts import (
     LegacyExactDependentConceptError,
@@ -534,6 +561,9 @@ from .owner_checks import (
     OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
 )
 from .owner_checks import (
+    RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+)
+from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
 )
 from .producer_review_guidance import (
@@ -573,10 +603,28 @@ from .retired_source_metadata import (
     MIGRATION_TOOL as RETIRED_SOURCE_METADATA_TOOL,
 )
 from .retired_source_metadata import (
+    OWNER_KIND_ABSENT as RETIRED_SOURCE_METADATA_OWNER_ABSENT,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_LEGACY as RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_MIGRATED as RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+)
+from .retired_source_metadata import (
+    OWNER_KIND_OLD_LAYOUT as RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
+)
+from .retired_source_metadata import (
+    PLAN_SCHEMA_V3 as RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3,
+)
+from .retired_source_metadata import (
     RECEIPT_DIR as RETIRED_SOURCE_METADATA_RECEIPT_DIR,
 )
 from .retired_source_metadata import (
     RetiredSourceMetadataError,
+)
+from .retired_source_metadata import (
+    bind_primaries_to_corpus as bind_retired_source_metadata_primaries_to_corpus,
 )
 from .retired_source_metadata import (
     build_migration as build_retired_source_metadata_migration,
@@ -585,7 +633,22 @@ from .retired_source_metadata import (
     canonical_json_bytes as retired_source_metadata_canonical_bytes,
 )
 from .retired_source_metadata import (
+    legacy_owner_manifest_issues as retired_source_metadata_legacy_owner_issues,
+)
+from .retired_source_metadata import (
     load_plan_bytes as load_retired_source_metadata_plan_bytes,
+)
+from .retired_source_metadata import (
+    plan_waiver_transition as retired_source_metadata_plan_waiver_transition,
+)
+from .retired_source_metadata import (
+    require_corpus_binding as require_retired_source_metadata_corpus_binding,
+)
+from .retired_source_metadata import (
+    require_no_new_finding as require_retired_source_metadata_no_new_finding,
+)
+from .retired_source_metadata import (
+    require_no_new_numeric_finding as require_retired_source_metadata_numeric_grounding,
 )
 from .retired_source_metadata import (
     verify_migration_replay as verify_retired_source_metadata_replay,
@@ -668,13 +731,24 @@ from .toolchain import (
     local_corpus_release_verification,
     local_signing_public_key,
     local_verification_active,
+    parse_rulespec_toolchain_bytes,
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
-from .validation_waiver_scope import WaiverAuditScope, select_validation_waiver_scope
+from .validation_waiver_existence_trace import (
+    build_existence_trace,
+    running_verifier_commit,
+)
+from .validation_waiver_scope import (
+    WaiverAuditScope,
+    git_tree_id,
+    protected_base_tree_reader,
+    select_validation_waiver_scope,
+)
 from .validation_waiver_shadow import (
     SHADOW_SCHEMA,
     append_shadow_summary,
+    apply_read_trace,
     compare_incremental_shadow,
     remove_stale_shadow_record,
     same_output_path,
@@ -2228,10 +2302,12 @@ def main():
     from .ci_parity import register_ci_parser
     from .harness.admission_cli import register_admission_score_parser
     from .new_jurisdiction import register_new_jurisdiction_parser
+    from .program_checklist.cli import register_program_checklist_parser
 
     register_ci_parser(subparsers)
     register_admission_score_parser(subparsers)
     register_new_jurisdiction_parser(subparsers)
+    register_program_checklist_parser(subparsers)
 
     # validate command
     validate_parser = subparsers.add_parser(
@@ -2371,6 +2447,25 @@ def main():
         help="File containing one repository-relative changed path per line",
     )
     validation_waivers_audit_parser.add_argument(
+        "--protected-base-tree",
+        type=Path,
+        help=(
+            "Complete checkout of the protected base revision, whose waiver "
+            "file is the --protected-base file. Only the incremental "
+            "selection reads it: with it, a changed path of a class that no "
+            "audit reads does not force the full audit when the path existed "
+            "at the base"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--protected-base-tree-id",
+        help=(
+            "Git (SHA-1) tree id of the protected base revision. Required "
+            "with --protected-base-tree: a directory with another tree id is "
+            "refused"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
         "--scope",
         choices=("full", "incremental"),
         default="full",
@@ -2391,6 +2486,45 @@ def main():
         help=(
             "With --incremental-shadow-report: also append one Markdown line "
             "here, for example $GITHUB_STEP_SUMMARY"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--incremental-shadow-deadline-seconds",
+        type=float,
+        default=_WAIVER_SHADOW_DEADLINE_SECONDS,
+        help=(
+            "With --incremental-shadow-report: stop the shadow selection "
+            "after this many seconds and record it as inconclusive "
+            f"(default {_WAIVER_SHADOW_DEADLINE_SECONDS:g}, at most "
+            f"{_WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS:g})"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--write-existence-trace",
+        type=Path,
+        help=(
+            "Report only, with --scope full: audit each waiver in a fresh "
+            "process and write, per waiver, the repository paths its "
+            "validation opened, tested for existence and listed (needs "
+            "--verifier-commit). Nothing reads it unless --existence-trace "
+            "is given"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--existence-trace",
+        type=Path,
+        help=(
+            "Per-waiver existence trace of a full audit of the protected base "
+            "tree (--write-existence-trace). With --protected-base-tree and "
+            "--verifier-commit, the incremental selection selects a waiver "
+            "for an added path from what its validation looked for"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--verifier-commit",
+        help=(
+            "The resolved commit of the encoder that runs this audit (40 or "
+            "64 hexadecimal digits), never a branch name"
         ),
     )
     validation_waivers_audit_parser.add_argument(
@@ -2504,6 +2638,18 @@ def main():
         "--json",
         action="store_true",
         help="Output the paths as a JSON array",
+    )
+
+    from .validation_waiver_restate import add_restate_arguments
+
+    add_restate_arguments(
+        validation_waivers_subparsers.add_parser(
+            "restate",
+            help=(
+                "Restate fingerprints that drifted only by declared verifier "
+                "text, with a hash-equality proof for each record"
+            ),
+        )
     )
 
     proof_validate_parser = subparsers.add_parser(
@@ -3511,6 +3657,28 @@ def main():
         default=None,
         help="With --corpus-release-public-key, the eval-evidence public root",
     )
+    review_record_create.add_argument(
+        "--replacement-base",
+        default=None,
+        help=(
+            "Review a same-path replacement: the commit of protected main whose "
+            "module at the unit's path is the predecessor. The reviewer reads "
+            "the predecessor and the replacement_check report as context, and a "
+            "passed review also writes its replacement-review binding to "
+            "<record file>.replacement-binding.json. Needs "
+            "--replacement-admission-file"
+        ),
+    )
+    review_record_create.add_argument(
+        "--replacement-admission-file",
+        type=Path,
+        default=None,
+        help=(
+            "With --replacement-base: JSON object with exactly the members "
+            "generator and behavior_change_record (null or the record), as the "
+            "promotion dispatch carries them"
+        ),
+    )
     review_record_render = review_record_commands.add_parser(
         "render",
         help=(
@@ -3827,6 +3995,26 @@ def main():
         help="Write replayable postimages and an unsigned receipt in a scratch checkout",
     )
     _add_required_corpus_path_argument(retired_metadata_parser)
+    retired_metadata_parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        type=Path,
+        default=None,
+        help=(
+            "Pinned axiom-rules-engine checkout. Required when the plan carries "
+            "waiver_transition: the lane measures every migrated file. Its HEAD "
+            "must be the engine that the base commit pins"
+        ),
+    )
+    retired_metadata_parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help=(
+            "Exact axiom-compose executable for composition modules (no "
+            "discovery); give the one that validation-waivers audit gets"
+        ),
+    )
+    _add_rulespec_dependency_root_argument(retired_metadata_parser)
 
     # test command
     test_parser = subparsers.add_parser(
@@ -4171,9 +4359,11 @@ def main():
         "--apply",
         action="store_true",
         help=(
-            "After successful validation, install the generated RuleSpec and "
-            "companion test into the policy repo path. This is the non-manual "
-            "path for updating live RuleSpec files."
+            "After successful validation, install and sign the generated "
+            "RuleSpec and companion test in the policy repo path. Retired as a "
+            "landing path (apply:landing-path-retired): outside the protected "
+            "signing runtime it is refused unless --require-review is set. "
+            "Units land through reviewed-candidate promotion."
         ),
     )
     encode_parser.add_argument(
@@ -4872,6 +5062,11 @@ def main():
 
         sys.exit(run_new_jurisdiction(args))
 
+    if args.command == "program-checklist":
+        from .program_checklist.cli import cmd_program_checklist
+
+        sys.exit(cmd_program_checklist(args))
+
     if args.command in _judge_cli.COMMANDS:
         sys.exit(_judge_cli.dispatch(args))
 
@@ -5482,6 +5677,7 @@ def _fingerprint_validation_waiver_modules(
     corpus_release: LocalCorpusRelease | None = None,
     log_timings: bool = False,
     progress: _waiver_partition.WaiverAuditProgress | None = None,
+    report_crashed_validators: bool = False,
 ) -> list[dict[str, Any]]:
     """Execute validation and companions against one canonical checkout root.
 
@@ -5517,7 +5713,29 @@ def _fingerprint_validation_waiver_modules(
             corpus_release=corpus_release,
             log_timings=log_timings,
             progress=progress,
+            report_crashed_validators=report_crashed_validators,
         )
+
+
+def _validation_waiver_validator_crashed(validation) -> bool:
+    """Whether a validator did not measure: it raised, or its engine did not judge.
+
+    Two structural marks, no message text: the detail that the pipeline sets
+    when a step raised or its engine or composer did not judge the module
+    (``VALIDATOR_CRASHED_DETAIL``), and an issue of the
+    typed check ``compile:rules-engine/crashed`` (the engine did not judge the
+    artifact; the CI step reports its own engine crash that way, with the
+    shape of one measured finding).
+    """
+
+    if (getattr(validation, "details", None) or {}).get(
+        VALIDATOR_CRASHED_DETAIL
+    ) is True:
+        return True
+    return any(
+        getattr(issue, "check", None) == CHECK_RULES_ENGINE_COMPILE_CRASHED.id
+        for issue in (getattr(validation, "issues", None) or ())
+    )
 
 
 def _fingerprint_validation_waiver_modules_impl(
@@ -5531,8 +5749,16 @@ def _fingerprint_validation_waiver_modules_impl(
     corpus_release: LocalCorpusRelease | None = None,
     log_timings: bool = False,
     progress: _waiver_partition.WaiverAuditProgress | None = None,
+    report_crashed_validators: bool = False,
 ) -> list[dict[str, Any]]:
-    """Fingerprint every module; each validate opens its own resolution scope."""
+    """Fingerprint every module; each validate opens its own resolution scope.
+
+    With ``report_crashed_validators`` each row also lists, as
+    ``crashed_validators``, the validators that did not measure: they raised,
+    or their engine or composer did not judge the module
+    (``_validation_waiver_validator_crashed``). The list is no part of the
+    outcome or its fingerprint; the default rows are unchanged.
+    """
 
     root = Path(root).resolve()
     if not root.is_dir():
@@ -5631,15 +5857,20 @@ def _fingerprint_validation_waiver_modules_impl(
                     companion_outcome,
                     replacements=replacements,
                 )
-                fingerprints.append(
-                    {
-                        "path": relative,
-                        "passed": bool(validate_outcome["passed"])
-                        and bool(companion_outcome["passed"]),
-                        "fingerprint": digest,
-                        "outcome": json.loads(canonical_bytes.decode("utf-8")),
-                    }
-                )
+                row = {
+                    "path": relative,
+                    "passed": bool(validate_outcome["passed"])
+                    and bool(companion_outcome["passed"]),
+                    "fingerprint": digest,
+                    "outcome": json.loads(canonical_bytes.decode("utf-8")),
+                }
+                if report_crashed_validators:
+                    row["crashed_validators"] = sorted(
+                        str(name)
+                        for name, validation in pipeline_result.results.items()
+                        if _validation_waiver_validator_crashed(validation)
+                    )
+                fingerprints.append(row)
     return fingerprints
 
 
@@ -5709,6 +5940,10 @@ class _WaiverAuditTaskResult:
     rows: list[dict[str, Any]]
     stderr: str
     error: Exception | None = None
+    # Repository paths this task opened; empty unless a read trace is active.
+    opened: frozenset[str] = frozenset()
+    # This task's existence-probe segment; None unless probes are traced.
+    probes: dict[str, Any] | None = None
 
 
 def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
@@ -5728,8 +5963,20 @@ def _fingerprint_waiver_task(*args: Any) -> _WaiverAuditTaskResult:
         # Returning the exception preserves its type/message, while the note
         # retains the worker traceback that a normal failed Future would carry.
         error.add_note(traceback.format_exc())
-        return _WaiverAuditTaskResult([], output.getvalue(), error)
-    return _WaiverAuditTaskResult(rows, output.getvalue())
+        opened = _waiver_read_trace.drain()
+        return _WaiverAuditTaskResult(
+            [], output.getvalue(), error, opened=opened, probes=_task_probes(opened)
+        )
+    opened = _waiver_read_trace.drain()
+    return _WaiverAuditTaskResult(
+        rows, output.getvalue(), opened=opened, probes=_task_probes(opened)
+    )
+
+
+def _task_probes(opened: frozenset[str]) -> dict[str, Any] | None:
+    if not _waiver_read_trace.probing():
+        return None
+    return _waiver_read_trace.drain_segment(opened)
 
 
 def _wait_for_waiver_tasks(
@@ -5783,7 +6030,9 @@ def _fingerprint_validation_waiver_modules_parallel(
     """
     ordered = sorted(str(module) for module in modules)
     workers = _waiver_audit_worker_count(len(ordered))
-    if workers <= 1:
+    # A per-waiver existence trace needs each module in its own worker
+    # process, so it never takes the serial path.
+    if workers <= 1 and not _waiver_read_trace.probing():
         _waiver_partition.write_audit_line(
             f"validation-waivers audit plan: {len(ordered)} module(s) on 1 "
             "worker, in path order"
@@ -5839,7 +6088,9 @@ def _fingerprint_validation_waiver_modules_parallel(
 
     results: list[dict[str, Any]] = []
     failures: list[tuple[tuple[int, int], Exception]] = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=workers, **_waiver_read_trace.pool_arguments()
+    ) as pool:
         unstarted = iter(start_order)
         in_flight: dict[concurrent.futures.Future, str] = {}
 
@@ -5892,6 +6143,9 @@ def _fingerprint_validation_waiver_modules_parallel(
                 progress.finish(path)
                 try:
                     task = future.result()
+                    _waiver_read_trace.merge(task.opened)
+                    if task.probes is not None:
+                        _waiver_read_trace.record_waiver(path, task.probes)
                 except Exception as error:
                     failures.append((failure_rank(path), error))
                     continue
@@ -6169,7 +6423,217 @@ def _validation_waiver_ledger_differs(
         return True
 
 
+def _protected_base_tree_id(args: argparse.Namespace) -> str:
+    """Return the tree id that must come with --protected-base-tree."""
+
+    value = getattr(args, "protected_base_tree_id", None)
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError(
+            "--protected-base-tree needs --protected-base-tree-id, the Git "
+            "tree id of the protected base revision (40 hexadecimal digits)"
+        )
+    return value
+
+
+_VERIFIER_COMMIT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _existence_trace_selection_arguments(args: argparse.Namespace) -> dict[str, Any]:
+    """Selector arguments for a per-waiver existence trace; empty without one.
+
+    A trace that cannot be read is passed on as an unreadable record, so the
+    selection falls back to the full audit with the reason.
+    """
+
+    trace_path = getattr(args, "existence_trace", None)
+    if trace_path is None:
+        return {}
+    try:
+        trace: Any = json.loads(Path(trace_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        trace = {"unreadable": str(exc)}
+    base_tree_id = getattr(args, "protected_base_tree_id", None)
+    # The trace binds to the code that runs, not to what the caller says.
+    # An unknown or different running commit gives the selector no commit,
+    # and the selection falls back to the full audit.
+    claimed = getattr(args, "verifier_commit", None)
+    running = running_verifier_commit()
+    return {
+        "existence_trace": trace,
+        "verifier_commit": claimed
+        if running is not None and claimed == running
+        else None,
+        "base_tree_id": base_tree_id if isinstance(base_tree_id, str) else None,
+    }
+
+
+def _check_existence_trace_output(args: argparse.Namespace, root: Path) -> None:
+    """Refuse a trace output that this run cannot write soundly."""
+
+    output = getattr(args, "write_existence_trace", None)
+    if output is None:
+        return
+    if getattr(args, "scope", "full") != "full":
+        raise ValueError("--write-existence-trace requires --scope full")
+    commit = getattr(args, "verifier_commit", None)
+    if not isinstance(commit, str) or not _VERIFIER_COMMIT_RE.fullmatch(commit):
+        raise ValueError(
+            "--write-existence-trace requires --verifier-commit, the resolved "
+            "encoder commit (40 or 64 hexadecimal digits)"
+        )
+    running = running_verifier_commit()
+    if running != commit:
+        raise ValueError(
+            f"--verifier-commit {commit} is not the commit of the running "
+            f"encoder ({running or 'unknown: not a VCS install or a clean checkout'})"
+        )
+    issue = shadow_output_path_issue(
+        Path(output),
+        root=root,
+        inputs=[
+            Path(value)
+            for name in _VALIDATION_WAIVER_AUDIT_PATH_INPUTS
+            for value in _listed_argument_values(getattr(args, name, None))
+        ],
+    )
+    if issue is not None:
+        raise ValueError(f"--write-existence-trace {issue}")
+
+
+def _listed_argument_values(value: object) -> list[object]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if item is not None]
+    return [value]
+
+
+def _write_existence_trace(
+    output: Path,
+    *,
+    root: Path,
+    verifier_commit: str,
+    segments: tuple[dict[str, Any], dict[str, dict[str, Any]]],
+) -> None:
+    """Write the per-waiver existence trace of this full audit."""
+
+    shared, waivers = segments
+    record = build_existence_trace(
+        verifier_commit=verifier_commit,
+        tree_id=git_tree_id(root),
+        checkout=root.name,
+        shared=shared,
+        waivers=waivers,
+    )
+    write_shadow_record(output, record)
+
+
+def _audit_migration_waiver_transition_issues(
+    root: Path,
+    *,
+    changed_paths: set[str],
+    protected_base_file: Path,
+    waiver_file: Path,
+) -> list[str] | None:
+    """Admit a ledger change that a changed migration receipt computes.
+
+    ``None``: no changed receipt carries a waiver transition, so the ordinary
+    protected-base rules decide. Otherwise the head ledger must equal, byte for
+    byte, the protected-base ledger with the receipt's operations applied. The
+    guard replays the receipt against Git; this check needs only the receipt,
+    whose plan binds the sha256 of the base ledger it applies to, so a receipt
+    cannot authorize a change of any other ledger.
+    """
+
+    def refused(message: str) -> ValidationIssue:
+        return ValidationIssue(message, check=_waiver_migration.AUDIT_TRANSITION_CHECK)
+
+    receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+    transitions = []
+    for path in sorted(changed_paths):
+        if Path(path).parts[: len(receipt_dir.parts)] != receipt_dir.parts:
+            continue
+        receipt_file = root / path
+        if receipt_file.is_symlink() or not receipt_file.is_file():
+            continue
+        try:
+            receipt = json.loads(
+                read_bounded_regular_file(
+                    root,
+                    receipt_file,
+                    label="migration receipt",
+                    max_bytes=16 * 1024 * 1024,
+                )
+            )
+            plan = receipt.get("plan") if isinstance(receipt, dict) else None
+            if not isinstance(plan, dict):
+                raise ValueError("migration receipt has no plan")
+            transition = retired_source_metadata_plan_waiver_transition(
+                load_retired_source_metadata_plan_bytes(
+                    retired_source_metadata_canonical_bytes(plan)
+                )
+            )
+        except (OSError, ValueError, UnsafeCorpusPathError) as exc:
+            return [refused(f"{path}: cannot read the migration receipt: {exc}")]
+        if transition is not None:
+            # Each operation must name a file that this receipt migrates and
+            # that this change contains.
+            migrated = {
+                item.get("path")
+                for item in receipt.get("files", [])
+                if isinstance(item, dict)
+            }
+            outside = sorted(transition.changed_paths - (migrated & changed_paths))
+            if outside:
+                return [
+                    refused(
+                        f"{path}: waiver operations name files that the receipt "
+                        "does not migrate in this change: " + ", ".join(outside)
+                    )
+                ]
+            # An importer keeps its bytes: it is neither migrated nor changed.
+            touched = sorted(transition.importers & (migrated | changed_paths))
+            if touched:
+                return [
+                    refused(
+                        f"{path}: waiver operations name importers that this "
+                        "change modifies: " + ", ".join(touched)
+                    )
+                ]
+            transitions.append(transition)
+    if not transitions:
+        return None
+    prefix = "migration waiver transition is invalid: "
+    if len(transitions) != 1:
+        return [refused(prefix + "one change may introduce only one waiver transition")]
+    try:
+        expected = _waiver_migration.waiver_ledger_postimage(
+            Path(protected_base_file).read_bytes(), transitions[0]
+        )
+        live = waiver_file.read_bytes()
+    except (OSError, _validation_waivers.ValidationWaiverError) as exc:
+        return [refused(prefix + str(exc))]
+    if live != expected:
+        return [
+            refused(
+                prefix + f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from "
+                "the ledger that the receipt's operations compute from the "
+                "protected base"
+            )
+        ]
+    return []
+
+
 def _cmd_validation_waivers_audit(args) -> int:
+    try:
+        return _cmd_validation_waivers_audit_traced(args)
+    finally:
+        # A read trace is active only between the start of execution and the
+        # end of the isolated rechecks. Never leave one active after a raise.
+        _waiver_read_trace.stop()
+
+
+def _cmd_validation_waivers_audit_traced(args) -> int:
     if hasattr(args, "_validation_waiver_audit_selection"):
         del args._validation_waiver_audit_selection
     if hasattr(args, "_validation_waiver_shadow_done"):
@@ -6180,6 +6644,7 @@ def _cmd_validation_waivers_audit(args) -> int:
         raise ValueError("--scope must be full or incremental")
     if not root.is_dir():
         raise ValueError(f"RuleSpec repository root does not exist: {root}")
+    _check_existence_trace_output(args, root)
     waiver_path = _validation_waivers.DEFAULT_WAIVER_PATH
     waiver_file = root / waiver_path
 
@@ -6210,13 +6675,29 @@ def _cmd_validation_waivers_audit(args) -> int:
                 "--verifier-restate requires a change of "
                 f"{RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE.as_posix()}"
             )
-    transition_issues = _validation_waivers.protected_base_transition_issues(
-        base,
-        head,
-        changed_paths=changed_paths,
-        waiver_path=waiver_path,
-        **({"verifier_restate": True} if verifier_restate else {}),
+    migration_transition_issues = (
+        None
+        if verifier_restate
+        else _audit_migration_waiver_transition_issues(
+            root,
+            changed_paths=changed_paths,
+            protected_base_file=Path(protected_base_path),
+            waiver_file=waiver_file,
+        )
     )
+    if migration_transition_issues is not None:
+        # The head ledger equals the postimage of the introduced migration
+        # receipt, or the change is refused. The audit below then compares
+        # each changed record with the failure it observes.
+        transition_issues = tuple(migration_transition_issues)
+    else:
+        transition_issues = _validation_waivers.protected_base_transition_issues(
+            base,
+            head,
+            changed_paths=changed_paths,
+            waiver_path=waiver_path,
+            **({"verifier_restate": True} if verifier_restate else {}),
+        )
 
     if transition_issues:
         report = {
@@ -6293,10 +6774,22 @@ def _cmd_validation_waivers_audit(args) -> int:
         # Select within this job's own partition only. Each waiver is decided
         # from its own read set, so the partition's selection is its share of
         # the whole ledger's selection, at a cost that follows the partition.
+        base_tree = getattr(args, "protected_base_tree", None)
         selection = select_validation_waiver_scope(
             list(owned),
             root=root,
             changed_paths=changed_paths,
+            base_content=(
+                protected_base_tree_reader(
+                    Path(base_tree),
+                    ledger=Path(protected_base_path).read_bytes(),
+                    waiver_path=waiver_path,
+                    tree_id=_protected_base_tree_id(args),
+                    root=root,
+                )
+                if isinstance(base_tree, (str, Path))
+                else None
+            ),
             rulespec_dependency_roots=_rulespec_dependency_roots_from_args(args),
             shared_execution_inputs=tuple(
                 Path(value)
@@ -6307,6 +6800,7 @@ def _cmd_validation_waivers_audit(args) -> int:
                 )
                 if isinstance(value, (str, Path))
             ),
+            **_existence_trace_selection_arguments(args),
         )
         if selection.scope == "incremental" and _validation_waiver_ledger_differs(
             head, base, head_file=waiver_file, base_file=Path(protected_base_path)
@@ -6374,6 +6868,14 @@ def _cmd_validation_waivers_audit(args) -> int:
         f"validation-waivers audit plan: {owner_text}; {len(classified)} "
         f"selected, {len(executable_paths)} to execute"
     )
+    # Report-only: with the shadow record requested, record which repository
+    # paths the audit opens, so the record can name any path that the scope
+    # claims no audit reads. The trace changes no module's execution.
+    existence_trace_path = getattr(args, "write_existence_trace", None)
+    if existence_trace_path is not None:
+        _waiver_read_trace.start(root, probes=True)
+    elif getattr(args, "incremental_shadow_report", None) is not None:
+        _waiver_read_trace.start(root)
     executed = (
         _fingerprint_validation_waiver_modules_parallel(
             executable_paths,
@@ -6449,6 +6951,20 @@ def _cmd_validation_waivers_audit(args) -> int:
         for result in rechecked:
             result["isolated_recheck"] = True
             executed_by_path[result["path"]] = result
+
+    # The trace ends here, before the report and before the shadow's own
+    # selector reads the checkout.
+    existence_segments = (
+        _waiver_read_trace.waiver_segments() if _waiver_read_trace.probing() else None
+    )
+    read_trace = _waiver_read_trace.stop() if _waiver_read_trace.active() else None
+    if existence_trace_path is not None and existence_segments is not None:
+        _write_existence_trace(
+            Path(existence_trace_path),
+            root=root,
+            verifier_commit=args.verifier_commit,
+            segments=existence_segments,
+        )
 
     results: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -6558,6 +7074,7 @@ def _cmd_validation_waivers_audit(args) -> int:
         full_report=report,
         select=lambda: _select_incremental(list(classified)),
         unavailable=shadow_unavailable,
+        read_trace=read_trace,
     )
     return 0 if report["success"] else 1
 
@@ -6566,11 +7083,13 @@ def _cmd_validation_waivers_audit(args) -> int:
 # shadow outputs. The shadow never writes to, or inside, any of them.
 _VALIDATION_WAIVER_AUDIT_PATH_INPUTS = (
     "protected_base",
+    "protected_base_tree",
     "changed_paths",
     "corpus_path",
     "axiom_rules_path",
     "axiom_compose_path",
     "rulespec_dependency_root",
+    "existence_trace",
 )
 
 
@@ -6635,22 +7154,197 @@ def _validation_waiver_shadow_binding(args) -> dict[str, Any]:
     }
 
 
+_WAIVER_SHADOW_DEADLINE_SECONDS = 120.0
+_WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS = 600.0
+# A selection result is a list of ledger paths. More than this is not one.
+_WAIVER_SHADOW_RESULT_BYTES_LIMIT = 16 * 1024 * 1024
+# The child stops itself this long after the deadline when its parent did
+# not stop it (the audit process itself was killed).
+_WAIVER_SHADOW_SELF_STOP_SECONDS = 5
+
+
+def _waiver_shadow_deadline(args) -> float:
+    """Return the shadow selection deadline: positive, finite, bounded."""
+
+    value = getattr(args, "incremental_shadow_deadline_seconds", None)
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return _WAIVER_SHADOW_DEADLINE_SECONDS
+    if not 0 < seconds <= _WAIVER_SHADOW_DEADLINE_LIMIT_SECONDS:
+        return _WAIVER_SHADOW_DEADLINE_SECONDS
+    return seconds
+
+
+def _waiver_shadow_selection(
+    select: Callable[[], WaiverAuditScope], deadline: float
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Run the shadow selection in a child process with a hard deadline.
+
+    The selection is report-only and runs after the audit, inside the
+    process whose exit code gates. In a forked child it cannot change that
+    process: an exit, a crash or exhausted memory ends only the child, and a
+    child that is still running at the deadline is killed. Returns the
+    selection, or the reason there is none. Without ``os.fork`` the
+    selection runs in this process and only an ``Exception`` is contained.
+
+    The child is the leader of its own process group. The parent kills the
+    whole group before it waits, in every case, so a child that closed its
+    pipe and stayed alive, and a program the child started, do not outlive
+    the selection and cannot hold the parent. The child also sets an alarm
+    for itself that kills its group shortly after the deadline, for the case
+    that the audit process is killed first.
+    """
+
+    def run() -> dict[str, Any]:
+        chosen = select()
+        selection: dict[str, Any] = {"scope": chosen.scope, "paths": list(chosen.paths)}
+        if chosen.fallback_reason is not None:
+            selection["fallback_reason"] = chosen.fallback_reason
+        return selection
+
+    if not hasattr(os, "fork"):
+        try:
+            return run(), None
+        except Exception as error:
+            return None, f"{type(error).__name__}: {error}"
+    for stream in (sys.stdout, sys.stderr):
+        # Buffered text must not be written a second time by the child.
+        with contextlib.suppress(Exception):
+            stream.flush()
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        # The audit's worker pool can leave threads. A child that stops on a
+        # lock of one of them is killed at the deadline.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:
+        # The child: no cleanup handler of the parent may run here, and
+        # nothing may be written to the parent's streams.
+        code = 1
+        try:
+            with contextlib.suppress(OSError):
+                os.setsid()
+
+            def stop_group(_signal: int, _frame: object) -> None:
+                # Only a group that this child leads. When no own group
+                # could be made, the group is the audit's: stop only itself.
+                if os.getpgrp() == os.getpid():
+                    with contextlib.suppress(OSError):
+                        os.killpg(os.getpgrp(), signal.SIGKILL)
+                os._exit(1)
+
+            signal.signal(signal.SIGALRM, stop_group)
+            signal.alarm(math.ceil(deadline) + _WAIVER_SHADOW_SELF_STOP_SECONDS)
+            os.close(read_fd)
+            try:
+                message: dict[str, Any] = {"selection": run()}
+            except BaseException as error:  # noqa: BLE001 - reported, not raised
+                message = {"error": f"{type(error).__name__}: {error}"}
+            data = json.dumps(message).encode()
+            while data:
+                data = data[os.write(write_fd, data) :]
+            code = 0
+        finally:
+            os._exit(code)
+    os.close(write_fd)
+    with contextlib.suppress(OSError):
+        # The same group whichever process is scheduled first.
+        os.setpgid(pid, pid)
+    chunks: list[bytes] = []
+    received = 0
+    oversized = False
+    timed_out = False
+    end = time.monotonic() + deadline
+    try:
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            ready, _, _ = select_module.select([read_fd], [], [], remaining)
+            if not ready:
+                timed_out = True
+                break
+            chunk = os.read(read_fd, 1 << 16)
+            if not chunk:
+                break
+            received += len(chunk)
+            if received > _WAIVER_SHADOW_RESULT_BYTES_LIMIT:
+                oversized = True
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(read_fd)
+        # Always, also after a complete result: the end of the pipe does not
+        # show that the child or a program it started has ended.
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.waitpid(pid, 0)
+    if oversized:
+        return None, "incremental selection result was too large and was stopped"
+    if timed_out:
+        return None, (
+            f"incremental selection exceeded the deadline of {deadline:g} s "
+            "and was stopped"
+        )
+    try:
+        message = json.loads(b"".join(chunks))
+    except ValueError:
+        return None, "incremental selection ended without a result"
+    if isinstance(message, dict) and isinstance(message.get("selection"), dict):
+        return message["selection"], None
+    error = message.get("error") if isinstance(message, dict) else None
+    return None, str(error or "incremental selection ended without a result")
+
+
 def _validation_waiver_incremental_shadow(
     args,
     *,
     full_report: dict[str, Any] | None,
     select: Callable[[], WaiverAuditScope] | None = None,
     unavailable: str | None = None,
+    read_trace: frozenset[str] | None = None,
 ) -> None:
     """Write the report-only comparison of the incremental selection.
 
-    It runs only when `--incremental-shadow-report` is given. It never raises
-    an `Exception` and never changes the audit's exit code: every failure
-    becomes an `inconclusive` record, or, if the record cannot be written,
-    diagnostic lines. An interrupt or a kill leaves no record; a collector
-    must treat a missing record as unsafe.
+    It runs only when `--incremental-shadow-report` is given. It never
+    changes the audit's exit code and never raises, except for a keyboard
+    interrupt: every other failure, an exit request included, becomes an
+    `inconclusive` record or diagnostic lines. The selection runs in a child
+    process with a hard deadline. An interrupt or a kill of the audit leaves
+    no record; a collector must treat a missing record as unsafe.
     """
 
+    try:
+        _write_validation_waiver_incremental_shadow(
+            args,
+            full_report=full_report,
+            select=select,
+            unavailable=unavailable,
+            read_trace=read_trace,
+        )
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:  # noqa: BLE001 - report-only, never gates
+        with contextlib.suppress(BaseException):
+            _waiver_partition.write_audit_line(
+                "validation-waivers incremental shadow failed and wrote no "
+                f"record: {type(error).__name__}: {error}"
+            )
+
+
+def _write_validation_waiver_incremental_shadow(
+    args,
+    *,
+    full_report: dict[str, Any] | None,
+    select: Callable[[], WaiverAuditScope] | None = None,
+    unavailable: str | None = None,
+    read_trace: frozenset[str] | None = None,
+) -> None:
     record_path = getattr(args, "incremental_shadow_report", None)
     if record_path is None or getattr(args, "_validation_waiver_shadow_done", False):
         return
@@ -6665,13 +7359,9 @@ def _validation_waiver_incremental_shadow(
             selection_error = "incremental selection was not computed"
         if selection_error is None and select is not None:
             started = time.monotonic()
-            try:
-                chosen = select()
-                selection = {"scope": chosen.scope, "paths": list(chosen.paths)}
-                if chosen.fallback_reason is not None:
-                    selection["fallback_reason"] = chosen.fallback_reason
-            except Exception as error:
-                selection_error = f"{type(error).__name__}: {error}"
+            selection, selection_error = _waiver_shadow_selection(
+                select, _waiver_shadow_deadline(args)
+            )
             seconds = time.monotonic() - started
         record = compare_incremental_shadow(
             full_report=full_report,
@@ -6685,6 +7375,8 @@ def _validation_waiver_incremental_shadow(
             unavailable in error for error in record["errors"]
         ):
             record["errors"].append(unavailable)
+        if read_trace is not None:
+            record = apply_read_trace(record, read_trace)
     except Exception as error:
         record = {
             "schema": SHADOW_SCHEMA,
@@ -6798,6 +7490,10 @@ def cmd_validation_waivers(args) -> None:
             exit_code = _cmd_validation_waivers_active_paths(args)
         elif command == "audit-costs":
             exit_code = _cmd_validation_waivers_audit_costs(args)
+        elif command == "restate":
+            from .validation_waiver_restate import run_restate
+
+            exit_code = run_restate(args)
         else:
             raise ValueError(f"unknown validation-waivers command: {command}")
     except Exception as error:
@@ -7393,34 +8089,43 @@ def _execute_rulespec_test_file(
     }
     declared_relation_slots = _rulespec_declared_relation_slots(artifact)
 
-    for index, case in enumerate(cases):
-        case_name = str(case.get("name") or f"case_{index}")
-        try:
-            failures.extend(
-                _execute_rulespec_test_case(
-                    test_file,
-                    case,
-                    case_name=case_name,
-                    compiled_path=compiled_path,
-                    binary=binary,
-                    axiom_rules_path=axiom_rules_path,
-                    env=env,
-                    parameter_by_id=parameter_by_id,
-                    derived_ids=derived_ids,
-                    derived_by_id=derived_by_id,
-                    declared_relation_names=declared_relation_names,
-                    declared_relation_slots=declared_relation_slots,
-                    compiled_relations=artifact.get("program", {}).get("relations", []),
-                    policy_repo_path=item_policy_repo_path,
-                    rulespec_roots=rulespec_roots,
-                    execution_capture=execution_capture,
-                    case_index=index + 1,
+    # Each case resolves its input declarations through the program's import
+    # closure, and every resolution audits the whole checkout for symlinks.
+    # Reuse a passed audit across the cases of this file, as the validator's
+    # own companion runner does: it is served again only while every
+    # directory it walked keeps its lstat stamp, and a failed audit is never
+    # kept, so a symlink added before or between cases is still rejected.
+    with _symlink_audit_memo_scope():
+        for index, case in enumerate(cases):
+            case_name = str(case.get("name") or f"case_{index}")
+            try:
+                failures.extend(
+                    _execute_rulespec_test_case(
+                        test_file,
+                        case,
+                        case_name=case_name,
+                        compiled_path=compiled_path,
+                        binary=binary,
+                        axiom_rules_path=axiom_rules_path,
+                        env=env,
+                        parameter_by_id=parameter_by_id,
+                        derived_ids=derived_ids,
+                        derived_by_id=derived_by_id,
+                        declared_relation_names=declared_relation_names,
+                        declared_relation_slots=declared_relation_slots,
+                        compiled_relations=artifact.get("program", {}).get(
+                            "relations", []
+                        ),
+                        policy_repo_path=item_policy_repo_path,
+                        rulespec_roots=rulespec_roots,
+                        execution_capture=execution_capture,
+                        case_index=index + 1,
+                    )
                 )
-            )
-        except Exception as error:
-            failures.append(
-                {"file": str(test_file), "case": case_name, "message": str(error)}
-            )
+            except Exception as error:
+                failures.append(
+                    {"file": str(test_file), "case": case_name, "message": str(error)}
+                )
 
     if execution_capture is not None:
         from .harness.scoped_execution import observation
@@ -11027,6 +11732,7 @@ def _write_promotion_review_record(
     args,
     reviewed_ref: str,
     review_record: Mapping[str, object],
+    replacement_review: Mapping[str, object] | None = None,
 ) -> None:
     """Write the review record of one promotion attempt to its new file.
 
@@ -11048,6 +11754,11 @@ def _write_promotion_review_record(
         "review_passed": review_requirement_refusal(review_record) is None,
         GENERALIST_REVIEW_FIELD: review_record,
     }
+    if getattr(args, "replace", False) is True:
+        # A replacement attempt: the binding of a passed review, or None.
+        payload[REPLACEMENT_REVIEW_FIELD] = (
+            None if replacement_review is None else dict(replacement_review)
+        )
     with open(record_file, "x", encoding="utf-8") as handle:
         handle.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
@@ -11110,6 +11821,7 @@ def _promotion_generalist_review(
     cwd: Path,
     applied: Mapping[Path, bytes],
     rulespec_relative: Path,
+    advisory_context: str = "",
 ) -> tuple[dict[str, object], object]:
     """Review one unit; return its review record and the reviewer's result.
 
@@ -11132,6 +11844,7 @@ def _promotion_generalist_review(
         applied.get(companion_relative),
         source_text=source_text,
         cwd=cwd,
+        advisory_context=advisory_context,
     )
     record = build_generalist_review_record(
         _required_generalist_review_state(review),
@@ -12060,13 +12773,19 @@ def _trusted_reviewed_replacement_admission() -> dict:
     # One bounded read gives the runtime and its attestation document.
     runtime, attestation = _load_trusted_runtime_attestation_document()
     live = attestation.get("reviewed_replacement_admission")
-    if not isinstance(live, dict) or set(live) != {
+    members = {
         "workflow_commit",
         "selector",
         "record",
         "generator",
         "behavior_change_record",
-    }:
+    }
+    # The replacement-review binding of a locally made review is the one
+    # optional member: --require-review-record refuses without it.
+    if not isinstance(live, dict) or set(live) not in (
+        members,
+        members | {REPLACEMENT_REVIEW_BINDING_MEMBER},
+    ):
         raise ValueError("trusted runtime holds no reviewed replacement admission")
     if live["workflow_commit"] != attestation.get("workflow_commit", runtime["commit"]):
         raise ValueError(
@@ -12121,6 +12840,197 @@ def _reviewed_replacement_full_cascade(
     return cascade, guarded
 
 
+REPLACEMENT_REVIEW_FIELD = "replacement_review"
+
+
+def _reviewed_replacement_generalist_review(
+    *,
+    args,
+    repo_path: Path,
+    primary: Path,
+    companion: Path,
+    base: str,
+    reviewed_ref: str,
+    old: Mapping[Path, bytes | None],
+    new: Mapping[Path, bytes],
+    report: Mapping[str, object],
+    behavior_record: Mapping[str, object] | None,
+    generator: Mapping[str, object],
+    source_text: str,
+    review_record_target: tuple[Path, int | None] | None,
+) -> dict[str, object]:
+    """Run the replacement-mode review of one unit; return its binding.
+
+    The reviewer reads a staged copy of the candidate pair (the bytes the
+    manifest signs) and, as advisory context, the predecessor pair from the
+    protected base and the ``replacement_check`` report. The v2 record binds
+    the verdict to the candidate bytes; the binding
+    (``axiom-encode/replacement-review-binding/v1``) binds the record to the
+    predecessor, the report, the behaviour-change record, the generator and
+    the exact context. The record file, when asked for, holds both.
+    """
+
+    from . import reviewed_replacement_review as _replacement_review
+
+    old_primary = old.get(primary)
+    if old_primary is None:
+        raise ValueError("reviewed replacement review has no predecessor bytes")
+    try:
+        context = _replacement_review.replacement_review_context(
+            rulespec_path=primary.as_posix(),
+            old_rulespec=old_primary,
+            old_companion=old.get(companion),
+            check_report=report,
+        )
+    except _replacement_review.ReplacementReviewError as exc:
+        raise ValueError(f"reviewed replacement review refused: {exc}") from exc
+    review_record, _review = _promotion_generalist_review(
+        source_text=source_text,
+        cwd=repo_path / primary.parts[0],
+        applied={primary: new[primary], companion: new[companion]},
+        rulespec_relative=primary,
+        advisory_context=context,
+    )
+    print(
+        "reviewed replacement generalist review: "
+        + json.dumps(review_record, sort_keys=True)
+    )
+    binding: dict[str, object] | None = None
+    if review_requirement_refusal(review_record) is None:
+        try:
+            binding = _replacement_review.build_binding(
+                rulespec_path=primary.as_posix(),
+                base_commit=base,
+                old_rulespec=old_primary,
+                old_companion=old.get(companion),
+                new_rulespec=new[primary],
+                new_companion=new[companion],
+                check_report=report,
+                behavior_change_record=behavior_record,
+                generator=generator,
+                review_record=review_record,
+            )
+        except _replacement_review.ReplacementReviewError as exc:
+            raise RuntimeError(
+                f"reviewed replacement review does not bind: {exc}. Nothing was signed."
+            ) from exc
+    if review_record_target is not None:
+        _write_promotion_review_record(
+            review_record_target,
+            args=args,
+            reviewed_ref=reviewed_ref,
+            review_record=review_record,
+            replacement_review=binding,
+        )
+    if binding is None:
+        reason = review_record.get("reason")
+        raise RuntimeError(
+            "reviewed replacement promotion requires a passed generalist review "
+            "in replacement mode (--require-review) and has none: status "
+            f"{review_record.get('status')}"
+            + (f" ({reason})" if reason else "")
+            + ". Nothing was signed."
+        )
+    return binding
+
+
+REPLACEMENT_REVIEW_BINDING_MEMBER = "replacement_review_binding"
+
+
+def _reviewed_replacement_bound_review(
+    *,
+    document: Mapping[str, object] | None,
+    binding: object,
+    citation: str,
+    primary: Path,
+    companion: Path,
+    base: str,
+    reviewed_ref: str,
+    old: Mapping[Path, bytes | None],
+    new: Mapping[Path, bytes],
+    report: Mapping[str, object],
+    behavior_record: Mapping[str, object] | None,
+    generator: Mapping[str, object],
+) -> dict[str, object]:
+    """Verify a locally made replacement review; return its binding.
+
+    The candidate pull request body must hold a passed review record of the
+    unit bound to the exact candidate bytes (``candidate_review_record``),
+    read at the reviewed head. The trusted admission must carry the
+    replacement-review binding of that record's embedded v2 review, and the
+    binding must verify against the predecessor bytes read here from the
+    protected base, the check report computed here, the generator and the
+    behaviour-change record of the admission. Anything missing, stale or
+    bound to other bytes refuses; nothing is signed.
+    """
+
+    from . import reviewed_replacement_review as _replacement_review
+    from .candidate_review_record import (
+        ReviewRecordError,
+        require_passed_unit_records,
+    )
+
+    def refuse(reason: str) -> RuntimeError:
+        return RuntimeError(
+            "reviewed replacement promotion requires a passed review in "
+            f"replacement mode bound to these bytes: {reason}. Nothing was signed."
+        )
+
+    if document is None:
+        raise refuse("no review record document")
+    if document.get("head_sha") != reviewed_ref:
+        raise refuse("the review records were read from another candidate head")
+    new_primary = new[primary]
+    new_companion = new[companion]
+    try:
+        (record,) = require_passed_unit_records(
+            document["records"],
+            [
+                (
+                    citation,
+                    primary.as_posix(),
+                    hashlib.sha256(new_primary).hexdigest(),
+                    hashlib.sha256(new_companion).hexdigest(),
+                )
+            ],
+            encoder_version=__version__,
+        )
+    except (ReviewRecordError, KeyError, TypeError, ValueError) as exc:
+        raise refuse(str(exc)) from exc
+    if not isinstance(binding, Mapping):
+        raise refuse("the trusted admission carries no replacement-review binding")
+    old_primary = old.get(primary)
+    if old_primary is None:
+        raise refuse("no predecessor bytes")
+    problems = _replacement_review.binding_problems(
+        dict(binding),
+        rulespec_path=primary.as_posix(),
+        base_commit=base,
+        old_rulespec=old_primary,
+        old_companion=old.get(companion),
+        new_rulespec=new_primary,
+        new_companion=new_companion,
+        check_report=report,
+        behavior_change_record=behavior_record,
+        generator=generator,
+        review_record=record.get(GENERALIST_REVIEW_FIELD),
+    )
+    if problems:
+        raise refuse("; ".join(problems))
+    print(
+        "reviewed replacement review record: "
+        + json.dumps(
+            {
+                "status": record.get("status"),
+                "generalist_review_sha256": binding.get("generalist_review_sha256"),
+                "context_sha256": binding.get("context_sha256"),
+            },
+            sort_keys=True,
+        )
+    )
+    return dict(binding)
+
+
 def _cmd_promote_reviewed_replacement(args) -> None:
     """Validate, sign and install one reviewed same-path replacement.
 
@@ -12148,13 +13058,28 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         or replacement_admission.REVIEWED_REPLACEMENT_ENABLED is not True
     ):
         raise ValueError(REVIEWED_REPLACEMENT_SWITCHED_OFF)
-    if _promotion_requires_review(args) or getattr(args, "review_record_file", None):
+    # Slice 4: a passed generalist review in replacement mode is required,
+    # in exactly one of two forms. With --require-review the writer runs it
+    # (a local run on the subscription). With --require-review-record the
+    # review was made locally before dispatch: the candidate pull request
+    # body holds its record, and the trusted admission carries its
+    # replacement-review binding, which the writer verifies against its own
+    # predecessor bytes, check report, generator and behaviour-change record.
+    # The hosted runner never calls a model.
+    runs_review = _promotion_requires_review(args)
+    reads_record = getattr(args, "require_review_record", None) is not None
+    if runs_review == reads_record:
         raise ValueError(
-            "reviewed replacement promotion does not run the generalist review yet"
+            "reviewed replacement promotion requires exactly one of "
+            "--require-review (the writer runs the review in replacement mode) "
+            "and --require-review-record (a locally made review, bound by the "
+            "replacement-review binding of the trusted admission)"
         )
     repo_path = _resolve_canonical_rulespec_checkout(
         args.repo, label="RuleSpec checkout"
     )
+    review_record_target = _promotion_review_record_target(args, repo_path)
+    required_review_records = _promotion_required_review_records(args)
     axiom_rules_path = _resolve_explicit_existing_directory(
         args.axiom_rules_path, label="Axiom rules engine"
     )
@@ -12653,7 +13578,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 local_corpus_release = load_rulespec_local_corpus_release(
                     repo_path, corpus_path
                 )
-                source_attestation, validation_execution, _source = (
+                source_attestation, validation_execution, normalized_source = (
                     _validate_reviewed_candidate_unit(
                         repo_path=repo_path,
                         citation=selector.citation,
@@ -12667,6 +13592,42 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         replacement_baseline_root=base_tree / jurisdiction,
                     )
                 )
+                # The generalist review in replacement mode: after
+                # validation, before any signature, on the exact bytes the
+                # manifest signs, with the predecessor and the check report
+                # as context. A review that does not pass, or that does not
+                # bind, stops the run; nothing is signed.
+                if reads_record:
+                    replacement_review = _reviewed_replacement_bound_review(
+                        document=required_review_records,
+                        binding=live.get(REPLACEMENT_REVIEW_BINDING_MEMBER),
+                        citation=selector.citation,
+                        primary=primary,
+                        companion=companion,
+                        base=base,
+                        reviewed_ref=reviewed_ref,
+                        old=old,
+                        new=new,
+                        report=report,
+                        behavior_record=behavior_record,
+                        generator=generator,
+                    )
+                else:
+                    replacement_review = _reviewed_replacement_generalist_review(
+                        args=args,
+                        repo_path=repo_path,
+                        primary=primary,
+                        companion=companion,
+                        base=base,
+                        reviewed_ref=reviewed_ref,
+                        old=old,
+                        new=new,
+                        report=report,
+                        behavior_record=behavior_record,
+                        generator=generator,
+                        source_text=normalized_source,
+                        review_record_target=review_record_target,
+                    )
                 axiom_encode_git = _require_clean_axiom_encode_git_provenance()
                 payload: dict[str, object] = {
                     "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
@@ -12677,6 +13638,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     "run_id": args.run_id,
                     "citation": selector.citation,
                     "reviewed_rulespec_ref": reviewed_ref,
+                    REPLACEMENT_REVIEW_FIELD: replacement_review,
                     "applied_files": [
                         {"path": relative.as_posix(), "sha256": digest(raw)}
                         for relative, raw in new.items()
@@ -13021,10 +13983,11 @@ def _validate_reviewed_candidate_unit(
     one) it runs one pass, as before.
     """
 
-    refusal = non_computational_admission_refusal(before[rulespec_relative])
+    refusal = zero_rule_admission_refusal(before[rulespec_relative])
     if refusal is not None:
-        # Before any validation, review or signature: a non_computational
-        # unit never enters the promotion lane.
+        # Before any validation, review or signature: a module with zero
+        # rules (non_computational or deferred_only) never enters either
+        # promotion lane, new module or replacement.
         raise ValueError(refusal)
     rulespec_file = repo_path / rulespec_relative
     companion_file = repo_path / companion_relative
@@ -15416,10 +16379,10 @@ def _review_record_unit_bytes(
             "the module and its companion test must be regular files committed "
             f"at HEAD: {relative.as_posix()}"
         ) from exc
-    refusal = non_computational_admission_refusal(members[0])
+    refusal = zero_rule_admission_refusal(members[0])
     if refusal is not None:
-        # A review record admits a unit for landing; an empty module is never
-        # one, so neither a record nor a verification is made for it.
+        # A review record admits a unit for landing; a module with zero rules
+        # is never one, so neither a record nor a verification is made for it.
         raise ValueError(refusal)
     return citation, relative, members[0], members[1], head
 
@@ -15489,8 +16452,31 @@ def _create_review_record(args) -> int:
         )
     max_chars = getattr(args, "max_finding_chars", None)
     max_chars = DEFAULT_MAX_FINDING_CHARS if max_chars is None else max_chars
+    replacement_base = getattr(args, "replacement_base", None)
+    admission_file = getattr(args, "replacement_admission_file", None)
+    if (replacement_base is None) != (admission_file is None):
+        raise ValueError(
+            "--replacement-base and --replacement-admission-file go together"
+        )
+    binding_out = out.with_name(out.name + ".replacement-binding.json")
+    if replacement_base is not None and (
+        binding_out.exists() or binding_out.is_symlink()
+    ):
+        raise ValueError(f"the binding file already exists: {binding_out.name}")
     citation, relative, rulespec, companion, head = _review_record_unit_bytes(
         repo_path, args.citation
+    )
+    replacement = (
+        None
+        if replacement_base is None
+        else _review_record_replacement_inputs(
+            repo_path,
+            str(replacement_base),
+            relative,
+            rulespec,
+            companion,
+            Path(admission_file),
+        )
     )
     # From here on the unit is known, so the attempt leaves a record.
     common = {
@@ -15519,6 +16505,7 @@ def _create_review_record(args) -> int:
             cwd=repo_path / relative.parts[0],
             applied={relative: rulespec, _rulespec_test_path(relative): companion},
             rulespec_relative=relative,
+            advisory_context="" if replacement is None else replacement["context"],
         )
         issues = review.issues if isinstance(review.issues, list) else []
         raw_output = review.raw_output
@@ -15554,6 +16541,37 @@ def _create_review_record(args) -> int:
     if isinstance(raw_output, str):
         with open(raw_out, "x", encoding="utf-8") as handle:
             handle.write(raw_output)
+    binding = None
+    if replacement is not None and record["status"] == "passed":
+        from . import reviewed_replacement_review as _replacement_review
+
+        try:
+            binding = _replacement_review.build_binding(
+                rulespec_path=relative.as_posix(),
+                base_commit=replacement["base"],
+                old_rulespec=replacement["old_rulespec"],
+                old_companion=replacement["old_companion"],
+                new_rulespec=rulespec,
+                new_companion=companion,
+                check_report=replacement["report"],
+                behavior_change_record=replacement["behavior_change_record"],
+                generator=replacement["generator"],
+                review_record=record[GENERALIST_REVIEW_FIELD],
+            )
+        except _replacement_review.ReplacementReviewError as exc:
+            record = build_error_record(
+                **common,
+                error=f"the replacement review does not bind: {exc}",
+                generalist_review=review_record,
+                issues=issues,
+                calls=calls,
+                raw_output=raw_output,
+                max_finding_chars=max_chars,
+            )
+    # The binding first: a passed record is never left without its binding.
+    if binding is not None:
+        with open(binding_out, "x", encoding="utf-8") as handle:
+            handle.write(canonical_json(binding) + "\n")
     with open(out, "x", encoding="utf-8") as handle:
         handle.write(canonical_json(record) + "\n")
     print(f"citation={citation}")
@@ -15565,10 +16583,111 @@ def _create_review_record(args) -> int:
     print(f"record_file={out}")
     if isinstance(raw_output, str):
         print(f"raw_output_file={raw_out}")
+    if binding is not None:
+        print(f"replacement_binding_file={binding_out}")
     if record["error"]:
         print(f"error={record['error']}")
     print(f"status={record['status']}")
     return 0 if record["status"] == "passed" else 1
+
+
+def _review_record_replacement_inputs(
+    repo_path: Path,
+    base: str,
+    relative: Path,
+    rulespec: bytes,
+    companion: bytes,
+    admission_file: Path,
+) -> dict[str, object]:
+    """The predecessor, check report and context of a replacement review.
+
+    The predecessor pair is read from ``base`` as raw Git blobs; the report
+    is ``replacement_check`` of the candidate bytes against the materialized
+    base tree, with the behaviour-change record of the admission file. A
+    report that is not a passed same-path replacement refuses before any
+    reviewer call.
+    """
+
+    from . import reviewed_replacement_review as _replacement_review
+    from .replacement_check import ReplacementCheckError, check_replacement
+
+    if re.fullmatch(r"[0-9a-f]{40}", base) is None:
+        raise ValueError("--replacement-base must be a full commit id")
+    try:
+        admission = json.loads(admission_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("--replacement-admission-file cannot be read") from exc
+    if not isinstance(admission, dict) or set(admission) != {
+        "generator",
+        "behavior_change_record",
+    }:
+        raise ValueError(
+            "--replacement-admission-file must hold exactly generator and "
+            "behavior_change_record"
+        )
+    generator = admission["generator"]
+    behavior_record = admission["behavior_change_record"]
+    if not isinstance(generator, dict) or not generator:
+        raise ValueError("the replacement admission has no generator")
+    if behavior_record is not None and not isinstance(behavior_record, dict):
+        raise ValueError("the behaviour-change record must be an object or null")
+
+    def blob(path: Path) -> bytes | None:
+        try:
+            return subprocess.check_output(
+                ["git", "-C", str(repo_path), "cat-file", "blob", f"{base}:{path}"],
+                stderr=subprocess.DEVNULL,
+            )
+        except subprocess.CalledProcessError:
+            return None
+
+    old_rulespec = blob(relative)
+    if old_rulespec is None:
+        raise ValueError("the replacement base has no module at the unit's path")
+    old_companion = blob(_rulespec_test_path(relative))
+    with tempfile.TemporaryDirectory() as temporary:
+        base_tree = Path(temporary).resolve() / "b" / repo_path.name
+        base_tree.parent.mkdir()
+        _materialize_reviewed_replacement_base(
+            repo_path, base, base_tree, full_tree=True
+        )
+        candidate = Path(temporary) / "candidate" / relative
+        candidate.parent.mkdir(parents=True)
+        candidate.write_bytes(rulespec)
+        record_file = None
+        if behavior_record is not None:
+            record_file = Path(temporary) / "behavior-change-record.json"
+            record_file.write_text(json.dumps(behavior_record, sort_keys=True))
+        try:
+            report = check_replacement(
+                base_tree,
+                relative.as_posix(),
+                {relative.as_posix(): candidate},
+                record_file,
+            )
+        except (ReplacementCheckError, OSError) as exc:
+            raise ValueError(f"replacement_check refused: {exc}") from exc
+    if not report["passed"]:
+        raise ValueError("replacement_check did not pass")
+    try:
+        # Refuses a report that is not a same-path report of these bytes.
+        context = _replacement_review.replacement_review_context(
+            rulespec_path=relative.as_posix(),
+            old_rulespec=old_rulespec,
+            old_companion=old_companion,
+            check_report=report,
+        )
+    except _replacement_review.ReplacementReviewError as exc:
+        raise ValueError(f"replacement review context refused: {exc}") from exc
+    return {
+        "base": base,
+        "old_rulespec": old_rulespec,
+        "old_companion": old_companion,
+        "report": report,
+        "context": context,
+        "generator": generator,
+        "behavior_change_record": behavior_record,
+    }
 
 
 def cmd_review_record(args) -> int:
@@ -26582,33 +27701,23 @@ def _retired_source_metadata_manifest_entries(migration, base_files):
     return result
 
 
-def _retired_source_metadata_prior_owners(
-    repo_path: Path, migration, base_files, **verification_context
-) -> dict[str, dict[str, object]]:
-    """Require exactly one verified generator owner in the immutable base.
+# A v3 plan may migrate a module that no v5 generator owns. The two extra
+# owner kinds are recorded in the binding, so replay refuses a receipt whose
+# kind differs from the immutable base, and neither kind ever makes the
+# migrated module generator-owned (``_applied_manifest_counts_as_generated``).
+RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS = frozenset(
+    {
+        RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+        RETIRED_SOURCE_METADATA_OWNER_ABSENT,
+        RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+        RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
+    }
+)
 
-    Inspect parsed claims from every manifest, including non-v5 and invalid
-    owners: an invalid second claim must not disappear during verification.
-    """
 
-    expected = _retired_source_metadata_manifest_entries(migration, base_files)
-    # The v5 verifier loads these through the toolchain module. This class
-    # never changes either file, so require its live verification context to
-    # be identical to the authenticated base rather than accepting new policy.
-    for relative in (Path(".axiom/toolchain.toml"), Path("known-validation-gaps.yaml")):
-        base_raw = _rulespec_migration_base_blob(
-            repo_path, migration.plan.base_commit, relative
-        )
-        live_raw = read_bounded_regular_file(
-            repo_path,
-            repo_path / relative,
-            label="migration owner verification context",
-            max_bytes=16 * 1024 * 1024,
-        )
-        if base_raw != live_raw:
-            raise RetiredSourceMetadataError(
-                f"prior owner verification context differs from base: {relative}"
-            )
+def _retired_source_metadata_manifest_claims(base_files) -> dict[str, list[Path]]:
+    """Map every live file to all base manifests that claim it, valid or not."""
+
     claims: dict[str, list[Path]] = defaultdict(list)
     roots = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
     for path, raw in sorted(base_files.items()):
@@ -26633,6 +27742,269 @@ def _retired_source_metadata_prior_owners(
         }
         for path in live_paths:
             claims[path].append(relative)
+    return claims
+
+
+def _retired_source_metadata_refusal_issue(message: str, exc: BaseException) -> str:
+    """Return the guard's typed issue for a refusal of a migration receipt.
+
+    A refusal that a declared check caused carries the typed issues of that
+    check (``RetiredSourceMetadataError.issues``). The guard's message then
+    takes the check, subject and expected value of the first one, so the check
+    id of the cause reaches the guard output. Every other refusal (a receipt
+    that does not replay, a change set that is not exact) is an issue of the
+    receipt check itself: no refusal of a receipt is a bare string.
+    """
+
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        typed = getattr(current, "issues", ())
+        if typed and isinstance(typed[0], ValidationIssue):
+            return retype(typed[0], message)
+        current = current.__cause__
+    return ValidationIssue(message, check=RETIRED_SOURCE_METADATA_RECEIPT_CHECK)
+
+
+def _retired_source_metadata_legacy_owner(
+    *, path: str, owner_path: Path, scope: set[str], base_files
+) -> dict[str, object]:
+    """Bind one historical v1 owner as untrusted lineage (v3 plans only).
+
+    The v1 signature is not trusted and no field of the manifest is read as
+    authority: it must have the v1 shape and bind the exact base bytes of every
+    file it covers. The binding carries kind ``legacy``, which keeps the
+    migrated module out of generator ownership whatever the v1 manifest names.
+    """
+
+    raw = base_files[owner_path.as_posix()]
+    payload, issues = retired_source_metadata_legacy_owner_issues(
+        raw,
+        expected_files={
+            covered: hashlib.sha256(base_files[covered]).hexdigest()
+            for covered in sorted(scope)
+        },
+    )
+    if payload is None or issues:
+        raise RetiredSourceMetadataError(
+            f"{path} prior owner is neither a verified v5 generator owner nor "
+            f"an exact v1 legacy owner: {'; '.join(issues)}",
+            issues=issues,
+        )
+    return {
+        "path": owner_path.as_posix(),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "manifest": payload,
+        "kind": RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+    }
+
+
+# Blobs of an exact commit never change, so one process may read each
+# old-layout position once; replay and the guard ask again for every manifest.
+_RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE: dict[tuple[str, str, str], bytes | None] = {}
+
+
+def _retired_source_metadata_optional_base_blob(
+    repo_path: Path, commit: str, relative: Path
+) -> bytes | None:
+    """One regular base blob, or None when the base tree has no such path."""
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RetiredSourceMetadataError(
+            "migration base_commit must be an exact Git SHA"
+        )
+    key = (str(repo_path.resolve()), commit, relative.as_posix())
+    if key not in _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE:
+        listing = _rulespec_migration_git_bytes(
+            repo_path,
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            "--",
+            commit,
+            relative.as_posix(),
+        )
+        raw = (
+            _rulespec_migration_base_blob(repo_path, commit, relative)
+            if [record for record in listing.split(b"\0") if record]
+            else None
+        )
+        if len(_RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE) >= 4096:
+            _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE.clear()
+        _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE[key] = raw
+    return _RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE[key]
+
+
+def _retired_source_metadata_superseded_owners(
+    repo_path: Path, commit: str, primary: Path, scope: set[str], base_files
+) -> list[dict[str, str]]:
+    """Old-layout owner records of one module that the migration must delete.
+
+    The guard refuses a canonical owner beside a jurisdiction-layout or
+    historical-root record that covers the same module
+    (``_guard_old_layout_owner_issues``). Coverage follows
+    ``_old_layout_owner_coverage``, read from the immutable base instead of
+    the working tree, so the answer is the same before and after the install.
+    A record that also names a file outside this module is refused: deleting
+    it would drop another module's record.
+    """
+
+    jurisdiction = primary.parts[0]
+    jurisdictions = {
+        Path(path).parts[0]
+        for path in base_files
+        if _OWNER_LAYOUT_JURISDICTION.fullmatch(Path(path).parts[0])
+    }
+    result: list[dict[str, str]] = []
+    for layout, owner in _old_layout_owner_paths(primary):
+        try:
+            raw = _retired_source_metadata_optional_base_blob(repo_path, commit, owner)
+        except RuntimeError as exc:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} is not a regular base blob"
+            ) from exc
+        if raw is None:
+            continue
+        payload, issues = retired_source_metadata_legacy_owner_issues(
+            raw, expected_files=None
+        )
+        if payload is None or issues:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} cannot be superseded: "
+                + "; ".join(issues),
+                issues=issues,
+            )
+        covered: set[str] = set()
+        for entry in payload["applied_files"]:
+            path = entry["path"]
+            if layout == "jurisdiction":
+                covered.add(f"{jurisdiction}/{path}")
+                continue
+            covered.add(path)
+            if path.split("/", 1)[0] in jurisdictions:
+                continue
+            if not any(
+                f"{other}/{path}" in base_files
+                for other in jurisdictions
+                if other != jurisdiction
+            ):
+                covered.add(f"{jurisdiction}/{path}")
+        if not covered & scope:
+            # Another module's record at this position; the guard ignores it too.
+            continue
+        named = {
+            entry["path"]
+            if layout == "historical-root"
+            and entry["path"].split("/", 1)[0] in jurisdictions
+            else f"{jurisdiction}/{entry['path']}"
+            for entry in payload["applied_files"]
+        }
+        if not named <= scope:
+            raise RetiredSourceMetadataError(
+                f"{primary} old-layout owner {owner} also names files outside "
+                f"this module: {sorted(named - scope)}"
+            )
+        result.append(
+            {
+                "layout": layout,
+                "path": owner.as_posix(),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "size": len(raw),
+            }
+        )
+    return result
+
+
+RETIRED_SOURCE_METADATA_WAIVER_PATHS = (
+    Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+    Path(".axiom/toolchain.toml"),
+)
+
+
+def _retired_source_metadata_waiver_postimages(
+    repo_path: Path, migration, *, check_expiry: bool
+) -> dict[Path, bytes]:
+    """Compute the ledger and toolchain bytes a waiver transition installs.
+
+    Empty when the plan carries no transition. The postimage comes from the
+    authenticated base blobs and the operations bound in the plan; nothing is
+    read from the live checkout. ``check_expiry`` applies today's date to a
+    consumed pending record: the lane and the introducing change check it, a
+    replay of landed history does not.
+    """
+
+    transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    if transition is None:
+        return {}
+    ledger_relative, toolchain_relative = RETIRED_SOURCE_METADATA_WAIVER_PATHS
+    try:
+        ledger = _waiver_migration.waiver_ledger_postimage(
+            _rulespec_migration_base_blob(
+                repo_path, migration.plan.base_commit, ledger_relative
+            ),
+            transition,
+            today=None if check_expiry else date.min,
+        )
+        toolchain = _waiver_migration.toolchain_postimage(
+            _rulespec_migration_base_blob(
+                repo_path, migration.plan.base_commit, toolchain_relative
+            ),
+            ledger,
+        )
+    except _validation_waivers.ValidationWaiverError as exc:
+        raise RetiredSourceMetadataError(
+            f"migration waiver transition is invalid: {exc}"
+        ) from exc
+    return {ledger_relative: ledger, toolchain_relative: toolchain}
+
+
+def _retired_source_metadata_prior_owners(
+    repo_path: Path, migration, base_files, **verification_context
+) -> dict[str, dict[str, object]]:
+    """Require exactly one owner state per changed file in the immutable base.
+
+    Plans v1 and v2: exactly one verified v5 generator owner. A v3 plan also
+    admits a file whose only owner records are historical v1 manifests (kind
+    ``legacy``: at the canonical position, at an old-layout position that the
+    migration deletes, or both), a file with no owner record at all (kind
+    ``absent``), and a file whose owner is the verified manifest of an earlier
+    migration with one of these kinds (kind ``migrated``). The kind is bound
+    in the receipt and the signed manifest.
+
+    Inspect parsed claims from every manifest, including non-v5 and invalid
+    owners: an invalid second claim must not disappear during verification.
+    """
+
+    expected = _retired_source_metadata_manifest_entries(migration, base_files)
+    non_generator_admitted = (
+        migration.plan.payload.get("schema_version")
+        == RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3
+    )
+    # The v5 verifier loads these through the toolchain module. This class
+    # never changes either file, so require its live verification context to
+    # be identical to the authenticated base rather than accepting new policy.
+    # A plan with a waiver transition changes exactly these two files, to the
+    # postimage computed from the base and the bound operations: before the
+    # install the live file is the base, after it the computed postimage.
+    waiver_postimages = _retired_source_metadata_waiver_postimages(
+        repo_path, migration, check_expiry=False
+    )
+    for relative in (Path(".axiom/toolchain.toml"), Path("known-validation-gaps.yaml")):
+        base_raw = _rulespec_migration_base_blob(
+            repo_path, migration.plan.base_commit, relative
+        )
+        live_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / relative,
+            label="migration owner verification context",
+            max_bytes=16 * 1024 * 1024,
+        )
+        if live_raw != base_raw and live_raw != waiver_postimages.get(relative):
+            raise RetiredSourceMetadataError(
+                f"prior owner verification context differs from base: {relative}"
+            )
+    claims = _retired_source_metadata_manifest_claims(base_files)
 
     result = {}
     for item in migration.files:
@@ -26640,8 +28012,39 @@ def _retired_source_metadata_prior_owners(
         owner_path = _applied_encoding_manifest_path(item.path)
         # Unchanged companions retain exactly the same coverage, too.
         scope = {entry["path"] for entry in expected[owner_path]}
+        superseded = (
+            _retired_source_metadata_superseded_owners(
+                repo_path, migration.plan.base_commit, item.path, scope, base_files
+            )
+            if non_generator_admitted
+            else []
+        )
+        superseded_paths = {Path(record["path"]) for record in superseded}
+
+        def claimants(covered: str) -> list[Path]:
+            return [
+                claimant
+                for claimant in claims.get(covered, [])
+                if claimant not in superseded_paths
+            ]
+
+        if (
+            non_generator_admitted
+            and owner_path.as_posix() not in base_files
+            and not any(claimants(covered) for covered in scope)
+        ):
+            result[path] = {
+                "path": owner_path.as_posix(),
+                "kind": (
+                    RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT
+                    if superseded
+                    else RETIRED_SOURCE_METADATA_OWNER_ABSENT
+                ),
+                **({"superseded": superseded} if superseded else {}),
+            }
+            continue
         for covered in sorted(scope):
-            if claims.get(covered) != [owner_path]:
+            if claimants(covered) != [owner_path]:
                 raise RetiredSourceMetadataError(
                     f"{covered} must have exactly one generator owner at {owner_path}; "
                     f"found {claims.get(covered, [])} (existing v5 owner would go stale)"
@@ -26652,35 +28055,95 @@ def _retired_source_metadata_prior_owners(
             base_commit=migration.plan.base_commit,
             **verification_context,
         )
-        if (
-            payload is None
-            or issues
-            or not _applied_manifest_counts_as_generated(payload)
-        ):
+        if payload is not None and not issues:
+            earlier = payload.get("prior_manifest")
+            # The verified manifest of an earlier migration of this module (a
+            # cascade importer of two plans, for example) that itself has a
+            # non-generator kind: the lineage continues, still not generated.
+            migrated = (
+                non_generator_admitted
+                and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+                and isinstance(earlier, dict)
+                and earlier.get("kind")
+                in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            )
+            if not migrated and not _applied_manifest_counts_as_generated(payload):
+                raise RetiredSourceMetadataError(
+                    f"{path} prior owner is not a verified v5 generator owner: "
+                    f"{owner_path}"
+                )
+            if superseded:
+                # Not this route: a verified v5 owner beside an old-layout
+                # record is a state the guard already refuses to touch.
+                raise RetiredSourceMetadataError(
+                    f"{path} has a verified v5 owner and an old-layout owner "
+                    f"record: {sorted(record['path'] for record in superseded)}"
+                )
+            live_paths = {
+                entry["path"]
+                for entry in payload["applied_files"]
+                if entry.get("deleted") is not True
+            }
+            if live_paths != scope:
+                raise RetiredSourceMetadataError(
+                    f"migration would change existing v5 owner coverage: {owner_path}"
+                )
+            result[path] = {
+                "path": owner_path.as_posix(),
+                "sha256": digest,
+                "manifest": payload,
+                **(
+                    {"kind": RETIRED_SOURCE_METADATA_OWNER_MIGRATED} if migrated else {}
+                ),
+            }
+            continue
+        if not non_generator_admitted:
             raise RetiredSourceMetadataError(
                 f"{path} prior owner is not a verified v5 generator owner: "
                 + ("; ".join(issues) or str(owner_path))
             )
-        live_paths = {
-            entry["path"]
-            for entry in payload["applied_files"]
-            if entry.get("deleted") is not True
-        }
-        if live_paths != scope:
-            raise RetiredSourceMetadataError(
-                f"migration would change existing v5 owner coverage: {owner_path}"
-            )
         result[path] = {
-            "path": owner_path.as_posix(),
-            "sha256": digest,
-            "manifest": payload,
+            **_retired_source_metadata_legacy_owner(
+                path=path, owner_path=owner_path, scope=scope, base_files=base_files
+            ),
+            **({"superseded": superseded} if superseded else {}),
         }
     return result
 
 
+def _retired_source_metadata_superseded_paths(owners) -> list[Path]:
+    """Every old-layout owner record the transaction deletes, sorted."""
+
+    return sorted(
+        {
+            Path(record["path"])
+            for owner in owners.values()
+            for record in owner.get("superseded", ())
+        }
+    )
+
+
+def _retired_source_metadata_superseded_records(owners) -> list[dict[str, object]]:
+    """Path, digest and size of every deleted old-layout record, sorted."""
+
+    records: dict[str, dict[str, object]] = {}
+    for owner in owners.values():
+        for record in owner.get("superseded", ()):
+            bound = {key: record[key] for key in ("path", "sha256", "size")}
+            if records.setdefault(record["path"], bound) != bound:
+                raise RetiredSourceMetadataError(
+                    f"old-layout owner record is bound twice: {record['path']}"
+                )
+    return [records[path] for path in sorted(records)]
+
+
 def _retired_source_metadata_owner_bindings(owners):
     return {
-        path: {"path": owner["path"], "sha256": owner["sha256"]}
+        path: {
+            key: owner[key]
+            for key in ("path", "sha256", "kind", "superseded")
+            if key in owner
+        }
         for path, owner in owners.items()
     }
 
@@ -26688,6 +28151,41 @@ def _retired_source_metadata_owner_bindings(owners):
 _RETIRED_SOURCE_METADATA_REPLAY_CACHE: dict[
     tuple[str, str, str], tuple[object, dict[str, bytes]]
 ] = {}
+
+
+def _retired_source_metadata_require_pinned_corpus_binding(
+    repo_path: Path, migration
+) -> None:
+    """Require a v3 receipt's corpus binding, for the release its base pins.
+
+    A replay has no corpus, so it cannot resolve the bound rows again. It can
+    compare the recorded release with the corpus release that the receipt's
+    own base commit pins in ``.axiom/toolchain.toml``.
+    """
+
+    require_retired_source_metadata_corpus_binding(migration)
+    binding = migration.receipt.get("corpus_binding")
+    if binding is None:
+        return
+    try:
+        pinned = parse_rulespec_toolchain_bytes(
+            _rulespec_migration_base_blob(
+                repo_path, migration.plan.base_commit, Path(".axiom/toolchain.toml")
+            ),
+            root=repo_path,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RetiredSourceMetadataError(
+            f"cannot read the corpus release pin of the migration base: {exc}"
+        ) from exc
+    if (binding["release_name"], binding["release_content_sha256"]) != (
+        pinned.corpus_release,
+        pinned.corpus_release_content_sha256,
+    ):
+        raise RetiredSourceMetadataError(
+            "migration corpus binding names another release than the pin of "
+            "its base commit"
+        )
 
 
 def _retired_source_metadata_replay(
@@ -26780,6 +28278,7 @@ def retired_source_metadata_change_set(
         "receipt_path": receipt_relative.as_posix(),
         "receipt_sha256": migration.receipt_sha256,
     }
+    _retired_source_metadata_require_pinned_corpus_binding(repo_path, migration)
     for item in migration.files:
         live = read_bounded_regular_file(
             repo_path,
@@ -26818,15 +28317,48 @@ def retired_source_metadata_change_set(
                 f"migration manifest differs from replay: {manifest_path}"
             )
     manifest_paths = sorted(path.as_posix() for path in manifest_entries)
+    deleted_owners = _retired_source_metadata_superseded_records(owners)
+    deleted_owner_paths = [record["path"] for record in deleted_owners]
+    for path in deleted_owner_paths:
+        if not _is_unambiguously_absent_repo_path(repo_path, Path(path)):
+            raise RetiredSourceMetadataError(
+                f"migration did not delete the superseded old-layout owner: {path}"
+            )
+    # The waiver ledger and its toolchain digest change only as the bound
+    # operations state: the live bytes must equal the recomputed postimage.
+    waiver_postimages = _retired_source_metadata_waiver_postimages(
+        repo_path, migration, check_expiry=False
+    )
+    for relative, expected_raw in waiver_postimages.items():
+        if (
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / relative,
+                label="migration waiver postimage",
+                max_bytes=16 * 1024 * 1024,
+            )
+            != expected_raw
+        ):
+            raise RetiredSourceMetadataError(
+                f"migration waiver postimage differs from replay: {relative}"
+            )
+    waiver_paths = sorted(path.as_posix() for path in waiver_postimages)
     return {
         "receipt_path": receipt_relative.as_posix(),
         "receipt_sha256": migration.receipt_sha256,
         "files": migration.receipt["files"],
         "manifest_paths": manifest_paths,
+        "deleted_owner_paths": deleted_owner_paths,
+        "waiver_paths": waiver_paths,
+        # Path, content digest and size of each old-layout owner record the
+        # receipt binds: the only deletions the publication slice admits.
+        "deleted_owners": deleted_owners,
         "changed_paths": sorted(
             [
                 receipt_relative.as_posix(),
                 *manifest_paths,
+                *deleted_owner_paths,
+                *waiver_paths,
                 *(item.path.as_posix() for item in migration.files),
             ]
         ),
@@ -26867,6 +28399,7 @@ def _retired_source_metadata_manifest_issues(
             raise RetiredSourceMetadataError(
                 "receipt digest does not match manifest binding"
             )
+        _retired_source_metadata_require_pinned_corpus_binding(repo_path, migration)
         entries = _retired_source_metadata_manifest_entries(migration, base_files)
         expected = entries.get(Path(manifest_label))
         if expected is None or payload.get("applied_files") != expected:
@@ -26887,7 +28420,11 @@ def _retired_source_metadata_manifest_issues(
                 "manifest prior owner differs from verified base blob"
             )
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
-        return [f"{manifest_label} retired source metadata replay failed: {exc}"]
+        return [
+            _retired_source_metadata_refusal_issue(
+                f"{manifest_label} retired source metadata replay failed: {exc}", exc
+            )
+        ]
     return []
 
 
@@ -27058,7 +28595,241 @@ def _retired_source_metadata_change_set_issues(
                 )
         except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
             issues.append(
-                f"{path} retired source metadata change set is invalid: {exc}"
+                _retired_source_metadata_refusal_issue(
+                    f"{path} retired source metadata change set is invalid: {exc}",
+                    exc,
+                )
+            )
+    return issues
+
+
+def _retired_source_metadata_admitted_manifests(
+    repo_path: Path, changed: list[str], *, base_ref: str | None
+) -> frozenset[str]:
+    """Owner manifests of the migration transactions this change introduces.
+
+    Call only after ``_retired_source_metadata_change_set_issues`` returned no
+    issue: it has replayed every receipt and required the exact change set. A
+    receipt that the protected base already holds is settled history and
+    admits nothing.
+    """
+
+    if base_ref is None:
+        return frozenset()
+    receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+    admitted: set[str] = set()
+    for path in sorted({Path(label).as_posix() for label in changed}):
+        if Path(path).parts[: len(receipt_dir.parts)] != receipt_dir.parts:
+            continue
+        try:
+            if _rulespec_migration_git_bytes(
+                repo_path, "ls-tree", "-z", "--full-tree", "--", base_ref, path
+            ):
+                continue
+            admitted.update(
+                retired_source_metadata_change_set(repo_path, Path(path))[
+                    "manifest_paths"
+                ]
+            )
+        except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError):
+            # Fail closed: an unreadable transaction admits nothing.
+            return frozenset()
+    return frozenset(admitted)
+
+
+def _retired_source_metadata_measurement_engine_issues(
+    repo_path: Path, base_commit: str, axiom_rules_path: Path
+) -> list[str]:
+    """The lane must measure with the engine that the base commit pins.
+
+    ``validation-waivers audit`` runs in CI on the engine of
+    ``workflow_toolchain.axiom_rules_engine_ref``. A measurement on another
+    engine can agree with a ledger that the audit then refuses, or the
+    reverse, so the engine checkout must be a clean Git checkout at exactly
+    that commit. A base with no pin refuses.
+    """
+
+    import tomllib
+
+    def refused(message: str) -> list[str]:
+        return [
+            ValidationIssue(message, check=_waiver_migration.LANE_MEASUREMENT_CHECK)
+        ]
+
+    try:
+        table = tomllib.loads(
+            _rulespec_migration_base_blob(
+                repo_path, base_commit, Path(".axiom/workflow-toolchain.toml")
+            ).decode("utf-8")
+        )
+    except (RuntimeError, UnicodeError, tomllib.TOMLDecodeError):
+        table = {}
+    section = table.get("workflow_toolchain")
+    pinned = (
+        section.get("axiom_rules_engine_ref") if isinstance(section, dict) else None
+    )
+    if not isinstance(pinned, str) or re.fullmatch(r"[0-9a-f]{40}", pinned) is None:
+        return refused(
+            "the lane measurement needs the validation engine that the base "
+            "commit pins (workflow_toolchain.axiom_rules_engine_ref in "
+            ".axiom/workflow-toolchain.toml), and the base has no such pin"
+        )
+    identity = _git_checkout_execution_identity(Path(axiom_rules_path))
+    if identity.get("kind") != "git" or identity.get("commit") != pinned:
+        return refused(
+            "the lane measurement engine is not the pinned engine: the base pins "
+            f"{pinned}, and --axiom-rules-engine-path is at "
+            f"{identity.get('commit') if identity.get('kind') == 'git' else 'no Git commit'}"
+        )
+    if identity.get("dirty"):
+        return refused(
+            f"the lane measurement engine is at the pinned commit {pinned} with "
+            "working-tree changes; measure with a clean checkout of the pin"
+        )
+    return []
+
+
+def _retired_source_metadata_waiver_measurement_issues(
+    repo_path: Path,
+    migration,
+    *,
+    corpus_path: Path,
+    axiom_rules_path: Path,
+    axiom_compose_path: Path | None = None,
+    rulespec_dependency_roots: Sequence[Path] = (),
+) -> list[str]:
+    """Measure the migrated files and their waived importers against the ledger.
+
+    The lane runs this before it keeps a transaction with a waiver transition.
+    It is the audit's rule: a file with an active record in the computed ledger
+    must fail with exactly that fingerprint, and every other measured file must
+    pass. So a ``retire`` of a file that still fails, a ``reduce`` or ``consume``
+    whose fingerprint is not the observed failure, and a changed file that the
+    plan does not name all refuse the transaction.
+
+    The same rule holds for every waived module that the migration does not
+    change and that reaches a changed file through its imports, whether the
+    plan names it or not. The set is read from the base tree and the base
+    ledger. An importer whose findings change text, or that gains a finding,
+    cannot have a ``retire`` or ``reduce`` operation. Unless the owner staged
+    exactly that outcome as a pending record that the plan consumes, its
+    observed failure differs from the computed ledger and the whole plan is
+    refused.
+
+    A ``reduce`` is a subset proof of measured findings, so the measurement
+    of a path with a ``reduce`` must report its crashed validators, and a
+    crashed validator refuses the plan (``_validation_waiver_validator_crashed``).
+
+    The measurement takes the inputs that ``validation-waivers audit`` takes:
+    the engine checkout, which must be the base's pin, the composer and the
+    dependency roots. With other inputs the lane and the audit could measure
+    two outcomes for one tree.
+    """
+
+    engine_issues = _retired_source_metadata_measurement_engine_issues(
+        repo_path, migration.plan.base_commit, axiom_rules_path
+    )
+    if engine_issues:
+        return engine_issues
+    waivers = _validation_waivers.load_validation_waivers(
+        repo_path / _validation_waivers.DEFAULT_WAIVER_PATH,
+        repo_root=repo_path,
+        allow_expired=True,
+        require_paths=False,
+    )
+    changed = [item.path.as_posix() for item in migration.files]
+    importers = _waiver_migration.waived_importers(
+        _validation_waivers.load_validation_waivers_bytes(
+            _rulespec_migration_base_blob(
+                repo_path,
+                migration.plan.base_commit,
+                Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+            ),
+            allow_expired=True,
+            require_paths=False,
+        ),
+        base_files=_retired_source_metadata_base_files(
+            repo_path, migration.plan.base_commit
+        ),
+        changed_paths=changed,
+    )
+    results = _fingerprint_validation_waiver_modules(
+        [Path(path) for path in (*changed, *importers)],
+        root=repo_path,
+        corpus_path=corpus_path,
+        axiom_rules_path=axiom_rules_path,
+        axiom_compose_path=axiom_compose_path,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+        report_crashed_validators=True,
+    )
+    transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    # A ``reduce`` and an importer ``consume`` both bind measured findings and
+    # a ``removed_findings`` claim, so a crashed validator refuses either.
+    reduced = {
+        operation.path
+        for operation in (transition.operations if transition is not None else ())
+        if operation.operation == _waiver_migration.OPERATION_REDUCE
+        or (
+            operation.operation == _waiver_migration.OPERATION_CONSUME
+            and operation.path in transition.importers
+        )
+    }
+    issues: list[str] = []
+    by_path = {str(result["path"]): result for result in results}
+    for path, check, subject in (
+        *((path, _waiver_migration.LANE_MEASUREMENT_CHECK, "") for path in changed),
+        *(
+            (
+                path,
+                _waiver_migration.IMPORTER_OUTCOME_CHECK,
+                " (a waived importer that the migration does not change)",
+            )
+            for path in importers
+        ),
+    ):
+
+        def refuse(message: str, check=check) -> None:
+            issues.append(ValidationIssue(message, check=check))
+
+        result = by_path.get(path)
+        if result is None:
+            refuse(f"{path}{subject}: no measurement")
+            continue
+        if path in reduced:
+            # A ``reduce`` is a subset proof of measured findings. A validator
+            # that raised measured nothing, even when its crash text is the
+            # same on both sides; a row without the crash report is refused.
+            crashed = result.get("crashed_validators")
+            if not isinstance(crashed, list):
+                refuse(
+                    f"{path}{subject}: the measurement does not report crashed "
+                    "validators, so a reduce or an importer consume cannot be "
+                    "proven"
+                )
+            elif crashed:
+                refuse(
+                    f"{path}{subject}: validator(s) "
+                    f"{', '.join(f'`{name}`' for name in crashed)} crashed after "
+                    "the migration; a crashed validator is not a measured "
+                    "subset, so the reduce or importer consume is refused"
+                )
+        entry = waivers.entries.get(path)
+        active = entry.active if entry is not None else None
+        if active is None:
+            if result["passed"] is not True:
+                refuse(
+                    f"{path}{subject}: fails after the migration and the computed "
+                    "ledger holds no active waiver for it"
+                )
+        elif result["passed"] is True:
+            refuse(
+                f"{path}{subject}: passes after the migration; its waiver must be "
+                "retired"
+            )
+        elif result["fingerprint"] != active.fingerprint:
+            refuse(
+                f"{path}{subject}: observed failure {result['fingerprint']} differs "
+                f"from the computed ledger's active record {active.fingerprint}"
             )
     return issues
 
@@ -27068,6 +28839,64 @@ def cmd_migrate_retired_source_metadata(args) -> None:
 
     with _rulespec_migration_clean_ambient_git():
         _cmd_migrate_retired_source_metadata(args)
+
+
+@contextlib.contextmanager
+def _retired_source_metadata_finding_trees(
+    repo_path: Path,
+    migration,
+    local_release: LocalCorpusRelease,
+):
+    """Yield ``findings(path, side)`` over two scratch copies of the checkout.
+
+    ``before`` is the checkout as it is (its tracked files equal the base
+    commit); ``after`` is the same copy with every file that the migration
+    changes. Both copies are made the same way and have the checkout's
+    directory name, so a difference between two runs comes from the planned
+    bytes alone. Each call runs the engine-free CI stage of the validator on
+    one module; the scratch root is cut from every message.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="axiom-migration-findings-") as directory:
+        roots: dict[str, Path] = {}
+        for side in ("before", "after"):
+            root = Path(directory).resolve() / side / repo_path.name
+            shutil.copytree(
+                repo_path,
+                root,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
+            roots[side] = root
+        for item in migration.files:
+            target = roots["after"] / item.path
+            if not target.is_file() or target.is_symlink():
+                raise RetiredSourceMetadataError(
+                    f"{item.path.as_posix()}: changed file is not a regular file"
+                )
+            target.write_bytes(item.after)
+
+        def findings(path: str, side: str) -> list[dict[str, Any]]:
+            root = roots[side]
+            module = root / path
+            content_root = find_policy_repo_root(module)
+            if content_root is None:
+                raise RetiredSourceMetadataError(
+                    f"{path}: module is not inside a jurisdiction root"
+                )
+            return [
+                {
+                    **finding,
+                    "message": finding["message"].replace(str(root), "<checkout>"),
+                }
+                for finding in static_ci_findings(
+                    module,
+                    policy_repo_path=content_root,
+                    local_corpus_release=local_release,
+                )
+            ]
+
+        yield findings
 
 
 def _cmd_migrate_retired_source_metadata(args) -> None:
@@ -27115,8 +28944,19 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
     dry_run = bool(getattr(args, "dry_run", False))
     planned = {item.path: item.after for item in migration.files}
     planned[migration.receipt_relative] = migration.receipt_bytes
+    try:
+        waiver_postimages = _retired_source_metadata_waiver_postimages(
+            repo_path, migration, check_expiry=True
+        )
+    except RetiredSourceMetadataError as exc:
+        raise SystemExit(f"Cannot plan the migration waiver transition: {exc}") from exc
+    # The transaction writes the computed ledger and its toolchain digest.
+    planned.update(waiver_postimages)
+    transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+    finding_changes = None
     expected_identity = None
     waiver_sha256 = None
+    manifest_waiver_sha256 = None
     release_identity = None
     signer = None
     if not dry_run:
@@ -27130,7 +28970,75 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             local_release.content_sha256,
             local_release.selector_sha256,
         )
+        try:
+            if "corpus_binding" in migration.receipt:
+                # Each promoted primary must be its own exact row: the
+                # resolver's parent-row fallback is off, and the receipt
+                # records the release and the row that the path is bound to.
+                migration = build_retired_source_metadata_migration(
+                    plan,
+                    base_tree=tree,
+                    base_files=base_files,
+                    prior_manifests=_retired_source_metadata_owner_bindings(owners),
+                    corpus_binding=bind_retired_source_metadata_primaries_to_corpus(
+                        migration,
+                        lambda citation: resolve_local_corpus_source(
+                            citation, local_release, _exact_only=True
+                        ),
+                        release_name=local_release.name,
+                        release_content_sha256=local_release.content_sha256,
+                        release_selector_sha256=local_release.selector_sha256,
+                    ),
+                )
+                planned = {item.path: item.after for item in migration.files}
+                planned[migration.receipt_relative] = migration.receipt_bytes
+                # The rebuilt plan starts again from the files and the receipt:
+                # the ledger and the toolchain digest depend only on the plan
+                # and the base, so the computed postimages go back in.
+                planned.update(waiver_postimages)
+
+                def release_text(citation: str) -> str | None:
+                    try:
+                        return resolve_local_corpus_source(citation, local_release).body
+                    except CorpusResolutionError:
+                        return None
+
+                # One primary citation must not make a number ungrounded that
+                # the listed units ground together.
+                require_retired_source_metadata_numeric_grounding(
+                    migration, base_files=base_files, source_text=release_text
+                )
+                # No changed module may gain a finding of any check: the whole
+                # engine-free CI stage runs on the base tree and on the tree
+                # with every planned file.
+                with _retired_source_metadata_finding_trees(
+                    repo_path, migration, local_release
+                ) as static_findings:
+                    finding_changes = require_retired_source_metadata_no_new_finding(
+                        migration,
+                        findings=static_findings,
+                        source_text=release_text,
+                    )
+        except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
+            raise SystemExit(
+                f"Cannot bind migrated citations to the corpus release: {exc}"
+            ) from exc
         waiver_sha256 = verify_rulespec_validation_waiver_set(repo_path)
+        # With a waiver transition the manifests bind the ledger that this
+        # same transaction installs, as the legacy replacement does.
+        manifest_waiver_sha256 = (
+            hashlib.sha256(
+                waiver_postimages[RETIRED_SOURCE_METADATA_WAIVER_PATHS[0]]
+            ).hexdigest()
+            if waiver_postimages
+            else waiver_sha256
+        )
+        if waiver_postimages and getattr(args, "axiom_rules_path", None) is None:
+            raise SystemExit(
+                "A migration plan with waiver_transition needs "
+                "--axiom-rules-engine-path: the lane measures every migrated "
+                "file before it keeps the transaction"
+            )
         expected_identity = _current_guard_encoder_execution_identity()
         provenance = _require_clean_axiom_encode_git_provenance()
         generated_at = datetime.now(timezone.utc).isoformat()
@@ -27143,7 +29051,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "tool": RETIRED_SOURCE_METADATA_TOOL,
                 "axiom_encode_version": __version__,
                 "axiom_encode_git": dict(provenance),
-                VALIDATION_WAIVER_SET_SHA256_FIELD: waiver_sha256,
+                # With a waiver transition the manifests bind the ledger that
+                # this same transaction installs, as the legacy replacement does.
+                VALIDATION_WAIVER_SET_SHA256_FIELD: manifest_waiver_sha256,
                 "applied_files": entries,
                 "prior_manifest": next(
                     owner
@@ -27159,6 +29069,17 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             planned[manifest_path] = (
                 json.dumps(payload, indent=2, sort_keys=True) + "\n"
             ).encode()
+        # The canonical owner written above replaces every old-layout record
+        # of the same module; the receipt binds each deleted record's bytes.
+        for superseded_path in _retired_source_metadata_superseded_paths(owners):
+            if superseded_path in planned:
+                raise SystemExit(
+                    f"Migration would both write and delete {superseded_path}"
+                )
+            planned[superseded_path] = None
+    deleted_owner_paths = sorted(
+        relative for relative, raw in planned.items() if raw is None
+    )
     tracked = _rulespec_migration_tracked_files(repo_path)
     expected_originals: dict[Path, str | None] = {}
     for relative in planned:
@@ -27211,9 +29132,10 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     f"migration postimage differs from replay: {item.path}"
                 )
         if not dry_run:
-            for relative in planned:
+            for relative, planned_raw in planned.items():
                 if (
-                    relative.parent == Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+                    planned_raw is None
+                    or relative.parent == Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
                     or relative.suffix != ".json"
                 ):
                     continue
@@ -27222,7 +29144,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                         repo_path,
                         relative.as_posix(),
                         signing_broker=signer,
-                        expected_waiver_set_sha256=waiver_sha256,
+                        expected_waiver_set_sha256=manifest_waiver_sha256,
                         expected_encoder_identity=expected_identity,
                     )
                 )
@@ -27231,6 +29153,24 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                         "migration manifest failed verification: " + "; ".join(issues)
                     )
             retired_source_metadata_change_set(repo_path, migration.receipt_relative)
+            if waiver_postimages:
+                issues = _retired_source_metadata_waiver_measurement_issues(
+                    repo_path,
+                    migration,
+                    corpus_path=Path(args.corpus_path),
+                    axiom_rules_path=Path(args.axiom_rules_path),
+                    axiom_compose_path=_resolve_optional_axiom_compose_path(
+                        getattr(args, "axiom_compose_path", None)
+                    ),
+                    rulespec_dependency_roots=_rulespec_dependency_roots_from_args(
+                        args
+                    ),
+                )
+                if issues:
+                    raise RuntimeError(
+                        "migration waiver transition does not match the measured "
+                        "tree: " + "; ".join(issues)
+                    )
 
     _install_apply_transaction(
         [
@@ -27243,6 +29183,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
         expected_originals=expected_originals,
         pre_install_check=pre_install_check,
         post_install_check=post_install_check,
+        historical_manifest_deletions=frozenset(
+            repo_path / relative for relative in deleted_owner_paths
+        ),
     )
     print(
         json.dumps(
@@ -27255,10 +29198,33 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "files": migration.receipt["files"],
                 "primaries": migration.receipt["primaries"],
                 "cascade_rewrites": list(migration.cascade_rewrites),
+                "deleted_owner_paths": [
+                    relative.as_posix() for relative in deleted_owner_paths
+                ],
+                "waiver_paths": sorted(
+                    relative.as_posix() for relative in waiver_postimages
+                ),
+                "waiver_operations": [
+                    {
+                        "path": operation.path,
+                        "operation": operation.operation,
+                        "base_fingerprint": operation.base_fingerprint,
+                        "post_fingerprint": operation.post_fingerprint,
+                        "removed_findings": len(operation.removed_findings),
+                    }
+                    for operation in (
+                        transition.operations if transition is not None else ()
+                    )
+                ],
+                # None: not compared (a dry run, or a plan before v3). Else
+                # one record for each changed file, with every finding that
+                # the migrated file no longer has.
+                "validator_finding_changes": finding_changes,
                 "manifest_paths": sorted(
                     relative.as_posix()
-                    for relative in planned
-                    if _is_applied_encoding_manifest_path(
+                    for relative, planned_raw in planned.items()
+                    if planned_raw is not None
+                    and _is_applied_encoding_manifest_path(
                         relative, roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
                     )
                 ),
@@ -28276,6 +30242,16 @@ def guard_generated_change_issues(
             carry, report = None, None
     if report is not None and attestation_carry_report is not None:
         attestation_carry_report.update(report)
+    if report is not None and report.get("cannot_inspect") is True:
+        # The switch is on or unreadable and Git refused a read: stop, so
+        # that the guard never runs as if the carry were simply off.
+        return [
+            ValidationIssue(
+                f"Attestation carry cannot inspect the checkout: {report['reason']}",
+                check=_attestation_carry.GUARD_CARRY_CANNOT_INSPECT,
+                subject=IssueSubject(field="attestation_carry"),
+            )
+        ]
     if carry is None:
         return _guard_generated_change_issues(repo_path, **kwargs)
     with _attestation_carry.active_guard_carry(carry):
@@ -28303,17 +30279,22 @@ _CARRY_GIT_CONFIG = (
 _CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
 
 
+class _CarryGitError(RuntimeError):
+    """A Git read of the carry was refused, failed, or could not start."""
+
+
 def _carry_git(repo_path: Path, *arguments: str) -> bytes:
-    # core.worktree on the command line beats any repository or included
-    # config, so worktree queries inspect the checkout the guard reads.
-    with _rulespec_migration_clean_ambient_git():
-        return _rulespec_migration_git_bytes(
-            repo_path,
-            *_CARRY_GIT_CONFIG,
-            "-c",
-            f"core.worktree={Path(repo_path).resolve()}",
-            *arguments,
-        )
+    # No work-tree option: ``-c core.worktree`` does not override a
+    # repository's own core.worktree when Git finds the repository itself.
+    # The carry instead requires ``rev-parse --show-toplevel`` to be the
+    # checkout before it reads the work tree.
+    try:
+        with _rulespec_migration_clean_ambient_git():
+            return _rulespec_migration_git_bytes(
+                repo_path, *_CARRY_GIT_CONFIG, *arguments
+            )
+    except (OSError, RuntimeError) as exc:
+        raise _CarryGitError(f"{type(exc).__name__}: {exc}") from exc
 
 
 _CARRY_MAX_BLOB_BYTES = 16 * 1024 * 1024
@@ -28350,6 +30331,37 @@ def _carry_protected_blob(
     ):
         raise ValueError(f"protected file {path} is not a regular blob")
     return _carry_git(repo_path, "cat-file", "blob", oid)
+
+
+_CARRY_MAX_TREE_NAMES = 100_000
+
+
+def _carry_tree_names(repo_path: Path, commit: str, directory: str) -> list[str]:
+    """Names of the regular files directly in one directory of a commit's tree.
+
+    For the selector lineage of the carry's earlier-release rule. The commit
+    must be a full object name; an unknown commit or directory raises.
+    """
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise ValueError("the tree listing needs a full commit object name")
+    listing = _carry_git(
+        repo_path, "ls-tree", "-z", "--full-tree", commit, "--", f"{directory}/"
+    )
+    names: list[str] = []
+    for entry in listing.split(b"\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split(b"\t", 1)
+        mode, kind, _oid = metadata.decode("ascii").split()
+        if kind != "blob" or mode not in _CARRY_REGULAR_MODES:
+            continue
+        names.append(path.decode("utf-8").rsplit("/", 1)[-1])
+        if len(names) > _CARRY_MAX_TREE_NAMES:
+            raise ValueError(f"{directory} holds too many files")
+    if not names:
+        raise ValueError(f"{directory} is absent from commit {commit}")
+    return names
 
 
 def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
@@ -28417,8 +30429,12 @@ def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
     others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
     for entry in others.split(b"\0"):
         name = entry.decode("utf-8", errors="replace")
+        # A nested repository is listed as "dir/" and Git lists none of its
+        # files, so no suffix test can see what it holds.
         if name and (
-            name.startswith(".axiom/") or name.endswith((".yaml", ".yml", ".json"))
+            name.endswith("/")
+            or name.startswith(".axiom/")
+            or name.endswith((".yaml", ".yml", ".json"))
         ):
             raise ValueError(f"untracked or ignored file {name}")
     return sorted(paths)
@@ -28429,9 +30445,16 @@ def _open_guard_attestation_carry(
 ) -> tuple[_attestation_carry.GuardCarry | None, dict[str, object] | None]:
     """Open the carry when the protected base turns it on; (None, None) when off.
 
-    The refs are validated first, exactly as the guard validates them; any
-    failure before the switch is known to be on means off, so the guard then
-    runs and reports exactly as without the carry.
+    The refs are validated first, exactly as the guard validates them; a ref
+    that does not validate means off, so the guard then runs and reports
+    exactly as without the carry, and so does a switch file that is too
+    large or not regular.
+
+    A Git read that is refused, fails or cannot start (_CarryGitError) while
+    the switch is on, or while the switch cannot be read, gives a report with ``cannot_inspect``: the
+    guard then fails instead of running without the carry, because a
+    refusal must look neither like an absent switch nor like a checkout
+    that does not qualify.
     """
 
     try:
@@ -28439,14 +30462,28 @@ def _open_guard_attestation_carry(
         frozen_base, frozen_head = _resolve_guard_git_refs(
             repo_path, base_ref=base_ref, head_ref=head_ref
         )
-        if frozen_base is None:
-            return None, None
+    except Exception:
+        return None, None
+    if frozen_base is None:
+        return None, None
+    try:
         raw = _carry_protected_blob(
             repo_path,
             frozen_base,
             _attestation_carry.GUARD_SWITCH_PATH,
             max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
         )
+    except _CarryGitError as exc:
+        # The Git query was refused, failed or could not start.
+        return None, {
+            "switch": "unreadable",
+            "active": False,
+            "cannot_inspect": True,
+            "reason": (
+                "cannot read the switch at the protected base: "
+                f"{type(exc).__name__}: {exc}"
+            ),
+        }
     except Exception:
         return None, None
     state = _attestation_carry.guard_carry_switch_state(raw)
@@ -28511,12 +30548,19 @@ def _open_guard_attestation_carry(
             local_corpus_release=local_corpus_release,
             changed=changed,
             git_show=_carry_protected_blob,
+            git_list=_carry_tree_names,
         )
         if carry is not None:
             carry.head_blob = lambda path: _carry_protected_blob(
                 repo_path, head_commit, path
             )
         return carry, report
+    except _CarryGitError as exc:
+        _carry, refused = inactive(
+            f"cannot inspect the change: {type(exc).__name__}: {exc}"
+        )
+        refused["cannot_inspect"] = True
+        return None, refused
     except Exception as exc:
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
 
@@ -28655,6 +30699,9 @@ def _guard_generated_change_issues(
     )
     if retired_metadata_change_issues:
         return retired_metadata_change_issues
+    admitted_metadata_migration_manifests = _retired_source_metadata_admitted_manifests(
+        repo_path, changed, base_ref=base_ref
+    )
     if all_files and not protected:
         return [
             "--all found no protected RuleSpec YAML files or changed deletions; "
@@ -28828,6 +30875,9 @@ def _guard_generated_change_issues(
             expected_legacy_replacement_waiver_set_sha256=current_waiver_set_sha256,
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
     manifest_issues.extend(
@@ -28934,6 +30984,9 @@ def _guard_generated_change_issues(
             expected_legacy_replacement_waiver_set_sha256=(current_waiver_set_sha256),
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
 
@@ -29891,6 +31944,84 @@ def _unreceipted_retirement_current_ownership_issues(
     )
 
 
+# OWNER DECISION B2 (confirmed by the owner, 2026-12-16): only a module that
+# was locked before its metadata migration stays locked after it. This
+# constant is the one place that states the choice.
+#
+# - ``legacy`` (the value below): the module had a canonical v1 owner. A plain
+#   re-encode of it is refused before the migration and stays refused after
+#   it; it changes only through another metadata migration or a lane that
+#   replaces a v1 owner.
+# - ``absent`` and ``old-layout`` are NOT locked: before the migration a plain
+#   signed re-encode of such a module is admitted (for ``old-layout``, with the
+#   deletion of the stale record), and it stays admitted after it. The three
+#   federal SNAP COLA tables are ``absent`` and need a re-encode or a split
+#   later, and the replacement and pin-refresh lanes are off today.
+#
+# To lock every first owner state, add the two other kinds here.
+RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS = frozenset(
+    {RETIRED_SOURCE_METADATA_OWNER_LEGACY}
+)
+
+
+def _retired_source_metadata_first_owner_kind(payload: object) -> str | None:
+    """The owner kind of the first migration in a chain of migration manifests.
+
+    Kind ``migrated`` names the manifest of an earlier migration; the chain is
+    followed through ``prior_manifest.manifest`` to the first kind that is not
+    ``migrated``. Returns ``None`` when the chain is not well formed.
+    """
+
+    for _ in range(64):
+        prior = payload.get("prior_manifest") if isinstance(payload, dict) else None
+        kind = prior.get("kind") if isinstance(prior, dict) else None
+        if kind != RETIRED_SOURCE_METADATA_OWNER_MIGRATED:
+            return kind if isinstance(kind, str) else None
+        payload = prior.get("manifest")
+    return None
+
+
+def _retired_source_metadata_locked_base_issue(
+    raw: bytes, *, manifest_path: str
+) -> str | None:
+    """The reason an ordinary head manifest may not displace this base owner.
+
+    A v3 metadata migration writes an owner manifest for a module that no
+    generator owns (prior kind ``legacy``, ``old-layout``, ``absent`` or
+    ``migrated``). The migration changed no rule, so the module keeps the
+    lock of a v1-owned module: a plain re-encode or a swap of the manifest is
+    refused. Only another metadata migration that names these exact base
+    bytes, or a lane that replaces a v1 owner by its exact base bytes, may
+    displace the manifest. Returns ``None`` for every other base manifest.
+    """
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        return None
+    prior = payload.get("prior_manifest") if isinstance(payload, dict) else None
+    if (
+        isinstance(payload, dict)
+        and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+        and isinstance(prior, dict)
+        and "kind" in prior
+    ):
+        first = _retired_source_metadata_first_owner_kind(payload)
+        if (
+            first in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            and first not in RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS
+        ):
+            # A known first owner state that the owner decision leaves open.
+            return None
+        return (
+            f"{manifest_path} at the immutable base is the owner record of a "
+            "metadata migration for a module without a generator owner; only "
+            "another metadata migration or a lane that replaces a v1 owner "
+            "may displace it"
+        )
+    return None
+
+
 def _guard_base_manifest_claims(
     raw: bytes,
     *,
@@ -29929,6 +32060,13 @@ def _guard_base_manifest_claims(
             APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
             APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
             APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
+            # The owner an earlier metadata migration wrote. It is verified
+            # here so that it is an ordering authority and its claims are
+            # obligations for the head. Which head manifest may displace it
+            # is decided by ``_retired_source_metadata_locked_base_issue``:
+            # a migration manifest with a non-generator kind keeps the lock
+            # of a v1 owner.
+            RETIRED_SOURCE_METADATA_TOOL,
         }
     ):
         return set(), [f"{label} has no allowlisted tool/backend contract"]
@@ -30122,6 +32260,7 @@ def _guard_changed_manifest_coverage_issues(
     expected_legacy_replacement_waiver_set_sha256: str,
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
+    admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Require verified head ownership for every changed base receipt claim."""
 
@@ -30176,6 +32315,16 @@ def _guard_changed_manifest_coverage_issues(
             snapshot_commit=base_ref or head_ref,
             proof_cache=path_migration_receipt_proof_cache,
         )
+        if not receipt_issues:
+            locked = _retired_source_metadata_locked_base_issue(
+                raw, manifest_path=manifest_path
+            )
+            if locked is not None:
+                # Like an unverifiable v1 owner: only a head manifest that
+                # names these exact base bytes authenticates it. A manifest
+                # that the head leaves unchanged is not refused; the test
+                # of the manifest swap asserts that first.
+                receipt_issues = [locked]
         if receipt_issues:
             replacement_bases[manifest_path] = (
                 hashlib.sha256(raw).hexdigest(),
@@ -30329,6 +32478,33 @@ def _guard_changed_manifest_coverage_issues(
                 if base and binding.get("legacy_manifest_sha256") == base[0]:
                     replacement_claimants[base_path].append(manifest_path)
                     claimants.append(manifest_path)
+        prior = payload.get("prior_manifest")
+        if (
+            payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            and isinstance(prior, dict)
+            and prior.get("kind")
+            in {
+                RETIRED_SOURCE_METADATA_OWNER_LEGACY,
+                RETIRED_SOURCE_METADATA_OWNER_MIGRATED,
+            }
+            and prior.get("path") == manifest_path
+        ):
+            # A v3 metadata migration replaces a manual v1 owner in place. It
+            # names that owner's exact base bytes; its own full verification
+            # below replays the receipt, which re-proves the v1 owner's shape
+            # and that it bound the exact base bytes of the files it covers.
+            #
+            # Kind ``migrated``: the base owner is the manifest of an earlier
+            # metadata migration with a non-generator kind. That manifest is
+            # locked (``_retired_source_metadata_locked_base_issue``), so no
+            # ordinary head manifest can take its place: a plain re-encode or
+            # a manifest swap is refused, as for a v1 owner. Only another
+            # metadata migration that names its exact base bytes, or a lane
+            # that replaces a v1 owner, authenticates it.
+            base = replacement_bases.get(manifest_path)
+            if base and prior.get("sha256") == base[0]:
+                replacement_claimants[manifest_path].append(manifest_path)
+                claimants.append(manifest_path)
         if _replacement_receipt.enabled():
             # A reviewed replacement supersedes every recorded owner whose
             # exact base bytes failed verification; it authenticates them
@@ -30507,6 +32683,9 @@ def _guard_changed_manifest_coverage_issues(
             ),
             post_waiver_dependent_manifests=post_waiver_dependent_manifests,
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+            admitted_metadata_migration_manifests=(
+                admitted_metadata_migration_manifests
+            ),
         )
     )
     return issues
@@ -32242,14 +34421,75 @@ def _workflow_toolchain_encoder_verifier(raw: bytes | None) -> str | None:
     return mode if mode in ("pinned", "main") else None
 
 
+def _guard_commit_file_bytes(repo_path: Path, ref: str, relative: str) -> bytes | None:
+    """Read one file of a guarded commit, or None when its tree lists no such path.
+
+    Every query has a shape that the signing supervisor's trusted Git wrapper
+    accepts; ``git show <ref>:`` with an empty path, for example, is refused
+    there. A ref that is not a commit, a refused or failed query (also Git
+    that cannot run), and an entry that is not a regular file raise
+    RuntimeError, so that a caller never reads a refusal as an absent file.
+    A path under a parent that is a symlink or a gitlink is not listed, so
+    it reads as absent, as ``git show`` read it before.
+    """
+
+    try:
+        return _guard_commit_file_bytes_unchecked(repo_path, ref, relative)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Cannot run Git to read {relative} at {ref}: {exc}"
+        ) from exc
+
+
+def _guard_commit_file_bytes_unchecked(
+    repo_path: Path, ref: str, relative: str
+) -> bytes | None:
+    commit = (
+        _rulespec_migration_git_bytes(
+            repo_path, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+        )
+        .decode("ascii", errors="replace")
+        .strip()
+    )
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RuntimeError(f"Cannot resolve the guarded commit {ref}")
+    listing = _rulespec_migration_git_bytes(
+        repo_path, "ls-tree", "-z", "--full-tree", "--", commit, relative
+    )
+    records = [record for record in listing.split(b"\0") if record]
+    if not records:
+        return None
+    try:
+        (record,) = records
+        metadata, encoded_path = record.split(b"\t", 1)
+        mode, object_type, object_id = metadata.decode("ascii").split(" ")
+        listed_path = encoded_path.decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RuntimeError(
+            f"The tree entry of {relative} at {commit} is malformed"
+        ) from exc
+    if (
+        mode not in {"100644", "100755"}
+        or object_type != "blob"
+        or listed_path != relative
+    ):
+        raise RuntimeError(f"{relative} at {commit} is not a regular file")
+    if re.fullmatch(r"[0-9a-f]{40}", object_id) is None:
+        raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed")
+    # The exact listed blob, not a second lookup of the path.
+    return _rulespec_migration_git_bytes(repo_path, "cat-file", "blob", object_id)
+
+
 def _guard_change_switches_encoder_verifier(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
     """Return whether the guarded change switches the verifier mode.
 
     Both modes are read from Git objects (the working file when no head ref is
-    given). An unreadable or malformed value is never a switch, so the strict
-    waiver rules apply.
+    given). A malformed value is never a switch, so the strict waiver rules
+    apply. A file that cannot be read (a ref that is not a commit, a refused
+    Git query) raises RuntimeError: an absent file means the pinned verifier,
+    so reading a refusal as an absent file could invent or hide a switch.
     """
 
     if base_ref is None:
@@ -32257,10 +34497,8 @@ def _guard_change_switches_encoder_verifier(
     relative = RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE.as_posix()
 
     def at(ref: str) -> str | None:
-        if _git_show_bytes(repo_path, ref, "") is None:
-            return None  # the ref itself does not resolve
         return _workflow_toolchain_encoder_verifier(
-            _git_show_bytes(repo_path, ref, relative)
+            _guard_commit_file_bytes(repo_path, ref, relative)
         )
 
     base_mode = at(base_ref)
@@ -32281,14 +34519,100 @@ def _guard_change_switches_encoder_verifier(
 def _guard_change_moves_corpus_release(
     repo_path: Path, *, base_ref: str | None, head_ref: str | None
 ) -> bool:
-    """Read both corpus release identities from the guarded Git objects."""
+    """Read both corpus release identities from the guarded Git objects.
+
+    A file that cannot be read raises RuntimeError, as for the verifier mode.
+    """
     if base_ref is None:
         return False
     relative = ".axiom/toolchain.toml"
     return _validation_waivers.corpus_release_moves(
-        _git_show_bytes(repo_path, base_ref, relative),
-        _git_show_bytes(repo_path, head_ref or "HEAD", relative),
+        _guard_commit_file_bytes(repo_path, base_ref, relative),
+        _guard_commit_file_bytes(repo_path, head_ref or "HEAD", relative),
     )
+
+
+def _retired_source_metadata_introduced_transitions(
+    repo_path: Path, changed: list[str], *, base_ref: str
+):
+    """Waiver transitions of the migration receipts this change introduces.
+
+    A receipt that the protected base already holds introduces nothing: a
+    landed transition cannot authorize a second ledger change.
+    """
+
+    receipt_dir = Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR)
+    transitions = []
+    for path in sorted({Path(label).as_posix() for label in changed}):
+        if Path(path).parts[: len(receipt_dir.parts)] != receipt_dir.parts:
+            continue
+        if _rulespec_migration_git_bytes(
+            repo_path, "ls-tree", "-z", "--full-tree", "--", base_ref, path
+        ):
+            continue
+        migration, _ = _retired_source_metadata_replay(repo_path, Path(path))
+        if migration.plan.base_commit != base_ref:
+            raise RetiredSourceMetadataError(
+                "migration receipt base_commit does not match the protected base"
+            )
+        transition = retired_source_metadata_plan_waiver_transition(migration.plan)
+        if transition is not None:
+            transitions.append(transition)
+    return transitions
+
+
+def _guard_migration_waiver_transition_issues(
+    repo_path: Path,
+    *,
+    base_ref: str,
+    changed: list[str],
+    base_bytes: bytes,
+) -> list[str] | None:
+    """Admit a ledger change only as the exact postimage of introduced receipts.
+
+    ``None``: this change introduces no migration receipt with a waiver
+    transition, so the ordinary rules decide. A list: the transition rules
+    decide alone. The ledger must equal, byte for byte, the protected-base
+    ledger with the bound operations applied; any other ledger line fails.
+    """
+
+    def refused(message: str) -> ValidationIssue:
+        return ValidationIssue(message, check=_waiver_migration.GUARD_TRANSITION_CHECK)
+
+    try:
+        transitions = _retired_source_metadata_introduced_transitions(
+            repo_path, changed, base_ref=base_ref
+        )
+    except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
+        return [refused(f"cannot replay a migration receipt of this change: {exc}")]
+    if not transitions:
+        return None
+    if len(transitions) != 1:
+        return [
+            refused("one change may introduce only one migration waiver transition")
+        ]
+    try:
+        expected = _waiver_migration.waiver_ledger_postimage(base_bytes, transitions[0])
+    except _validation_waivers.ValidationWaiverError as exc:
+        return [refused(str(exc))]
+    try:
+        live = read_bounded_regular_file(
+            repo_path,
+            repo_path / _validation_waivers.DEFAULT_WAIVER_PATH,
+            label="migration waiver postimage",
+            max_bytes=16 * 1024 * 1024,
+        )
+    except (OSError, ValueError, UnsafeCorpusPathError) as exc:
+        return [refused(f"cannot read the waiver ledger: {exc}")]
+    if live != expected:
+        return [
+            refused(
+                f"{_validation_waivers.DEFAULT_WAIVER_PATH} differs from the ledger "
+                "that the migration receipt's operations compute from the "
+                "protected base"
+            )
+        ]
+    return []
 
 
 def _guard_manifest_waiver_set_identity(
@@ -32354,12 +34678,36 @@ def _guard_manifest_waiver_set_identity(
     except _validation_waivers.ValidationWaiverError as exc:
         return current_waiver_set_sha256, [prefix + str(exc)]
 
-    verifier_restate = _guard_change_switches_encoder_verifier(
-        repo_path, base_ref=base_ref, head_ref=head_ref
+    migration_issues = _guard_migration_waiver_transition_issues(
+        repo_path, base_ref=base_ref, changed=sorted(changed_set), base_bytes=base_bytes
     )
-    if verifier_restate or _guard_change_moves_corpus_release(
-        repo_path, base_ref=base_ref, head_ref=head_ref
-    ):
+    if migration_issues is not None:
+        if migration_issues:
+            return current_waiver_set_sha256, [
+                "RuleSpec migration waiver transition is invalid: " + issue
+                for issue in migration_issues
+            ]
+        # The ledger equals the postimage that the introduced receipts state.
+        # Its manifests bind this post-migration ledger; the waiver audit then
+        # checks every changed record against the failure it observes.
+        return current_waiver_set_sha256, []
+
+    try:
+        verifier_restate = _guard_change_switches_encoder_verifier(
+            repo_path, base_ref=base_ref, head_ref=head_ref
+        )
+        moves_corpus_release = not verifier_restate and (
+            _guard_change_moves_corpus_release(
+                repo_path, base_ref=base_ref, head_ref=head_ref
+            )
+        )
+    except RuntimeError as exc:
+        # The kind of ledger change decides which rule applies, so an
+        # unreadable verifier mode or corpus release refuses the change.
+        return current_waiver_set_sha256, [
+            prefix + f"cannot read the kind of ledger change: {exc}"
+        ]
+    if verifier_restate or moves_corpus_release:
         if verifier_restate:
             transition = "verifier restate"
             rider_check = _validation_waivers.VERIFIER_RESTATE_PROTECTED_FILES_CHANGED
@@ -32568,8 +34916,18 @@ def _generated_provenance_gate_issues(
     expected_legacy_replacement_waiver_set_sha256: str,
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
+    admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Reject protected files authorized only by manual attestations."""
+    """Reject protected files authorized only by manual attestations.
+
+    One exception, for the change that lands it only: a file whose owner is a
+    retired-source-metadata migration manifest of this change's own verified
+    receipt, with a ``legacy`` or ``absent`` prior owner. The receipt replay
+    has proved that the file is the deterministic metadata-only rewrite of
+    its base bytes, so the change adds no rule content. The file does not
+    become generator-owned: once the receipt is in the protected base, the
+    file is refused here again like any other non-generator file.
+    """
 
     coverage = _manifest_coverage_by_file(
         repo_path,
@@ -32606,6 +34964,13 @@ def _generated_provenance_gate_issues(
             continue
         if _pin_cascade.readers_enabled() and all(
             _pin_refresh_owner_satisfies_provenance(record) for record in records
+        ):
+            continue
+        if all(
+            record["manifest"] in admitted_metadata_migration_manifests
+            and record.get("metadata_migration_prior_kind")
+            in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+            for record in records
         ):
             continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
@@ -32914,6 +35279,11 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
         if tool == expected_tool:
             prior = payload.get(field)
             if tool == RETIRED_SOURCE_METADATA_TOOL and isinstance(prior, dict):
+                if "kind" in prior:
+                    # A legacy or absent prior owner (v3 plans) is recorded
+                    # lineage, never generator ownership: a v1 payload is not
+                    # v5-verified, whatever backend it names.
+                    return False
                 prior = prior.get("manifest")
             return isinstance(prior, dict) and _applied_manifest_counts_as_generated(
                 prior, depth=depth + 1
@@ -32987,6 +35357,13 @@ def _manifest_coverage_by_file(
             and isinstance(refresh, dict)
             else None
         )
+        prior_owner = payload.get("prior_manifest")
+        metadata_migration_prior_kind = (
+            prior_owner.get("kind")
+            if payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            and isinstance(prior_owner, dict)
+            else None
+        )
         applied_files = payload.get("applied_files")
         if not isinstance(applied_files, list):
             continue
@@ -33005,6 +35382,7 @@ def _manifest_coverage_by_file(
                     "backend": backend,
                     "is_generated": is_generated,
                     "pin_refresh_prior": pin_refresh_prior,
+                    "metadata_migration_prior_kind": metadata_migration_prior_kind,
                 }
             )
     return dict(result)
@@ -34193,6 +36571,32 @@ def _applied_manifest_tool_execution_issues(
     return issues
 
 
+def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
+    """Shape of a signed manifest's replacement review binding, when present.
+
+    Exactly the binding fields with the binding schema. The values are
+    checked by the writer against the bytes it signed
+    (``reviewed_replacement_review.binding_problems``); a reader here
+    refuses an empty, ``null`` or foreign member.
+    """
+
+    if REPLACEMENT_REVIEW_FIELD not in payload:
+        return []
+    from . import reviewed_replacement_review as _replacement_review
+
+    binding = payload[REPLACEMENT_REVIEW_FIELD]
+    if (
+        not isinstance(binding, Mapping)
+        or set(binding) != _replacement_review.BINDING_FIELDS
+        or binding.get("schema") != _replacement_review.BINDING_SCHEMA
+    ):
+        return [
+            f"{REPLACEMENT_REVIEW_FIELD} is not an exact "
+            f"{_replacement_review.BINDING_SCHEMA} binding"
+        ]
+    return []
+
+
 def _applied_manifest_exact_schema_issues(
     payload: Mapping[str, object],
     *,
@@ -34324,9 +36728,20 @@ def _applied_manifest_exact_schema_issues(
         and _replacement_receipt.enabled()
         and _replacement_receipt.BINDING_FIELD in payload
     ):
-        # A reviewed replacement: the same contract plus its signed receipt.
+        # A reviewed replacement: the same contract plus its signed receipt,
+        # and the binding of its generalist review in replacement mode
+        # (slice 4), which the writer always adds.
         variants = tuple(
-            fields | {_replacement_receipt.BINDING_FIELD} for fields in variants
+            fields | {_replacement_receipt.BINDING_FIELD} | extra
+            for fields in variants
+            for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
+        )
+        issues.extend(
+            ValidationIssue(
+                f"{manifest_label} {problem}",
+                check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+            )
+            for problem in _replacement_review_shape_problems(payload)
         )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:
@@ -39777,7 +42192,14 @@ def cmd_encode(args):
             "encode --apply --backend claude-api is unavailable for signed "
             "encoding until the encoding rule changes"
         )
-    _encode_requires_review(args)
+    landing_refusal = apply_landing_path_refusal(
+        apply=getattr(args, "apply", False) is True,
+        require_review=_encode_requires_review(args),
+        trusted_runtime=_encode_apply_in_protected_signing_runtime(),
+    )
+    if landing_refusal is not None:
+        # Before any model call, checkout read or signing-key isolation.
+        raise ValueError(landing_refusal)
     check_replacement_trial_request(args)
     local_roots = _local_verification_encode_roots(args)
     if local_roots is None:
@@ -39789,6 +42211,15 @@ def cmd_encode(args):
         eval_public_key=local_roots.eval_public_key,
     ):
         return _cmd_encode_under_current_trust(args)
+
+
+def _encode_apply_in_protected_signing_runtime() -> bool:
+    """Whether this encode runs under the protected signing supervisor.
+
+    The marker alone is not trusted: every signed step under it loads and
+    validates the runtime attestation, and fails closed without one.
+    """
+    return os.environ.get(_TRUSTED_RUNTIME_ENV) == "1"
 
 
 def _encode_requires_review(args) -> bool:
@@ -40239,7 +42670,16 @@ def _capture_validation_retry_candidate(
         if test_file.exists() or test_file.is_symlink()
         else None
     )
-    return ValidationRetryCandidate(rulespec=rulespec, tests=tests)
+    records = getattr(result, "pipeline_repairs", None)
+    return ValidationRetryCandidate(
+        rulespec=rulespec,
+        tests=tests,
+        pipeline_repairs=tuple(
+            dict(record)
+            for record in (records if isinstance(records, list) else ())
+            if isinstance(record, Mapping) and record.get("file") == output_file.name
+        ),
+    )
 
 
 def _resolve_final_rejected_candidate_destination(raw_destination: object) -> Path:
@@ -40460,6 +42900,9 @@ def _load_initial_validation_retry_candidate(
     return ValidationRetryCandidate(
         rulespec=rulespec_bytes.decode("utf-8", errors="strict"),
         tests=tests_bytes.decode("utf-8", errors="strict"),
+        # The earlier command's repair record is not stored with the
+        # candidate: unknown, not "none".
+        pipeline_repairs=None,
     )
 
 
@@ -40908,6 +43351,17 @@ def _encode_validation_retry_feedback(
         feedback.append(item)
         feedback_chars += len(item)
 
+    # The import-guard requirements of every prior attempt come first, ahead of
+    # the cap: an attempt that met them and failed elsewhere must not free the
+    # next one from them (`import_load_guard.required_name_fills`).
+    # Only the materialized full issue lists are read, each to the same bound
+    # as a preserved failed candidate.
+    for prior in prior_attempts:
+        prior_issues = getattr(prior, "full_validation_issues", None)
+        if isinstance(prior_issues, (list, tuple)):
+            for issue in prior_issues[:_FAILED_ENCODE_CANDIDATE_MAX_ISSUES]:
+                if getattr(issue, "check", None) in _import_load_guard.FILL_CHECKS:
+                    add(issue)
     failed_attempt = _best_validation_retry_attempt(prior_attempts)
     assert failed_attempt is not None
     add(failed_attempt.error)
@@ -40990,6 +43444,7 @@ def _encode_validation_retry_context(
             candidate.tests,
             tuple(sorted(initial_rule_names - current_rule_names)),
             tuple(sorted(initial_test_names - current_test_names)),
+            pipeline_repairs=candidate.pipeline_repairs,
         )
     return _encode_validation_retry_feedback(prior_attempts), candidate
 
@@ -47541,43 +49996,6 @@ def _run_encode_attempt(
                         repaired_import_target_ref_typos
                     )
             if not can_apply:
-                repaired_type_values: list[str] = []
-                while not can_apply:
-                    repaired_refs = (
-                        _try_repair_generated_wrong_typed_test_inputs_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_refs:
-                        break
-                    repaired_type_values.extend(repaired_refs)
-                    outcome["auto_repaired_wrong_typed_test_inputs"] = (
-                        repaired_type_values
-                    )
-                    print(
-                        "  apply=auto_repaired_wrong_typed_test_inputs:"
-                        + ",".join(repaired_refs)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_type_values:
-                    outcome["auto_repaired_wrong_typed_test_inputs"] = (
-                        repaired_type_values
-                    )
-            if not can_apply:
                 repaired_computed_output_inputs: list[str] = []
                 while not can_apply:
                     repaired_refs = (
@@ -47862,43 +50280,6 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
-                repaired_output_cases: list[str] = []
-                while not can_apply:
-                    repaired_test_cases = (
-                        _try_repair_generated_imported_output_test_mismatches_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_test_cases:
-                        break
-                    repaired_output_cases.extend(repaired_test_cases)
-                    outcome["auto_repaired_imported_output_tests"] = (
-                        repaired_output_cases
-                    )
-                    print(
-                        "  apply=auto_repaired_imported_output_tests:"
-                        + ",".join(repaired_test_cases)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_output_cases:
-                    outcome["auto_repaired_imported_output_tests"] = (
-                        repaired_output_cases
-                    )
-            if not can_apply:
                 repaired_positive_cases = []
                 while not can_apply:
                     repaired_test_cases = (
@@ -47968,76 +50349,6 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
-                repaired_output_cases = []
-                while not can_apply:
-                    repaired_test_cases = (
-                        _try_repair_generated_auto_output_test_mismatches_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_test_cases:
-                        break
-                    repaired_output_cases.extend(repaired_test_cases)
-                    outcome["auto_repaired_auto_output_tests"] = repaired_output_cases
-                    print(
-                        "  apply=auto_repaired_auto_output_tests:"
-                        + ",".join(repaired_test_cases)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_output_cases:
-                    outcome["auto_repaired_auto_output_tests"] = repaired_output_cases
-            if not can_apply:
-                repaired_target_cases = []
-                while not can_apply:
-                    repaired_test_cases = (
-                        _try_repair_generated_conditional_vacuity_tests_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_test_cases:
-                        break
-                    repaired_target_cases.extend(repaired_test_cases)
-                    outcome["auto_repaired_conditional_vacuity_tests"] = (
-                        repaired_target_cases
-                    )
-                    print(
-                        "  apply=auto_repaired_conditional_vacuity_tests:"
-                        + ",".join(repaired_test_cases)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-                if repaired_target_cases:
-                    outcome["auto_repaired_conditional_vacuity_tests"] = (
-                        repaired_target_cases
-                    )
-            if not can_apply:
                 prior_repairs = outcome.get("auto_repaired_zero_branch_tests")
                 if not isinstance(prior_repairs, list):
                     prior_repairs = []
@@ -48072,6 +50383,17 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
+                # The apply path no longer rewrites a test to match the engine
+                # (expected value := engine output) or replaces a wrong-typed
+                # input with a type default: such a mismatch is a typed refusal
+                # with a hint, ahead of the validator's own messages.
+                apply_issues = [
+                    *apply_test_rewrite_refusals(
+                        apply_issues,
+                        module_path=str(getattr(result, "output_file", "") or ""),
+                    ),
+                    *apply_issues,
+                ]
                 full_validation_issues = _full_validation_issue_list(apply_issues)
                 retry_validation_issues = _finite_validation_retry_issue_snapshot(
                     apply_issues
@@ -48228,10 +50550,35 @@ def _run_encode_attempt(
                     empty_refusal = _encode_apply_non_computational_refusal(result)
                     if empty_refusal is not None:
                         can_apply = False
-                        outcome["status"] = "apply_blocked_non_computational"
+                        blocked = (
+                            "deferred_only"
+                            if empty_refusal.startswith(
+                                "[admission:zero-rule-module/deferred-only]"
+                            )
+                            else "non_computational"
+                        )
+                        outcome["status"] = f"apply_blocked_{blocked}"
                         outcome["apply_error"] = empty_refusal
                         outcome["final_success"] = False
-                        print("  apply=blocked_non_computational")
+                        print(f"  apply=blocked_{blocked}")
+                        if (
+                            blocked == "deferred_only"
+                            and review_findings_paths
+                            and replacement_target is not None
+                        ):
+                            # The reviewer-flagged module stays live with its
+                            # rules: record the finding as open (owner
+                            # decision pending), so it can be listed.
+                            outcome["open_finding"] = (
+                                _zero_rule_replacement_open_finding(
+                                    replacement_target.relative_output,
+                                    review_findings_paths,
+                                    refusal=empty_refusal,
+                                )
+                            )
+                            print(
+                                "  open_finding=" + ZERO_RULE_REPLACEMENT_OPEN_FINDING
+                            )
                 review_refusal: str | None = None
                 if can_apply:
                     review_state = _encode_generalist_review_state(
@@ -54901,6 +57248,12 @@ def _try_repair_generated_nonexact_proof_excerpts(
                 )
             if exact_excerpt is None or exact_excerpt == excerpt:
                 continue
+            if not is_typographic_excerpt_alignment(excerpt, exact_excerpt):
+                # A wider, narrower, re-cased or other span is a proof the
+                # model did not write. The excerpt stays as written and
+                # `proof:source-evidence/not-found` refuses it; its message
+                # names the nearest exact span for the model to choose.
+                continue
             source["excerpt"] = exact_excerpt
             repaired.append(f"{rule_name}[{atom_index}]")
 
@@ -54909,6 +57262,41 @@ def _try_repair_generated_nonexact_proof_excerpts(
     if not _install_generated_yaml_payload(rules_file, payload):
         return []
     return repaired
+
+
+def _nearest_exact_proof_excerpt(
+    *,
+    source_text: str,
+    excerpt: str,
+    citation_path: str,
+    rule_source: object = None,
+) -> str | None:
+    """The exact source span nearest to an excerpt the source does not print.
+
+    Only for the hint of a refusal: the model chooses whether to quote it.
+    With ``rule_source`` the search stays inside the rule's declared
+    subsection and the span shares at least one number with the excerpt;
+    otherwise it holds every number of the excerpt (as the former re-anchoring
+    required, so the hint names the span that repair would have stored).
+    """
+    text = source_text
+    if rule_source is not None:
+        text = _declared_rule_subsection_source_text(
+            source_text, rule_source=rule_source
+        )
+        if not text:
+            return None
+    nearest = align_proof_excerpt(
+        source_text=text, excerpt=excerpt
+    ) or _closest_exact_source_excerpt(
+        source_text=text,
+        excerpt=excerpt,
+        numeric_profile=_numeric_profile_for_citation_path(citation_path),
+        require_all_query_numbers=rule_source is None,
+    )
+    if nearest is None or nearest.strip() == excerpt.strip():
+        return None
+    return nearest
 
 
 def _reanchor_legacy_exact_dependent_proof_excerpts(
@@ -63908,155 +66296,6 @@ def _try_repair_generated_invalid_test_inputs_for_apply(
     return [*repaired_2739_refs, *removed_refs]
 
 
-def _try_repair_generated_wrong_typed_test_inputs_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Normalize generated-test input values whose scalar type is clearly wrong."""
-    if not _issues_mention_test_input_type_mismatch(issues):
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    if not rules_file.exists() or not test_file.exists():
-        return []
-
-    try:
-        rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(rules_payload, dict) or not isinstance(test_payload, list):
-        return []
-
-    target_base = _relative_output_to_anchor(
-        relative_output,
-        policy_repo_path=policy_repo_path,
-    )
-    repaired: list[str] = []
-    for case in test_payload:
-        if not isinstance(case, dict):
-            continue
-        case_name = str(case.get("name") or "<unnamed>")
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        repaired.extend(
-            _repair_wrong_typed_test_input_values(
-                inputs,
-                case_name=case_name,
-                target_base=target_base,
-                rules_payload=rules_payload,
-            )
-        )
-
-    if not repaired:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired
-
-
-def _issues_mention_test_input_type_mismatch(issues: list[str]) -> bool:
-    patterns = (
-        r"\btype mismatch\b",
-        r"\bnot numeric\b",
-        r"\bexpected (?:numeric|number|money|boolean|judgment)\b",
-        r"\bmust be (?:numeric|a number|money|boolean|a boolean)\b",
-    )
-    return any(
-        re.search(pattern, str(issue), re.IGNORECASE)
-        for issue in issues
-        for pattern in patterns
-    )
-
-
-def _repair_wrong_typed_test_input_values(
-    value: object,
-    *,
-    case_name: str,
-    target_base: str,
-    rules_payload: dict[str, object],
-) -> list[str]:
-    if isinstance(value, list):
-        repaired: list[str] = []
-        for item in value:
-            repaired.extend(
-                _repair_wrong_typed_test_input_values(
-                    item,
-                    case_name=case_name,
-                    target_base=target_base,
-                    rules_payload=rules_payload,
-                )
-            )
-        return repaired
-    if not isinstance(value, dict):
-        return []
-
-    repaired = []
-    for key, current in list(value.items()):
-        key_text = str(key)
-        if key_text.startswith(f"{target_base}#input."):
-            input_name = key_text.split("#input.", 1)[1].strip()
-            replacement = _wrong_typed_test_input_replacement(
-                input_name,
-                current,
-                rules_payload=rules_payload,
-            )
-            if replacement is not None:
-                value[key] = replacement
-                repaired.append(f"{case_name}:{key_text}")
-        nested = value.get(key)
-        if isinstance(nested, (dict, list)):
-            repaired.extend(
-                _repair_wrong_typed_test_input_values(
-                    nested,
-                    case_name=case_name,
-                    target_base=target_base,
-                    rules_payload=rules_payload,
-                )
-            )
-    return repaired
-
-
-def _wrong_typed_test_input_replacement(
-    input_name: str,
-    value: object,
-    *,
-    rules_payload: dict[str, object],
-) -> object | None:
-    expected = _default_generated_test_input_value(
-        input_name,
-        rules_payload=rules_payload,
-    )
-    if isinstance(expected, bool):
-        if isinstance(value, bool):
-            return None
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return expected
-        return None
-    if isinstance(expected, (int, float)) and not isinstance(expected, bool):
-        if isinstance(value, bool):
-            return expected
-        return None
-    if isinstance(expected, str):
-        if isinstance(value, bool):
-            return expected
-        return None
-    return None
-
-
 def _try_repair_generated_target_prefix_typos_for_apply(
     result,
     *,
@@ -64713,332 +66952,6 @@ def _fill_missing_test_input_assignments(
     return repaired_cases
 
 
-def _try_repair_generated_imported_output_test_mismatches_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Update generated expected outputs when imported inputs drive actual values."""
-    if not issues:
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    repaired_positive_imports = _repair_positive_imported_judgment_composition_tests(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-    if repaired_positive_imports:
-        return repaired_positive_imports
-    return _repair_imported_output_test_mismatches(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-
-
-def _try_repair_generated_auto_output_test_mismatches_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Update expectations for deterministic auto-generated output tests."""
-    if not issues:
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    return _repair_auto_output_test_mismatches(
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-
-
-def _try_repair_generated_conditional_vacuity_tests_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Update expectations when a generated formula is vacuously true."""
-    if not issues:
-        return []
-
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    return _repair_conditional_vacuity_test_mismatches(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        relative_output=relative_output,
-        issues=issues,
-    )
-
-
-def _repair_positive_imported_judgment_composition_tests(
-    *,
-    rules_file: Path,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not rules_file.exists() or not test_file.exists() or not issues:
-        return []
-
-    try:
-        rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(rules_payload, dict) or not isinstance(test_payload, list):
-        return []
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    rules_by_name = _rules_by_name_from_payload(rules_payload)
-    imported_refs_by_name = _imported_output_refs_by_name(rules_file)
-    if not imported_refs_by_name:
-        return []
-
-    positive_mismatches: dict[str, set[str]] = defaultdict(set)
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            continue
-        case_name, output_ref, actual_value = parsed
-        if actual_value != "not_holds":
-            continue
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            continue
-        output_name = output_ref.rsplit("#", 1)[-1]
-        rule = rules_by_name.get(output_name)
-        if not isinstance(rule, dict):
-            continue
-        if not _generated_rule_is_imported_judgment_composition(
-            rule,
-            payload=rules_payload,
-        ):
-            continue
-        positive_mismatches[case_name].add(output_ref)
-    if not positive_mismatches:
-        return []
-
-    changed = False
-    repairs: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        output_refs = positive_mismatches.get(case_name)
-        if not output_refs:
-            continue
-        inputs = test_case.get("input")
-        outputs = test_case.get("output")
-        if not isinstance(inputs, dict) or not isinstance(outputs, dict):
-            continue
-        for output_ref in sorted(output_refs):
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                continue
-            if _normalized_generated_test_scalar(outputs[output_key]) != "holds":
-                continue
-            output_name = output_ref.rsplit("#", 1)[-1]
-            rule = rules_by_name.get(output_name)
-            if not isinstance(rule, dict):
-                continue
-            branch = _best_imported_judgment_branch_for_test_case(
-                rule=rule,
-                imported_refs_by_name=imported_refs_by_name,
-                inputs=inputs,
-                policy_repo_path=policy_repo_path,
-            )
-            if not branch:
-                continue
-            branch_repairs = _harmonize_imported_judgment_branch_inputs(
-                inputs,
-                branch=branch,
-                case_name=case_name,
-                policy_repo_path=policy_repo_path,
-            )
-            if branch_repairs is None:
-                return []
-            if not branch_repairs:
-                continue
-            repairs.extend(branch_repairs)
-            changed = True
-
-    if not changed:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repairs
-
-
-def _harmonize_imported_judgment_branch_inputs(
-    inputs: dict[object, object],
-    *,
-    branch: tuple[str, ...],
-    case_name: str,
-    policy_repo_path: Path,
-) -> list[str] | None:
-    """Make a generated positive test satisfy an imported Judgment branch.
-
-    Imported Judgment outputs are computed by the producer RuleSpec file. A
-    generated consumer test therefore has to set the producer's factual inputs,
-    not assign the imported output directly.
-    """
-    desired_by_fragment: dict[str, tuple[str, object]] = {}
-    direct_imported_keys: list[object] = []
-
-    for imported_ref in branch:
-        direct_key = _matching_mapping_key_by_rulespec_ref(inputs, imported_ref)
-        if direct_key is not None:
-            if _normalized_generated_test_scalar(inputs[direct_key]) != "holds":
-                return None
-            direct_imported_keys.append(direct_key)
-
-        producer_inputs = _producer_test_inputs_for_output_value(
-            imported_ref,
-            "holds",
-            policy_repo_path=policy_repo_path,
-        )
-        if not producer_inputs:
-            return None
-        for producer_ref, producer_value in producer_inputs.items():
-            producer_ref_text = str(producer_ref)
-            fragment = _rulespec_test_key_fragment(producer_ref_text)
-            existing = desired_by_fragment.get(fragment)
-            if existing is not None and not _generated_test_values_equal(
-                existing[1],
-                producer_value,
-            ):
-                return None
-            desired_by_fragment[fragment] = (
-                producer_ref_text,
-                copy.deepcopy(producer_value),
-            )
-
-    repairs: list[str] = []
-    for direct_key in direct_imported_keys:
-        if direct_key in inputs:
-            del inputs[direct_key]
-            repairs.append(f"test:{case_name}:remove:{direct_key}")
-
-    for fragment, (producer_ref, desired_value) in sorted(desired_by_fragment.items()):
-        matching_keys = [
-            key for key in list(inputs) if _rulespec_test_key_fragment(key) == fragment
-        ]
-        exact_key = _matching_mapping_key_by_rulespec_ref(inputs, producer_ref)
-        if exact_key is None:
-            inputs[producer_ref] = copy.deepcopy(desired_value)
-            repairs.append(f"test:{case_name}:{producer_ref}")
-            matching_keys.append(producer_ref)
-            exact_key = producer_ref
-        for key in matching_keys:
-            if not _generated_test_values_equal(inputs[key], desired_value):
-                inputs[key] = copy.deepcopy(desired_value)
-                repairs.append(f"test:{case_name}:{key}={fragment}")
-
-    return repairs
-
-
-def _best_imported_judgment_branch_for_test_case(
-    *,
-    rule: dict[str, object],
-    imported_refs_by_name: dict[str, str],
-    inputs: dict[object, object],
-    policy_repo_path: Path,
-) -> tuple[str, ...]:
-    branches = _imported_judgment_positive_branches_for_rule(
-        rule,
-        imported_refs_by_name=imported_refs_by_name,
-    )
-    best_branch: tuple[str, ...] = ()
-    best_score = 0
-    for branch in branches:
-        score = _imported_judgment_branch_test_score(
-            branch,
-            inputs=inputs,
-            policy_repo_path=policy_repo_path,
-        )
-        if score > best_score:
-            best_score = score
-            best_branch = branch
-    return best_branch
-
-
-def _imported_judgment_positive_branches_for_rule(
-    rule: dict[str, object],
-    *,
-    imported_refs_by_name: dict[str, str],
-) -> list[tuple[str, ...]]:
-    versions = rule.get("versions")
-    if not isinstance(versions, list):
-        return []
-    imported_names = set(imported_refs_by_name)
-    branches: list[tuple[str, ...]] = []
-    for version in versions:
-        if not isinstance(version, dict):
-            continue
-        formula = version.get("formula")
-        if not isinstance(formula, str) or not formula.strip():
-            continue
-        for raw_branch in _split_top_level_boolean_operator(formula, "or"):
-            branch = _strip_balanced_outer_parentheses(raw_branch)
-            if re.search(r"\bnot\b", branch):
-                continue
-            branch_names: list[str] = []
-            for raw_part in _split_top_level_boolean_operator(branch, "and"):
-                part = _strip_balanced_outer_parentheses(raw_part)
-                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part):
-                    branch_names = []
-                    break
-                if part not in imported_names:
-                    branch_names = []
-                    break
-                branch_names.append(part)
-            if not branch_names:
-                continue
-            branches.append(tuple(imported_refs_by_name[name] for name in branch_names))
-    return branches
-
-
 def _split_top_level_boolean_operator(expression: str, operator: str) -> list[str]:
     normalized_operator = operator.strip().lower()
     if normalized_operator not in {"and", "or"}:
@@ -65081,408 +66994,6 @@ def _strip_balanced_outer_parentheses(expression: str) -> str:
             break
         stripped = stripped[1:-1].strip()
     return stripped
-
-
-def _imported_judgment_branch_test_score(
-    branch: tuple[str, ...],
-    *,
-    inputs: dict[object, object],
-    policy_repo_path: Path,
-) -> int:
-    score = 0
-    for imported_ref in branch:
-        direct_key = _matching_mapping_key_by_rulespec_ref(inputs, imported_ref)
-        if direct_key is not None:
-            if _normalized_generated_test_scalar(inputs[direct_key]) != "holds":
-                return -1
-            score += 100
-            continue
-        producer_inputs = _producer_test_inputs_for_output_value(
-            imported_ref,
-            "holds",
-            policy_repo_path=policy_repo_path,
-        )
-        if not producer_inputs:
-            continue
-        matched = 0
-        for producer_ref, producer_value in producer_inputs.items():
-            input_key = _matching_mapping_key_by_rulespec_ref(
-                inputs,
-                str(producer_ref),
-            )
-            if input_key is None:
-                continue
-            if not _generated_test_values_equal(inputs[input_key], producer_value):
-                return -1
-            matched += 1
-        score += matched
-    return score
-
-
-def _repair_imported_output_test_mismatches(
-    *,
-    rules_file: Path | None = None,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not test_file.exists():
-        return []
-
-    try:
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, yaml.YAMLError):
-        return []
-    if not isinstance(test_payload, list):
-        return []
-
-    imported_composition_rules: set[str] = set()
-    if rules_file is not None and rules_file.exists():
-        try:
-            rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        except (OSError, ValueError, yaml.YAMLError):
-            rules_payload = {}
-        if isinstance(rules_payload, dict):
-            for name, rule in _rules_by_name_from_payload(rules_payload).items():
-                if _generated_rule_is_imported_judgment_composition(
-                    rule,
-                    payload=rules_payload,
-                ):
-                    imported_composition_rules.add(name)
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    repairs_by_case: dict[str, dict[str, object]] = {}
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            return []
-        case_name, output_ref, actual_value = parsed
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            return []
-        if re.search(r"\b(?:threshold|boundary)\b", case_name, flags=re.IGNORECASE):
-            return []
-        repairs_by_case.setdefault(case_name, {})[output_ref] = actual_value
-    if not repairs_by_case:
-        return []
-
-    repaired_cases: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        replacements = repairs_by_case.get(case_name)
-        if not replacements:
-            continue
-        if case_name.startswith("auto_positive_"):
-            continue
-        inputs = test_case.get("input")
-        if not _test_case_has_imported_inputs(inputs, target_anchor=anchor):
-            return []
-        outputs = test_case.get("output")
-        if not isinstance(outputs, dict):
-            return []
-        changed = False
-        for output_ref, actual_value in replacements.items():
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                return []
-            output_name = output_ref.rsplit("#", 1)[-1]
-            if (
-                output_name in imported_composition_rules
-                and actual_value == "not_holds"
-                and _normalized_generated_test_scalar(outputs[output_key]) == "holds"
-            ):
-                return []
-            if outputs[output_key] != actual_value:
-                outputs[output_key] = actual_value
-                changed = True
-        if changed:
-            repaired_cases.append(case_name)
-
-    if not repaired_cases:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired_cases
-
-
-def _repair_auto_output_test_mismatches(
-    *,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not test_file.exists():
-        return []
-
-    try:
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, yaml.YAMLError):
-        return []
-    if not isinstance(test_payload, list):
-        return []
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    repairs_by_case: dict[str, dict[str, object]] = {}
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            continue
-        case_name, output_ref, actual_value = parsed
-        if not case_name.startswith(("auto_output_", "auto_zero_")):
-            continue
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            continue
-        repairs_by_case.setdefault(case_name, {})[output_ref] = actual_value
-    if not repairs_by_case:
-        return []
-
-    repaired_cases: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        replacements = repairs_by_case.get(case_name)
-        if not replacements:
-            continue
-        outputs = test_case.get("output")
-        if not isinstance(outputs, dict):
-            return []
-        changed = False
-        for output_ref, actual_value in replacements.items():
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                return []
-            if outputs[output_key] != actual_value:
-                outputs[output_key] = actual_value
-                changed = True
-        if changed:
-            repaired_cases.append(case_name)
-
-    if not repaired_cases:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired_cases
-
-
-def _repair_conditional_vacuity_test_mismatches(
-    *,
-    rules_file: Path,
-    test_file: Path,
-    policy_repo_path: Path,
-    relative_output: Path,
-    issues: list[str],
-) -> list[str]:
-    if not rules_file.exists() or not test_file.exists():
-        return []
-
-    try:
-        rules_payload = yaml.safe_load(rules_file.read_text()) or {}
-        test_payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, yaml.YAMLError):
-        return []
-    if not isinstance(rules_payload, dict) or not isinstance(test_payload, list):
-        return []
-
-    anchor = _relative_output_to_anchor(
-        relative_output, policy_repo_path=policy_repo_path
-    )
-    output_formula_guards = _rule_negated_or_guards_by_name(rules_payload)
-    if not output_formula_guards:
-        return []
-
-    repairs_by_case: dict[str, dict[str, object]] = {}
-    for issue in issues:
-        parsed = _parse_generated_test_output_mismatch(str(issue))
-        if parsed is None:
-            continue
-        case_name, output_ref, actual_value = parsed
-        if case_name.startswith(("auto_output_", "auto_positive_")):
-            continue
-        if re.search(r"\b(?:threshold|boundary)\b", case_name, flags=re.IGNORECASE):
-            continue
-        if not _rulespec_ref_matches_base(output_ref, anchor):
-            continue
-        if _normalized_generated_test_scalar(actual_value) != "holds":
-            continue
-        rule_name = _rulespec_test_key_fragment(output_ref)
-        if rule_name not in output_formula_guards:
-            continue
-        repairs_by_case.setdefault(case_name, {})[output_ref] = actual_value
-    if not repairs_by_case:
-        return []
-
-    repaired_cases: list[str] = []
-    for test_case in test_payload:
-        if not isinstance(test_case, dict):
-            continue
-        case_name = str(test_case.get("name") or "").strip()
-        replacements = repairs_by_case.get(case_name)
-        if not replacements:
-            continue
-        inputs = test_case.get("input")
-        outputs = test_case.get("output")
-        if not isinstance(inputs, dict) or not isinstance(outputs, dict):
-            return []
-
-        changed = False
-        for output_ref, actual_value in replacements.items():
-            output_key = _matching_mapping_key_by_rulespec_ref(outputs, output_ref)
-            if output_key is None:
-                return []
-            if _normalized_generated_test_scalar(outputs[output_key]) != "not_holds":
-                continue
-            rule_name = _rulespec_test_key_fragment(output_ref)
-            guards = output_formula_guards.get(rule_name, set())
-            if not any(
-                _test_input_sets_guard_false(inputs, anchor=anchor, guard=guard)
-                for guard in guards
-            ):
-                continue
-            outputs[output_key] = actual_value
-            changed = True
-        if changed:
-            repaired_cases.append(case_name)
-
-    if not repaired_cases:
-        return []
-    test_file.write_text(
-        safe_dump_yaml(test_payload, sort_keys=False, allow_unicode=True)
-    )
-    return repaired_cases
-
-
-def _rule_negated_or_guards_by_name(
-    rules_payload: dict[str, object],
-) -> dict[str, set[str]]:
-    rules = rules_payload.get("rules")
-    if not isinstance(rules, list):
-        return {}
-
-    guards_by_rule: dict[str, set[str]] = {}
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        rule_name = str(rule.get("name") or "").strip()
-        if not rule_name:
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        guards: set[str] = set()
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if isinstance(formula, str):
-                guards.update(_formula_negated_or_guards(formula))
-        if guards:
-            guards_by_rule[rule_name] = guards
-    return guards_by_rule
-
-
-def _formula_negated_or_guards(formula: str) -> set[str]:
-    normalized = " ".join(formula.split())
-    match = re.match(
-        r"^\s*(?:\(\s*)*not\s+(?P<guard>[A-Za-z_][A-Za-z0-9_]*)"
-        r"\s*(?:\)\s*)*or\b",
-        normalized,
-    )
-    if not match:
-        return set()
-    return {match["guard"]}
-
-
-def _test_input_sets_guard_false(
-    inputs: dict[object, object],
-    *,
-    anchor: str,
-    guard: str,
-) -> bool:
-    target_fragment = f"input.{guard}"
-    for key, value in inputs.items():
-        key_text = str(key)
-        if "#" in key_text and not _rulespec_ref_matches_base(key_text, anchor):
-            continue
-        if _rulespec_test_key_fragment(key_text) != target_fragment:
-            continue
-        if _is_boolean_test_value(value, False):
-            return True
-    return False
-
-
-def _parse_generated_test_output_mismatch(
-    issue: str,
-) -> tuple[str, str, object] | None:
-    match = re.search(
-        r"Test case\s+(?:`(?P<case_quoted>[^`]+)`|(?P<case>[^\s`]+))\s+"
-        r"output\s+`?(?P<output>[^\s`]+)`?\s+"
-        r"expected\s+\w+\s+.+?,\s+got\s+"
-        r"(?P<kind>\w+)\s+(?P<value>-?(?:\d+(?:\.\d+)?|true|false))\.?$",
-        issue,
-        flags=re.IGNORECASE,
-    )
-    if match:
-        try:
-            value = _rulespec_mismatch_actual_value(match["kind"], match["value"])
-        except (InvalidOperation, ValueError):
-            return None
-        case = (match["case_quoted"] or match["case"]).strip()
-        return case, match["output"].strip(), value
-
-    judgment_match = re.search(
-        r"Test case\s+(?:`(?P<case_quoted>[^`]+)`|(?P<case>[^\s`]+))\s+"
-        r"output\s+`?(?P<output>[^\s`]+)`?\s+"
-        r"expected\s+\w+,\s+got\s+(?P<value>holds|not_holds)\.?$",
-        issue,
-        flags=re.IGNORECASE,
-    )
-    if judgment_match:
-        case = (judgment_match["case_quoted"] or judgment_match["case"]).strip()
-        return (
-            case,
-            judgment_match["output"].strip(),
-            judgment_match["value"].strip().lower(),
-        )
-    return None
-
-
-def _rulespec_mismatch_actual_value(kind: str, raw_value: str) -> object:
-    value = raw_value.strip()
-    normalized_kind = kind.strip().lower()
-    if normalized_kind == "integer":
-        return int(value)
-    if normalized_kind == "decimal":
-        decimal = Decimal(value)
-        return (
-            int(decimal) if decimal == decimal.to_integral_value() else float(decimal)
-        )
-    if normalized_kind == "boolean":
-        lowered = value.lower()
-        if lowered in {"true", "false"}:
-            return lowered == "true"
-    raise ValueError(f"unsupported mismatch value: {kind} {raw_value}")
-
-
-def _test_case_has_imported_inputs(inputs: object, *, target_anchor: str) -> bool:
-    if not isinstance(inputs, dict):
-        return False
-    for key in inputs:
-        key_text = str(key)
-        if "#input." not in key_text:
-            continue
-        if not _rulespec_ref_matches_base(key_text, target_anchor):
-            return True
-    return False
 
 
 def _parse_test_input_assignment_issue(issue: str) -> tuple[str, set[str]] | None:
@@ -66848,6 +68359,49 @@ def _generated_rulespec_yaml_nonparser_issue(
     return None
 
 
+def _refuse_plural_history_record_for_apply(result, output_file: Path) -> None:
+    """Refuse a candidate whose module carries the plural history record.
+
+    The validator reads the listed units of that record for the atoms that
+    cite them, and only the retired source metadata migration writes it. So
+    no candidate of the encode path may bring it: not a model result of any
+    backend, not a promoted candidate, not a tests-only repair (its digest
+    is the digest of a rejected model candidate), not a manifest refresh (a
+    module that the migration wrote is covered by a migration manifest, and
+    a refresh takes only a model apply manifest, so a refresh never brings
+    the record; one that does is refused here too). A reviewed repair never
+    reaches this point: the caller holds it to its registered postimage and
+    returns first.
+    """
+
+    try:
+        payload = yaml.safe_load(output_file.read_text())
+    except (OSError, UnicodeError, RecursionError, yaml.YAMLError):
+        # No reader can take the record from bytes that do not parse; the
+        # caller reports the parse failure itself.
+        return
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    record = (
+        verification.get("upstream_source_check")
+        if isinstance(verification, dict)
+        else None
+    )
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+    ):
+        return
+    raise RuntimeError(
+        "Cannot apply model result: "
+        "module.source_verification.upstream_source_check with the status "
+        f"{PLURAL_CITATION_HISTORY_STATUS} is written by the retired source "
+        "metadata migration only; remove the record"
+    )
+
+
 def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> None:
     """Mechanically bind model output to the resolver's full stored source body."""
 
@@ -66879,6 +68433,7 @@ def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> 
             )
         return
 
+    _refuse_plural_history_record_for_apply(result, output_file)
     backend = str(getattr(result, "backend", "") or "").strip().lower()
     if backend not in APPLIED_ENCODING_ENCODER_BACKENDS:
         return
@@ -72671,7 +74226,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 ] = target_test_path.read_text()
                 validations = validate_overlay()
                 continue
-            if target_validation is not None:
+            # Only the signed apply lane writes a zero-branch case. The
+            # admission scorer shares this check and must score the model's
+            # own tests: a pipeline-written case never decides admission.
+            if target_validation is not None and record_apply_snapshot:
                 zero_branch_issues = _zero_branch_coverage_issues_for_files(
                     rules_file=overlay_target,
                     test_file=target_test_path,
@@ -77181,6 +78739,42 @@ def _log_eval_session(
         db.end_session(session.id)
 
 
+ZERO_RULE_REPLACEMENT_OPEN_FINDING = "review-finding:zero-rule-replacement-refused"
+_OPEN_FINDING_TEXT_LIMIT = 4000
+
+
+def _zero_rule_replacement_open_finding(
+    relative_output: Path, review_findings_paths: Sequence[Path], *, refusal: str
+) -> dict[str, object]:
+    """The open finding left when a review-finding replacement is refused.
+
+    The replacement would have turned a reviewer-flagged module into a module
+    with zero rules; it does not land, so the flagged rules stay live and the
+    finding stays open. Owner decision pending: keep the flagged rules live
+    with this open finding, or allow this one replacement path.
+    """
+    findings: list[dict[str, object]] = []
+    for path in review_findings_paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            text = None
+        findings.append(
+            {
+                "file": path.name,
+                "text": None if text is None else text[:_OPEN_FINDING_TEXT_LIMIT],
+                "truncated": text is not None and len(text) > _OPEN_FINDING_TEXT_LIMIT,
+            }
+        )
+    return {
+        "kind": ZERO_RULE_REPLACEMENT_OPEN_FINDING,
+        "module": Path(relative_output).as_posix(),
+        "refusal": refusal,
+        "review_findings": findings,
+        "flagged_module_stays_live": True,
+    }
+
+
 def _encode_result_non_computational(result) -> dict[str, object] | None:
     """The `non_computational` record of an eval result, or None."""
     if result is None or getattr(result, "success", False) is True:
@@ -77209,7 +78803,7 @@ def _encode_apply_non_computational_refusal(result) -> str | None:
         raw = Path(output_file).read_bytes()
     except OSError:
         return None
-    return non_computational_admission_refusal(raw)
+    return zero_rule_admission_refusal(raw)
 
 
 def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
@@ -77235,6 +78829,23 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         # entry for a repair in an earlier attempt or an earlier command.
         outcome["auto_repaired_unquoted_source_scalars"] = list(quoted_source_scalars)
         outcome["generated_output_repaired_by_encoder"] = True
+    pipeline_repairs = getattr(result, "pipeline_repairs", None)
+    if isinstance(pipeline_repairs, list):
+        # Every deterministic step that changed the model's module or test
+        # bytes in this attempt (name, phase, file, before/after sha256,
+        # count). Recorded only; nothing reads it to decide an outcome. A
+        # kept module with unknown earlier repairs makes the count unknown.
+        outcome["pipeline_repair_count"] = (
+            None
+            if any(
+                isinstance(item, Mapping)
+                and item.get("repair") == "earlier_repairs_unknown"
+                for item in pipeline_repairs
+            )
+            else len(pipeline_repairs)
+        )
+        if pipeline_repairs:
+            outcome["pipeline_repairs"] = [dict(item) for item in pipeline_repairs]
     metrics = getattr(result, "metrics", None)
     non_computational = _encode_result_non_computational(result)
     if non_computational is not None:
@@ -77249,9 +78860,9 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         outcome["primary_error"] = None
         return outcome
     if standalone_success and getattr(metrics, "deferred_only", False) is True:
-        # Validated, never retried, and still applied in an apply run (the
-        # deferral lane is unchanged), but not an encoded rule: its own status
-        # and outcome, so no count reads it as a rule pass.
+        # Validated and never retried, but not an encoded rule: its own status
+        # and outcome, so no count reads it as a rule pass. It never lands
+        # (zero_rule_admission_refusal at apply, promotion and review record).
         outcome["status"] = DEFERRED_ONLY_STATUS
         outcome["outcome"] = DEFERRED_ONLY
     if metrics is not None and not standalone_success:
@@ -77499,6 +79110,9 @@ def _write_eval_repair_manifest(result, run: EncodingRun) -> Path | None:
             "model": getattr(result, "model", ""),
             "mode": str(getattr(result, "mode", "")),
             "error": getattr(result, "error", None),
+            # Why the gate refused, so a person can see it without the run
+            # database: bounded, machine paths replaced, typed when it can be.
+            **_eval_compile_failure_record(result),
             "files": {
                 "output": str(getattr(result, "output_file", "") or ""),
                 "trace": str(getattr(result, "trace_file", "") or ""),
@@ -77525,6 +79139,49 @@ def _write_eval_repair_manifest(result, run: EncodingRun) -> Path | None:
     except OSError:
         return None
     return manifest_path
+
+
+#: Bounds of the compile reasons printed and kept in a repair manifest.
+_COMPILE_FAILURE_SHOWN_ISSUES = 5
+_COMPILE_FAILURE_DOCUMENT_BYTES = 32 * 1024
+
+
+def _eval_compile_issue_lines(result) -> list[str]:
+    """The first compile issues of a failed compile, bounded and sanitized."""
+
+    metrics = getattr(result, "metrics", None)
+    if metrics is None or getattr(metrics, "compile_pass", True):
+        return []
+    issues = [
+        issue
+        for issue in (getattr(metrics, "compile_issues", None) or [])
+        if isinstance(issue, str) and issue.strip()
+    ]
+    return [
+        _import_load_guard.sanitize_engine_detail(issue)
+        for issue in issues[:_COMPILE_FAILURE_SHOWN_ISSUES]
+    ]
+
+
+def _eval_compile_failure_record(result) -> dict[str, Any]:
+    """Repair-manifest fields for a failed compile; empty otherwise."""
+
+    lines = _eval_compile_issue_lines(result)
+    if not lines:
+        return {}
+    record: dict[str, Any] = {"compile_issues": lines}
+    document = None
+    try:
+        document = typed_issue_document(
+            [("compile", list(result.metrics.compile_issues or []))],
+            max_issues=_COMPILE_FAILURE_SHOWN_ISSUES,
+            max_bytes=_COMPILE_FAILURE_DOCUMENT_BYTES,
+        )
+    except Exception:
+        document = None
+    if document is not None:
+        record["compile_issue_document"] = _import_load_guard.sanitize_paths(document)
+    return record
 
 
 def _eval_repair_manifest_path(result) -> Path | None:
@@ -77688,6 +79345,8 @@ def _print_eval_metrics(result) -> None:
     print(
         f"  compile={'yes' if result.metrics.compile_pass else 'no'} ci={'yes' if result.metrics.ci_pass else 'no'}"
     )
+    for line in _eval_compile_issue_lines(result):
+        print(f"  compile_issue={line}")
     print(
         f"  grounded={result.metrics.grounded_numeric_count} ungrounded={result.metrics.ungrounded_numeric_count} embedded_source={'yes' if result.metrics.embedded_source_present else 'no'}"
     )
@@ -80912,270 +82571,6 @@ def cmd_eval_suite_report(args):
         args.markdown_out.write_text(rendered)
 
     print(rendered)
-
-
-# =========================================================================
-# Session Commands
-# =========================================================================
-
-
-def cmd_session_start(args):
-    """Start a new session."""
-    db = EncodingDB(args.db)
-    from . import __version__
-
-    session = db.start_session(
-        model=args.model,
-        cwd=args.cwd or str(Path.cwd()),
-        axiom_encode_version=__version__,
-    )
-
-    # Output just the session ID for hooks to capture
-    print(session.id)
-
-
-def cmd_session_end(args):
-    """End a session."""
-    db = EncodingDB(args.db)
-    db.end_session(args.session)
-    print(f"Session {args.session} ended")
-
-
-def cmd_log_event(args):
-    """Log an event to a session."""
-    db = EncodingDB(args.db)
-
-    metadata = {}
-    if args.metadata:
-        try:
-            metadata = json.loads(args.metadata)
-        except json.JSONDecodeError:
-            pass
-
-    event = db.log_event(
-        session_id=args.session,
-        event_type=args.type,
-        tool_name=args.tool,
-        content=args.content,
-        metadata=metadata,
-    )
-
-    print(f"Event {event.sequence}: {event.event_type}")
-
-
-def cmd_sessions(args):
-    """List recent sessions."""
-    db = EncodingDB(args.db)
-    sessions = db.get_recent_sessions(limit=args.limit)
-
-    if not sessions:
-        print("No sessions found.")
-        return
-
-    print(
-        f"{'ID':<10} {'Started':<20} {'Events':<8} {'Model':<15} {'Version':<10} {'Status'}"
-    )
-    print("-" * 82)
-
-    for s in sessions:
-        started = s.started_at.strftime("%Y-%m-%d %H:%M") if s.started_at else "?"
-        status = "ended" if s.ended_at else "active"
-        model = s.model[:15] if s.model else "-"
-        version = s.axiom_encode_version[:10] if s.axiom_encode_version else "-"
-        print(
-            f"{s.id:<10} {started:<20} {s.event_count:<8} {model:<15} {version:<10} {status}"
-        )
-
-
-def cmd_session_show(args):
-    """Show a session transcript."""
-    db = EncodingDB(args.db)
-
-    session = db.get_session(args.session_id)
-    if not session:
-        print(f"Session not found: {args.session_id}")
-        sys.exit(1)
-
-    events = db.get_session_events(args.session_id)
-
-    if args.json:
-        output = {
-            "session": {
-                "id": session.id,
-                "started_at": session.started_at.isoformat()
-                if session.started_at
-                else None,
-                "ended_at": session.ended_at.isoformat() if session.ended_at else None,
-                "model": session.model,
-                "cwd": session.cwd,
-                "axiom_encode_version": session.axiom_encode_version,
-                "event_count": session.event_count,
-            },
-            "events": [
-                {
-                    "sequence": e.sequence,
-                    "timestamp": e.timestamp.isoformat() if e.timestamp else None,
-                    "type": e.event_type,
-                    "tool": e.tool_name,
-                    "content": e.content[:500]
-                    if e.content
-                    else "",  # Truncate long content
-                    "metadata": e.metadata,
-                }
-                for e in events
-            ],
-        }
-        print(json.dumps(output, indent=2))
-    else:
-        print(f"Session: {session.id}")
-        print(f"Model: {session.model}")
-        print(f"Axiom Encode: {session.axiom_encode_version or '-'}")
-        print(f"Started: {session.started_at}")
-        print(f"Ended: {session.ended_at or 'active'}")
-        print(f"Events: {session.event_count}")
-        print("-" * 60)
-
-        for e in events:
-            time_str = e.timestamp.strftime("%H:%M:%S") if e.timestamp else "?"
-            tool_str = f" [{e.tool_name}]" if e.tool_name else ""
-            content_preview = (
-                (e.content[:80] + "...")
-                if e.content and len(e.content) > 80
-                else (e.content or "")
-            )
-
-            print(f"{e.sequence:3}. [{time_str}] {e.event_type}{tool_str}")
-            if content_preview:
-                print(f"     {content_preview}")
-
-
-def cmd_session_stats(args):
-    """Show session statistics."""
-    db = EncodingDB(args.db)
-    stats = db.get_session_stats()
-
-    print("=== Session Statistics ===")
-    print(f"Total sessions: {stats['total_sessions']}")
-    print(f"Avg events/session: {stats['avg_events_per_session']}")
-    print()
-
-    if stats["event_type_counts"]:
-        print("Event types:")
-        for event_type, count in sorted(
-            stats["event_type_counts"].items(), key=lambda x: -x[1]
-        ):
-            print(f"  {event_type}: {count}")
-        print()
-
-    if stats["tool_usage"]:
-        print("Top tools:")
-        for tool, count in list(stats["tool_usage"].items())[:10]:
-            print(f"  {tool}: {count}")
-
-
-# =========================================================================
-# Transcript Sync Commands
-# =========================================================================
-
-
-def cmd_sync_transcripts(args):
-    """Sync local transcripts to Supabase."""
-    from .supabase_sync import sync_transcripts_to_supabase
-
-    print(
-        f"Syncing transcripts{f' for session {args.session}' if args.session else ''}..."
-    )
-
-    try:
-        stats = sync_transcripts_to_supabase(session_id=args.session)
-        print(
-            f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
-        )
-    except ValueError as e:
-        print(f"Error: {e}")
-        print(
-            "Set AXIOM_ENCODE_SUPABASE_URL and "
-            "AXIOM_ENCODE_SUPABASE_SECRET_KEY environment variables"
-        )
-        sys.exit(1)
-
-
-def cmd_transcript_stats(args):
-    """Show local transcript database stats."""
-    from .supabase_sync import get_local_transcript_stats
-
-    stats = get_local_transcript_stats()
-
-    if not stats.get("exists"):
-        print("No local transcript database found")
-        print("Transcripts are created automatically when subagents complete")
-        return
-
-    print("=== Local Transcript Stats ===")
-    print(f"Total transcripts: {stats['total']}")
-    print(f"Unsynced: {stats['unsynced']}")
-    print(f"Synced: {stats['synced']}")
-    print()
-
-    if stats.get("by_type"):
-        print("By agent type:")
-        for agent_type, count in sorted(stats["by_type"].items(), key=lambda x: -x[1]):
-            print(f"  {agent_type}: {count}")
-
-
-def cmd_sync_agent_sessions(args):
-    """Sync agent sessions to Supabase."""
-    from .supabase_sync import sync_agent_sessions_to_supabase
-
-    print(f"Syncing agent sessions{f' for {args.session}' if args.session else ''}...")
-
-    try:
-        stats = sync_agent_sessions_to_supabase(
-            session_id=args.session,
-            include_all=getattr(args, "all", False) is True,
-        )
-        print(
-            f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
-        )
-    except ValueError as e:
-        print(f"Error: {e}")
-        print(
-            "Set AXIOM_ENCODE_SUPABASE_URL and "
-            "AXIOM_ENCODE_SUPABASE_SECRET_KEY environment variables"
-        )
-        sys.exit(1)
-
-
-def cmd_sync_applied_runs(args):
-    """Backfill Supabase encoding_runs from applied-rulespec manifests."""
-    from .supabase_sync import sync_applied_manifest_runs
-
-    missing = [repo for repo in args.repos if not Path(repo).is_dir()]
-    if missing:
-        for repo in missing:
-            print(f"Repo checkout not found: {repo}")
-        sys.exit(1)
-
-    try:
-        stats = sync_applied_manifest_runs(
-            [Path(repo) for repo in args.repos],
-            dry_run=getattr(args, "dry_run", False) is True,
-        )
-    except ValueError as e:
-        print(f"Error: {e}")
-        print(
-            "Set AXIOM_ENCODE_SUPABASE_URL and "
-            "AXIOM_ENCODE_SUPABASE_SECRET_KEY environment variables"
-        )
-        sys.exit(1)
-
-    print(
-        f"manifests={stats['total']} synced={stats['synced']} "
-        f"failed={stats['failed']} skipped={stats['skipped']} "
-        f"preserved={stats.get('preserved', 0)}"
-    )
-    if stats["failed"]:
-        sys.exit(1)
 
 
 if __name__ == "__main__":  # pragma: no cover

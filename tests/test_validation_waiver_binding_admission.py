@@ -13,8 +13,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import os
 import re
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +22,7 @@ import pytest
 
 from axiom_encode import cli
 from axiom_encode import validation_waivers as waivers_module
+from tests.environment_assertions import environment_variable, hides_environment
 from tests.generalist_review_fixtures import whole_review_coverage
 from tests.test_cli import TEST_PINNED_ENCODER_IDENTITY
 from tests.test_retired_apply_paths import (
@@ -44,7 +45,9 @@ def _clear_waiver_ledger_caches():
     cli._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
 
 
-EXPIRES = "2026-12-21"
+# Expiry dates move with the clock, so no fixture date expires under the suite.
+EXPIRES = (date.today() + timedelta(days=60)).isoformat()
+LATER_EXPIRES = (date.today() + timedelta(days=61)).isoformat()
 
 
 def _record(marker: str, *, state: str = "active", expires: str = EXPIRES) -> str:
@@ -212,7 +215,7 @@ def test_covered_waiver_renewal_makes_per_file_manifest_stale(frozen_repo):
     digest = _write_ledger(frozen_repo, covered="a", other="b")
     _sign(frozen_repo, _per_file_payload(frozen_repo, digest))
     _commit(frozen_repo.repo, "per-file manifest")
-    _write_ledger(frozen_repo, covered="a", other="b", covered_expires="2027-01-15")
+    _write_ledger(frozen_repo, covered="a", other="b", covered_expires=LATER_EXPIRES)
     _commit(frozen_repo.repo, "renew the covered file's waiver")
     issues = _admission_issues(frozen_repo)
     assert any(
@@ -785,7 +788,7 @@ def test_writer_shape_reads_the_protected_base_through_the_trusted_git_wrapper(
         frozen_repo, '[workflow_toolchain]\nencoder_verifier = "main"\n'
     )
     _commit(frozen_repo.repo, "protected main mode")
-    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{tools}:{environment_variable('PATH')}")
     assert cli._target_uses_per_file_waiver_bindings(frozen_repo.repo) is True
 
 
@@ -794,6 +797,7 @@ def test_writer_refuses_when_the_protected_base_cannot_be_resolved(
 ):
     real_run = cli.subprocess.run
 
+    @hides_environment
     def refusing_run(command, *args, **kwargs):
         if command[:2] == ["git", "-C"] and "--verify" in command:
             return cli.subprocess.CompletedProcess(command, 126, b"", b"refused")
@@ -818,6 +822,7 @@ def test_writer_keeps_the_set_digest_shape_outside_a_git_checkout(
 
     real_run = cli.subprocess.run
 
+    @hides_environment
     def unsafe_run(command, *args, **kwargs):
         if command[:2] == ["git", "-C"] and "--verify" in command:
             return cli.subprocess.CompletedProcess(

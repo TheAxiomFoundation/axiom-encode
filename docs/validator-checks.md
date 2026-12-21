@@ -96,9 +96,11 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- One check is advisory:
+- Two checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300). A test pins that list.
+  #2300) and `program:entity/cross-entity-read` (a report-only check of a
+  compiled program, `axiom-encode program-entity-reads`; no validation path
+  calls it). A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -486,6 +488,108 @@ admitted candidate into a refusal, and it adds a refusal to a candidate that
 other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
+
+## A list lead-in joined to its items
+
+`complete-source-unit:list/lead-in-unjoined`
+([`harness/list_lead_in_join.py`](../src/axiom_encode/harness/list_lead_in_join.py))
+reads each source list locally: a lead-in sentence that ends with a colon and
+the run of marked items (a bullet, or an enumeration such as `(1)`, `(a)`,
+`(i)` or `1.`) directly under it. An item has the run's marker kind and a
+later ordinal; a marker of another kind that opens its own sequence is nested
+in the current item; a `NOTE` block between items is skipped; an unmarked
+paragraph that is not a lead-in and is followed by the exact next
+enumerated sibling continues the item before it (after a skipped letter it
+does not); bullets of the same glyph are siblings, also after an item that
+ends with a colon; anything else ends the run. The source words read are the
+quantifier "all/each/both of the following" and the `NOTE` label. The run opens with an item that starts a sequence (ordinal 1,
+or a bullet); a marked lead-in followed by its own next sibling, such as
+`(3) ...:` then `(4)`, or a bullet lead-in followed by the same bullet, has
+no items. An item ends at a section heading printed inside its text (a
+section number such as `1111.2222` or `1111.2222.01` followed by a
+capitalized title), because a corpus row may print the next sections after
+the last item.
+
+A rule cites a lead-in or an item when one of its proof excerpts lies on that
+text in the source. An item rule is a derived rule that cites an item and
+reads something; a rule with a constant formula is not an item rule. An item
+rule is joined when it cites the lead-in or has a read path to or from a rule
+that cites the lead-in. The check refuses two shapes:
+
+- `split`: the lead-in says all, each or both of the following; a `Judgment`
+  item rule (a condition) is not joined; no derived rule reads every item
+  that the condition rules cite (directly or through the rules it reads); and
+  no rule that cites the paragraph of the lead-in is read, for each cited
+  item, by a condition rule that cites that item. Count, money, date and text
+  item rules are values, not conditions, and are left out of the split.
+- `unread-gate`: a derived Judgment that no rule reads and that is not a
+  declared or deferred output cites the lead-in, and cites no text after the
+  last item (it may cite items); an item rule is not joined, also when the
+  gate cites the same item (a citation does not apply the lead-in). It does
+  not fire when the loose item rules read one rule that cites the paragraph of
+  the lead-in, per item as above. A count or an amount item
+  rule on another entity than the gate is not loose: it may take the gate's
+  result as an aggregated input (a sum over members), which is not a formula
+  read that this check sees. Any other item rule on another entity (a
+  condition, a date, a text) is still loose.
+
+A refusal rests only on excerpts of derived rules that the source prints once.
+A repeated excerpt, a parameter's excerpt and the pieces of an excerpt with an
+ellipsis (also a leading or trailing one) count only toward a join. An excerpt
+that the source prints more than 20 times is skipped, and its rule is read
+like one with an unlocated excerpt. A gate with an excerpt that is not located,
+or one that also cites text after the last item, is not read as a gate, because
+the local reading may not reach all of its items.
+
+## Keys the rules engine does not read
+
+Five blocking checks of the CI step
+([`engine_read_keys.py`](../src/axiom_encode/harness/engine_read_keys.py))
+refuse a key of a rule, or of a rule version, whose meaning the pinned Axiom
+rules engine drops without a message. The case that showed it: the end date of
+a parameter version under `effective_until`. The engine reads `effective_to`
+(alias `to`), so the version had no end.
+
+| Check | Refuses | What the engine does |
+| --- | --- | --- |
+| `rulespec:engine-unread-key/version` | a version key the engine does not read | ignores the key |
+| `rulespec:engine-unread-key/rule` | a rule key the engine does not read | ignores the key |
+| `rulespec:engine-unread-key/merge-key` | a YAML merge key (`<<`) in a rule or a version | does not apply merges: ignores `<<` and all it supplies |
+| `rulespec:engine-unread-key/rule-field-beside-versions` | a rule-level `effective_from`, `from`, `effective_to`, `to` or `formula` beside a non-empty `versions` | reads these only for a rule without versions |
+| `rulespec:engine-unread-key/formula-beside-values` | a version `formula` in a rule in which a version has `values` | lowers the rule as a table from the `values` only |
+
+A real-engine test shows each dropped meaning on the pinned engine: the module
+with the refused shape compiles to the same artifact as the module without it.
+
+- The read keys are not kept by hand. `data/engine_rulespec_read_keys.json`
+  is derived from the engine's published `schemas/rulespec-module.v1.schema.json`
+  at the commit of `AXIOM_RULES_ENGINE_REF` in `.github/workflows/ci.yml`.
+  Three tests hold it: one compares the snapshot's commit with that pin; one
+  derives the snapshot from a committed byte copy of that schema file
+  (`tests/fixtures/engine_read_keys/`), so it runs without an engine; a
+  real-engine test derives it from the pinned checkout. After a pin move,
+  copy the new schema file to the fixture and regenerate:
+  `python -m axiom_encode.harness.engine_read_keys <engine checkout> <commit>`.
+- The snapshot follows the encoder's CI pin, not the `axiom_rules_engine_ref`
+  of the policy repository that is validated. The key sets are equal at both
+  pins today; a check per policy-repository engine is a follow-up.
+- A version holds only `effective_from` (`from`), `effective_to` (`to`),
+  `formula` and `values`. A version-level `source` is refused: the engine
+  reads `source` in a rule only.
+- A rule may also hold `metadata` (the engine documents it as a tooling side
+  channel) and a rule-level `proof` (the encoder's proof readers take it).
+  A tooling flag such as `private` belongs under `metadata`.
+- Not judged: `module` (inert in the engine, and the encoder keeps
+  `proof_validation` and `deferred_outputs` there), the document root, the
+  nested relation and source blocks, and the row keys of `versions[].values`.
+- The merge-key check is the part of open PR #1995 at these two levels; that
+  PR refuses merge keys in the whole document outside rule metadata and
+  replaces this check when it lands.
+- The checks run on whatever module the CI step validates. A policy
+  repository gets them when it moves its `axiom_encode_ref` pin. A signed
+  module on its base branch that holds such a key is not edited by hand: it
+  gets a pending validation fingerprint until its re-encode, or a generated
+  migration.
 
 ## Publish the registry
 

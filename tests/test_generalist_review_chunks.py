@@ -50,6 +50,7 @@ from axiom_encode.harness.validator_pipeline import (
     GENERALIST_REVIEWER_PROMPT,
     run_generalist_review,
 )
+from tests.environment_assertions import hides_environment
 
 PASS = '{"score": 9.0, "passed": true, "blocking_issues": []}'
 FAIL = '{"score": 3.0, "passed": false, "blocking_issues": ["a defect"]}'
@@ -790,6 +791,7 @@ class _Reviewer:
         self.outputs = list(outputs)
         self.prompts: list[str] = []
 
+    @hides_environment
     def __call__(self, prompt, **_kwargs):
         self.prompts.append(prompt)
         output = self.outputs[min(len(self.prompts), len(self.outputs)) - 1]
@@ -1966,6 +1968,7 @@ def _codex_chunked_review(tmp_path, monkeypatch, streams):
 
     processes = []
 
+    @hides_environment
     def run(cmd, **_kwargs):
         processes.append(cmd[-1])
         stdout = streams[min(len(processes), len(streams)) - 1] + "\n"

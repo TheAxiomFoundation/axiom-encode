@@ -18,7 +18,6 @@ All source text in this file is synthetic.
 from __future__ import annotations
 
 import functools
-import time
 from collections import Counter
 
 import pytest
@@ -31,6 +30,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.scaling import assert_linear_growth, lowest_work
 
 M = "us-zz/manual/agency/food-manual/page-12"
 R = "us/regulation/7/273/2"
@@ -580,27 +580,25 @@ def test_input_keeps_mains_reading(citation, source, value, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "unit",
+    ("unit", "spans_per_unit"),
     [
-        pytest.param("2730 Rented Cars ABC Manual 03/01/05\n", id="no-evidence"),
+        pytest.param("2730 Rented Cars ABC Manual 03/01/05\n", 0, id="no-evidence"),
         pytest.param(
             "41B2730 Rented Cars\n2730 Rented Cars ABC Manual 03/01/05\n",
+            4,
             id="with-bookmark-evidence",
         ),
     ],
 )
-def test_repeated_headings_scale_linearly(unit):
+def test_repeated_headings_scale_linearly(unit, spans_per_unit):
     """Review round 1, finding 9: bounded inspection, no prefix copies."""
 
-    def elapsed(count: int) -> float:
-        text = unit * count
-        started = time.perf_counter()
-        sc._us_numeric_locator_spans(text, corpus_citation_path="us-nc/manual/foo")
-        return time.perf_counter() - started
-
-    small, large = elapsed(20_000), elapsed(80_000)
-    assert large < 5.0
-    assert large < 12 * max(small, 0.01)
+    _scales_linearly(
+        lambda count: unit * count,
+        "us-nc/manual/foo",
+        lambda count: spans_per_unit * count,
+        counts=(20_000, 80_000),
+    )
 
 
 # --- Review round 2, findings 8 and 9 ---------------------------------------
@@ -634,34 +632,44 @@ def test_guard_fails_closed_when_white_space_fills_the_window(
     assert _typed_recall(source, citation) == before_typed
 
 
-def _scales_linearly(build, citation: str) -> None:
-    def elapsed(count: int) -> float:
+def _scales_linearly(build, citation: str, spans, counts=(10_000, 40_000)) -> None:
+    # Work, not seconds: instructions or CPU time of this process, the lowest
+    # of several calls, with the collector off. A wait for a core or a
+    # collection of the whole test process does not count as locator work.
+    def work(count: int):
         text = build(count)
-        started = time.perf_counter()
-        sc._us_numeric_locator_spans(text, corpus_citation_path=citation)
-        return time.perf_counter() - started
 
-    small, large = elapsed(10_000), elapsed(40_000)
-    assert large < 5.0
-    assert large < 12 * max(small, 0.01)
+        def check(found):
+            assert len(found) == spans(count)
+
+        return lowest_work(
+            lambda: sc._us_numeric_locator_spans(text, corpus_citation_path=citation),
+            check,
+        )
+
+    small, large = counts
+    assert_linear_growth(work(small), work(large), input_ratio=large / small)
 
 
 @pytest.mark.parametrize(
-    ("build", "citation"),
+    ("build", "citation", "spans"),
     [
         pytest.param(
             lambda count: "see Code of Ala. 1975 , § 12-3-4. " * count,
             AL,
+            lambda count: 4 * count,
             id="r2-alabama-line-search",
         ),
         pytest.param(
             lambda count: "20 CAR § 101-202. Heading. " * count,
             AR,
+            lambda count: 2,
             id="r2-arkansas-line-search",
         ),
         pytest.param(
             lambda count: "20 CAR § 101-202. Heading.\n" * count,
             AR,
+            lambda count: 2 * count,
             id="arkansas-rule-headings-on-lines",
         ),
         pytest.param(
@@ -670,16 +678,18 @@ def _scales_linearly(build, citation: str) -> None:
                 + "2730 Rented Cars ABC Manual 03/01/05\n" * count
             ),
             "us-nc/manual/foo",
+            lambda count: 0,
             id="r2-repeated-bookmark-entries",
         ),
         pytest.param(
             lambda count: "Code of Ala. 1975" + " " * (8 * count) + "x",
             AL,
+            lambda count: 0,
             id="r2-white-space-after-the-edition-year",
         ),
     ],
 )
-def test_shapes_scale_linearly(build, citation):
+def test_shapes_scale_linearly(build, citation, spans):
     """Review round 2, finding 9: no growing-prefix search or backtracking."""
 
-    _scales_linearly(build, citation)
+    _scales_linearly(build, citation, spans)
