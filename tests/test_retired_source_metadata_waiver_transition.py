@@ -10,6 +10,7 @@ known-bad case below must stay refused.
 
 from __future__ import annotations
 
+import concurrent.futures
 import copy
 import hashlib
 import json
@@ -1273,6 +1274,9 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
         lambda path, **_: identities.append(Path(path)) or engine_at(ENGINE_PIN)(path),
     )
     migrate(checkout, capsys)
+    # One worker is the audit's one-process path: a shared setup, with a
+    # start line, a heartbeat and an end line for every module.
+    assert isinstance(seen.pop("progress"), cli._waiver_partition.WaiverAuditProgress)
     assert seen == {
         "root": checkout.repo,
         "corpus_path": Path(checkout.args.corpus_path),
@@ -1280,6 +1284,7 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
         "axiom_compose_path": composer.resolve(),
         "rulespec_dependency_roots": tuple(roots),
         "report_crashed_validators": True,
+        "log_timings": True,
     }
     # The pin is compared for the engine that measures, and for no other path.
     assert set(identities) == {Path(checkout.args.axiom_rules_path)}
@@ -1310,6 +1315,82 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
     (args,) = parsed
     assert args.axiom_compose_path == composer
     assert cli._rulespec_dependency_roots_from_args(args) == (roots[0],)
+    assert args.waiver_measurement_workers == 1
+
+
+@pytest.mark.parametrize("raw", ["0", "5", "-1", "two", "1.5", ""])
+def test_the_measurement_worker_count_is_one_to_four(raw, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "axiom-encode",
+            "migrate-retired-source-metadata",
+            "--plan",
+            "plan.json",
+            "--policy-repo-path",
+            "repo",
+            "--corpus-path",
+            "corpus",
+            "--waiver-measurement-workers",
+            raw,
+        ],
+    )
+    monkeypatch.setattr(cli, "cmd_migrate_retired_source_metadata", pytest.fail)
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2
+    assert "--waiver-measurement-workers" in capsys.readouterr().err
+
+
+class _InProcessPool(concurrent.futures.ThreadPoolExecutor):
+    """The worker pool, run in threads so the stand-ins measure each task.
+
+    Each task still enters through the worker entrypoint
+    (``_fingerprint_waiver_task``) with the arguments a process would get.
+    """
+
+    sizes: list[int] = []
+
+    def __init__(self, max_workers, **_):
+        type(self).sizes.append(max_workers)
+        super().__init__(max_workers=max_workers)
+
+
+def _measured_in_workers(monkeypatch, checkout, workers):
+    """Measure with ``--waiver-measurement-workers`` in the in-process pool."""
+    _InProcessPool.sizes = []
+    monkeypatch.setattr(cli.concurrent.futures, "ProcessPoolExecutor", _InProcessPool)
+    checkout.args.waiver_measurement_workers = workers
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_a_crashed_validator_in_a_worker_still_refuses_the_reduce(
+    tmp_path, monkeypatch, workers
+):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={PRIMARY: ["ci"]})
+    _measured_in_workers(monkeypatch, checkout, workers)
+    refused(checkout, "validator\\(s\\) `ci` crashed after the migration")
+    # Two modules are measured, so the pool never has more workers than that.
+    assert _InProcessPool.sizes == [min(workers, 2)]
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_workers_admit_the_same_reduce_with_the_same_report(
+    tmp_path, monkeypatch, capsys, workers
+):
+    (tmp_path / "one").mkdir()
+    (tmp_path / "many").mkdir()
+    one = _crash_reduce_checkout(tmp_path / "one", monkeypatch, crashed={})
+    serial = migrate(one, capsys)
+    many = _crash_reduce_checkout(tmp_path / "many", monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, many, workers)
+    parallel = migrate(many, capsys)
+    assert _InProcessPool.sizes == [min(workers, 2)]
+    # The two checkouts are separate commits, so compare what the measurement
+    # decides: the ledger operations and the files they write.
+    assert parallel["waiver_operations"] == serial["waiver_operations"]
+    assert parallel["waiver_paths"] == serial["waiver_paths"]
+    assert (many.repo / LEDGER).read_bytes() == (one.repo / LEDGER).read_bytes()
 
 
 def test_earlier_plan_schemas_cannot_carry_a_transition(tmp_path, monkeypatch):
