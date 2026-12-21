@@ -28,12 +28,18 @@ layout proof holds:
   article, subsection, column, step and title references, statute and code
   citations, form numbers and form lines, page counters, Federal Register,
   Public Law and Statutes at Large citations).
-- ``layout:table-header``: a table cell whose header line (the nearest line
-  above with no digit) holds only layout words.
+- ``layout:table-header``: a table cell whose header line (the first
+  non-table line directly above the block, with no digit and no sentence
+  punctuation at its end) holds only layout words.
 
-A comma-list element that no closing ``and``/``or`` element follows
-(``section 5, 200 shall be excluded``) and a number glued to ``(N)`` with no
-code marker (``597(1)``) are not references.
+These are not references: a comma-list element that no closing
+``and``/``or`` element follows (``section 5, 200 shall be excluded``); an
+``and``/``or`` element without the head element's shape, with a thousands
+separator, or in a ``whichever``/``greater of``/``lesser of`` choice
+(``paragraph (1) or 20, whichever is greater``); a number glued to ``(N)``
+with no code marker (``597(1)``); an amount inside a reference's brackets
+(``section 5(2,000)``); a number after ``Act``/``Order`` that is not the year
+of a named title (``Order 2500``).
 
 Context is a bounded window around the number (`_WINDOW` characters each
 side, clipped at the paragraph), so the cost per number does not grow with
