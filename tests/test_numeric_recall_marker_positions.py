@@ -253,7 +253,7 @@ def test_markers_without_the_whole_shape_keep_their_demand(readings, source):
         "Code Amount Months Total A 540.10 1 540.10 B 45.00 2 90.00"
         "\n\n1 Paid once a year.\n\n2 Paid twice a year.",
         # The same with an unmarked row: the product alone refuses.
-        "Service Rate Units Total A 45.00 1 45.00 B 30.00 2 60.00 C 12.00 13.00"
+        "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 60.00 C 12.00 13.00"
         "\n\n1 Office visit.\n\n2 Home visit.",
         # Every row has its integer: no unmarked row proves an extra cell.
         "Service Rate Units Total A 45.00 1 50.00 B 30.00 2 70.00"
@@ -327,7 +327,8 @@ def test_a_count_column_is_no_marker(readings, source):
         "A 540.10 1 0.00 540.10 B 45.00 2 120.30 165.30"
         "\n\n1 Person households receive $310.\n\n2 Persons receive $520.",
         # With an unmarked row: the count word alone refuses.
-        TABLE + "\n\n1 Person households receive $310.\n\n2 Persons receive $520.",
+        TABLE
+        + "\n\n1 Person households receive $310.\n\n2 Households of two receive $520.",
         # A count word among the first three words.
         TABLE + "\n\n1 Additional person adds $150.\n\n2 Additional people add $280.",
         TABLE
