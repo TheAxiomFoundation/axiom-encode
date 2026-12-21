@@ -950,3 +950,23 @@ def test_negative_effect_clause_does_not_reach_the_implication_route():
     assert PAIR in _checks(
         module, cases, citation=LIMIT_CITATION, source=_limit_source(clause)
     )
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["equal or exceed", "are equal to or greater than", "are at or above"],
+)
+def test_inclusive_joined_phrase_does_not_bind_a_strict_rule(phrase):
+    """The source keeps the stated number on the exception side."""
+
+    clause = f"Outlays that {phrase} $40.01 when using the flat deduction."
+    module = _net_rule(
+        f"if {TOGGLE} > flat_minimum: flat_amount\n          else: 0"
+    ).replace(NET_CLAUSE, clause)
+    cases = [
+        _net("at_minimum", {TOGGLE: 40.01, FLAG: True}, {TARGET: 0}),
+        _net("above_minimum", {TOGGLE: 40.02}, {TARGET: 150}),
+        *SIDE_CASES,
+    ]
+    source = NET_SOURCE.replace(NET_CLAUSE, clause)
+    assert PAIR in _checks(module, cases, citation=NET_CITATION, source=source)

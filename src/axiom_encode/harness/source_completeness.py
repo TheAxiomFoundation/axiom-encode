@@ -48092,6 +48092,11 @@ _STATED_BOUND_AFTER = ((">=", r"or\s+more"), ("<=", r"or\s+(?:less|fewer)"))
 _STATED_BOUND_NEGATION = re.compile(
     r"\b(?:not|no|never|nor|without|neither)\b|n['\u2019]t\b", flags=re.IGNORECASE
 )
+# A joined phrase may make a strict phrase inclusive ("equals or exceeds
+# $145", "at or below $145"); such a number states no bound here.
+_STATED_BOUND_ALTERNATIVE = re.compile(
+    r"\b(?:or|equals?|equal(?:ed|ing)|equivalent)\b", flags=re.IGNORECASE
+)
 _StatedBound = tuple[float, str, bool]
 # Narrowing only (the bare noun "disregard", as in "the $35 disregard", is
 # not a negative effect): a clause with a negative effect ("are disregarded", "no
@@ -48138,15 +48143,18 @@ def _stated_bounds(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> tuple[_StatedBound, ...]:
     """Return ``(value, relation, is_dollar_amount)`` for numbers that a
-    comparison phrase bounds. A number with a negation in the words before it,
-    or with more than one phrase, states no bound."""
+    comparison phrase bounds. A number with a negation or a joined phrase
+    ("or", "equal") in the words before it, or with more than one phrase,
+    states no bound."""
 
     bounds: list[_StatedBound] = []
     for occurrence in extract_numeric_occurrences(text):
         values = (float(occurrence.value), *map(float, occurrence.alternative_values))
         before = text[max(0, occurrence.start - 48) : occurrence.start]
         after = text[occurrence.end : occurrence.end + 48]
-        if _STATED_BOUND_NEGATION.search(before[-32:]):
+        if _STATED_BOUND_NEGATION.search(before[-32:]) or (
+            _STATED_BOUND_ALTERNATIVE.search(before[-32:])
+        ):
             continue
         is_dollar_amount = bool(re.search(r"\$\s*$", before)) or bool(
             re.match(r"\s*dollars?\b", after, flags=re.IGNORECASE)
