@@ -1104,7 +1104,12 @@ def test_verifier_restate_audit_requires_the_observed_fingerprint(tmp_path, caps
 
 
 def _activation_audit(
-    tmp_path: Path, *, observed: str, passed: bool = False, **overrides
+    tmp_path: Path,
+    *,
+    observed: str,
+    passed: bool = False,
+    expires: str = _FUTURE_EXPIRY,
+    **overrides,
 ):
     # The protected base holds only an owner-approved pending record for a
     # module; the head activates exactly that record.
@@ -1126,7 +1131,7 @@ def _activation_audit(
         fingerprint="sha256:approved",
         owner="@owner",
         issue="https://github.com/TheAxiomFoundation/rulespec-us/issues/1",
-        expires=_FUTURE_EXPIRY,
+        expires=expires,
     )
     head = ValidationWaiverSet(
         {"approved.yaml": WaiverEntry("approved.yaml", active=approval)}
@@ -1154,6 +1159,23 @@ def _activation_audit(
         ),
     ):
         return cli._cmd_validation_waivers_audit(args)
+
+
+@pytest.mark.parametrize("days", [0, -1], ids=["today", "yesterday"])
+def test_activation_refuses_an_expired_pending_approval(tmp_path, capsys, days):
+    # The fixtures' expiry moves with the clock; an approval that expires today
+    # or earlier is still refused.
+    expired = (date.today() + timedelta(days=days)).isoformat()
+    assert (
+        _activation_audit(
+            tmp_path,
+            observed="sha256:approved",
+            verifier_restate=True,
+            expires=expired,
+        )
+        == 1
+    )
+    assert "pending approval expired" in capsys.readouterr().out
 
 
 def test_verifier_restate_activation_requires_the_observed_finding_set(
