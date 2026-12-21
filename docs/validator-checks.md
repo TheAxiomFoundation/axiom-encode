@@ -342,8 +342,8 @@ dates:
   gives 2026-07-01);
 - a date that the evidence text of a proof atom of the same rule with
   `kind: effective_period` prints;
-- the one date, with a four-digit year, that the unit's recorded publisher
-  heading prints (see below); or
+- the start date that the unit's recorded publisher heading states in the
+  effective-label shape (see below); or
 - a version start of an export that the module verifiably imports.
 
 The recorded publisher heading is the corpus row's `heading` when a structural
@@ -354,9 +354,21 @@ the heading is not the parent's heading or the title of the unit or the
 parent; it does not print the unit's position (its last citation segment, with
 any separator, or its `page_number`); and no sibling records the same heading.
 The check reads it only for the row that the source attestation resolved for
-this citation in this release. The heading must print no other date. The
-encoder shows the same heading as `heading` in `provision-metadata.txt` (when
-the unit has manifest metadata), and the prompt's start rule then names it.
+this citation in this release.
+
+The heading states a start only in the effective-label shape
+(`heading_effective_date`): a commencement label (`Effective`, `Effective:`,
+`Effective Date:`, `Effective on`) stands right before the heading's sole
+date, the date ends the heading (only closing punctuation follows), and the
+year has four digits. A limit (`prior to`, `before`, `after`, `ended as of`,
+`or later`), a date in the middle of the heading, a date without the label, a
+revision or transmittal stamp, or a negation before the label (`Rev.`,
+`Updated`, `TN`, `Not`, `No longer`) states no start. In the bound release
+of 2026-10-29, 416 of the 530 witnessed single-date headings of date-silent
+manual units have this shape. The encoder shows a witnessed heading as
+`heading` in `provision-metadata.txt` (when the unit has manifest metadata),
+and the prompt's start rule names the heading and its date only when the
+heading has this shape.
 
 The check uses the floor as a proposed calendar convention. Its calculation
 establishes no legal commencement, first corpus custody or text continuity,

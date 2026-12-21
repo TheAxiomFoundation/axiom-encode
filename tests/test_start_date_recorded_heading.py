@@ -27,6 +27,7 @@ from axiom_encode.harness.start_date_evidence import (
     RecordedHeadingRow,
     StartDateEvidence,
     date_silent_start_issues,
+    heading_effective_date,
     heading_prints_only_date,
     recorded_publisher_heading,
     text_prints_date,
@@ -205,6 +206,71 @@ def test_heading_shared_with_a_sibling_is_not_the_units_own():
 )
 def test_heading_prints_only_date(heading, value, expected):
     assert heading_prints_only_date(heading, value) is expected
+
+
+# The effective-label shape: a commencement label right before the heading's
+# only date, at the end. Synthetic headings in the shapes found in the bound
+# release; none is corpus text.
+EFFECTIVE_SHAPES = [
+    ("Effective: October 1, 2025", date(2025, 10, 1)),
+    ("Program Effective: April 1, 2019", date(2019, 4, 1)),
+    ("Care Rates, Effective January 1, 2025", date(2025, 1, 1)),
+    ("Program Effective Date: July 1, 2023", date(2023, 7, 1)),
+    ("Allowance Tables Effective October 1, 2025", date(2025, 10, 1)),
+    ("Rates effective 10/01/2025", date(2025, 10, 1)),
+    ("Effective October 2025", date(2025, 10, 1)),
+    ("Payment Charts Effective 11/2013", date(2013, 11, 1)),
+    ("Effective on 2025-10-01.", date(2025, 10, 1)),
+]
+# Each limit, end, revision or transmittal shape stays refused.
+NOT_A_START_SHAPES = [
+    ("Repayment of overpayments occurring prior to April 3, 1982", date(1982, 4, 3)),
+    ("Table of numbers issued prior to January 1, 1972", date(1972, 1, 1)),
+    ("Months Prior To December 1988", date(1988, 12, 1)),
+    ("Procedure before 6/5/2024: Checking a status", date(2024, 6, 5)),
+    ("Assistance received after May 11, 2023", date(2023, 5, 11)),
+    ("Program benefits (Ended as of 9/30/2020)", date(2020, 9, 30)),
+    ("Trusts formed January 1, 2000 or later", date(2000, 1, 1)),
+    ("Determinations made December 1, 2014 or after", date(2014, 12, 1)),
+    ("Persons Whose Period Expired October 1, 2008, or Later", date(2008, 10, 1)),
+    ("Definition of income beginning 03/09/2005", date(2005, 3, 9)),
+    ("Overpayment period beginning with April 1982", date(1982, 4, 1)),
+    ("Account balances for 10/15/2002", date(2002, 10, 15)),
+    ("Approved Centers - List Updated January 1, 2026", date(2026, 1, 1)),
+    ("Prepaid Contracts (RTS 11, 10/2006)", date(2006, 10, 1)),
+    ("Medicaid Trusts (TN 435 - 05/2013)", date(2013, 5, 1)),
+    ("Foreign Property (RTN 3 08/2009)", date(2009, 8, 1)),
+    ("Conservatorship Accounts (BASIC, 09/2017)", date(2017, 9, 1)),
+    ("Rev. Effective October 1, 2025", date(2025, 10, 1)),
+    ("Not effective October 1, 2025", date(2025, 10, 1)),
+    ("No longer effective October 1, 2025", date(2025, 10, 1)),
+    ("Effective October 1, 2025 through September 30, 2026", date(2025, 10, 1)),
+    ("Effective October 1, 2025 for new cases", date(2025, 10, 1)),
+    ("Care Rates, January 1, 2024", date(2024, 1, 1)),
+    ("October 2012 STANDARDS: GROUP 05 THROUGH GROUP 09", date(2012, 10, 1)),
+    ("Utility Standards (10/2025)", date(2025, 10, 1)),
+    ("Effective: October 1, 20 20", date(2020, 10, 1)),
+    ("Effective 1 October 25", date(2025, 10, 1)),
+    ("Effective: April 1,", date(2025, 4, 1)),
+    ("Effective October 1, 2025 (revised 2026)", date(2025, 10, 1)),
+    # The same date twice is not the heading's sole date.
+    ("October 1, 2025 Rates, Effective October 1, 2025", date(2025, 10, 1)),
+    ("Effective 10/01/2025 - procedure for new cases", date(2025, 10, 1)),
+]
+
+
+@pytest.mark.parametrize(("heading", "value"), EFFECTIVE_SHAPES)
+def test_effective_label_shape_states_the_start(heading, value):
+    assert heading_effective_date(heading) == value
+
+
+@pytest.mark.parametrize(("heading", "value"), NOT_A_START_SHAPES)
+def test_other_dated_headings_state_no_start(heading, value):
+    assert heading_effective_date(heading) is None
+    evidence = StartDateEvidence(
+        date(2026, 7, 21), date(2026, 7, 21), publisher_heading=heading
+    )
+    assert len(start_issues(value.isoformat(), evidence)) == 1
 
 
 def test_two_digit_numeric_dates_still_count_in_unit_text():
@@ -558,3 +624,13 @@ def test_start_rule_names_only_a_heading_that_prints_a_date(tmp_path):
     # ... but the start rule names no heading that prints no date.
     assert "recorded publisher heading" not in prompt
     assert "Prefer a printed date. Without one, use the evidence floor" in prompt
+
+
+def test_start_rule_names_no_limit_heading(tmp_path):
+    limit = {1: "Repayment of overpayments occurring prior to April 3, 1982"}
+    release = _write_test_corpus_release(tmp_path, _release_rows(limit))
+    unit = resolve_corpus_source_unit(block(1), release)
+    assert unit.publisher_heading == limit[1]
+    _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
+    assert "recorded publisher heading" not in prompt
+    assert "1982-04-03" not in prompt

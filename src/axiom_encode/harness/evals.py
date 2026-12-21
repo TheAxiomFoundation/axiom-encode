@@ -247,10 +247,10 @@ from .source_completeness import (
     recognize_source_structure,
 )
 from .start_date_evidence import (
+    heading_effective_date,
     is_manual_citation,
     publisher_heading_in_records,
     start_date_evidence_from_metadata,
-    text_prints_any_date,
 )
 from .validator_pipeline import (
     ExistingTargetOracleContract,
@@ -15437,13 +15437,10 @@ Preferred principal output:
                 expression_date=start_date_evidence.expression_date,
                 evidence_floor=start_date_evidence.evidence_floor,
                 preferred_start=start_date_evidence.preferred_start,
-                # Only a heading that prints a date can support a start.
-                publisher_heading=(
-                    workspace.publisher_heading
-                    if workspace.publisher_heading is not None
-                    and text_prints_any_date(workspace.publisher_heading)
-                    else None
-                ),
+                # Named only when the heading states a start in the
+                # effective-label shape, the same condition as the check.
+                publisher_heading=workspace.publisher_heading,
+                heading_start=heading_effective_date(workspace.publisher_heading),
             )
         )
     elif (

@@ -52,10 +52,14 @@ apart from its body, so a date printed only there (a table block headed
 "Effective: October 1, 2025") is not in ``./source.txt``. Such a date is
 support only when the heading is shown to be this unit's own text cut from
 the publisher document (:func:`recorded_publisher_heading`), and only when
-the heading prints that date and no other date. The witness is structural
-and reads release-bound row fields only; it uses no word list, and every
-unproven case counts as no heading. Extractors also synthesize headings
-("Page 12", a manifest title, a sheet name); those never count.
+the heading states it in the effective-label shape: a commencement label
+right before the date, the date at the end, and no other date
+(:func:`heading_effective_date`). A limit ("prior to", "before", "ended as
+of"), a revision or transmittal stamp, or a date without the label states no
+start. The witness is structural and reads release-bound row fields only; it
+uses no word list, and every unproven case counts as no heading. Extractors
+also synthesize headings ("Page 12", a manifest title, a sheet name); those
+never count.
 """
 
 from __future__ import annotations
@@ -342,6 +346,110 @@ def heading_prints_only_date(heading: str, value: date) -> bool:
     return not text_prints_any_date("".join(rest))
 
 
+_MONTH_NUMBERS = {
+    **{calendar.month_name[n].casefold(): n for n in range(1, 13)},
+    **{calendar.month_abbr[n].casefold(): n for n in range(1, 13)},
+    "sept": 9,
+}
+# The date at the very end of a heading, with a four-digit year; only closing
+# punctuation may follow it.
+_HEADING_TAIL_DATE = re.compile(
+    r"(?P<date>"
+    r"(?P<mdy_month>[A-Za-z]{3,9})\.?\s+(?P<mdy_day>\d{1,2})(?:st|nd|rd|th)?,?\s+"
+    r"(?P<mdy_year>\d{4})"
+    r"|(?P<dmy_day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<dmy_month>[A-Za-z]{3,9})\.?,?\s+"
+    r"(?P<dmy_year>\d{4})"
+    r"|(?P<my_month>[A-Za-z]{3,9})\.?,?\s+(?P<my_year>\d{4})"
+    r"|(?P<num_month>\d{1,2})/(?P<num_day>\d{1,2})/(?P<num_year>\d{4})"
+    r"|(?P<nmy_month>\d{1,2})/(?P<nmy_year>\d{4})"
+    r"|(?P<iso_year>\d{4})-(?P<iso_month>\d{1,2})-(?P<iso_day>\d{1,2})"
+    r")[\s.)\]]*$"
+)
+# The positive shape: the commencement label stands right before the date:
+# "Effective", "Effective:", "Effective Date:", "Effective on".
+_EFFECTIVE_LABEL = re.compile(
+    r"(?:^|(?<=[\s,;:(\[]))effective(?:\s+date)?\s*:?\s*(?:on\s+)?$",
+    re.IGNORECASE,
+)
+# Narrowing only: a revision or transmittal stamp before the label ("Rev.
+# effective ...") dates a revision of the text, and a negation or an end
+# ("Not effective ...", "No longer effective ...") states no start.
+_NOT_A_START_BEFORE_LABEL = re.compile(
+    r"\b(?:rev|revised|revision|amended|updated|transmittal|tn|rtn|rts|"
+    r"not|no\s+longer|never|ceased|ceases|expired|expires|ended|ends|until)"
+    r"\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _tail_date(match: re.Match[str]) -> date | None:
+    groups = match.groupdict()
+    try:
+        if groups["mdy_month"]:
+            month = _MONTH_NUMBERS.get(groups["mdy_month"].casefold())
+            values = (int(groups["mdy_year"]), month, int(groups["mdy_day"]))
+        elif groups["dmy_month"]:
+            month = _MONTH_NUMBERS.get(groups["dmy_month"].casefold())
+            values = (int(groups["dmy_year"]), month, int(groups["dmy_day"]))
+        elif groups["my_month"]:
+            month = _MONTH_NUMBERS.get(groups["my_month"].casefold())
+            values = (int(groups["my_year"]), month, 1)
+        elif groups["nmy_month"]:
+            values = (int(groups["nmy_year"]), int(groups["nmy_month"]), 1)
+        elif groups["num_month"]:
+            values = (
+                int(groups["num_year"]),
+                int(groups["num_month"]),
+                int(groups["num_day"]),
+            )
+        else:
+            values = (
+                int(groups["iso_year"]),
+                int(groups["iso_month"]),
+                int(groups["iso_day"]),
+            )
+        if values[1] is None:
+            return None
+        return date(*values)
+    except ValueError:
+        return None
+
+
+def heading_effective_date(heading: str | None) -> date | None:
+    """The start date that a heading states in the effective-label shape.
+
+    The positive structure is a commencement label followed by the date at
+    the end of the heading: ``Effective: October 1, 2025``, ``Rates,
+    Effective January 1, 2025``, ``Policy Effective Date: July 1, 2023``.
+    Anything else states no start: a limit (``prior to``, ``before``,
+    ``ended as of``), a date in the middle of the heading, a heading without
+    the label, a revision or transmittal stamp or a negation before the
+    label, a two-digit year, or a heading that prints any other date
+    (:func:`heading_prints_only_date`).
+    """
+
+    if not isinstance(heading, str):
+        return None
+    text = " ".join(heading.split())
+    match = _HEADING_TAIL_DATE.search(text)
+    if match is None:
+        return None
+    value = _tail_date(match)
+    if value is None:
+        return None
+    label = _EFFECTIVE_LABEL.search(text[: match.start("date")])
+    if label is None:
+        return None
+    if _NOT_A_START_BEFORE_LABEL.search(text[: label.start()].rstrip(" ,;:([")):
+        return None
+    spans = _printed_date_spans(text, value, two_digit_year=False)
+    if len(spans) != 1 or spans[0] != match.span("date"):
+        return None
+    if not heading_prints_only_date(text, value):
+        return None
+    return value
+
+
 # --------------------------------------------------------------------------
 # The recorded publisher heading
 # --------------------------------------------------------------------------
@@ -568,7 +676,9 @@ CHECK_START_UNSUPPORTED = declare_check(
         "`source_as_of`, the evidence floor (the first day of the first full "
         "calendar month on or after `source_as_of`), a date printed in the "
         "evidence text of an `effective_period` proof atom of the same rule, "
-        "or the one date printed in the unit's recorded publisher heading."
+        "or the start date that the unit's recorded publisher heading "
+        "states as a commencement label followed by its only date (for "
+        "example `Effective: <date>`)."
     ),
     why=(
         "A start date that nothing in the unit supports was copied from a "
@@ -581,9 +691,10 @@ CHECK_START_UNSUPPORTED = declare_check(
         f"Change `{_START_FIELD}` (and the companion test periods that depend "
         "on it) to a date the unit's own evidence supports: a date printed in "
         "`./source.txt`, a date printed in the evidence text of a proof atom "
-        "of the same rule with `kind: effective_period`, the one date "
-        "printed in the unit's recorded publisher heading (the `heading` in "
-        "`./provision-metadata.txt`, when the check names it as support), the "
+        "of the same rule with `kind: effective_period`, the start date that "
+        "the unit's recorded publisher heading states (`Effective: <date>`, "
+        "shown in `./provision-metadata.txt`, when the check names it as "
+        "support), the "
         "corpus `expression_date` or `source_as_of`, the evidence floor, or "
         "the `0001-01-01` scaffold. A date quoted by any other proof atom is "
         "not support. Do not copy the start date of a neighbouring "
@@ -871,10 +982,11 @@ def _permitted_dates_text(evidence: StartDateEvidence) -> str:
         f"with `kind: {START_DATE_PROOF_KIND}` (a date quoted by any other "
         "proof atom is not support)",
     ]
-    if evidence.publisher_heading is not None:
+    heading_start = heading_effective_date(evidence.publisher_heading)
+    if heading_start is not None:
         parts.append(
-            "the one date printed in the unit's recorded publisher heading "
-            f"`{evidence.publisher_heading}`"
+            f"the start date `{heading_start}` that the unit's recorded "
+            f"publisher heading `{evidence.publisher_heading}` states"
         )
     if evidence.expression_date is not None:
         parts.append(f"the corpus `expression_date` `{evidence.expression_date}`")
@@ -936,8 +1048,9 @@ def date_silent_start_issues(
         if isinstance(start, date):
             if start in supported:
                 continue
-            if evidence.publisher_heading is not None and heading_prints_only_date(
-                evidence.publisher_heading, start
+            if (
+                evidence.publisher_heading is not None
+                and heading_effective_date(evidence.publisher_heading) == start
             ):
                 continue
             proof_rule = (

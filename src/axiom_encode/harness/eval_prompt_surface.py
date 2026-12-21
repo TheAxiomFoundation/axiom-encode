@@ -191,6 +191,7 @@ def render_date_silent_start_guidance(
     evidence_floor: date | None,
     preferred_start: date,
     publisher_heading: str | None = None,
+    heading_start: date | None = None,
 ) -> str:
     """Return the start-date rule for a date-silent manual unit (#2212).
 
@@ -208,14 +209,12 @@ def render_date_silent_start_guidance(
         "other proof atom (another kind, or an atom of another rule) is not "
         "support"
     ]
-    if publisher_heading is not None:
+    if publisher_heading is not None and heading_start is not None:
         supported.append(
-            "the one date printed, with a four-digit year, in the unit's "
+            f"the start date `{heading_start.isoformat()}` that the unit's "
             "recorded publisher heading "
             f"{json.dumps(publisher_heading, ensure_ascii=False)} (shown in "
-            "`./provision-metadata.txt`), when the heading states "
-            "when the rule starts. A heading that prints more than one date, "
-            "or a date that is a limit (before, after, until), supports no start"
+            "`./provision-metadata.txt`) states after its effective label"
         )
     if source_as_of is not None and evidence_floor is not None:
         supported.append(
@@ -240,7 +239,7 @@ def render_date_silent_start_guidance(
     chosen = f"`{preferred_start.isoformat()}`"
     printed = (
         "Prefer a printed date (in `./source.txt` or in that heading)."
-        if publisher_heading is not None
+        if publisher_heading is not None and heading_start is not None
         else "Prefer a printed date."
     )
     if evidence_floor is None:
