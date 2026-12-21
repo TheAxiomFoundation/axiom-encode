@@ -163,6 +163,15 @@ def test_each_document_label_alone_refuses_the_heading():
     assert witness(own, title="Doc", parent=row(DOCUMENT, "Doc", title="Doc")) == own
 
 
+def test_metadata_text_field_is_not_a_publisher_heading():
+    # A sheet name or another text field the extractor also used as heading.
+    own = HEADINGS[1]
+    assert witness(own, sheet_name=own) is None
+    parent = row(DOCUMENT, TITLE, label=own.upper())
+    assert witness(own, parent=parent) is None
+    assert witness(own, sheet_name="Sheet 1") == own
+
+
 def test_rows_without_a_source_document_have_no_publisher_heading():
     parent = row(DOCUMENT, TITLE, source_path=None)
     assert witness(HEADINGS[1], parent=parent, source_path=None) is None
@@ -211,9 +220,9 @@ def test_heading_shared_with_a_sibling_is_not_the_units_own():
 # release; none is corpus text.
 EFFECTIVE_SHAPES = [
     ("Effective: October 1, 2025", date(2025, 10, 1)),
-    ("Program Effective: April 1, 2019", date(2019, 4, 1)),
+    ("Program Rates Effective: April 1, 2019", date(2019, 4, 1)),
     ("Care Rates, Effective January 1, 2025", date(2025, 1, 1)),
-    ("Program Effective Date: July 1, 2023", date(2023, 7, 1)),
+    ("Program Policy Effective Date: July 1, 2023", date(2023, 7, 1)),
     ("Allowance Tables Effective October 1, 2025", date(2025, 10, 1)),
     ("Rates effective 10/13/2025", date(2025, 10, 13)),
     ("Rates effective 10/10/2025", date(2025, 10, 10)),
@@ -334,6 +343,22 @@ NOT_A_START_SHAPES = [
     ("Effective Date: until October 1, 2025", date(2025, 10, 1)),
     ("Effective October 1, 2025,", date(2025, 10, 1)),
     ("Effective October 1, 2025;", date(2025, 10, 1)),
+    # A modifier or a conjunction right before the label, or first.
+    ("Maximum Effective Date: October 1, 2025", date(2025, 10, 1)),
+    ("Maximum Effective October 1, 2025", date(2025, 10, 1)),
+    ("Or Effective Date: October 1, 2025", date(2025, 10, 1)),
+    ("Policy or Effective October 1, 2025", date(2025, 10, 1)),
+    ("Or Policy Effective October 1, 2025", date(2025, 10, 1)),
+    ("Program Effective: April 1, 2019", date(2019, 4, 1)),
+    # An outline marker that is a year; a dotless i in the label.
+    ("2025. Effective October 1, 2025", date(2025, 10, 1)),
+    ("Effect\u0131ve October 1, 2025", date(2025, 10, 1)),
+    # A year outside 1900-2099 in every date form.
+    ("Effective 1 January 1800", date(1800, 1, 1)),
+    ("Effective January 1800", date(1800, 1, 1)),
+    ("Effective 1/13/1800", date(1800, 1, 13)),
+    ("Effective 11/1800", date(1800, 11, 1)),
+    ("Effective 1800-01-13", date(1800, 1, 13)),
     # A label glued to a subject word, a digit or a letter outside ASCII.
     ("Policyeffective October 1, 2025", date(2025, 10, 1)),
     ("Policy Effective October \uff11, 2025", date(2025, 10, 1)),

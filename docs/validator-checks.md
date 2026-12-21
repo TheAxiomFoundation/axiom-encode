@@ -350,8 +350,8 @@ The recorded publisher heading is the corpus row's `heading` when a structural
 witness in the bound release shows that it is the unit's own text cut from
 the publisher document (`recorded_publisher_heading`): the heading is not
 empty; the unit's parent row (same version) records the same `source_path`;
-the heading is not the parent's heading or the title of the unit or the
-parent; it does not print the unit's position (its last citation segment, with
+the heading is not the parent's heading or any text field of the unit's or
+the parent's metadata (a title, a sheet name); it does not print the unit's position (its last citation segment, with
 any separator, or its `page_number`); and no sibling records the same heading.
 The check reads it only for the row that the source attestation resolved for
 this citation in this release.
@@ -361,8 +361,9 @@ The heading states a start only in the effective-label shape
 then a commencement label (`Effective`, `Effective:`, `Effective Date:`,
 `Effective on`), then the heading's only date, which ends the heading (only
 closing punctuation follows). The subject is an optional outline marker
-(`C.`, `2.`), neutral words that name a table, a rate or a policy (`Policy`,
-`Income Limits`, `Basis-of-Issuance Tables`) and an optional separator. Any
+(`C.`, `2.`), a short noun phrase that names a table, a rate or a policy and
+ends with its noun (`Policy`, `Income Limits`, `Basis-of-Issuance Tables`;
+not `Maximum Effective Date`), and an optional separator. Any
 other word before the label states no start: a limit (`prior to`, `before`),
 an end, a negation, a condition, a revision or transmittal stamp, an
 identifier, or another date or year. The year has four digits, from 1900 to

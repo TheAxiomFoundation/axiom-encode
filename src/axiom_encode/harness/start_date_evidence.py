@@ -307,9 +307,25 @@ def text_prints_date(text: str, value: date) -> bool:
     return False
 
 
+_MONTH_NAMES = (
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
+# English names whatever the locale: the full name, its first three letters,
+# and "sept".
 _MONTH_NUMBERS = {
-    **{calendar.month_name[n].casefold(): n for n in range(1, 13)},
-    **{calendar.month_abbr[n].casefold(): n for n in range(1, 13)},
+    **{name: n for n, name in enumerate(_MONTH_NAMES, start=1)},
+    **{name[:3]: n for n, name in enumerate(_MONTH_NAMES, start=1)},
     "sept": 9,
 }
 # The date at the very end of a heading, with a four-digit year from 1900 to
@@ -334,20 +350,28 @@ _EFFECTIVE_LABEL = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 # The positive subject before the label: an optional outline marker ("C.",
-# "2."), then only neutral words that name a table, a rate or a policy
+# "2."), then a short noun phrase that names a table, a rate or a policy
 # ("Policy", "Income Limits", "Basis-of-Issuance Tables"), then an optional
-# separator. Any other word (a limit, an end, a negation, a revision or
-# transmittal stamp, a condition, an identifier) states no start: the list
-# names what may stand there, so a word it does not name refuses.
-_HEADING_SUBJECT_WORD = (
-    r"(?:policy|policies|new|table|tables|basis-of-issuance|income|limit|"
-    r"limits|standard|standards|rate|rates|payment|payments|chart|charts|"
-    r"allowance|allowances|amount|amounts|care|sheltered|personal|nursing|"
-    r"or|and|program|tanf|snap|maximum|principle|operating|procedures)"
+# separator. The phrase ends with a head noun, so no word that modifies the
+# label stands right before it ("Maximum Effective Date", "Or Effective"),
+# and a conjunction never opens it. Any other word (a limit, an end, a
+# negation, a revision or transmittal stamp, a condition, an identifier)
+# states no start: the lists name what may stand there, so a word they do
+# not name refuses.
+_HEADING_SUBJECT_HEAD = (
+    r"(?:policy|policies|table|tables|limit|limits|standard|standards|rate|"
+    r"rates|payment|payments|chart|charts|allowance|allowances|amount|amounts|"
+    r"principle|procedures)"
+)
+_HEADING_SUBJECT_MODIFIER = (
+    r"(?:new|basis-of-issuance|income|care|sheltered|personal|nursing|program|"
+    r"tanf|snap|maximum|operating|or|and)"
 )
 _HEADING_SUBJECT = re.compile(
     r"(?:(?:[A-Za-z]|\d{1,2})\.\s+)?"
-    rf"(?:{_HEADING_SUBJECT_WORD}(?:\s+{_HEADING_SUBJECT_WORD})*)?"
+    r"(?:(?!(?:or|and)\b)"
+    rf"(?:(?:{_HEADING_SUBJECT_MODIFIER}|{_HEADING_SUBJECT_HEAD})\s+)*"
+    rf"{_HEADING_SUBJECT_HEAD})?"
     r"\s*[,:;(\[\u2014\u2013-]?\s*",
     re.IGNORECASE | re.ASCII,
 )
@@ -490,8 +514,9 @@ def recorded_publisher_heading(
        the same, non-empty ``source_path``. A document-level row has no such
        parent: its heading is the manifest's title, not text cut from inside
        the document.
-    3. The heading is not the document's label: it differs from the parent's
-       heading and from the ``title`` of the unit and of the parent.
+    3. The heading is not a label of the document or the unit: it differs
+       from the parent's heading and from every text field of the unit's and
+       the parent's metadata (a ``title``, a ``sheet_name``).
     4. The heading does not print the unit's position (:func:`_names_a_position`).
     5. No sibling (another row under the same parent, in the same version)
        records the same heading: a shared heading is not shown to be this
@@ -514,10 +539,11 @@ def recorded_publisher_heading(
     ):
         return None
     key = heading.casefold()
-    labels = {
-        _heading_key(parent.heading),
-        _heading_key(row.metadata.get("title")),
-        _heading_key(parent.metadata.get("title")),
+    labels = {_heading_key(parent.heading)} | {
+        _heading_key(value)
+        for metadata in (row.metadata, parent.metadata)
+        for value in metadata.values()
+        if isinstance(value, str)
     }
     if key in labels or _names_a_position(heading, row):
         return None
