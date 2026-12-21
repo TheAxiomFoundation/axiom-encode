@@ -2037,6 +2037,62 @@ def test_migration_static_ci_never_applies_the_new_candidate_start_rule(checkout
     )
 
 
+def test_migration_signs_a_module_whose_starts_have_no_basis(
+    checkout, capsys, monkeypatch
+):
+    """The real migration re-signs an existing module with unsupported starts.
+
+    The module of main keeps two starts that nothing in its unit prints,
+    states or snapshots (the 7 CFR 273.7 shape) and still carries v1
+    ``source_verification.values``. `migrate-retired-source-metadata` runs its
+    complete static CI comparison on it, migrates it and signs it as on base.
+    Every static CI pipeline it builds has no source metadata, so the
+    start-basis rule of a new candidate never runs.
+    """
+
+    from axiom_encode.harness import validator_pipeline as vp
+
+    v3_checkout(
+        checkout,
+        V3_VALUES.replace(
+            """      - effective_from: '2025-01-01'
+        formula: '0.20'
+""",
+            """      - effective_from: '2025-07-04'
+        formula: '0.20'
+      - effective_from: '2025-10-01'
+        formula: '0.20'
+""",
+        ),
+    )
+    built = []
+    real_init = vp._StaticCiPipeline.__init__
+
+    def spy(self, *args, **kwargs):
+        built.append(kwargs.get("source_metadata"))
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(vp._StaticCiPipeline, "__init__", spy)
+    report = migrate(checkout, capsys)
+
+    # Base and migrated tree, at least one module each; none with metadata.
+    assert len(built) >= 2 and all(metadata is None for metadata in built)
+    assert all(
+        not {item["check"] for item in change.get("removed_findings", [])}
+        & _START_BASIS_CHECKS
+        for change in report["validator_finding_changes"]
+    )
+    assert V3_MODULE in {item["path"] for item in report["files"]}
+    assert guard(checkout, changed(report)) == []
+    migrated = (checkout.repo / V3_MODULE).read_text()
+    assert "values:" not in migrated
+    assert "effective_from: '2025-07-04'" in migrated
+    assert "effective_from: '2025-10-01'" in migrated
+    for path in report["manifest_paths"]:
+        payload = json.loads((checkout.repo / path).read_bytes())
+        assert not cli._applied_encoding_manifest_signature_issue(payload, BROKER)
+
+
 def test_the_scratch_root_is_cut_from_every_finding_message(checkout, monkeypatch):
     """Two copies of the checkout must give one message for one finding."""
 
