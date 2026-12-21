@@ -89,7 +89,8 @@ The trusted review step (recommended form, "R2"):
    second one, of any state, refuses. The reader uses the list endpoint of
    commit statuses, every page; the combined endpoint shows only the newest
    status of a context and would hide an earlier failure. The publisher keeps
-   a ledger by file digests and encoder version and publishes a stored result
+   a ledger by file digests (the encoder version only tells whether a stored
+   review is from before the floor) and publishes a stored result
    again for a new head with the same bytes; it does not review them again.
    An author who changes one byte gets a new review, so the ledger also
    counts the different sets of bytes of one module and stops at three
@@ -280,7 +281,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
-| A manual dispatch with chosen inputs | The `harness` basis requires the bot as actor; other accounts need the `owner_dispatch` basis. Inputs name a candidate; every fact is read live. |
+| A manual dispatch with chosen inputs | The `harness` basis requires the bot as actor; other accounts need the `owner_dispatch` basis. The bot is not an identity: any workflow with `GITHUB_TOKEN` and `actions: write`, also on a branch of a write account, dispatches as the bot. So the run trusts no input: the inputs name a candidate, every fact is read live and the same gate decides. A forged early dispatch counts as an earlier automatic run of the head and blocks it (denial only; a new head clears it). |
 | A re-run of a run from before the change | The new environment is named by no earlier workflow revision. A re-run is attempt 2 and is refused. |
 | Secrets read by a branch workflow | The environment allows `main` only. RuleSpec repository secrets stay readable by branch workflows of write collaborators: revoke the unused ones (checklist). |
 | **A write account changes the signing code on encoder `main`** | **Open. Encoder `main` requires no approving review today.** With an environment that has no reviewer, whoever can merge a change of the workflow or of the code that the signing job runs controls what is signed. Checklist step 2 is a hard precondition. |
@@ -307,10 +308,12 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 
 ### Rollback
 
-One action, effective at once, each sufficient alone: disable the dispatcher
-workflow in the Actions settings, or delete the key from the automatic
-environment. Then set `AUTO_PROMOTION_ENABLED` back to `False` in a reviewed
-change. Signatures already made stay valid: a manifest binds paths and
+One action, effective at once and sufficient alone: delete the key from the
+automatic environment. Disabling the dispatcher workflow in the Actions
+settings stops the scheduled dispatches only: any workflow that runs with
+`GITHUB_TOKEN`, also one on a branch of a write account, dispatches as the
+same Actions bot. Then set `AUTO_PROMOTION_ENABLED` back to `False` in a
+reviewed change. Signatures already made stay valid: a manifest binds paths and
 digests, not the lane that admitted it.
 
 ## Order of pull requests
