@@ -175,6 +175,11 @@ def test_every_rule_is_registered():
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_SECTION_LABEL,
         labels.RULE_DIGIT_JOINER,
+        labels.RULE_FOOTNOTE_MARKER,
+        labels.RULE_FOOTNOTE_DEFINITION,
+        labels.RULE_SENTENCE_ENUMERATION,
+        labels.RULE_CAPTION_LABEL,
+        labels.RULE_FORM_SPLIT_TOKEN,
     }
 
 
