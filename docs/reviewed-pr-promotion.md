@@ -1207,6 +1207,13 @@ code:
   body record it admitted and the attested binding. A run whose admission
   carries a binding refuses `--require-review` (a review made in the writer,
   whose digest no status names); the provisioner always writes the binding.
+  Open: a writer member without the binding (never written by the
+  provisioner, refused by the protected reader) still takes the
+  `--require-review` path, which compares no digest. Retire that path for
+  replacements before the writer switch is turned on.
+- A status list longer than `MAX_STATUS_PAGES` pages reads as incomplete and
+  refuses: anyone with write access can block a head that way, but not admit
+  it.
 
 The publisher names that digest with
 `scripts/publish_candidate_review.py --replacement-binding`. Until a

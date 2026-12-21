@@ -76,7 +76,15 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
     `revalidate_replacement_run` (the writer's recheck right before it signs,
     and the publication recheck), and the digest comparison in
     `cli._reviewed_replacement_bound_review` (a provisioned run, which always
-    carries the binding, refuses `--require-review`). Tests:
+    carries the binding, refuses `--require-review`). Open limit: the
+    writer's `--require-review` path (a review made inside the writer, with
+    no binding in the attestation) checks that the one trusted status exists
+    and is unchanged, but compares no digest. The provisioner never writes
+    such an attestation and the protected reader refuses one, so only a
+    hand-written root attestation reaches it; retire that path before
+    switch 5. A head with more than 300 statuses reads as incomplete and
+    refuses (fails closed; anyone with write access can block a head that
+    way). Tests:
     `tests/test_reviewed_replacement_hosted.py` ("The trusted review status")
     and `tests/test_reviewed_replacement_promotion.py`.
     Owner-only steps that stay open: merge the status reader and publisher
