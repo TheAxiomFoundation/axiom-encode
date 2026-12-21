@@ -356,9 +356,12 @@ row identity; it is never part of the row identity or the source attestation.
 The unit's row is the attested one. The attestation must name the request
 (`requested_corpus_citation_path`) and the bound release; the row is read at
 the attested resolved path. A sliced unit (a paragraph of a stored section)
-therefore reads the row of its stored parent. The validator, the encoder
-prompt and the promotion manifest writer build the evidence with the same
-function (`candidate_start_date_evidence`).
+therefore reads the row of its stored parent. A composed unit (a container
+whose text is built from its child rows) also reads every attested component
+row, found by its full row identity: what any of them states counts as the
+unit's metadata, and when one of them cannot be read, the metadata is unread.
+The validator, the encoder prompt and the promotion manifest writer build the
+evidence with the same function (`candidate_start_date_evidence`).
 
 Anything else has no basis: the `0001-01-01` scaffold, a date that equals a
 start of a context, precedent or imported module (the match adds nothing),

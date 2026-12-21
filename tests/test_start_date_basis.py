@@ -722,37 +722,101 @@ FLOOR_OFFERED = "`snapshot`: the evidence floor `2026-08-01`"
 
 
 @pytest.mark.parametrize(
-    "rows",
+    "rows, citation, floor_accepted",
     [
         # A sliced paragraph of a silent stored section.
-        [_row(PARENT, body=PARENT_BODY)],
+        ([_row(PARENT, body=PARENT_BODY)], SLICE, True),
         # A composed container whose sole child carries a dated source note.
-        [
-            {**_row(PARENT, body=None), "body": None},
-            _row(
-                PARENT + "/1",
-                body=PARENT_BODY,
-                metadata={"source_note": "Amended effective October 1, 2024."},
-            ),
-        ],
+        (
+            [
+                {**_row(PARENT, body=None), "body": None},
+                _row(
+                    PARENT + "/1",
+                    body=PARENT_BODY,
+                    metadata={"source_note": "Amended effective October 1, 2024."},
+                ),
+            ],
+            PARENT,
+            False,
+        ),
+        # A composed container whose child states an effective date.
+        (
+            [
+                {**_row(PARENT, body=None), "body": None},
+                _row(
+                    PARENT + "/1",
+                    body=PARENT_BODY,
+                    metadata={"effective_date": "2024-10-01"},
+                ),
+            ],
+            PARENT,
+            False,
+        ),
+        # A composed container whose children state nothing.
+        (
+            [
+                {**_row(PARENT, body=None), "body": None},
+                _row(PARENT + "/1", body=PARENT_BODY),
+            ],
+            PARENT,
+            True,
+        ),
     ],
-    ids=["sliced", "composed"],
+    ids=["sliced", "composed-child-note", "composed-child-date", "composed-silent"],
 )
-def test_the_prompt_and_the_validator_read_the_same_evidence(tmp_path, rows):
+def test_the_prompt_and_the_validator_read_the_same_evidence(
+    tmp_path, rows, citation, floor_accepted
+):
     from tests.test_evals import _write_test_corpus_release
 
     release = _write_test_corpus_release(tmp_path, rows)
-    citation = SLICE if len(rows) == 1 else PARENT
-    try:
-        unit, workspace, prompt = _sliced_workspace(tmp_path, release, citation)
-    except Exception as exc:  # noqa: BLE001 - a fixture the resolver refuses
-        pytest.skip(f"the resolver does not build this unit: {exc}")
+    unit, workspace, prompt = _sliced_workspace(tmp_path, release, citation)
     validator = _validator_evidence(release, unit)
     assert workspace.start_date_evidence == validator
-    floor_accepted = (
+    accepted = (
         found(module("2026-08-01"), validator, citation=citation, text=unit.body) == []
     )
+    assert accepted is floor_accepted
     assert (FLOOR_OFFERED in prompt) is floor_accepted
+
+
+def test_a_composed_unit_takes_the_date_its_child_row_states(tmp_path):
+    rows = [
+        {**_row(PARENT, body=None), "body": None},
+        _row(
+            PARENT + "/1", body=PARENT_BODY, metadata={"effective_date": "2024-10-01"}
+        ),
+    ]
+    _release, attestation, body, ev = _candidate(tmp_path, rows, PARENT)
+    assert [row["citation_path"] for row in attestation["component_rows"]] == [
+        PARENT + "/1"
+    ]
+    assert ev.stated_metadata.dates == (("effective_date", date(2024, 10, 1)),)
+    assert (
+        found(module("2024-10-01", cite=PARENT), ev, citation=PARENT, text=body) == []
+    )
+
+
+def test_a_composed_unit_with_an_unread_component_reads_no_metadata(tmp_path):
+    rows = [
+        {**_row(PARENT, body=None), "body": None},
+        _row(PARENT + "/1", body=PARENT_BODY),
+    ]
+    release, attestation, _body, _ev = _candidate(tmp_path, rows, PARENT)
+    tampered = copy.deepcopy(attestation)
+    tampered["component_rows"][0]["record_id"] = "another-row"
+    ev = sde.candidate_start_date_evidence(
+        PARENT, {"source_attestation": tampered}, release
+    )
+    assert ev.stated_metadata is None
+    resolved = sde._attested_unit_resolution(PARENT, release, attestation)
+    missing = dataclasses.replace(
+        resolved,
+        component_rows=(
+            dataclasses.replace(resolved.component_rows[0], record_id="another-row"),
+        ),
+    )
+    assert sde._attested_component_records(missing, release) is None
 
 
 @pytest.mark.parametrize(

@@ -97,7 +97,7 @@ from __future__ import annotations
 import calendar
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -1830,16 +1830,16 @@ def date_silent_start_issues(
 # --------------------------------------------------------------------------
 
 
-def _attested_unit_record(
+def _attested_unit_resolution(
     corpus_citation_path: str,
     release: object,
     attestation: object,
 ) -> Any | None:
-    """The attested corpus record of the unit, or ``None``.
+    """The unit's request resolved again in the bound release, or ``None``.
 
-    The request is resolved again in the bound release; the result must land
-    on the attested resolved path and on the attested row (same
-    ``record_id`` and provision file digest).
+    The result must land on the attested resolved path and on the attested
+    row (same ``record_id`` and provision file digest), and a composed text
+    must come from the attested component rows.
     """
 
     from axiom_encode.corpus_resolver import resolve_local_corpus_source
@@ -1854,7 +1854,72 @@ def _attested_unit_record(
     record = resolved.selected_record
     if record is None or not _is_attested_row(record.row, attestation, resolved_path):
         return None
-    return record
+    components = [asdict(row) for row in resolved.component_rows]
+    if components != (attestation.get("component_rows") or []):
+        return None
+    return resolved
+
+
+def _attested_unit_record(
+    corpus_citation_path: str,
+    release: object,
+    attestation: object,
+) -> Any | None:
+    """The attested corpus record of the unit, or ``None``."""
+
+    resolved = _attested_unit_resolution(corpus_citation_path, release, attestation)
+    return None if resolved is None else resolved.selected_record
+
+
+def _attested_component_records(resolved: Any, release: object) -> list[Any] | None:
+    """The rows a composed unit text was built from, or ``None`` if one is unread.
+
+    Each component row is found in the bound release by its full row
+    identity (path, record id, provision file and its digest). A unit that
+    is not composed has none.
+    """
+
+    from axiom_encode.corpus_resolver import iter_active_local_corpus_rows
+
+    wanted = tuple(resolved.component_rows)
+    if not wanted:
+        return []
+    found: dict[Any, Any] = {}
+    for scope in sorted({(row.jurisdiction, row.document_class) for row in wanted}):
+        try:
+            for record in iter_active_local_corpus_rows(
+                release,
+                jurisdiction=scope[0],
+                document_class=scope[1],
+                include_bodyless=True,
+            ):
+                if record.row in wanted:
+                    found.setdefault(record.row, record)
+        except Exception:  # noqa: BLE001 - an unread row is never a pass
+            return None
+    if any(row not in found for row in wanted):
+        return None
+    return [found[row] for row in wanted]
+
+
+def _merged_metadata_start_dates(
+    records: Sequence[Any], *, source_as_of: date | None
+) -> MetadataStartDates:
+    """What the unit's row and its component rows state, together."""
+
+    dates: list[tuple[str, date]] = []
+    unreadable: list[str] = []
+    for record in records:
+        read = metadata_start_dates(
+            dict(record.metadata),
+            source_as_of=source_as_of,
+            source_url=record.source_url,
+        )
+        dates.extend(item for item in read.dates if item not in dates)
+        unreadable.extend(
+            name for name in read.unreadable_fields if name not in unreadable
+        )
+    return MetadataStartDates(tuple(dates), tuple(unreadable))
 
 
 def corpus_unit_metadata(
@@ -1913,7 +1978,10 @@ def candidate_start_date_evidence(
         if isinstance(source_metadata, Mapping)
         else None
     )
-    record = _attested_unit_record(corpus_citation_path, release, attestation)
+    resolved = _attested_unit_resolution(corpus_citation_path, release, attestation)
+    components = (
+        None if resolved is None else _attested_component_records(resolved, release)
+    )
     unit_paths = [corpus_citation_path] if corpus_citation_path else []
     resolved_path = _attested_resolved_path(corpus_citation_path, release, attestation)
     if resolved_path is not None and resolved_path not in unit_paths:
@@ -1928,11 +1996,10 @@ def candidate_start_date_evidence(
         basis_rule=True,
         stated_metadata=(
             None
-            if record is None
-            else metadata_start_dates(
-                dict(record.metadata),
+            if resolved is None or components is None
+            else _merged_metadata_start_dates(
+                [resolved.selected_record, *components],
                 source_as_of=evidence.source_as_of,
-                source_url=record.source_url,
             )
         ),
         publisher_heading=heading,
