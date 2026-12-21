@@ -48720,6 +48720,11 @@ def _clause_comparison_witness(
     # other number there is a further condition ("... allowed when income is
     # below $1,000"), checked once the returned amounts are known.
     effect_segment = condition[len(_condition_without_effect(condition)) :]
+    # The clause sentence may also open with a further numeric condition
+    # before the condition region ("For the first 4 months, if ...").
+    region_start = clause.find(condition)
+    clause_prefix = clause[: max(region_start, 0)]
+    clause_prefix = re.split(r"(?<=[.!?:])\s+", clause_prefix)[-1]
     case_environment = _formula_environment_for_case(
         dict(formula_environment), pair_cases[0]
     )
@@ -48786,6 +48791,13 @@ def _clause_comparison_witness(
             for number in returned_values
         )
     )
+    if not _effect_numbers_are_owned(
+        clause_prefix,
+        edges=interval_bounds | returned_values,
+        names=condition_own_names,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    ):
+        return False
     effect_numbers_owned = _effect_numbers_are_owned(
         effect_segment,
         edges=interval_bounds | returned_values,
@@ -49177,15 +49189,21 @@ def _clause_implication_enables(
         for side in (limit.left, *limit.comparators)
         if isinstance(side, ast.Name)
     } - {selector_name, *formula_environment}
-    if not any(
-        node is limit
-        and _comparison_keeps_a_stated_bound(
-            predicate, constant, effect_bounds, is_money=is_money(name)
-        )
+    limit_constants = {
+        float(constant)
         for name in limit_names
         for node, predicate, constant in _selector_constant_comparisons(
             limit, name, formula_environment=formula_environment
         )
+        if node is limit
+        and _comparison_keeps_a_stated_bound(
+            predicate, constant, effect_bounds, is_money=is_money(name)
+        )
+    }
+    # Every number in E is the limit's: "per 12 months" or "if rent exceeds
+    # $500" would be a further condition the rule does not test.
+    if not limit_constants or not _numbers_are_edges(
+        effect, limit_constants, extract_numeric_occurrences
     ):
         return False
     # Narrowing only: the limit's variable must also match the clause words.
