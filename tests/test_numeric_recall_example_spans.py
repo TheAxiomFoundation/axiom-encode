@@ -333,6 +333,32 @@ KEPT = [
         UNIT,
         id="amount-after-an-amount",
     ),
+    *(
+        pytest.param(
+            # A lost sentence stop that no lower-case-then-capital test sees.
+            f"{RULE_TEXT} EXAMPLE: {tail}",
+            [RULE_TEXT],
+            UNIT,
+            id=f"lost-stop-{label}",
+        )
+        for tail, label in (
+            ("A car worth $7,050 A boat over $900 is counted.", "article"),
+            ("A car worth $7,050 I count boats over $900.", "pronoun-i"),
+            ("A car worth $7,050 SNAP counts boats over $900.", "initialism"),
+            (
+                "A car worth $7,050 USD The office counts boats over $900.",
+                "currency-code",
+            ),
+            (
+                "A car worth $7,050 (market value) The office counts boats over $900.",
+                "after-a-parenthesis",
+            ),
+            (
+                'A car is "worth $7,050" The office counts boats over $900.',
+                "after-a-closing-quote",
+            ),
+        )
+    ),
     pytest.param(
         # `(` before the marker: an open parenthetical is no marker.
         f"{RULE_TEXT} (Example: A household owns a car worth $7,050.)",
@@ -665,6 +691,41 @@ EVIDENCE_IN_THE_SPAN = [
         ),
         id="metadata-proof-quote-inside-the-span",
     ),
+    pytest.param(
+        _atoms_module(
+            {
+                "name": "rule_version",
+                "proof": {"atoms": [_atom(RULE_TEXT)]},
+                "versions": [{"proof": {"atoms": [_atom(INSIDE)]}}],
+            },
+        ),
+        id="version-proof-inside-the-span",
+    ),
+    pytest.param(
+        _atoms_module(
+            {
+                "name": "rule_version",
+                "proof": {"atoms": [_atom(RULE_TEXT)]},
+                "versions": [
+                    {},
+                    {"metadata": {"proof": {"atoms": [_atom(INSIDE, field="quote")]}}},
+                ],
+            },
+        ),
+        id="version-metadata-proof-inside-the-span",
+    ),
+    pytest.param(
+        _atoms_module(
+            [_atom(RULE_TEXT)],
+            [
+                _atom(
+                    "Only $2,400 is counted",
+                    source={"corpus_citation_path": "us-zz/other/page-3"},
+                )
+            ],
+        ),
+        id="typographic-variant-inside-the-span",
+    ),
 ]
 
 
@@ -746,6 +807,42 @@ EVIDENCE_UNKNOWN = [
             ]
         ),
         id="citation-path-that-is-a-list",
+    ),
+    pytest.param(
+        _atoms_module(
+            {
+                "name": "rule_version",
+                "proof": {"atoms": [_atom(RULE_TEXT)]},
+                "versions": {"proof": {"atoms": [_atom(RULE_TEXT)]}},
+            }
+        ),
+        id="versions-that-are-no-list",
+    ),
+    pytest.param(
+        _atoms_module(
+            {
+                "name": "rule_version",
+                "proof": {"atoms": [_atom(RULE_TEXT)]},
+                "versions": ["not a version"],
+            }
+        ),
+        id="version-that-is-no-mapping",
+    ),
+    pytest.param(
+        _atoms_module(
+            {
+                "name": "rule_version",
+                "proof": {"atoms": [_atom(RULE_TEXT)]},
+                "versions": [
+                    {"proof": {"atoms": [_atom("The office counts every boat.")]}}
+                ],
+            }
+        ),
+        id="version-proof-text-that-is-absent",
+    ),
+    pytest.param(
+        _atoms_module([_atom(RULE_TEXT), _atom("Only $2,400 is counted")]),
+        id="typographic-only-match-of-this-unit",
     ),
 ]
 
@@ -911,3 +1008,36 @@ def test_parenthetical_close_before_the_marker_anchors_the_example():
     assert _spans(source, UNIT, _module("The office excludes a vehicle (see 4520")) == [
         CASE
     ]
+
+
+def test_citation_of_the_unit_compares_case_sensitively():
+    """Proof validation resolves citations case-sensitively: a citation that
+    differs from the unit only in case is another unit. Its text neither
+    anchors an example nor must be found here."""
+
+    other_case = UNIT.upper()
+    anchor_elsewhere = _atoms_module(
+        [_atom(RULE_TEXT, source={"corpus_citation_path": other_case})]
+    )
+    evidence = sc._module_proof_evidence_spans(
+        anchor_elsewhere, SOURCE, corpus_citation_path=UNIT
+    )
+    assert evidence is not None and evidence.located and not evidence.of_unit
+    assert _spans(SOURCE, UNIT, anchor_elsewhere) == []
+    absent_elsewhere = _atoms_module(
+        [_atom(RULE_TEXT)],
+        [
+            _atom(
+                "The office counts every boat.",
+                source={"corpus_citation_path": other_case},
+            )
+        ],
+    )
+    assert _spans(SOURCE, UNIT, absent_elsewhere) == [CASE]
+
+
+def test_version_proof_anchors_the_example():
+    content = _atoms_module(
+        {"name": "rule_version", "versions": [{"proof": {"atoms": [_atom(RULE_TEXT)]}}]}
+    )
+    assert _spans(SOURCE, UNIT, content) == [CASE]
