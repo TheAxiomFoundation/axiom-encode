@@ -47876,6 +47876,14 @@ def _exception_witnesses_for_branch(
             )
         ):
             residence_witnesses.add(witness)
+    clause_relevant_witnesses = [
+        witness
+        for witness in candidate_selectors
+        if witness.rule_name in affecting_rules
+    ]
+    clause_lead_in = (
+        _clause_lead_in_text(source_text, branch) if clause_relevant_witnesses else ""
+    )
     clause_comparison_witnesses = (
         set()
         if _source_has_greater_alternative_condition(branch.text)
@@ -47885,9 +47893,8 @@ def _exception_witnesses_for_branch(
         )
         else {
             witness
-            for witness in candidate_selectors
-            if witness.rule_name in affecting_rules
-            and _clause_comparison_witness(
+            for witness in clause_relevant_witnesses
+            if _clause_comparison_witness(
                 branch,
                 witness,
                 requirement=requirement,
@@ -47900,7 +47907,7 @@ def _exception_witnesses_for_branch(
                 formula_environment=formula_environment or {},
                 corpus_citation_path=corpus_citation_path,
                 extract_numeric_occurrences=extract_numeric_occurrences,
-                lead_in_text=_clause_lead_in_text(source_text, branch),
+                lead_in_text=clause_lead_in,
             )
         }
     )
@@ -48240,7 +48247,16 @@ _LIST_ITEM_PARAGRAPH = re.compile(
 )
 
 
-_LEAD_IN_TERMINATOR = re.compile(r":|\u2014|\u2013|--")
+_RUN_IN_LEAD_IN_END = re.compile(
+    r"((?:[:\uff1a\u2014\u2013\u2212]|(?<!\w)-{1,2}(?!\w)|--)"
+    r"[\"'\u201d\u2019)\]*_]*)\s*"
+    r"(?:(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[0-9]{1,2}[.)]|[A-Za-z][.)]"
+    r"|[\u25cf\u2022\u25aa\u25e6\-\*])\s|$)"
+)
+_LEAD_IN_LINE_END = re.compile(
+    r"(?:[:\uff1a\u2014\u2013\u2212]|-{1,2})"
+    r"[\s\"'\u201d\u2019)\]*_0-9]*(?:<br\s*/?>)?\s*$"
+)
 _RUN_IN_LIST_MARKER = re.compile(
     r"(?:^|\s)(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[\u25cf\u2022\u25aa\u25e6])\s"
 )
@@ -48249,11 +48265,11 @@ _RUN_IN_LIST_MARKER = re.compile(
 def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str:
     """Every lead-in that may introduce the list holding ``branch``.
 
-    Read the raw text and the text with hard-wrapped lines joined. In each,
-    collect every earlier line that ends with a colon or a dash; on the
-    branch's own line, collect the whole line before the branch when it holds
-    a bracket or bullet marker, and the text up to every colon or dash that a
-    list marker follows. Collecting more
+    Read the raw text, the text with hard-wrapped lines joined, and the text
+    with hyphenated line breaks joined. In each, collect every earlier line
+    that ends with a colon or a dash (closing punctuation, markup or a
+    footnote number may follow), and the branch's own line before the branch
+    when it holds a list marker or any colon or dash. Collecting more
     than the one lead-in that owns the branch is the strict side: the text is
     only searched for a negative effect.
     """
@@ -48262,28 +48278,24 @@ def _clause_lead_in_text(source_text: str, branch: SourceStructureBranch) -> str
         return ""
     raw = source_text[: branch.start]
     joined = re.sub(r"(?<!\n)\n(?![ \t]*\n)", " ", raw)
+    dehyphenated = re.sub(r"(?<=\w)-\n(?=\w)", "", raw)
+    dehyphenated = re.sub(r"(?<!\n)\n(?![ \t]*\n)", " ", dehyphenated)
     collected: list[str] = []
-    for text in (raw, joined):
+    for text in (raw, joined, dehyphenated):
         lines = text.split("\n")
-        collected.extend(
-            line.strip()
-            for line in lines[:-1]
-            if re.search(rf"(?:{_LEAD_IN_TERMINATOR.pattern})\s*$", line.strip())
-        )
+        collected.extend(line for line in lines[:-1] if _LEAD_IN_LINE_END.search(line))
+        # The branch's own line: read all of it when it holds a bracket or
+        # bullet marker; otherwise read it up to the last colon or dash that a
+        # list marker or the branch itself follows (a run-in lead-in). The
+        # longest prefix holds every shorter one, so one copy keeps the text
+        # linear in the size of the unit.
         own_line = lines[-1]
         if _RUN_IN_LIST_MARKER.search(own_line):
             collected.append(own_line)
-        # A lead-in run into its list: a colon or dash followed by a marker,
-        # or by the branch itself.
-        collected.extend(
-            own_line[: match.end(1)]
-            for match in re.finditer(
-                rf"({_LEAD_IN_TERMINATOR.pattern})\s*"
-                r"(?:(?:\(\s*[0-9A-Za-z]{1,4}\s*\)|[0-9]{1,2}[.)]|[A-Za-z][.)]"
-                r"|[\u25cf\u2022\u25aa\u25e6\-\*])\s|$)",
-                own_line,
-            )
-        )
+            continue
+        run_in_ends = [match.end(1) for match in _RUN_IN_LEAD_IN_END.finditer(own_line)]
+        if run_in_ends:
+            collected.append(own_line[: max(run_in_ends)])
     return " ".join(collected)
 
 

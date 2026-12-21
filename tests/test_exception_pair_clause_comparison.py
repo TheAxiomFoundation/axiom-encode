@@ -698,6 +698,10 @@ LAYOUTS = {
     ),
     "number_dot_markers": "Outlay deduction.\n{lead}:\n1. {notice}\n2. {leaf}\n",
     "dash_markers": "Outlay deduction.\n{lead}:\n- {notice}\n- {leaf}\n",
+    "hyphen_lead_in": "Outlay deduction.\n\n(a) {lead} -\n\n(1) {leaf}\n",
+    "colon_in_quotes": 'Outlay deduction.\n\n(a) "{lead}:"\n\n(1) {leaf}\n',
+    "bold_colon": "Outlay deduction.\n\n(a) **{lead}:**\n\n(1) {leaf}\n",
+    "full_width_colon": "Outlay deduction.\n\n(a) {lead}\uff1a\n\n(1) {leaf}\n",
     "run_in_with_en_dash": (
         "Outlay deduction.\n\n(a) {lead}: (1) Notices of Jan. 1\u2013Mar. 31. "
         "(2) {leaf}\n"
@@ -724,6 +728,19 @@ def test_negative_lead_in_is_read_in_every_list_layout(layout):
 @pytest.mark.parametrize("layout", sorted(LAYOUTS))
 def test_positive_lead_in_binds_in_every_list_layout(layout):
     assert PAIR not in _layout_checks(layout, POS)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "The flat deduction is disal-\nlowed in this case:",
+        "The flat deduction is ex-\ncluded in this case:",
+    ],
+)
+def test_hyphenated_line_break_does_not_hide_a_negative_lead_in(lead):
+    source = f"Outlay deduction.\n\n(a) {lead}\n\n(1) {LEAF}\n"
+    module = _net_module().replace(NET_CLAUSE, LEAF)
+    assert PAIR in _checks(module, NET_CASES, citation=NET_CITATION, source=source)
 
 
 def test_rule_that_does_not_own_the_clause_is_refused():
