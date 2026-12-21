@@ -46,6 +46,7 @@ from axiom_encode.bare_structure import (
     bare_outline,
     is_complete_section_path,
     mask_bare_labels,
+    nz_bare_structural_label_spans,
     nz_example_prefix_label_spans,
     nz_example_spans,
 )
@@ -23517,6 +23518,9 @@ def _nz_numeric_recall_discharge_spans(
     return locator_spans.union(
         ita_spans,
         _nz_recall_income_test_spans(text, heading_positions, source_text=source_text),
+        nz_bare_structural_label_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
         (
             match.span("year")
             for match in _NZ_RECALL_PROGRAMME_YEAR.finditer(text)

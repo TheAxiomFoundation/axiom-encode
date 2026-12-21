@@ -606,12 +606,13 @@ def bare_outline(
         )
         stack = stack[:depth] + [token]
         numbered_letters = numbered_letters[:depth] + [numbering]
+        lead_ws = len(lines[index]) - len(lines[index].lstrip())
         labels.append(
             BareLabel(
                 token,
                 tuple(stack),
-                starts[index],
-                starts[index] + len(lines[index].rstrip(_LINE_ENDINGS)),
+                starts[index] + lead_ws,
+                starts[index] + lead_ws + len(token),
                 len(text),
             )
         )
@@ -758,6 +759,63 @@ _NZ_SUBCLAUSE_OVERRIDE = re.compile(
 _NZ_COMPLETE_REGULATION = re.compile(
     r"nz/regulation/(?:[a-z0-9-]+/)+regulation/[1-9][0-9]*"
 )
+_NZ_COMPLETE_SECTION = re.compile(
+    r"nz/statute/"
+    r"(?:(?![a-z0-9-]*(?:sch|appendix|annex|table|form|repeal|section))"
+    r"[a-z0-9-]+/)*"
+    r"section/(?:[a-z]{1,3}-)?[0-9]+[a-z]{0,3}"
+)
+_NZ_SUBCLAUSE_REFERENCE = re.compile(
+    r"\bsubclauses?\s+(?P<labels>\([1-9]\d*[A-Z]?\)"
+    r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to)\s+)\([1-9]\d*[A-Z]?\))*)",
+    re.IGNORECASE,
+)
+_NZ_REGULATION_FOREIGN_REFERENCE_CONTEXT = re.compile(
+    r"\b(?:"
+    + "|".join(
+        word
+        for word in _FOREIGN_REFERENCE_WORDS
+        if word not in {"subclause", "subclauses"}
+    )
+    + r")\b|["
+    + re.escape(_FOREIGN_REFERENCE_SYMBOLS)
+    + "]",
+    re.IGNORECASE,
+)
+_NZ_DEMONSTRATIVE_SUBJECT = re.compile(
+    r"^That\s+(?P<noun>[A-Za-z][A-Za-z ’'-]{0,80}?)\s+"
+    r"(?=(?:is|are|must|shall|may|has|have|applies|apply|means|includes|"
+    r"overrides|does|do|was|were|can|cannot|will|ends|ceases|continues|"
+    r"requires|entitles|prohibits|permits|provides)\b)"
+)
+_NZ_DEMONSTRATIVE_TEMPORAL = re.compile(
+    r"^That\s+(?:(?:whole|entire)\s+)?" + _TEMPORAL_UNIT + r"\b",
+    re.IGNORECASE,
+)
+_NZ_HEADING_FORBIDDEN_CHARS = re.compile(r"[$%×÷=+|\"\t“”‘’«»§¶]")
+_NZ_HEADING_BAD_END = re.compile(r"[.;:!?—–,-]\Z")
+_NZ_HEADING_VALUE_TAIL = re.compile(
+    r"\b(?:is|are|equals?|totals?|follows|following|below|shown|listed)\Z",
+    re.IGNORECASE,
+)
+_NZ_HEADING_ALLOWED_CITATIONS = re.compile(
+    r"\bsection\s+(?:[A-Z]{2}\s+)?[1-9][0-9]*[A-Z]*\s+of\s+the\s+"
+    r"(?:[A-Z][A-Za-z'-]*\s+){1,6}Act\s+(?:19|20)[0-9]{2}\b"
+    r"|\bsubsections?\s+\([1-9][0-9]*[A-Z]?\)",
+)
+_NZ_GLUED_FORMULA_HEADING = re.compile(
+    r"\.\s+Definition of items in formula (?P<token>[1-9][0-9]*)\Z"
+)
+_NZ_SECTION_SUBSECTION_OPENER = re.compile(
+    r"^(?:For the purposes of\s+|In the formula,—\Z|In subsection\s+\(|"
+    r"In this (?:section|subpart|Part|Act),\s+|Subject to\s+|Despite\s+|"
+    r"Under\s+|On\s+|The formula is—\Z|Sections?\s+|Subsections?\s+)"
+)
+_NZ_SECTION_RELATIVE_SUBJECT_OPENER = re.compile(
+    r"^(?:A|An|The)\s+(?:person|taxpayer|company|trustee|partner|applicant|"
+    r"beneficiary|recipient|child|spouse|employer|employee)\s+(?:who|that|whose)\s+"
+)
+_NZ_HEADED_PREV_END = re.compile(r"[.;:]\Z")
 
 
 def nz_example_spans(
@@ -901,6 +959,469 @@ def nz_example_prefix_label_spans(
         for label in outline
         if len(label.path) == 1 and label.token.isascii() and label.token.isdecimal()
     )
+
+
+def _nz_has_bare_structure_blocker(lines: list[str]) -> bool:
+    """Common fail-closed table, mixed-layout, and malformed-token blockers."""
+    if any(
+        "\t" in line or "|" in line or _TABLE.search(line) or _PARENTHETICAL.match(line)
+        for line in lines
+    ):
+        return True
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if _NUMERIC_TOKEN.fullmatch(stripped):
+            if not stripped.isascii():
+                return True
+            match = _NUMBER.fullmatch(stripped)
+            if match is None or len(match[1]) > 9:
+                return True
+        if _is_token(stripped) and index:
+            if _REFERENCE_INTRO.search(lines[index - 1].strip()):
+                return True
+            if not _NUMERIC_TOKEN.fullmatch(stripped):
+                nearby_expression = any(
+                    _VARIABLE_EXPRESSION.search(prev)
+                    for prev in lines[max(0, index - 4) : index]
+                )
+                if (
+                    index + 1 < len(lines)
+                    and _VARIABLE_MEANING.match(lines[index + 1].strip())
+                    and _VARIABLE_INTRO.search(lines[index - 1].strip())
+                ) or nearby_expression:
+                    return True
+    return False
+
+
+def _nz_demonstrative_subject(text: str) -> bool:
+    """Match an independent demonstrative subject like ``That amount must ...``."""
+    clause = text.split(",", 1)[0]
+    if _NZ_DEMONSTRATIVE_TEMPORAL.match(clause):
+        return False
+    match = _NZ_DEMONSTRATIVE_SUBJECT.match(clause)
+    if match is None:
+        return False
+    noun = match.group("noun")
+    return not (
+        _PREDICATE.search(noun.lower()) or _NUMERIC_RELATIVE_SUBJECT.search(noun)
+    )
+
+
+def _nz_flat_regulation_spans(
+    lines: list[str], starts: list[int]
+) -> tuple[tuple[int, int], ...]:
+    """Authenticate a flat 2+-subclause NZ regulation opening with ``1\\nThis regulation``."""
+    if len(lines) < 4 or len(lines) % 2 != 0:
+        return ()
+    spans: list[tuple[int, int]] = []
+    for pair_index in range(len(lines) // 2):
+        label_index = pair_index * 2
+        body_index = label_index + 1
+        token = lines[label_index].strip()
+        if token != str(pair_index + 1):
+            return ()
+        body = lines[body_index].strip()
+        if (
+            not body.endswith(".")
+            or len(re.findall(r"[A-Za-z]+", body)) < 3
+            or not _PREDICATE.search(body)
+            or _ROW_CAPTION.match(body)
+            or _NUMERIC_CONTINUATION.match(body)
+        ):
+            return ()
+        if pair_index == 0:
+            if not body.startswith("This regulation "):
+                return ()
+        else:
+            prev_body = lines[body_index - 2].strip()
+            if (
+                not prev_body.endswith(".")
+                or _VALUE_INTRO.search(prev_body)
+                or _VALUE_CONTEXT.search(prev_body)
+                or any(
+                    not _QUANTITY_ASSIGNMENT.match(prev_body, quantity.start())
+                    for quantity in _UNRESOLVED_QUANTITY.finditer(prev_body)
+                )
+                or _ROW_CAPTION.match(prev_body)
+                or not _numeric_follower_is_independent_prose(body)
+            ):
+                return ()
+        lead_ws = len(lines[label_index]) - len(lines[label_index].lstrip())
+        spans.append(
+            (
+                starts[label_index] + lead_ws,
+                starts[label_index] + lead_ws + len(token),
+            )
+        )
+    return tuple(spans)
+
+
+def _nz_regulation_self_cited_roots(
+    text: str, lines: list[str], starts: list[int], root_tokens: set[str]
+) -> set[str] | None:
+    """Return subclause labels cleanly cited as this regulation's own subclauses."""
+    cited: set[str] = set()
+    cited_markers: set[int] = set()
+    for reference in _NZ_SUBCLAUSE_REFERENCE.finditer(text):
+        if _QUALIFIED_REFERENCE_SUFFIX.match(text, reference.end()):
+            continue
+        line_index = bisect_right(starts, reference.start()) - 1
+        if line_index < 0:
+            return None
+        if _NZ_REGULATION_FOREIGN_REFERENCE_CONTEXT.search(lines[line_index]):
+            continue
+        for label in _REFERENCE_LABEL.finditer(reference.group("labels")):
+            cited.add(label["label"])
+            cited_markers.add(reference.start("labels") + label.start())
+    if not cited or not cited <= root_tokens:
+        return None
+    # Every parenthesized spelling of a root token in the regulation must belong
+    # to a subclause reference (preventing ambiguous inline markers).
+    all_subclause_markers = {
+        reference.start("labels") + label.start()
+        for reference in _NZ_SUBCLAUSE_REFERENCE.finditer(text)
+        for label in _REFERENCE_LABEL.finditer(reference.group("labels"))
+    }
+    root_marker = re.compile(
+        _ROOT_MARKER.format(
+            "|".join(map(re.escape, sorted(root_tokens, key=len)[::-1]))
+        )
+    )
+    if not all(
+        marker.start() in all_subclause_markers for marker in root_marker.finditer(text)
+    ):
+        return None
+    return cited
+
+
+def _nz_nested_regulation_spans(
+    text: str, lines: list[str], starts: list[int]
+) -> tuple[tuple[int, int], ...]:
+    """Authenticate a nested, self-cited NZ regulation (e.g. ``1(a,b), 2, 2A(a,b), 3``)."""
+    candidates = [index for index, line in enumerate(lines) if _is_token(line.strip())]
+    if not candidates or candidates[0] != 0 or lines[0].strip() != "1":
+        return ()
+    kinds = ("number", "letter", "roman")
+    stack: list[str] = []
+    numbered_letters: list[bool] = []
+    labels: list[BareLabel] = []
+    quantity_relaxed_roots: set[str] = set()
+    for candidate_number, index in enumerate(candidates):
+        token = lines[index].strip()
+        if index + 1 >= len(lines):
+            return ()
+        following = lines[index + 1].strip()
+        if (
+            not following
+            or _is_token(following)
+            or not re.search(r"[A-Za-z]", following)
+        ):
+            return ()
+        before = lines[index - 1].strip() if index else ""
+        options = [
+            level
+            for level in range(len(stack) - 1, -1, -1)
+            if _successor(
+                stack[level],
+                token,
+                kinds[level],
+                numbered_letters=numbered_letters[level],
+            )
+        ]
+        child_level = len(stack)
+        if (
+            child_level < len(kinds)
+            and _ordinal(token, kinds[child_level]) == (1, 0)
+            and (not stack or _LIST_INTRO.search(before))
+        ):
+            options.append(child_level)
+        if len(options) != 1:
+            return ()
+        depth = options[0]
+        if depth == 0:
+            independent = _numeric_follower_is_independent_prose(
+                following
+            ) or _nz_demonstrative_subject(following)
+            if (
+                not _SENTENCE_END.search(following)
+                or len(re.findall(r"[A-Za-z]+", following)) < 3
+                or not _PREDICATE.search(following)
+                or not independent
+                or _ROW_CAPTION.match(following)
+                or _NUMERIC_CONTINUATION.match(following)
+                or (index and not _SENTENCE_END.search(before))
+                or (index and _LIST_INTRO.search(before))
+                or (
+                    index
+                    and (
+                        _VALUE_INTRO.search(before)
+                        or _VALUE_CONTEXT.search(before)
+                        or _ROW_CAPTION.match(before)
+                    )
+                )
+                or (
+                    candidate_number
+                    and index - 1 != candidates[candidate_number - 1] + 1
+                )
+            ):
+                return ()
+            if index and any(
+                not _QUANTITY_ASSIGNMENT.match(before, quantity.start())
+                for quantity in _UNRESOLVED_QUANTITY.finditer(before)
+            ):
+                # Alphanumeric insertions (e.g. `2A`) and directly self-cited
+                # subclauses can follow a sentence mentioning "amount"/"rate".
+                quantity_relaxed_roots.add(token)
+        elif not stack and index and not _LIST_INTRO.search(before):
+            return ()
+        numbering = depth < len(stack) and (
+            numbered_letters[depth] or (stack[depth] == "z" and token == "aa")
+        )
+        stack = stack[:depth] + [token]
+        numbered_letters = numbered_letters[:depth] + [numbering]
+        lead_ws = len(lines[index]) - len(lines[index].lstrip())
+        labels.append(
+            BareLabel(
+                token,
+                tuple(stack),
+                starts[index] + lead_ws,
+                starts[index] + lead_ws + len(token),
+                len(text),
+            )
+        )
+    if len(labels) < 2 or not any(len(label.path) > 1 for label in labels):
+        return ()
+    roots = [label for label in labels if len(label.path) == 1]
+    root_tokens = {root.token for root in roots}
+    cited = _nz_regulation_self_cited_roots(text, lines, starts, root_tokens)
+    if cited is None:
+        return ()
+    for token in quantity_relaxed_roots:
+        if token.isascii() and token.isdecimal() and token not in cited:
+            return ()
+    highest = max(_ordinal(token, "number") for token in cited)
+    return tuple(
+        (root.start, root.marker_end)
+        for root in roots
+        if root.token.isascii()
+        and root.token.isdecimal()
+        and _ordinal(root.token, "number") <= highest
+    )
+
+
+def _is_nz_subsection_heading(line: str) -> bool:
+    """Whether ``line`` matches a short NZ statute subsection heading."""
+    if not line or len(line) < 3 or len(line) > 120:
+        return False
+    if not ("A" <= line[0] <= "Z"):
+        return False
+    if _NZ_HEADING_FORBIDDEN_CHARS.search(line) or _NZ_HEADING_BAD_END.search(line):
+        return False
+    if _NZ_HEADING_VALUE_TAIL.search(line) or _ROW_CAPTION.match(line):
+        return False
+    words = line.split()
+    if not (1 <= len(words) <= 18):
+        return False
+    without_citations = _NZ_HEADING_ALLOWED_CITATIONS.sub("", line)
+    return not any(ch.isdigit() for ch in without_citations)
+
+
+def _is_nz_subsection_opener(following: str) -> bool:
+    """Whether ``following`` opens a headed NZ statute subsection."""
+    if (
+        not following
+        or not ("A" <= following[0] <= "Z")
+        or _is_token(following)
+        or _ROW_CAPTION.match(following)
+        or _NUMERIC_CONTINUATION.match(following)
+    ):
+        return False
+    if _numeric_follower_is_independent_prose(following):
+        return True
+    if _NZ_SECTION_SUBSECTION_OPENER.match(following) is not None:
+        return True
+    return bool(
+        _NZ_SECTION_RELATIVE_SUBJECT_OPENER.match(following)
+        and _PREDICATE.search(following)
+        and _SENTENCE_END.search(following)
+    )
+
+
+def _nz_headed_section_bare_label_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Authenticate bare subsection numbers under NZ PCO subsection headings."""
+    examples = nz_example_spans(text, corpus_citation_path=corpus_citation_path)
+    if (
+        examples
+        and examples[-1][1] == len(text)
+        and all(left[1] == right[0] for left, right in zip(examples, examples[1:]))
+    ):
+        text = text[: examples[0][0]]
+    lines = text.splitlines(keepends=True)
+    if len(lines) < 5 or _nz_has_bare_structure_blocker(lines):
+        return ()
+    starts: list[int] = []
+    offset = 0
+    for line in lines:
+        starts.append(offset)
+        offset += len(line)
+    if not _is_nz_subsection_heading(lines[0].strip()) or lines[1].strip() != "1":
+        return ()
+    if not _is_nz_subsection_opener(lines[2].strip()):
+        return ()
+
+    # Locate all headed root markers (standalone and glued formula headings).
+    lead_ws_1 = len(lines[1]) - len(lines[1].lstrip())
+    root_entries: list[tuple[int, str, int, int]] = [
+        (1, "1", starts[1] + lead_ws_1, starts[1] + lead_ws_1 + 1)
+    ]
+    root_line_indices: set[int] = {1}
+    prev_root = "1"
+    for index in range(2, len(lines)):
+        stripped = lines[index].strip()
+        glued = _NZ_GLUED_FORMULA_HEADING.search(stripped)
+        if glued is not None:
+            token = glued.group("token")
+            if (
+                _successor(prev_root, token, "number")
+                and index + 2 < len(lines)
+                and lines[index + 1].strip() == "In the formula,—"
+                and lines[index + 2].strip() == "a"
+            ):
+                raw_line = lines[index]
+                lead_ws = len(raw_line) - len(raw_line.lstrip())
+                token_start = starts[index] + lead_ws + glued.start("token")
+                token_end = starts[index] + lead_ws + glued.end("token")
+                root_entries.append((index, token, token_start, token_end))
+                prev_root = token
+            continue
+        if _NUMERIC_TOKEN.fullmatch(stripped):
+            # Every standalone numeric token line must be the next headed root.
+            if (
+                not _successor(prev_root, stripped, "number")
+                or index < 3
+                or not _is_nz_subsection_heading(lines[index - 1].strip())
+                or not _NZ_HEADED_PREV_END.search(lines[index - 2].strip())
+                or index + 1 >= len(lines)
+                or not _is_nz_subsection_opener(lines[index + 1].strip())
+            ):
+                return ()
+            lead_ws = len(lines[index]) - len(lines[index].lstrip())
+            root_entries.append(
+                (
+                    index,
+                    stripped,
+                    starts[index] + lead_ws,
+                    starts[index] + lead_ws + len(stripped),
+                )
+            )
+            root_line_indices.add(index)
+            prev_root = stripped
+
+    if len(root_entries) < 2:
+        return ()
+
+    # Validate that any alphabetic/roman bare markers between roots walk cleanly.
+    has_nested_children = False
+    for entry_pos, (root_line, _tok, _s, _e) in enumerate(root_entries):
+        section_end = (
+            root_entries[entry_pos + 1][0]
+            if entry_pos + 1 < len(root_entries)
+            else len(lines)
+        )
+        child_stack: list[str] = []
+        child_numbered: list[bool] = []
+        child_kinds = ("letter", "roman")
+        for line_idx in range(root_line + 1, section_end):
+            if line_idx in root_line_indices:
+                continue
+            token = lines[line_idx].strip()
+            if not _is_token(token):
+                continue
+            if line_idx + 1 >= section_end:
+                return ()
+            following = lines[line_idx + 1].strip()
+            if (
+                not following
+                or _is_token(following)
+                or not re.search(r"[A-Za-z]", following)
+            ):
+                return ()
+            before = lines[line_idx - 1].strip()
+            options = [
+                level
+                for level in range(len(child_stack) - 1, -1, -1)
+                if _successor(
+                    child_stack[level],
+                    token,
+                    child_kinds[level],
+                    numbered_letters=child_numbered[level],
+                )
+            ]
+            next_level = len(child_stack)
+            if (
+                next_level < len(child_kinds)
+                and _ordinal(token, child_kinds[next_level]) == (1, 0)
+                and _LIST_INTRO.search(before)
+            ):
+                options.append(next_level)
+            if len(options) != 1:
+                return ()
+            depth = options[0]
+            numbering = depth < len(child_stack) and (
+                child_numbered[depth] or (child_stack[depth] == "z" and token == "aa")
+            )
+            child_stack = child_stack[:depth] + [token]
+            child_numbered = child_numbered[:depth] + [numbering]
+            has_nested_children = True
+
+    root_tokens = {token for _idx, token, _s, _e in root_entries}
+    has_own_subsection_ref = any(
+        _QUALIFIED_REFERENCE_SUFFIX.match(text, ref.end()) is None
+        and any(
+            lbl["label"] in root_tokens
+            for lbl in _REFERENCE_LABEL.finditer(ref.group("labels"))
+        )
+        for ref in _SUBSECTION_REFERENCE.finditer(text)
+    )
+    if not (has_nested_children or has_own_subsection_ref):
+        return ()
+
+    return tuple(
+        (start, end)
+        for _idx, token, start, end in root_entries
+        if token.isascii() and token.isdecimal()
+    )
+
+
+def nz_bare_structural_label_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Return digit spans of positively proven NZ bare subclause/subsection labels.
+
+    Used strictly by positional numeric-recall discharge on complete NZ
+    regulations and complete NZ statute sections, leaving ``bare_outline`` and
+    round-1 recall tokenization unchanged.
+    """
+    if _NZ_COMPLETE_REGULATION.fullmatch(corpus_citation_path or ""):
+        lines = text.splitlines(keepends=True)
+        if len(lines) < 4 or _nz_has_bare_structure_blocker(lines):
+            return ()
+        starts: list[int] = []
+        offset = 0
+        for line in lines:
+            starts.append(offset)
+            offset += len(line)
+        flat = _nz_flat_regulation_spans(lines, starts)
+        if flat:
+            return flat
+        return _nz_nested_regulation_spans(text, lines, starts)
+    if _NZ_COMPLETE_SECTION.fullmatch(corpus_citation_path or ""):
+        return _nz_headed_section_bare_label_spans(
+            text, corpus_citation_path=corpus_citation_path
+        )
+    return ()
 
 
 def mask_bare_labels(
