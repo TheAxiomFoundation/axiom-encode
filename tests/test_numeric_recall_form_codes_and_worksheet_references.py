@@ -201,6 +201,10 @@ def test_an_office_hours_range_releases_both_times(hours):
         "At 8 a.m. and at 5 p.m. the worker calls.",
         # The first hour runs on from a number range.
         "Rows 10–8 a.m. to 5 p.m. apply.",
+        # A sign or currency binds the first time.
+        "Add +8 a.m. to 5 p.m. apply.",
+        "Cost $ 8 a.m. to 5 p.m. apply.",
+        "Item #8 a.m. to 5 p.m. apply.",
     ],
 )
 def test_a_time_outside_a_clock_range_keeps_its_demand(text):
@@ -361,6 +365,12 @@ def test_a_street_address_with_its_city_line_is_released(address):
         "The deduction is 5600\nEligibility Center\nRichmond, VA 23219",
         "Maximum deduction 5600\nCustomer Service Center\n\nRichmond, VA 23219",
         "Deduct 5600 Service Center\nRichmond, VA 23219",
+        # The street is not on the house number's line.
+        "5600\nCox Road\nGlen Allen, VA 23060",
+        # The number does not open its line in the source.
+        "Page 3 5600 Cox Road\nGlen Allen, VA 23060",
+        # The city line is not on one of the next two lines.
+        "5600 Cox Road\nSuite 4\nGlen Allen, VA 23060",
     ],
 )
 def test_a_street_address_without_its_city_line_keeps_its_demand(address):

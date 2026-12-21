@@ -4441,7 +4441,7 @@ _US_STREET_ADDRESS_NUMERIC_RECALL = re.compile(
 # 23060`). An amount that ends a line before a block of capitalized words is
 # not a house number: the number must open its own line.
 _US_STREET_ADDRESS_LINE_NUMERIC_RECALL = re.compile(
-    r"(?m)^[ \t]*(?<![\w.,$¢£¥€₹₩+\-−])\d{1,6}"
+    r"(?m)^[ \t]*(?P<house>\d{1,6})"
     r"[ \t]+[A-Z][A-Za-z.'’-]*(?:[ \t]+[A-Z][A-Za-z.'’-]*){0,4}[ \t]+"
     r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|Center|Drive|Dr\.?|Lane|Ln\.?|Parkway|"
     r"Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
@@ -22778,6 +22778,26 @@ def _digit_run_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
     ]
 
 
+def _us_street_address_line_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """The digits of each letterhead street address of a US source.
+
+    Read on the unmasked source, so a deletion of other text can never put a
+    number at the start of a line. A house number after a currency sign or
+    `USD` (across white space) is an amount and keeps its demand.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    spans: list[tuple[int, int]] = []
+    for match in _US_STREET_ADDRESS_LINE_NUMERIC_RECALL.finditer(text):
+        if _us_street_address_or_amount(match) == match.group(0):
+            continue
+        spans.extend(_digit_run_spans(text, *match.span()))
+    return tuple(spans)
+
+
 def _us_form_revision_stamp_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
@@ -22836,6 +22856,7 @@ def _us_form_and_worksheet_shape_spans(
         "clock-time-range": [
             span
             for match in _US_CLOCK_TIME_RANGE.finditer(text)
+            if not _us_locator_is_bound(text, match.start(), match.end("first"))
             for name in ("first", "second")
             for span in _digit_run_spans(text, *match.span(name))
         ],
@@ -24957,10 +24978,14 @@ def authoritative_numeric_recall_text(
     form_revision_stamps = _us_form_revision_stamp_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
+    letterhead_addresses = _us_street_address_line_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     source_text = _without_us_manual_locators(
         source_text, corpus_citation_path=corpus_citation_path
     )
     source_text = mask(source_text, form_revision_stamps)
+    source_text = mask(source_text, letterhead_addresses)
     source_text = mask(
         source_text,
         _us_manual_page_role_spans(
@@ -25163,11 +25188,6 @@ def authoritative_numeric_recall_text(
                 cleaned,
                 flags=re.IGNORECASE,
             )
-        cleaned = sub(
-            _US_STREET_ADDRESS_LINE_NUMERIC_RECALL,
-            _us_street_address_or_amount,
-            cleaned,
-        )
         cleaned = sub(_BRACKETED_USC_ET_SEQ_CITATION_LIST, "", cleaned)
         if _blank_us_cfr_titles:
             cleaned = mask(cleaned, _us_cfr_section_sign_title_spans(cleaned))
