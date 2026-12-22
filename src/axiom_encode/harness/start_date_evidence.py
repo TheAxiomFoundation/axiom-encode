@@ -748,40 +748,36 @@ def _month_alternatives(month: int) -> str:
 
 # What must stand directly in front of a month-level date (``March 2026``,
 # ``03/2026``) for it to print the first of that month: a word that dates a
-# start or an edition, "for the month of" or "benefit month of", or, for the
-# numeric form, an open parenthesis ("(07/2026)", a page's edition stamp). Any
-# other text in front
-# may name a part of the month ("the fifteenth day of", "the end of", "mid-",
-# "15-") or its end ("through"), so the date is not read.
+# start or an edition ("effective", "revised", "beginning"), or "for the month
+# of" or "benefit month of". Any other text in front may name a part of the month ("the fifteenth day
+# of", "the end of", "mid-", "15-") or its end ("through"), so the date is not
+# read. A plain parenthesis ("(03/2026)") is no dating text: it also closes
+# "repealed (03/2026)" and a law citation.
+#
+# The dating word itself must open its clause: directly in front of it stands the
+# start of the text, a blank line, a character that is no letter ("Page 15
+# Rev.", "The limit is $50, effective"), or a form of "be" or "become"
+# ("Amended effective" counts as one word). After any other word the date is not
+# read, so "no longer effective March 2026" prints nothing.
 _MONTH_LEVEL_LEAD = re.compile(
+    r"(?:^|\n\s*\n|[\d_]|[^\w\s]|\b(?:is|are|was|were|be|becomes?|became))\s*"
+    r"(?<!\w[-\u2010\u2011])\b(?:amended\s+)?"
     r"\b(?:effective(?:\s+dates?)?|eff|revised|revision|rev|updated|amended|issued|"
-    r"dated|beginning|starting|commencing|as\s+of|(?<!day\s)(?<!days\s)from)\b\.?"
+    r"dated|beginning|starting|commencing|as\s+of)\b\.?"
     r"\s*:?\s*\(?\s*(?:(?:in|on|with|for)\s+)?(?:(?:the\s+)?month\s+of\s+)?$"
     r"|\b(?:for\s+the|benefit)\s+month\s+of\s+$",
     re.IGNORECASE,
 )
-# In front of the parenthesis of a numeric month: an ordinal ("the 15th
-# (03/2026)"), a word that names a part of the month, or a word that ends a
-# period ("through (03/2026)").
-_NO_EDITION_STAMP_AFTER = re.compile(
-    r"(?:(?:st|nd|rd|th)|\b(?:days?|of|in|end\w*|middle|mid|late|early|through|"
-    r"thru|until|till|to|by|before|prior|after|expir\w*|terminat\w*|sunset\w*))"
-    r"[):,]*\s*$",
-    re.IGNORECASE,
-)
 
 
-def _month_level_lead(before: str, *, numeric: bool) -> bool:
-    """Whether a month-level date after ``before`` prints the first of the month."""
+def _month_level_lead(text: str, start: int) -> bool:
+    """Whether a month-level date at ``start`` prints the first of the month."""
 
-    if _MONTH_LEVEL_LEAD.search(before):
-        return True
-    front = before.rstrip()
-    return (
-        numeric
-        and front.endswith("(")
-        and not _NO_EDITION_STAMP_AFTER.search(front[:-1])
-    )
+    before = text[max(0, start - _LABEL_WINDOW) : start]
+    if start > _LABEL_WINDOW:
+        # The window does not begin at the start of the text: no clause opens there.
+        before = "x" + before
+    return bool(_MONTH_LEVEL_LEAD.search(before))
 
 
 def text_prints_date(text: str, value: date) -> bool:
@@ -790,11 +786,13 @@ def text_prints_date(text: str, value: date) -> bool:
     Day-level forms: ``2026-03-01``, ``3/1/2026``, ``03-01-26``,
     ``March 1, 2026``, ``1 Mar 2026``, ``1st of March, 2026``, ``the 1st day
     of March, 2026``. For the first day of a month, the month-level forms
-    ``March 2026`` and ``03/2026`` also count, but only directly after a text
-    that dates a start or an edition (``effective March 2026``, ``Rev.
-    3/2026``, ``(03/2026)``: :func:`_month_level_lead`). Any other text in
-    front may name a part of the month (``15 March 2026``, ``the fifteenth
-    day of March, 2026``, ``the end of March 2026``).
+    ``March 2026`` and ``03/2026`` also count, but only directly after an
+    explicit date label (``ISSUE DATE 08/2020``, ``Effective Date: March
+    2026``, ``Revision Date``: label and month name in any case), or after a
+    text that dates a start or an edition (``effective March 2026``, ``Rev.
+    3/2026``: :func:`_month_level_lead`). Any other text in front may name a
+    part of the month (``15 March 2026``, ``the fifteenth day of March,
+    2026``, ``the end of March 2026``).
     """
 
     year, month, day = value.year, value.month, value.day
@@ -811,16 +809,17 @@ def text_prints_date(text: str, value: date) -> bool:
         return True
     if day != 1:
         return False
-    month_level = (
-        (rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])", True),
-        (rf"\b{name},?\s+{year:04d}(?!\d)", False),
-    )
+    numeric = rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])"
+    named = rf"\b{name},?\s+{year:04d}(?!\d)"
+    if re.search(
+        rf"\b(?:issue|effective|revision)\s+date\s*:?\s*(?:{numeric}|{named})",
+        text,
+        re.IGNORECASE,
+    ):
+        return True
     return any(
-        _month_level_lead(
-            text[max(0, match.start() - _LABEL_WINDOW) : match.start()],
-            numeric=numeric,
-        )
-        for pattern, numeric in month_level
+        _month_level_lead(text, match.start())
+        for pattern in (numeric, named)
         for match in re.finditer(pattern, text)
     )
 

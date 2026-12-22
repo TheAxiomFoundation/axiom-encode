@@ -2130,6 +2130,34 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "Effective the 15 (March 2026)",
         "Effective at the end of 03/2026.",
         "Within 10 days from March 2026 the household applies.",
+        "One year from March 2026 the household applies.",
+        "The limit applies from March 2026.",
+        # A word in front of the dating word can turn its meaning.
+        "The limit is no longer effective March 2026.",
+        "The limit is not effective March 2026.",
+        "The limit no longer\neffective March 2026 was $50.",
+        "The non-effective March 2026 limit.",
+        "The limit was last revised March 2026.",
+        "The limit ends as of March 2026.",
+        # The window that the reader looks back does not open a clause.
+        "The limit no longer" + " " * 45 + "effective March 2026.",
+        # A plain parenthesis is no dating text.
+        "The limit is repealed (03/2026).",
+        "The report is due (03/2026).",
+        "The limit was withdrawn (03/2026).",
+        "The household reports no later than (03/2026).",
+        "The household reports by (03/2026).",
+        "The household reports to (03/2026).",
+        "The household reports before (03/2026).",
+        "Under Pub. L. No. 99-576, (03/2026) the limit is $50.",
+        "Page 258 (03/2026)",
+        "Acting on reported changes (03/2026)",
+        # A date label dates only the month that stands directly after it.
+        "Issue Date: the end of March 2026",
+        "Issue Date: mid-March 2026",
+        "Revision Date 15-March 2026",
+        "Effective Date: the fifteenth day of March, 2026",
+        "Effective Date: 15/03/2026",
         # The end of a period, and a month that dates no start.
         "The limit applies through March 2026.",
         "The limit applies until March 2026.",
@@ -2156,11 +2184,12 @@ def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
         "Effective in March 2026 the limit is $50.",
         "Effective for the month of March 2026.",
         "Beginning with March 2026 the limit is $50.",
-        "The limit applies from March 2026.",
         "Amended March 2026.",
+        "Amended effective March 2026.",
+        "The limit is effective March 2026.",
+        "The limit is $50, effective March 2026.",
+        "The limit is $50.\n\nEffective March 2026",
         "Page 15 Rev. 3/2026 Q.",
-        "Page 258 (03/2026)",
-        "Acting on reported changes (03/2026)",
         "Effective (March 2026)",
         "The limit for the month of March 2026 is $50.",
         "The benefit month of 03/2026.",
@@ -2169,6 +2198,39 @@ def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
 def test_a_month_level_date_after_a_dating_text_prints_the_first(text):
     assert sde.text_prints_date(text, date(2026, 3, 1))
     assert not sde.text_prints_date(text, date(2026, 3, 2))
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "ISSUE DATE",
+        "Issue Date",
+        "Issue date:",
+        "EFFECTIVE DATE",
+        "Effective Date:",
+        "effective date:",
+        "Revision Date",
+        "REVISION DATE:",
+        # Whatever stands in front of the label.
+        "COMBINED MANUAL\n\nISSUE DATE",
+        "Section 5 Last Revision Date:",
+    ],
+)
+@pytest.mark.parametrize(
+    "month", ["03/2026", "3/2026", "March 2026", "Mar. 2026", "MARCH, 2026"]
+)
+def test_a_month_after_an_explicit_date_label_prints_the_first(label, month):
+    text = f"{label} {month}\n\nThe household receives the allowance."
+    assert sde.text_prints_date(text, date(2026, 3, 1))
+    assert not sde.text_prints_date(text, date(2026, 3, 2))
+    assert not sde.text_prints_date(text, date(2026, 2, 1))
+    assert found(module("2026-03-01"), evidence(), text=text) == []
+
+
+def test_a_month_after_a_date_label_is_read_in_any_case():
+    # "MAY" directly after a date label is the month, not the verb.
+    assert sde.text_prints_date("ISSUE DATE MAY 2026", date(2026, 5, 1))
+    assert not sde.text_prints_date("THE HOUSEHOLD MAY 2026", date(2026, 5, 1))
 
 
 @pytest.mark.parametrize(
@@ -2192,8 +2254,8 @@ def test_an_excerpt_cut_between_the_day_and_the_month_prints_nothing(excerpt):
     ]
 
 
-def test_an_excerpt_that_starts_with_from_may_prints_nothing():
-    excerpt = "from May, 2026 the household applies."
+def test_an_excerpt_that_starts_with_a_month_of_may_prints_nothing():
+    excerpt = "in the benefit month of May, 2026 the household applies."
     assert sde.text_prints_date(excerpt, date(2026, 5, 1))
     assert not sde.excerpt_prints_date(excerpt, date(2026, 5, 1))
 
