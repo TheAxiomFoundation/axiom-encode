@@ -525,6 +525,9 @@ def test_known_bad_a_short_row_is_covered_only_as_a_whole_clause():
     after = " And the rest of the section goes on for a long time" * 4
     before = "The start of the section goes on for a long time. " * 4
     owed = [
+        # the mark of the row does not stand directly before the place
+        ("Intro rule. The rate is 10 percent.", "The rate is 10 percent."),
+        ("(1) (A) The rate is 10 percent.", "The rate is 10 percent."),
         # the match ends inside a clause
         ("A household is eligible only if income is low.", "A household is eligible"),
         ("The share is one-half of income.", "The share is one"),
@@ -657,6 +660,7 @@ def test_a_long_row_gives_its_place_only_when_no_text_of_its_own_is_left():
     assert _long_row("(s)") == SPLIT_PARENT  # its own paragraph mark is not text
     assert _long_row("(30)") != SPLIT_PARENT and _long_row("", "+") != SPLIT_PARENT
     assert _long_row("", "%") != SPLIT_PARENT and _long_row("", ";") == SPLIT_PARENT
+    assert _long_row("", "$") != SPLIT_PARENT
     # known bad: a lead-in and a heading held rules and left the total
     for before in (
         "For purposes of this section\u2014",
@@ -761,11 +765,17 @@ def test_the_rules_take_little_time_on_long_lists():
     romans = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"] * 4
     marks = ", ".join(f"({mark})" for mark in romans)
     assert not is_act_page(f"Clauses {marks} of paragraph (2) apply to a household.")
-    form = {
-        "us/statute/1/f": "(X) " * 60 + _rule(30, "form"),
-        "us/statute/1/f/1": "form0",
-    }
-    encode_units(_texts(form), ["us/statute/1/f"], text=form)
+    for form in (
+        {
+            "us/statute/1/f": "(X) " * 60 + _rule(20, "form"),
+            "us/statute/1/f/1": "form1 applies to the household in the month.",
+        },
+        {
+            "us/statute/1/f": "Form " + "(X) " * 60 + _rule(30, "form"),
+            "us/statute/1/f/1": "form0",
+        },
+    ):
+        encode_units(_texts(form), ["us/statute/1/f"], text=form)
     same = _rule(3, "same")
     text = {"us/statute/1/s": " ".join([same] * 1500)}
     text.update({f"us/statute/1/s/{n}": same for n in range(1500)})
