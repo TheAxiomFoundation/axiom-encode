@@ -1,3 +1,8 @@
+## 0.2.2505
+
+- Tell the encoder how to declare a currency the engine doesn't know (#2822)
+- Tell the reviewer of a large module what its outline cannot list (#2816)
+
 ## 0.2.2504
 
 - Release U.S. Code footnote marks and section lists from numeric recall (#2807)
