@@ -714,6 +714,15 @@ def _preflight_frozen_context(
                 expected_sha256=context.get(key.removesuffix("_file") + "_sha256"),
             )
             artifacts[key] = hashlib.sha256(artifact).hexdigest()
+    ancestor = context.get("ancestor_context")
+    if isinstance(ancestor, dict) and ancestor.get("file"):
+        artifact = _read_frozen_artifact(
+            manifest.parent / ancestor["file"],
+            label="ancestor_context",
+            category="context-artifact",
+            expected_sha256=ancestor.get("sha256"),
+        )
+        artifacts["ancestor_context"] = hashlib.sha256(artifact).hexdigest()
     for key in ("context_files", "review_findings_files"):
         for item in context.get(key, []):
             artifact = _read_frozen_artifact(

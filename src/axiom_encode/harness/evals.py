@@ -169,6 +169,7 @@ from axiom_encode.toolchain import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
+from . import ancestor_context as _ancestor_context
 from . import import_load_guard as _import_load_guard
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
@@ -1328,6 +1329,9 @@ class EvalWorkspace:
     # targets (`import_load_guard.py`); None unless the default-off context
     # import guard ran and left a module out.
     excluded_import_text: str | None = None
+    # `ancestor-context.txt`: the own text of the units above this unit
+    # (`ancestor_context.py`); None when there is none to give.
+    ancestor_context_text: str | None = None
 
 
 #: Default-off EncodeBench arm: leave ancestor-unit modules and modules that
@@ -7364,11 +7368,14 @@ def prepare_eval_workspace(
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
+    ancestor_context: _ancestor_context.AncestorContext | None = None,
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
 
     ``context_import_probe`` turns on the context import guard (see
     `_context_import_exclusions`); without it the workspace is unchanged.
+    ``ancestor_context`` is the own text of the units above this one; an
+    empty one leaves the workspace unchanged.
     """
     if producer_review_guidance is not None:
         if review_findings_paths:
@@ -7741,6 +7748,14 @@ def prepare_eval_workspace(
             importer_interface_text
         )
         workspace_inputs.append((IMPORTER_INTERFACE_FILE_NAME, "required"))
+    ancestor_context_text = (ancestor_context.text if ancestor_context else "") or None
+    if ancestor_context_text is not None:
+        (workspace_root / _ancestor_context.ANCESTOR_CONTEXT_FILE_NAME).write_text(
+            ancestor_context_text, encoding="utf-8"
+        )
+        workspace_inputs.append(
+            (_ancestor_context.ANCESTOR_CONTEXT_FILE_NAME, "required")
+        )
 
     def manifest_text(
         manifest_context: list[EvalContextFile],
@@ -7782,6 +7797,8 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if ancestor_context:
+            manifest_payload["ancestor_context"] = ancestor_context.manifest_payload()
         if excluded_import_text is not None:
             manifest_payload["excluded_import_modules"] = {
                 base: reason for base, (reason, _names) in excluded_imports.items()
@@ -7838,6 +7855,7 @@ def prepare_eval_workspace(
         provision_metadata_text=provision_metadata_text or None,
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
+        ancestor_context_text=ancestor_context_text,
         amendment_documents=rendered_context.amendment_documents,
         dropped_amendment_documents=rendered_context.dropped_amendment_documents,
         context_files=context_files,
@@ -11235,17 +11253,26 @@ def _evaluate_artifact_in_scope(
         advisory_context = advisory_review_context(
             ci_advisory_records, source_in_prompt=True
         )
-        review_source = generalist_review_source(
-            source_text, advisory_context=advisory_context
-        )
-        review_context = review_source.single_call_context()
         # The encode retry loop feeds only compile/CI findings back to the
         # model and never gates apply on the reviewer, so in that lane a
         # reviewer call on an already-rejected candidate is pure latency.
         deterministic_rejected = not compile_result.passed or not ci_result.passed
-        if skip_reviewers or (
+        reviewer_runs = not skip_reviewers and not (
             reviewers_require_deterministic_pass and deterministic_rejected
-        ):
+        )
+        review_source = generalist_review_source(
+            source_text,
+            advisory_context=advisory_context,
+            ancestor_context=(
+                _ancestor_context.ancestor_context(
+                    source_citation_path, local_corpus_release
+                ).text
+                if reviewer_runs
+                else ""
+            ),
+        )
+        review_context = review_source.single_call_context()
+        if not reviewer_runs:
             generalist_review_result = ValidationResult(
                 validator_name="generalist-reviewer",
                 passed=True,
@@ -11585,17 +11612,19 @@ GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
 
 
 def generalist_review_source(
-    source_text: str, *, advisory_context: str = ""
+    source_text: str, *, advisory_context: str = "", ancestor_context: str = ""
 ) -> ReviewSource:
     """The source excerpt of a generalist review and the context around it.
 
     One call shows the first 4,000 characters of the excerpt between the two
     context strings; a chunked review shows each chunk of the excerpt between
     them. ``advisory_context`` is the text of advisory validator findings,
-    empty when there are none.
+    empty when there are none. ``ancestor_context`` is the own text of the
+    units above the slice, as the encoder got it; it stands outside the
+    excerpt, so it is no part of the reviewed source.
     """
 
-    context_after = ""
+    context_after = _ancestor_context.reviewer_guidance(ancestor_context)
     if re.search(
         r"\bon the first day\b|\bnext benefit week\b|\bon or after the day\b",
         source_text,
@@ -13010,6 +13039,9 @@ def _run_single_eval_once(
             rulespec_dependency_roots=rulespec_dependency_roots,
             axiom_rules_engine_ref=axiom_rules_engine_ref,
         ),
+        ancestor_context=_ancestor_context.ancestor_context(
+            _source_metadata_citation_path(source_metadata_payload), corpus_release
+        ),
     )
     target_ref_source = citation if is_corpus_path else source_unit.citation_path
     target_ref_prefix = _canonical_target_ref_prefix(
@@ -13599,6 +13631,10 @@ def _run_single_source_eval(
             runtime_axiom_rules_path,
             local_corpus_release=local_corpus_release,
             rulespec_dependency_roots=rulespec_dependency_roots,
+        ),
+        ancestor_context=_ancestor_context.ancestor_context(
+            _source_metadata_citation_path(source_metadata_payload),
+            local_corpus_release,
         ),
     )
 
@@ -15433,6 +15469,11 @@ Preferred principal output:
         if has_injected_context
         else "- Treat that source text as the only source of legal truth for this artifact."
     )
+    if workspace.ancestor_context_text:
+        legal_authority_instruction += (
+            "\n- The ancestor context below is also legal evidence, for how this unit"
+            "\n  applies only."
+        )
     dated_parameter_instruction = ""
     if has_injected_context:
         dated_parameter_instruction = """
@@ -15615,7 +15656,7 @@ Primary legal authority:
 - `./source.txt` contains the complete source text for this target source unit.
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
-{inline_source}
+{inline_source}{_ancestor_context.encoder_guidance(workspace.ancestor_context_text)}
 {source_metadata_section}{provision_metadata_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
